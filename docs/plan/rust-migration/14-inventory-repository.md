@@ -1,8 +1,9 @@
-# Ticket: Import a PHP hub into PostgreSQL and write the change streams of all nodes into it
+# Ticket: Import a PHP hub into the hub's own schema and write the change streams into it
 
 ## What to build
 
-An operator imports the MySQL database of a PHP hub into the PostgreSQL database of a Rust hub
+An operator imports the MySQL database of a PHP hub into the database of a Rust hub,
+PostgreSQL or MySQL/MariaDB,
 with one command, credentials encrypted on the way. The hub then fills its database as a PHP hub
 does, faster. It reads change
 streams locally and over peer links, writes them as batched upserts per table in one transaction,
@@ -13,9 +14,13 @@ in the protocol ticket.
 
 ## Acceptance criteria
 
-- [ ] Given a MySQL database of a PHP hub, when it is imported, then PostgreSQL holds the same
-      inventory records, targets, and tenants, and no credential in plain text.
-- [ ] Given a PostgreSQL database that holds inventory, when the import runs, then it refuses.
+- [ ] Given a MySQL database of a PHP hub, when it is imported into PostgreSQL and into MariaDB,
+      then each holds the same inventory records, targets, and tenants, and no credential in plain
+      text.
+- [ ] Given a target database that holds inventory, when the import runs, then it refuses.
+- [ ] Given an import, when it has finished, then the database of the PHP hub is unchanged.
+- [ ] Given each migration, when it runs on PostgreSQL and on MariaDB, then both schemas pass the
+      same repository tests.
 - [ ] Given an imported database and the same streams, when a PHP hub and a Rust hub ingest them,
       then both databases hold the same inventory records.
 - [ ] Given the benchmark, when it measures changes per second in the database, then the Rust hub
@@ -27,7 +32,7 @@ in the protocol ticket.
 ## Read first
 
 - Touches: `crates/imedge-adapter-sql/`, `crates/imedge-app/`, `crates/imedge-node/`, `schema/`
-- [DAT-central-store-postgresql](../../adr/DAT-central-store-postgresql.md),
+- [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md),
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
   [ARC-roles-by-composition](../../adr/ARC-roles-by-composition.md).
 - Glossary: **Hub node**, **Change stream**, **Tenant**.

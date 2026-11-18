@@ -12,11 +12,11 @@ node without breaking Icinga Web 2, the central database, and the other nodes of
 ## Solution
 
 Operators switch their sites one at a time from PHP to a Rust node that collects the same data,
-stores more measurements per second, and runs as one program per host. The hub moves to PostgreSQL
-by a one-time import. The RRD files and the PHP nodes of sites not yet switched keep working
-during the whole migration; Icinga Web 2 moves to the REST interface before the first hub
-switches. Afterwards, clients
-use a versioned REST interface, and further collection techniques plug in as adapters.
+stores more measurements per second, and runs as one program per host. The hub moves to a schema of
+its own on PostgreSQL or MySQL by a one-time import. The RRD files and the PHP nodes of sites not
+yet switched keep working during the whole migration; Icinga Web 2 moves to the REST interface
+before the first hub switches. Afterwards, clients use a versioned REST interface, and further
+collection techniques plug in as adapters.
 
 ## Existing behaviour
 
@@ -24,9 +24,9 @@ The PHP node at the commits of [`reference/README.md`](../../reference/README.md
 to keep. No test pins it yet: the first tickets record it as a measured baseline, a compatibility
 contract suite, a protocol description, a schema description, and recorded walks per scenario. Every
 later ticket is tested against them. Existing data moves as follows: RRD files are reused in place;
-the central MySQL database is imported into PostgreSQL once per hub; a Rust node starts its change
-stream above the last position the hub stored for it, or a full comparison by checksums runs;
-configuration is imported by a command.
+the central MySQL database is imported into the hub's own schema once per hub; a Rust node starts
+its change stream above the last position the hub stored for it, or a full comparison by checksums
+runs; configuration is imported by a command.
 
 ## Goals served
 
@@ -67,8 +67,8 @@ configuration is imported by a command.
   per adapter, and the composition root `imedge-node`.
 - Peer links, change streams, and RRD files stay compatible as
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md) decides.
-- The hub keeps the central inventory in PostgreSQL as
-  [DAT-central-store-postgresql](../../adr/DAT-central-store-postgresql.md) decides; sites switch
+- The hub keeps the central inventory in a schema of its own on PostgreSQL or MySQL as
+  [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md) decides; sites switch
   as [OPS-switch-site-at-once](../../adr/OPS-switch-site-at-once.md) decides.
 - REST clients authenticate as [SEC-rest-tokens-per-tenant](../../adr/SEC-rest-tokens-per-tenant.md)
   decides.
@@ -96,8 +96,8 @@ configuration is imported by a command.
   golden files from the PHP node.
 - Compatibility is tested at the local socket and at peer links, against the recorded contract and
   against running PHP nodes.
-- Storage is tested at the ports, against rrdcached, PostgreSQL, and ClickHouse running in the Dev
-  Container; the import is tested from MariaDB.
+- Storage is tested at the ports, against rrdcached, PostgreSQL, MariaDB, and ClickHouse running in
+  the Dev Container; the import is tested from MariaDB.
 - Throughput is tested by the benchmark that measured the baseline, on the same hardware.
 
 ## Out of scope

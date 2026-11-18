@@ -3,7 +3,7 @@
 ## What to build
 
 An operator runs a PHP node and a Rust node side by side at a pilot site and receives a daily
-comparison. A comparison command reads the MySQL database of the PHP hub and the PostgreSQL database
+comparison. A comparison command reads the MySQL database of the PHP hub and the database
 of the Rust hub entity by entity and two sets of RRD files over a period, with a configurable
 tolerance, and reports differences grouped by target, table, and column as Markdown and JSON. A
 runbook in the README says how to set up, check, and stop the shadow operation. Running it is the

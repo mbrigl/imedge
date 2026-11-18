@@ -24,7 +24,7 @@ messages become test data. What has to last moves into the architecture overview
 - Touches: `schema/`, `crates/imedge-adapter-mesh/tests/data/`, `docs/ARCHITECTURE.md`,
   `docs/GLOSSARY.md`
 - [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
-  [DAT-central-store-postgresql](../../adr/DAT-central-store-postgresql.md).
+  [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md).
 - Glossary: **Peer link**, **Change stream**.
 - [`reference/README.md`](../../reference/README.md): the analysed commits.
 
