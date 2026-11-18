@@ -1,0 +1,45 @@
+# The workspace of the node (ARC-hexagonal-ports-adapters): the domain crate, the application crate
+# with the port traits, one crate per adapter, and the composition root imedge-node.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The pinned toolchain minus two minor releases (OPS-rust-stable-cargo §3).
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+imedge-domain = { path = "crates/imedge-domain" }
+imedge-app = { path = "crates/imedge-app" }
+imedge-adapter-systemd = { path = "crates/imedge-adapter-systemd" }
+clap = { version = "4", default-features = false, features = [
+  "std",
+  "derive",
+  "help",
+  "usage",
+  "error-context",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
+thiserror = "2"
+toml = "1"
+uuid = { version = "1", features = ["serde"] }
+
+[workspace.lints.rust]
+dead_code = "warn"
+unsafe_code = "forbid"
+
+# Maintainability sensors (OPS-rust-stable-cargo §10); clippy runs with -D warnings.
+[workspace.lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

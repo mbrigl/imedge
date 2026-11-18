@@ -71,6 +71,14 @@ scripts/lib/          # what the scripts share: the bash floor (bash.sh), the AD
 scripts/fixtures/     # the cases of a check as a table, which its self-test reads
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
+Cargo.toml            # the Rust workspace (ARC-hexagonal-ports-adapters); Cargo.lock pins it
+Cargo.lock            # the resolved versions of every crate, built with --locked
+rust-toolchain.toml   # the pinned Rust toolchain and its musl targets (OPS-rust-stable-cargo)
+deny.toml             # the dependency gates of cargo deny (SEC-no-system-libraries)
+.cargo/               # cargo settings: the linker of the aarch64 release binary
+crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
+packaging/            # the RPM: spec file, systemd unit, tmpfiles entry, and its build script
+scripts/check-build.sh # the build script: build, test, lint, and the dependency gates
 .githooks/            # git hooks, the pinned shims of nuc: nothing lands on main locally; checks
                       # before a commit, a merge, and a push; their blob list nuc.blobs
 nuc.toml              # the minimum nuc the hooks need and the hook/ rules they run
@@ -325,7 +333,7 @@ or transfer:
   commits in place of those a review saw
   ([NUC-main-only-via-pr §4](docs/adr/NUC-main-only-via-pr.md)); requires the
   <!-- required-checks begin — compared with the workflow's jobs by scripts/check-docs.sh -->
-  `docs`, `traceability`, `devcontainer`, `sensors`, and `shell`
+  `docs`, `traceability`, `devcontainer`, `sensors`, `build`, and `shell`
   <!-- required-checks end -->
   jobs of the **Checks** workflow as required status checks (rulesets list checks as they report:
   a job by its name, a job with a matrix by one check run per entry, such as

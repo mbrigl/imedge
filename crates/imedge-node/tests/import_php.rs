@@ -1,0 +1,436 @@
+//! The import of a PHP node's configuration, compared field by field.
+//!
+//! The fixture follows the format the PHP node writes at the commit that docs/reference/README.md
+//! names: `.imedge/node.json`, the links under `features-enabled/`, the settings under `feature/`,
+//! the metric store's `.icinga-metrics/metric-store.json`, and `IMEDGE_SOCKET` in an environment
+//! file of the unit. Its values are made up for this test.
+
+mod common;
+
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::UnixDatagram;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+struct Fixture {
+    dir: PathBuf,
+    node: Value,
+    features: Vec<(&'static str, bool, Value)>,
+    store: Value,
+}
+
+impl Fixture {
+    fn store_dir(&self) -> PathBuf {
+        self.dir.join("metrics/store-01")
+    }
+}
+
+fn write_json(path: &Path, value: &Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
+}
+
+/// A home directory of a PHP node with every kind of field the import reads.
+fn php_node(name: &str) -> Fixture {
+    let dir = std::env::temp_dir().join(format!("imedge-import-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join("home");
+    let store_dir = dir.join("metrics/store-01");
+    let node = json!({
+        "config-type": "IMEdge/Node",
+        "config-version": "v1",
+        "uuid": "8d3b1f60-2c4e-4b7a-a1d9-5e6f7a8b9c0d",
+        "name": "site-a-node-1",
+        "connections": { "192.0.2.20:5661": {}, "hub.example.net:5661": {} },
+        "listeners": { "0.0.0.0:5661": {} }
+    });
+    let features = vec![
+        (
+            "snmp",
+            true,
+            json!({ "metricStore": store_dir.to_str().unwrap(), "unused": null }),
+        ),
+        (
+            "metrics",
+            true,
+            json!({ "registered-metric-stores": [store_dir.to_str().unwrap()] }),
+        ),
+        (
+            "inventory",
+            true,
+            json!({
+                "dsn": "mysql:host=db.example.net;dbname=imedge",
+                "username": "imedge",
+                "password": "not-a-real-secret"
+            }),
+        ),
+        (
+            "tcp",
+            false,
+            json!({ "interval": 60, "timeout": 2.5, "ports": [22, 443] }),
+        ),
+    ];
+    let store = json!({
+        "config-type": "Metrics/Store",
+        "config-version": "v1",
+        "uuid": "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+        "name": "store-01",
+        "datanode": "8d3b1f60-2c4e-4b7a-a1d9-5e6f7a8b9c0d",
+        "receivers": {
+            "6f5e4d3c-2b1a-4f9e-8d7c-6b5a4f3e2d1c": {
+                "name": "perfdata",
+                "enabled": true,
+                "implementation": "PerfDataSpoolReceiver",
+                "settings": { "spool-directory": "/var/spool/icinga2/perfdata" }
+            }
+        }
+    });
+
+    write_json(&home.join(".imedge/node.json"), &node);
+    std::fs::create_dir_all(home.join("features-enabled")).unwrap();
+    for (name, enabled, settings) in &features {
+        write_json(&home.join(format!("feature/{name}.json")), settings);
+        if *enabled {
+            std::os::unix::fs::symlink(
+                format!("/usr/share/imedge-{name}-feature"),
+                home.join(format!("features-enabled/{name}")),
+            )
+            .unwrap();
+        }
+    }
+    write_json(&store_dir.join(".icinga-metrics/metric-store.json"), &store);
+    std::fs::write(
+        dir.join("sysconfig"),
+        "# test\nIMEDGE_SOCKET=\"/run/imedge/test.sock\"\n",
+    )
+    .unwrap();
+    Fixture {
+        dir,
+        node,
+        features,
+        store,
+    }
+}
+
+fn import(fixture: &Fixture, extra: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_imedge"))
+        .arg("import-php")
+        .arg("--home")
+        .arg(fixture.dir.join("home"))
+        .arg("--env-file")
+        .arg(fixture.dir.join("sysconfig"))
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+/// Asserts that every field of the JSON value arrives in the TOML value, recursively. A null
+/// field is absent, since TOML has no null.
+fn assert_same(field: &str, json: &Value, toml: Option<&toml::Value>) {
+    match json {
+        Value::Null => assert!(toml.is_none(), "{field}: null arrived as {toml:?}"),
+        Value::Object(object) => {
+            let table = toml
+                .and_then(toml::Value::as_table)
+                .unwrap_or_else(|| panic!("{field}: no table in the TOML file"));
+            for (key, value) in object {
+                assert_same(&format!("{field}.{key}"), value, table.get(key));
+            }
+            let present = object.values().filter(|v| !v.is_null()).count();
+            assert_eq!(
+                table.len(),
+                present,
+                "{field}: the TOML table has other fields"
+            );
+        }
+        Value::Array(items) => {
+            let array = toml
+                .and_then(toml::Value::as_array)
+                .unwrap_or_else(|| panic!("{field}: no array in the TOML file"));
+            assert_eq!(array.len(), items.len(), "{field}");
+            for (i, item) in items.iter().enumerate() {
+                assert_same(&format!("{field}[{i}]"), item, array.get(i));
+            }
+        }
+        Value::Bool(b) => assert_eq!(toml.and_then(toml::Value::as_bool), Some(*b), "{field}"),
+        Value::String(s) => assert_eq!(
+            toml.and_then(toml::Value::as_str),
+            Some(s.as_str()),
+            "{field}"
+        ),
+        Value::Number(n) if n.is_i64() => {
+            assert_eq!(
+                toml.and_then(toml::Value::as_integer),
+                n.as_i64(),
+                "{field}"
+            );
+        }
+        Value::Number(n) => assert_eq!(toml.and_then(toml::Value::as_float), n.as_f64(), "{field}"),
+    }
+}
+
+fn keys(value: &Value) -> Vec<String> {
+    value.as_object().unwrap().keys().cloned().collect()
+}
+
+fn strings(value: Option<&toml::Value>) -> Vec<String> {
+    let mut list: Vec<String> = value
+        .and_then(toml::Value::as_array)
+        .map(|a| a.iter().map(|v| v.as_str().unwrap().to_owned()).collect())
+        .unwrap_or_default();
+    list.sort();
+    list
+}
+
+// Verifies: G-8
+#[test]
+fn every_field_of_the_php_configuration_arrives_in_the_toml_file() {
+    let fixture = php_node("full");
+    let output = import(&fixture, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let toml: toml::Table = toml::from_str(&text).unwrap();
+
+    // node.json: each field, the format markers checked and left behind.
+    let node = toml["node"].as_table().unwrap();
+    assert_eq!(node["uuid"].as_str(), fixture.node["uuid"].as_str());
+    assert_eq!(node["name"].as_str(), fixture.node["name"].as_str());
+    assert_eq!(
+        strings(node.get("connections")),
+        keys(&fixture.node["connections"])
+    );
+    assert_eq!(
+        strings(node.get("listeners")),
+        keys(&fixture.node["listeners"])
+    );
+    // The environment file: the socket.
+    assert_eq!(node["socket"].as_str(), Some("/run/imedge/test.sock"));
+    // The inventory feature holds central credentials: no edge node.
+    assert_eq!(node["role"].as_str(), Some("all-in-one"));
+
+    // The features: enabled or not, and each setting.
+    let features = toml["features"].as_table().unwrap();
+    assert_eq!(features.len(), fixture.features.len());
+    for (name, enabled, settings) in &fixture.features {
+        let feature = features[*name].as_table().unwrap();
+        assert_eq!(feature["enabled"].as_bool(), Some(*enabled), "{name}");
+        assert_same(
+            &format!("features.{name}.settings"),
+            settings,
+            feature.get("settings"),
+        );
+    }
+
+    // The metric store, every field but the format markers.
+    let stores = toml["metric-stores"].as_table().unwrap();
+    let store_dir = fixture.store_dir();
+    let mut expected = fixture.store.clone();
+    let object = expected.as_object_mut().unwrap();
+    object.remove("config-type");
+    object.remove("config-version");
+    assert_eq!(stores.len(), 1);
+    assert_same(
+        "metric-stores",
+        &expected,
+        stores.get(store_dir.to_str().unwrap()),
+    );
+
+    // Written for the service: readable by its group, and the node starts with it (G-8).
+    let path = fixture.dir.join("node.toml");
+    let (group, gid) = common::own_group(&fixture.dir);
+    let output = import(
+        &fixture,
+        &["--group", &group, "--output", path.to_str().unwrap()],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata = std::fs::metadata(&path).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
+    assert_eq!(metadata.gid(), gid);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    if imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::AllInOne) {
+        assert_starts(&fixture.dir, &path);
+    }
+}
+
+/// Starts the node with the configuration, waits for its readiness, and stops it.
+fn assert_starts(dir: &Path, config: &Path) {
+    let notify = dir.join("notify.sock");
+    let socket = UnixDatagram::bind(&notify).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_imedge"))
+        .arg("run")
+        .arg("--config")
+        .arg(config)
+        .env("NOTIFY_SOCKET", &notify)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut buf = [0u8; 512];
+    let n = socket.recv(&mut buf).expect("the node reports ready");
+    assert!(buf[..n].starts_with(b"READY=1\nSTATUS=node site-a-node-1 (8d3b1f60-"));
+    let kill = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(kill.success());
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn without_the_inventory_feature_the_node_is_an_edge_node() {
+    let fixture = php_node("edge");
+    std::fs::remove_file(fixture.dir.join("home/features-enabled/inventory")).unwrap();
+    std::fs::remove_file(fixture.dir.join("home/feature/inventory.json")).unwrap();
+    let output = import(&fixture, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let toml: toml::Table = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert_eq!(toml["node"]["role"].as_str(), Some("edge"));
+    assert!(toml["features"].get("inventory").is_none());
+}
+
+// Verifies: ARC-roles-by-composition
+#[test]
+fn database_credentials_of_a_disabled_inventory_feature_keep_the_node_off_the_edge() {
+    let fixture = php_node("disabled");
+    std::fs::remove_file(fixture.dir.join("home/features-enabled/inventory")).unwrap();
+    let output = import(&fixture, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let toml: toml::Table = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert_eq!(toml["node"]["role"].as_str(), Some("all-in-one"));
+    assert_eq!(
+        toml["features"]["inventory"]["enabled"].as_bool(),
+        Some(false)
+    );
+}
+
+// Verifies: ARC-roles-by-composition
+#[test]
+fn an_edge_node_with_database_credentials_is_refused() {
+    let fixture = php_node("edge-credentials");
+    let output = import(&fixture, &["--role", "edge"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("inventory") && stderr.contains("edge node"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_entry_that_enables_no_feature_is_refused() {
+    let fixture = php_node("plain-file");
+    std::fs::write(fixture.dir.join("home/features-enabled/notes"), "x").unwrap();
+    let output = import(&fixture, &[]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("features-enabled/notes"));
+
+    let fixture = php_node("bad-name");
+    std::os::unix::fs::symlink(
+        "/usr/share/x",
+        fixture.dir.join("home/features-enabled/snmp-old"),
+    )
+    .unwrap();
+    let output = import(&fixture, &[]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("features-enabled/snmp-old"));
+}
+
+#[test]
+fn a_relative_metric_store_directory_is_refused() {
+    let fixture = php_node("relative-store");
+    write_json(
+        &fixture.dir.join("home/feature/metrics.json"),
+        &json!({ "registered-metric-stores": ["metrics/store-01"] }),
+    );
+    let output = import(&fixture, &[]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("home/feature/metrics.json") && stderr.contains("relative"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_role_may_be_given() {
+    let fixture = php_node("role");
+    let output = import(&fixture, &["--role", "hub"]);
+    assert!(output.status.success());
+    let toml: toml::Table = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert_eq!(toml["node"]["role"].as_str(), Some("hub"));
+}
+
+#[test]
+fn a_field_without_a_place_is_refused_not_dropped() {
+    let fixture = php_node("unknown");
+    let mut node = fixture.node.clone();
+    node["colour"] = json!("red");
+    write_json(&fixture.dir.join("home/.imedge/node.json"), &node);
+    let output = import(&fixture, &[]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("colour"));
+}
+
+#[test]
+fn a_listener_with_settings_is_refused_not_dropped() {
+    let fixture = php_node("listener");
+    let mut node = fixture.node.clone();
+    node["listeners"]["0.0.0.0:5661"] = json!({ "tls": false });
+    write_json(&fixture.dir.join("home/.imedge/node.json"), &node);
+    let output = import(&fixture, &[]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("listeners.0.0.0.0:5661"));
+}
+
+#[test]
+fn a_file_of_another_type_is_refused() {
+    let fixture = php_node("type");
+    let mut node = fixture.node.clone();
+    node["config-type"] = json!("Metrics/Store");
+    write_json(&fixture.dir.join("home/.imedge/node.json"), &node);
+    let output = import(&fixture, &[]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("config-type"));
+}
+
+#[test]
+fn an_existing_output_file_is_never_replaced() {
+    let fixture = php_node("output");
+    let path = fixture.dir.join("existing.toml");
+    std::fs::write(&path, "kept").unwrap();
+    let (group, _) = common::own_group(&fixture.dir);
+    let output = import(
+        &fixture,
+        &["--group", &group, "--output", path.to_str().unwrap()],
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exists"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+}

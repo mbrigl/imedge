@@ -1,0 +1,398 @@
+//! The import of the configuration of a PHP node into the TOML file.
+//!
+//! A PHP node keeps its configuration in the home directory of its user, `/var/lib/imedge`:
+//!
+//! - `.imedge/node.json`: the node's UUID, name, persisted peer connections, and listeners;
+//! - `features-enabled/<name>`: a symbolic link for each enabled feature;
+//! - `feature/<name>.json`: the settings of each feature;
+//! - `<store>/.icinga-metrics/metric-store.json`: each metric store the metrics feature lists under
+//!   `registered-metric-stores`;
+//!
+//! and the variable `IMEDGE_SOCKET` of the environment files of its unit. The import carries every
+//! field. It refuses a field it has no place for rather than drop it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use imedge_domain::{NodeIdentity, NodeRole};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use crate::config::{Config, Feature, HUB_ONLY_FEATURES};
+
+/// The home directory of the PHP node's user, as its package creates it.
+pub const DEFAULT_HOME: &str = "/var/lib/imedge";
+
+/// The environment files the PHP node's unit reads, in the order systemd reads them.
+pub const DEFAULT_ENV_FILES: &[&str] = &["/etc/default/imedge", "/etc/sysconfig/imedge"];
+
+const NODE_FILE: &str = ".imedge/node.json";
+const NODE_TYPE: &str = "IMEdge/Node";
+const STORE_FILE: &str = ".icinga-metrics/metric-store.json";
+const STORE_TYPE: &str = "Metrics/Store";
+const CONFIG_VERSION: &str = "v1";
+const SOCKET_VARIABLE: &str = "IMEDGE_SOCKET";
+
+/// Why the import failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path}: not JSON: {source}")]
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("{path}: {message}")]
+    Invalid { path: PathBuf, message: String },
+}
+
+/// What the import reads besides the home directory.
+#[derive(Debug, Clone, Default)]
+pub struct ImportOptions {
+    /// The environment files to read `IMEDGE_SOCKET` from; a later file wins, a missing one is
+    /// skipped.
+    pub env_files: Vec<PathBuf>,
+    /// The role of the Rust node; without it the import derives the role from the features.
+    pub role: Option<NodeRole>,
+}
+
+/// Reads the configuration of the PHP node under `home` into a configuration of this node.
+pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportError> {
+    let node_path = home.join(NODE_FILE);
+    let mut node = read_object(&node_path)?;
+    check_format(&node_path, &mut node, NODE_TYPE)?;
+    let uuid_text = take_string(&node_path, &mut node, "uuid")?;
+    let uuid =
+        Uuid::parse_str(&uuid_text).map_err(|e| invalid(&node_path, format!("uuid: {e}")))?;
+    let name = take_string(&node_path, &mut node, "name")?;
+    let connections = take_addresses(&node_path, &mut node, "connections")?;
+    let listeners = take_addresses(&node_path, &mut node, "listeners")?;
+    if let Some(key) = node.keys().next() {
+        return Err(invalid(
+            &node_path,
+            format!("the field '{key}' has no place in the TOML file"),
+        ));
+    }
+
+    let features = read_features(home)?;
+    let role = options.role.unwrap_or_else(|| derive_role(&features));
+    let mut config = Config::new(NodeIdentity { uuid, name }, role);
+    config.node.connections = connections;
+    config.node.listeners = listeners;
+    if let Some(socket) = read_socket(&options.env_files)? {
+        config.node.socket = socket;
+    }
+    config.metric_stores = read_metric_stores(home, &features)?;
+    config.features = features;
+    config
+        .check_duties()
+        .map_err(|e| invalid(home, e.to_string()))?;
+    Ok(config)
+}
+
+/// The role that keeps every duty of the PHP node: a hub-only feature, enabled or with settings,
+/// holds the credentials of the central database, which an edge node must not hold
+/// (ARC-roles-by-composition §4).
+fn derive_role(features: &BTreeMap<String, Feature>) -> NodeRole {
+    let hub_duty = HUB_ONLY_FEATURES.iter().any(|name| {
+        features
+            .get(*name)
+            .is_some_and(|f| f.enabled || !f.settings.is_empty())
+    });
+    if hub_duty {
+        NodeRole::AllInOne
+    } else {
+        NodeRole::Edge
+    }
+}
+
+fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> {
+    let mut features = BTreeMap::new();
+    let enabled_dir = home.join("features-enabled");
+    for name in list_dir(&enabled_dir)? {
+        let path = enabled_dir.join(&name);
+        let is_link = path
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink());
+        if !is_link || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(invalid(
+                &path,
+                "the PHP node enables a feature only by a link with an alphanumeric name; \
+                 remove the entry or make it one"
+                    .into(),
+            ));
+        }
+        features.insert(
+            name,
+            Feature {
+                enabled: true,
+                settings: toml::Table::new(),
+            },
+        );
+    }
+    let settings_dir = home.join("feature");
+    for file in list_dir(&settings_dir)? {
+        let Some(name) = file.strip_suffix(".json") else {
+            continue;
+        };
+        let path = settings_dir.join(&file);
+        let settings = json_object_to_table(&path, read_object(&path)?)?;
+        features
+            .entry(name.to_owned())
+            .or_insert(Feature {
+                enabled: false,
+                settings: toml::Table::new(),
+            })
+            .settings = settings;
+    }
+    Ok(features)
+}
+
+fn read_metric_stores(
+    home: &Path,
+    features: &BTreeMap<String, Feature>,
+) -> Result<BTreeMap<String, toml::Table>, ImportError> {
+    let settings = home.join("feature/metrics.json");
+    let mut stores = BTreeMap::new();
+    let Some(metrics) = features.get("metrics") else {
+        return Ok(stores);
+    };
+    let paths: Vec<&toml::Value> = match metrics.settings.get("registered-metric-stores") {
+        None => Vec::new(),
+        Some(toml::Value::Array(paths)) => paths.iter().collect(),
+        Some(toml::Value::Table(paths)) => paths.values().collect(),
+        Some(_) => {
+            return Err(invalid(
+                &settings,
+                "registered-metric-stores is no list".into(),
+            ));
+        }
+    };
+    for dir in paths {
+        let Some(dir) = dir.as_str() else {
+            return Err(invalid(
+                &settings,
+                "registered-metric-stores holds a value that is no path".into(),
+            ));
+        };
+        // The PHP node resolves a relative directory against its working directory, which its unit
+        // does not set; the import refuses to guess it.
+        if Path::new(dir).is_relative() {
+            return Err(invalid(
+                &settings,
+                format!("the metric store directory '{dir}' is relative; make it absolute"),
+            ));
+        }
+        let path = Path::new(dir).join(STORE_FILE);
+        let mut store = read_object(&path)?;
+        check_format(&path, &mut store, STORE_TYPE)?;
+        stores.insert(dir.to_owned(), json_object_to_table(&path, store)?);
+    }
+    Ok(stores)
+}
+
+fn read_socket(env_files: &[PathBuf]) -> Result<Option<PathBuf>, ImportError> {
+    let mut socket = None;
+    for path in env_files {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(source) => {
+                return Err(ImportError::Read {
+                    path: path.clone(),
+                    source,
+                });
+            }
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            if let Some(value) = line
+                .strip_prefix(SOCKET_VARIABLE)
+                .and_then(|rest| rest.strip_prefix('='))
+            {
+                let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+                socket = Some(PathBuf::from(value));
+            }
+        }
+    }
+    Ok(socket)
+}
+
+fn list_dir(dir: &Path) -> Result<Vec<String>, ImportError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => {
+            return Err(ImportError::Read {
+                path: dir.to_owned(),
+                source,
+            });
+        }
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| ImportError::Read {
+            path: dir.to_owned(),
+            source,
+        })?;
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn read_object(path: &Path) -> Result<Map<String, Value>, ImportError> {
+    let text = std::fs::read_to_string(path).map_err(|source| ImportError::Read {
+        path: path.to_owned(),
+        source,
+    })?;
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(object)) => Ok(object),
+        Ok(_) => Err(invalid(path, "the file holds no JSON object".into())),
+        Err(source) => Err(ImportError::Json {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+/// Takes the format markers `config-type` and `config-version` off the object, which describe the
+/// JSON file and not the node, after checking them.
+fn check_format(
+    path: &Path,
+    object: &mut Map<String, Value>,
+    config_type: &str,
+) -> Result<(), ImportError> {
+    let found = take_string(path, object, "config-type")?;
+    if found != config_type {
+        return Err(invalid(
+            path,
+            format!("config-type is '{found}', not '{config_type}'"),
+        ));
+    }
+    let version = take_string(path, object, "config-version")?;
+    if version != CONFIG_VERSION {
+        return Err(invalid(
+            path,
+            format!("config-version '{version}' is not supported"),
+        ));
+    }
+    Ok(())
+}
+
+fn take_string(
+    path: &Path,
+    object: &mut Map<String, Value>,
+    key: &str,
+) -> Result<String, ImportError> {
+    match object.remove(key) {
+        Some(Value::String(value)) => Ok(value),
+        Some(_) => Err(invalid(path, format!("{key} is no string"))),
+        None => Err(invalid(path, format!("{key} is missing"))),
+    }
+}
+
+/// The addresses of a map from address to settings. The PHP node writes empty settings only, so
+/// the import refuses settings it would otherwise drop.
+fn take_addresses(
+    path: &Path,
+    object: &mut Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, ImportError> {
+    let entries = match object.remove(key) {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(items)) if items.is_empty() => return Ok(Vec::new()),
+        Some(Value::Object(entries)) => entries,
+        Some(_) => return Err(invalid(path, format!("{key} is no map of addresses"))),
+    };
+    let mut addresses = Vec::with_capacity(entries.len());
+    for (address, settings) in entries {
+        let empty = match &settings {
+            Value::Object(o) => o.is_empty(),
+            Value::Array(a) => a.is_empty(),
+            Value::Null => true,
+            _ => false,
+        };
+        if !empty {
+            return Err(invalid(
+                path,
+                format!("{key}.{address} carries settings the TOML file has no place for"),
+            ));
+        }
+        addresses.push(address);
+    }
+    Ok(addresses)
+}
+
+fn json_object_to_table(
+    path: &Path,
+    object: Map<String, Value>,
+) -> Result<toml::Table, ImportError> {
+    let mut table = toml::Table::new();
+    for (key, value) in object {
+        let field = key.clone();
+        if let Some(value) = json_to_toml(path, &field, value)? {
+            table.insert(key, value);
+        }
+    }
+    Ok(table)
+}
+
+/// A JSON value as TOML. TOML knows no null: a null field is absent, as the PHP node reads it.
+fn json_to_toml(
+    path: &Path,
+    field: &str,
+    value: Value,
+) -> Result<Option<toml::Value>, ImportError> {
+    Ok(Some(match value {
+        Value::Null => return Ok(None),
+        Value::Bool(b) => toml::Value::Boolean(b),
+        Value::String(s) => toml::Value::String(s),
+        Value::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => toml::Value::Integer(i),
+            (None, Some(f)) if n.is_f64() => toml::Value::Float(f),
+            _ => {
+                return Err(invalid(
+                    path,
+                    format!("{field}: the number {n} does not fit TOML"),
+                ));
+            }
+        },
+        Value::Array(items) => {
+            let mut array = Vec::with_capacity(items.len());
+            for (i, item) in items.into_iter().enumerate() {
+                match json_to_toml(path, &format!("{field}[{i}]"), item)? {
+                    Some(value) => array.push(value),
+                    None => {
+                        return Err(invalid(
+                            path,
+                            format!("{field}[{i}]: TOML has no null in a list"),
+                        ));
+                    }
+                }
+            }
+            toml::Value::Array(array)
+        }
+        Value::Object(object) => {
+            let mut table = toml::Table::new();
+            for (key, value) in object {
+                if let Some(value) = json_to_toml(path, &format!("{field}.{key}"), value)? {
+                    table.insert(key, value);
+                }
+            }
+            toml::Value::Table(table)
+        }
+    }))
+}
+
+fn invalid(path: &Path, message: String) -> ImportError {
+    ImportError::Invalid {
+        path: path.to_owned(),
+        message,
+    }
+}

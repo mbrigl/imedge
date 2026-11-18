@@ -1,0 +1,174 @@
+//! The program `imedge`: runs the node, creates a configuration, or imports one of a PHP node.
+
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use imedge_domain::{NodeIdentity, NodeRole};
+use imedge_node::config::{self, Config};
+use imedge_node::{composition, import_php};
+
+#[derive(Parser)]
+#[command(name = "imedge", version, about = "The IMEdge node")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the node until SIGTERM or SIGINT, reporting readiness to systemd.
+    Run {
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Write the configuration of a new node, with a new UUID.
+    Init {
+        /// The name of the node; the host name by default.
+        #[arg(long)]
+        name: Option<String>,
+        /// The node role: edge, hub, or all-in-one.
+        #[arg(long, default_value = "edge")]
+        role: NodeRole,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Translate the configuration of a PHP node into the TOML file.
+    ImportPhp {
+        /// The home directory of the PHP node's user.
+        #[arg(long, default_value = import_php::DEFAULT_HOME)]
+        home: PathBuf,
+        /// An environment file of the PHP node's unit, read for IMEDGE_SOCKET; repeatable. By
+        /// default /etc/default/imedge and /etc/sysconfig/imedge.
+        #[arg(long = "env-file")]
+        env_files: Vec<PathBuf>,
+        /// The node role; derived from the features by default.
+        #[arg(long)]
+        role: Option<NodeRole>,
+        #[command(flatten)]
+        output: Output,
+    },
+}
+
+/// Where a configuration goes.
+#[derive(clap::Args)]
+struct Output {
+    /// The file to write; standard output by default. An existing file is never replaced.
+    #[arg(long)]
+    output: Option<PathBuf>,
+    /// The group that may read the written file, the group the service runs as.
+    #[arg(long, default_value = SERVICE_GROUP, requires = "output")]
+    group: String,
+}
+
+/// The group of the service user of the unit `imedge`.
+const SERVICE_GROUP: &str = "imedge";
+
+fn main() -> ExitCode {
+    match run(Cli::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("imedge: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(command: Command) -> Result<(), String> {
+    match command {
+        Command::Run { config } => run_node(&config),
+        Command::Init { name, role, output } => {
+            let name = match name {
+                Some(name) => name,
+                None => read_trimmed("/proc/sys/kernel/hostname")?,
+            };
+            let uuid = read_trimmed("/proc/sys/kernel/random/uuid")?
+                .parse()
+                .map_err(|e| format!("the kernel gave no UUID: {e}"))?;
+            let config = Config::new(NodeIdentity { uuid, name }, role);
+            write_output(&output, &config.to_toml())
+        }
+        Command::ImportPhp {
+            home,
+            env_files,
+            role,
+            output,
+        } => {
+            let env_files = if env_files.is_empty() {
+                import_php::DEFAULT_ENV_FILES
+                    .iter()
+                    .map(PathBuf::from)
+                    .collect()
+            } else {
+                env_files
+            };
+            let options = import_php::ImportOptions { env_files, role };
+            let config = import_php::import(&home, &options).map_err(|e| e.to_string())?;
+            write_output(&output, &config.to_toml())
+        }
+    }
+}
+
+fn run_node(path: &Path) -> Result<(), String> {
+    let config = Config::load(path).map_err(|e| e.to_string())?;
+    eprintln!(
+        "imedge: node {} ({}) starts as {}",
+        config.node.name, config.node.uuid, config.node.role
+    );
+    composition::run(&config).map_err(|e| e.to_string())?;
+    eprintln!("imedge: stopped");
+    Ok(())
+}
+
+fn read_trimmed(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path)
+        .map(|s| s.trim().to_owned())
+        .map_err(|e| format!("cannot read {path}: {e}"))
+}
+
+/// Writes the configuration to standard output, or to a new file readable by its owner and the
+/// group of the service only, since it may hold credentials.
+fn write_output(output: &Output, text: &str) -> Result<(), String> {
+    let Some(path) = &output.output else {
+        return std::io::stdout()
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("cannot write the configuration: {e}"));
+    };
+    let gid = group_id(&output.group)?;
+    let failed = |e: std::io::Error| {
+        format!(
+            "cannot write {} for the group {}: {e}",
+            path.display(),
+            output.group
+        )
+    };
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o640)
+        .open(path)
+        .map_err(failed)?;
+    // A file this call created and could not finish is removed, not left half written.
+    std::os::unix::fs::fchown(&file, None, Some(gid))
+        .and_then(|()| file.write_all(text.as_bytes()))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(path);
+            failed(e)
+        })
+}
+
+/// The id of a group, read from /etc/group.
+fn group_id(name: &str) -> Result<u32, String> {
+    let groups = std::fs::read_to_string("/etc/group")
+        .map_err(|e| format!("cannot read /etc/group: {e}"))?;
+    groups
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split(':');
+            (fields.next() == Some(name)).then(|| fields.nth(1)?.parse().ok())?
+        })
+        .ok_or_else(|| format!("the group '{name}' does not exist; give one with --group"))
+}

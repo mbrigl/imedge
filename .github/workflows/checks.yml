@@ -17,10 +17,10 @@ name: Checks
 # review-binding.yml, the repository settings sensor on a human's instruction
 # (NUC-checks-are-bash §7); this workflow runs the self-test of each.
 #
-# A build, test, and lint job is absent until the project has a toolchain. The catalogue entry
-# Toolchain of the propose-adr skill says how the job is added; it is the one job of this workflow
-# that installs a toolchain, with a timeout that fits the real build and 'submodules: recursive' on
-# the checkout where the project uses submodules.
+# The build job is the one job of this workflow that installs a toolchain: the Rust toolchain that
+# rust-toolchain.toml pins, through the rustup of the runner image, and cargo-deny
+# (OPS-rust-stable-cargo). It runs scripts/check-build.sh after its self-test, as
+# scripts/check-all.sh does.
 #
 # Every job is bounded by a timeout — a hung step would otherwise occupy a runner until the
 # platform's own six-hour limit — and every checkout runs with 'persist-credentials: false': the
@@ -173,6 +173,33 @@ jobs:
       # The red commits sensor itself runs on a human's instruction, for its cost.
       - name: Self-test the red commits sensor
         run: bash scripts/test-sensor-red-commits.sh
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # rustup reads rust-toolchain.toml and installs the pinned version, its components, and the
+      # musl targets.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
+      - name: Self-test the build script
+        run: bash scripts/test-check-build.sh
+      - name: Build, test, and lint the workspace, and check its dependencies
+        run: bash scripts/check-build.sh
+      # The RPM of each architecture, from the release binaries the step above built; rpmbuild
+      # ships with the runner image. The package is built, not installed: nothing here runs systemd.
+      - name: Build the RPM for x86_64
+        run: bash packaging/build-rpm.sh x86_64
+      - name: Build the RPM for aarch64
+        run: bash packaging/build-rpm.sh aarch64
 
   shell:
     runs-on: ubuntu-latest

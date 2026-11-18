@@ -1,0 +1,279 @@
+//! The structural test of the shape (ARC-hexagonal-ports-adapters): it reads `cargo metadata` of
+//! the workspace and fails on a dependency against the rules of the ADR.
+//!
+//! - The domain crate depends on pure utility crates only (§1, §2).
+//! - The application crate depends on the domain crate and pure utility crates only (§3).
+//! - No crate of tokio, sqlx, redb, rustls, reqwest, axum, or a collector library is among the
+//!   dependencies, direct or transitive, of either (§2).
+//! - Each adapter crate, `imedge-adapter-<name>`, depends on the application crate and on no
+//!   other adapter crate (§4, §6).
+//! - No workspace crate but the composition root `imedge-node` depends on an adapter crate (§5).
+//!
+//! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
+
+use std::collections::{BTreeSet, HashMap};
+use std::process::Command;
+
+use serde_json::Value;
+
+const DOMAIN: &str = "imedge-domain";
+const APPLICATION: &str = "imedge-app";
+const ROOT: &str = "imedge-node";
+const ADAPTER_PREFIX: &str = "imedge-adapter-";
+
+/// The pure utility crates: the names in backquotes before the colon of the entry "Pure utility
+/// crates" of docs/CONVENTIONS.md, the one place that lists them.
+fn pure_utility() -> Vec<String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/CONVENTIONS.md");
+    let conventions = std::fs::read_to_string(path).unwrap();
+    let entry = conventions
+        .lines()
+        .find_map(|line| line.strip_prefix("- **Pure utility crates** — "))
+        .expect("docs/CONVENTIONS.md has the entry Pure utility crates");
+    let names = entry.split(':').next().unwrap();
+    let crates: Vec<String> = names
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect();
+    assert!(!crates.is_empty(), "the entry names no crate: {entry}");
+    crates
+}
+
+/// The crate families the domain and the application crate must not reach, by name or prefix.
+const FORBIDDEN: &[&str] = &[
+    "tokio",
+    "sqlx",
+    "redb",
+    "rustls",
+    "reqwest",
+    "axum",
+    "async-snmp",
+    "hyper",
+    "mio",
+];
+
+/// The dependency graph of the workspace without dev-dependencies: package name to the names of
+/// its normal and build dependencies, and the names of the workspace members.
+struct Graph {
+    deps: HashMap<String, BTreeSet<String>>,
+    members: BTreeSet<String>,
+}
+
+fn metadata() -> Value {
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--manifest-path",
+            manifest,
+        ])
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn graph(metadata: &Value) -> Graph {
+    let name_of: HashMap<&str, &str> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["id"].as_str().unwrap(), p["name"].as_str().unwrap()))
+        .collect();
+    let members = metadata["workspace_members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| name_of[id.as_str().unwrap()].to_owned())
+        .collect();
+    let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for node in metadata["resolve"]["nodes"].as_array().unwrap() {
+        let name = name_of[node["id"].as_str().unwrap()].to_owned();
+        let entry = deps.entry(name).or_default();
+        for dep in node["deps"].as_array().unwrap() {
+            let kinds = dep["dep_kinds"].as_array().unwrap();
+            let runtime = kinds.iter().any(|k| k["kind"].as_str() != Some("dev"));
+            if runtime {
+                entry.insert(name_of[dep["pkg"].as_str().unwrap()].to_owned());
+            }
+        }
+    }
+    Graph { deps, members }
+}
+
+fn is_adapter(name: &str) -> bool {
+    name.starts_with(ADAPTER_PREFIX)
+}
+
+fn is_forbidden(name: &str) -> bool {
+    FORBIDDEN.iter().any(|f| {
+        name == *f || name.starts_with(&format!("{f}-")) || name.starts_with(&format!("{f}_"))
+    })
+}
+
+fn closure<'a>(graph: &'a Graph, start: &str) -> BTreeSet<&'a str> {
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<&str> = graph
+        .deps
+        .get(start)
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    while let Some(name) = stack.pop() {
+        if seen.insert(name) {
+            stack.extend(
+                graph
+                    .deps
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            );
+        }
+    }
+    seen
+}
+
+/// Every dependency against the rules, as a sentence.
+fn violations(graph: &Graph) -> Vec<String> {
+    let mut found = Vec::new();
+    let pure_utility = pure_utility();
+    let empty = BTreeSet::new();
+    let direct = |name: &str| graph.deps.get(name).unwrap_or(&empty);
+    for (krate, allowed) in [(DOMAIN, &[][..]), (APPLICATION, &[DOMAIN][..])] {
+        for dep in direct(krate) {
+            if !pure_utility.contains(dep) && !allowed.contains(&dep.as_str()) {
+                found.push(format!(
+                    "{krate} depends on {dep}, which is no pure utility crate"
+                ));
+            }
+        }
+        for dep in closure(graph, krate) {
+            if is_forbidden(dep) {
+                found.push(format!("{krate} reaches the forbidden crate {dep}"));
+            }
+        }
+    }
+    for member in &graph.members {
+        for dep in direct(member).iter().filter(|d| is_adapter(d)) {
+            if is_adapter(member) {
+                found.push(format!("the adapter {member} depends on the adapter {dep}"));
+            } else if member != ROOT {
+                found.push(format!(
+                    "{member} depends on the adapter {dep}; only {ROOT} wires adapters"
+                ));
+            }
+        }
+        if is_adapter(member) && !direct(member).contains(APPLICATION) {
+            found.push(format!(
+                "the adapter {member} does not depend on {APPLICATION}"
+            ));
+        }
+    }
+    found
+}
+
+// Verifies: ARC-hexagonal-ports-adapters, OPS-rust-stable-cargo
+#[test]
+fn the_workspace_keeps_the_shape_of_ports_and_adapters() {
+    let graph = graph(&metadata());
+    for krate in [DOMAIN, APPLICATION, ROOT] {
+        assert!(graph.members.contains(krate), "the workspace lacks {krate}");
+    }
+    assert!(
+        graph.members.iter().any(|m| is_adapter(m)),
+        "the workspace has no adapter crate"
+    );
+    assert_eq!(violations(&graph), Vec::<String>::new());
+}
+
+/// The workspace's own graph with one dependency added, as if a manifest declared it.
+fn with_dependency(krate: &str, dep: &str) -> Graph {
+    let mut graph = graph(&metadata());
+    graph.deps.get_mut(krate).unwrap().insert(dep.to_owned());
+    graph.deps.entry(dep.to_owned()).or_default();
+    graph
+}
+
+// Verifies: ARC-hexagonal-ports-adapters
+#[test]
+fn the_domain_depending_on_tokio_fails() {
+    let found = violations(&with_dependency(DOMAIN, "tokio"));
+    assert!(
+        found.contains(&"imedge-domain reaches the forbidden crate tokio".to_owned()),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .contains(&"imedge-domain depends on tokio, which is no pure utility crate".to_owned())
+    );
+}
+
+// Verifies: ARC-hexagonal-ports-adapters
+#[test]
+fn a_forbidden_crate_reached_through_another_fails() {
+    let mut graph = with_dependency(DOMAIN, "serde");
+    graph
+        .deps
+        .entry("serde".into())
+        .or_default()
+        .insert("tokio-util".into());
+    let found = violations(&graph);
+    assert!(
+        found.contains(&"imedge-domain reaches the forbidden crate tokio-util".to_owned()),
+        "{found:?}"
+    );
+}
+
+// Verifies: ARC-hexagonal-ports-adapters
+#[test]
+fn the_application_depending_on_an_adapter_fails() {
+    let found = violations(&with_dependency(APPLICATION, "imedge-adapter-systemd"));
+    assert!(
+        found
+            .iter()
+            .any(|v| v.contains("imedge-app depends on imedge-adapter-systemd")),
+        "{found:?}"
+    );
+}
+
+// Verifies: ARC-hexagonal-ports-adapters
+#[test]
+fn an_adapter_depending_on_another_adapter_fails() {
+    let mut graph = with_dependency("imedge-adapter-systemd", "imedge-adapter-other");
+    graph.members.insert("imedge-adapter-other".into());
+    graph
+        .deps
+        .get_mut("imedge-adapter-other")
+        .unwrap()
+        .insert(APPLICATION.into());
+    let found = violations(&graph);
+    assert_eq!(
+        found,
+        ["the adapter imedge-adapter-systemd depends on the adapter imedge-adapter-other"]
+    );
+}
+
+// Verifies: ARC-hexagonal-ports-adapters
+#[test]
+fn an_adapter_without_the_application_crate_fails() {
+    let mut graph = graph(&metadata());
+    graph.members.insert("imedge-adapter-lonely".into());
+    graph
+        .deps
+        .insert("imedge-adapter-lonely".into(), BTreeSet::new());
+    assert_eq!(
+        violations(&graph),
+        ["the adapter imedge-adapter-lonely does not depend on imedge-app"]
+    );
+}

@@ -1,0 +1,46 @@
+# The dependency gates of cargo deny (OPS-rust-stable-cargo §7, SEC-no-system-libraries).
+
+[graph]
+targets = [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "x86_64-unknown-linux-gnu",
+]
+all-features = true
+
+[advisories]
+# Every advisory of the RustSec database fails, unmaintained crates and yanked versions included.
+unmaintained = "all"
+yanked = "deny"
+
+[licenses]
+# Licences compatible with the MIT licence of the project; ISC is the licence of ring.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC"]
+unused-allowed-license = "allow"
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# The crates that link a system library or bring a second C library or TLS provider
+# (SEC-no-system-libraries §1, §3, §4).
+deny = [
+  { name = "openssl", reason = "links the system OpenSSL (SEC-no-system-libraries)" },
+  { name = "openssl-sys", reason = "links the system OpenSSL (SEC-no-system-libraries)" },
+  { name = "native-tls", reason = "uses the TLS library of the system (SEC-no-system-libraries)" },
+  { name = "aws-lc-rs", reason = "a second C crypto library besides ring (SEC-no-system-libraries)" },
+  { name = "aws-lc-sys", reason = "a second C crypto library besides ring (SEC-no-system-libraries)" },
+  { name = "zstd-sys", reason = "compiles or links C besides ring (SEC-no-system-libraries)" },
+  { name = "libsqlite3-sys", reason = "compiles or links C besides ring (SEC-no-system-libraries)" },
+  { name = "snmptools", reason = "links net-snmp (SEC-no-system-libraries)" },
+  { name = "rrd", reason = "links librrd (SEC-no-system-libraries)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

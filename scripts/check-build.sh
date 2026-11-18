@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+#
+# The build script of the Rust workspace: the build, test, and lint commands of the toolchain ADR
+# (clauses 5 to 8 of OPS-rust-stable-cargo) and the dependency gates of SEC-no-system-libraries.
+#
+# It runs, in this order, and stops at the first step that fails:
+#   1. cargo fmt --check                       formatting
+#   2. cargo deny check                        advisories, licences, sources, and the banned crates
+#   3. cargo tree -i cc                        only ring compiles C code
+#   4. cargo clippy … -D warnings              lints, the maintainability sensors among them
+#   5. cargo build --workspace --locked
+#   6. cargo test --workspace --locked         the tests, the structural test of the shape too
+#   7. cargo test -p imedge-node per role      the edge and the hub build alone
+#                                              (ARC-roles-by-composition)
+#   8. cargo build --release for the musl targets of x86_64 and aarch64, and ldd and readelf on
+#      each binary: no shared library, no program interpreter
+# The cheap gates run first, so a banned crate fails before anything compiles.
+#
+# The static release step decides Q-2 for the release binaries.
+# Verifies: Q-2, SEC-no-system-libraries
+#
+# Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, ldd, and readelf.
+#
+# Usage:
+#     scripts/check-build.sh [--root <dir>]
+# Exit code 0 when every step passes, 1 when one fails, 2 on an unknown argument.
+
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/root.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
+usage="scripts/check-build.sh [--root <dir>]"
+enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
+set -- "${ARGS[@]}"
+rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
+
+RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+BINARY=imedge
+
+# step <label> <command...> — run one step; stop the script when it fails.
+step() {
+  local label="$1"
+  shift
+  echo "==> $label"
+  if ! "$@"; then
+    echo "check-build: $label failed" >&2
+    exit 1
+  fi
+}
+
+# only_ring_compiles_c — fails when a crate other than ring depends on cc, the crate that compiles
+# C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes.
+only_ring_compiles_c() {
+  local out rc others crate
+  out="$(cargo tree --workspace --locked --all-features --target all -e normal,build \
+    -i cc --depth 1 --prefix none 2>&1)"; rc=$?
+  if ((rc != 0)); then
+    if grep -q 'did not match any packages' <<< "$out"; then
+      echo "no crate compiles C code"
+      return 0
+    fi
+    echo "$out" >&2
+    return 1
+  fi
+  others="$(tail -n +2 <<< "$out" | awk '{print $1}' | sort -u | grep -vx 'ring')"
+  if [[ -n "$others" ]]; then
+    echo "check-build: crates other than ring depend on cc and compile C code" \
+      "(SEC-no-system-libraries §2):" >&2
+    while IFS= read -r crate; do echo "  $crate"; done <<< "$others" >&2
+    return 1
+  fi
+  echo "only ring compiles C code"
+}
+
+# role_tests — the composition root built for each role alone.
+role_tests() {
+  local role
+  for role in edge hub; do
+    echo "--- role $role"
+    cargo test -p imedge-node --locked --no-default-features --features "$role" || return 1
+  done
+}
+
+# static_release — the release binary of each musl target links no shared library
+# (SEC-no-system-libraries §1). ldd reads the x86_64 binary; readelf reads both, since ldd cannot
+# run a binary of another architecture.
+static_release() {
+  local target bin dynamic
+  for target in "${RELEASE_TARGETS[@]}"; do
+    cargo build --release --locked --target "$target" -p imedge-node || return 1
+    bin="${CARGO_TARGET_DIR:-target}/$target/release/$BINARY"
+    dynamic="$(ldd "$bin" 2>&1)"
+    if ! grep -qE 'statically linked|not a dynamic executable' <<< "$dynamic"; then
+      echo "check-build: ldd finds shared libraries in $bin:" >&2
+      echo "$dynamic" >&2
+      return 1
+    fi
+    if grep -q '(NEEDED)' <<< "$(readelf -d "$bin")" \
+      || grep -q 'INTERP' <<< "$(readelf -lW "$bin")"; then
+      echo "check-build: $bin names a shared library or a program interpreter" >&2
+      return 1
+    fi
+    echo "$bin links no shared library"
+  done
+}
+
+step "Formatting" cargo fmt --all --check
+step "Dependency gates (cargo deny)" cargo deny check
+step "Only ring compiles C code" only_ring_compiles_c
+step "Lints (clippy)" cargo clippy --workspace --all-targets --locked -- -D warnings
+step "Build" cargo build --workspace --locked
+step "Tests" cargo test --workspace --locked
+step "Tests of each role" role_tests
+step "Static release binaries" static_release
+echo "Build, tests, lints, and dependency gates passed."

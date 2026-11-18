@@ -1,0 +1,19 @@
+[Unit]
+Description=IMEdge node
+Documentation=https://github.com/im-edge
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/imedge run --config /etc/imedge/node.toml
+User=imedge
+Group=imedge
+SyslogIdentifier=imedge
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

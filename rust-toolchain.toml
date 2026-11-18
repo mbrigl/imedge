@@ -1,0 +1,7 @@
+# The one Rust toolchain of the project (OPS-rust-stable-cargo §1, §2): the current stable release,
+# with the musl targets of the release binaries for x86_64 and aarch64 (SEC-no-system-libraries).
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+profile = "minimal"

@@ -20,6 +20,10 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
+[*.rs]
+# rustfmt's indentation.
+indent_size = 4
+
 [*.md]
 # Two trailing spaces are a hard line break in Markdown — trimming them changes the rendering.
 trim_trailing_whitespace = false

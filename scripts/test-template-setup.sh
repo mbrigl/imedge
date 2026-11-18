@@ -367,8 +367,17 @@ if ((listed == ${#unwritten[@]})); then pass
 else fail "--open lists $listed sections of the specification, and ${#unwritten[@]} still read '…'"; fi
 # Steps 6 and 7: open on the scaffold, closed by a job of the project's own, by commands that
 # are all "none", and by a golden path named under Building blocks.
+# The scaffold's state is a fixture of its own: a project past steps 6 and 7 runs this self-test
+# until the close removes it.
+d="$work/steps-6-7-open"
+mkdir -p "$d/.github/workflows" "$d/docs"
+printf '%s\n' '- **Build:** TODO' > "$d/README.md"
+printf 'jobs:\n  docs:\n    runs-on: ubuntu-latest\n  shell:\n    runs-on: ubuntu-latest\n' \
+  > "$d/.github/workflows/checks.yml"
+printf '## Building blocks\n\n- **<Part>** — what it is responsible for.\n' > "$d/docs/ARCHITECTURE.md"
 for l in "step 6: .github/workflows/checks.yml has no job" "step 7: docs/ARCHITECTURE.md names no golden path"; do
-  if [[ "$open" == *"$l"* ]]; then pass; else fail "--open on the scaffold does not list: $l"; fi
+  if [[ "$(open_toolchain "$d"; open_golden_path "$d")" == *"$l"* ]]; then pass
+  else fail "--open on the scaffold does not list: $l"; fi
 done
 d="$(copy steps-6-7)"
 awk '/^  shell:$/ { print "  build:"; print "    runs-on: ubuntu-latest" } { print }' \
