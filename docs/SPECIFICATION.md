@@ -116,8 +116,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   change stream format, the compatibility contract of the local socket, and the RRD file format
   stay as the PHP project defines them at the commits named in
   [`reference/README.md`](reference/README.md).
-- The Rust hub keeps the central inventory in PostgreSQL; the MySQL database of a PHP hub is
-  imported once when its site switches.
+- The Rust hub keeps the central inventory in a schema of its own on PostgreSQL, MySQL, or MariaDB,
+  as the operator chooses; the MySQL database of a PHP hub is imported once when its site
+  switches.
 - The Icinga Web 2 module uses the management interface over REST before the first hub switches;
   that change lies in the module's own repository.
 - The local socket stays at `/run/imedge/node.sock`, the service name stays `imedge`.
