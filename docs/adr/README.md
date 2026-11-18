@@ -107,7 +107,7 @@ is the table a session reads.
 | [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md) | The code is shaped as ports and adapters | all crates under crates/ | 🟡 proposed |
 | [ARC-protocol-neutral-scenarios](ARC-protocol-neutral-scenarios.md) | Scenarios separate source, mapping, and destination | scenarios, collectors, and the mapping in the domain | 🟡 proposed |
 | [ARC-roles-by-composition](ARC-roles-by-composition.md) | Edge, hub, and all-in-one are compositions of one codebase | crates/imedge-node and the node configuration | 🟡 proposed |
-| [DAT-central-store-postgresql](DAT-central-store-postgresql.md) | The hub keeps the central inventory in PostgreSQL | the inventory repository, the configuration source, their schema and migrations, and the import from the MySQL database of a PHP hub | 🟡 proposed |
+| [DAT-central-store-own-schema](DAT-central-store-own-schema.md) | The hub keeps the central inventory in a schema of its own on PostgreSQL or MySQL | the inventory repository, the configuration source, their schema and migrations, and the import from the MySQL database of a PHP hub | 🟡 proposed |
 | [DAT-embedded-store-replaces-redis](DAT-embedded-store-replaces-redis.md) | An embedded store replaces Redis | the state store, the change stream, and messaging between components | 🟡 proposed |
 | [DAT-flows-only-aggregated](DAT-flows-only-aggregated.md) | Flows are kept only as aggregated measurements | flow collectors and flow data | 🟡 proposed |
 | [DAT-metrics-stay-local](DAT-metrics-stay-local.md) | Measurements stay on the node that collects them | the measurement path from collectors to the metric store | 🟡 proposed |

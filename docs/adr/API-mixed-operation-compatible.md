@@ -9,9 +9,10 @@
 
 PHP and Rust nodes run in one mesh until the last site has switched. Each site switches all its
 nodes at once ([OPS-switch-site-at-once](OPS-switch-site-at-once.md)), so a Rust hub serves PHP
-edge nodes of sites that have not switched yet. The Rust hub keeps the central inventory in
-PostgreSQL ([DAT-central-store-postgresql](DAT-central-store-postgresql.md)), so the MySQL schema
-is not a shared interface. G-3, G-4, and G-6 compare with the PHP behaviour.
+edge nodes of sites that have not switched yet. The Rust hub keeps the central inventory in a
+schema of its own
+([DAT-central-store-own-schema](DAT-central-store-own-schema.md)), so the MySQL schema of the PHP
+project is not a shared interface. G-3, G-4, and G-6 compare with the PHP behaviour.
 
 ## Decision
 
@@ -24,7 +25,7 @@ PHP project.
 4. RRD files keep their format and their paths.
 
 **Out of scope:** the central database schema, which
-[DAT-central-store-postgresql](DAT-central-store-postgresql.md) decides.
+[DAT-central-store-own-schema](DAT-central-store-own-schema.md) decides.
 
 ## Latitude
 
@@ -33,8 +34,8 @@ None.
 ## Alternatives considered
 
 - **A new protocol for Rust nodes** — splits the mesh during the migration.
-- **Keep the MySQL schema as a shared interface** — the maintainer chose PostgreSQL for the Rust
-  hub; the Icinga Web 2 module moves to REST instead of reading the database.
+- **Keep the MySQL schema as a shared interface** — the maintainer chose a schema of its own for
+  the Rust hub; the Icinga Web 2 module moves to REST instead of reading the database.
 
 ## Sources / Prior art
 

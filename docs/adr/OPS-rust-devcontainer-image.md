@@ -9,8 +9,8 @@
 
 Agents and humans work inside the Dev Container. The work needs Rust with musl targets, a C
 compiler for `ring`, and services for tests: an SNMP simulator, rrdcached and rrdtool, MariaDB
-for the PHP node of the baseline, and PostgreSQL for the Rust hub. The container has no access
-to the host's Docker daemon
+for the PHP node of the baseline and for the Rust hub, and PostgreSQL for the Rust hub. The
+container has no access to the host's Docker daemon
 ([NUC-container-hides-host-daemon](NUC-container-hides-host-daemon.md)).
 
 ## Decision

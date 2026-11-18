@@ -10,8 +10,8 @@
 The specification expected PHP and Rust nodes to run side by side for a long mixed operation. The
 maintainer chose a short mixed operation: each site switches completely. Edge nodes of sites not
 yet switched still reach the hub through the mesh, so the mesh stays compatible
-([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). The hub moves to PostgreSQL
-by an import ([DAT-central-store-postgresql](DAT-central-store-postgresql.md)).
+([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). The hub moves to a schema of
+its own by an import ([DAT-central-store-own-schema](DAT-central-store-own-schema.md)).
 
 ## Decision
 
