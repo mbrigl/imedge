@@ -1,4 +1,4 @@
-# Glossary — <Project Name>
+# Glossary — IMEdge Node (Rust)
 
 > The **vocabulary** of this project: the terms everyone, humans and agents alike, uses in code,
 > comments, documentation, and ADRs. It defines words and decides nothing. Whoever resolves a term
@@ -12,5 +12,68 @@ to invent.
 List each synonym under _Avoid:_ as one to three words, without prose around them. A synonym
 inside a longer term of this glossary, such as "shape" in **Node shape**, is no synonym there.
 
-- **<Term>** — what it is, in one or two sentences.
-  _Avoid:_ <the synonyms not used here>.
+- **Node** — One running IMEdge program on one host, identified by a UUID and a name.
+  _Avoid:_ datanode, daemon.
+- **Node role** — The set of adapters a node runs: edge, hub, or all-in-one.
+  _Avoid:_ node type.
+- **Edge node** — A node close to the devices that polls and receives data, keeps measurements
+  locally, and forwards inventory changes.
+  _Avoid:_ satellite, poller.
+- **Hub node** — A node that keeps the central inventory, distributes configuration, and
+  connects Icinga.
+  _Avoid:_ master, central node.
+- **Mesh** — The network of nodes connected by peer links, with routing across several hops.
+- **Peer link** — An mTLS connection between two nodes that carries remote procedure calls in
+  JSON-RPC over netstrings.
+  _Avoid:_ RPC connection.
+- **Node certificate** — The X.509 certificate of a node, carrying its UUID and its roles.
+- **Certificate role** — A permission in a node certificate: peer, control, or admin.
+  _Avoid:_ permission extension.
+- **Enrollment** — The first issue of a node certificate against a one-time token.
+- **Management port** — The one abstract interface through which anything outside a node uses
+  it.
+  _Avoid:_ node API.
+- **Compat RPC** — The adapter that offers the PHP node's JSON-RPC methods on the local socket,
+  for Icinga Web 2 and the PHP nodes.
+  _Avoid:_ legacy API.
+- **Compatibility contract** — The recorded requests and responses of the PHP node that the
+  compat RPC must reproduce.
+- **Mixed operation** — The period in which PHP nodes and Rust nodes run in one mesh.
+- **Target** — A device or service that a node queries, with its address and its credential.
+  _Avoid:_ SNMP agent.
+- **Credential** — The secret data needed to query a target, such as an SNMP community or SNMPv3
+  user keys.
+- **Tenant** — The owner of a set of targets, inventory, and measurements, kept apart from other
+  tenants.
+  _Avoid:_ customer.
+- **Scenario** — A definition of what to collect: a source, a mapping, and a destination.
+  _Avoid:_ poll task.
+- **Source** — The protocol part of a scenario: which request or subscription, against what, how
+  often.
+- **Mapping** — The part of a scenario that turns raw values into fields, including conversions.
+  _Avoid:_ data mangler.
+- **Collector** — An adapter that obtains raw values; a poll collector asks on a schedule, a push
+  receiver listens.
+- **Measurement** — One timestamped numeric value of a metric.
+  _Avoid:_ data point.
+- **Metric store** — The rrdcached-backed store of measurements on a node.
+  _Avoid:_ RRD store.
+- **Inventory** — The structured state of targets: systems, hardware entities, interfaces,
+  software, neighbours.
+- **Inventory record** — One row of inventory with its key and checksum.
+  _Avoid:_ table entry.
+- **State store** — The embedded store on a node that holds inventory records and the change
+  stream.
+  _Avoid:_ Redis tables.
+- **Change stream** — The ordered log of inventory changes of one node.
+  _Avoid:_ DB stream.
+- **Stream position** — The place in a change stream up to which a reader has processed changes.
+- **Discovery** — The scan of address ranges for targets that answer.
+  _Avoid:_ scan job.
+- **Discovery job** — One running or finished discovery with its results.
+- **Recorded walk** — A file of SNMP responses captured from a real device, replayed by a
+  simulator in tests.
+  _Avoid:_ snmprec, fixture walk.
+- **Baseline** — The measured performance of the PHP node that Q-1 compares against.
+- **Shadow operation** — PHP and Rust nodes querying the same targets into separate stores, for
+  comparison.

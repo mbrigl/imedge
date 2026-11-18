@@ -1,7 +1,9 @@
 {
-  "name": "NUC DevContainer",
+  "name": "IMEdge Rust DevContainer",
 
-  "image": "mcr.microsoft.com/devcontainers/base:debian",
+  // The Rust image of Dev Containers on Debian trixie carries rustup, cargo, and the stable
+  // toolchain (OPS-rust-devcontainer-image §1).
+  "image": "mcr.microsoft.com/devcontainers/rust:1-trixie",
   // No workspaceFolder or workspaceMount: the default, /workspaces/<directory name>, keeps each
   // project under a path of its own, and an agent keys its memory by the path
   // (NUC-container-hides-host-daemon §5).
@@ -14,8 +16,14 @@
   // exactly one of the two is non-empty, so concatenating both yields the home directory on every
   // host (the pattern the Dev Containers documentation recommends).
   "mounts": [
-    "source=${localEnv:HOME}${localEnv:USERPROFILE}/.claude,target=/home/vscode/.claude,type=bind"
+    "source=${localEnv:HOME}${localEnv:USERPROFILE}/.claude,target=/home/vscode/.claude,type=bind,z"
   ],
+
+  // /tmp as a tmpfs with the sticky, world-writable mode 1777. Rootless Podman (buildah 1.43)
+  // commits the layer of the last Feature with /tmp as 0755, so the remote user cannot write
+  // there and the Dev Containers attach fails at `mkdir /tmp/.X11-unix`. A tmpfs restores the
+  // mode on every start, whatever the image layers hold; Docker accepts the same flag.
+  "runArgs": ["--tmpfs", "/tmp:rw,exec,nosuid,nodev,mode=1777"],
 
   "shutdownAction": "stopContainer",
 
@@ -40,8 +48,11 @@
   // Runs inside the container once it is created. ShellCheck comes from the base image's signed
   // Debian archive, so the pre-push hook runs the shell lint CI runs; without it the lint skips
   // itself locally.
+  // The other packages are the test services of OPS-rust-devcontainer-image §2 and §3: the musl
+  // linker, rrdtool and rrdcached, the net-snmp tools, MariaDB, and the SNMP simulator.
   "postCreateCommand": {
-    "shellcheck": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck"
+    "apt": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck musl-tools rrdtool rrdcached snmp mariadb-server pipx && pipx install snmpsim",
+    "rust": "rustup target add x86_64-unknown-linux-musl && cargo install --locked cargo-deny"
   },
 
   // DevContainer Features layered on top of the base image. The container intentionally has NO

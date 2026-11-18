@@ -1,4 +1,4 @@
-# Architecture — <Project Name>
+# Architecture — IMEdge Node (Rust)
 
 > The system **as it stands today**: the parts it is built from, what each is responsible for, and
 > how they fit together. It holds no rule and no decision. It names the ADR behind each structural
@@ -16,7 +16,15 @@
 What sits outside the system and what crosses its boundary. A diagram earns its place here more
 than anywhere else, and none beats one that has stopped being true.
 
-TODO — fill in once the system has a boundary worth drawing.
+No code exists yet. The PHP node that this project replaces, and the interfaces it keeps, are
+described in [`reference/README.md`](reference/README.md). The structure the code takes is
+proposed in [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
+[ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way there is the plan under
+[`plan/rust-migration/`](plan/rust-migration/spec.md).
+
+Outside the system, once built: monitored devices (SNMP and further protocols), PHP nodes of the
+same mesh during the mixed operation, the central MySQL database, rrdcached and rrdtool, Icinga 2,
+Icinga Web 2, and further clients of the REST interface.
 
 ## Building blocks
 

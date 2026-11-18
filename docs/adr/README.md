@@ -89,7 +89,8 @@ The category of an identifier says what its decision is about
 
 The project's own follow here, each in the same form with one line on what it holds:
 
-None yet.
+- **ARC** — the structure of the code and of the running node: shape, roles, scenarios.
+- **DAT** — where data lives and how it flows: measurements, inventory, change streams, flows.
 
 **Status legend:** 🟢 accepted · 🟡 proposed · 🔴 rejected · ⚪ superseded
 
@@ -98,7 +99,25 @@ None yet.
 The decisions in force: accepted, and proposed ones that bind the work implementing them. This
 is the table a session reads.
 
-None yet.
+| ADR | Title | Applies to | Status |
+|-----|-------|------------|--------|
+| [API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md) | Icinga Web 2 is served by a compat RPC adapter | the compat RPC adapter and the local socket /run/imedge/node.sock | 🟡 proposed |
+| [API-mixed-operation-compatible](API-mixed-operation-compatible.md) | Wire protocol, schema, and RRD files stay compatible | the mesh protocol, the central MySQL schema, change stream positions, and RRD files | 🟡 proposed |
+| [API-versioned-rest-management](API-versioned-rest-management.md) | The management port is offered as a versioned REST interface | the REST adapter and the management port | 🟡 proposed |
+| [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md) | The code is shaped as ports and adapters | all crates under crates/ | 🟡 proposed |
+| [ARC-protocol-neutral-scenarios](ARC-protocol-neutral-scenarios.md) | Scenarios separate source, mapping, and destination | scenarios, collectors, and the mapping in the domain | 🟡 proposed |
+| [ARC-roles-by-composition](ARC-roles-by-composition.md) | Edge, hub, and all-in-one are compositions of one codebase | crates/imedge-node and the node configuration | 🟡 proposed |
+| [DAT-embedded-store-replaces-redis](DAT-embedded-store-replaces-redis.md) | An embedded store replaces Redis | the state store, the change stream, and messaging between components | 🟡 proposed |
+| [DAT-flows-only-aggregated](DAT-flows-only-aggregated.md) | Flows are kept only as aggregated measurements | flow collectors and flow data | 🟡 proposed |
+| [DAT-metrics-stay-local](DAT-metrics-stay-local.md) | Measurements stay on the node that collects them | the measurement path from collectors to the metric store | 🟡 proposed |
+| [OPS-actions-by-major-tag](OPS-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | .github/workflows/ | 🟡 proposed |
+| [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md) | Claude Code implements, a fresh session reviews, a human merges | every change and every session in this repository | 🟡 proposed |
+| [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md) | Each port has one chosen crate | the adapter crates and their dependencies | 🟡 proposed |
+| [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | 🟡 proposed |
+| [OPS-rust-stable-cargo](OPS-rust-stable-cargo.md) | Rust stable with Cargo, clippy, rustfmt, and cargo-deny | all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh | 🟡 proposed |
+| [SEC-device-access-read-only](SEC-device-access-read-only.md) | Collectors only read from monitored devices | every collector that talks to a monitored device | 🟡 proposed |
+| [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) | Peer links verify node identity and roles in the certificate | peer links, node certificates, the CA, and every remote procedure call | 🟡 proposed |
+| [SEC-no-system-libraries](SEC-no-system-libraries.md) | Rust before C, and no system libraries | every dependency in Cargo.toml and Cargo.lock | 🟡 proposed |
 
 ### Superseded and rejected
 

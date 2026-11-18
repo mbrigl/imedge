@@ -1,0 +1,34 @@
+# Ticket: Show a Rust node in Icinga Web 2
+
+## What to build
+
+An operator sees a Rust node in Icinga Web 2 like a PHP node: name, connections, listeners,
+features, and routes. The management port gets the node use cases; the compat RPC adapter offers the
+`node.*` methods of the contract on the local socket and forwards calls to remote nodes. The method
+that loads features over RPC is answered with a defined error. The command line uses the same
+socket.
+
+## Acceptance criteria
+
+- [ ] Given the compatibility suite, when it runs against the Rust node, then every `node.*` case
+      passes.
+- [ ] Given `node.enableFeature`, when it is called, then a defined error returns and nothing is
+      loaded.
+- [ ] Given Icinga Web 2 connected to the socket, when the node views are opened, then they show the
+      Rust node; screenshots are attached to the pull request.
+
+## Read first
+
+- Touches: `crates/imedge-adapter-compat/`, `crates/imedge-app/`, `crates/imedge-node/`
+- [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md).
+- Glossary: **Management port**, **Compat RPC**.
+
+## Blocked by
+
+- docs/plan/rust-migration/03-compat-contract.md
+- docs/plan/rust-migration/06-mesh-and-pki.md
+
+## Mode
+
+with the human: it touches the compatibility contract, which
+[OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md) keeps with the human.

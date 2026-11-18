@@ -1,0 +1,29 @@
+# Ticket: Store Icinga performance data on the hub
+
+## What to build
+
+An operator keeps the Icinga performance data in RRD files on a Rust hub, as the PHP metrics feature
+does. A receiver reads the performance data spool, another follows the event stream of the Icinga
+API; both write to a metric store of the hub. One optional export path follows the decision taken
+in the first ticket.
+
+## Acceptance criteria
+
+- [ ] Given the same performance data, when both hubs process it, then the RRD files hold the same
+      values.
+- [ ] Given the Icinga API restarting, when the receiver reconnects, then the spool processing loses
+      nothing.
+
+## Read first
+
+- Touches: `crates/imedge-adapter-icinga/`, `crates/imedge-app/`
+- [DAT-metrics-stay-local](../../adr/DAT-metrics-stay-local.md).
+- The metric store of the metric store ticket: the sink to reuse.
+
+## Blocked by
+
+- docs/plan/rust-migration/13-metric-store.md
+
+## Mode
+
+with the human: the export path depends on a decision of the first ticket.
