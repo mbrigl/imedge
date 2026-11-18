@@ -8,8 +8,9 @@
 ## Context
 
 Agents and humans work inside the Dev Container. The work needs Rust with musl targets, a C
-compiler for `ring`, and services for tests: an SNMP simulator, rrdcached and rrdtool, and MySQL
-or MariaDB. The container has no access to the host's Docker daemon
+compiler for `ring`, and services for tests: an SNMP simulator, rrdcached and rrdtool, MariaDB
+for the PHP node of the baseline, and PostgreSQL for the Rust hub. The container has no access
+to the host's Docker daemon
 ([NUC-container-hides-host-daemon](NUC-container-hides-host-daemon.md)).
 
 ## Decision
@@ -18,10 +19,12 @@ We will base the Dev Container on the Rust image of Dev Containers and run test 
 processes inside it.
 
 1. The image is `mcr.microsoft.com/devcontainers/rust` on its major version tag with Debian trixie.
-2. The postCreateCommand installs musl-tools, rrdtool, rrdcached, snmp, mariadb-server, pipx, and
-   shellcheck from the Debian archive.
-3. The postCreateCommand installs snmpsim with pipx and cargo-deny with Cargo.
-4. Test services run as processes inside the container, never as containers of the host.
+2. The postCreateCommand installs musl-tools, rrdtool, rrdcached, snmp, mariadb-server,
+   postgresql, pipx, and shellcheck from the Debian archive.
+3. The PHP node, its Redis instances, and its PHP runtime run inside the container for the
+   baseline and the comparison tests.
+4. The postCreateCommand installs snmpsim with pipx and cargo-deny with Cargo.
+5. Test services run as processes inside the container, never as containers of the host.
 
 **Out of scope:** a separate benchmark host for the baseline of Q-1.
 
