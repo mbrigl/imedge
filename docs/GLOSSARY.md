@@ -22,6 +22,14 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Hub node** — A node that keeps the central inventory, distributes configuration, and
   connects Icinga.
   _Avoid:_ master, central node.
+- **Port** — A trait of the application crate through which a use case reaches something outside
+  the domain, such as the service manager.
+- **Adapter** — A crate `imedge-adapter-<name>` that implements one or more ports for one
+  technology.
+- **Composition root** — The crate `imedge-node`, which wires adapters to ports for the node role.
+- **PHP feature** — A part of the PHP node that its configuration enables, such as snmp, metrics,
+  or inventory; the import keeps the settings of each under `[features.<name>]`. Not a Cargo
+  feature, which selects the node roles a build carries.
 - **Mesh** — The network of nodes connected by peer links, with routing across several hops.
 - **Peer link** — An mTLS connection between two nodes that carries remote procedure calls in
   JSON-RPC over netstrings.

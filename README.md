@@ -61,22 +61,39 @@ coding agents who carry out the migration. The problem statement and goals live 
 
 ## Build, Test & Run
 
-<!-- Fill in once the toolchain is chosen. This section is the single source for
-     build/test/lint/run commands; both humans and agents rely on it, and the rule file names
-     it. -->
+The commands of [OPS-rust-stable-cargo](docs/adr/OPS-rust-stable-cargo.md), with the toolchain
+that [`rust-toolchain.toml`](rust-toolchain.toml) pins through rustup.
+[`scripts/check-build.sh`](scripts/check-build.sh) runs all of them, the dependency gates of
+[SEC-no-system-libraries](docs/adr/SEC-no-system-libraries.md) and the static release builds
+included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 
-- **Build:** TODO <!-- e.g. `make build` -->
-- **Test:** TODO <!-- e.g. `make test` -->
-- **Lint:** TODO <!-- e.g. `make lint` -->
-- **Run:** TODO <!-- e.g. `make run` -->
+- **Build:** `cargo build --workspace --locked`
+- **Test:** `cargo test --workspace --locked`
+- **Lint:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and
+  `cargo deny check`
+- **Run:** `cargo run -p imedge-node -- run --config <file>`; a configuration comes from
+  `imedge init` or `imedge import-php`
+- **Package:** `packaging/build-rpm.sh x86_64` or `packaging/build-rpm.sh aarch64` builds the RPM
+  into `target/rpm/`
 
 ## Usage
 
-<!-- Once there is something to use, show how to use the built software: the primary commands or
-     API, a minimal example, and the expected output. Keep build/test/run mechanics in the section
-     above; this section is about using the result, not producing it. -->
+The program `imedge` runs the node as the service `imedge`, configured by one TOML file,
+`/etc/imedge/node.toml`. The RPM creates that file with a new UUID on its first installation,
+unless the configuration of a PHP node is present. Then the operator imports it:
 
-TODO — show a minimal example of using the project.
+```console
+$ imedge import-php --home /var/lib/imedge --output /etc/imedge/node.toml
+$ systemctl start imedge
+```
+
+The import reads `node.json`, the enabled PHP features and their settings, the registered metric
+stores, and `IMEDGE_SOCKET` of the unit's environment files. It refuses a field it has no place
+for. The node role follows from the PHP features: with the inventory feature, enabled or holding
+settings, the node is all-in-one, otherwise edge; `--role` overrides it, and an edge node that
+would hold the inventory's database credentials is refused. `--output` writes a new file readable
+by the group `imedge` of the service; `--group` names another. `imedge run` reports readiness to
+systemd and stops on SIGTERM.
 
 ## Template
 

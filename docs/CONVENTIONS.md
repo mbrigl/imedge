@@ -23,4 +23,13 @@ skimmed. The design revision drops what prevented nothing
   checks is held to the same cases. A case expects a key, a rule identifier and a reason word that
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
-- **<Convention>** — what is done, and why.
+- **Pure utility crates** — `serde`, `thiserror`, `uuid`: the only crates the domain crate and
+  the application crate depend on besides each other. They compute and perform no I/O, so domain
+  tests stay exact and fast. The structural test `crates/imedge-node/tests/architecture.rs` reads
+  the crates named before the colon of this entry, so a crate joins by its name there
+  ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md), *Latitude*).
+- **A test that depends on the role checks what the build carries** — a test of the composition
+  root asks `composition::built_roles()` instead of assuming the default `all-in-one`, since the
+  build script also runs the tests with the `edge` and the `hub` feature alone.
+- **The import refuses what it cannot carry** — the import of a PHP node's configuration fails on a
+  field it has no place for instead of dropping it, so an operator never loses a setting silently.

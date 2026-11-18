@@ -16,10 +16,11 @@
 What sits outside the system and what crosses its boundary. A diagram earns its place here more
 than anywhere else, and none beats one that has stopped being true.
 
-No code exists yet. The PHP node that this project replaces, and the interfaces it keeps, are
-described in [`reference/README.md`](reference/README.md). The structure the code takes is
-proposed in [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
-[ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way there is the plan under
+The code is the Cargo workspace under `crates/`: a node that starts, reports readiness to systemd,
+and stops, and the import of a PHP node's configuration. The PHP node that this project replaces,
+and the interfaces it keeps, are described in [`reference/README.md`](reference/README.md). The
+structure follows [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
+[ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
 [`plan/rust-migration/`](plan/rust-migration/spec.md).
 
 Outside the system, once built: monitored devices (SNMP and further protocols), PHP nodes of the
@@ -32,14 +33,47 @@ The parts the system is made of, each with one responsibility, named in the voca
 [`GLOSSARY.md`](GLOSSARY.md). One level deep, deeper only where the size of a part earns it. The
 golden path and the test pattern an agent copies from are named here.
 
-- **<Part>** — what it is responsible for, what it deliberately does not do, and the ADR that
-  put it there.
-
-TODO — fill in once there is more than one part.
+- **`imedge-domain`** — the models of the node, today its identity and its node role. It performs
+  no I/O and depends on pure utility crates only
+  ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
+- **`imedge-app`** — the use cases and the port traits. Today one use case, `run_node`, and two
+  ports: `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`,
+  awaited in between.
+- **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
+  of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT. Every further adapter is a
+  crate `imedge-adapter-<name>` of its own and depends on `imedge-app`, never on another adapter.
+- **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
+  file, refuses a role the build does not carry and an edge node that holds hub-only settings,
+  wires the adapters of the node role in `composition::run`, and translates the configuration of
+  a PHP node (`import-php`). The Cargo features `edge`, `hub`, and `all-in-one` select the roles a
+  build carries ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)); the configuration
+  names one of them.
+- **`packaging/`** — the RPM `imedge-node-rust`: the static binary as `/usr/bin/imedge`, the
+  service `imedge` of type notify, and the socket directory `/run/imedge`.
+- **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
+  [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
+  [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
+  on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library.
+- **Golden path** — the run of the node through every layer: the use case `run_node` in
+  `crates/imedge-app/src/run.rs` calls its ports, `crates/imedge-adapter-systemd` implements them,
+  and `composition::run` in `crates/imedge-node/src/composition.rs` wires them; `main.rs` only
+  parses the command line and calls it. Its test pattern: the use case is tested with
+  fakes of its ports beside its code, the adapter against a real socket beside its code, and the
+  program as a process in `crates/imedge-node/tests/service.rs`. The structural test of the shape
+  is `crates/imedge-node/tests/architecture.rs`; it reads `cargo metadata`.
 
 ## How it runs
 
-The few paths worth following end to end, such as a request, a job, or a build, and where state
-lives between them. Only what a newcomer would otherwise reconstruct from code.
+systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user `imedge`. The
+program loads the file and refuses a role the build does not carry and an edge node with the
+settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
+handlers, sends `READY=1` with a status line to `NOTIFY_SOCKET`, and waits. On SIGTERM it sends
+`STOPPING=1` and exits with 0. The node holds no state between runs yet.
 
-TODO — fill in once there is more than one part to connect.
+The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
+`imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links
+under `features-enabled/`, the settings under `feature/`, each registered metric store, and
+`IMEDGE_SOCKET` of the unit's environment files. The settings of the PHP features and metric
+stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`, until the
+ticket of each reads them. Both commands write a new file of mode 0640 owned by the group
+`imedge`, which the service runs as.
