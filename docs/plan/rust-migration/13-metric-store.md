@@ -33,5 +33,5 @@ contract follow. Paths and locale of rrdtool are configuration.
 
 ## Mode
 
-with the human: it touches the compatibility contract, which
-[OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md) keeps with the human.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md); the
+review checks the RRD files against the PHP node.

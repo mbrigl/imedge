@@ -28,5 +28,6 @@ the mapping of the domain. Destinations keep the tables, columns, and metrics of
 
 ## Mode
 
-with the human: the five scenarios that exist only in PHP need judgement on behaviour the PHP code
-leaves implicit.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md). The
+session decides behaviour the PHP code leaves implicit and names each such decision in the doubts of
+its hand-off. Stop before `scenarios.json` is translated while the licence is unsettled.

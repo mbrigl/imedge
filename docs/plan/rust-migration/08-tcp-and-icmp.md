@@ -32,4 +32,5 @@ the metric store ticket.
 
 ## Mode
 
-with the human: it lays down the scenario model that every later collector copies.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md); it lays
+down the scenario model, which the review weighs for every later collector.

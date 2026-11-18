@@ -11,30 +11,32 @@ node without breaking Icinga Web 2, the central database, and the other nodes of
 
 ## Solution
 
-Operators replace PHP nodes one by one with a Rust node that collects the same data, stores more
-measurements per second, and runs as one program per host. Icinga Web 2, the central database, the
-RRD files, and the remaining PHP nodes keep working during the whole migration. Afterwards, clients
+Operators switch their sites one at a time from PHP to a Rust node that collects the same data,
+stores more measurements per second, and runs as one program per host. The hub moves to PostgreSQL
+by a one-time import. The RRD files and the PHP nodes of sites not yet switched keep working
+during the whole migration; Icinga Web 2 moves to the REST interface before the first hub
+switches. Afterwards, clients
 use a versioned REST interface, and further collection techniques plug in as adapters.
 
 ## Existing behaviour
 
-The PHP node at the commits of [`reference/README.md`](../../reference/README.md) is the
-behaviour to keep. No test pins it yet: the first tickets record it as a measured baseline, a
-compatibility contract suite, a protocol description, a frozen schema, and recorded walks per
-scenario. Every later ticket is tested against them. Existing data moves as follows: RRD files are
-reused in place; the central database keeps its schema; a Rust node starts its change stream above
-the last position the hub stored for it, or a full comparison by checksums runs; configuration is
-imported by a command.
+The PHP node at the commits of [`reference/README.md`](../../reference/README.md) is the behaviour
+to keep. No test pins it yet: the first tickets record it as a measured baseline, a compatibility
+contract suite, a protocol description, a schema description, and recorded walks per scenario. Every
+later ticket is tested against them. Existing data moves as follows: RRD files are reused in place;
+the central MySQL database is imported into PostgreSQL once per hub; a Rust node starts its change
+stream above the last position the hub stored for it, or a full comparison by checksums runs;
+configuration is imported by a command.
 
 ## Goals served
 
-- G-1, G-2, G-3, G-4, G-5, G-6, G-7, G-8, G-9
-- Q-1, Q-2, Q-3, Q-4, Q-5
+- G-1, G-2, G-3, G-4, G-5, G-6, G-7, G-8, G-9, G-10
+- Q-1, Q-2, Q-3, Q-4, Q-5, Q-6
 
 ## User stories
 
-1. As an operator, I want to replace one PHP node with a Rust node, so that I migrate without a
-   downtime of the whole mesh.
+1. As an operator, I want to switch one site at a time from PHP to Rust, so that I migrate without
+   a downtime of the whole mesh.
 2. As an operator, I want Icinga Web 2 to show a Rust node like a PHP node, so that my users notice
    no change.
 3. As an operator, I want a node to store more measurements per second on the same hardware, so
@@ -63,8 +65,14 @@ imported by a command.
   and [ARC-roles-by-composition](../../adr/ARC-roles-by-composition.md).
 - The workspace has a domain crate, an application crate with use cases and port traits, one crate
   per adapter, and the composition root `imedge-node`.
-- Peer links, the schema, change streams, and RRD files stay compatible as
+- Peer links, change streams, and RRD files stay compatible as
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md) decides.
+- The hub keeps the central inventory in PostgreSQL as
+  [DAT-central-store-postgresql](../../adr/DAT-central-store-postgresql.md) decides; sites switch
+  as [OPS-switch-site-at-once](../../adr/OPS-switch-site-at-once.md) decides.
+- REST clients authenticate as [SEC-rest-tokens-per-tenant](../../adr/SEC-rest-tokens-per-tenant.md)
+  decides.
+- An edge node receives SNMP traps and informs, and the hub forwards them to Icinga (G-10).
 - Icinga Web 2 is served by the compat RPC adapter of
   [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md).
 - Measurements follow [DAT-metrics-stay-local](../../adr/DAT-metrics-stay-local.md); inventory
@@ -79,8 +87,8 @@ imported by a command.
 - Dependencies follow [SEC-no-system-libraries](../../adr/SEC-no-system-libraries.md) and
   [OPS-crates-chosen-per-port](../../adr/OPS-crates-chosen-per-port.md).
 - The test environment runs inside the Dev Container as
-  [OPS-rust-devcontainer-image](../../adr/OPS-rust-devcontainer-image.md) decides;
-  whether the PHP node of the baseline runs there or on a separate host is decided with the human.
+  [OPS-rust-devcontainer-image](../../adr/OPS-rust-devcontainer-image.md) decides, the PHP node
+  of the baseline included.
 
 ## Testing decisions
 
@@ -88,13 +96,15 @@ imported by a command.
   golden files from the PHP node.
 - Compatibility is tested at the local socket and at peer links, against the recorded contract and
   against running PHP nodes.
-- Storage is tested at the ports, against rrdcached and MariaDB running in the Dev Container.
+- Storage is tested at the ports, against rrdcached, PostgreSQL, and ClickHouse running in the Dev
+  Container; the import is tested from MariaDB.
 - Throughput is tested by the benchmark that measured the baseline, on the same hardware.
 
 ## Out of scope
 
 - The switch of Icinga Web 2 from direct database access and compat RPC to REST, which lives in
-  another repository.
+  another repository; this work offers every endpoint the module needs, and the rollout waits for
+  the switch.
 - Collection techniques beyond TCP, ICMP, and SNMP.
 - Storage of raw flow records, write operations to devices, and a user interface.
 - High availability of the hub.
@@ -102,6 +112,7 @@ imported by a command.
 ## ADR impact
 
 All proposed ADRs of [`docs/adr/`](../../adr/README.md) bind this work, the `NUC-` base included.
-The first ticket drafts further proposed ADRs for the decisions still open: licence and upstream,
-scale, FIPS, hub availability, databases, duration of the mixed operation, traps, minimum Rust
-version, REST authentication, and the order of further techniques.
+The open decisions were settled with the maintainer on 2026-11-18, as proposed ADRs and a draft
+change of the specification. The licence is settled with the upstream author; until then the run
+stops before files of the PHP repositories are copied. Further collection techniques follow the
+order of the target architecture, section 10, in a plan of their own.

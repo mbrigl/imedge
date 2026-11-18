@@ -32,5 +32,5 @@ by structure. Stream positions in the format of Redis streams are part of the co
 
 ## Mode
 
-with the human: it touches the compatibility contract, which
-[OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md) keeps with the human.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md); the
+review checks the recorded contract against the PHP code.

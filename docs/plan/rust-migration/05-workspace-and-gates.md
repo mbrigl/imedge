@@ -42,9 +42,9 @@ of today.
 
 ## Blocked by
 
-- docs/plan/rust-migration/01-open-decisions.md
+- None (can start immediately)
 
 ## Mode
 
-with the human: it lays down the golden path every later ticket copies, and the template setup steps
-it closes belong to the human.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md). Stop
+at a step of `TEMPLATE-SETUP.md` that needs GitHub or the human's account.

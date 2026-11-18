@@ -2,11 +2,10 @@
 
 ## What to build
 
-An operator can reproduce the performance figures of the PHP node with one command, so that Q-1
-has numbers to compare against. A simulator replays recorded walks; MariaDB, rrdcached, and the PHP
-node run either inside the Dev Container or on a separate host, as the human decides at the start
-of the session. A load generator raises the number of targets until saturation. Every figure of
-Q-1 is measured, with the resource that limits it at saturation.
+An operator can reproduce the performance figures of the PHP node with one command, so that Q-1 has
+numbers to compare against. A simulator replays recorded walks; MariaDB, rrdcached, Redis, and the
+PHP node run inside the Dev Container. A load generator raises the number of targets until
+saturation. Every figure of Q-1 is measured, with the resource that limits it at saturation.
 
 ## Acceptance criteria
 
@@ -21,7 +20,8 @@ Q-1 is measured, with the resource that limits it at saturation.
 
 ## Read first
 
-- Touches: `bench/`, `scripts/`
+- Touches: `bench/`, `scripts/`, `.devcontainer/`
+- [OPS-rust-devcontainer-image](../../adr/OPS-rust-devcontainer-image.md).
 - Q-1 of [`SPECIFICATION.md`](../../SPECIFICATION.md#quality-goals).
 - Glossary: **Baseline**, **Recorded walk**.
 - [`reference/de/zielarchitektur.md`](../../reference/de/zielarchitektur.md), section 8: the figures
@@ -33,5 +33,6 @@ Q-1 is measured, with the resource that limits it at saturation.
 
 ## Mode
 
-with the human: where the PHP node runs is the human's decision, and the hardware of the measurement
-is recorded with them.
+unattended: the PHP node, its services, and the simulator run inside the Dev Container, as
+[OPS-rust-devcontainer-image](../../adr/OPS-rust-devcontainer-image.md) decides; the report names
+the hardware. Stop when the PHP node fails to run in the container.

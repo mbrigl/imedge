@@ -26,4 +26,5 @@ writes the measurements to ClickHouse as well.
 
 ## Mode
 
-with the human: the ClickHouse export needs a target and credentials the human provides.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md); the
+export is tested against a ClickHouse server inside the Dev Container.

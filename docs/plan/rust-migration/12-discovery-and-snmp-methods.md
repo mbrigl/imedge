@@ -27,5 +27,5 @@ stopped, and deleted. The remaining `snmp.*` methods of the contract go through 
 
 ## Mode
 
-with the human: it touches the compatibility contract, which
-[OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md) keeps with the human.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md); the
+review checks the calls against the recorded contract.

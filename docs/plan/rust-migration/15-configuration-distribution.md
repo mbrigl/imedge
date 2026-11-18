@@ -30,5 +30,5 @@ text columns in the database stay until a decision moves them.
 
 ## Mode
 
-with the human: it touches peer links, certificates, credentials, or tenant isolation, which
-[OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md) keeps with the human.
+unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md); the
+review checks credentials and tenant isolation against the threats of the specification.
