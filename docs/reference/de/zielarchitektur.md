@@ -122,7 +122,7 @@ flowchart LR
     B5[Peer-Link\nNetstring, JSON-RPC, mTLS]
     B6[PKI\nrcgen, rustls]
     B7[TCP-Probe]
-    B8[Export\nInfluxDB, Prometheus]
+    B8[Export\nClickHouse]
   end
   A1 & A2 & A3 --> P1
   A4 & A5 & A6 --> P2
@@ -222,7 +222,7 @@ der jeweilige Adapter.
 | InventoryRepository, ConfigSource | sqlx MySQL, **heutiges Schema** inkl. Migrationen | Gebündelte Schreibvorgänge; weitere Datenbanken später als zusätzlicher Adapter |
 | PeerLink | tokio-rustls, Netstring-Codec, JSON-RPC, Distance-Vector-Routing | Strikte mTLS-Prüfung mit Übergangsmodus |
 | CertificateAuthority | x509-cert + p256 (RustCrypto), RSA-Bestand über ring, eigener CA-Speicher oder externe CA (step-ca, Vault) | Rollen als X.509-Erweiterung |
-| Export | InfluxDB, Prometheus Remote-Write | optional |
+| Export | ClickHouse | optional |
 | TCP-Probe | tokio TcpStream | |
 
 ---
@@ -269,7 +269,7 @@ oder ein anderer Node nutzt.
 | Dateien zur Löschung vormerken | Anwendungsfall „Metriken“ | abgedeckt |
 | SNMP-Messwerte (Traffic, Pakete, Fehler …) | Domäne → MetricSink | abgedeckt |
 | Icinga-Perfdata-Spool, Icinga-API-Stream | Ingest-Adapter | abgedeckt |
-| InfluxDB-Export | Export-Adapter | abgedeckt |
+| InfluxDB-Export | Export-Adapter für ClickHouse | ersetzt |
 | Selbstüberwachung | interne Messwerte → MetricSink | abgedeckt, ohne Redis-Zähler |
 
 ### Inventar
@@ -372,7 +372,7 @@ Option, die A7 erfüllt; wo das nur mit Abstrichen geht, steht es in der Spalte 
 | Lokaler Speicher | [redb](https://docs.rs/redb) 4.x | 0 | fjall (LSM, gut bei Schreiblast, jünger), sled (stagniert), rusqlite mit `bundled` (Stufe 1, nach K1 zulässig, aber SQL-Schicht unnötig) | Stabil gepflegt, ACID, MVCC, stabiles Dateiformat | Ein Schreiber je Datenbank: Schreibvorgänge bündeln |
 | MySQL | [sqlx](https://docs.rs/sqlx) 0.9, `mysql` + `tls-rustls-ring-webpki` | 0/1 | mysql_async (ebenfalls Rust, kleinere Verbreitung), diesel (sync, mysqlclient: Stufe 2) | Treiber in reinem Rust, Pool, Transaktionen, Migrationen | MSRV 1.94 (K9); RSA-Auth ohne TLS braucht Feature `mysql-rsa` |
 | RRD | **eigener rrdcached-Client** (Textprotokoll, wenige hundert Zeilen) + rrdtool als Prozess | 0 + extern | rrdcached-client (klein, kaum verbreitet; Proxmox hat ihn kopiert und angepasst), rrd-Crate (librrd, Stufe 2), RRD-Format und Graph-Rendering in Rust neu schreiben | Protokoll ist einfach, volle Kontrolle über Batching. Ein Rust-Ersatz für rrdtool ist nicht ohne Funktionsverlust möglich: web-grapher schickt rrdtool-`graph`-Befehle | rrdtool und rrdcached bleiben externe C-Programme auf dem Hub (wie heute, nicht gelinkt) |
-| HTTP-Client (Icinga-API, InfluxDB) | reqwest 0.13 mit `default-features = false`, `rustls-no-provider`, Provider aus dem Workspace (ring) | 0 + TLS-Provider | Standard-reqwest (zieht aws-lc-rs), native-tls (OpenSSL: Stufe 2) | Verbreitet, Streaming für den Icinga-Event-Stream | Standard-Features ziehen aws-lc-rs an: im Workspace abschalten |
+| HTTP-Client (Icinga-API, ClickHouse) | reqwest 0.13 mit `default-features = false`, `rustls-no-provider`, Provider aus dem Workspace (ring) | 0 + TLS-Provider | Standard-reqwest (zieht aws-lc-rs), native-tls (OpenSSL: Stufe 2) | Verbreitet, Streaming für den Icinga-Event-Stream | Standard-Features ziehen aws-lc-rs an: im Workspace abschalten |
 | REST-Server | axum + utoipa / utoipa-axum | 0 | aide, poem-openapi, actix-web | axum ist tokio-nativ; utoipa ist das verbreitetste OpenAPI-Werkzeug und aktiv gepflegt | – |
 | Mesh-RPC | eigene Schicht: serde_json + tokio-util (Netstring-Codec) | 0 | jsonrpsee (HTTP/WebSocket, kein Netstring-Framing, Rückrufe vom Server schwierig) | Wire-Kompatibilität mit PHP-Nodes, beidseitige Aufrufe | Eigener Code, durch Vertragstests abgesichert |
 | Kompression | lz4_flex | 0 | zstd (C, Stufe 1), ruzstd (reines Rust, Encoder noch eingeschränkt) | Reines Rust, schnell; Kompressionsrate reicht für JSON-Änderungsströme | zstd nur, falls Messungen eine deutlich bessere Rate für langsame WAN-Strecken zeigen |

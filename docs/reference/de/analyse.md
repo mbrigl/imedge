@@ -100,7 +100,7 @@ Bruchanalyse steht in `imedge-zielarchitektur.md`.
 | Metric-Store (RRD) | Sinnvoll und am richtigen Ort: lokal beim abfragenden Node verteilt die Schreiblast | Lokal behalten; nur die Prozesse je Store (eigenes Redis) entfallen |
 | Inventory-Sync, Konfigurationsverteilung | Sinnvoll, falscher Ort | Auf den Hub |
 | Icinga-Perfdata-Spool | Zentrale Funktion | Nur auf dem Hub |
-| InfluxDB-Streamer, InfluxDB-Reste in internen Metriken | Laut TODO zum Entfernen | Einen Exportweg festlegen, Rest streichen |
+| InfluxDB-Streamer, InfluxDB-Reste in internen Metriken | Laut TODO zum Entfernen | Durch einen Export nach ClickHouse ersetzen, Rest streichen |
 | SSH-Feature | Deaktiviert, wirft beim Laden | Streichen, bis gebraucht |
 | Worker-Prozesse, eigene Redis-Instanzen | Nur wegen PHP nötig | Entfällt |
 | `enableFeature` per RPC | Sicherheitsrisiko | Streichen; Features nur per Konfiguration |
@@ -162,7 +162,7 @@ Code bleibt beim Routing, beim Wire-Protokoll und bei den Szenarien.
 | config, json, filesystem | `serde`, `toml`, `serde_json`, std | |
 | ip-list-generator | `ipnet` | |
 | protocol-ntp | `sntpc` | |
-| influxdb-streamer | `reqwest` 0.13 ohne Standard-Features, TLS-Provider ring | Standard-Features ziehen aws-lc-rs an |
+| ClickHouse-Export (ersetzt influxdb-streamer) | `reqwest` 0.13 ohne Standard-Features, TLS-Provider ring | Standard-Features ziehen aws-lc-rs an |
 | redis-runner, redis-tables, redis-utils | entfallen | Embedded-Store, siehe [Redis am Edge](#6-braucht-der-edge-redis) |
 | distance-router | – | Eigener Code, wenige hundert Zeilen |
 
@@ -255,7 +255,7 @@ beim Rewrite direkt umgesetzt.
 | Statisches Feature-Modell + RPC für externe Features | feature.php wird zur Laufzeit inkludiert | Typsicherheit im Kern; externe Features in beliebiger Sprache |
 | Eine Konfigurationsdatei (TOML) | JSON je Feature + Symlink-Verzeichnis | Einfacher zu verwalten und zu validieren |
 | Store-and-Forward | Redis-Streams, Pull durch inventory-feature | Mit Sequenznummern, Backpressure und LZ4-Kompression (lz4_flex, reines Rust) robuster bei schlechten WAN-Leitungen |
-| Zusätzliche Exportwege für Metriken | metrics-feature schreibt RRD lokal über rrdcached | RRD lokal bleibt der Standard (verteilt die Last); optional zusätzlich Prometheus Remote-Write oder OpenTelemetry |
+| Zusätzliche Exportwege für Metriken | metrics-feature schreibt RRD lokal über rrdcached | RRD lokal bleibt der Standard (verteilt die Last); optional zusätzlich Export nach ClickHouse |
 | Inventory-Sync zentral | inventory-feature läuft als Node-Feature mit DB-Zugang | Edge-Nodes brauchen keine DB-Zugangsdaten |
 | Observability | Interne Metriken + Log-API | `tracing`, Prometheus-Endpoint, strukturierte Logs |
 | Strikte mTLS-Prüfung | Kein Namensabgleich, Sonderpfad für selbstsignierte Zertifikate | Nur der erwartete Node wird akzeptiert, ein einziger Codepfad |

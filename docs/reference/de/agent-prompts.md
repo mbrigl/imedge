@@ -554,8 +554,7 @@ UMSETZUNG
   Icinga-API-Event-Stream (reqwest ohne Standard-Features, ring).
 - Ziel: eigener Metric-Store auf dem Hub, gleiche RRD-Struktur wie
   metrics-feature heute.
-- Optionaler Export (InfluxDB oder Prometheus Remote-Write) als Adapter;
-  nur einen Exportweg umsetzen, nach Entscheidung.
+- Optionaler Export nach ClickHouse als Adapter; einziger Exportweg.
 
 ABNAHME
 - Gleiche Perfdata → gleiche RRD-Werte wie PHP.
