@@ -39,6 +39,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Compatibility contract** — The recorded requests and responses of the PHP node that the
   compat RPC must reproduce.
 - **Mixed operation** — The period in which PHP nodes and Rust nodes run in one mesh.
+- **Site** — The nodes of one location that switch from PHP to Rust together.
+  _Avoid:_ location, cluster.
 - **Target** — A device or service that a node queries, with its address and its credential.
   _Avoid:_ SNMP agent.
 - **Credential** — The secret data needed to query a target, such as an SNMP community or SNMPv3
