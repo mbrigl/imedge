@@ -22,7 +22,7 @@ review the result once at the end.
 We will let Claude Code work the tickets of a feature spec in one run on a `feat/` branch and let
 a human merge the branch at the end.
 
-1. A dispatching session claims the tickets of the frontier one at a time.
+1. A dispatching session claims the tickets of the frontier.
 2. Claude Code implements each ticket in a fresh session of its own.
 3. A fresh Claude Code session reviews each ticket by the `review` skill before it is rebased onto
    the `feat/` branch.
@@ -35,26 +35,27 @@ a human merge the branch at the end.
      holds.
    The standing instruction covers no push and no `gh` command.
 5. A human reads the pull request of the `feat/` branch and merges it.
-6. At most one ticket is open in agent work at a time.
-7. Tickets that touch peer links, certificates, credentials, tenant isolation, the compatibility
+6. At most two tickets are open in agent work at a time.
+7. Two open tickets must share no path that their `Touches:` lines or their diffs name.
+8. Tickets that touch peer links, certificates, credentials, tenant isolation, the compatibility
    contract, or data migration run unattended under this ADR.
-8. The review of such a ticket must check it against the threats of the specification.
-9. The run must stop and hand off when one of these holds:
+9. The review of such a ticket must check it against the threats of the specification.
+10. The run must stop and hand off when one of these holds:
    - a ticket needs a decision that neither the specification nor an ADR covers;
    - a ticket needs a resource outside the Dev Container, such as a pilot site, real nodes, or an
      answer of the upstream project;
    - a review finds a defect that the implementing session fails to fix within two reworks;
    - `scripts/check-all.sh` stays red on the `feat/` branch.
-10. The plan lies in the tree under `docs/plan/`.
-11. The maintainer decides ADRs and changes to the specification.
+11. The plan lies in the tree under `docs/plan/`.
+12. The maintainer decides ADRs and changes to the specification.
 
-**Out of scope:** which model version each session uses, and parallel sessions.
+**Out of scope:** which model version each session uses, and more than two parallel tickets.
 
 ## Latitude
 
 - The plan form, tree or issues:
   [backlog entry](../../.agents/skills/propose-adr/concepts/backlog.md).
-- Parallel tickets under a higher cap, by a new ADR once the run has proven itself.
+- A cap above two, by a new ADR once the run has proven itself.
 
 ## Alternatives considered
 
@@ -62,8 +63,10 @@ a human merge the branch at the end.
   ticket.
 - **Stop at every security-relevant ticket** — about half of the tickets touch peer links,
   credentials, tenants, or the compatibility contract; the run would stop that often.
-- **Parallel tickets** — review of migration slices against the PHP behaviour is the bottleneck;
-  parallel work collides on the shared crates.
+- **One ticket at a time** — the run started so; the baseline ticket ran for hours while the
+  critical path waited, and the maintainer asked to work in parallel.
+- **More than two parallel tickets** — review of migration slices against the PHP behaviour is the
+  bottleneck; more parallel work collides on the shared crates.
 - **Plan in GitHub issues** — the tickets carry acceptance criteria that reviewers read with the
   code; the tree keeps them together.
 
