@@ -1,24 +1,27 @@
-# Ticket: Build the migration command and the rollout runbook
+# Ticket: Build the migration command and the runbook for the hub
 
 ## What to build
 
-An operator switches all nodes of a site from PHP to Rust in one maintenance window and can go
-back until the site is accepted. The hub of a site switches first, with the import of its
-database. The command imports configuration, certificates, and positions, sets the start of the
-change stream or starts a full comparison by checksums, and reuses the RRD files. Certificates are
-reissued with UUID and roles; an overview lists the ones still without. The CA moves to ECDSA while
-the old RSA CA stays trusted until every certificate is renewed. A rollback script restores the PHP
-nodes of the whole site. A runbook in the README covers order, checks, and rollback.
+Step 2 of the migration: the hub, after every edge node runs Rust.
+
+An operator switches the PHP hub to a Rust hub in one maintenance window and can go back until the
+hub is accepted. Every edge node already runs Rust, and the Icinga Web 2 module already uses REST.
+The command imports the hub's configuration, certificates, and MySQL database, and the Rust edge
+nodes continue their change streams at the positions the PHP hub stored. Certificates are
+reissued with UUID and roles; a new node enrols with a one-time token; an overview lists the
+certificates still without UUID and roles. The CA moves to ECDSA while the old RSA CA stays
+trusted until every certificate is renewed. A rollback script restores the PHP hub with its
+database. A runbook in the README covers order, checks, and rollback.
 
 ## Acceptance criteria
 
-- [ ] Given a test site of a PHP hub and two PHP edge nodes, when the runbook is followed, then
-      all three run the Rust node, and the database and RRD files show no loss compared with
+- [ ] Given a test installation of a PHP hub and two Rust edge nodes, when the runbook is followed,
+      then the hub runs the Rust node, and the database and RRD files show no loss compared with
       before.
-- [ ] Given a switched site and a second site still on PHP, when the edge nodes of the second site
-      send change streams, then the Rust hub ingests them.
-- [ ] Given a switched site, when the rollback script runs, then its PHP nodes run again with their
-      data.
+- [ ] Given a switched hub, when the rollback script runs, then the PHP hub runs again with its
+      database, and the edge nodes reconnect to it.
+- [ ] Given a one-time token, when a new node enrols with it, then it receives a certificate with
+      its UUID and roles, and the token cannot be used again.
 - [ ] Given the migrated mesh, when the certificate overview runs, then it lists no certificate
       without UUID and roles.
 
@@ -26,8 +29,8 @@ nodes of the whole site. A runbook in the README covers order, checks, and rollb
 
 - Touches: `crates/imedge-node/`, `crates/imedge-adapter-pki/`, `packaging/`, `README.md`
 - [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md),
-  [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
-  [OPS-switch-site-at-once](../../adr/OPS-switch-site-at-once.md).
+  [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md),
+  [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md).
 - Glossary: **Mixed operation**, **Enrollment**.
 
 ## Blocked by
@@ -38,5 +41,5 @@ nodes of the whole site. A runbook in the README covers order, checks, and rollb
 ## Mode
 
 unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md): it
-builds the command, the rollback, and the runbook, tested on a test site inside the Dev Container.
-Switching real sites is the operator's work.
+builds the command, the rollback, and the runbook, tested on a test installation inside the Dev
+Container. Switching the real hub is the operator's work.

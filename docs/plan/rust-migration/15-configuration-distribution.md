@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 2 of the migration: the hub, after every edge node runs Rust.
+
 An operator assigns targets in the central database, and each edge node receives exactly its own
 targets and credentials, protected in transit beyond mTLS and at rest on the node. The selection
 follows the PHP behaviour with tenants. Distribution happens at connection and on change. Plain

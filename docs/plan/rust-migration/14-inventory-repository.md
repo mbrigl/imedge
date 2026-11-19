@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 2 of the migration: the hub, after every edge node runs Rust.
+
 An operator imports the MySQL database of a PHP hub into the SQLite database embedded in a Rust hub
 with one command, credentials encrypted on the way, and backs that database up while the hub runs.
 The hub then fills its database as a PHP hub does, faster. It reads change streams locally and over
@@ -42,7 +44,7 @@ never stop the stream of a node; the behaviour follows the decision taken in the
 
 ## Blocked by
 
-- docs/plan/rust-migration/11-state-store-and-stream.md
+- docs/plan/rust-migration/21-edge-shadow-and-rollout.md
 
 ## Mode
 

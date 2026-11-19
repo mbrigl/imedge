@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 2 of the migration: the hub, after every edge node runs Rust.
+
 An operator sees the SNMP traps of a target in Icinga and over REST. An edge node listens for
 traps and informs of v1, v2c, and v3, matches each to a target and its credential, acknowledges
 each inform, and keeps the traps of each target in the state store, bounded per target. It

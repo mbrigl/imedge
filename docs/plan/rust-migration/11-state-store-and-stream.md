@@ -2,7 +2,11 @@
 
 ## What to build
 
-A hub reads a Rust node's change stream as it reads a PHP node's. The scheduler and the target
+Step 1 of the migration: the edge node against the unchanged PHP hub.
+
+The PHP hub reads a Rust node's change stream as it reads a PHP node's, through
+`node.streamDbChanges` with positions in the form of Redis stream IDs, and writes it into its
+database. The scheduler and the target
 health are ported with the PHP behaviour, including the events for interfaces going up or down and
 for reboots. The state store keeps inventory records with checksums and writes each change with its
 stream entry in one transaction. The management port reads changes forwards and backwards; the
@@ -15,6 +19,9 @@ begins its stream above the last position the hub stored.
       the PHP node in table, action, key, checksum, key properties, and value.
 - [ ] Given the compatibility suite, when the cases of `streamDbChanges` and `getDbStream` run, then
       they pass.
+- [ ] Given a PHP hub with MariaDB in the Dev Container, when it reads the stream of a Rust node and
+      of a PHP node fed the same scenario results, then its database holds the same rows for
+      both.
 - [ ] Given a process killed during a write, when the node restarts, then no acknowledged change is
       missing.
 - [ ] Given the scheduler and the PHP scheduler with the same targets, when their slots are

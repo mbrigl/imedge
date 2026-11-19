@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 2 of the migration: the hub, after every edge node runs Rust.
+
 An integrator reads nodes, inventory, measurements, graphs, and discovery results over REST with an
 OpenAPI document, without Icinga, SQL, or Redis terms. Every request carries a token bound to one
 tenant. The JSON endpoints of the Icinga Web 2 module for Grafana are covered in substance, and so

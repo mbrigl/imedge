@@ -2,8 +2,11 @@
 
 ## What to build
 
-An operator runs a PHP node and a Rust node side by side at a pilot site and receives a daily
-comparison. A comparison command reads the MySQL database of the PHP hub and the database
+Step 2 of the migration: the hub, after every edge node runs Rust.
+
+An operator runs the PHP hub and a Rust hub side by side, both fed by the same Rust edge nodes,
+and receives a daily comparison. The comparison command of the edge shadow operation is the base
+to extend. A comparison command reads the MySQL database of the PHP hub and the database
 of the Rust hub entity by entity and two sets of RRD files over a period, with a configurable
 tolerance, and reports differences grouped by target, table, and column as Markdown and JSON. A
 runbook in the README says how to set up, check, and stop the shadow operation. Running it is the
@@ -28,5 +31,5 @@ operator's work.
 ## Mode
 
 unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md): it
-builds the tools only. Running the shadow operation at the pilot site is the operator's work after
+builds the tools only. Running the shadow operation of the hubs is the operator's work after
 the run.

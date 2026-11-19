@@ -2,9 +2,13 @@
 
 ## What to build
 
+Step 1 of the migration: the edge node against the unchanged PHP hub.
+
 An operator starts a discovery from Icinga Web 2 on a Rust node and uses every SNMP view. Discovery
 jobs scan address ranges with the generators and rate of today; results can be listed, followed,
 stopped, and deleted. The remaining `snmp.*` methods of the contract go through the management port.
+The node accepts `snmp.setCredentials` and `snmp.setKnownTargets` from the PHP hub, polls the
+targets it receives, and keeps the credentials protected at rest.
 
 ## Acceptance criteria
 
@@ -14,12 +18,18 @@ stopped, and deleted. The remaining `snmp.*` methods of the contract go through 
       second.
 - [ ] Given Icinga Web 2, when the discovery views are used, then they work; screenshots are
       attached.
+- [ ] Given a PHP hub with targets assigned to a Rust node, when the node connects, then it
+      receives their credentials and targets and polls them.
+- [ ] Given credentials received from the PHP hub, when the node's state store file and logs are
+      searched for a secret, then it is not found in plain text.
 
 ## Read first
 
 - Touches: `crates/imedge-domain/`, `crates/imedge-app/`, `crates/imedge-adapter-snmp/`,
   `crates/imedge-adapter-compat/`
-- Glossary: **Discovery**, **Discovery job**.
+- [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md).
+- Glossary: **Discovery**, **Discovery job**, **Credential**.
+- Q-4 of [`SPECIFICATION.md`](../../SPECIFICATION.md#quality-goals).
 
 ## Blocked by
 

@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 1 of the migration: the edge node against the unchanged PHP hub.
+
 An operator sees a Rust node in Icinga Web 2 like a PHP node: name, connections, listeners,
 features, and routes. The management port gets the node use cases; the compat RPC adapter offers the
 `node.*` methods of the contract on the local socket and forwards calls to remote nodes. The method

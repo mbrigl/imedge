@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 1 of the migration: the edge node against the unchanged PHP hub.
+
 A developer adds or fixes an SNMP scenario without reading PHP. The 25 scenarios of `scenarios.json`
 and the five that exist only as PHP classes (BGP4v2, Cisco VRF, Cisco sensors, CPU of older Cisco
 devices, ipAddrTable) become scenario data. The conversions and lookup maps the scenarios need

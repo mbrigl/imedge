@@ -2,11 +2,14 @@
 
 ## What to build
 
+Step 1 of the migration: the edge node against the unchanged PHP hub.
+
 An operator adds a Rust node to a mesh of PHP nodes. It connects in both directions, routes over
 several hops, and answers remote procedure calls. Peer links check the node UUID and the roles in
-the certificate; a transition mode accepts PHP certificates as peer only. New keys are ECDSA, the
-existing RSA CA keeps signing, and a new node enrols with a one-time token. The command line keeps
-the PHP node's certificate commands.
+the certificate; a transition mode accepts PHP certificates as peer only and stays on through
+step 1. New keys are ECDSA, and the existing RSA CA of the PHP hub keeps signing. A Rust node
+receives its certificate from that CA through the PHP node's certificate commands, which the
+command line keeps. Enrollment with a one-time token belongs to the CA of step 2.
 
 ## Acceptance criteria
 
@@ -14,6 +17,8 @@ the PHP node's certificate commands.
       remote procedure calls succeed in both directions.
 - [ ] Given three nodes in a line, when the first calls the third, then the call is routed over two
       hops.
+- [ ] Given a Rust node whose certificate the PHP CA signed through the certificate commands, when
+      it connects to a PHP hub, then the link is accepted in both directions.
 - [ ] Given a certificate without a role, when its holder calls an administrative method, then the
       call is refused.
 - [ ] Given a certificate of a foreign CA or with a wrong UUID, when it connects, then the
@@ -27,8 +32,7 @@ the PHP node's certificate commands.
   `crates/imedge-node/`
 - [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md),
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md).
-- Glossary: **Peer link**, **Node certificate**, **Certificate role**, **Enrollment**, **Mixed
-  operation**.
+- Glossary: **Peer link**, **Node certificate**, **Certificate role**, **Mixed operation**.
 - The protocol description of the protocol ticket.
 
 ## Blocked by

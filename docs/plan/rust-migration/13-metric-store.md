@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 1 of the migration: the edge node against the unchanged PHP hub.
+
 An operator gets the RRD files of today from a Rust node, written faster. Collectors hand
 measurements over a bounded channel to the metric store, which writes them to rrdcached in batches
 by a client of the rrdcached protocol written in this project. Store management, the inventory of

@@ -2,6 +2,8 @@
 
 ## What to build
 
+Step 1 of the migration: the edge node against the unchanged PHP hub.
+
 An operator queries SNMP targets in v1, v2c, and v3 with every authentication and privacy protocol
 of G-2 from a Rust node. The SNMP port offers get, getNext, getBulk, walk, and a probe for
 discovery, wrapped around `async-snmp`. If the library lacks the Cisco key extension of AES-192C or
