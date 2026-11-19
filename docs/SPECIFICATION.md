@@ -88,8 +88,8 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   p99 scenario latency, end-to-end latency to the central database, discovered addresses per
   second, CPU and memory per 1,000 targets, and changes per second in the central database.
 - **Q-2** — Portability without system libraries: the release binaries build statically for
-  x86_64 and aarch64 Linux with musl, link no shared library, and only the crate `ring` compiles
-  C code.
+  x86_64 and aarch64 Linux with musl, link no shared library, and only the crates `ring` and
+  `libsqlite3-sys` compile C code.
 - **Q-3** — Security: a peer is accepted only with a certificate of a trusted CA that carries the
   expected node identity, and administrative calls require the admin role in that certificate.
 - **Q-4** — Confidentiality of credentials: SNMP credentials never appear in logs and are never
@@ -116,9 +116,8 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   change stream format, the compatibility contract of the local socket, and the RRD file format
   stay as the PHP project defines them at the commits named in
   [`reference/README.md`](reference/README.md).
-- The Rust hub keeps the central inventory in a schema of its own on PostgreSQL, MySQL, or MariaDB,
-  as the operator chooses; the MySQL database of a PHP hub is imported once when its site
-  switches.
+- The Rust hub keeps the central inventory in an SQLite database embedded in the hub, with a
+  schema of its own; the MySQL database of a PHP hub is imported once when its site switches.
 - The Icinga Web 2 module uses the management interface over REST before the first hub switches;
   that change lies in the module's own repository.
 - The local socket stays at `/run/imedge/node.sock`, the service name stays `imedge`.
