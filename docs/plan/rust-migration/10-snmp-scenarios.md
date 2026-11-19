@@ -8,6 +8,11 @@ devices, ipAddrTable) become scenario data. The conversions and lookup maps the 
 belong to the mapping of the domain. Destinations keep the tables, columns, and metrics of today,
 as the schema description of the protocol and schema ticket names them.
 
+The TCP and ICMP scenarios of the TCP and ICMP ticket are Rust constructors today
+(`Scenario::tcp` and `Scenario::icmp` in `crates/imedge-domain/src/scenario.rs`). They become
+scenario data in the same form, as ARC-protocol-neutral-scenarios §5 requires, and the
+constructors go.
+
 While the upstream licence is unsettled, the session writes each scenario from the public MIB it
 reads, not from `scenarios.json` or the PHP classes. Equality with the PHP node is proven by
 running the PHP node on the same recorded walks and comparing the results, never by reading its
@@ -24,11 +29,14 @@ session may translate `scenarios.json` and the PHP classes directly, and the mar
       measurements equal the golden file taken from the PHP node.
 - [ ] Given a scenario definition with an error, when the workspace builds, then the build fails
       naming the scenario.
+- [ ] Given the TCP and the ICMP scenario, when the workspace builds, then both are read from
+      scenario data and their tests pass unchanged.
 - [ ] Given the SNMP collector crate, when its code is searched, then it holds no mapping logic.
 
 ## Read first
 
-- Touches: `crates/imedge-domain/`, `scenarios/`, `crates/imedge-domain/tests/golden/`
+- Touches: `crates/imedge-domain/`, `scenarios/`, `crates/imedge-domain/tests/golden/`,
+  `crates/imedge-node/` (the scenarios the composition root builds)
 - [ARC-protocol-neutral-scenarios](../../adr/ARC-protocol-neutral-scenarios.md).
 - Glossary: **Scenario**, **Mapping**, **Recorded walk**, **Inventory record**.
 
