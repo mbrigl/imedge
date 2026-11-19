@@ -1,5 +1,14 @@
 //! The import of a PHP node's configuration, compared field by field.
 //!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the layout and field names of the PHP node's
+//! configuration and its environment files.
+//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the metric store file and the list
+//! of registered metric stores.
+//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the inventory feature holds the
+//! credentials of the central database.
+//! LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the metric store setting of the SNMP
+//! feature.
+//!
 //! The fixture follows the format the PHP node writes at the commit that docs/reference/README.md
 //! names: `.imedge/node.json`, the links under `features-enabled/`, the settings under `feature/`,
 //! the metric store's `.icinga-metrics/metric-store.json`, and `IMEDGE_SOCKET` in an environment

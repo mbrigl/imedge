@@ -1,3 +1,5 @@
+# LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, home, and socket path of
+# the PHP node's package, kept for the switch of a site. No file of it is copied.
 # The RPM of the Rust node. packaging/build-rpm.sh builds it from a release binary; it defines
 # version, imedge_binary, and the directory of the files beside this spec.
 %define service_user imedge

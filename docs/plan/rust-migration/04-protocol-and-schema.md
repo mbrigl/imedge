@@ -36,4 +36,4 @@ messages become test data. What has to last moves into the architecture overview
 
 unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md). Stop
 before a file of the PHP repositories is copied while the licence is unsettled; describing the
-protocol and the schema in own words is allowed.
+protocol and the schema in own words is allowed and carries the marker of `docs/CONVENTIONS.md`.

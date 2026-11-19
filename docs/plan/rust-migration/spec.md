@@ -114,5 +114,6 @@ runs; configuration is imported by a command.
 All proposed ADRs of [`docs/adr/`](../../adr/README.md) bind this work, the `NUC-` base included.
 The open decisions were settled with the maintainer on 2026-11-18, as proposed ADRs and a draft
 change of the specification. The licence is settled with the upstream author; until then the run
-stops before files of the PHP repositories are copied. Further collection techniques follow the
+marks what rests on reading the PHP repositories, and the SNMP scenarios are written from public
+MIBs. Further collection techniques follow the
 order of the target architecture, section 10, in a plan of their own.

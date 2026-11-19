@@ -1,5 +1,8 @@
 //! The package: the service `imedge` of type notify runs this program, and the socket directory of
 //! today exists for it (the constraints of docs/SPECIFICATION.md).
+//!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, and socket directory of the
+//! PHP node's package.
 
 use std::path::Path;
 
@@ -43,7 +46,11 @@ fn the_socket_directory_of_today_is_created_for_the_service_user() {
         .unwrap();
     assert_eq!(socket_dir, Path::new("/run/imedge"));
     let tmpfiles = packaging("imedge.tmpfiles");
-    let fields: Vec<&str> = tmpfiles.split_whitespace().collect();
+    let entry = tmpfiles
+        .lines()
+        .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+        .unwrap();
+    let fields: Vec<&str> = entry.split_whitespace().collect();
     assert_eq!(
         fields[..5],
         ["d", "/run/imedge", "0755", "imedge", "imedge"]

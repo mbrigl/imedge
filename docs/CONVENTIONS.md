@@ -31,5 +31,13 @@ skimmed. The design revision drops what prevented nothing
 - **A test that depends on the role checks what the build carries** — a test of the composition
   root asks `composition::built_roles()` instead of assuming the default `all-in-one`, since the
   build script also runs the tests with the `edge` and the `hub` feature alone.
+- **What rests on unlicensed upstream code carries a marker** — an item that rests on reading
+  `node`, `snmp-feature`, `metrics-feature`, or `inventory-feature` carries
+  `LICENSE-PENDING(im-edge/<repo>@<commit>): <kind> — <what>` once per repository, with the
+  analysed commit of `docs/reference/README.md`, so that `git grep LICENSE-PENDING` lists what the
+  licence must cover. The kind is `interface` for a format, protocol, or schema rebuilt in own
+  words, `derived` for content translated from upstream files; a data file carries the marker in a
+  `LICENSE-PENDING.md` beside it, analysis under `docs/reference/` carries none, and a marker goes
+  once `docs/reference/README.md` records the repository's licence.
 - **The import refuses what it cannot carry** — the import of a PHP node's configuration fails on a
   field it has no place for instead of dropping it, so an operator never loses a setting silently.

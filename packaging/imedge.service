@@ -1,3 +1,5 @@
+# LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, home, and socket path of
+# the PHP node's package, kept for the switch of a site. No file of it is copied.
 [Unit]
 Description=IMEdge node
 Documentation=https://github.com/im-edge

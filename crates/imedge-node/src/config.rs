@@ -13,8 +13,13 @@ use crate::composition;
 pub const DEFAULT_PATH: &str = "/etc/imedge/node.toml";
 
 /// The local socket of today, which Icinga Web 2 connects to.
+///
+/// LICENSE-PENDING(im-edge/node@65f829b): interface — the socket path of the PHP node's package.
 pub const DEFAULT_SOCKET: &str = "/run/imedge/node.sock";
 
+/// LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the feature that holds the
+/// credentials of the central database.
+///
 /// The PHP features whose settings belong to a hub: the inventory feature holds the credentials of
 /// the central database, which an edge node must not hold (ARC-roles-by-composition §4).
 pub const HUB_ONLY_FEATURES: &[&str] = &["inventory"];
