@@ -16,15 +16,16 @@ We will use the crate listed for each port and wrap it behind that port.
 
 1. SNMP uses `async-snmp` with the RustCrypto backend, without its MIB and FIPS features.
 2. The state store uses `redb`.
-3. The central database uses `sqlx` with PostgreSQL and MySQL and rustls on `ring`.
-4. The metric store uses a client of the rrdcached protocol written in this project, and `rrdtool`
+3. The central database uses `sqlx` with SQLite and its bundled source.
+4. The import of a PHP hub reads MySQL through `sqlx` with MySQL and rustls on `ring`.
+5. The metric store uses a client of the rrdcached protocol written in this project, and `rrdtool`
    as an external program for graphs.
-5. HTTP clients use `reqwest` without default features and with rustls on `ring`.
-6. The REST adapter uses `axum` and `utoipa`.
-7. Peer links use `tokio-rustls` and a netstring codec on `tokio-util`.
-8. Certificates use `x509-cert`, `p256`, and `x509-parser`.
-9. Credentials at rest use `aes-gcm` or `chacha20poly1305` of RustCrypto.
-10. Compression of change streams uses `lz4_flex`.
+6. HTTP clients use `reqwest` without default features and with rustls on `ring`.
+7. The REST adapter uses `axum` and `utoipa`.
+8. Peer links use `tokio-rustls` and a netstring codec on `tokio-util`.
+9. Certificates use `x509-cert`, `p256`, and `x509-parser`.
+10. Credentials at rest use `aes-gcm` or `chacha20poly1305` of RustCrypto.
+11. Compression of change streams uses `lz4_flex`.
 
 **Out of scope:** crates of further collectors; their tickets choose them.
 

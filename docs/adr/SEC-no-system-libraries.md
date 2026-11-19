@@ -10,7 +10,9 @@
 Q-2 asks for static builds without system libraries. The decision of 18 November 2026 allows C code
 that is compiled into the binary, and prefers Rust implementations where they are ready for
 production. For TLS no pure Rust provider is ready: rustls-rustcrypto is marked not for production,
-and Graviola is very new ([crate evaluation](../reference/de/zielarchitektur.md)).
+and Graviola is very new ([crate evaluation](../reference/de/zielarchitektur.md)). The hub keeps the
+central inventory in SQLite ([DAT-central-store-own-schema](DAT-central-store-own-schema.md)); no
+pure Rust implementation of SQLite is ready for production.
 
 ## Decision
 
@@ -18,11 +20,12 @@ We will prefer pure Rust crates and allow C compiled into the binary only where 
 Rust crate exists.
 
 1. No crate may link a system library.
-2. `ring` is the only crate that may compile C code.
-3. `ring` is the only TLS crypto provider of rustls in the build.
-4. cargo-deny bans `openssl`, `openssl-sys`, `native-tls`, `aws-lc-rs`, `aws-lc-sys`, `zstd-sys`,
-   `libsqlite3-sys`, `snmptools`, and `rrd`.
-5. Every new crate that compiles C needs a new ADR that supersedes this one.
+2. `ring` and `libsqlite3-sys` are the only crates that may compile C code.
+3. `libsqlite3-sys` must compile the SQLite source it bundles and must not link a system SQLite.
+4. `ring` is the only TLS crypto provider of rustls in the build.
+5. cargo-deny bans `openssl`, `openssl-sys`, `native-tls`, `aws-lc-rs`, `aws-lc-sys`, `zstd-sys`,
+   `snmptools`, and `rrd`.
+6. Every new crate that compiles C needs a new ADR that supersedes this one.
 
 **Out of scope:** FIPS; a FIPS requirement supersedes this ADR with one that allows aws-lc-rs.
 
@@ -35,6 +38,9 @@ Rust crate exists.
 - **aws-lc-rs** — needs only a C/C++ compiler on Linux, but is a complete C library; prefer the
   smaller C share of `ring`.
 - **rustls-rustcrypto** — its project marks it not for production.
+- **A pure Rust SQLite, such as Turso** — not yet ready for production.
+- **redb for the central inventory** — pure Rust, but without SQL; filters and searches of the REST
+  interface would be built by hand.
 
 ## Sources / Prior art
 
@@ -51,4 +57,5 @@ Rust crate exists.
 ## Enforcement
 
 `cargo deny check` fails on a banned crate. The build script fails when `cargo tree -i cc` lists a
-crate other than `ring`, and when `ldd` finds a shared library in a release binary.
+crate other than `ring` and `libsqlite3-sys`. It fails when `ldd` finds a shared library in a
+release binary.
