@@ -46,14 +46,21 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 
 - Rebuild the node in Rust with a hexagonal structure: a domain without I/O, use cases behind
   ports, and adapters for every protocol and store.
-- Keep the mesh protocol, the change streams, the RRD files, and the local socket of the PHP node
-  compatible, so that PHP and Rust nodes share one mesh while sites switch one at a time.
-- Switch each site completely in one maintenance window, after a shadow operation at a pilot site
-  has passed; the mixed operation ends with the last site.
+- Migrate in two steps. In step 1 only the edge nodes become Rust; they talk to the unchanged PHP
+  hub, and the central database and Icinga Web 2 stay as they are. In step 2 the hub becomes Rust,
+  once every edge node runs Rust.
+- Keep the mesh protocol, the calls of the PHP hub, the change streams, the RRD files, and the
+  local socket of the PHP node compatible through step 1, so that PHP and Rust edge nodes share
+  one mesh and one PHP hub.
+- Switch edge nodes one at a time, each with its own rollback, after a shadow operation of a Rust
+  edge node against the PHP hub has passed; the mixed operation of step 1 ends with the last edge
+  node.
 - Pin today's behaviour first: a measured baseline, recorded RPC contracts, and recorded SNMP
   walks; every later step is tested against them.
-- Migrate in vertical slices, each with its own acceptance criterion, from the mesh through SNMP
-  and the metric store to the hub, then prove the result in shadow operation.
+- Migrate in vertical slices, each with its own acceptance criterion: in step 1 from the mesh
+  through SNMP and the metric store to an edge node in shadow operation; in step 2 the hub.
+- Step 1 delivers G-1, G-2, G-3, G-5, G-6, G-8, and G-11 and the edge node parts of the quality
+  goals. Step 2 delivers G-4, G-7, G-9, and G-10 and the hub parts of Q-1 and Q-6.
 
 ## Goals / Success Criteria
 
@@ -80,6 +87,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 10. **G-10** — When a target sends an SNMP v1, v2c, or v3 trap or inform to an edge node, the node
     shall acknowledge each inform, keep the trap, and forward it through the hub to the Icinga
     API; a client shall read the recent traps of a target over REST.
+11. **G-11** — When a Rust edge node connects to a PHP hub, the hub shall register it, hand it the
+    credentials and targets of its assignment, and write its change stream into the central
+    database as it does for a PHP edge node.
 
 ## Quality Goals
 
@@ -95,7 +105,7 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 - **Q-4** — Confidentiality of credentials: SNMP credentials never appear in logs and are never
   stored in plain text on a node.
 - **Q-5** — Compatibility: the compatibility contract suite, recorded against the PHP node, passes
-  against the Rust node in every release until the mixed operation ends.
+  against the Rust node in every release until the hub has switched in step 2.
 - **Q-6** — Scale: an edge node polls 2,000 targets, a hub serves 100 edge nodes and stores 1,000
   changes per second in the central database, and an edge node buffers 72 hours of changes while
   its hub is unreachable.
@@ -112,14 +122,18 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 
 ## Constraints
 
-- PHP and Rust nodes share one mesh until the last site has switched: the mesh protocol, the
-  change stream format, the compatibility contract of the local socket, and the RRD file format
-  stay as the PHP project defines them at the commits named in
-  [`reference/README.md`](reference/README.md).
-- The Rust hub keeps the central inventory in an SQLite database embedded in the hub, with a
-  schema of its own; the MySQL database of a PHP hub is imported once when its site switches.
-- The Icinga Web 2 module uses the management interface over REST before the first hub switches;
-  that change lies in the module's own repository.
+- PHP and Rust edge nodes share one mesh and one PHP hub through step 1: the mesh protocol, the
+  calls of the PHP hub, the change stream format, the compatibility contract of the local socket,
+  and the RRD file format stay as the PHP project defines them at the commits named in
+  [`reference/README.md`](reference/README.md). In step 2 the Rust hub serves Rust nodes only and
+  may change the protocol between hub and nodes.
+- In step 1 the PHP hub, its MySQL database, and the Icinga Web 2 module stay unchanged; the module
+  keeps reading and writing that database and reaches the nodes through its local node.
+- The Rust hub of step 2 keeps the central inventory in an SQLite database embedded in the hub,
+  with a schema of its own; the MySQL database of the PHP hub is imported once when the hub
+  switches.
+- The Icinga Web 2 module uses the management interface over REST before the hub switches in
+  step 2; that change lies in the module's own repository.
 - The local socket stays at `/run/imedge/node.sock`, the service name stays `imedge`.
 - rrdcached and rrdtool remain the store and the graph renderer for measurements.
 - Target platforms are RHEL, Alma Linux, and Rocky Linux 8 and 9, packaged as RPM.
