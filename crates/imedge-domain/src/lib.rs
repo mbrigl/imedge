@@ -2,5 +2,12 @@
 //! crates only (ARC-hexagonal-ports-adapters §1, §2).
 
 mod node;
+pub mod scenario;
+mod schedule;
 
 pub use node::{NodeIdentity, NodeRole, UnknownRole};
+pub use scenario::{
+    Destination, Event, EventState, Measurement, Protocol, RawValue, RawValues, Request, Scenario,
+    ScenarioError, Target,
+};
+pub use schedule::Schedule;
