@@ -124,6 +124,7 @@ name = "imedge-adapter-systemd"
 version = "0.1.0"
 dependencies = [
  "imedge-app",
+ "imedge-domain",
  "signal-hook",
 ]
 
@@ -159,7 +160,9 @@ name = "imedge-node"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "imedge-adapter-icmp",
  "imedge-adapter-systemd",
+ "imedge-adapter-tcp",
  "imedge-app",
  "imedge-domain",
  "serde",

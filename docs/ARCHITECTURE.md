@@ -33,15 +33,25 @@ The parts the system is made of, each with one responsibility, named in the voca
 [`GLOSSARY.md`](GLOSSARY.md). One level deep, deeper only where the size of a part earns it. The
 golden path and the test pattern an agent copies from are named here.
 
-- **`imedge-domain`** — the models of the node, today its identity and its node role. It performs
-  no I/O and depends on pure utility crates only
+- **`imedge-domain`** — the models of the node: its identity, its node role, and the scenarios
+  with their source, mapping, and destinations, and the schedule that spreads the targets of an
+  interval over slots
+  ([ARC-protocol-neutral-scenarios](adr/ARC-protocol-neutral-scenarios.md)). It performs no I/O
+  and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
-- **`imedge-app`** — the use cases and the port traits. Today one use case, `run_node`, and two
-  ports: `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`,
-  awaited in between.
+- **`imedge-app`** — the use cases and the port traits: `run_node` with the ports
+  `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
+  between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
+  `MetricStore`, and `EventSink`; and `MemoryMetricStore`, the metric store in memory until the
+  one of rrdcached.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
-  of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT. Every further adapter is a
+  of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
+  journal. Every further adapter is a
   crate `imedge-adapter-<name>` of its own and depends on `imedge-app`, never on another adapter.
+- **`imedge-adapter-tcp`**, **`imedge-adapter-icmp`** — the poll collectors of the edge role:
+  TCP connection attempts as the PHP `tcp.check` makes them, and ICMP echo to many targets through
+  one socket, unprivileged where `net.ipv4.ping_group_range` allows it, raw with `CAP_NET_RAW`
+  otherwise. A collector returns raw values and maps nothing; the pattern a collector copies.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings,
   wires the adapters of the node role in `composition::run`, and translates the configuration of
@@ -67,8 +77,10 @@ golden path and the test pattern an agent copies from are named here.
 systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user `imedge`. The
 program loads the file and refuses a role the build does not carry and an edge node with the
 settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
-handlers, sends `READY=1` with a status line to `NOTIFY_SOCKET`, and waits. On SIGTERM it sends
-`STOPPING=1` and exits with 0. The node holds no state between runs yet.
+handlers, starts the scheduler of the `[[scenarios]]` an edge node holds, sends `READY=1` with a
+status line to `NOTIFY_SOCKET`, and waits. Measurements stay in memory; events go to the journal.
+On SIGTERM it sends `STOPPING=1`, waits for the polls in flight, and exits with 0. The node holds
+no state between runs yet.
 
 The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links

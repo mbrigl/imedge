@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 imedge-app.workspace = true
+imedge-domain.workspace = true
 signal-hook.workspace = true
 
 [lints]

@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use imedge_domain::{NodeIdentity, NodeRole};
+use std::time::Duration;
+
+use imedge_domain::{NodeIdentity, NodeRole, Protocol, Scenario, ScenarioError, Target};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -40,6 +42,39 @@ pub struct Config {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub metric_stores: BTreeMap<String, toml::Table>,
+    /// The scenarios the node polls, which an edge node runs (ARC-roles-by-composition §1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<ScenarioSection>,
+}
+
+/// A scenario as the operator configures it: the protocol selects the definition of its mapping
+/// and destinations (ARC-protocol-neutral-scenarios); the operator names the targets and the
+/// interval.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioSection {
+    pub name: String,
+    pub protocol: Protocol,
+    /// Seconds between two polls of a target.
+    pub interval: u64,
+    /// `address` for ICMP, `address:port` for TCP; an IPv6 address with a port in brackets.
+    pub targets: Vec<String>,
+}
+
+impl ScenarioSection {
+    /// The scenario of the domain.
+    pub fn scenario(&self) -> Result<Scenario, ScenarioError> {
+        let targets = self
+            .targets
+            .iter()
+            .map(|t| t.parse::<Target>())
+            .collect::<Result<Vec<_>, _>>()?;
+        let interval = Duration::from_secs(self.interval);
+        match self.protocol {
+            Protocol::Tcp => Scenario::tcp(&self.name, targets, interval),
+            Protocol::Icmp => Scenario::icmp(&self.name, targets, interval),
+        }
+    }
 }
 
 /// The node itself.
@@ -93,6 +128,13 @@ pub enum ConfigError {
     },
     #[error("{path}: {source}")]
     Duties { path: PathBuf, source: DutyError },
+    #[error("{path}: two scenarios are named {name}; a name identifies one scenario")]
+    DuplicateScenario { path: PathBuf, name: String },
+    #[error("{path}: {source}")]
+    Scenario {
+        path: PathBuf,
+        source: ScenarioError,
+    },
 }
 
 /// A configuration that gives a role settings of another role.
@@ -103,6 +145,11 @@ pub enum DutyError {
          (ARC-roles-by-composition §4); choose the role hub or all-in-one"
     )]
     HubSettingsOnEdge(String),
+    #[error(
+        "a hub runs no scenario; the scenario {0} belongs to an edge node \
+         (ARC-roles-by-composition §1); choose the role edge or all-in-one"
+    )]
+    ScenarioOnHub(String),
 }
 
 impl Config {
@@ -119,6 +166,7 @@ impl Config {
             },
             features: BTreeMap::new(),
             metric_stores: BTreeMap::new(),
+            scenarios: Vec::new(),
         }
     }
 
@@ -132,6 +180,18 @@ impl Config {
             path: path.to_owned(),
             source: Box::new(source),
         })?;
+        for (i, section) in config.scenarios.iter().enumerate() {
+            if config.scenarios[..i].iter().any(|s| s.name == section.name) {
+                return Err(ConfigError::DuplicateScenario {
+                    path: path.to_owned(),
+                    name: section.name.clone(),
+                });
+            }
+            section.scenario().map_err(|source| ConfigError::Scenario {
+                path: path.to_owned(),
+                source,
+            })?;
+        }
         config
             .check_duties()
             .map_err(|source| ConfigError::Duties {
@@ -155,8 +215,13 @@ impl Config {
     }
 
     /// Refuses settings the role must not hold: an edge node holds no setting of a hub-only
-    /// feature, enabled or not.
+    /// feature, enabled or not, and a hub runs no scenario.
     pub fn check_duties(&self) -> Result<(), DutyError> {
+        if let Some(section) = self.scenarios.first()
+            && !self.node.role.includes_edge()
+        {
+            return Err(DutyError::ScenarioOnHub(section.name.clone()));
+        }
         if self.node.role.includes_hub() {
             return Ok(());
         }
@@ -253,6 +318,90 @@ role = "ROLE"
                 assert!(result.is_ok(), "{role}: {result:?}");
             }
         }
+    }
+
+    const SCENARIOS: &str = r#"
+[[scenarios]]
+name = "ssh"
+protocol = "tcp"
+interval = 60
+targets = ["192.0.2.10:22", "[2001:db8::1]:22"]
+
+[[scenarios]]
+name = "ping"
+protocol = "icmp"
+interval = 10
+targets = ["192.0.2.1"]
+"#;
+
+    // Verifies: ARC-protocol-neutral-scenarios, ARC-roles-by-composition
+    #[test]
+    fn an_edge_node_reads_its_scenarios_and_a_hub_refuses_them() {
+        for role in NodeRole::ALL {
+            let path = write(
+                &format!("scenarios-{role}"),
+                &format!("{}{SCENARIOS}", MINIMAL.replace("ROLE", role.as_str())),
+            );
+            let result = Config::load(&path);
+            if !composition::built_roles().contains(&role) {
+                continue;
+            }
+            if role == NodeRole::Hub {
+                assert!(
+                    matches!(
+                        result,
+                        Err(ConfigError::Duties {
+                            source: DutyError::ScenarioOnHub(_),
+                            ..
+                        })
+                    ),
+                    "{result:?}"
+                );
+            } else {
+                let config = result.unwrap();
+                let scenarios: Vec<Scenario> = config
+                    .scenarios
+                    .iter()
+                    .map(|s| s.scenario().unwrap())
+                    .collect();
+                assert_eq!(scenarios[0].source.targets.len(), 2);
+                assert_eq!(scenarios[1].source.interval, Duration::from_secs(10));
+            }
+        }
+    }
+
+    #[test]
+    fn a_scenario_with_a_bad_target_is_refused() {
+        let text = format!(
+            "{}{}",
+            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            SCENARIOS.replace("192.0.2.1\"]", "192.0.2.1:7\"]")
+        );
+        let result = Config::load(&write("bad-scenario", &text));
+        assert!(
+            matches!(
+                result,
+                Err(ConfigError::Scenario {
+                    source: ScenarioError::PortNotAllowed { .. },
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn two_scenarios_of_one_name_are_refused() {
+        let text = format!(
+            "{}{}",
+            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            SCENARIOS.replace("name = \"ping\"", "name = \"ssh\"")
+        );
+        let result = Config::load(&write("duplicate-scenario", &text));
+        assert!(
+            matches!(&result, Err(ConfigError::DuplicateScenario { name, .. }) if name == "ssh"),
+            "{result:?}"
+        );
     }
 
     #[test]

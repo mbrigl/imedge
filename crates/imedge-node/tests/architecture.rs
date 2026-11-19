@@ -8,6 +8,7 @@
 //! - Each adapter crate, `imedge-adapter-<name>`, depends on the application crate and on no
 //!   other adapter crate (§4, §6).
 //! - No workspace crate but the composition root `imedge-node` depends on an adapter crate (§5).
+//! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2).
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 
@@ -276,4 +277,84 @@ fn an_adapter_without_the_application_crate_fails() {
         violations(&graph),
         ["the adapter imedge-adapter-lonely does not depend on imedge-app"]
     );
+}
+
+/// The words of the mapping and its results in the domain crate, which a collector must not use:
+/// it delivers raw values, and the scenario maps them (ARC-protocol-neutral-scenarios §2).
+const MAPPING_WORDS: &[&str] = &[
+    "Mapping",
+    "FieldRule",
+    "Conversion",
+    "Measurement",
+    "Destination",
+    ".record(",
+    ".apply(",
+];
+
+/// The mapping words the source of a collector uses.
+fn mapping_in(source: &str) -> Vec<&'static str> {
+    MAPPING_WORDS
+        .iter()
+        .copied()
+        .filter(|w| source.contains(w))
+        .collect()
+}
+
+/// The source files under `src/` of each adapter crate that implements `PollCollector`.
+fn collector_sources() -> Vec<(String, String)> {
+    let crates = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(crates).unwrap() {
+        let dir = entry.unwrap().path();
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        if !is_adapter(&name) {
+            continue;
+        }
+        let mut stack = vec![dir.join("src")];
+        let mut files = Vec::new();
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push((
+                    path.display().to_string(),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+        if files
+            .iter()
+            .any(|(_, text)| text.contains("impl PollCollector for"))
+        {
+            found.extend(files);
+        }
+    }
+    found
+}
+
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn no_collector_crate_contains_mapping_logic() {
+    let sources = collector_sources();
+    assert!(
+        sources
+            .iter()
+            .any(|(_, t)| t.contains("impl PollCollector for")),
+        "the workspace has no collector"
+    );
+    let found: Vec<String> = sources
+        .iter()
+        .filter_map(|(path, text)| {
+            let words = mapping_in(text);
+            (!words.is_empty()).then(|| format!("{path}: {words:?}"))
+        })
+        .collect();
+    assert!(found.is_empty(), "collectors that map: {found:?}");
+}
+
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_collector_that_maps_is_found() {
+    let source = "impl PollCollector for X { fn poll() { scenario.mapping.apply(&raw); } }";
+    assert_eq!(mapping_in(source), [".apply("]);
 }
