@@ -17,12 +17,14 @@
 #
 # Usage:
 #     scripts/bench-baseline.sh [--root <dir>] [--steps <list>] [--warmup <seconds>]
-#                               [--max-warmup <seconds>] [--window <seconds>] [--out <file>]
-#                               [--compare <report>] [--walk <snmprec>]
+#                               [--max-warmup <seconds>] [--reference <targets>]
+#                               [--window <seconds>] [--out <file>] [--compare <report>]
+#                               [--walk <snmprec>]
 # --steps       the numbers of targets of the ramp, comma-separated
 #               (default 250,500,1000,2000,4000,8000)
 # --warmup      seconds each step runs at least before it is measured (default 30)
 # --max-warmup  seconds a step waits at most for the node to create its RRD files (default 180)
+# --reference   the step whose latency, CPU, and memory the report gives (default 1000)
 # --window      seconds each step is measured (default 60)
 # --out         the JSON report; the Markdown report lands beside it (default .scratch/bench/)
 # --compare     an earlier JSON report; exit 1 when a figure deviates more than 10 percent
@@ -36,14 +38,14 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/bench-baseline.sh [--root <dir>] [--steps <list>] [--warmup <seconds>] [--max-warmup <seconds>] [--window <seconds>] [--out <file>] [--compare <report>] [--walk <snmprec>]"
+usage="scripts/bench-baseline.sh [--root <dir>] [--steps <list>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--walk <snmprec>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 
 pass=()
 while (($#)); do
   case "$1" in
-    --steps | --warmup | --max-warmup | --window | --out | --compare | --walk)
+    --steps | --warmup | --max-warmup | --reference | --window | --out | --compare | --walk)
       (($# >= 2)) || { echo "bench-baseline.sh: '$1' needs a value — usage: $usage" >&2; exit 2; }
       pass+=("$1" "$2")
       shift 2

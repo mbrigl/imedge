@@ -899,8 +899,17 @@ def walk_oids(path):
         return [line.split("|", 1)[0] for line in handle if "|" in line]
 
 
-def build_figures(steps, discovery, ingest):
+def build_figures(steps, discovery, ingest, reference_targets=1000):
     figures = {}
+    # A step stores what the node measures once every target has its RRD files: as many per
+    # target as the first step, which starts from none, ended with.
+    files_per_target = steps[0]["rrd_files"] / steps[0]["targets"] if steps[0].get(
+        "settled", True) else None
+
+    def complete(step):
+        if files_per_target is None or "rrd_files" not in step:
+            return step.get("settled", True)
+        return step["rrd_files"] >= 0.95 * files_per_target * step["targets"]
     polling = next((s for s in steps if s["polling_saturated"]), None)
     measuring = next((s for s in steps if s["measurements_saturated"]), None)
     first_saturated = next((s for s in steps if s["saturated"]), None)
@@ -922,7 +931,7 @@ def build_figures(steps, discovery, ingest):
     # wait for their RRD files, and the rate depends on how far the creation got.
     throughput("stored_measurements_per_s", "measurements_per_s", measuring,
                "RRD updates rrdcached received with every RRD file created",
-               [s for s in steps if s.get("settled", True)])
+               [s for s in steps if complete(s) and not s["polling_saturated"]])
     if measuring and measuring.get("measurement_limit"):
         limit, why = measuring["measurement_limit"]
         entry = figures["stored_measurements_per_s"]
@@ -933,11 +942,11 @@ def build_figures(steps, discovery, ingest):
                "scenario executions completed")
     # Latency, CPU, and memory at the reference load: the largest step at no more than half of
     # the first saturated one, so two runs compare at the same load.
+    # The reference load is fixed, so that two runs compare at the same load wherever their
+    # ramps saturate; a run that saturated below it falls back to its largest calm step.
     calm = [s for s in steps if not s["saturated"]] or steps[:1]
-    reference = calm[-1]
-    if first_saturated:
-        below = [s for s in calm if s["targets"] * 2 <= first_saturated["targets"]]
-        reference = below[-1] if below else calm[0]
+    fixed = [s for s in calm if s["targets"] == reference_targets]
+    reference = fixed[0] if fixed else calm[-1]
     ref = f"at the reference load of {reference['targets']} targets"
     at_load = {
         "scenario_latency_p50_ms": ("latency_p50_ms", False, "the duration of each execution"),
@@ -1038,7 +1047,7 @@ def run(args):
         "started": started,
         "hardware": hardware(args.workdir),
         "software": {"versions": versions(), "php_node": php},
-        "settings": {"steps": steps_wanted, "warmup_s": args.warmup,
+        "settings": {"steps": steps_wanted, "reference": args.reference, "warmup_s": args.warmup,
                      "max_warmup_s": args.max_warmup, "window_s": args.window,
                      "simulators": args.simulators, "changes": args.changes,
                      "walk": args.walk},
@@ -1046,7 +1055,7 @@ def run(args):
         "steps": steps,
         "discovery": discovery,
         "ingest": ingest,
-        "figures": build_figures(steps, discovery, ingest),
+        "figures": build_figures(steps, discovery, ingest, args.reference),
         "notes": [
             "Polled targets per second counts scenario executions: each polls one target once.",
             "Stored measurements per second counts the RRD updates rrdcached received; the "
@@ -1113,6 +1122,8 @@ def main(argv=None):
     run_parser.add_argument("--steps", default="250,500,1000,2000,4000,8000",
                             help="the numbers of targets of the ramp, comma-separated")
     run_parser.add_argument("--warmup", type=float, default=30, help="seconds before a window")
+    run_parser.add_argument("--reference", type=int, default=1000,
+                            help="the step whose latency, CPU, and memory the report gives")
     run_parser.add_argument("--max-warmup", type=float, default=180,
                             help="seconds a step may wait for its RRD files to be created")
     run_parser.add_argument("--window", type=float, default=60, help="seconds measured per step")
@@ -1144,7 +1155,8 @@ def rebuild(path):
     """Derives the figures of a saved report again from its steps, discovery, and ingest."""
     with open(path, encoding="utf-8") as handle:
         report = json.load(handle)
-    report["figures"] = build_figures(report["steps"], report["discovery"], report["ingest"])
+    report["figures"] = build_figures(report["steps"], report["discovery"], report["ingest"],
+                                      report["settings"].get("reference", 1000))
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2)
     with open(os.path.splitext(path)[0] + ".md", "w", encoding="utf-8") as handle:
