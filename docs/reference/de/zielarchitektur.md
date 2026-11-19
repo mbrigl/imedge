@@ -81,7 +81,7 @@ sind gesetzt, andere brauchen eine Entscheidung.
 | K3 | ✅ **Entschieden (18.11.2026):** Mittel: ~2.000 Targets je Edge, ~100 Edges je Hub, ~1.000 Änderungen/s am Hub, 72 h Offline-Puffer (Q-6). Ursprüngliche Frage: Mengengerüst: Targets je Edge, Edges je Hub, Änderungen pro Sekunde, Offline-Dauer, die ein Edge puffern muss | Grundlage für Benchmarks (A4), Puffergröße und Scheduler-Auslegung |
 | K4 | ✅ **Entschieden (18.11.2026):** Nein, später; ein Hub, Edges puffern bei Ausfall. Ursprüngliche Frage: Hochverfügbarkeit des Hubs nötig? | Heute verhindert eine DB-Sperre parallele Instanzen; HA bräuchte Leader-Wahl oder aktive/passive Umschaltung |
 | K5 | ✅ **Entschieden (18.11.2026):** Rust-Hub mit eingebetteter SQLite-Datenbank und eigenem Schema (kein Datenbankserver; SQLite als zweite C-Ausnahme neben ring); die MySQL-DB eines PHP-Hubs wird beim Umstieg einmalig importiert und bleibt unverändert ([DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md)). Ursprüngliche Frage: Welche Datenbanken? Nur MySQL/MariaDB (heute) oder zusätzlich PostgreSQL? Welche Versionen? | Umfang des Repository-Adapters und der Migrationen |
-| K6 | ✅ **Entschieden (18.11.2026):** Kurz: jeder Standort wird komplett in einem Wartungsfenster umgestellt ([OPS-switch-site-at-once](../../adr/OPS-switch-site-at-once.md)); das Web-Modul wechselt vorher auf REST. Ursprüngliche Frage: Wie lange läuft der Mischbetrieb PHP/Rust, und bleibt Icinga Web 2 dauerhaft Client? | Lebensdauer von Compat-RPC und eingefrorenem DB-Schema |
+| K6 | ✅ **Entschieden (19.11.2026, ersetzt 18.11.2026):** Zwei Stufen: In Stufe 1 werden nur die Edge-Nodes Rust und sprechen mit dem unveränderten PHP-Hub; sie werden einzeln umgestellt, jeder mit eigenem Rückweg ([OPS-edges-switch-one-by-one](../../adr/OPS-edges-switch-one-by-one.md)). In Stufe 2 folgt der Rust-Hub, der nur Rust-Nodes bedient; das Web-Modul wechselt vorher auf REST. Ursprüngliche Frage: Wie lange läuft der Mischbetrieb PHP/Rust, und bleibt Icinga Web 2 dauerhaft Client?| Lebensdauer von Compat-RPC und eingefrorenem DB-Schema |
 | K7 | ✅ **Entschieden (18.11.2026):** Beitrag zum Upstream; die Lizenz wird mit dem Upstream-Autor geklärt, bevor Artefakte übernommen werden. Ursprüngliche Frage: Lizenz und Verhältnis zum Upstream: node, snmp-feature, metrics-feature und inventory-feature enthalten keine Lizenzdatei (snmp und das Web-Modul sind MIT). Neuentwicklung, Fork oder Beitrag zum Upstream? | Übernahme von `scenarios.json`, DB-Schema und Protokolldetails ist ohne geklärte Lizenz rechtlich unsicher |
 | K8 | ✅ **Entschieden (18.11.2026):** Ja, Teil der Migration: Edge empfängt, Hub leitet an die Icinga-API weiter, REST liefert die letzten Traps (G-10). Ursprüngliche Frage: Traps/Informs empfangen: gewünscht oder bewusst nicht? | Heute nicht vorhanden; mit async-snmp als Adapter leicht nachrüstbar |
 | K9 | ✅ **Entschieden (18.11.2026):** Aktuelles stable über rustup, MSRV = stable minus zwei ([OPS-rust-stable-cargo](../../adr/OPS-rust-stable-cargo.md)). Ursprüngliche Frage: Rust-Toolchain-Politik (MSRV) | sqlx 0.9 verlangt Rust 1.94; Distributionspakete hinken oft hinterher |
@@ -546,6 +546,13 @@ Der schrittweise Weg dorthin steht im [Migrationsplan](#12-migrationsplan).
 Die Migration läuft in zwölf Schritten (0–11), jeder mit eigenem Abnahmekriterium. Nach jedem
 Schritt ist das System lauffähig, und PHP- und Rust-Nodes können gemischt betrieben werden: Ein
 Rückweg auf PHP bleibt bis zum Abschluss von Schritt 10 möglich.
+
+**Zwei Stufen (Entscheidung vom 19.11.2026, K6):** Stufe 1 umfasst alles, was ein Edge-Node am
+unveränderten PHP-Hub braucht, bis zu seinem Schattenbetrieb und der Umstellung Node für Node.
+Datenbank, Hub und Icinga Web 2 bleiben dabei unverändert. Stufe 2 bringt den Hub (Schritt 8),
+REST, Traps und die Umstellung des Hubs, sobald alle Edge-Nodes Rust sind. Die Schritte unten
+gelten weiter, ihre Reihenfolge folgt diesen Stufen; den Schnitt in Tickets enthält
+`docs/plan/rust-migration/`.
 
 ```mermaid
 flowchart LR
