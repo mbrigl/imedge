@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-11-18
 - **Deciders:** Project maintainer
-- **Applies to:** the inventory repository, the configuration source, their schema and migrations, and the import from the MySQL database of a PHP hub
+- **Applies to:** the SQLite adapter of the inventory repository and the configuration source, its schema and migrations, and the import from the MySQL database of a PHP hub
 
 ## Context
 
@@ -15,17 +15,19 @@ central database of a Rust hub with the one of a PHP hub. G-7 asks for a managem
 without SQL terms.
 
 The hub becomes Rust in step 2 of the migration, after every edge node runs Rust
-([API-mixed-operation-compatible](API-mixed-operation-compatible.md)), and the Icinga Web 2 module
-moves to the management port over REST before the hub switches. Then only the hub
-reads and writes the central database, and one hub serves an installation. A database server adds
-a service to every installation without serving a second client. The mission asks for fewer
-moving parts. Q-6 sizes the database at about 200,000 targets and 1,000 changes per second, all
-written by the one hub.
+([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). An installation without
+Icinga Web 2 has no client of the central database but the hub, and one hub serves an installation.
+An installation with Icinga Web 2 runs the hub on the PHP hub's MySQL database instead
+([DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md)). A database server adds a
+service to every installation without serving a second client. The mission asks for fewer moving
+parts. Q-6 sizes the database at about 200,000 targets and 1,000 changes per second, all written by
+the one hub.
 
 ## Decision
 
-We will keep the central inventory of a Rust hub in an SQLite database embedded in the hub, with a
-schema this project owns, and import the database of a PHP hub once at the switch in step 2.
+We will keep the central inventory of a Rust hub by default in an SQLite database embedded in the
+hub, with a schema this project owns, and import the database of a PHP hub once at the switch in
+step 2.
 
 1. The central inventory includes targets, credentials, and tenants.
 2. The hub opens one SQLite database file in its state directory.
@@ -42,7 +44,8 @@ schema this project owns, and import the database of a PHP hub once at the switc
 12. The import refuses a target database that already holds inventory.
 13. The repository keeps its SQL portable to PostgreSQL where SQLite allows it.
 
-**Out of scope:** high availability of the hub, and a database server as a later second adapter.
+**Out of scope:** high availability of the hub, and the optional MySQL mode, which
+[DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) decides.
 
 ## Latitude
 
@@ -54,8 +57,9 @@ None.
   weighed.
 - **PostgreSQL and MySQL side by side** — every migration and query twice; the maintainer's second
   answer before SQLite was weighed.
-- **MySQL with the frozen schema of the PHP project** — keeps the database shared with PHP hubs;
-  in step 2 no PHP hub remains to share it with.
+- **MySQL with the frozen schema of the PHP project as the only store** — every installation
+  would need a database server; it is the optional mode of
+  [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) instead.
 - **redb, as on the edge nodes** — pure Rust, but without SQL; filters, joins, and searches of the
   REST interface would be built by hand.
 - **A pure Rust SQLite, such as Turso** — not yet ready for production.
@@ -79,8 +83,8 @@ None.
 - Negative / trade-offs: high availability later needs replication of the file or a second adapter
   for a database server.
 - Negative / trade-offs: operators cannot query the database with SQL from another host.
-- Negative / trade-offs: the Icinga Web 2 module must use REST before the hub switches; that work
-  lies in another repository.
+- Negative / trade-offs: Icinga Web 2 cannot read an SQLite database; an installation with Icinga
+  Web 2 runs the MySQL mode.
 - Follow-ups: the size of the schema, since not every entity of the PHP schema serves collection.
 
 ## Enforcement

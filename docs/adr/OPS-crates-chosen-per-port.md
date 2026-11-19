@@ -17,7 +17,8 @@ We will use the crate listed for each port and wrap it behind that port.
 1. SNMP uses `async-snmp` with the RustCrypto backend, without its MIB and FIPS features.
 2. The state store uses `redb`.
 3. The central database uses `sqlx` with SQLite and its bundled source.
-4. The import of a PHP hub reads MySQL through `sqlx` with MySQL and rustls on `ring`.
+4. The import of a PHP hub and the MySQL mode of the hub reach MySQL through `sqlx` with MySQL and
+   rustls on `ring`.
 5. The metric store uses a client of the rrdcached protocol written in this project, and `rrdtool`
    as an external program for graphs.
 6. HTTP clients use `reqwest` without default features and with rustls on `ring`.

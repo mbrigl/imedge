@@ -9,7 +9,7 @@
 
 [API-versioned-rest-management](API-versioned-rest-management.md) leaves the authentication of the
 REST interface open. G-7 and the threats of the specification ask that no client sees data of
-another tenant. Grafana, scripts, and the Icinga Web 2 module are the first clients. They are
+another tenant. Grafana, scripts, and automation are the first clients. They are
 machines, not people at a browser.
 
 ## Decision

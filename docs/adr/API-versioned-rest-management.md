@@ -38,7 +38,8 @@ None.
 ## Consequences
 
 - Positive: clients other than Icinga Web 2 use IMEdge.
-- Negative / trade-offs: two interfaces exist until Icinga Web 2 switches.
+- Negative / trade-offs: two interfaces exist side by side, since Icinga Web 2 keeps its direct
+  database access and the compat RPC.
 - Follow-ups: authentication of the REST interface.
 
 ## Enforcement

@@ -48,8 +48,9 @@ serves PHP nodes.
    hub serves Rust nodes only.
 
 **Out of scope:** the protocol between a Rust hub and Rust nodes in step 2, and the central
-database schema of the Rust hub, which
-[DAT-central-store-own-schema](DAT-central-store-own-schema.md) decides.
+database of the Rust hub, which
+[DAT-central-store-own-schema](DAT-central-store-own-schema.md) and
+[DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) decide.
 
 ## Latitude
 
@@ -59,8 +60,8 @@ None.
 
 - **A new protocol for Rust nodes** — the PHP hub would have to change, and step 1 promises an
   unchanged hub.
-- **Switch the hub first** — the earlier plan; it needs the hub import, REST, and the switch of the
-  Icinga Web 2 module before the first Rust node runs.
+- **Switch the hub first** — the earlier plan; the hub and its store change before the first Rust
+  node runs.
 - **Keep the PHP protocol in step 2 as well** — the maintainer chose to let the Rust hub serve Rust
   nodes only, so that step 2 may carry encrypted credentials and per-node data.
 

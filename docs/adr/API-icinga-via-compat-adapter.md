@@ -23,7 +23,8 @@ We will serve Icinga Web 2 through a compat RPC adapter on the management port.
 4. `node.enableFeature` is not offered and returns a defined error.
 5. `node.wait` exists only in debug builds.
 
-**Out of scope:** the switch of Icinga Web 2 to REST.
+**Out of scope:** the database access of Icinga Web 2, which
+[DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) serves.
 
 ## Latitude
 
@@ -41,8 +42,7 @@ None.
 ## Consequences
 
 - Positive: Icinga Web 2 works unchanged during the migration.
-- Negative / trade-offs: the adapter carries legacy formats until the switch to REST.
-- Follow-ups: the switch of Icinga Web 2 to REST.
+- Negative / trade-offs: the adapter carries legacy formats as long as Icinga Web 2 uses them.
 
 ## Enforcement
 
