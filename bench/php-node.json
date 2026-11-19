@@ -1,0 +1,10 @@
+{
+  "comment": "The repositories of the PHP node the baseline runs, at the commits docs/reference/README.md names. They are cloned into a gitignored cache and never copied into the tree.",
+  "repositories": {
+    "node": "65f829b619116f7222462ac087e53e822fb4b3f8",
+    "snmp-feature": "e2647753a87211ed5b7c6851955d05b6f69ea66b",
+    "metrics-feature": "46e72805570fba3fac204d2de728b29a122b17a1",
+    "inventory-feature": "5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5"
+  },
+  "url": "https://github.com/im-edge/{name}.git"
+}

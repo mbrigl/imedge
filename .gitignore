@@ -19,3 +19,6 @@ Thumbs.db
 
 # Rust build output
 /target/
+
+# Python bytecode of the benchmark under bench/
+__pycache__/
