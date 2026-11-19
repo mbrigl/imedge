@@ -1,30 +1,54 @@
-# API-mixed-operation-compatible: Wire protocol, change streams, and RRD files stay compatible
+# API-mixed-operation-compatible: Rust edge nodes speak the protocol of the PHP hub
 
 - **Status:** 🟡 proposed
 - **Date:** 2026-11-18
 - **Deciders:** Project maintainer
-- **Applies to:** the mesh protocol, change stream entries and positions, and RRD files
+- **Applies to:** the mesh protocol, the calls a PHP hub makes to a node, change stream entries and positions, and RRD files
 
 ## Context
 
-PHP and Rust nodes run in one mesh until the last site has switched. Each site switches all its
-nodes at once ([OPS-switch-site-at-once](OPS-switch-site-at-once.md)), so a Rust hub serves PHP
-edge nodes of sites that have not switched yet. The Rust hub keeps the central inventory in a
-schema of its own
-([DAT-central-store-own-schema](DAT-central-store-own-schema.md)), so the MySQL schema of the PHP
-project is not a shared interface. G-3, G-4, and G-6 compare with the PHP behaviour.
+The maintainer split the migration into two steps. In step 1 only the edge nodes become Rust. The
+PHP hub and its MySQL database stay unchanged. The Icinga Web 2 module also stays unchanged: it
+reads and writes that database and reaches the nodes through its local node and the mesh. In
+step 2 the hub becomes Rust; it serves Rust nodes only. G-1, G-3, G-6, and G-11 compare with the
+PHP behaviour.
+
+The PHP hub (`inventory-feature` at the commit of
+[`reference/README.md`](../reference/README.md), `ConnectionSubscriber.php`,
+`SnmpFeatureLoader.php`) talks to every node that connects to it in this order:
+
+1. `node.getName`; a name that contains `/` is taken for a sub-process and skipped;
+2. `node.getAvailableMethods`; the hub then registers the node in its table `datanode`;
+3. `snmp.setCredentials` with the credentials of the node's targets and discovery candidates, as
+   plain text rows of the database, if the node offers the method;
+4. `snmp.setKnownTargets` with UUID, address, port, credential UUID, and state of each target;
+5. `node.streamDbChanges` every 2 seconds, from a position in the form of a Redis stream ID such as
+   `0-0`, which the hub keeps in its own Redis, if the node offers the method.
 
 ## Decision
 
-We will keep the mesh protocol, the change stream format, and the RRD files compatible with the
-PHP project.
+We will make Rust edge nodes speak the protocol of the PHP hub, so that a PHP hub serves them as it
+serves PHP nodes.
 
 1. Peer links speak netstring-framed JSON-RPC as the PHP nodes do.
-2. Change stream entries carry table, action, key, checksum, key properties, and value as today.
-3. A Rust node starts its change stream above the last position the hub stored for it.
-4. RRD files keep their format and their paths.
+2. A Rust edge node answers `node.getName` and `node.getAvailableMethods` as a PHP edge node does,
+   with a name without `/`.
+3. A Rust edge node accepts `snmp.setCredentials` and `snmp.setKnownTargets` in the form the PHP
+   hub sends them, and polls the targets it receives.
+4. A Rust edge node answers `node.streamDbChanges` with positions in the form of Redis stream IDs,
+   without running Redis.
+5. Change stream entries carry table, action, key, checksum, key properties, and value as today,
+   with the tables and columns of the PHP hub's schema.
+6. A Rust node that replaces a PHP node starts its change stream above the last position the hub
+   stored for it.
+7. The calls of items 2 to 4 are allowed to a peer whose certificate the transition mode of
+   [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) accepts.
+8. RRD files keep their format and their paths.
+9. These rules hold in step 1. Step 2 may replace the protocol between hub and nodes, since its
+   hub serves Rust nodes only.
 
-**Out of scope:** the central database schema, which
+**Out of scope:** the protocol between a Rust hub and Rust nodes in step 2, and the central
+database schema of the Rust hub, which
 [DAT-central-store-own-schema](DAT-central-store-own-schema.md) decides.
 
 ## Latitude
@@ -33,25 +57,37 @@ None.
 
 ## Alternatives considered
 
-- **A new protocol for Rust nodes** — splits the mesh during the migration.
-- **Keep the MySQL schema as a shared interface** — the maintainer chose a schema of its own for
-  the Rust hub; the Icinga Web 2 module moves to REST instead of reading the database.
+- **A new protocol for Rust nodes** — the PHP hub would have to change, and step 1 promises an
+  unchanged hub.
+- **Switch the hub first** — the earlier plan; it needs the hub import, REST, and the switch of the
+  Icinga Web 2 module before the first Rust node runs.
+- **Keep the PHP protocol in step 2 as well** — the maintainer chose to let the Rust hub serve Rust
+  nodes only, so that step 2 may carry encrypted credentials and per-node data.
 
 ## Sources / Prior art
 
 - [Target architecture, section 11](../reference/de/zielarchitektur.md)
+- `inventory-feature` at the analysed commit: `src/ConnectionSubscriber.php`,
+  `src/SnmpFeatureLoader.php`, `src/InventoryRunner.php`
 
 ## Consequences
 
-- Positive: the migration proceeds node by node.
-- Negative / trade-offs: the protocol and the change stream format are frozen until the last
-  site has switched.
-- Follow-ups: a protocol revision after the mixed operation.
+- Positive: the first Rust nodes run without a change to the hub, the database, or Icinga Web 2.
+- Positive: a node switches back to PHP without touching the hub.
+- Negative / trade-offs: in step 1 a Rust edge node receives credentials in plain text over mTLS,
+  as PHP nodes do; it still stores them protected (Q-4).
+- Negative / trade-offs: the protocol, the change stream format, and the PHP hub's quirks are
+  frozen until the hub switches.
+- Follow-ups: the protocol between the Rust hub and Rust nodes in step 2.
 
 ## Enforcement
 
-Integration tests with PHP nodes cite this ADR with `Verifies:`. They cover:
+Integration tests against a PHP hub in the Dev Container cite this ADR with `Verifies:`. They
+cover:
 
-- mesh calls in both directions;
-- change streams of a PHP edge node that a Rust hub accepts;
+- a Rust edge node that the PHP hub registers, hands credentials and targets to, and polls the
+  change stream of;
+- change stream entries of a Rust edge node that the PHP hub writes into its database as it does
+  for a PHP edge node;
+- mesh calls in both directions with PHP nodes;
 - identical RRD values.

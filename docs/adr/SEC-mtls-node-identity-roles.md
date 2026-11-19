@@ -22,7 +22,8 @@ remote procedure call.
 3. A node certificate carries its roles peer, control, or admin in an extension.
 4. Each RPC namespace declares the role it requires, and the dispatcher checks it before the call.
 5. A transition mode accepts certificates without UUID and roles as peer only and logs a warning.
-6. The transition mode is off by default once the mixed operation ends.
+6. The transition mode stays on through step 1, while the PHP hub and its CA serve Rust edge
+   nodes, and is off by default once the hub has switched and every certificate is reissued.
 7. New keys are ECDSA P-256; signatures of the existing RSA CA use `ring`.
 8. A new node receives its first certificate by enrollment with a one-time token.
 

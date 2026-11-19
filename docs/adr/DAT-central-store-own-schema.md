@@ -14,8 +14,9 @@ availability: a lock in the database keeps a second instance from running. G-4 c
 central database of a Rust hub with the one of a PHP hub. G-7 asks for a management interface
 without SQL terms.
 
-Each site switches at once ([OPS-switch-site-at-once](OPS-switch-site-at-once.md)), and the Icinga
-Web 2 module moves to the management port over REST before the hub switches. Then only the hub
+The hub becomes Rust in step 2 of the migration, after every edge node runs Rust
+([API-mixed-operation-compatible](API-mixed-operation-compatible.md)), and the Icinga Web 2 module
+moves to the management port over REST before the hub switches. Then only the hub
 reads and writes the central database, and one hub serves an installation. A database server adds
 a service to every installation without serving a second client. The mission asks for fewer
 moving parts. Q-6 sizes the database at about 200,000 targets and 1,000 changes per second, all
@@ -24,7 +25,7 @@ written by the one hub.
 ## Decision
 
 We will keep the central inventory of a Rust hub in an SQLite database embedded in the hub, with a
-schema this project owns, and import the database of a PHP hub once at the switch.
+schema this project owns, and import the database of a PHP hub once at the switch in step 2.
 
 1. The central inventory includes targets, credentials, and tenants.
 2. The hub opens one SQLite database file in its state directory.
@@ -53,8 +54,8 @@ None.
   weighed.
 - **PostgreSQL and MySQL side by side** — every migration and query twice; the maintainer's second
   answer before SQLite was weighed.
-- **MySQL with the frozen schema of the PHP project** — keeps the database shared with PHP hubs
-  during a long mixed operation; the maintainer chose a short mixed operation.
+- **MySQL with the frozen schema of the PHP project** — keeps the database shared with PHP hubs;
+  in step 2 no PHP hub remains to share it with.
 - **redb, as on the edge nodes** — pure Rust, but without SQL; filters, joins, and searches of the
   REST interface would be built by hand.
 - **A pure Rust SQLite, such as Turso** — not yet ready for production.
