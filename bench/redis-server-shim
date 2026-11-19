@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# LICENSE-PENDING(im-edge/node@65f829b): interface — the readiness line of Redis 6 its Redis runner waits for
+#
+# Stands in for /usr/bin/redis-server while the PHP node runs in the Dev Container.
+#
+# The PHP node waits for the line "The server is now ready to accept connections at <socket>",
+# which Redis printed up to version 6. Redis 7 and later, Debian trixie's 8 among them, print
+# "Ready to accept connections unix" instead, and the node then waits forever: its metric
+# stores never start. This shim runs the real server, diverted to /usr/bin/redis-server.distrib
+# by bench/setup.sh, passes its output on unchanged, and adds the old line after the new one. It
+# changes nothing else: the arguments, the signals, and the exit code are those of the server.
+
+set -uo pipefail
+
+real=/usr/bin/redis-server.distrib
+socket=""
+if [[ $# -ge 1 && -f "$1" ]]; then
+  socket="$(awk '$1 == "unixsocket" { print $2 }' "$1")"
+fi
+
+"$real" "$@" > >(
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ -n "$socket" && "$line" == *"Ready to accept connections unix"* ]]; then
+      printf 'The server is now ready to accept connections at %s\n' "$socket"
+    fi
+  done
+) &
+server=$!
+trap 'kill -TERM "$server" 2>/dev/null' TERM INT HUP QUIT
+while true; do
+  wait "$server"
+  status=$?
+  # wait returns above 128 when a trapped signal interrupts it; the server may still run.
+  kill -0 "$server" 2>/dev/null || exit "$status"
+done
