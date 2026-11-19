@@ -12,11 +12,11 @@ node without breaking Icinga Web 2, the central database, and the other nodes of
 ## Solution
 
 Operators switch their sites one at a time from PHP to a Rust node that collects the same data,
-stores more measurements per second, and runs as one program per host. The hub moves to a schema of
-its own on PostgreSQL or MySQL by a one-time import. The RRD files and the PHP nodes of sites not
-yet switched keep working during the whole migration; Icinga Web 2 moves to the REST interface
-before the first hub switches. Afterwards, clients use a versioned REST interface, and further
-collection techniques plug in as adapters.
+stores more measurements per second, and runs as one program per host. The hub moves to an embedded
+SQLite database by a one-time import. The RRD files and the PHP nodes of sites not yet switched keep
+working during the whole migration; Icinga Web 2 moves to the REST interface before the first hub
+switches. Afterwards, clients use a versioned REST interface, and further collection techniques plug
+in as adapters.
 
 ## Existing behaviour
 
@@ -67,7 +67,7 @@ runs; configuration is imported by a command.
   per adapter, and the composition root `imedge-node`.
 - Peer links, change streams, and RRD files stay compatible as
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md) decides.
-- The hub keeps the central inventory in a schema of its own on PostgreSQL or MySQL as
+- The hub keeps the central inventory in an embedded SQLite database as
   [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md) decides; sites switch
   as [OPS-switch-site-at-once](../../adr/OPS-switch-site-at-once.md) decides.
 - REST clients authenticate as [SEC-rest-tokens-per-tenant](../../adr/SEC-rest-tokens-per-tenant.md)
@@ -96,7 +96,7 @@ runs; configuration is imported by a command.
   golden files from the PHP node.
 - Compatibility is tested at the local socket and at peer links, against the recorded contract and
   against running PHP nodes.
-- Storage is tested at the ports, against rrdcached, PostgreSQL, MariaDB, and ClickHouse running in
+- Storage is tested at the ports, against rrdcached, SQLite, MariaDB, and ClickHouse running in
   the Dev Container; the import is tested from MariaDB.
 - Throughput is tested by the benchmark that measured the baseline, on the same hardware.
 

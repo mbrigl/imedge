@@ -1,26 +1,27 @@
-# Ticket: Import a PHP hub into the hub's own schema and write the change streams into it
+# Ticket: Import a PHP hub into the embedded SQLite database and write the change streams into it
 
 ## What to build
 
-An operator imports the MySQL database of a PHP hub into the database of a Rust hub,
-PostgreSQL or MySQL/MariaDB,
-with one command, credentials encrypted on the way. The hub then fills its database as a PHP hub
-does, faster. It reads change
-streams locally and over peer links, writes them as batched upserts per table in one transaction,
-keeps the order per key, and records position and error per node. Registration of nodes, the single
-instance lock, and the clean-up of orphaned instances follow the PHP behaviour. Destination tables
-missing from the schema never stop the stream of a node; the behaviour follows the decision taken
-in the protocol ticket.
+An operator imports the MySQL database of a PHP hub into the SQLite database embedded in a Rust hub
+with one command, credentials encrypted on the way, and backs that database up while the hub runs.
+The hub then fills its database as a PHP hub does, faster. It reads change streams locally and over
+peer links, writes them as batched upserts per table in one transaction, keeps the order per key,
+and records position and error per node. Registration of nodes, the single instance lock, and the
+clean-up of orphaned instances follow the PHP behaviour. Destination tables missing from the schema
+never stop the stream of a node; the behaviour follows the decision taken in the protocol ticket.
 
 ## Acceptance criteria
 
-- [ ] Given a MySQL database of a PHP hub, when it is imported into PostgreSQL and into MariaDB,
-      then each holds the same inventory records, targets, and tenants, and no credential in plain
-      text.
+- [ ] Given a MySQL database of a PHP hub, when it is imported, then the SQLite database holds
+      the same inventory records, targets, and tenants, and no credential in plain text.
 - [ ] Given a target database that holds inventory, when the import runs, then it refuses.
 - [ ] Given an import, when it has finished, then the database of the PHP hub is unchanged.
-- [ ] Given each migration, when it runs on PostgreSQL and on MariaDB, then both schemas pass the
-      same repository tests.
+- [ ] Given a hub writing changes, when the backup command runs, then the copy opens and holds a
+      consistent inventory.
+- [ ] Given the database file, when its permissions are read, then only the service user may read
+      it.
+- [ ] Given SQLite in the build, when the build script runs, then `cargo tree -i cc` lists only
+      `ring` and `libsqlite3-sys`, and the release binaries stay static.
 - [ ] Given an imported database and the same streams, when a PHP hub and a Rust hub ingest them,
       then both databases hold the same inventory records.
 - [ ] Given the benchmark, when it measures changes per second in the database, then the Rust hub
@@ -31,8 +32,10 @@ in the protocol ticket.
 
 ## Read first
 
-- Touches: `crates/imedge-adapter-sql/`, `crates/imedge-app/`, `crates/imedge-node/`, `schema/`
+- Touches: `crates/imedge-adapter-sql/`, `crates/imedge-app/`, `crates/imedge-node/`, `schema/`,
+  `scripts/check-build.sh`, `deny.toml`
 - [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md),
+  [SEC-no-system-libraries](../../adr/SEC-no-system-libraries.md),
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
   [ARC-roles-by-composition](../../adr/ARC-roles-by-composition.md).
 - Glossary: **Hub node**, **Change stream**, **Tenant**.
