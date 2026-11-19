@@ -38,8 +38,9 @@ stricter trust model, while existing installations keep working.
 
 An IMEdge node is one statically linked program per host. Edge nodes poll and receive data close
 to the devices, keep measurements locally, and forward inventory changes. Hub nodes keep the
-central inventory, distribute configuration, and connect Icinga. Any client, Icinga Web 2 among
-them, uses the system through an abstract management interface. New collection techniques, such
+central inventory, distribute configuration, and connect Icinga. Clients such as Grafana and
+scripts use the system through an abstract management interface; Icinga Web 2 keeps its direct
+access to the hub's MySQL database. New collection techniques, such
 as streaming telemetry or syslog, plug in as adapters without touching storage or the mesh.
 
 ## Strategy
@@ -71,9 +72,10 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
    AES-192, AES-256, AES-192C, AES-256C, the node shall query it successfully.
 3. **G-3** — When the same sequence of measurements is recorded by a Rust node and a PHP node,
    the resulting RRD files shall hold the same values.
-4. **G-4** — When the MySQL database of a PHP hub is imported into a Rust hub, and both hubs then
-   ingest the same change streams, the central database of the Rust hub shall hold the same
-   inventory records, targets, and tenants as the one of the PHP hub.
+4. **G-4** — When a Rust hub takes over from a PHP hub, by importing its MySQL database into SQLite
+   or by running on that MySQL database, and both hubs then ingest the same change streams, the
+   central database of the Rust hub shall hold the same inventory records, targets, and tenants as
+   the one of the PHP hub.
 5. **G-5** — When Icinga Web 2 talks to a Rust node over the local socket, every call of the
    recorded compatibility contract shall return what the PHP node returns.
 6. **G-6** — When a Rust node joins a mesh of PHP nodes, the nodes shall connect in both
@@ -115,7 +117,7 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 - Traffic analysis: no packet capture, no deep packet inspection, no storage of raw flow records.
   Flows are reduced to measurements on the edge node.
 - Writing to devices: no SNMP set, no Modbus write, no OPC UA write or method call.
-- A user interface of its own; Icinga Web 2 and other clients use the management interface.
+- A user interface of its own; Icinga Web 2 remains the user interface.
 - MIB parsing in the node; scenarios carry numeric object identifiers.
 - FIPS-validated cryptography.
 - High availability of the hub; an edge node buffers its changes while the hub is down (Q-6).
@@ -129,11 +131,12 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   may change the protocol between hub and nodes.
 - In step 1 the PHP hub, its MySQL database, and the Icinga Web 2 module stay unchanged; the module
   keeps reading and writing that database and reaches the nodes through its local node.
-- The Rust hub of step 2 keeps the central inventory in an SQLite database embedded in the hub,
-  with a schema of its own; the MySQL database of the PHP hub is imported once when the hub
-  switches.
-- The Icinga Web 2 module uses the management interface over REST before the hub switches in
-  step 2; that change lies in the module's own repository.
+- The Rust hub of step 2 keeps the central inventory by default in an SQLite database embedded in
+  the hub, with a schema of its own, into which the MySQL database of the PHP hub is imported once.
+  Optionally it runs on the MySQL or MariaDB database of the PHP hub with the `inventory-feature`
+  schema unchanged, which then stays an interface shared with Icinga Web 2.
+- Icinga Web 2 and its module stay on direct access to the hub's MySQL database, in step 2 and
+  afterwards; an installation with Icinga Web 2 runs the hub in MySQL mode.
 - The local socket stays at `/run/imedge/node.sock`, the service name stays `imedge`.
 - rrdcached and rrdtool remain the store and the graph renderer for measurements.
 - Target platforms are RHEL, Alma Linux, and Rocky Linux 8 and 9, packaged as RPM.
