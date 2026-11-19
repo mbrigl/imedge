@@ -194,6 +194,10 @@ jobs:
         run: bash scripts/test-check-build.sh
       - name: Build, test, and lint the workspace, and check its dependencies
         run: bash scripts/check-build.sh
+      # The baseline benchmark itself runs on a human's instruction (NUC-checks-are-bash §7); its
+      # self-test needs the python3 of the runner image.
+      - name: Self-test the baseline benchmark
+        run: bash scripts/test-bench-baseline.sh
       # The RPM of each architecture, from the release binaries the step above built; rpmbuild
       # ships with the runner image. The package is built, not installed: nothing here runs systemd.
       - name: Build the RPM for x86_64

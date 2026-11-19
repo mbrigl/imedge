@@ -64,6 +64,17 @@ golden path and the test pattern an agent copies from are named here.
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
   on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library.
+- **Baseline benchmark** — `bench/` with
+  [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
+  commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container
+  ([OPS-rust-devcontainer-image](adr/OPS-rust-devcontainer-image.md)), raises the targets until
+  saturation, and reports every figure of Q-1 with the resource that limited it.
+  `baseline.py` drives the run, `analysis.py` derives and compares the figures and is the part the
+  self-test decides, `phpnode.py` speaks to the PHP node's control socket and Redis, and
+  `sampledata.py` writes the synthetic device the simulator serves while no recorded walk exists.
+  It measures at the boundaries the Rust node shares (rrdcached, the central database, the
+  simulator, the processes) except for the scenario durations, which only the PHP node's Redis
+  holds.
 - **Golden path** — the run of the node through every layer: the use case `run_node` in
   `crates/imedge-app/src/run.rs` calls its ports, `crates/imedge-adapter-systemd` implements them,
   and `composition::run` in `crates/imedge-node/src/composition.rs` wires them; `main.rs` only

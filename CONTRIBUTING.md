@@ -78,6 +78,7 @@ deny.toml             # the dependency gates of cargo deny (SEC-no-system-librar
 .cargo/               # cargo settings: the linker of the aarch64 release binary
 crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
 packaging/            # the RPM: spec file, systemd unit, tmpfiles entry, and its build script
+bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
 scripts/check-build.sh # the build script: build, test, lint, and the dependency gates
 .githooks/            # git hooks, the pinned shims of nuc: nothing lands on main locally; checks
                       # before a commit, a merge, and a push; their blob list nuc.blobs

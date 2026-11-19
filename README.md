@@ -75,6 +75,9 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   `imedge init` or `imedge import-php`
 - **Package:** `packaging/build-rpm.sh x86_64` or `packaging/build-rpm.sh aarch64` builds the RPM
   into `target/rpm/`
+- **Benchmark:** `scripts/bench-baseline.sh` measures the baseline of the PHP node, every figure of
+  Q-1, inside the Dev Container in minutes; `--compare <report>` holds a second run against the
+  first. It runs on instruction only, not in `scripts/check-all.sh`
 
 ## Usage
 
