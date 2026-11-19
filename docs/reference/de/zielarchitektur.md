@@ -80,8 +80,8 @@ sind gesetzt, andere brauchen eine Entscheidung.
 | K2 | ✅ **Entschieden (18.11.2026):** Nein, keine FIPS-Validierung; Rust-Krypto (ring, RustCrypto), alle SNMP-Verfahren nach G-2 bleiben. Ursprüngliche Frage: Werden FIPS-zertifizierte Kryptoverfahren verlangt? | FIPS ginge nur mit aws-lc-rs (komplette C-Bibliothek, beim Build zusätzlich CMake und Go) und widerspricht damit der Rust-Präferenz aus K1. Aber: Im FIPS-Modus lehnt async-snmp MD5, DES und 3DES ab; Geräte, die nur diese Verfahren können, wären dann nicht mehr abfragbar (Konflikt mit A1) |
 | K3 | ✅ **Entschieden (18.11.2026):** Mittel: ~2.000 Targets je Edge, ~100 Edges je Hub, ~1.000 Änderungen/s am Hub, 72 h Offline-Puffer (Q-6). Ursprüngliche Frage: Mengengerüst: Targets je Edge, Edges je Hub, Änderungen pro Sekunde, Offline-Dauer, die ein Edge puffern muss | Grundlage für Benchmarks (A4), Puffergröße und Scheduler-Auslegung |
 | K4 | ✅ **Entschieden (18.11.2026):** Nein, später; ein Hub, Edges puffern bei Ausfall. Ursprüngliche Frage: Hochverfügbarkeit des Hubs nötig? | Heute verhindert eine DB-Sperre parallele Instanzen; HA bräuchte Leader-Wahl oder aktive/passive Umschaltung |
-| K5 | ✅ **Entschieden (18.11.2026):** Rust-Hub mit eingebetteter SQLite-Datenbank und eigenem Schema (kein Datenbankserver; SQLite als zweite C-Ausnahme neben ring); die MySQL-DB eines PHP-Hubs wird beim Umstieg einmalig importiert und bleibt unverändert ([DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md)). Ursprüngliche Frage: Welche Datenbanken? Nur MySQL/MariaDB (heute) oder zusätzlich PostgreSQL? Welche Versionen? | Umfang des Repository-Adapters und der Migrationen |
-| K6 | ✅ **Entschieden (19.11.2026, ersetzt 18.11.2026):** Zwei Stufen: In Stufe 1 werden nur die Edge-Nodes Rust und sprechen mit dem unveränderten PHP-Hub; sie werden einzeln umgestellt, jeder mit eigenem Rückweg ([OPS-edges-switch-one-by-one](../../adr/OPS-edges-switch-one-by-one.md)). In Stufe 2 folgt der Rust-Hub, der nur Rust-Nodes bedient; das Web-Modul wechselt vorher auf REST. Ursprüngliche Frage: Wie lange läuft der Mischbetrieb PHP/Rust, und bleibt Icinga Web 2 dauerhaft Client?| Lebensdauer von Compat-RPC und eingefrorenem DB-Schema |
+| K5 | ✅ **Entschieden (18.11.2026):** Rust-Hub mit eingebetteter SQLite-Datenbank und eigenem Schema (kein Datenbankserver; SQLite als zweite C-Ausnahme neben ring); die MySQL-DB eines PHP-Hubs wird beim Umstieg einmalig importiert und bleibt unverändert ([DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md)). **Ergänzt (19.11.2026):** Optional läuft der Hub auf der MySQL-/MariaDB-DB des PHP-Hubs mit unverändertem Schema, damit Icinga Web 2 weiter direkt darauf zugreift ([DAT-hub-optionally-on-php-mysql](../../adr/DAT-hub-optionally-on-php-mysql.md)). Ursprüngliche Frage: Welche Datenbanken? Nur MySQL/MariaDB (heute) oder zusätzlich PostgreSQL? Welche Versionen? | Umfang des Repository-Adapters und der Migrationen |
+| K6 | ✅ **Entschieden (19.11.2026, ersetzt 18.11.2026):** Zwei Stufen: In Stufe 1 werden nur die Edge-Nodes Rust und sprechen mit dem unveränderten PHP-Hub; sie werden einzeln umgestellt, jeder mit eigenem Rückweg ([OPS-edges-switch-one-by-one](../../adr/OPS-edges-switch-one-by-one.md)). In Stufe 2 folgt der Rust-Hub, der nur Rust-Nodes bedient; das Web-Modul bleibt beim direkten DB-Zugriff (MySQL-Modus des Hubs). Ursprüngliche Frage: Wie lange läuft der Mischbetrieb PHP/Rust, und bleibt Icinga Web 2 dauerhaft Client?| Lebensdauer von Compat-RPC und eingefrorenem DB-Schema |
 | K7 | ✅ **Entschieden (18.11.2026):** Beitrag zum Upstream; die Lizenz wird mit dem Upstream-Autor geklärt, bevor Artefakte übernommen werden. Ursprüngliche Frage: Lizenz und Verhältnis zum Upstream: node, snmp-feature, metrics-feature und inventory-feature enthalten keine Lizenzdatei (snmp und das Web-Modul sind MIT). Neuentwicklung, Fork oder Beitrag zum Upstream? | Übernahme von `scenarios.json`, DB-Schema und Protokolldetails ist ohne geklärte Lizenz rechtlich unsicher |
 | K8 | ✅ **Entschieden (18.11.2026):** Ja, Teil der Migration: Edge empfängt, Hub leitet an die Icinga-API weiter, REST liefert die letzten Traps (G-10). Ursprüngliche Frage: Traps/Informs empfangen: gewünscht oder bewusst nicht? | Heute nicht vorhanden; mit async-snmp als Adapter leicht nachrüstbar |
 | K9 | ✅ **Entschieden (18.11.2026):** Aktuelles stable über rustup, MSRV = stable minus zwei ([OPS-rust-stable-cargo](../../adr/OPS-rust-stable-cargo.md)). Ursprüngliche Frage: Rust-Toolchain-Politik (MSRV) | sqlx 0.9 verlangt Rust 1.94; Distributionspakete hinken oft hinterher |
@@ -522,7 +522,7 @@ Bewertung: ✅ kein Bruch · 🟡 kein Bruch dank Kompatibilitätsadapter · �
 | Web-Modul → Node: 31 RPC-Methoden über `/run/imedge/node.sock` (`node.*`, `snmp.*`, `rrd.*`, `metrics.*`, `metricStore.*`, `inventory.*`) | JSON-RPC, Netstring | Compat-RPC-Adapter auf dem Management-Port | 🟡 | Vertragstests mit aufgezeichneten Anfragen und Antworten des PHP-Nodes |
 | Weiterleitung an entfernte Nodes (`withTarget`) | Mesh-Routing | PeerLink + Mesh-RPC | ✅ | |
 | Positionen in Änderungs- und Discovery-Strömen (`streamDbChanges`, `getDbStream` mit `+`, `streamDiscoveryJobResults` ab `0-0`) | Redis-Stream-IDs | `StreamPos`, im Compat-Adapter als `<ms>-<n>` ausgegeben | 🟡 | Beim Wechsel eines Nodes von PHP auf Rust: neue Positionen größer als die zuletzt gespeicherte oder Vollabgleich über Checksummen |
-| Zentrale DB: 39 Tabellen, Migrationen, direkt gelesen und beschrieben vom Web-Modul (u. a. `snmp_credential`, `snmp_agent`, `snmp_discovery_rule`, `rrd_file`, `datanode`) | inventory-feature besitzt das Schema | InventoryRepository-Adapter mit identischem Schema | 🟡 | Schema eingefroren, bis Clients auf die API umgestellt sind; danach ist die DB privat |
+| Zentrale DB: 39 Tabellen, Migrationen, direkt gelesen und beschrieben vom Web-Modul (u. a. `snmp_credential`, `snmp_agent`, `snmp_discovery_rule`, `rrd_file`, `datanode`) | inventory-feature besitzt das Schema | InventoryRepository-Adapter mit identischem Schema | 🟡 | Im SQLite-Modus privat; im MySQL-Modus bleibt das Schema unverändert und mit dem Web-Modul geteilt |
 | Tabellennamen im Änderungsstrom | Edge bestimmt Zieltabelle und Spalten direkt (`dbTable`, `dbColumn` im Szenario) | Domäne liefert typisierte Datensätze, das Repository bildet auf Tabellen ab | 🟡 | Abbildung im Adapter erzeugt dieselben Tabellen und Spalten |
 | Node ↔ Node | Netstring + JSON-RPC über mTLS | gleich, strikte Prüfung | 🟡 | Übergangsmodus: alte Zertifikate als `peer` ohne Admin-Rechte |
 | RRD-Dateien, rrdcached | je Store eigene Redis-, rrdcached- und rrdtool-Prozesse | rrdcached + rrdtool, Store-Metadaten in redb | ✅ | Dateiformat unverändert |
@@ -549,8 +549,9 @@ Rückweg auf PHP bleibt bis zum Abschluss von Schritt 10 möglich.
 
 **Zwei Stufen (Entscheidung vom 19.11.2026, K6):** Stufe 1 umfasst alles, was ein Edge-Node am
 unveränderten PHP-Hub braucht, bis zu seinem Schattenbetrieb und der Umstellung Node für Node.
-Datenbank, Hub und Icinga Web 2 bleiben dabei unverändert. Stufe 2 bringt den Hub (Schritt 8),
-REST, Traps und die Umstellung des Hubs, sobald alle Edge-Nodes Rust sind. Die Schritte unten
+Datenbank, Hub und Icinga Web 2 bleiben dabei unverändert. Stufe 2 bringt den Hub (Schritt 8), REST
+für Grafana und Skripte, Traps und die Umstellung des Hubs, sobald alle Edge-Nodes Rust sind; der
+Hub läuft dann auf SQLite oder, für Icinga Web 2, auf der MySQL-DB des PHP-Hubs. Die Schritte unten
 gelten weiter, ihre Reihenfolge folgt diesen Stufen; den Schnitt in Tickets enthält
 `docs/plan/rust-migration/`.
 
@@ -585,7 +586,7 @@ flowchart LR
 | 8 | Zentrale Aufgaben im Rust-Hub | DB-Inhalte identisch zum PHP-Hub; REST v1 verfügbar | PHP-inventory-feature wieder aktivieren |
 | 9 | Nachweis im Parallelbetrieb | Abweichungen null oder erklärt; Leistung ≥ Basislinie | Pilotstandort bleibt auf PHP |
 | 10 | Alle Nodes umstellen | Kein PHP-Node mehr im Betrieb; Übergangsmodi aus | ab hier nur noch Rust |
-| 11 | Abstrakte Nutzung und Erweiterungen | Web-Modul nutzt REST; erste neue Techniken produktiv | – |
+| 11 | Abstrakte Nutzung und Erweiterungen | Neue Clients nutzen REST; erste neue Techniken produktiv | – |
 
 ### Schritt 0: Entscheidungen treffen
 
@@ -730,8 +731,9 @@ flowchart LR
 
 - **Abstrakte Nutzung:**
   1. Neue Clients (Automatisierung, Grafana, eigene Oberflächen) nutzen nur REST.
-  2. Das Web-Modul stellt schrittweise von direktem DB-Zugriff und Compat-RPC auf REST um.
-  3. Danach wird das DB-Schema privat; Compat-RPC bleibt als optionaler Adapter.
+  2. Das Web-Modul bleibt bei direktem DB-Zugriff und Compat-RPC; ein Wechsel auf REST ist nicht
+     geplant (Entscheidung vom 19.11.2026). Installationen mit Icinga Web 2 betreiben den Hub im
+     MySQL-Modus.
 - **Erweiterungen** in der Reihenfolge aus Erweiterbarkeit (Abschnitt 10): SNMP-Traps, Syslog,
   HTTP/TLS/DNS, dann gNMI, Redfish, Prometheus/OTLP, NETCONF, verdichtete Flows, OT-Protokolle.
 - **Beobachten:** rustls-graviola; Umstellung, sobald produktionsreif.
