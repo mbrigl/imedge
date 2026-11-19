@@ -19,10 +19,12 @@ its MySQL database, and Icinga Web 2 stay unchanged: the PHP hub registers a Rus
 it its credentials and targets, and writes its change stream into the database as it does for a
 PHP edge node. Each node can go back to PHP on its own. The RRD files stay in place.
 
-In step 2, once every edge node runs Rust, the hub switches. It moves to an embedded SQLite
-database by a one-time import, Icinga Web 2 moves to the REST interface before that, and the hub
-forwards SNMP traps to Icinga. The Rust hub serves Rust nodes only. Afterwards, clients use a
-versioned REST interface, and further collection techniques plug in as adapters.
+In step 2, once every edge node runs Rust, the hub switches. By default it moves to an embedded
+SQLite database by a one-time import. Optionally it runs on the PHP hub's MySQL database with the
+schema unchanged, so that Icinga Web 2 keeps reading and writing it as today; the switch and its
+rollback are then a stop and a start on the same database. The hub forwards SNMP traps to Icinga
+and serves Rust nodes only. Grafana, scripts, and automation use a versioned REST interface, and
+further collection techniques plug in as adapters.
 
 ## Existing behaviour
 
@@ -32,7 +34,7 @@ contract suite, a protocol description, a schema description, and recorded walks
 later ticket is tested against them. Existing data moves as follows: RRD files are reused in place;
 a Rust edge node starts its change stream above the last position the PHP hub stored for it, or a
 full comparison by checksums runs; configuration is imported by a command. In step 2 the central
-MySQL database is imported into the hub's own schema once.
+MySQL database is imported into the hub's own schema once, or, in MySQL mode, used as it is.
 
 ## Goals served
 
@@ -83,8 +85,12 @@ MySQL database is imported into the hub's own schema once.
   [OPS-edges-switch-one-by-one](../../adr/OPS-edges-switch-one-by-one.md) decides.
 - The change stream of a Rust edge node uses the tables and columns of the PHP hub's schema; the
   schema description serves step 1 for that and step 2 as the source of the import.
-- The hub of step 2 keeps the central inventory in an embedded SQLite database as
-  [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md) decides.
+- The hub of step 2 keeps the central inventory by default in an embedded SQLite database as
+  [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md) decides, or
+  optionally in the PHP hub's MySQL database as
+  [DAT-hub-optionally-on-php-mysql](../../adr/DAT-hub-optionally-on-php-mysql.md) decides.
+- Icinga Web 2 keeps its direct access to the hub's MySQL database and the compat RPC; the REST
+  interface serves other clients.
 - REST clients authenticate as [SEC-rest-tokens-per-tenant](../../adr/SEC-rest-tokens-per-tenant.md)
   decides.
 - In step 2, an edge node receives SNMP traps and informs, and the hub forwards them to Icinga
@@ -117,9 +123,8 @@ MySQL database is imported into the hub's own schema once.
 
 ## Out of scope
 
-- The switch of Icinga Web 2 from direct database access and compat RPC to REST, which lives in
-  another repository; step 2 offers every endpoint the module needs, and the switch of the hub
-  waits for it.
+- A switch of Icinga Web 2 to REST; the module keeps its database access through the MySQL mode
+  of the hub.
 - Compatibility of the Rust hub with PHP edge nodes; the hub switches after the last edge node.
 - Collection techniques beyond TCP, ICMP, and SNMP.
 - Storage of raw flow records, write operations to devices, and a user interface.

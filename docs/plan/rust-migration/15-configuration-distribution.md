@@ -6,13 +6,13 @@ Step 2 of the migration: the hub, after every edge node runs Rust.
 
 An operator assigns targets in the central database, and each edge node receives exactly its own
 targets and credentials, protected in transit beyond mTLS and at rest on the node. The selection
-follows the PHP behaviour with tenants. Distribution happens at connection and on change. Plain
-text columns in the database stay until a decision moves them.
+follows the PHP behaviour with tenants, in both store modes. Distribution happens at connection and
+on change. Plain text columns in the database stay until a decision moves them.
 
 ## Acceptance criteria
 
-- [ ] Given two edge nodes and two tenants, when the hub distributes, then each node receives only
-      its own targets and credentials.
+- [ ] Given two edge nodes and two tenants, when the hub distributes from SQLite and from MySQL,
+      then each node receives only its own targets and credentials.
 - [ ] Given a credential on an edge node, when its state store file is searched for the secret, then
       it is not found in plain text.
 - [ ] Given any distribution, when the logs of hub and node are searched for the secret, then it is
@@ -28,7 +28,7 @@ text columns in the database stay until a decision moves them.
 
 ## Blocked by
 
-- docs/plan/rust-migration/14-inventory-repository.md
+- docs/plan/rust-migration/22-hub-on-php-mysql.md
 
 ## Mode
 

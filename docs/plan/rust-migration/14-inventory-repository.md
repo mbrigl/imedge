@@ -32,6 +32,9 @@ never stop the stream of a node; the behaviour follows the decision taken in the
       without loss or duplicate.
 - [ ] Given two tenants, when their nodes' streams are ingested, then each row carries its tenant.
 
+The repository port is shaped so that the MySQL mode of the next ticket implements it a second
+time; the ingest of change streams belongs to the application crate and serves both stores.
+
 ## Read first
 
 - Touches: `crates/imedge-adapter-sql/`, `crates/imedge-app/`, `crates/imedge-node/`, `schema/`,
