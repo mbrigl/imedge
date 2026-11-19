@@ -36,3 +36,19 @@ saturation. Every figure of Q-1 is measured, with the resource that limits it at
 unattended: the PHP node, its services, and the simulator run inside the Dev Container, as
 [OPS-rust-devcontainer-image](../../adr/OPS-rust-devcontainer-image.md) decides; the report names
 the hardware. Stop when the PHP node fails to run in the container.
+
+## Where it stands
+
+The session of 2026-11-19 landed the benchmark (`scripts/bench-baseline.sh`, `bench/`) and handed
+off with the second criterion open.
+
+- Criteria 1, 3, and 4 hold: a run reports every figure of Q-1 with the resource that limited it,
+  and marks each scenario as simulated from sample data; `scripts/test-bench-baseline.sh` decides
+  the derivation.
+- Criterion 2 does not hold yet. Of two runs at the fixed reference load, six figures differed by
+  at most 10 percent; polled targets per second, the p99 scenario latency, the p50 end-to-end
+  latency, and the changes per second in the central database did not. The container ran other
+  agent sessions at the same time: processes outside the benchmark used up to 6.9 cores in a
+  measured window, and the report now names that load.
+- Next: two runs on a quiet machine, with `--compare`; where a figure still deviates, a finer ramp
+  near saturation or longer windows. The hand-off note lists the doubts.
