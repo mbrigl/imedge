@@ -1,0 +1,16 @@
+[package]
+name = "imedge-adapter-icmp"
+description = "Poll collector by ICMP echo through one socket for many targets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-domain.workspace = true
+imedge-app.workspace = true
+socket2.workspace = true
+
+[lints]
+workspace = true
