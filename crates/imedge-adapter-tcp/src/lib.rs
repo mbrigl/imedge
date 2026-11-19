@@ -1,0 +1,237 @@
+//! The TCP collector: it implements the port `PollCollector` by connection attempts and closes
+//! each connection once established, without sending a byte (SEC-device-access-read-only). It
+//! delivers raw values; the scenario maps them (ARC-protocol-neutral-scenarios §2).
+//!
+//! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the attempts of the PHP
+//! `tcp.check`: a target is reachable when one of its attempts connects.
+
+use std::io;
+use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::thread;
+use std::time::Instant;
+
+use imedge_app::ports::PollCollector;
+use imedge_domain::scenario::{TcpConnect, raw};
+use imedge_domain::{RawValue, RawValues, Request, Target};
+
+/// Checks up to `parallel` targets at once, each on a thread of its own. The limit holds for the
+/// collector as a whole, across the polls of all slots and scenarios that share it.
+pub struct TcpCollector {
+    parallel: usize,
+    /// How many targets are being checked now.
+    running: Mutex<usize>,
+    freed: Condvar,
+    /// Set when the node stops: no further target gets a permit.
+    stopping: AtomicBool,
+}
+
+impl TcpCollector {
+    pub fn new(parallel: usize) -> Self {
+        TcpCollector {
+            parallel: parallel.max(1),
+            running: Mutex::new(0),
+            freed: Condvar::new(),
+            stopping: AtomicBool::new(false),
+        }
+    }
+
+    /// Waits until fewer than `parallel` targets are being checked, and counts one more; None
+    /// once the node stops.
+    fn acquire(&self) -> Option<Permit<'_>> {
+        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if self.stopping.load(Ordering::Acquire) {
+                return None;
+            }
+            if *running < self.parallel {
+                *running += 1;
+                return Some(Permit(self));
+            }
+            running = self
+                .freed
+                .wait(running)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// How many targets are being checked now, for a test.
+    #[cfg(test)]
+    fn running(&self) -> usize {
+        *self.running.lock().unwrap()
+    }
+}
+
+/// One target's share of the limit, given back when the check ends.
+struct Permit<'a>(&'a TcpCollector);
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        *self
+            .0
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+impl Default for TcpCollector {
+    fn default() -> Self {
+        TcpCollector::new(256)
+    }
+}
+
+impl PollCollector for TcpCollector {
+    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        let Request::Tcp(connect) = request else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the TCP collector cannot send a {} request",
+                    request.protocol()
+                ),
+            ));
+        };
+        let addrs = targets
+            .iter()
+            .map(|t| {
+                t.socket_addr().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, format!("{t} has no port"))
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let results = Mutex::new(vec![RawValues::new(); addrs.len()]);
+        thread::scope(|s| {
+            for (i, addr) in addrs.iter().enumerate() {
+                // A target left when the node stops stays without raw values: not polled.
+                let Some(permit) = self.acquire() else { break };
+                let results = &results;
+                s.spawn(move || {
+                    let raw = check(*addr, connect);
+                    drop(permit);
+                    results.lock().unwrap_or_else(PoisonError::into_inner)[i] = raw;
+                });
+            }
+        });
+        Ok(results.into_inner().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn stop(&self) {
+        // Under the lock, so that no acquire misses the notification between its check and wait.
+        let _running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        self.stopping.store(true, Ordering::Release);
+        self.freed.notify_all();
+    }
+}
+
+/// One target: an attempt, and after each failed one the next delay and another attempt.
+fn check(addr: SocketAddr, connect: &TcpConnect) -> RawValues {
+    let mut delays = connect.retry_delays.iter();
+    loop {
+        let start = Instant::now();
+        if let Ok(stream) = TcpStream::connect_timeout(&addr, connect.connect_timeout) {
+            let elapsed = start.elapsed();
+            drop(stream);
+            return vec![
+                (raw::REACHABLE.to_owned(), RawValue::Boolean(true)),
+                (raw::CONNECT_TIME.to_owned(), RawValue::Duration(elapsed)),
+            ];
+        }
+        match delays.next() {
+            Some(delay) => thread::sleep(*delay),
+            None => return vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_limit_holds_across_polls() {
+        let collector = TcpCollector::new(3);
+        let peak = AtomicUsize::new(0);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        // Refused ports with a pause before a second attempt keep each check busy for 200 ms.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let request = Request::Tcp(TcpConnect {
+            connect_timeout: Duration::from_secs(1),
+            retry_delays: vec![Duration::from_millis(200)],
+        });
+        let targets: Vec<Target> = (0..4)
+            .map(|_| Target {
+                address: [127, 0, 0, 1].into(),
+                port: Some(port),
+            })
+            .collect();
+        thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Acquire) {
+                    peak.fetch_max(collector.running(), Ordering::Relaxed);
+                    thread::sleep(Duration::from_millis(2));
+                }
+            });
+            let polls: Vec<_> = (0..3)
+                .map(|_| s.spawn(|| collector.poll(&request, &targets).unwrap()))
+                .collect();
+            for poll in polls {
+                assert_eq!(poll.join().unwrap().len(), 4);
+            }
+            done.store(true, Ordering::Release);
+        });
+        assert_eq!(
+            peak.load(Ordering::Relaxed),
+            3,
+            "12 targets of 3 polls, 3 at a time"
+        );
+    }
+
+    #[test]
+    fn a_stop_ends_a_saturated_poll_after_the_checks_in_flight() {
+        // 2 at a time, 10 targets of about 1 s each: the whole poll takes 5 s.
+        let collector = TcpCollector::new(2);
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let request = Request::Tcp(TcpConnect {
+            connect_timeout: Duration::from_secs(1),
+            retry_delays: vec![Duration::from_secs(1)],
+        });
+        let targets: Vec<Target> = (0..10)
+            .map(|_| Target {
+                address: [127, 0, 0, 1].into(),
+                port: Some(port),
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let raw = thread::scope(|s| {
+            let poll = s.spawn(|| collector.poll(&request, &targets).unwrap());
+            thread::sleep(Duration::from_millis(200));
+            collector.stop();
+            poll.join().unwrap()
+        });
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the poll took {elapsed:?}"
+        );
+        let polled = raw.iter().filter(|r| !r.is_empty()).count();
+        assert_eq!(
+            polled, 2,
+            "the two checks in flight finish; the rest is not polled"
+        );
+    }
+}

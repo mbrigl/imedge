@@ -1,0 +1,11 @@
+{
+  "source": "TcpApi::check of im-edge/tcp-feature@c069774 on PHP 8.4, run 2026-11-19",
+  "cases": [
+    { "case": "listening", "reachable": true, "message": "", "seconds": 0.01 },
+    { "case": "refused", "reachable": false, "message": "", "seconds": 6.01 },
+    { "case": "port zero", "reachable": false, "message": "", "seconds": 6.01 },
+    { "case": "listening after 1 s", "reachable": true, "message": "", "seconds": 2.01 },
+    { "case": "listening after 3 s", "reachable": true, "message": "", "seconds": 6.02 },
+    { "case": "silent", "reachable": false, "message": "", "seconds": 21.03 }
+  ]
+}
