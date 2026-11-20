@@ -79,5 +79,18 @@ is still open after the runs of 2026-11-19 and 2026-11-20.
     or their mapping aborts the run, and the report of an aborted run keeps its steps.
   - The maintainer decided that the later measurement of the Rust node uses the same retest
     rule, so that its capacities carry the same upward bias.
-- Next: two runs in a quiet window, `scripts/bench-baseline.sh`, about 3–4 hours, with a peak
-  of up to about 880 GiB on the file system of `/var/tmp`.
+- The quiet window of 2026-11-20 (21:27 to 22:45, boot 0733884e, kernel 7.3.4, no other session)
+  did not decide criterion 2.
+  - Run 1 completed in 78 minutes with every figure and 0.20 cores of foreign load. Polled
+    targets: 975/s at 4,350 targets, bracketed to 2.3 percent. Stored measurements: 3,165/s at
+    3,900 targets, bracketed to 2.6 percent. Both were limited by cpu, with Redis of the node at
+    about 50 percent of a core and polls failing above the 1 percent share.
+  - Run 2 aborted 24 seconds in, at the discovery. `snmp.scanRanges` answered "Got no credential",
+    one second after `snmp.setCredentials`, so the series stopped without a comparison.
+  - The abort is a race in the harness, not a figure that disagreed. The discovery has to wait
+    until the node knows the credential. That fix lies outside the rework rounds and waits for the
+    maintainer.
+  - Near the capacity, a load failed on its first measurement and sustained on its second at
+    3,900, 4,100, and 4,350 targets. The retest rule decided each of them.
+- Next: the maintainer decides on the discovery race; after that, two runs in a quiet window of
+  about 2.5–3 hours.
