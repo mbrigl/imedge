@@ -39,16 +39,29 @@ the hardware. Stop when the PHP node fails to run in the container.
 
 ## Where it stands
 
-The session of 2026-11-19 landed the benchmark (`scripts/bench-baseline.sh`, `bench/`) and handed
-off with the second criterion open.
+The session of 2026-11-19 landed the benchmark (`scripts/bench-baseline.sh`, `bench/`). Criterion 2
+is still open after the runs of 2026-11-19 and 2026-11-20.
 
-- Criteria 1, 3, and 4 hold: a run reports every figure of Q-1 with the resource that limited it,
-  and marks each scenario as simulated from sample data; `scripts/test-bench-baseline.sh` decides
-  the derivation.
-- Criterion 2 does not hold yet. Of two runs at the fixed reference load, six figures differed by
-  at most 10 percent; polled targets per second, the p99 scenario latency, the p50 end-to-end
-  latency, and the changes per second in the central database did not. The container ran other
-  agent sessions at the same time: processes outside the benchmark used up to 6.9 cores in a
-  measured window, and the report now names that load.
-- Next: two runs on a quiet machine, with `--compare`; where a figure still deviates, a finer ramp
-  near saturation or longer windows. The hand-off note lists the doubts.
+- Criteria 1, 3, and 4 hold.
+  - A run reports every figure of Q-1 with the resource that limited it.
+  - A run marks each scenario as simulated from sample data.
+  - `scripts/test-bench-baseline.sh` decides the derivation.
+- Criterion 2 does not hold. Run4 and run5 had no other ticket session beside them, and only two
+  of ten figures agreed within 10 percent: discovered addresses (0.2 percent) and memory per
+  1,000 targets (1.4 percent).
+  - The two runs did not see the same host. Run4 ran on kernel 7.3.3 on 2026-11-19, run5 on
+    kernel 7.3.4 on 2026-11-20, after the host restarted.
+  - The report counted 1.3 cores outside the benchmark for run4 and 3.0 cores for run5. That
+    count is not a measure of foreign load. It grows with the target count while no other
+    session runs. It most likely includes the kernel's loopback UDP processing, which /proc
+    charges to no process.
+- Some figures are unstable by construction:
+  - Polled targets per second depends on whether a step lands past the collapse point near
+    8,000 targets. Run4 sustained 8,000 targets, run5 collapsed there.
+  - Stored measurements per second depends on whether the step of 2,000 targets creates 95
+    percent of its RRD files within the warm-up.
+- Next:
+  - two runs back to back on one boot of the host;
+  - a ramp that measures capacity below the collapse point;
+  - a warm-up that does not depend on how fast the files are created;
+  - a foreign-load figure that leaves out the kernel's share.
