@@ -76,8 +76,10 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 - **Package:** `packaging/build-rpm.sh x86_64` or `packaging/build-rpm.sh aarch64` builds the RPM
   into `target/rpm/`
 - **Benchmark:** `scripts/bench-baseline.sh` measures the baseline of the PHP node, every figure of
-  Q-1, inside the Dev Container in minutes; `--compare <report>` holds a second run against the
-  first. It runs on instruction only, not in `scripts/check-all.sh`
+  Q-1, inside the Dev Container: two runs back to back on one boot of the host, compared figure by
+  figure, in about 3–4 hours and with about 930 GiB free under `/var/tmp`.
+  `--compare <report>` holds the last run against an earlier report of the same boot. It runs on
+  instruction only, not in `scripts/check-all.sh`
 
 ## Usage
 

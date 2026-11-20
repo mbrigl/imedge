@@ -126,7 +126,7 @@ def result_durations(entries):
 
 def process_tree(root_pid):
     """The process ids of root_pid and all its descendants, read from /proc."""
-    children = {}
+    parents = {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
@@ -135,8 +135,15 @@ def process_tree(root_pid):
                 stat = handle.read()
         except OSError:
             continue
-        ppid = int(stat[stat.rindex(")") + 2:].split()[1])
-        children.setdefault(ppid, []).append(int(name))
+        parents[int(name)] = int(stat[stat.rindex(")") + 2:].split()[1])
+    return descendants(root_pid, parents)
+
+
+def descendants(root_pid, parents):
+    """root_pid and all its descendants, from a map of each process id to its parent's."""
+    children = {}
+    for pid, ppid in parents.items():
+        children.setdefault(ppid, []).append(pid)
     tree, todo = [], [root_pid]
     while todo:
         pid = todo.pop()

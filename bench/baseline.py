@@ -1,6 +1,7 @@
 """Measures the baseline of the PHP node: every figure of Q-1 on this machine.
 
-    python3 bench/baseline.py run [options]      one run, writes a JSON and a Markdown report
+    python3 bench/baseline.py run [options]      two runs back to back, each with a JSON and a
+                                                 Markdown report, and their comparison
     python3 bench/baseline.py compare A B        the deviation of each figure of B from A
 
 `scripts/bench-baseline.sh` is the one command an operator runs. A run, all inside the Dev
@@ -11,7 +12,10 @@ Container as processes (OPS-rust-devcontainer-image §3, §5):
    its snmp, metrics, and inventory features, the node's Redis instances and rrdcached;
 3. raises the number of targets step by step until the node saturates, and measures at each
    step the scenario executions, their duration, the RRD updates rrdcached received, the rows
-   the probe targets changed in the central database, and the resources every process used;
+   the probe targets changed in the central database, and the resources every process used.
+   The fixed steps wait until the node has created every RRD file of their targets; above the
+   last of them the ramp grows by a small factor, so that the highest sustained load does not
+   depend on how far past it the step that collapses lies;
 4. runs a discovery of a /16 and a backlog of changes through the ingest of the central database;
 5. derives each figure of Q-1 with the resource that limited it (`bench/analysis.py`).
 """
@@ -24,6 +28,7 @@ Container as processes (OPS-rust-devcontainer-image §3, §5):
 import argparse
 import bisect
 import datetime
+import fcntl
 import getpass
 import json
 import os
@@ -52,8 +57,19 @@ PAGE = os.sysconf("SC_PAGE_SIZE")
 NAMESPACE = uuid.UUID("6f1e0b3c-2d6a-4f0e-9a51-7c1d1b0e5a10")
 SIM_BASE_PORT = 20000
 DISCOVERY_RANGE = "127.200.0-255.0-255"
-# Cores that processes outside the benchmark may use before a run counts as disturbed.
+# Cores that processes outside the benchmark's process tree may use before a run counts as
+# disturbed.
 QUIET_CORES = 0.5
+# A kernel thread, from the flags of /proc/<pid>/stat (PF_KTHREAD).
+PF_KTHREAD = 0x00200000
+# The file the harness writes into a working directory it created; it removes no directory
+# without it.
+MARKER = ".imedge-bench-workdir"
+# Estimates for the free-space preflight before a run has measured them (run5 of 2026-11-20):
+# RRD files per target of the sample data and the size of one file, from its RRA set of
+# one-second steps. A run checks again with what its warm-up measured.
+FILES_PER_TARGET_ESTIMATE = 28
+FILE_MIB_ESTIMATE = 2.7
 DISCOVERY_RESPONDERS = 254
 DISCOVERY_GENERATOR = "IMEdge\\IpListGenerator\\NediStyleSeedFileGenerator"
 # The scenarios the scheduler of the PHP node runs at the pinned commit (an allow-list in
@@ -144,30 +160,108 @@ class Processes:
         self.started = []
 
 
-def reap(workdir):
-    """Stops what outlived its session, such as a Redis the PHP node started in a session of
-    its own: every process of this user whose command line names the working directory. Each
-    gets SIGTERM, then SIGKILL: a Redis whose directory is gone refuses to stop on SIGTERM, as
-    its final save fails."""
+def names_path(cmdline, path):
+    """Whether a command line (arguments joined by NUL bytes) names `path` or a path below it,
+    at a path boundary: /var/tmp/bench does not match /var/tmp/bench-old or /x/var/tmp/bench."""
+    pattern = (rb"(?:^|[\x00\s'\"=:]|//)" + re.escape(path.rstrip("/").encode())
+               + rb"(?=$|[/\x00\s'\"])")
+    return re.search(pattern, cmdline) is not None
+
+
+def naming(path, since=None):
+    """The processes of this user, other than the harness and its ancestors, whose command line
+    names `path`; with `since` (clock ticks since boot) only those started after it."""
     mine = os.getuid()
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
-        found = False
-        for name in os.listdir("/proc"):
-            if not name.isdigit() or int(name) == os.getpid():
+    spared = ancestors()
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) in spared:
+            continue
+        try:
+            if os.stat(f"/proc/{name}").st_uid != mine:
                 continue
-            try:
-                if os.stat(f"/proc/{name}").st_uid != mine:
-                    continue
-                with open(f"/proc/{name}/cmdline", "rb") as handle:
-                    if workdir.encode() not in handle.read():
+            if since is not None:
+                with open(f"/proc/{name}/stat", encoding="ascii", errors="replace") as handle:
+                    if int(handle.read().rsplit(")", 1)[1].split()[19]) < since:
                         continue
-                os.kill(int(name), signal_number)
-                found = True
-            except (OSError, ProcessLookupError):
-                continue
-        if not found:
-            return
-        time.sleep(3)
+            with open(f"/proc/{name}/cmdline", "rb") as handle:
+                if names_path(handle.read(), path):
+                    found.append(int(name))
+        except (OSError, IndexError, ValueError):
+            continue
+    return found
+
+
+def reap(path, grace=60):
+    """Stops what outlived its session, such as a Redis or an rrdcached the PHP node started in
+    a session of its own: every process of this user started after the harness whose command
+    line names `path`. A shell, tail, or du of the user that names the directory and ran before
+    the harness is left alone, as are the harness and its ancestors. Each process gets SIGTERM
+    and up to `grace` seconds to exit, so that a Redis can save its data and rrdcached can flush
+    its files, then SIGKILL."""
+    found = []
+    for pid in naming(path, since=own_start_ticks()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+            found.append(pid)
+        except (OSError, ProcessLookupError):
+            continue
+    began = time.monotonic()
+    said = began
+    while found and time.monotonic() < began + grace:
+        found = [pid for pid in found if os.path.exists(f"/proc/{pid}")
+                 and not _zombie(pid)]
+        if found and time.monotonic() - said >= 60:
+            said = time.monotonic()
+            log(f"  still waiting for {len(found)} processes under {path} to stop after "
+                f"{said - began:.0f} s of {grace:.0f} s: {', '.join(map(process_name, found))}")
+        time.sleep(0.5)
+    for pid in found:
+        log(f"  {process_name(pid)} ({pid}) did not stop within {grace:.0f} s: SIGKILL")
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+
+
+def _zombie(pid):
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as handle:
+            return handle.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def remove_tree(path):
+    """Removes a directory tree and says what survived: a failed deletion is logged, never
+    hidden. Returns whether the path is gone."""
+    failures = []
+    shutil.rmtree(path, onexc=lambda _f, p, e: failures.append((p, e)))
+    for failed, error in failures[:5]:
+        log(f"  could not remove {failed}: {error}")
+    if os.path.exists(path):
+        log(f"  {path} survives with {len(failures)} entries that could not be removed")
+        return False
+    return True
+
+
+def own_start_ticks():
+    """The start time of this process, in clock ticks since boot."""
+    with open("/proc/self/stat", encoding="ascii") as handle:
+        return int(handle.read().rsplit(")", 1)[1].split()[19])
+
+
+def ancestors():
+    """This process and its ancestors, up to the first process of the PID namespace."""
+    found, pid = set(), os.getpid()
+    while pid > 0 and pid not in found:
+        found.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as handle:
+                pid = int(handle.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return found
 
 
 def alive(process, what):
@@ -176,13 +270,48 @@ def alive(process, what):
     return True
 
 
+class CredentialTimeout(RuntimeError):
+    """The node did not know a credential the harness had set, within the retry bound. Not an
+    RPC error: it ends the run through its aborted report instead of counting as a step the
+    node refused."""
+
+
+def retry_while_no_credential(call, what, timeout=30.0, pause=1.0, clock=None, sleep=None):
+    """Calls `call` until the node stops answering "Got no credential": `snmp.setCredentials`
+    returns before every part of the node has the credentials, so a first use right after it
+    can lose that race. Each retry is logged; after `timeout` seconds CredentialTimeout ends
+    the run. Any other answer passes through."""
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    began = clock()
+    attempt = 0
+    while True:
+        try:
+            return call()
+        except phpnode.RpcError as error:
+            if "Got no credential" not in str(error):
+                raise
+            attempt += 1
+            waited = clock() - began
+            if waited >= timeout:
+                raise CredentialTimeout(
+                    f"{what}: the node still had no credential after {waited:.0f} s and "
+                    f"{attempt} attempts: {error}") from None
+            log(f"  {what}: the node has no credential yet (attempt {attempt}), retrying in "
+                f"{pause:.0f} s")
+            sleep(pause)
+
+
 def wait_for(predicate, timeout, what):
-    deadline = time.monotonic() + timeout
+    began = time.monotonic()
+    deadline, said = began + timeout, began
     while time.monotonic() < deadline:
         if predicate():
             return
+        if time.monotonic() - said >= 60:
+            said = time.monotonic()
+            log(f"  still waiting for {what} after {said - began:.0f} s of {timeout:.0f} s")
         time.sleep(0.2)
-    raise RuntimeError(f"timed out after {timeout}s waiting for {what}")
+    raise RuntimeError(f"timed out after {timeout:.0f}s waiting for {what}")
 
 
 # --- resource accounting ----------------------------------------------------------------------
@@ -274,11 +403,59 @@ def socket_inodes(pid):
     return inodes
 
 
+def all_processes(workdir, since, seen):
+    """Every process /proc shows, keyed by (pid, start time), with its own CPU ticks, the ticks
+    of the children it reaped, whether it belongs to the benchmark, and whether it is a kernel
+    thread (analysis.foreign_cores).
+
+    The benchmark is the process tree of this harness; a process of this user started after the
+    harness (`since`, clock ticks since boot) whose command line names the working directory,
+    such as a Redis the node started in a session of its own; and any process `seen` as part of
+    it before, which stays ours when its parent dies and PID 1 adopts it. `seen` grows."""
+    stats, parents = {}, {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", encoding="ascii", errors="replace") as handle:
+                fields = handle.read().rsplit(")", 1)[1].split()
+            uid = os.stat(f"/proc/{name}").st_uid
+        except (OSError, IndexError):
+            continue
+        pid = int(name)
+        parents[pid] = int(fields[1])
+        stats[pid] = (fields, uid)
+    ours = set(phpnode.descendants(os.getpid(), parents))
+    mine = os.getuid()
+    processes = {}
+    for pid, (fields, uid) in stats.items():
+        key = (pid, int(fields[19]))
+        if pid not in ours and key not in seen and uid == mine and key[1] >= since:
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                    if names_path(handle.read(), workdir):
+                        ours.add(pid)
+            except OSError:
+                pass
+        if pid in ours:
+            seen.add(key)
+        processes[key] = {
+            "ticks": int(fields[11]) + int(fields[12]),
+            "children": int(fields[13]) + int(fields[14]),
+            "ours": key in seen,
+            "kernel": bool(int(fields[6]) & PF_KTHREAD),
+        }
+    return processes
+
+
 class Usage:
     """Resource usage of process groups over a window, from two snapshots."""
 
-    def __init__(self, groups):
+    def __init__(self, groups, workdir):
         self.groups = groups  # name -> function returning pids
+        self.workdir = workdir
+        self.since = own_start_ticks()
+        self.seen = set()
 
     def snapshot(self):
         per_group, owners = {}, {}
@@ -293,7 +470,8 @@ class Usage:
             group = owners.get(inode, "other")
             socket_drops[group] = socket_drops.get(group, 0) + count
         return {"time": time.monotonic(), "groups": per_group, "machine": machine_ticks(),
-                "io": io_stall_us(), "udp": udp_drops(), "socket_drops": socket_drops}
+                "io": io_stall_us(), "udp": udp_drops(), "socket_drops": socket_drops,
+                "processes": all_processes(self.workdir, self.since, self.seen)}
 
     @staticmethod
     def between(first, last):
@@ -314,8 +492,13 @@ class Usage:
         all_ticks = last["machine"][0] - first["machine"][0]
         idle = last["machine"][1] - first["machine"][1]
         result["machine_busy"] = 1 - idle / all_ticks if all_ticks else 0.0
+        result["other_cores"] = analysis.foreign_cores(first["processes"], last["processes"],
+                                                       seconds, TICK)
+        # What the machine did beyond the processes /proc shows: chiefly the kernel's share,
+        # such as the loopback traffic of the simulator. Recorded, never a reason to discard.
         ours = sum(result[name]["cores"] for name in last["groups"])
-        result["other_cores"] = max(0.0, result["machine_busy"] * (os.cpu_count() or 1) - ours)
+        result["unattributed_cores"] = max(
+            0.0, result["machine_busy"] * (os.cpu_count() or 1) - ours - result["other_cores"])
         result["io_pressure"] = (last["io"] - first["io"]) / 1e6 / seconds
         result["udp_drops"] = last["udp"] - first["udp"]
         result["udp_drops_by_group"] = {
@@ -343,9 +526,9 @@ def as_limit_input(usage, node_group="node"):
 # --- the services -----------------------------------------------------------------------------
 
 class Bench:
-    def __init__(self, args):
+    def __init__(self, args, workdir):
         self.args = args
-        self.work = os.path.abspath(args.workdir)
+        self.work = workdir
         self.processes = Processes()
         self.db_user = getpass.getuser()
         self.home = os.path.join(self.work, "home")
@@ -524,10 +707,93 @@ CREATE TRIGGER bench_latency_update AFTER UPDATE ON snmp_system_info FOR EACH RO
         self.rrdcached = os.path.join(store, "rrdcached", "rrdcached.sock")
         wait_for(lambda: os.path.exists(self.rrdcached), 60, "rrdcached of the metric store")
         self.node_uuid = self.rpc("node.getUuid")
+        self.set_credentials()
+
+    def set_credentials(self):
         self.rpc_when_ready("snmp.setCredentials", [[
             {"credential_uuid": self.credentials[name], "credential_name": name,
              "snmp_version": "2c", "security_name": name, "security_level": "noAuthNoPriv"}
             for name in ("public", "probe")]])
+
+    def restart_node(self):
+        """Restarts the PHP node after a step it did not sustain, which may leave it unresponsive.
+        The metric store keeps its RRD files and, in its Redis, which file belongs to which
+        measured instance, so the restarted node creates no file again."""
+        mapped, files = self.mapped_instances(), self.rrd_files()
+        # rrdcached writes every dirty file on SIGTERM and replays its journal on start, and
+        # Redis saves and loads its data: the waits grow with the files, 10 ms per file.
+        grace = max(120, files * 0.01)
+        log(f"  restarting the PHP node ({files} RRD files, {mapped} mapped instances, waits up "
+            f"to {grace:.0f} s)")
+        self.stop_node()
+        for path in (self.home, os.path.join(self.work, "metrics")):
+            reap(path, grace=grace)
+        self.start_node()
+        wait_for(lambda: os.path.exists(self.rrdcached), grace, "rrdcached of the metric store")
+        wait_for(self.store_answers, grace, "the Redis of the metric store")
+        self.set_credentials()
+        after_mapped, after_files = self.mapped_instances(), self.rrd_files()
+        if after_mapped < mapped or after_files < files:
+            raise RuntimeError(
+                f"the restart lost state of the metric store: {mapped} mapped instances and "
+                f"{files} RRD files before, {after_mapped} and {after_files} after; later steps "
+                "would measure the creation of files again")
+
+    def store_redis(self):
+        return phpnode.Redis(os.path.join(self.work, "metrics", "redis", "redis.sock"))
+
+    def mapped_instances(self):
+        """The measured instances the metric store's Redis maps to an RRD file (HLEN ci)."""
+        redis = self.store_redis()
+        try:
+            return int(redis.command("HLEN", "ci"))
+        finally:
+            redis.close()
+
+    def store_answers(self):
+        try:
+            redis = self.store_redis()
+            try:
+                redis.command("HLEN", "ci")
+            finally:
+                redis.close()
+            return True
+        except (OSError, phpnode.RpcError):
+            return False
+
+    def files_per_target(self):
+        """The RRD files of each target: the metric store's Redis maps each measured instance,
+        whose first element is the target's identifier, to its file."""
+        redis = self.store_redis()
+        try:
+            keys = redis.command("HKEYS", "ci") or []
+        finally:
+            redis.close()
+        counts = {}
+        for key in keys:
+            try:
+                owner = json.loads(key)[0]
+            except (ValueError, IndexError, TypeError):
+                continue
+            counts[owner] = counts.get(owner, 0) + 1
+        return counts
+
+    def stream_lag_s(self):
+        """How far the metric store's update handler lags behind its stream, in seconds of
+        stream time: 0 when it has sent everything to rrdcached."""
+        redis = self.store_redis()
+        try:
+            last = redis.command("GET", "metrics:stream-last-pos")
+            try:
+                info = redis.command("XINFO", "STREAM", "metrics:stream")
+            except phpnode.RpcError:
+                return 0.0
+        finally:
+            redis.close()
+        fields = dict(zip(info[0::2], info[1::2]))
+        newest = fields.get(b"last-generated-id", b"0-0").decode()
+        done = (last or b"0-0").decode()
+        return max(0.0, (stream_id(newest)[0] - stream_id(done)[0]) / 1000)
 
     def node_pids(self):
         return phpnode.process_tree(self.node.pid) if self.node else []
@@ -560,17 +826,20 @@ CREATE TRIGGER bench_latency_update AFTER UPDATE ON snmp_system_info FOR EACH RO
             count += sum(1 for f in files if f.endswith(".rrd"))
         return count
 
-    def set_targets(self, count):
-        """Known targets 0..count-1; every twentieth (at least five) is a probe."""
-        probes = set(range(0, count, max(1, min(20, count // 5))))
+    def set_targets(self, indices):
+        """Known targets with these indices; every twentieth index is a probe, and at least
+        five of a small set."""
+        indices = list(indices)
+        every = max(1, min(20, len(indices) // 5))
         targets = {}
-        for index in range(count):
+        for index in indices:
             identifier = str(uuid.uuid5(NAMESPACE, f"target-{index}"))
-            credential = self.credentials["probe" if index in probes else "public"]
+            credential = self.credentials["probe" if index % every == 0 else "public"]
             targets[identifier] = {"identifier": identifier,
                                    "address": f"127.0.0.1:{SIM_BASE_PORT + index}",
                                    "credentialUuid": credential}
-        self.rpc("snmp.setKnownTargets", [targets])
+        retry_while_no_credential(lambda: self.rpc("snmp.setKnownTargets", [targets]),
+                                  "snmp.setKnownTargets")
         return list(targets)
 
     def failures_in_log(self, offset):
@@ -613,16 +882,21 @@ class ResultStream(threading.Thread):
         self.stopping = False
 
     def run(self):
-        redis = self.bench.redis()
-        last = b"$"
+        redis, last = None, b"$"
         while not self.stopping:
+            # A restart of the node restarts its Redis; the stream survives, so reading goes on
+            # from the last entry read.
             try:
+                if redis is None:
+                    redis = self.bench.redis()
                 answer = redis.command("XREAD", "COUNT", 10000, "BLOCK", 500, "STREAMS",
                                        "snmp:result", last)
             except (OSError, phpnode.RpcError):
-                if self.stopping:
-                    break
-                raise
+                if redis is not None:
+                    redis.close()
+                redis = None
+                time.sleep(1)
+                continue
             if not answer:
                 continue
             batch = []
@@ -634,7 +908,8 @@ class ResultStream(threading.Thread):
                               int(match.group(1)) / 1e9 if match else None))
             with self.lock:
                 self.entries.extend(batch)
-        redis.close()
+        if redis is not None:
+            redis.close()
 
     def window(self, start_ms, end_ms):
         with self.lock:
@@ -655,30 +930,106 @@ def scenario_intervals():
 
 # --- the phases -------------------------------------------------------------------------------
 
-def measure_step(bench, stream, usage, targets, intervals, per_target):
-    """One step of the ramp. `per_target` is the RRD updates per second and target of the first
-    step, or None at the first step."""
+def warm_up(bench, have, targets, warmup):
+    """Lets the node create the RRD files of targets `have`..`targets`-1 before a step measures
+    them, in chunks it sustains, and keeps them: the metric store holds a file per measured
+    instance once created, also after its target is gone. Every target must end with as many
+    files as the first complete one, so no step is measured while files are still created.
+
+    `warmup` collects the outcome: `files_per_target`, `created`, `seconds`, `incomplete`
+    (targets that never got all files), and `file_mib` (the mean size of a file)."""
+    chunk = bench.args.warmup_chunk
+    for start in range(have, targets, chunk):
+        indices = list(range(start, min(start + chunk, targets)))
+        identifiers = [str(uuid.uuid5(NAMESPACE, f"target-{i}")) for i in indices]
+        log(f"  warm-up: RRD files of targets {indices[0]} to {indices[-1]}")
+        files_before = bench.rrd_files()
+        check_disk(bench.work, len(indices) * warmup.get("files_per_target",
+                                                       FILES_PER_TARGET_ESTIMATE),
+                   warmup.get("file_mib", FILE_MIB_ESTIMATE))
+        bench.set_targets(indices)
+        # The budget of --max-warmup starts once the node has the targets, after any retry.
+        began = time.monotonic()
+        previous, complete = None, False
+        while time.monotonic() - began < bench.args.max_warmup:
+            time.sleep(15)
+            counts = bench.files_per_target()
+            # The count of a complete target: the most any target has; the node's measurements
+            # of itself count for no target. Complete once no file was added for a check and
+            # every target of the chunk has that many.
+            per_target = max((counts.get(t, 0) for t in identifiers),
+                             default=0)
+            per_target = max(per_target, warmup.get("files_per_target", 0))
+            total = sum(counts.values())
+            if previous == total and per_target and all(
+                    counts.get(t, 0) >= per_target for t in identifiers):
+                complete = True
+                break
+            previous = total
+        seconds = time.monotonic() - began
+        counts = bench.files_per_target()
+        per_target = max((counts.get(t, 0) for t in identifiers), default=0)
+        warmup["files_per_target"] = max(warmup.get("files_per_target", 0), per_target)
+        missing = [t for t in identifiers if counts.get(t, 0) < warmup["files_per_target"]]
+        warmup["incomplete"] = warmup.get("incomplete", 0) + len(missing)
+        created = bench.rrd_files() - files_before
+        warmup["created"] = warmup.get("created", 0) + created
+        warmup["seconds"] = warmup.get("seconds", 0.0) + seconds
+        warmup["file_mib"] = data_mib(bench.work) / max(1, bench.rrd_files())
+        log(f"    {created} files in {seconds:.0f} s ({created / seconds:.0f}/s), "
+            f"{warmup['files_per_target']} per target, {len(missing)} targets incomplete"
+            f"{'' if complete else ', cut short by --max-warmup'}")
+    return targets
+
+
+def data_mib(work):
+    total = 0
+    for root, _dirs, files in os.walk(os.path.join(work, "metrics", "rrdcached", "data")):
+        for name in files:
+            try:
+                total += os.stat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                continue
+    return total / 1024 / 1024
+
+
+def check_disk(path, files, file_mib):
+    """Refuses to go on when the file system of `path` lacks room for `files` more RRD files."""
+    need = files * file_mib * 1024 * 1024 * 1.05
+    free = shutil.disk_usage(path).free
+    if free < need:
+        raise RuntimeError(f"{path} has {free / 2**30:.0f} GiB free, {need / 2**30:.0f} GiB "
+                           f"needed for {files} RRD files of {file_mib:.1f} MiB")
+
+
+def measure_step(bench, stream, usage, targets, intervals, per_target, files_per_target,
+                 drain=True):
+    """One step of the ramp, at `targets` targets whose RRD files the warm-up created.
+    `per_target` is the RRD updates per second and target of the first step, or None at it.
+    With `drain` the step first waits until the metric store's backlog is sent; a step above a
+    load whose storing already failed skips that wait, as its backlog would not drain."""
     log(f"step: {targets} targets")
     files_before = bench.rrd_files()
     try:
-        bench.set_targets(targets)
+        bench.set_targets(range(targets))
     except (OSError, phpnode.RpcError) as error:
         log(f"  the node did not take {targets} targets: {error}")
         return None
     began = time.monotonic()
     time.sleep(bench.args.warmup)
-    # The node creates an RRD file for each new measured instance before it stores its
-    # measurements; the step settles once the count of files stops growing.
-    files, settled = bench.rrd_files(), False
-    while time.monotonic() - began < bench.args.max_warmup:
-        time.sleep(10)
-        now = bench.rrd_files()
-        if now - files <= max(10, files // 200):
-            settled = True
-            break
-        files = now
+    # A step after one whose measurements fell short starts once the metric store has sent its
+    # backlog on to rrdcached, so that the backlog does not count for this step.
+    lag = bench.stream_lag_s()
+    while drain and lag > 2 and time.monotonic() - began < bench.args.warmup + 300:
+        time.sleep(5)
+        lag = bench.stream_lag_s()
     warmup_s = time.monotonic() - began
-    creation_rate = (bench.rrd_files() - files_before) / warmup_s
+    # The warm-up created every file of these targets: a file created now means the node lost
+    # its mapping, and the window would measure file creation.
+    created_before_window = bench.rrd_files() - files_before
+    if created_before_window:
+        log(f"  {created_before_window} RRD files were created after the warm-up; the step does "
+            "not count for storing")
     _failures, offset = bench.failures_in_log(bench.log_size())
     rrd_before = bench.rrd_updates()
     first = usage.snapshot()
@@ -697,6 +1048,10 @@ def measure_step(bench, stream, usage, targets, intervals, per_target):
     e2e = [float(row[0]) for row in latency]
     used = Usage.between(first, last)
     memory_kib = sum(pss_kib(pid) for pid in bench.node_pids())
+    counts = bench.files_per_target()
+    complete = not created_before_window and all(
+        counts.get(str(uuid.uuid5(NAMESPACE, f"target-{i}")), 0) >= files_per_target
+        for i in range(targets))
     step = {
         "targets": targets,
         "seconds": seconds,
@@ -713,35 +1068,33 @@ def measure_step(bench, stream, usage, targets, intervals, per_target):
         "node_cores": used["node"]["cores"],
         "node_memory_mib": memory_kib / 1024,
         "rrd_files": bench.rrd_files(),
-        "rrd_files_created_per_s": creation_rate,
+        "rrd_files_created": bench.rrd_files() - files_before,
+        "files_complete": complete,
+        "rrd_files_created_before_window": created_before_window,
+        "stream_lag_s": bench.stream_lag_s(),
         "warmup_s": warmup_s,
-        "settled": settled,
         "usage": used,
     }
     step["polling_saturated"] = analysis.is_saturated(step)
-    step["measurements_saturated"] = not settled or (
+    # The measurement path saturates when it stores less per target than at the first step,
+    # or when its backlog grows; a step whose files are not all there does not decide it.
+    step["measurements_saturated"] = not complete or step["stream_lag_s"] > 10 or (
         per_target is not None and analysis.measurements_saturated(step, per_target))
     step["saturated"] = step["polling_saturated"] or step["measurements_saturated"]
-    limit_input = as_limit_input(used)
-    limit, evidence = analysis.limiting_resource(limit_input)
-    if not settled:
-        # New targets wait for their RRD files; what holds the measurement path is the file
-        # creation, unless a resource of the node saturated besides it.
-        creating = dict(limit_input, node_udp_drops=0, udp_drops=0, paced=(
-            f"RRD files were still being created after {warmup_s:.0f} s, at "
-            f"{creation_rate:.0f} per second: the metric store creates them one at a time"))
-        step["measurement_limit"] = analysis.limiting_resource(creating)
+    limit, evidence = analysis.limiting_resource(as_limit_input(used))
     step["limited_by"] = limit if step["saturated"] else "not saturated"
     step["limit_evidence"] = evidence
     node = used["node"]
     log(f"  {step['executions_per_s']:.1f}/s of {step['expected_executions_per_s']:.1f}/s "
-        f"expected, {step['measurements_per_s']:.1f} RRD updates/s, p50/p99 "
-        f"{step['latency_p50_ms']}/{step['latency_p99_ms']} ms, failures {failures}, node "
-        f"{node['cores']:.2f} cores (busiest {node['busiest_process']} "
-        f"{node['busiest_core']:.0%}), simulator busiest {used['simulator']['busiest_core']:.0%}, "
-        f"other load {used['other_cores']:.2f} cores, drops {used['udp_drops_by_group']}, RRD files {step['rrd_files']} "
-        f"({creation_rate:.0f}/s, settled {settled} after {warmup_s:.0f} s); saturated: polling {step['polling_saturated']}, "
-        f"measurements {step['measurements_saturated']} ({limit}: {evidence})")
+        f"expected, {step['measurements_per_s']:.1f} RRD updates/s (lag "
+        f"{step['stream_lag_s']:.0f} s), p50/p99 {step['latency_p50_ms']}/"
+        f"{step['latency_p99_ms']} ms, failures {failures}, node {node['cores']:.2f} cores "
+        f"(busiest {node['busiest_process']} {node['busiest_core']:.0%}), simulator busiest "
+        f"{used['simulator']['busiest_core']:.0%}, other load {used['other_cores']:.2f} cores "
+        f"(unattributed {used['unattributed_cores']:.2f}), drops {used['udp_drops_by_group']}, "
+        f"files complete {complete}, {step['rrd_files_created']} created; saturated: polling "
+        f"{step['polling_saturated']}, measurements {step['measurements_saturated']} "
+        f"({limit}: {evidence})")
     return step
 
 
@@ -753,9 +1106,18 @@ def measure_discovery(bench, usage):
         bench.start_simulator("discovery", responders, sudo=True)
     except (RuntimeError, OSError) as error:
         note = f"no responders on port 161 ({error}); the discovery ran against silence"
-    first = usage.snapshot()
-    job = bench.rpc("snmp.scanRanges", [bench.credentials["public"], DISCOVERY_GENERATOR,
-                                        {"seed": DISCOVERY_RANGE}])
+    # The window starts with the attempt that the node accepts: the pauses of a retry for a
+    # credential the node does not know yet stay out of the usage, which feeds the limit.
+    attempts, window = [], {}
+
+    def scan():
+        attempts.append(1)
+        window["first"] = usage.snapshot()
+        return bench.rpc("snmp.scanRanges", [bench.credentials["public"], DISCOVERY_GENERATOR,
+                                             {"seed": DISCOVERY_RANGE}])
+
+    job = retry_while_no_credential(scan, "snmp.scanRanges")
+    first, retries = window["first"], len(attempts) - 1
     status = {}
 
     def finished():
@@ -774,8 +1136,12 @@ def measure_discovery(bench, usage):
     # time the bursts take to send. With no resource at its threshold, that pacing held the rate.
     limit_input["paced"] = "the scan job sleeps 50 ms after each burst of 250 packets"
     limit, evidence = analysis.limiting_resource(limit_input)
+    if retries:
+        evidence += (f"; snmp.scanRanges was retried {retries} times until the node knew the "
+                     "credential, outside the measured window")
     return {"job": status, "addresses_per_s": rate, "responders": DISCOVERY_RESPONDERS,
-            "limited_by": limit, "evidence": evidence, "note": note, "usage": used}
+            "limited_by": limit, "evidence": evidence, "note": note, "usage": used,
+            "credential_retries": retries}
 
 
 def measure_ingest(bench, usage):
@@ -859,7 +1225,7 @@ def pipeline(redis, commands):
 # --- the report -------------------------------------------------------------------------------
 
 def hardware(workdir):
-    info = {"kernel": platform.release()}
+    info = {"kernel": platform.release(), "boot_id": boot_id()}
     with open("/proc/cpuinfo", encoding="ascii", errors="replace") as handle:
         for line in handle:
             if line.startswith("model name"):
@@ -874,6 +1240,15 @@ def hardware(workdir):
         info["disk"] = f"{fields[1]} filesystem {fields[0]} ({fields[2]})"
     info["container"] = os.path.exists("/run/.containerenv") or os.path.exists("/.dockerenv")
     return info
+
+
+def boot_id():
+    """The kernel's identifier of the current boot; it changes with every restart of the host."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as handle:
+            return handle.read().strip()
+    except OSError:
+        return None
 
 
 def versions():
@@ -899,47 +1274,78 @@ def walk_oids(path):
         return [line.split("|", 1)[0] for line in handle if "|" in line]
 
 
+def search_results(steps):
+    """(targets, polling ok, storing ok) of each step, for analysis.next_step and .bracket.
+    Storing counts as ok only on a step that sustained polling, with every RRD file created."""
+    return [(s["targets"], not s["polling_saturated"],
+             not s["polling_saturated"] and not s["measurements_saturated"]) for s in steps]
+
+
+def resolution(steps):
+    """How far above the reported capacity the first failed load lies, per capacity figure:
+    the bound on how far two runs of the same capacity can report apart. None without a
+    failed load."""
+    results = search_results(steps)
+    shares = {}
+    for key, index in (("polled_targets_per_s", 1), ("stored_measurements_per_s", 2)):
+        low, high = analysis.bracket(results, index)
+        shares[key] = high / low - 1 if low and high else None
+    return shares
+
+
 def build_figures(steps, discovery, ingest, reference_targets=1000):
     figures = {}
-    # A step stores what the node measures once every target has its RRD files: as many per
-    # target as the first step, which starts from none, ended with.
-    files_per_target = steps[0]["rrd_files"] / steps[0]["targets"] if steps[0].get(
-        "settled", True) else None
+    by_targets = {s["targets"]: s for s in steps}
+    results = search_results(steps)
+    saturated = [s for s in steps if s["saturated"]]
+    first_saturated = min(saturated, key=lambda s: s["targets"]) if saturated else None
 
-    def complete(step):
-        if files_per_target is None or "rrd_files" not in step:
-            return step.get("settled", True)
-        return step["rrd_files"] >= 0.95 * files_per_target * step["targets"]
-    polling = next((s for s in steps if s["polling_saturated"]), None)
-    measuring = next((s for s in steps if s["measurements_saturated"]), None)
-    first_saturated = next((s for s in steps if s["saturated"]), None)
-
-    def throughput(key, field, limit_step, what, candidates=None):
-        peak = max(candidates or steps, key=lambda s: s[field])
-        evidence = f"{what}, peak at {peak['targets']} targets"
-        if limit_step:
-            limit = limit_step["limited_by"]
-            evidence += (f"; saturated at {limit_step['targets']} targets, limited by {limit}: "
-                         f"{limit_step['limit_evidence']}")
-        else:
+    def capacity(key, index, what):
+        """The capacity of a search: the value at the last sustained load, the limit from the
+        first failed one, which limits that value."""
+        low, high = analysis.bracket(results, index)
+        if high is None:
             limit = "not saturated"
-            evidence += f"; the ramp ended at {steps[-1]['targets']} targets without saturating"
-        figures[key] = {"value": peak[field], "limited_by": limit, "evidence": evidence,
-                        "targets": peak["targets"]}
+            why = (f"the ramp ended at {max(by_targets)} targets, its largest step, without "
+                   "saturating")
+        else:
+            # A load measured twice failed on both; for storing, a measurement on which polling
+            # held decides it, as storing then failed on its own.
+            at_high = [s for s in steps if s["targets"] == high]
+            own = [s for s in at_high if index == 2 and not s["polling_saturated"]]
+            failed = (own or at_high)[-1]
+            limit, why = failed["limited_by"], failed["limit_evidence"]
+            if index == 2 and not failed["polling_saturated"]:
+                why = (f"the node stored {failed['measurements_per_s']:.0f} updates/s with a "
+                       f"backlog of {failed.get('stream_lag_s', 0):.0f} s; {why}")
+            elif index == 2:
+                why = f"polling saturated first; {why}"
+            why = f"at {high} targets the node no longer sustained it, limited by {limit}: {why}"
+        if low is None:
+            figures[key] = {"value": None, "limited_by": limit,
+                            "evidence": f"the node sustained no step of the ramp; {why}"}
+            return
+        # A load measured twice reports the higher of the measurements that sustained it.
+        sustained = [s for s in steps if s["targets"] == low and not s["polling_saturated"]
+                     and (index == 1 or not s["measurements_saturated"])]
+        top = max(sustained,
+                  key=lambda s: s["measurements_per_s"] if index == 2 else s["executions_per_s"])
+        value = top["measurements_per_s"] if index == 2 else top["executions_per_s"]
+        figures[key] = {"value": value, "limited_by": limit, "targets": low,
+                        "evidence": f"{what} at the highest sustained load, {low} targets; {why}"}
+        # A capacity the search did not reach is a floor: storing that polling cut short, or a
+        # ramp that ended at its largest step. A comparison with another node treats it as one.
+        if high is None:
+            figures[key]["bound"] = "maximum"
+        elif index == 2 and failed["polling_saturated"]:
+            figures[key]["bound"] = "polling"
+        if "bound" in figures[key]:
+            figures[key]["evidence"] = (f"lower bound ({figures[key]['bound']}): "
+                                        + figures[key]["evidence"])
 
-    # Only a settled step stores what the node measures; on the others new targets still
-    # wait for their RRD files, and the rate depends on how far the creation got.
-    throughput("stored_measurements_per_s", "measurements_per_s", measuring,
-               "RRD updates rrdcached received with every RRD file created",
-               [s for s in steps if complete(s) and not s["polling_saturated"]])
-    if measuring and measuring.get("measurement_limit"):
-        limit, why = measuring["measurement_limit"]
-        entry = figures["stored_measurements_per_s"]
-        entry["limited_by"] = limit
-        entry["evidence"] = entry["evidence"].split("; saturated at")[0] + (
-            f"; saturated at {measuring['targets']} targets, limited by {limit}: {why}")
-    throughput("polled_targets_per_s", "executions_per_s", polling,
-               "scenario executions completed")
+    capacity("stored_measurements_per_s", 2,
+             "RRD updates rrdcached received, every RRD file created beforehand")
+    capacity("polled_targets_per_s", 1, "scenario executions completed")
     # Latency, CPU, and memory at the reference load: the largest step at no more than half of
     # the first saturated one, so two runs compare at the same load.
     # The reference load is fixed, so that two runs compare at the same load wherever their
@@ -993,23 +1399,130 @@ def build_figures(steps, discovery, ingest, reference_targets=1000):
     return figures
 
 
-def run(args):
+def prepare_workdir(base):
+    """Creates the working directory of a series, after removing the one of an earlier series.
+    It removes only a directory with the marker the harness wrote, so that a mistyped --workdir
+    never deletes a directory the harness did not create."""
+    if os.path.lexists(base):
+        if not os.path.isfile(os.path.join(base, MARKER)):
+            raise RuntimeError(f"{base} exists without the marker {MARKER} of the harness; "
+                               "remove it by hand or choose another --workdir")
+        # A series that died leaves its services behind; they would answer on its sockets.
+        # The harness stops only what it started, so it refuses instead of killing them.
+        left = naming(base)
+        if left:
+            raise RuntimeError(f"processes still name {base}: {', '.join(map(str, left))}; "
+                               "stop them first")
+        log(f"removing the working directory of an earlier series, {base}")
+        if not remove_tree(base):
+            raise RuntimeError(f"{base} could not be removed")
+    os.makedirs(base)
+    with open(os.path.join(base, MARKER), "w", encoding="utf-8") as handle:
+        handle.write("written by bench/baseline.py; the next series removes this directory\n")
+
+
+def lock_series(base):
+    """Holds <workdir>.lock for the series, so that a second series on the same working
+    directory refuses to start instead of removing the first one's directory."""
+    handle = open(base.rstrip("/") + ".lock", "w", encoding="utf-8")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise RuntimeError(f"another run holds {handle.name}") from None
+    return handle
+
+
+def run_series(args):
+    """The measurement runs of one command, back to back on one boot, and their comparison:
+    each later run against the first (criterion 2), and with --compare the last run against an
+    earlier report. Each run has a directory of its own below the working directory; its RRD
+    files are removed after it, its logs stay."""
+    base = os.path.abspath(args.workdir)
+    lock = lock_series(base)
+    try:
+        prepare_workdir(base)
+        check_disk(base, args.max_targets * FILES_PER_TARGET_ESTIMATE, FILE_MIB_ESTIMATE)
+        stem, suffix = os.path.splitext(args.out)
+        outs = [args.out] if args.runs == 1 else [f"{stem}-{i}{suffix}" for i in
+                                                   range(1, args.runs + 1)]
+        status = 0
+        for index, out in enumerate(outs, 1):
+            log(f"measurement run {index} of {len(outs)}")
+            status |= run(args, out, os.path.join(base, f"run-{index}"))
+            with open(out, encoding="utf-8") as handle:
+                if json.load(handle).get("aborted"):
+                    log("the run aborted; the series stops without comparing")
+                    return 1
+        for out in outs[1:]:
+            status |= compare_reports(outs[0], out, args.tolerance,
+                                      markdown=os.path.splitext(out)[0] + "-compare.md")
+        if args.compare:
+            status |= compare_reports(args.compare, outs[-1], args.tolerance,
+                                      across_boots=args.across_boots)
+        return status
+    finally:
+        lock.close()
+
+
+def drain_before(steps, targets):
+    """Whether a step waits for the metric store's backlog before its window: not above a load
+    whose storing failed for certain (both measurements, the first failed load of the bracket),
+    as that backlog would not drain; a single failure, still to be measured again, does not
+    count."""
+    high = analysis.confirmed_failure(search_results(steps), 2)
+    return high is None or targets <= high
+
+
+def search_capacity(bench, stream, usage, args, intervals, warmup, steps):
+    """The ramp: the fixed steps, then growth by --factor until the node no longer sustains a
+    step, then bisection down to --resolution (analysis.next_step). Before a step the warm-up
+    creates the RRD files of its new targets; after a step that collapsed polling the node is
+    restarted, so the next step starts from a node that answers. The steps land in `steps` as
+    they are measured, so that a run that aborts still reports them."""
+    fixed = [int(s) for s in args.steps.split(",")]
+    per_target, have = None, 0
+    while True:
+        targets = analysis.next_step(fixed, search_results(steps), args.factor,
+                                     args.resolution, args.max_targets)
+        if targets is None:
+            return steps
+        if targets > have:
+            have = warm_up(bench, have, targets, warmup)
+        step = measure_step(bench, stream, usage, targets, intervals, per_target,
+                            warmup.get("files_per_target", 0),
+                            drain=drain_before(steps, targets))
+        if step is None:
+            # The node refused the targets: count it as a step it did not sustain.
+            step = {"targets": targets, "polling_saturated": True, "saturated": True,
+                    "measurements_saturated": True, "limited_by": "cpu",
+                    "limit_evidence": "the node did not answer the control socket",
+                    "executions_per_s": 0.0, "expected_executions_per_s":
+                    analysis.expected_executions_per_s(targets, intervals),
+                    "measurements_per_s": 0.0, "failures": 0, "latency_p50_ms": None,
+                    "latency_p99_ms": None, "e2e_p50_ms": None, "e2e_p99_ms": None,
+                    "files_complete": False, "usage": None}
+        steps.append(step)
+        if per_target is None and step.get("files_complete"):
+            per_target = step["measurements_per_s"] / targets
+        if step["polling_saturated"]:
+            bench.restart_node()
+
+
+def run(args, out, workdir):
     started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    # A run that died leaves its services behind; they would answer on this run's sockets.
-    reap(os.path.abspath(args.workdir))
-    if os.path.exists(args.workdir):
-        shutil.rmtree(args.workdir)
-    os.makedirs(args.workdir)
-    steps_wanted = [int(s) for s in args.steps.split(",")]
+    os.makedirs(workdir)
     php = fetch_php_node()
     chosen = scenario_intervals()
     intervals = [s["interval"] for s in chosen]
-    bench = Bench(args)
+    bench = Bench(args, workdir)
     stream = None
+    warmup, steps, discovery, ingest, aborted = {}, [], None, None, None
     try:
         bench.start_mariadb()
         log("starting the simulators")
-        bench.start_simulators([f"127.0.0.1:{SIM_BASE_PORT + i}" for i in range(max(steps_wanted))])
+        bench.start_simulators([f"127.0.0.1:{SIM_BASE_PORT + i}"
+                                for i in range(args.max_targets)])
         log("starting the PHP node")
         bench.configure_node()
         usage = Usage({"node": bench.node_pids,
@@ -1018,49 +1531,80 @@ def run(args):
                                                      encoding="ascii").read())
                                             for f in os.listdir(os.path.join(bench.work,
                                                                              "mariadb"))
-                                            if f.endswith(".pid")]})
+                                            if f.endswith(".pid")]},
+                      bench.work)
         # Discovery and ingest run first, on the idle node: a ramp past saturation may leave
         # the PHP node unresponsive.
         discovery = measure_discovery(bench, usage)
         ingest = measure_ingest(bench, usage)
         stream = ResultStream(bench)
         stream.start()
-        steps, per_target = [], None
-        for targets in steps_wanted:
-            step = measure_step(bench, stream, usage, targets, intervals, per_target)
-            if step is None:
-                break
-            steps.append(step)
-            if per_target is None and step["settled"]:
-                per_target = step["measurements_per_s"] / targets
-            if step["polling_saturated"]:
-                break
+        search_capacity(bench, stream, usage, args, intervals, warmup, steps)
+    except RuntimeError as error:
+        # A lost restart, a timeout, or a full disk ends the run, not the record of it.
+        aborted = str(error)
+        log(f"run aborted: {aborted}")
     finally:
         if stream:
             stream.stopping = True
         bench.processes.stop_all()
         reap(bench.work)
+        # The RRD files take hundreds of gigabytes; the logs stay for a look after the run.
+        data = os.path.join(bench.work, "metrics", "rrdcached", "data")
+        if os.path.exists(data):
+            log(f"removing the RRD files of the run, {data}")
+            remove_tree(data)
+    return write_report(args, out, workdir, started, php, chosen, steps, discovery, ingest,
+                        warmup, aborted)
+
+
+NOT_MEASURED = {"limited_by": "not saturated", "evidence": "the run aborted before it",
+                "usage": None, "job": {}, "responders": 0}
+
+
+def write_report(args, out, workdir, started, php, chosen, steps, discovery, ingest, warmup,
+                 aborted=None):
+    """Writes the JSON and Markdown report of a run, also of one that aborted: then with the
+    steps measured so far and the reason under `aborted`. Returns the exit status: 1 for an
+    aborted run or a missing figure."""
+    discovery = discovery or dict(NOT_MEASURED, addresses_per_s=None)
+    ingest = ingest or dict(NOT_MEASURED, changes_per_s=None)
     origins = analysis.scenario_origins(
         scenario_oids(chosen), walk_oids(args.walk) if args.walk else None,
         os.path.basename(args.walk) if args.walk else None)
     report = {
         "started": started,
-        "hardware": hardware(args.workdir),
+        "hardware": hardware(workdir),
         "software": {"versions": versions(), "php_node": php},
-        "settings": {"steps": steps_wanted, "reference": args.reference, "warmup_s": args.warmup,
-                     "max_warmup_s": args.max_warmup, "window_s": args.window,
-                     "simulators": args.simulators, "changes": args.changes,
-                     "walk": args.walk},
+        "settings": {"steps": args.steps, "factor": args.factor,
+                     "resolution": args.resolution, "max_targets": args.max_targets,
+                     "reference": args.reference, "warmup_s": args.warmup,
+                     "max_warmup_s": args.max_warmup, "warmup_chunk": args.warmup_chunk,
+                     "window_s": args.window, "simulators": args.simulators,
+                     "changes": args.changes, "walk": args.walk},
         "scenario_origins": origins,
         "steps": steps,
         "discovery": discovery,
         "ingest": ingest,
-        "figures": build_figures(steps, discovery, ingest, args.reference),
+        "figures": build_figures(steps, discovery, ingest, args.reference) if steps else {},
+        "resolution": resolution(steps) if steps else {},
+        "warmup": warmup,
+        "informational": {
+            "rrd_files_created_per_s": (warmup["created"] / warmup["seconds"]
+                                        if warmup.get("seconds") else None),
+        },
         "notes": [
-            "Polled targets per second counts scenario executions: each polls one target once.",
-            "Stored measurements per second counts the RRD updates rrdcached received; the "
-            "measurement path saturates when they fall below 90 percent of the updates per "
-            "target of the first step.",
+            "Polled targets per second counts scenario executions, each polling one target "
+            "once, at the highest load the node sustained. The ramp grows by a factor of "
+            f"{args.factor} above the fixed steps, then bisects between the last sustained and "
+            f"the first failed load down to {args.resolution:.0%}.",
+            "Stored measurements per second counts the RRD updates rrdcached received at the "
+            "highest load the node sustained with polling and storing; a warm-up lets the node "
+            "create the RRD files of every target beforehand. The measurement path saturates "
+            "when the updates fall below 90 percent of the updates per target of the first "
+            "step, or when the metric store lags more than 10 s behind its stream.",
+            "The node's own rate of creating RRD files during the warm-up is informational, "
+            "not a figure of Q-1.",
             "Scenario latency is the duration the PHP node records per execution in snmp:result.",
             "End-to-end latency runs from the simulator's answer to the trigger on the changed "
             "row, before the transaction of its batch commits.",
@@ -1068,66 +1612,127 @@ def run(args):
             "reference; memory is the proportional set size.",
         ],
     }
-    other = max([s["usage"]["other_cores"] for s in steps]
-                + [discovery["usage"]["other_cores"], ingest["usage"]["other_cores"]])
+    if aborted:
+        report["aborted"] = aborted
+        report["notes"].insert(0, f"ABORTED: {aborted}; the report holds the steps measured "
+                                  "before.")
+    loads = [s["usage"]["other_cores"] for s in steps if s.get("usage")] + [
+        part["usage"]["other_cores"] for part in (discovery, ingest) if part.get("usage")]
+    other = max(loads) if loads else None
     report["other_load_max_cores"] = other
-    if other > QUIET_CORES:
+    if other is not None and other > QUIET_CORES:
         report["notes"].append(
-            f"The machine was not quiet: processes outside the benchmark used up to {other:.1f} "
-            "cores during a measured window; figures of such a run do not compare.")
+            f"The machine was not quiet: processes outside the benchmark's process tree used up "
+            f"to {other:.1f} cores during a measured window; figures of such a run do not "
+            "compare.")
     missing = analysis.missing_figures(report)
     if missing:
         report["notes"].append(f"figures without a value: {', '.join(missing)}")
-    with open(args.out, "w", encoding="utf-8") as handle:
+    with open(out, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2)
-    markdown = os.path.splitext(args.out)[0] + ".md"
+    markdown = os.path.splitext(out)[0] + ".md"
     with open(markdown, "w", encoding="utf-8") as handle:
         handle.write(analysis.render_markdown(report))
-    log(f"report: {args.out} and {markdown}")
+    log(f"report: {out} and {markdown}")
     print(analysis.render_markdown(report))
-    if args.compare:
-        return compare_reports(args.compare, args.out, args.tolerance)
-    return 1 if missing else 0
+    return 1 if missing or aborted else 0
 
 
-def compare_reports(first_path, second_path, tolerance):
+def compare_reports(first_path, second_path, tolerance, across_boots=False, markdown=None):
+    """Prints the deviation of each figure and whether the two reports decide criterion 2;
+    0 only when they decide it and every decisive figure is within the tolerance; an
+    informative figure is shown with its deviation but not judged. Reports of different
+    boots of the host are refused, or with `across_boots` compared without deciding; a run
+    that other processes disturbed does not decide it either."""
     with open(first_path, encoding="utf-8") as handle:
         first = json.load(handle)
     with open(second_path, encoding="utf-8") as handle:
         second = json.load(handle)
+    same, why = analysis.same_boot(first, second)
+    if not same and not across_boots:
+        print(f"refused: {why}; two runs decide criterion 2 only on one boot of the host "
+              "(pass --across-boots to compare anyway, without deciding it)", file=sys.stderr)
+        return 1
     rows = analysis.compare(first, second, tolerance)
-    for path, report in ((first_path, first), (second_path, second)):
-        other = report.get("other_load_max_cores")
-        if other is not None and other > QUIET_CORES:
-            print(f"{os.path.basename(path)}: the machine was not quiet ({other:.1f} cores of "
-                  "other load); its figures do not compare")
-    worst = True
-    print(f"| Figure | {os.path.basename(first_path)} | {os.path.basename(second_path)} | "
-          "Deviation | Within |")
-    print("| --- | ---: | ---: | ---: | --- |")
-    for key, a, b, deviation, within in rows:
+    decided, met, reasons = analysis.verdict(first, second, rows, QUIET_CORES, tolerance)
+    lines = [f"# {os.path.basename(second_path)} against {os.path.basename(first_path)}", ""]
+    if same:
+        lines += [f"{why[0].upper()}{why[1:]}.", ""]
+    for name, report in (("first", first), ("second", second)):
+        shares = report.get("resolution") or {}
+        shown = ", ".join(f"{key} {share:.1%}" for key, share in sorted(shares.items())
+                          if share is not None)
+        if shown:
+            lines.append(f"- Resolution of the capacity search, {name} run: {shown}: the first "
+                         "failed load lies that far above the reported one.")
+    lines += ["", f"| Figure | {os.path.basename(first_path)} | "
+              f"{os.path.basename(second_path)} | Deviation | Within | Note |",
+              "| --- | ---: | ---: | ---: | --- | --- |"]
+    for key, a, b, deviation, within, note in rows:
         shown = "n/a" if deviation is None else f"{deviation:.1%}"
-        print(f"| {key} | {a} | {b} | {shown} | {'yes' if within else 'NO'} |")
-        worst = worst and within
-    print(f"every figure within {tolerance:.0%}: {'yes' if worst else 'no'}")
-    return 0 if worst else 1
+        judged = "informative" if analysis.is_informative(key) else ("yes" if within else "NO")
+        lines.append(f"| {key} | {a} | {b} | {shown} | {judged} | {note} |")
+    lines += ["", f"every decisive figure within {tolerance:.0%}: {'yes' if met else 'no'} "
+              "(informative figures are reported, not judged)"]
+    if decided:
+        lines.append(f"criterion 2: {'met' if met else 'not met'}")
+    else:
+        lines.append("criterion 2: NOT DECIDED: " + "; ".join(reasons))
+    text = "\n".join(lines) + "\n"
+    print(text, end="")
+    if markdown:
+        with open(markdown, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    return 0 if decided and met else 1
 
 
 def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        if args.runs < 1 or args.factor <= 1 or args.resolution <= 0:
+            parser.error("--runs must be at least 1, --factor above 1, --resolution above 0")
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+        try:
+            return run_series(args)
+        except RuntimeError as error:
+            log(f"refused: {error}")
+            return 1
+    if args.command == "rebuild":
+        return rebuild(args.report)
+    return compare_reports(args.first, args.second, args.tolerance, args.across_boots)
+
+
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     run_parser = sub.add_parser("run", help="measure the baseline")
     run_parser.add_argument("--workdir", default="/var/tmp/imedge-bench",
-                            help="a short path: rrdcached needs its socket path under 108 bytes")
-    run_parser.add_argument("--steps", default="250,500,1000,2000,4000,8000",
-                            help="the numbers of targets of the ramp, comma-separated")
+                            help="a short path: rrdcached needs its socket path under 108 bytes; "
+                                 "it holds the RRD files, and its file system is the one the "
+                                 "free-space check checks")
+    run_parser.add_argument("--runs", type=int, default=2,
+                            help="measurement runs back to back, each compared with the first")
+    run_parser.add_argument("--steps", default="250,500,1000,2000",
+                            help="the fixed steps of the ramp, comma-separated")
+    run_parser.add_argument("--factor", type=float, default=1.25,
+                            help="the growth of each step above the fixed ones, before the "
+                                 "bisection")
+    run_parser.add_argument("--resolution", type=float, default=0.03,
+                            help="the bisection stops when the first failed load is at most "
+                                 "this share above the last sustained one")
+    run_parser.add_argument("--max-targets", type=int, default=12000,
+                            help="the largest step of the ramp")
+    run_parser.add_argument("--warmup-chunk", type=int, default=2000,
+                            help="targets the warm-up polls at a time to create their RRD files")
     run_parser.add_argument("--warmup", type=float, default=30, help="seconds before a window")
     run_parser.add_argument("--reference", type=int, default=1000,
                             help="the step whose latency, CPU, and memory the report gives")
-    run_parser.add_argument("--max-warmup", type=float, default=180,
-                            help="seconds a step may wait for its RRD files to be created")
+    run_parser.add_argument("--max-warmup", type=float, default=1800,
+                            help="seconds the warm-up of one chunk waits at most for its RRD "
+                                 "files, a guard against a node that hangs")
     run_parser.add_argument("--window", type=float, default=60, help="seconds measured per step")
-    run_parser.add_argument("--simulators", type=int, default=8,
+    run_parser.add_argument("--simulators", type=int, default=12,
                             help="snmpsim processes the targets are spread over")
     run_parser.add_argument("--changes", type=int, default=200000,
                             help="changes of the backlog through the ingest")
@@ -1136,19 +1741,17 @@ def main(argv=None):
                                                           "baseline.json"))
     run_parser.add_argument("--compare", help="an earlier report to compare the figures with")
     run_parser.add_argument("--tolerance", type=float, default=0.10)
+    run_parser.add_argument("--across-boots", action="store_true",
+                            help="compare with a report of another boot, under a flag")
     rebuild_parser = sub.add_parser("rebuild", help="derive the figures of a report again")
     rebuild_parser.add_argument("report")
     compare_parser = sub.add_parser("compare", help="compare the figures of two reports")
     compare_parser.add_argument("first")
     compare_parser.add_argument("second")
     compare_parser.add_argument("--tolerance", type=float, default=0.10)
-    args = parser.parse_args(argv)
-    if args.command == "run":
-        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-        return run(args)
-    if args.command == "rebuild":
-        return rebuild(args.report)
-    return compare_reports(args.first, args.second, args.tolerance)
+    compare_parser.add_argument("--across-boots", action="store_true",
+                                help="compare reports of different boots, under a flag")
+    return parser
 
 
 def rebuild(path):

@@ -5,8 +5,9 @@
 # The benchmark itself runs for minutes and needs the PHP node, so this self-test decides what can
 # be decided without them: the analysis of bench/analysis.py by its unit tests (every figure of
 # Q-1 reported, two runs compared against 10 percent, the limiting resource named, a scenario
-# without a recorded walk marked as simulated), the clock module of the simulator, and the
-# arguments the wrapper refuses.
+# without a recorded walk marked as simulated, the capacity search, the working directory, and
+# the foreign load), the comparison of two reports that decides criterion 2 only for quiet runs
+# of one boot, the clock module of the simulator, and the arguments the wrapper refuses.
 #
 # Verifies: Q-1
 # Inputs: scripts/bench-baseline.sh bench/ docs/SPECIFICATION.md
@@ -49,10 +50,80 @@ refuses() {
   ((rc == 2)) || { echo "bench-baseline.sh $* exited $rc, not 2" >&2; return 1; }
 }
 
+# Writes a report with every figure at <value>, measured on <boot> with <other> cores of foreign
+# load (default 0.1).
+# shellcheck disable=SC2317,SC2329 # run by check
+report() {
+  python3 -B -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import analysis
+figures = {f["key"]: {"value": float(sys.argv[3]), "limited_by": "cpu", "evidence": "e"}
+           for f in analysis.FIGURES}
+json.dump({"hardware": {"boot_id": sys.argv[4], "kernel": "7.3.4"}, "figures": figures,
+           "other_load_max_cores": float(sys.argv[5])}, open(sys.argv[2], "w"))
+' "$ROOT/bench" "$1" "$2" "$3" "${4:-0.1}"
+}
+
+# shellcheck disable=SC2317,SC2329 # run by check
+compare() {
+  python3 -B "$ROOT/bench/baseline.py" compare "$@" > "$work/compare.out" 2>&1
+}
+
+# shellcheck disable=SC2317,SC2329 # run by check
+one_boot_within_tolerance_passes() {
+  report "$work/a.json" 100 boot-a && report "$work/b.json" 105 boot-a || return 1
+  compare "$work/a.json" "$work/b.json" || { cat "$work/compare.out" >&2; return 1; }
+  grep -q "criterion 2: met" "$work/compare.out"
+}
+
+# shellcheck disable=SC2317,SC2329 # run by check
+disturbed_run_does_not_decide() {
+  report "$work/a.json" 100 boot-a && report "$work/d.json" 100 boot-a 2.5 || return 1
+  if compare "$work/a.json" "$work/d.json"; then
+    echo "a disturbed run decided criterion 2" >&2
+    return 1
+  fi
+  grep -q "criterion 2: NOT DECIDED: the second run was not quiet" "$work/compare.out" \
+    || { cat "$work/compare.out" >&2; return 1; }
+}
+
+# shellcheck disable=SC2317,SC2329 # run by check
+other_boot_is_refused() {
+  report "$work/a.json" 100 boot-a && report "$work/c.json" 100 boot-b || return 1
+  if compare "$work/a.json" "$work/c.json"; then
+    echo "a comparison across boots passed" >&2
+    return 1
+  fi
+  grep -q "refused: the runs ran on different boots" "$work/compare.out" \
+    || { cat "$work/compare.out" >&2; return 1; }
+}
+
+# shellcheck disable=SC2317,SC2329 # run by check
+other_boot_is_flagged_when_asked() {
+  report "$work/a.json" 100 boot-a && report "$work/c.json" 100 boot-b || return 1
+  if compare "$work/a.json" "$work/c.json" --across-boots; then
+    echo "a comparison across boots decided criterion 2" >&2
+    return 1
+  fi
+  if ! grep -q "criterion 2: NOT DECIDED: the runs ran on different boots" "$work/compare.out" \
+    || ! grep -q "| stored_measurements_per_s |" "$work/compare.out"; then
+    cat "$work/compare.out" >&2
+    return 1
+  fi
+}
+
 check "the analysis passes its unit tests" unit_tests
+check "two quiet reports of one boot within 10 percent meet criterion 2" \
+  one_boot_within_tolerance_passes
+check "a disturbed run does not decide criterion 2" disturbed_run_does_not_decide
+check "two reports of different boots are refused" other_boot_is_refused
+check "--across-boots compares them without deciding criterion 2" \
+  other_boot_is_flagged_when_asked
 check "the clock module answers the wall clock in milliseconds" clock_answers_milliseconds
 check "an unknown option is refused" refuses --fast
 check "an option without its value is refused" refuses --steps
+check "--runs without its value is refused" refuses --runs
 check "a positional argument is refused" refuses report.json
 
 summary "Benchmark self-test"

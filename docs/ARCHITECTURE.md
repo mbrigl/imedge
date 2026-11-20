@@ -68,7 +68,9 @@ golden path and the test pattern an agent copies from are named here.
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container
   ([OPS-rust-devcontainer-image](adr/OPS-rust-devcontainer-image.md)), raises the targets until
-  saturation, and reports every figure of Q-1 with the resource that limited it.
+  saturation, and reports every figure of Q-1 with the resource that limited it. A warm-up lets the
+  node create its RRD files before a step measures them, and a bisection narrows each capacity.
+  One command makes two runs back to back on one boot of the host and compares them.
   `baseline.py` drives the run, `analysis.py` derives and compares the figures and is the part the
   self-test decides, `phpnode.py` speaks to the PHP node's control socket and Redis, and
   `sampledata.py` writes the synthetic device the simulator serves while no recorded walk exists.

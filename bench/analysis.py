@@ -8,26 +8,30 @@ import json
 import math
 
 # The figures of Q-1, in its order. `spec` is the wording of SPECIFICATION.md, which the
-# self-test matches against Q-1, so a figure added there and missing here fails it.
+# self-test matches against Q-1, so a figure added there and missing here fails it. A figure with
+# `fixed_load` is taken at a load the settings fix, so two runs compare only at the same load. A
+# figure with `informative` is reported and compared but does not decide criterion 2: the
+# maintainer decided on 2026-11-21 that end-to-end latency, from 300 probes in whole
+# milliseconds, spreads too widely between runs (p99 of 86 to 170 ms) to hold to 10 percent.
 FIGURES = [
     {"key": "stored_measurements_per_s", "spec": "stored measurements per second per node",
      "unit": "1/s", "higher_is_better": True},
     {"key": "polled_targets_per_s", "spec": "polled targets per second",
      "unit": "1/s", "higher_is_better": True},
     {"key": "scenario_latency_p50_ms", "spec": "p50 and p99 scenario latency",
-     "unit": "ms", "higher_is_better": False},
+     "unit": "ms", "higher_is_better": False, "fixed_load": True},
     {"key": "scenario_latency_p99_ms", "spec": "p50 and p99 scenario latency",
-     "unit": "ms", "higher_is_better": False},
+     "unit": "ms", "higher_is_better": False, "fixed_load": True},
     {"key": "end_to_end_latency_p50_ms", "spec": "end-to-end latency to the central database",
-     "unit": "ms", "higher_is_better": False},
+     "unit": "ms", "higher_is_better": False, "fixed_load": True, "informative": True},
     {"key": "end_to_end_latency_p99_ms", "spec": "end-to-end latency to the central database",
-     "unit": "ms", "higher_is_better": False},
+     "unit": "ms", "higher_is_better": False, "fixed_load": True, "informative": True},
     {"key": "discovered_addresses_per_s", "spec": "discovered addresses per second",
      "unit": "1/s", "higher_is_better": True},
     {"key": "cpu_cores_per_1000_targets", "spec": "CPU and memory per 1,000 targets",
-     "unit": "cores", "higher_is_better": False},
+     "unit": "cores", "higher_is_better": False, "fixed_load": True},
     {"key": "memory_mib_per_1000_targets", "spec": "CPU and memory per 1,000 targets",
-     "unit": "MiB", "higher_is_better": False},
+     "unit": "MiB", "higher_is_better": False, "fixed_load": True},
     {"key": "central_db_changes_per_s", "spec": "changes per second in the central database",
      "unit": "1/s", "higher_is_better": True},
 ]
@@ -49,6 +53,119 @@ BUSY_MACHINE = 0.90
 BUSY_DISK = 0.10
 
 SAMPLE_ORIGIN = "simulated from sample data"
+
+# The note an informative figure carries in a comparison and in a report.
+INFORMATIVE_NOTE = ("informative: 300 probes in whole ms at 1,000 targets; p99 spread 86–170 ms "
+                    "across the runs so far; not judged")
+
+# The number of targets a step of the ramp rounds to.
+STEP_GRAIN = 50
+
+
+def _round(targets, grain):
+    return max(grain, int(round(targets / grain)) * grain)
+
+
+def _loads(results, index):
+    """Each load of a capacity search with the outcomes of its measurements for polling (index
+    1) or storing (index 2)."""
+    loads = {}
+    for result in results:
+        loads.setdefault(result[0], []).append(result[index])
+    return loads
+
+
+def _failing(loads):
+    """The loads no measurement sustained; one with a single measurement is not yet
+    confirmed."""
+    return sorted(t for t, outcomes in loads.items() if not any(outcomes))
+
+
+def next_step(fixed, results, factor, resolution, maximum, grain=STEP_GRAIN):
+    """The next number of targets of the capacity search, or None when it is done.
+
+    `results` holds (targets, polling_ok, storing_ok) of the steps measured so far, a load
+    measured twice appearing twice; storing is ok only where polling is. The search runs the
+    fixed steps, then grows by `factor` until polling fails or `maximum` is reached, then bisects
+    each bracket of a last sustained and a first failed load, polling's first, until the failed
+    load is at most `resolution` above the sustained one. The first failed load of a bracket is
+    measured a second time before it counts: a load fails only when both measurements failed,
+    so one flaky step does not set a capacity. A failed step past the collapse never enters a
+    figure, and two runs of the same capacity report loads at most `resolution` apart."""
+    done = {t for t, _, _ in results}
+    for index in (1, 2):
+        loads = _loads(results, index)
+        failing = _failing(loads)
+        if failing and len(loads[failing[0]]) < 2:
+            return failing[0]
+    polling_failed = _failing(_loads(results, 1))
+    for targets in fixed:
+        if targets not in done:
+            return None if polling_failed else targets
+    if not polling_failed:
+        top = max(done)
+        grown = max(top + grain, _round(top * factor, grain))
+        if grown <= maximum:
+            return grown
+    for index in (1, 2):
+        low, high = bracket(results, index)
+        if low is None or high is None or high <= low * (1 + resolution):
+            continue
+        middle = _round((low * high) ** 0.5, grain)
+        if low < middle < high and middle not in done:
+            return middle
+    return None
+
+
+def confirmed_failure(results, index):
+    """The lowest load whose every measurement failed, at least two of them; None without
+    one."""
+    loads = _loads(results, index)
+    confirmed = [t for t in _failing(loads) if len(loads[t]) >= 2]
+    return confirmed[0] if confirmed else None
+
+
+def bracket(results, index):
+    """(last sustained load, first failed load) of a capacity search for polling (index 1) or
+    storing (index 2); either is None when the search found none. A load that any measurement
+    sustained counts as sustained."""
+    loads = _loads(results, index)
+    failing = _failing(loads)
+    high = failing[0] if failing else None
+    below = [t for t, outcomes in loads.items() if any(outcomes) and (high is None or t < high)]
+    return (max(below) if below else None), high
+
+
+def foreign_cores(first, last, seconds, tick):
+    """The cores processes outside the benchmark used between two snapshots of every process.
+
+    A snapshot maps (pid, start time) to `ticks` (its own user and system time), `children` (the
+    time of children it reaped), `ours` (part of the benchmark's process tree), and `kernel` (a
+    kernel thread). A process of the benchmark or a kernel thread counts for nothing. A process
+    that started between the snapshots counts with all its time. The kernel's work that /proc
+    charges to no process, such as the loopback traffic of the simulator, is not in any process
+    and so not in this figure."""
+    total = 0
+    for key, now in last.items():
+        before = first.get(key)
+        if now["ours"] or now["kernel"] or (before is not None and before["ours"]):
+            continue
+        if before is None:
+            total += now["ticks"] + now["children"]
+        else:
+            total += (now["ticks"] - before["ticks"]) + (now["children"] - before["children"])
+    return max(0.0, total / tick / seconds) if seconds else 0.0
+
+
+def same_boot(first, second):
+    """Whether two reports were measured on one boot of the same kernel: (same, why)."""
+    a, b = first.get("hardware", {}), second.get("hardware", {})
+    if not a.get("boot_id") or not b.get("boot_id"):
+        return False, "a report does not record the boot it ran on"
+    if a["boot_id"] != b["boot_id"]:
+        return False, (f"the runs ran on different boots ({a['boot_id']}, kernel "
+                       f"{a.get('kernel', '?')}; {b['boot_id']}, kernel {b.get('kernel', '?')})")
+    return True, f"both runs ran on boot {a['boot_id']}, kernel {a.get('kernel', '?')}"
 
 
 def percentile(values, share):
@@ -151,23 +268,71 @@ def _covers(walk_oids, oid):
 
 def compare(first, second, tolerance=0.10):
     """Compares the figures of two reports. Returns a list of (key, first, second, deviation,
-    within) with deviation relative to the first report's value."""
+    within, note) with deviation relative to the first report's value. A figure of a fixed load
+    that the two runs took at different loads is not within, whatever its deviation."""
     rows = []
     for figure in FIGURES:
         key = figure["key"]
-        a = first["figures"].get(key, {}).get("value")
-        b = second["figures"].get(key, {}).get("value")
+        entry_a = first["figures"].get(key, {})
+        entry_b = second["figures"].get(key, {})
+        a, b = entry_a.get("value"), entry_b.get("value")
         if a is None or b is None:
-            rows.append((key, a, b, None, False))
+            rows.append((key, a, b, None, False, "a value is missing"))
             continue
+        load_a, load_b = entry_a.get("targets"), entry_b.get("targets")
+        note = ""
+        if figure.get("fixed_load") and load_a is not None and load_b is not None \
+                and load_a != load_b:
+            note = f"taken at different loads: {load_a} and {load_b} targets"
         if a == b:
             deviation = 0.0
         elif a == 0:
             deviation = math.inf
         else:
             deviation = abs(b - a) / abs(a)
-        rows.append((key, a, b, deviation, deviation <= tolerance))
+        bounds = sorted({e["bound"] for e in (entry_a, entry_b) if e.get("bound")})
+        parts = [note] if note else []
+        if bounds:
+            parts.append(f"lower bound ({', '.join(bounds)})")
+        if figure.get("informative"):
+            parts.append(INFORMATIVE_NOTE)
+        shown = "; ".join(parts)
+        rows.append((key, a, b, deviation, deviation <= tolerance and not note, shown))
     return rows
+
+
+def verdict(first, second, rows, quiet_cores, tolerance=None):
+    """Whether two reports decide criterion 2: (decided, met, reasons). Runs of different boots,
+    an aborted report, which is never judged, a run that processes outside the benchmark
+    disturbed, or a capacity search that ended with a bracket wider than the tolerance, such as
+    one that failed at a fixed step, do not decide it. `met` covers the decisive figures only;
+    an informative figure is compared but not judged."""
+    reasons = []
+    same, why = same_boot(first, second)
+    if not same:
+        reasons.append(why)
+    for name, report in (("the first run", first), ("the second run", second)):
+        if report.get("aborted"):
+            reasons.append(f"{name} aborted: {report['aborted']}")
+    for name, report in (("the first run", first), ("the second run", second)):
+        other = report.get("other_load_max_cores")
+        if other is None or other > quiet_cores:
+            shown = "unknown" if other is None else f"{other:.2f}"
+            reasons.append(f"{name} was not quiet ({shown} cores of other load, more than "
+                           f"{quiet_cores})")
+    tolerance = tolerance if tolerance is not None else 0.10
+    for name, report in (("the first run", first), ("the second run", second)):
+        for key, share in sorted((report.get("resolution") or {}).items()):
+            if share is not None and share > tolerance:
+                reasons.append(f"{name} bracketed {key} only to {share:.0%}, wider than the "
+                               f"tolerance of {tolerance:.0%}")
+    met = all(row[4] for row in rows if not is_informative(row[0]))
+    return not reasons, met, reasons
+
+
+def is_informative(key):
+    """Whether a figure is reported for reference only and does not decide criterion 2."""
+    return any(f["key"] == key and f.get("informative") for f in FIGURES)
 
 
 def missing_figures(report):
@@ -188,6 +353,12 @@ def _fmt(value):
     return f"{value:,}"
 
 
+def _files(step):
+    if "files_complete" not in step:
+        return "n/a"
+    return "all created" if step["files_complete"] else "INCOMPLETE"
+
+
 def render_markdown(report):
     """The report as Markdown, for a human to read beside the JSON."""
     lines = ["# Baseline of the PHP node", ""]
@@ -196,32 +367,51 @@ def render_markdown(report):
         quiet = report["other_load_max_cores"]
     else:
         quiet = None
+    if report.get("aborted"):
+        lines += [f"**ABORTED: {report['aborted']}.** The report holds the steps measured "
+                  "before.", ""]
     lines.append(f"Measured {report.get('started', '')} on {hw.get('cpu', 'unknown CPU')}, "
                  f"{hw.get('cores', '?')} cores, {hw.get('memory_gib', '?')} GiB RAM, "
                  f"working directory on {hw.get('disk', 'unknown disk')}; kernel "
-                 f"{hw.get('kernel', '?')}.")
+                 f"{hw.get('kernel', '?')}, boot {hw.get('boot_id', '?')}.")
     if quiet is not None:
-        lines.append(f"Processes outside the benchmark used up to {quiet:.2f} cores during a "
-                     "measured window.")
+        lines.append(f"Processes outside the benchmark's process tree used up to {quiet:.2f} "
+                     "cores during a measured window.")
     lines.append("")
     lines += ["| Figure | Value | Unit | Limited by | Evidence |", "| --- | ---: | --- | --- | --- |"]
     for figure in FIGURES:
         entry = report.get("figures", {}).get(figure["key"], {})
+        evidence = entry.get("evidence", "")
+        if figure.get("informative"):
+            evidence = f"{INFORMATIVE_NOTE}; {evidence}" if evidence else INFORMATIVE_NOTE
         lines.append(f"| {figure['key']} | {_fmt(entry.get('value'))} | {figure['unit']} | "
-                     f"{entry.get('limited_by', 'n/a')} | {entry.get('evidence', '')} |")
+                     f"{entry.get('limited_by', 'n/a')} | {evidence} |")
+    rate = report.get("informational", {}).get("rrd_files_created_per_s")
+    if rate is not None:
+        warmup = report.get("warmup", {})
+        lines += ["", f"Informational, not a figure of Q-1: the node created {rate:,.1f} RRD files "
+                  f"per second during the warm-up, {warmup.get('files_per_target')} per target "
+                  f"of {warmup.get('file_mib', 0):.1f} MiB each; "
+                  f"{warmup.get('incomplete', 0)} targets ended without all their files."]
+    shares = report.get("resolution") or {}
+    shown = ", ".join(f"{key} {share:.1%}" for key, share in sorted(shares.items())
+                      if share is not None)
+    if shown:
+        lines += ["", f"Resolution of the capacity search: {shown} (the first failed load lies "
+                  "that far above the reported one)."]
     lines += ["", "## Scenarios and their data", "", "| Scenario | Data |", "| --- | --- |"]
     for name, origin in sorted(report.get("scenario_origins", {}).items()):
         lines.append(f"| {name} | {origin} |")
     lines += ["", "## Steps of the ramp", "",
               "| Targets | Executions/s | Expected/s | Measurements/s | p50 ms | p99 ms | "
-              "Failures | Saturated | Limited by |",
-              "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"]
-    for step in report.get("steps", []):
+              "Failures | RRD files | Saturated | Limited by |",
+              "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |"]
+    for step in sorted(report.get("steps", []), key=lambda s: s["targets"]):
         lines.append(
             f"| {step['targets']} | {_fmt(step['executions_per_s'])} | "
             f"{_fmt(step['expected_executions_per_s'])} | {_fmt(step['measurements_per_s'])} | "
             f"{_fmt(step['latency_p50_ms'])} | {_fmt(step['latency_p99_ms'])} | "
-            f"{step['failures']} | {'yes' if step['saturated'] else 'no'} | "
+            f"{step['failures']} | {_files(step)} | {'yes' if step['saturated'] else 'no'} | "
             f"{step['limited_by']} |")
     lines += ["", "## Software", "", "```", json.dumps(report.get("software", {}), indent=2),
               "```", ""]

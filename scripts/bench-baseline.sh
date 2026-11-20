@@ -8,29 +8,54 @@
 # container needs bench/setup.sh once; the postCreateCommand runs it. The first run clones the PHP
 # node at the commits of bench/php-node.json into .scratch/bench/php, which git ignores.
 #
-# A run takes minutes: per step of the ramp the warm-up and the window, then a discovery of a /16
-# and a backlog of changes through the ingest of the central database. It writes the report as
-# JSON and Markdown; --compare holds the figures against an earlier report and fails on one that
-# deviates more than 10 percent. It costs far more than a run of the checks, so it runs on a
-# human's instruction only (NUC-checks-are-bash §7); its self-test is
-# scripts/test-bench-baseline.sh.
+# One command makes two measurement runs back to back, on one boot of the host, and compares
+# them (criterion 2 of the baseline). Each run measures a discovery of a /16, a backlog of
+# changes through the ingest of the central database, and a capacity search over targets: the
+# fixed steps, then steps --factor apart until the node no longer sustains polling or storing,
+# then a bisection down to --resolution, restarting the node after a step that collapsed it.
+# Before a step, a warm-up lets the node create the RRD files of its new targets and keeps
+# them, so every step is measured with all files in place.
+#
+# A run takes about 1.5–2 hours and at its peak up to about 880 GiB on the file system of
+# --workdir, which a free-space check checks first; the RRD files are removed after each run,
+# the logs stay under <workdir>/run-<n>. The first failed load of a bracket is measured twice
+# before it counts, and a restart that loses RRD files or their mapping aborts the run. The
+# working directory is removed only when it carries the harness's marker and no process names
+# it, and <workdir>.lock refuses a second series on it. Each run writes its report as JSON
+# and Markdown, <out>-1.json and <out>-2.json, with the kernel and the boot it ran on; the
+# comparison lands in <out>-2-compare.md. It decides criterion 2 only for quiet runs of one
+# boot. --compare holds the last run against an earlier report and refuses one of another boot
+# unless --across-boots is given, which compares without deciding. It costs far more than a run
+# of the checks, so it runs on a human's instruction only (NUC-checks-are-bash §7); its
+# self-test is scripts/test-bench-baseline.sh.
 #
 # Usage:
-#     scripts/bench-baseline.sh [--root <dir>] [--steps <list>] [--warmup <seconds>]
+#     scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>]
+#                               [--resolution <share>] [--max-targets <n>]
+#                               [--warmup-chunk <targets>] [--warmup <seconds>]
 #                               [--max-warmup <seconds>] [--reference <targets>]
 #                               [--window <seconds>] [--out <file>] [--compare <report>]
-#                               [--walk <snmprec>]
-# --steps       the numbers of targets of the ramp, comma-separated
-#               (default 250,500,1000,2000,4000,8000)
-# --warmup      seconds each step runs at least before it is measured (default 30)
-# --max-warmup  seconds a step waits at most for the node to create its RRD files (default 180)
-# --reference   the step whose latency, CPU, and memory the report gives (default 1000)
-# --window      seconds each step is measured (default 60)
-# --out         the JSON report; the Markdown report lands beside it (default .scratch/bench/)
-# --compare     an earlier JSON report; exit 1 when a figure deviates more than 10 percent
-# --walk        a recorded walk to replay instead of the sample data
-# Exit code 0 when every figure was measured (and, with --compare, every figure is within 10
-# percent), 1 otherwise, 2 on an unknown argument.
+#                               [--across-boots] [--walk <snmprec>]
+# --runs          measurement runs back to back, each compared with the first (default 2)
+# --steps         the fixed steps of the ramp, comma-separated (default 250,500,1000,2000)
+# --factor        the growth of each step above the fixed ones (default 1.25)
+# --resolution    the bisection ends when the first failed load is at most this share above the
+#                 last sustained one (default 0.03)
+# --max-targets   the largest step of the ramp, and the base of the free-space check
+#                 (default 12000)
+# --warmup-chunk  targets the warm-up polls at a time to create their RRD files (default 2000)
+# --warmup        seconds each step runs at least before it is measured (default 30)
+# --max-warmup    seconds the warm-up of one chunk waits at most for its RRD files, a guard
+#                 against a node that hangs (default 1800)
+# --reference     the step whose latency, CPU, and memory the report gives (default 1000)
+# --window        seconds each step is measured (default 60)
+# --out           the JSON report; with two runs <out>-1.json and <out>-2.json, the Markdown
+#                 reports beside them (default .scratch/bench/baseline.json)
+# --compare       an earlier JSON report to hold the last run against
+# --across-boots  compare with a report of another boot instead of refusing it, not deciding
+# --walk          a recorded walk to replay instead of the sample data
+# Exit code 0 when every figure was measured and every comparison decides criterion 2 as met,
+# 1 otherwise (also when a check refuses the run), 2 on an unknown argument.
 
 set -uo pipefail
 
@@ -38,17 +63,22 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/bench-baseline.sh [--root <dir>] [--steps <list>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--walk <snmprec>]"
+usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 
 pass=()
 while (($#)); do
   case "$1" in
-    --steps | --warmup | --max-warmup | --reference | --window | --out | --compare | --walk)
+    --runs | --steps | --factor | --resolution | --max-targets | --warmup-chunk | --warmup \
+      | --max-warmup | --reference | --window | --out | --compare | --walk)
       (($# >= 2)) || { echo "bench-baseline.sh: '$1' needs a value — usage: $usage" >&2; exit 2; }
       pass+=("$1" "$2")
       shift 2
+      ;;
+    --across-boots)
+      pass+=("$1")
+      shift
       ;;
     *) break ;;
   esac

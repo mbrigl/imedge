@@ -60,8 +60,24 @@ is still open after the runs of 2026-11-19 and 2026-11-20.
     8,000 targets. Run4 sustained 8,000 targets, run5 collapsed there.
   - Stored measurements per second depends on whether the step of 2,000 targets creates 95
     percent of its RRD files within the warm-up.
-- Next:
-  - two runs back to back on one boot of the host;
-  - a ramp that measures capacity below the collapse point;
-  - a warm-up that does not depend on how fast the files are created;
-  - a foreign-load figure that leaves out the kernel's share.
+- The session of 2026-11-20 changed the harness on the maintainer's choice, and reworked it after
+  a review. No run has measured with it yet.
+  - One command makes two runs back to back and compares them. Each report records the kernel
+    and the boot ID. The comparison decides criterion 2 only for quiet runs of one boot. A
+    comparison across boots is refused unless `--across-boots` is given, and then it does not
+    decide.
+  - Before a step, a warm-up lets the node create the RRD files of its new targets. A step counts
+    for stored measurements only when every one of its targets has as many files as a complete
+    target, counted in the metric store's Redis.
+  - Both capacities come from one search: the fixed steps (250 to 2,000 targets), then steps a
+    factor of 1.25 apart, then a bisection down to 3 percent, with a restart of the node after a
+    step that collapsed it. Each capacity is the value at the highest sustained step, limited by
+    the step above it.
+  - The foreign load sums the CPU of processes outside the benchmark's process tree.
+  - The first failed load of each bracket is measured twice before it counts. A stored
+    capacity that polling cut short is marked as a lower bound. A restart that loses RRD files
+    or their mapping aborts the run, and the report of an aborted run keeps its steps.
+  - The maintainer decided that the later measurement of the Rust node uses the same retest
+    rule, so that its capacities carry the same upward bias.
+- Next: two runs in a quiet window, `scripts/bench-baseline.sh`, about 3–4 hours, with a peak
+  of up to about 880 GiB on the file system of `/var/tmp`.
