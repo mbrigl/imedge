@@ -1,0 +1,67 @@
+{
+  "source": "pysnmp 7.1.33, an implementation independent of async-snmp: tests/vectors/aes-key-extension.py run by the Python of the snmpsim pipx environment",
+  "password": "maplesyrup",
+  "engine_id": "000000000000000000000002",
+  "cases": [
+    {
+      "auth": "MD5",
+      "privacy": "AES-192C",
+      "key": "526f5eed9fcce26f8964c2930787d82b79eff44a90650ee0"
+    },
+    {
+      "auth": "MD5",
+      "privacy": "AES-256C",
+      "key": "526f5eed9fcce26f8964c2930787d82b79eff44a90650ee0a3a40abfac5acc12"
+    },
+    {
+      "auth": "MD5",
+      "privacy": "AES-192",
+      "key": "526f5eed9fcce26f8964c2930787d82bfa24a92467426c2f"
+    },
+    {
+      "auth": "MD5",
+      "privacy": "AES-256",
+      "key": "526f5eed9fcce26f8964c2930787d82bfa24a92467426c2f4b09192be10dfaec"
+    },
+    {
+      "auth": "SHA-1",
+      "privacy": "AES-192C",
+      "key": "6695febc9288e36282235fc7151f128497b38f3f9b8b6d78"
+    },
+    {
+      "auth": "SHA-1",
+      "privacy": "AES-256C",
+      "key": "6695febc9288e36282235fc7151f128497b38f3f9b8b6d78936ba6e7d19dfd9c"
+    },
+    {
+      "auth": "SHA-1",
+      "privacy": "AES-192",
+      "key": "6695febc9288e36282235fc7151f128497b38f3f505e07eb"
+    },
+    {
+      "auth": "SHA-1",
+      "privacy": "AES-256",
+      "key": "6695febc9288e36282235fc7151f128497b38f3f505e07eb9af25568fa1f5dbe"
+    },
+    {
+      "auth": "SHA-224",
+      "privacy": "AES-192C",
+      "key": "0bd8827c6e29f8065e08e09237f177e410f69b90e1782be6"
+    },
+    {
+      "auth": "SHA-224",
+      "privacy": "AES-256C",
+      "key": "0bd8827c6e29f8065e08e09237f177e410f69b90e1782be68207567422c34be4"
+    },
+    {
+      "auth": "SHA-224",
+      "privacy": "AES-192",
+      "key": "0bd8827c6e29f8065e08e09237f177e410f69b90e1782be6"
+    },
+    {
+      "auth": "SHA-224",
+      "privacy": "AES-256",
+      "key": "0bd8827c6e29f8065e08e09237f177e410f69b90e1782be682075674e82d9bf0"
+    }
+  ]
+}

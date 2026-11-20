@@ -1,0 +1,23 @@
+[package]
+name = "imedge-adapter-snmp"
+description = "The SNMP port on async-snmp: v1, v2c, and v3 with every protocol of G-2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-app.workspace = true
+# OPS-crates-chosen-per-port §1: the RustCrypto backend, without the mib and crypto-fips features.
+async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto", "agent"] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
+
+[lints]
+workspace = true
