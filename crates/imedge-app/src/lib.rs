@@ -5,6 +5,7 @@ mod collect;
 mod metric_store;
 pub mod ports;
 mod run;
+pub mod snmp;
 
 pub use collect::{Job, poll_targets, run_scenarios};
 pub use metric_store::MemoryMetricStore;

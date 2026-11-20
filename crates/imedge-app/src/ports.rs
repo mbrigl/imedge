@@ -3,7 +3,11 @@
 
 use std::io;
 
+use std::net::SocketAddr;
+
 use imedge_domain::{Event, Measurement, RawValues, Request, Target};
+
+use crate::snmp::{SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget};
 
 /// The service manager that supervises the node, told when the node is ready and when it stops.
 pub trait ServiceManager {
@@ -45,4 +49,21 @@ pub trait EventSink: Send + Sync {
 
     /// Reports that a poll of the scenario failed as a whole.
     fn poll_failed(&self, scenario: &str, error: &io::Error);
+}
+
+/// The SNMP port: the read operations of SNMP on many targets at once, and the probe of
+/// discovery. It has no set (SEC-device-access-read-only), and it does no mapping
+/// (ARC-protocol-neutral-scenarios §2).
+pub trait SnmpPort: Send + Sync {
+    /// Sends the operation to every target and returns the answer of each, in the order of the
+    /// targets. The targets are queried side by side, up to the limit of the adapter.
+    fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult>;
+
+    /// Asks each address once, with the probe timeout and no retry, for the objects that tell a
+    /// device: sysDescr.0, sysObjectID.0, and sysName.0.
+    fn probe(&self, addresses: &[SocketAddr], credential: &SnmpCredential) -> Vec<SnmpResult>;
+
+    /// Tells the port that the node stops: a query in flight ends at once, and every target it
+    /// did not finish returns `SnmpError::Stopped`.
+    fn stop(&self);
 }

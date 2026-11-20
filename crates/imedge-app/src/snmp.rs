@@ -1,0 +1,371 @@
+//! The words of the SNMP port: object identifiers, values, credentials, and the operations a
+//! target answers. The port only reads (SEC-device-access-read-only): it has no set.
+
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::net::SocketAddr;
+use std::str::FromStr;
+use std::sync::Arc;
+
+/// An SNMP object identifier, such as `1.3.6.1.2.1.1.1.0`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Oid(Vec<u32>);
+
+impl Oid {
+    pub fn new(arcs: Vec<u32>) -> Self {
+        Oid(arcs)
+    }
+
+    pub fn arcs(&self) -> &[u32] {
+        &self.0
+    }
+
+    /// Whether `self` lies in the subtree of `root`, `root` included.
+    pub fn starts_with(&self, root: &Oid) -> bool {
+        self.0.starts_with(&root.0)
+    }
+}
+
+impl fmt::Display for Oid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, arc) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str(".")?;
+            }
+            write!(f, "{arc}")?;
+        }
+        Ok(())
+    }
+}
+
+/// An object identifier that does not read as dotted numbers.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{0}` is no object identifier of dotted numbers")]
+pub struct BadOid(String);
+
+impl FromStr for Oid {
+    type Err = BadOid;
+
+    /// Reads `1.3.6.1.2.1.1.1.0`, with or without a leading dot.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let digits = text.strip_prefix('.').unwrap_or(text);
+        let arcs = digits
+            .split('.')
+            .map(str::parse)
+            .collect::<Result<Vec<u32>, _>>()
+            .map_err(|_| BadOid(text.to_owned()))?;
+        if arcs.len() < 2 {
+            return Err(BadOid(text.to_owned()));
+        }
+        Ok(Oid(arcs))
+    }
+}
+
+/// A value as a target returns it, before any mapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnmpValue {
+    Integer(i32),
+    OctetString(Vec<u8>),
+    Null,
+    ObjectIdentifier(Oid),
+    IpAddress([u8; 4]),
+    Counter32(u32),
+    Gauge32(u32),
+    TimeTicks(u32),
+    Opaque(Vec<u8>),
+    Counter64(u64),
+    /// The target knows no such object.
+    NoSuchObject,
+    /// The target knows the object but not this instance.
+    NoSuchInstance,
+    /// A getNext or getBulk ran past the last object of the target.
+    EndOfMibView,
+    /// A value of a type the port does not name, with its BER tag and content.
+    Other {
+        tag: u8,
+        data: Vec<u8>,
+    },
+}
+
+/// One object identifier and its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VarBind {
+    pub oid: Oid,
+    pub value: SnmpValue,
+}
+
+/// The read operations of the port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnmpOperation {
+    /// The values of the object identifiers.
+    Get(Vec<Oid>),
+    /// The value that follows each object identifier.
+    GetNext(Vec<Oid>),
+    /// The first `non_repeaters` identifiers once, then up to `max_repetitions` successors of
+    /// each further identifier; v2c and v3 only.
+    GetBulk {
+        non_repeaters: u32,
+        max_repetitions: u32,
+        oids: Vec<Oid>,
+    },
+    /// Every value of the subtree below the object identifier.
+    Walk(Oid),
+}
+
+/// A secret of a credential. It shows itself to no formatter, so no log line can carry it
+/// (Q-4); only `expose` hands it out, to the adapter that sends it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(secret: impl Into<String>) -> Self {
+        Secret(secret.into())
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(***)")
+    }
+}
+
+/// The authentication protocols of SNMPv3 (G-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuthProtocol {
+    Md5,
+    Sha1,
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+/// The privacy protocols of SNMPv3 (G-2). AES-192 and AES-256 extend a short localized key as
+/// draft-blumenthal-aes-usm-04 says; AES-192C and AES-256C extend it as Cisco does, by the
+/// procedure of draft-reeder-snmpv3-usm-3desede-00.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PrivProtocol {
+    Des,
+    TripleDes,
+    Aes128,
+    Aes192,
+    Aes256,
+    Aes192C,
+    Aes256C,
+}
+
+/// The security of an SNMPv3 user: none, authentication, or authentication and privacy.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Security {
+    NoAuthNoPriv,
+    AuthNoPriv {
+        auth: AuthProtocol,
+        auth_password: Secret,
+    },
+    AuthPriv {
+        auth: AuthProtocol,
+        auth_password: Secret,
+        privacy: PrivProtocol,
+        priv_password: Secret,
+    },
+}
+
+/// What a target needs to answer: the version, and the community or the SNMPv3 user.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SnmpCredential {
+    V1 {
+        community: Secret,
+    },
+    V2c {
+        community: Secret,
+    },
+    V3 {
+        user: String,
+        /// The context of the requests, empty for the default context.
+        context: String,
+        security: Security,
+    },
+}
+
+/// A credential that SNMP cannot use.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialError {
+    /// RFC 3414 §11.2 asks for at least 8 octets; the password itself is not named.
+    #[error("the {0} password of an SNMPv3 user must have at least 8 octets")]
+    ShortPassword(&'static str),
+    #[error("an SNMPv3 user needs a name")]
+    NoUser,
+}
+
+impl SnmpCredential {
+    /// An SNMPv3 credential in the default context, refused when a password is shorter than 8
+    /// octets.
+    pub fn v3(user: impl Into<String>, security: Security) -> Result<Self, CredentialError> {
+        Self::v3_in_context(user, "", security)
+    }
+
+    /// An SNMPv3 credential whose requests name the context.
+    pub fn v3_in_context(
+        user: impl Into<String>,
+        context: impl Into<String>,
+        security: Security,
+    ) -> Result<Self, CredentialError> {
+        let user = user.into();
+        if user.is_empty() {
+            return Err(CredentialError::NoUser);
+        }
+        let short = |s: &Secret| s.expose().len() < 8;
+        match &security {
+            Security::NoAuthNoPriv => {}
+            Security::AuthNoPriv { auth_password, .. } => {
+                if short(auth_password) {
+                    return Err(CredentialError::ShortPassword("authentication"));
+                }
+            }
+            Security::AuthPriv {
+                auth_password,
+                priv_password,
+                ..
+            } => {
+                if short(auth_password) {
+                    return Err(CredentialError::ShortPassword("authentication"));
+                }
+                if short(priv_password) {
+                    return Err(CredentialError::ShortPassword("privacy"));
+                }
+            }
+        }
+        Ok(SnmpCredential::V3 {
+            user,
+            context: context.into(),
+            security,
+        })
+    }
+}
+
+/// A target of the SNMP port: the address it answers on and its credential.
+#[derive(Debug, Clone)]
+pub struct SnmpTarget {
+    pub address: SocketAddr,
+    pub credential: Arc<SnmpCredential>,
+}
+
+impl PartialEq for SnmpTarget {
+    fn eq(&self, other: &Self) -> bool {
+        self.address == other.address && self.credential == other.credential
+    }
+}
+
+impl Eq for SnmpTarget {}
+
+impl Hash for SnmpTarget {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.address.hash(state);
+        self.credential.hash(state);
+    }
+}
+
+/// Why a target gave no answer to an operation. No variant carries a secret (Q-4).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SnmpError {
+    #[error("{target}: no answer")]
+    Timeout { target: SocketAddr },
+    /// The target refused the credential: an unknown community is silent and reads as a timeout;
+    /// this is an unknown user, a wrong digest, or a failed decryption.
+    #[error("{target}: the credential was refused ({reason})")]
+    Credential {
+        target: SocketAddr,
+        reason: &'static str,
+    },
+    /// The target answered with an error status.
+    #[error("{target}: the agent answered {status} at index {index}")]
+    Agent {
+        target: SocketAddr,
+        status: String,
+        index: u32,
+    },
+    #[error("{target}: {operation} is not part of SNMPv1")]
+    NotInVersion {
+        target: SocketAddr,
+        operation: &'static str,
+    },
+    /// The node stops; the target was not queried.
+    #[error("{target}: not queried, the node stops")]
+    Stopped { target: SocketAddr },
+    #[error("{target}: {message}")]
+    Failed { target: SocketAddr, message: String },
+}
+
+/// The answer of one target: its variable bindings, in the order of the answer.
+pub type SnmpResult = Result<Vec<VarBind>, SnmpError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oids_read_and_print_as_dotted_numbers() {
+        let oid: Oid = ".1.3.6.1.2.1.1.1.0".parse().unwrap();
+        assert_eq!(oid.arcs(), [1, 3, 6, 1, 2, 1, 1, 1, 0]);
+        assert_eq!(oid.to_string(), "1.3.6.1.2.1.1.1.0");
+        assert!(oid.starts_with(&"1.3.6.1.2.1.1".parse().unwrap()));
+        assert!(!oid.starts_with(&"1.3.6.1.2.1.2".parse().unwrap()));
+        for bad in ["", "1", "1..3", "1.x.3", "1.3.4294967296"] {
+            assert!(bad.parse::<Oid>().is_err(), "{bad}");
+        }
+    }
+
+    // Verifies: Q-4
+    #[test]
+    fn a_credential_shows_no_secret_when_formatted() {
+        let v3 = SnmpCredential::v3(
+            "monitor",
+            Security::AuthPriv {
+                auth: AuthProtocol::Sha256,
+                auth_password: Secret::new("auth-secret-1"),
+                privacy: PrivProtocol::Aes256C,
+                priv_password: Secret::new("priv-secret-2"),
+            },
+        )
+        .unwrap();
+        let v2c = SnmpCredential::V2c {
+            community: Secret::new("community-secret-3"),
+        };
+        let text = format!("{v3:?} {v3:#?} {v2c:?}");
+        for secret in ["auth-secret-1", "priv-secret-2", "community-secret-3"] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        assert!(text.contains("monitor"), "the user is no secret: {text}");
+    }
+
+    #[test]
+    fn a_v3_password_shorter_than_8_octets_is_refused() {
+        let auth = |password: &str| Security::AuthNoPriv {
+            auth: AuthProtocol::Md5,
+            auth_password: Secret::new(password),
+        };
+        assert_eq!(
+            SnmpCredential::v3("u", auth("1234567")),
+            Err(CredentialError::ShortPassword("authentication"))
+        );
+        assert!(SnmpCredential::v3("u", auth("12345678")).is_ok());
+        let privacy = Security::AuthPriv {
+            auth: AuthProtocol::Md5,
+            auth_password: Secret::new("12345678"),
+            privacy: PrivProtocol::Des,
+            priv_password: Secret::new("short"),
+        };
+        assert_eq!(
+            SnmpCredential::v3("u", privacy),
+            Err(CredentialError::ShortPassword("privacy"))
+        );
+        assert_eq!(
+            SnmpCredential::v3("", Security::NoAuthNoPriv),
+            Err(CredentialError::NoUser)
+        );
+    }
+}
