@@ -16,6 +16,8 @@ targets it receives, and keeps the credentials protected at rest.
 - [ ] Given a /16 range against the simulator, when both nodes discover it at the same rate, then
       they find the same targets, and the Rust node reaches at least the baseline in addresses per
       second.
+      The comparison uses the same harness rules and holds end-to-end latency as informative,
+      by the maintainer's decision of 2026-11-21.
 - [ ] Given Icinga Web 2, when the discovery views are used, then they work; screenshots are
       attached.
 - [ ] Given a PHP hub with targets assigned to a Rust node, when the node connects, then it

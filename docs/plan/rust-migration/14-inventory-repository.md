@@ -28,6 +28,8 @@ never stop the stream of a node; the behaviour follows the decision taken in the
       then both databases hold the same inventory records.
 - [ ] Given the benchmark, when it measures changes per second in the database, then the Rust hub
       reaches at least the baseline.
+      The comparison uses the same harness rules and holds end-to-end latency as informative,
+      by the maintainer's decision of 2026-11-21.
 - [ ] Given a hub stopped during ingest, when it restarts, then it continues at the stored position
       without loss or duplicate.
 - [ ] Given two tenants, when their nodes' streams are ingested, then each row carries its tenant.

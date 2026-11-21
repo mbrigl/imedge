@@ -18,6 +18,8 @@ contract follow. Paths and locale of rrdtool are configuration.
       then they pass.
 - [ ] Given the benchmark, when it saturates the node, then stored measurements per second reach at
       least the baseline, and the report names the limiting resource.
+      The comparison uses the same harness rules and holds end-to-end latency as informative,
+      by the maintainer's decision of 2026-11-21.
 - [ ] Given a full channel, when more measurements arrive, then they are dropped and counted, and
       the collector is not blocked.
 - [ ] Given web-grapher, when it shows a graph of a Rust node, then it renders; screenshots are
