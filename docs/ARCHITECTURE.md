@@ -42,8 +42,11 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-app`** — the use cases and the port traits: `run_node` with the ports
   `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
   between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
-  `MetricStore`, and `EventSink`; and `MemoryMetricStore`, the metric store in memory until the
-  one of rrdcached.
+  `MetricStore`, and `EventSink`; `MemoryMetricStore`, the metric store in memory until the
+  one of rrdcached; and the port `SnmpPort` (`ports.rs`, its words in `snmp.rs`): a blocking
+  batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
+  no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)). A credential hides
+  its secrets from Debug and hands them out only through `Secret::expose`.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. Every further adapter is a
@@ -52,6 +55,18 @@ golden path and the test pattern an agent copies from are named here.
   TCP connection attempts as the PHP `tcp.check` makes them, and ICMP echo to many targets through
   one socket, unprivileged where `net.ipv4.ping_group_range` allows it, raw with `CAP_NET_RAW`
   otherwise. A collector returns raw values and maps nothing; the pattern a collector copies.
+- **`imedge-adapter-snmp`** — `SnmpPort` on async-snmp with its RustCrypto backend, for v1, v2c,
+  and SNMPv3 with every authentication and privacy protocol of G-2
+  ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). It owns a tokio runtime and
+  shares one UDP socket per core across all targets; a collector-wide limit caps the targets in
+  flight. It keeps three bounded caches: the engine of each address, the master keys of each
+  credential, and a client per target and credential that keeps the localized keys, which the
+  key extension of Reeder makes costly to derive. It drops a client and its engine on a changed
+  engine, a wrong digest, a decryption error, or three timeouts in a row, so a replaced device is
+  queried again. A probe builds a client of its own outside the caches. The boots epoch of DES
+  and 3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
+  needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
+  process.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings,
   wires the adapters of the node role in `composition::run`, and translates the configuration of
@@ -102,7 +117,9 @@ settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers 
 handlers, starts the scheduler of the `[[scenarios]]` an edge node holds, sends `READY=1` with a
 status line to `NOTIFY_SOCKET`, and waits. Measurements stay in memory; events go to the journal.
 On SIGTERM it sends `STOPPING=1`, waits for the polls in flight, and exits with 0. The node holds
-no state between runs yet.
+no state between runs yet. The composition root does not wire the SNMP adapter yet; the SNMP
+scenarios and the snmp.* methods will, and its `stop` joins the node's stop path beside that of
+`PollCollector`.
 
 The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links
