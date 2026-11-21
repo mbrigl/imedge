@@ -334,6 +334,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "imedge-adapter-php-hub"
+version = "0.1.0"
+dependencies = [
+ "imedge-app",
+ "imedge-domain",
+ "serde",
+ "serde_json",
+ "sha1",
+ "toml",
+ "uuid",
+]
+
+[[package]]
 name = "imedge-adapter-snmp"
 version = "0.1.0"
 dependencies = [

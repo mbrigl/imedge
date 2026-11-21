@@ -1,0 +1,286 @@
+{
+ "walk": "switch.snmprec",
+ "php": {
+  "node": "65f829b619116f7222462ac087e53e822fb4b3f8",
+  "snmp-feature": "e2647753a87211ed5b7c6851955d05b6f69ea66b",
+  "metrics-feature": "46e72805570fba3fac204d2de728b29a122b17a1",
+  "inventory-feature": "5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5"
+ },
+ "node": "879e14a9-b91d-4c8e-8b4d-f044a39c36f6",
+ "target": "ea739197-9cd9-540d-a057-4c3417f10906",
+ "entries": [
+  {
+   "table": "snmp_target_health",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906",
+   "keyProperties": [
+    "uuid"
+   ],
+   "checksum": "d67c886d43661c2e42a891bde20689cfe7f0f71c",
+   "value": "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"state\":\"reachable\"}"
+  },
+  {
+   "table": "snmp_system_info",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906",
+   "keyProperties": [
+    "uuid"
+   ],
+   "checksum": "394006d44ef9cfefbb35bc80b6af182a49a0a6c5",
+   "value": "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"datanode_uuid\":\"879e14a9-b91d-4c8e-8b4d-f044a39c36f6\",\"system_name\":\"sw-access-01\",\"system_description\":\"Example L2 switch, software 1.2.3\",\"system_location\":\"Zürich, Rack 4/2\",\"system_contact\":\"noc@example.net\",\"system_services\":2,\"system_oid\":\"1.3.6.1.4.1.8072.3.2.10\",\"system_engine_id\":\"0x800000090300aabbccddeeff\",\"system_engine_boot_count\":7,\"system_engine_max_message_size\":1472,\"dot1d_base_bridge_address\":\"0x00163eabcdef\"}"
+  },
+  {
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/5",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "96ca9d20cebede955c8ab439c7950630dbad443d",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":5,\"status_operational\":\"lowerLayerDown\",\"status_stp\":null,\"stp_designated_bridge\":null,\"stp_designated_port\":null,\"promiscuous_mode\":false,\"connector_present\":false}"
+  },
+  {
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/4",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "2b8efda57a6d5d765b6a0885152393dd42a61365",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":4,\"status_operational\":\"down\",\"status_stp\":\"disabled\",\"stp_designated_bridge\":\"0x8000001122334455\",\"stp_designated_port\":\"0x8004\",\"promiscuous_mode\":true,\"connector_present\":true}"
+  },
+  {
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "af3185d935714bdb7fc69b63bb3873d25709659b",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":2,\"status_operational\":\"up\",\"status_stp\":\"forwarding\",\"stp_designated_bridge\":\"0x8000001122334455\",\"stp_designated_port\":\"0x8002\",\"promiscuous_mode\":false,\"connector_present\":true}"
+  },
+  {
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/3",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "40468a5069552acb8697084a1203535050b889e6",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":3,\"status_operational\":\"down\",\"status_stp\":\"blocking\",\"stp_designated_bridge\":\"p\\u0000\\u0000\\u0011\\\"3Df\",\"stp_designated_port\":\"0x8003\",\"promiscuous_mode\":false,\"connector_present\":true}"
+  },
+  {
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "01e9974035c6ea0f19255c8f88d60849fd75e16b",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":1,\"status_operational\":\"up\",\"status_stp\":null,\"stp_designated_bridge\":null,\"stp_designated_port\":null,\"promiscuous_mode\":false,\"connector_present\":false}"
+  },
+  {
+   "table": "inventory_entity_ifmap",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/6",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "d62a3ba6441a693d2ae34ec2ad45944f6ee8fbb0",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":6,\"if_index\":\"3\"}"
+  },
+  {
+   "table": "inventory_entity_ifmap",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/5",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "1bc8f0fa49c46dd056b4b1fd68ce7a213353add1",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":5,\"if_index\":\"2\"}"
+  },
+  {
+   "table": "inventory_physical_entity_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/7",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "7df417fcbf4dc80b8c19d40c9df532f18273ab22",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":7,\"sensor_type\":\"6\",\"sensor_scale\":\"milli\",\"sensor_precision\":2,\"sensor_value\":-150,\"sensor_status\":2,\"sensor_units_display\":\"W\"}"
+  },
+  {
+   "table": "inventory_physical_entity_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/3",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "b3b570c8643199610f02157a236686153ab49a0b",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":3,\"sensor_type\":\"10\",\"sensor_scale\":\"units\",\"sensor_precision\":0,\"sensor_value\":4200,\"sensor_status\":1,\"sensor_units_display\":\"rpm\"}"
+  },
+  {
+   "table": "inventory_physical_entity_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/4",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "98bd4ac4b31191510ae9c5d40f9ab607df7d07f8",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":4,\"sensor_type\":\"8\",\"sensor_scale\":\"units\",\"sensor_precision\":0,\"sensor_value\":41,\"sensor_status\":1,\"sensor_units_display\":\"C\"}"
+  },
+  {
+   "table": "inventory_physical_entity_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "c51e32b9a1faf70a01f6568d77756541ffc09f72",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":2,\"sensor_type\":\"4\",\"sensor_scale\":\"milli\",\"sensor_precision\":1,\"sensor_value\":12050,\"sensor_status\":1,\"sensor_units_display\":\"V\"}"
+  },
+  {
+   "table": "inventory_physical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/6",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "956faff70d94f4f361a1c9251a3a762f825387dd",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":6,\"description\":\"Port Gi0/2\",\"parent_index\":\"1\",\"class\":\"port\",\"relative_position\":\"5\",\"name\":\"Gi0/2\",\"field_replaceable_unit\":false,\"revision_hardware\":\"\",\"revision_firmware\":\"\",\"revision_software\":\"\",\"serial_number\":\"\",\"manufacturer_name\":\"\",\"model_name\":\"\",\"alias\":\"\",\"asset_id\":\"\"}"
+  },
+  {
+   "table": "inventory_physical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/5",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "693e4c1d10dc76b161e225f6520d40782130b404",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":5,\"description\":\"Port Gi0/1\",\"parent_index\":\"1\",\"class\":\"port\",\"relative_position\":\"4\",\"name\":\"Gi0/1\",\"field_replaceable_unit\":false,\"revision_hardware\":\"\",\"revision_firmware\":\"\",\"revision_software\":\"\",\"serial_number\":\"\",\"manufacturer_name\":\"\",\"model_name\":\"\",\"alias\":\"\",\"asset_id\":\"\"}"
+  },
+  {
+   "table": "inventory_physical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/4",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "2b2c5209f9f9d0f9b88986b284d688bd880f436c",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":4,\"description\":\"Temperature sensor\",\"parent_index\":\"1\",\"class\":\"sensor\",\"relative_position\":\"3\",\"name\":\"Temp 1\",\"field_replaceable_unit\":false,\"revision_hardware\":\"\",\"revision_firmware\":\"\",\"revision_software\":\"\",\"serial_number\":\"\",\"manufacturer_name\":\"\",\"model_name\":\"\",\"alias\":\"\",\"asset_id\":\"\"}"
+  },
+  {
+   "table": "inventory_physical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/7",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "59a1970b08b90e4b6e305f2b5169c7d108241826",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":7,\"description\":\"CPU\",\"parent_index\":\"1\",\"class\":\"cpu\",\"relative_position\":\"6\",\"name\":\"CPU 0\",\"field_replaceable_unit\":false,\"revision_hardware\":\"\",\"revision_firmware\":\"\",\"revision_software\":\"\",\"serial_number\":\"\",\"manufacturer_name\":\"\",\"model_name\":\"\",\"alias\":\"\",\"asset_id\":\"\"}"
+  },
+  {
+   "table": "inventory_physical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "618dedd9cd2368fc0c4cac20b167313ffd138915",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":2,\"description\":\"Power supply 1\",\"parent_index\":\"1\",\"class\":\"powerSupply\",\"relative_position\":\"1\",\"name\":\"PSU 1\",\"field_replaceable_unit\":true,\"revision_hardware\":\"\",\"revision_firmware\":\"\",\"revision_software\":\"\",\"serial_number\":\"PSU0001\",\"manufacturer_name\":\"Example Inc.\",\"model_name\":\"PWR-150\",\"alias\":\"\",\"asset_id\":\"\"}"
+  },
+  {
+   "table": "inventory_physical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/3",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "8c944449be2f12b1edf83cf9e6d0caca26bd863f",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":3,\"description\":\"Fan tray\",\"parent_index\":\"1\",\"class\":\"fan\",\"relative_position\":\"2\",\"name\":\"Fan\",\"field_replaceable_unit\":true,\"revision_hardware\":\"\",\"revision_firmware\":\"\",\"revision_software\":\"\",\"serial_number\":\"\",\"manufacturer_name\":\"\",\"model_name\":\"\",\"alias\":\"\",\"asset_id\":\"\"}"
+  },
+  {
+   "table": "inventory_physical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "device_uuid",
+    "entity_index"
+   ],
+   "checksum": "f1dd0a5c9b8da1ab77de95c900f5ffcbadb6b640",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":1,\"description\":\"Chassis\",\"parent_index\":\"0\",\"class\":\"chassis\",\"relative_position\":\"-1\",\"name\":\"Chassis\",\"field_replaceable_unit\":false,\"revision_hardware\":\"A1\",\"revision_firmware\":\"fw1\",\"revision_software\":\"sw1\",\"serial_number\":\"FOC1234X0AB\",\"manufacturer_name\":\"Example Inc.\",\"model_name\":\"EX-2400\",\"alias\":\"\",\"asset_id\":\"asset-42\"}"
+  },
+  {
+   "table": "snmp_interface_config",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/5",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "07fce2e47f3814a3731e091bd61d6b8a00f64d9c",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"datanode_uuid\":\"879e14a9-b91d-4c8e-8b4d-f044a39c36f6\",\"if_index\":5,\"status_admin\":\"up\",\"if_type\":\"53\",\"if_name\":\"Vl10\",\"if_alias\":\"port 5\",\"if_description\":\"Vlan10\",\"mtu\":1500,\"speed_kbit\":0,\"physical_address\":\"\\u0000\\u0016>\\u0000\\u0001\\u0005\",\"promiscuous_mode\":false}"
+  },
+  {
+   "table": "snmp_interface_config",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/4",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "ab8775a5326dd4fb561b59fedb202b73d517d991",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"datanode_uuid\":\"879e14a9-b91d-4c8e-8b4d-f044a39c36f6\",\"if_index\":4,\"status_admin\":\"down\",\"if_type\":\"6\",\"if_name\":\"Gi0/3\",\"if_alias\":\"port 4\",\"if_description\":\"GigabitEthernet0/3\",\"mtu\":1500,\"speed_kbit\":100000,\"physical_address\":\"0x00163e0001ff\",\"promiscuous_mode\":true}"
+  },
+  {
+   "table": "snmp_interface_config",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "4839a5a0b701f2d0b75fcb90dd8b8c504b3df85e",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"datanode_uuid\":\"879e14a9-b91d-4c8e-8b4d-f044a39c36f6\",\"if_index\":2,\"status_admin\":\"up\",\"if_type\":\"6\",\"if_name\":\"Gi0/1\",\"if_alias\":\"Uplink → core\",\"if_description\":\"GigabitEthernet0/1\",\"mtu\":1500,\"speed_kbit\":1000000,\"physical_address\":\"\\u0000\\u0016>\\u0000\\u0001\\u0002\",\"promiscuous_mode\":false}"
+  },
+  {
+   "table": "snmp_interface_config",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/3",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "dd0a4203daa3f6a63ae74b88c97275a811eca34f",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"datanode_uuid\":\"879e14a9-b91d-4c8e-8b4d-f044a39c36f6\",\"if_index\":3,\"status_admin\":\"up\",\"if_type\":\"6\",\"if_name\":\"Gi0/2\",\"if_alias\":\"port 3\",\"if_description\":\"GigabitEthernet0/2\",\"mtu\":9000,\"speed_kbit\":10000000,\"physical_address\":\"RT\\u0000\\u00124V\",\"promiscuous_mode\":false}"
+  },
+  {
+   "table": "snmp_interface_config",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "3d7437e49187b842d81fe775201eb2d7ddd299c4",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"datanode_uuid\":\"879e14a9-b91d-4c8e-8b4d-f044a39c36f6\",\"if_index\":1,\"status_admin\":\"up\",\"if_type\":\"24\",\"if_name\":\"Loopback\",\"if_alias\":\"\",\"if_description\":\"lo\",\"mtu\":65536,\"speed_kbit\":0,\"physical_address\":null,\"promiscuous_mode\":false}"
+  }
+ ]
+}

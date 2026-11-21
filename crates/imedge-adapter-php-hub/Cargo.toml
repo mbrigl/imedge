@@ -1,0 +1,23 @@
+[package]
+name = "imedge-adapter-php-hub"
+description = "Everything an edge node does only for the PHP hub: records as rows of its schema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-domain.workspace = true
+imedge-app.workspace = true
+serde.workspace = true
+# OPS-crates-chosen-per-port §1: the PHP hub's checksum is SHA-1; RustCrypto, as the SNMP adapter.
+sha1 = "0.11"
+toml.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,130 @@
+# The translation of inventory records into the rows of the PHP hub's central schema
+# (ARC-php-hub-rows-in-adapter §2), as schema/php-hub/central-schema.md describes them. Each table
+# names the record type it takes, its key properties, and its columns in the order the PHP node
+# writes them. A column takes the target, the node, or a field of the record; a record lacking
+# the field writes null. A record type without a table here is withheld from the PHP hub, whose
+# schema has no place for it.
+#
+# Encodings: none writes the value as it is; `decimal-text` writes a number as a string;
+# `position` and `position-text` write a label as its position in `labels`, the enumeration of
+# the column, as the hub's database reads a number for an enumeration.
+#
+# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the tables, key properties, and
+# columns of the central schema the change stream entries write
+# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the order and the JSON types of the
+# columns the PHP node's entries carry, taken from its entries on the recorded walks
+
+[[tables]]
+record = "target_health"
+table = "snmp_target_health"
+key = ["uuid"]
+columns = [
+  { column = "uuid", from = "target" },
+  { column = "state", field = "state" },
+]
+
+[[tables]]
+record = "system"
+table = "snmp_system_info"
+key = ["uuid"]
+columns = [
+  { column = "uuid", from = "target" },
+  { column = "datanode_uuid", from = "node" },
+  { column = "system_name", field = "name" },
+  { column = "system_description", field = "description" },
+  { column = "system_location", field = "location" },
+  { column = "system_contact", field = "contact" },
+  { column = "system_services", field = "services" },
+  { column = "system_oid", field = "object_id" },
+  { column = "system_engine_id", field = "engine_id" },
+  { column = "system_engine_boot_count", field = "engine_boots" },
+  { column = "system_engine_max_message_size", field = "engine_max_message_size" },
+  { column = "dot1d_base_bridge_address", field = "bridge_address" },
+]
+
+[[tables]]
+record = "interface_config"
+table = "snmp_interface_config"
+key = ["system_uuid", "if_index"]
+columns = [
+  { column = "system_uuid", from = "target" },
+  { column = "datanode_uuid", from = "node" },
+  { column = "if_index", field = "if_index" },
+  { column = "status_admin", field = "admin_status" },
+  { column = "if_type", field = "type", encoding = "decimal-text" },
+  { column = "if_name", field = "name" },
+  { column = "if_alias", field = "alias" },
+  { column = "if_description", field = "description" },
+  { column = "mtu", field = "mtu" },
+  { column = "speed_kbit", field = "speed_kbit" },
+  { column = "physical_address", field = "physical_address" },
+  { column = "promiscuous_mode", field = "promiscuous" },
+]
+
+[[tables]]
+record = "interface_status"
+table = "snmp_interface_status"
+key = ["system_uuid", "if_index"]
+columns = [
+  { column = "system_uuid", from = "target" },
+  { column = "if_index", field = "if_index" },
+  { column = "status_operational", field = "oper_status" },
+  { column = "status_stp", field = "stp_state" },
+  { column = "stp_designated_bridge", field = "stp_designated_bridge" },
+  { column = "stp_designated_port", field = "stp_designated_port" },
+  { column = "promiscuous_mode", field = "promiscuous" },
+  { column = "connector_present", field = "connector_present" },
+]
+
+[[tables]]
+record = "physical_entity"
+table = "inventory_physical_entity"
+key = ["device_uuid", "entity_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "entity_index", field = "entity_index" },
+  { column = "description", field = "description" },
+  { column = "parent_index", field = "parent_index", encoding = "decimal-text" },
+  { column = "class", field = "class" },
+  { column = "relative_position", field = "relative_position", encoding = "decimal-text" },
+  { column = "name", field = "name" },
+  { column = "field_replaceable_unit", field = "field_replaceable" },
+  { column = "revision_hardware", field = "hardware_revision" },
+  { column = "revision_firmware", field = "firmware_revision" },
+  { column = "revision_software", field = "software_revision" },
+  { column = "serial_number", field = "serial_number" },
+  { column = "manufacturer_name", field = "manufacturer" },
+  { column = "model_name", field = "model_name" },
+  { column = "alias", field = "alias" },
+  { column = "asset_id", field = "asset_id" },
+]
+
+[[tables]]
+record = "entity_interface"
+table = "inventory_entity_ifmap"
+key = ["device_uuid", "entity_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "entity_index", field = "entity_index" },
+  { column = "if_index", field = "if_index", encoding = "decimal-text" },
+]
+
+[[tables]]
+record = "entity_sensor"
+table = "inventory_physical_entity_sensor"
+key = ["device_uuid", "entity_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "entity_index", field = "entity_index" },
+  { column = "sensor_type", field = "type", encoding = "position-text", labels = [
+    "other", "unknown", "voltsAC", "voltsDC", "amperes", "watts", "hertz", "celsius",
+    "percentRH", "rpm", "cmm", "truthvalue",
+  ] },
+  { column = "sensor_scale", field = "scale" },
+  { column = "sensor_precision", field = "precision" },
+  { column = "sensor_value", field = "value" },
+  { column = "sensor_status", field = "status", encoding = "position", labels = [
+    "ok", "unavailable", "nonoperational",
+  ] },
+  { column = "sensor_units_display", field = "units_display" },
+]
