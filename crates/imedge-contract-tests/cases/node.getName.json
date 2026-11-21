@@ -1,0 +1,73 @@
+{
+  "cases": [
+    {
+      "name": "the node as target",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getName",
+        "params": null,
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": "${name}"
+      }
+    },
+    {
+      "name": "the local node",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getName",
+        "params": null
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": "${name}"
+      }
+    },
+    {
+      "name": "an unknown named parameter",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getName",
+        "params": {
+          "x": 1
+        }
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Unknown named parameter $x"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getName",
+        "params": null,
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "node.getName"
+}

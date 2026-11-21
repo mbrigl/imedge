@@ -1,0 +1,198 @@
+{
+  "cases": [
+    {
+      "capture": {
+        "last": "/result/1/-1/0",
+        "position": "/result/1/0/0"
+      },
+      "name": "from 0-0",
+      "outcome": "success",
+      "position": "0-0",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "0-0"
+        ]
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": [
+          "db-stream-${node}",
+          [
+            [
+              "${position}",
+              [
+                "action",
+                "create",
+                "table",
+                "rrd_archive_set",
+                "key",
+                "92b28ffa-4c86-572d-927b-0675a94c66b4",
+                "keyProperties",
+                "[\"uuid\"]",
+                "checksum",
+                "b158124fb4a74d87cf49c06645cb9cd28b76d29e",
+                "value",
+                "{\"uuid\":\"92b28ffa-4c86-572d-927b-0675a94c66b4\"}"
+              ]
+            ]
+          ]
+        ]
+      },
+      "vary": {
+        "/result/1": "entries",
+        "/result/1/*/0": "stream-id",
+        "/result/1/*/1": "fields:action,table,key,keyProperties"
+      }
+    },
+    {
+      "name": "after a position",
+      "outcome": "success",
+      "position": "<ms>-<n>",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "${position}"
+        ]
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": [
+          "db-stream-${node}",
+          [
+            [
+              "1795293387319-0",
+              [
+                "action",
+                "create",
+                "table",
+                "rrd_archive",
+                "key",
+                "92b28ffa-4c86-572d-927b-0675a94c66b4/0",
+                "keyProperties",
+                "[\"rrd_archive_set_uuid\",\"rra_index\"]",
+                "checksum",
+                "0021554cf2f11f64a65f17c47426d7fae56bf16c",
+                "value",
+                "{\"rrd_archive_set_uuid\":\"92b28ffa-4c86-572d-927b-0675a94c66b4\",\"rra_index\":0,\"consolidation_function\":\"AVERAGE\",\"row_count\":7200,\"definition\":\"RRA:AVERAGE:0.5:1:7200\"}"
+              ]
+            ]
+          ]
+        ]
+      },
+      "vary": {
+        "/result/1": "entries",
+        "/result/1/*/0": "stream-id>${position}",
+        "/result/1/*/1": "fields:action,table,key,keyProperties"
+      }
+    },
+    {
+      "name": "from +, the last entry",
+      "outcome": "success",
+      "position": "+",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "+"
+        ]
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": [
+          "db-stream-${node}",
+          [
+            [
+              "${last}",
+              [
+                "action",
+                "create",
+                "table",
+                "rrd_file",
+                "key",
+                "fa2265fa-cdf7-4d41-8c99-0fb92620766c",
+                "keyProperties",
+                "[\"uuid\"]",
+                "checksum",
+                "22b961aaf59a7c591d1fdd47a6455b1d75dee1a0",
+                "value",
+                "{\"uuid\":\"fa2265fa-cdf7-4d41-8c99-0fb92620766c\",\"metric_store_uuid\":\"${store}\",\"device_uuid\":\"${device}\",\"measurement_name\":\"if_error\",\"instance\":\"4\",\"tags\":\"[]\",\"filename\":\"95/95cb51e344eb4df08fa67e631670e68a.rrd\",\"rrd_step\":1,\"rrd_version\":\"0003\",\"rrd_header_size\":9224,\"rrd_datasource_list_checksum\":\"523f2092-b34d-5db4-8bf3-4af80ccffd44\",\"rrd_archive_set_checksum\":\"92b28ffa-4c86-572d-927b-0675a94c66b4\"}"
+              ]
+            ]
+          ]
+        ]
+      },
+      "vary": {
+        "/result/1": "entries#1",
+        "/result/1/*/0": "stream-id>=${last}",
+        "/result/1/*/1": "fields:action,table,key,keyProperties"
+      }
+    },
+    {
+      "name": "from -",
+      "outcome": "error",
+      "position": "-",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "-"
+        ]
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "ERR Invalid stream ID specified as stream command argument"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "without a position",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": []
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Too few arguments to function IMEdge\\Node\\Rpc\\Api\\NodeApi::streamDbChanges(), 0 passed"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:Too few arguments to function IMEdge\\Node\\Rpc\\Api\\NodeApi::streamDbChanges(), 0 passed"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "0-0"
+        ],
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "node.streamDbChanges"
+}

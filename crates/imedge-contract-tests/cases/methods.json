@@ -1,0 +1,272 @@
+{
+  "comment": "The methods Icinga Web 2 calls on the local socket, in the order the suite runs them, with their call sites at the analysed commits.",
+  "methods": [
+    {
+      "method": "node.getIdentifier",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/IndexController.php",
+        "icingaweb2-module-imedge@30a3efb application/controllers/NodesController.php",
+        "icingaweb2-module-imedge@30a3efb application/controllers/NodeController.php (node views, with the target of the node)"
+      ]
+    },
+    {
+      "method": "metrics.getStores",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/NodeControl/MetricStoreLookup.php (with the target of each node)"
+      ]
+    },
+    {
+      "method": "node.getName",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/NodeControl/MetricStoreLookup.php (with the target of each node)"
+      ]
+    },
+    {
+      "method": "node.getAvailableMethods",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/NodeController.php (the remote control view, which lists every method)"
+      ]
+    },
+    {
+      "method": "node.getFeatures",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/NodeController.php"
+      ]
+    },
+    {
+      "method": "node.getConnections",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/NodeController.php"
+      ]
+    },
+    {
+      "method": "node.getSettings",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/NodeController.php"
+      ]
+    },
+    {
+      "method": "node.listListeners",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/NodeController.php"
+      ]
+    },
+    {
+      "method": "node.streamDbChanges",
+      "caller": "hub",
+      "callSites": [
+        "inventory-feature@5701d2b, the hub over a peer link (ticket 23 records those calls); held here for the stream positions of the local socket"
+      ]
+    },
+    {
+      "method": "node.getDbStream",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Table/Node/NodeDbStreamTable.php (node view and table sync history, with the target of the node)"
+      ]
+    },
+    {
+      "method": "metricStore.getFilesScheduledForDeletion",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/MetricsController.php (with the target of the metric store)"
+      ]
+    },
+    {
+      "method": "metricStore.scheduleForDeletion",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/MetricsController.php (unreferenced files, and the files of a device)"
+      ]
+    },
+    {
+      "method": "rrd.pending",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/MeasurementController.php (with the target of the metric store)"
+      ]
+    },
+    {
+      "method": "rrd.first",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/MeasurementController.php"
+      ]
+    },
+    {
+      "method": "rrd.last",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/MeasurementController.php"
+      ]
+    },
+    {
+      "method": "rrd.calculate",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/MeasurementController.php (the data sources view)"
+      ]
+    },
+    {
+      "method": "rrd.data",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/GraphController.php",
+        "icingaweb2-module-imedge@30a3efb application/controllers/GrafanaController.php"
+      ]
+    },
+    {
+      "method": "rrd.graph",
+      "caller": "icingaweb2",
+      "callSites": [
+        "web-grapher@6395269 src/GraphRendering/RrdImage.php (with the target of the metric store)"
+      ]
+    },
+    {
+      "method": "rrd.flush",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php, composed as 'rrd.' and the action 'flush' (with the target of the metric store)"
+      ],
+      "composed": true
+    },
+    {
+      "method": "rrd.forget",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php, composed as 'rrd.' and the action 'forget' (with the target of the metric store)"
+      ],
+      "composed": true
+    },
+    {
+      "method": "rrd.flushAndForget",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php, composed as 'rrd.' and the action 'flushAndForget' (with the target of the metric store)"
+      ],
+      "composed": true
+    },
+    {
+      "method": "rrd.delete",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php, composed as 'rrd.' and the action 'delete' (with the target of the metric store)"
+      ],
+      "composed": true
+    },
+    {
+      "method": "snmp.getScenarioDefinitions",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/SnmpController.php (with the target of the node)"
+      ]
+    },
+    {
+      "method": "snmp.getKnownTargetsHealth",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/clicommands/LabCommand.php (with the target of the node)"
+      ]
+    },
+    {
+      "method": "snmp.scenario",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/SnmpController.php (inspect a device, address as 'ip:port')",
+        "icingaweb2-module-imedge@30a3efb application/controllers/DiscoveryController.php (a candidate, address as object, no device)"
+      ]
+    },
+    {
+      "method": "snmp.scenarioObject",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/SnmpController.php (inspect a device; the call is switched off there)"
+      ],
+      "noSuccess": "the PHP node answers every call with the error 'This method is deprecated'"
+    },
+    {
+      "method": "snmp.triggerScenario",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/SnmpController.php",
+        "icingaweb2-module-imedge@30a3efb application/controllers/GraphController.php"
+      ]
+    },
+    {
+      "method": "snmp.walk",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/NodeControl/RemoteSnmpClient.php (for the MIBs module, address as object)"
+      ],
+      "noSuccess": "the PHP node answers every call with an error: 'Temporarily disabled', or a type error for the address as object that RemoteSnmpClient sends"
+    },
+    {
+      "method": "snmp.scanRanges",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Form/Discovery/TriggerDiscoveryForm.php",
+        "icingaweb2-module-imedge@30a3efb application/clicommands/DiscoveryCommand.php"
+      ]
+    },
+    {
+      "method": "snmp.getDiscoveryJobs",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/DiscoveryController.php"
+      ]
+    },
+    {
+      "method": "snmp.getDiscoveryJobResults",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/DiscoveryController.php"
+      ]
+    },
+    {
+      "method": "snmp.streamDiscoveryJobResults",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/clicommands/DiscoveryCommand.php (from 0-0, then from the offset of each answer)"
+      ]
+    },
+    {
+      "method": "snmp.stopDiscoveryJob",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Form/Discovery/StopDiscoveryJobForm.php"
+      ]
+    },
+    {
+      "method": "snmp.deleteDiscoveryJobResults",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb library/Imedge/Web/Form/Discovery/DropDiscoveryResultsForm.php",
+        "icingaweb2-module-imedge@30a3efb application/clicommands/DiscoveryCommand.php"
+      ]
+    },
+    {
+      "method": "inventory.shipConfigForLocalFeatures",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/SnmpController.php (no target: the local node)",
+        "icingaweb2-module-imedge@30a3efb application/clicommands/DiscoveryCommand.php (the local node and the node as target)"
+      ]
+    },
+    {
+      "method": "inventory.shipConfigForConnectedPeers",
+      "caller": "icingaweb2",
+      "callSites": [
+        "icingaweb2-module-imedge@30a3efb application/controllers/SnmpController.php (no target: the local node)",
+        "icingaweb2-module-imedge@30a3efb application/clicommands/DiscoveryCommand.php (the local node and the node as target)"
+      ]
+    }
+  ]
+}

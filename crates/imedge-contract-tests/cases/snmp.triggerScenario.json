@@ -1,0 +1,95 @@
+{
+  "cases": [
+    {
+      "name": "a known device",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.triggerScenario",
+        "params": {
+          "delay": 1,
+          "deviceUuid": "${device}",
+          "name": "sysInfo"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": true
+      }
+    },
+    {
+      "name": "an unknown scenario",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.triggerScenario",
+        "params": {
+          "delay": 1,
+          "deviceUuid": "${device}",
+          "name": "noSuchScenario"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Scenario 'noSuchScenario' not found"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown device",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.triggerScenario",
+        "params": {
+          "delay": 1,
+          "deviceUuid": "00000000-0000-4000-8000-000000000000",
+          "name": "sysInfo"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "SNMP target '00000000-0000-4000-8000-000000000000' not found"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.triggerScenario",
+        "params": {
+          "delay": 1,
+          "deviceUuid": "${device}",
+          "name": "sysInfo"
+        },
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "snmp.triggerScenario"
+}

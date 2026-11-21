@@ -373,6 +373,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "imedge-contract-tests"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "imedge-domain"
 version = "0.1.0"
 dependencies = [

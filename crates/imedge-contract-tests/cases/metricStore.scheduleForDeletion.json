@@ -1,0 +1,92 @@
+{
+  "cases": [
+    {
+      "name": "no files",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "metricStore.scheduleForDeletion",
+        "params": [
+          []
+        ],
+        "target": "${store}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": false
+      }
+    },
+    {
+      "name": "a file that does not exist",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "metricStore.scheduleForDeletion",
+        "params": [
+          [
+            {
+              "device_uuid": "${silent}",
+              "filename": "ff/5b1c3f4e8d2a4c1b9e7f0a1b2c3d4eff.rrd",
+              "instance": "1",
+              "measurement_name": "if_traffic",
+              "tags": [],
+              "uuid": "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4eff"
+            }
+          ]
+        ],
+        "target": "${store}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": true
+      }
+    },
+    {
+      "name": "a file that is no object",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "metricStore.scheduleForDeletion",
+        "params": [
+          [
+            "ff/x.rrd"
+          ]
+        ],
+        "target": "${store}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Valid file objects are required"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "metricStore.scheduleForDeletion",
+        "params": [
+          []
+        ],
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "metricStore.scheduleForDeletion"
+}

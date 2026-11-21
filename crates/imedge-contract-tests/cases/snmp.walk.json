@@ -1,0 +1,83 @@
+{
+  "cases": [
+    {
+      "name": "address as object, as RemoteSnmpClient sends it",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.walk",
+        "params": {
+          "address": {
+            "ip": "127.0.0.1",
+            "port": 161
+          },
+          "credentialUuid": "${credential}",
+          "oid": "1.3.6.1.2.1.1"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Amp\\Socket\\InternetAddress::fromString(): Argument #1 ($address) must be of type string, stdClass given"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:Amp\\Socket\\InternetAddress::fromString(): Argument #1 ($address) must be of type string, stdClass given"
+      }
+    },
+    {
+      "name": "address as ip:port",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.walk",
+        "params": {
+          "address": "${deviceAddress}",
+          "credentialUuid": "${credential}",
+          "oid": "1.3.6.1.2.1.1"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Temporarily disabled"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.walk",
+        "params": {
+          "address": {
+            "ip": "127.0.0.1",
+            "port": 161
+          },
+          "credentialUuid": "${credential}",
+          "oid": "1.3.6.1.2.1.1"
+        },
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "snmp.walk"
+}

@@ -1,0 +1,18 @@
+[package]
+name = "imedge-contract-tests"
+description = "The compatibility contract of the local socket for Icinga Web 2, as a suite that runs against any socket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "imedge-contract"
+path = "src/main.rs"

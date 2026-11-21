@@ -1,0 +1,51 @@
+{
+  "cases": [
+    {
+      "capture": {
+        "store": "/result/*/uuid"
+      },
+      "name": "the node as target",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "metrics.getStores",
+        "params": null,
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "${store}": {
+            "name": "snmp",
+            "path": "",
+            "uuid": "${store}"
+          }
+        }
+      },
+      "vary": {
+        "/result/*/path": "string"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "metrics.getStores",
+        "params": null,
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "metrics.getStores"
+}

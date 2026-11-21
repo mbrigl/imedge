@@ -1,0 +1,221 @@
+{
+  "cases": [
+    {
+      "name": "a device, address as ip:port",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.scenario",
+        "params": {
+          "address": "${deviceAddress}",
+          "credentialUuid": "${credential}",
+          "deviceUuid": "${device}",
+          "name": "sysInfo"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "duration": 4743522,
+          "result": {
+            "errorIndex": 0,
+            "errorStatus": 0,
+            "requestId": 1807182232,
+            "varBinds": [
+              [
+                "1.3.6.1.2.1.1.5.0",
+                {
+                  "type": "octet_string",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.2.1.1.1.0",
+                {
+                  "type": "octet_string",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.2.1.1.6.0",
+                {
+                  "type": "octet_string",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.2.1.1.4.0",
+                {
+                  "type": "octet_string",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.2.1.1.7.0",
+                {
+                  "type": "integer32",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.2.1.1.2.0",
+                {
+                  "type": "oid",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.6.3.10.2.1.1.0",
+                {
+                  "type": "octet_string",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.6.3.10.2.1.2.0",
+                {
+                  "type": "integer32",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.6.3.10.2.1.4.0",
+                {
+                  "type": "integer32",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.2.1.25.1.1.0",
+                {
+                  "type": "time_ticks",
+                  "value": null
+                }
+              ],
+              [
+                "1.3.6.1.2.1.17.1.1.0",
+                {
+                  "type": "octet_string",
+                  "value": null
+                }
+              ]
+            ]
+          },
+          "source": "${deviceAddress}",
+          "success": true
+        }
+      },
+      "vary": {
+        "/result/duration": "integer",
+        "/result/result/requestId": "integer",
+        "/result/result/varBinds/*/1/value": "any"
+      }
+    },
+    {
+      "name": "address as object and no device, as the discovery view sends it",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.scenario",
+        "params": {
+          "address": {
+            "ip": "127.0.0.1",
+            "port": 26101
+          },
+          "credentialUuid": "${credential}",
+          "deviceUuid": null,
+          "name": "sysInfo"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Amp\\Socket\\InternetAddress::fromString(): Argument #1 ($address) must be of type string, stdClass given"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:Amp\\Socket\\InternetAddress::fromString(): Argument #1 ($address) must be of type string, stdClass given"
+      }
+    },
+    {
+      "name": "an unknown scenario",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.scenario",
+        "params": {
+          "address": "${deviceAddress}",
+          "credentialUuid": "${credential}",
+          "deviceUuid": "${device}",
+          "name": "noSuchScenario"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Got no such scenario: noSuchScenario"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "a device that does not answer",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.scenario",
+        "params": {
+          "address": "127.0.0.1:26199",
+          "credentialUuid": "${credential}",
+          "deviceUuid": "${silent}",
+          "name": "sysInfo"
+        },
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "Timeout for request id="
+        },
+        "jsonrpc": "2.0"
+      },
+      "timeout": 60,
+      "vary": {
+        "/error/message": "prefix:Timeout for request id="
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.scenario",
+        "params": {
+          "address": "${deviceAddress}",
+          "credentialUuid": "${credential}",
+          "deviceUuid": "${device}",
+          "name": "sysInfo"
+        },
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "snmp.scenario"
+}

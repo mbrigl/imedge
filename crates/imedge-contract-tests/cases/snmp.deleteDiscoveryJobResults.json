@@ -1,0 +1,59 @@
+{
+  "cases": [
+    {
+      "name": "the finished job",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.deleteDiscoveryJobResults",
+        "params": [
+          "${job}"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": true
+      }
+    },
+    {
+      "name": "the job once deleted",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.deleteDiscoveryJobResults",
+        "params": [
+          "${job}"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": true
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.deleteDiscoveryJobResults",
+        "params": [
+          "${job}"
+        ],
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "snmp.deleteDiscoveryJobResults"
+}

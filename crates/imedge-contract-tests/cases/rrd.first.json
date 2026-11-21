@@ -1,0 +1,71 @@
+{
+  "cases": [
+    {
+      "name": "the first RRA",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.first",
+        "params": {
+          "file": "${file}",
+          "rra": 0
+        },
+        "target": "${store}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": 1795284001
+      },
+      "vary": {
+        "/result": "integer"
+      }
+    },
+    {
+      "name": "an RRA the file lacks",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.first",
+        "params": {
+          "file": "${file}",
+          "rra": 99
+        },
+        "target": "${store}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "FIRST: RRD Error: invalid rraindex number"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.first",
+        "params": {
+          "file": "${file}",
+          "rra": 0
+        },
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "rrd.first"
+}

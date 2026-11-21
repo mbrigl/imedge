@@ -1,0 +1,201 @@
+{
+  "cases": [
+    {
+      "capture": {
+        "offset": "/result/offset"
+      },
+      "name": "from 0-0",
+      "outcome": "success",
+      "position": "0-0",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.streamDiscoveryJobResults",
+        "params": [
+          "${job}",
+          1000,
+          "0-0"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "job": {
+            "durationSendMs": 10002,
+            "results": 3,
+            "sentPackets": 3,
+            "sentPayloadBytes": 534,
+            "status": "finished",
+            "tsSendEndMs": 1795293498535,
+            "tsSendStartMs": 1795293488533
+          },
+          "offset": "${offset}",
+          "results": [
+            {
+              "credential": "${credential}",
+              "label": "",
+              "peer": "127.203.0.1:161",
+              "timestampMs": ""
+            },
+            {
+              "credential": "${credential}",
+              "label": "",
+              "peer": "127.203.0.2:161",
+              "timestampMs": ""
+            },
+            {
+              "credential": "${credential}",
+              "label": "",
+              "peer": "127.203.0.3:161",
+              "timestampMs": ""
+            }
+          ]
+        }
+      },
+      "vary": {
+        "/result/job/durationSendMs": "integer",
+        "/result/job/sentPayloadBytes": "integer",
+        "/result/job/tsSendEndMs": "integer",
+        "/result/job/tsSendStartMs": "integer",
+        "/result/offset": "stream-id",
+        "/result/results": "entries#3",
+        "/result/results/*/label": "string",
+        "/result/results/*/timestampMs": "string"
+      }
+    },
+    {
+      "name": "after the offset of the last answer",
+      "outcome": "success",
+      "position": "<ms>-<n>",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.streamDiscoveryJobResults",
+        "params": [
+          "${job}",
+          1000,
+          "${offset}"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "job": {
+            "durationSendMs": 10002,
+            "results": 3,
+            "sentPackets": 3,
+            "sentPayloadBytes": 534,
+            "status": "finished",
+            "tsSendEndMs": 1795293498535,
+            "tsSendStartMs": 1795293488533
+          },
+          "offset": "${offset}",
+          "results": []
+        }
+      },
+      "vary": {
+        "/result/job/durationSendMs": "integer",
+        "/result/job/sentPayloadBytes": "integer",
+        "/result/job/tsSendEndMs": "integer",
+        "/result/job/tsSendStartMs": "integer"
+      }
+    },
+    {
+      "name": "from +, the last result",
+      "outcome": "success",
+      "position": "+",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.streamDiscoveryJobResults",
+        "params": [
+          "${job}",
+          1000,
+          "+"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "job": {
+            "durationSendMs": 10002,
+            "results": 3,
+            "sentPackets": 3,
+            "sentPayloadBytes": 534,
+            "status": "finished",
+            "tsSendEndMs": 1795293498535,
+            "tsSendStartMs": 1795293488533
+          },
+          "offset": "${offset}",
+          "results": [
+            {
+              "credential": "${credential}",
+              "label": "",
+              "peer": "127.203.0.3:161",
+              "timestampMs": ""
+            }
+          ]
+        }
+      },
+      "vary": {
+        "/result/job/durationSendMs": "integer",
+        "/result/job/sentPayloadBytes": "integer",
+        "/result/job/tsSendEndMs": "integer",
+        "/result/job/tsSendStartMs": "integer",
+        "/result/results": "entries#1",
+        "/result/results/*/label": "string",
+        "/result/results/*/timestampMs": "string"
+      }
+    },
+    {
+      "name": "from -",
+      "outcome": "error",
+      "position": "-",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.streamDiscoveryJobResults",
+        "params": [
+          "${job}",
+          1000,
+          "-"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "ERR Invalid stream ID specified as stream command argument"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.streamDiscoveryJobResults",
+        "params": [
+          "${job}",
+          1000,
+          "0-0"
+        ],
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "snmp.streamDiscoveryJobResults"
+}

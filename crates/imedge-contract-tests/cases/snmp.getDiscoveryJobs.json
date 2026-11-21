@@ -1,0 +1,57 @@
+{
+  "cases": [
+    {
+      "name": "until the job finished",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.getDiscoveryJobs",
+        "params": null,
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "33901": {
+            "durationSendMs": 10002,
+            "results": 3,
+            "sentPackets": 3,
+            "sentPayloadBytes": 534,
+            "status": "finished",
+            "tsSendEndMs": 1795293498535,
+            "tsSendStartMs": 1795293488533
+          }
+        }
+      },
+      "timeout": 60,
+      "until": {
+        "/result/${job}/status": "finished"
+      },
+      "vary": {
+        "/result": "entries:integer",
+        "/result/*/sentPayloadBytes": "integer"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.getDiscoveryJobs",
+        "params": null,
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "snmp.getDiscoveryJobs"
+}

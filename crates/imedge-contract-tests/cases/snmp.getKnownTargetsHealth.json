@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "name": "the node as target",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.getKnownTargetsHealth",
+        "params": [],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "${device}": "",
+          "${silent}": ""
+        }
+      },
+      "vary": {
+        "/result/${device}": "string",
+        "/result/${silent}": "string"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "snmp.getKnownTargetsHealth",
+        "params": [],
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "snmp.getKnownTargetsHealth"
+}

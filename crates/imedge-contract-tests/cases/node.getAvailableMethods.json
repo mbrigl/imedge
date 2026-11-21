@@ -1,0 +1,65 @@
+{
+  "cases": [
+    {
+      "handWritten": true,
+      "name": "the node as target",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getAvailableMethods",
+        "params": null,
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "node.getName": {
+            "description": "",
+            "name": "getName",
+            "parameters": [
+              {
+                "description": null,
+                "isOptional": false,
+                "isVariadic": false,
+                "name": "parameter",
+                "type": "string"
+              }
+            ],
+            "returnType": "string",
+            "title": null,
+            "type": "request"
+          }
+        }
+      },
+      "vary": {
+        "/result": "entries",
+        "/result/*/description": "any",
+        "/result/*/parameters/*/description": "any",
+        "/result/*/parameters/*/type": "any",
+        "/result/*/returnType": "string",
+        "/result/*/title": "any"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getAvailableMethods",
+        "params": null,
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "node.getAvailableMethods"
+}

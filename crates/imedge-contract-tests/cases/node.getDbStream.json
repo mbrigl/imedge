@@ -1,0 +1,178 @@
+{
+  "cases": [
+    {
+      "name": "as Icinga Web 2 asks, without a position",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getDbStream",
+        "params": [],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "${position}": {
+            "action": "create",
+            "checksum": "b158124fb4a74d87cf49c06645cb9cd28b76d29e",
+            "key": "92b28ffa-4c86-572d-927b-0675a94c66b4",
+            "keyProperties": [
+              "uuid"
+            ],
+            "table": "rrd_archive_set",
+            "value": null
+          }
+        }
+      },
+      "vary": {
+        "/result": "entries:stream-id",
+        "/result/*/checksum": "optional",
+        "/result/*/value": "any"
+      }
+    },
+    {
+      "name": "before +",
+      "outcome": "success",
+      "position": "+",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getDbStream",
+        "params": [
+          "+"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "${position}": {
+            "action": "create",
+            "checksum": "b158124fb4a74d87cf49c06645cb9cd28b76d29e",
+            "key": "92b28ffa-4c86-572d-927b-0675a94c66b4",
+            "keyProperties": [
+              "uuid"
+            ],
+            "table": "rrd_archive_set",
+            "value": null
+          }
+        }
+      },
+      "vary": {
+        "/result": "entries:stream-id",
+        "/result/*/checksum": "optional",
+        "/result/*/value": "any"
+      }
+    },
+    {
+      "name": "at the first position, only that entry",
+      "outcome": "success",
+      "position": "<ms>-<n>",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getDbStream",
+        "params": [
+          "${position}"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "${position}": {
+            "action": "",
+            "checksum": "b158124fb4a74d87cf49c06645cb9cd28b76d29e",
+            "key": "",
+            "keyProperties": [],
+            "table": "",
+            "value": null
+          }
+        }
+      },
+      "vary": {
+        "/result/*/action": "string",
+        "/result/*/checksum": "optional",
+        "/result/*/key": "string",
+        "/result/*/keyProperties": "array",
+        "/result/*/table": "string",
+        "/result/*/value": "any"
+      }
+    },
+    {
+      "name": "before 0-0",
+      "outcome": "success",
+      "position": "0-0",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getDbStream",
+        "params": [
+          "0-0"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": []
+      }
+    },
+    {
+      "name": "before -",
+      "outcome": "success",
+      "position": "-",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getDbStream",
+        "params": [
+          "-"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": []
+      }
+    },
+    {
+      "name": "an invalid position",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getDbStream",
+        "params": [
+          "x"
+        ],
+        "target": "${node}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "ERR Invalid stream ID specified as stream command argument"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "node.getDbStream",
+        "params": [],
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "node.getDbStream"
+}

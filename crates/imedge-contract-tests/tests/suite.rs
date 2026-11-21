@@ -1,0 +1,585 @@
+//! The compatibility contract of the local socket: what the suite holds, that its runner tells a
+//! node that answers as recorded from one that does not, and the run against a node.
+//!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the JSON-RPC methods of the node and their
+//! answers, recorded at a running PHP node.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::thread;
+
+use imedge_contract_tests::case::{Outcome, Suite, default_dir, substitute};
+use imedge_contract_tests::matcher::is_stream_id;
+use imedge_contract_tests::run;
+use imedge_contract_tests::wire::{frame, unframe};
+use serde_json::{Value, json};
+
+fn suite() -> Suite {
+    Suite::load(&default_dir()).unwrap()
+}
+
+/// The 31 method names a code search of Icinga Web 2 and its libraries found as literals
+/// (target architecture, section 11).
+const FOUND_BY_SEARCH: [&str; 31] = [
+    "inventory.shipConfigForConnectedPeers",
+    "inventory.shipConfigForLocalFeatures",
+    "metricStore.getFilesScheduledForDeletion",
+    "metricStore.scheduleForDeletion",
+    "metrics.getStores",
+    "node.getAvailableMethods",
+    "node.getConnections",
+    "node.getDbStream",
+    "node.getFeatures",
+    "node.getIdentifier",
+    "node.getName",
+    "node.getSettings",
+    "node.listListeners",
+    "rrd.calculate",
+    "rrd.data",
+    "rrd.first",
+    "rrd.graph",
+    "rrd.last",
+    "rrd.pending",
+    "snmp.deleteDiscoveryJobResults",
+    "snmp.getDiscoveryJobResults",
+    "snmp.getDiscoveryJobs",
+    "snmp.getKnownTargetsHealth",
+    "snmp.getScenarioDefinitions",
+    "snmp.scanRanges",
+    "snmp.scenario",
+    "snmp.scenarioObject",
+    "snmp.stopDiscoveryJob",
+    "snmp.streamDiscoveryJobResults",
+    "snmp.triggerScenario",
+    "snmp.walk",
+];
+
+/// The names Icinga Web 2 composes at run time: `'rrd.' . $method` of the file actions.
+const COMPOSED: [&str; 4] = [
+    "rrd.flush",
+    "rrd.forget",
+    "rrd.flushAndForget",
+    "rrd.delete",
+];
+
+#[test]
+fn the_list_holds_every_method_icinga_web_2_calls() {
+    let suite = suite();
+    let listed: BTreeSet<&str> = suite.methods.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(
+        listed.len(),
+        suite.methods.len(),
+        "a method is listed twice"
+    );
+    for name in FOUND_BY_SEARCH.iter().chain(&COMPOSED) {
+        assert!(listed.contains(name), "{name} is not in cases/methods.json");
+    }
+    for method in &suite.methods {
+        let known = FOUND_BY_SEARCH.contains(&method.name.as_str())
+            || COMPOSED.contains(&method.name.as_str());
+        match method.caller.as_str() {
+            "icingaweb2" => assert!(known, "{} has no call site of the search", method.name),
+            "hub" => assert_eq!(method.name, "node.streamDbChanges"),
+            other => panic!("{}: unknown caller {other}", method.name),
+        }
+        assert_eq!(
+            method.composed,
+            COMPOSED.contains(&method.name.as_str()),
+            "{}",
+            method.name
+        );
+        assert!(
+            !method.call_sites.is_empty(),
+            "{} names no call site",
+            method.name
+        );
+    }
+    let files: BTreeSet<String> = std::fs::read_dir(default_dir())
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
+        .filter(|name| name != "methods")
+        .collect();
+    let listed: BTreeSet<String> = listed.iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(files, listed, "every case file belongs to a listed method");
+}
+
+// Criterion 2 of the compatibility contract ticket.
+#[test]
+fn every_method_has_a_success_and_an_error_case() {
+    let suite = suite();
+    for method in &suite.methods {
+        let cases: Vec<_> = suite
+            .cases
+            .iter()
+            .filter(|c| c.method == method.name)
+            .collect();
+        let has = |outcome| cases.iter().any(|c| c.outcome == outcome);
+        assert!(has(Outcome::Error), "{} has no error case", method.name);
+        match &method.no_success {
+            None => assert!(has(Outcome::Success), "{} has no success case", method.name),
+            Some(reason) => {
+                assert!(
+                    !has(Outcome::Success),
+                    "{}: noSuccess, but a success case",
+                    method.name
+                );
+                assert!(
+                    !reason.trim().is_empty(),
+                    "{}: noSuccess gives no reason",
+                    method.name
+                );
+            }
+        }
+        for case in cases {
+            let error = case.response.get("error").is_some();
+            assert_eq!(
+                error,
+                case.outcome == Outcome::Error,
+                "{}: {}: the recorded response does not fit the outcome",
+                case.method,
+                case.name
+            );
+            assert!(
+                error || case.response.get("result").is_some(),
+                "{}: {}: no response recorded",
+                case.method,
+                case.name
+            );
+        }
+    }
+}
+
+// Criterion 3 of the compatibility contract ticket.
+#[test]
+fn stream_positions_are_covered() {
+    let suite = suite();
+    for method in [
+        "node.streamDbChanges",
+        "node.getDbStream",
+        "snmp.streamDiscoveryJobResults",
+    ] {
+        let mut covered = BTreeSet::new();
+        for case in suite.cases.iter().filter(|c| c.method == method) {
+            let Some(position) = &case.position else {
+                continue;
+            };
+            let params: Vec<&str> = case.request["params"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            let asked = match position.as_str() {
+                "<ms>-<n>" => params.iter().any(|p| p.starts_with("${")),
+                literal => params.contains(&literal),
+            };
+            assert!(
+                asked,
+                "{method}: {}: does not ask from {position}",
+                case.name
+            );
+            covered.insert(position.as_str());
+        }
+        assert_eq!(
+            covered,
+            BTreeSet::from(["+", "-", "0-0", "<ms>-<n>"]),
+            "{method}"
+        );
+    }
+}
+
+/// The variables a replaying node uses for what it captures and for the fixture.
+fn replay_vars() -> BTreeMap<String, Value> {
+    let mut vars = BTreeMap::new();
+    for (name, value) in [
+        ("node", json!("0d8b1c6e-0000-4000-8000-000000000001")),
+        ("name", json!("replay-node")),
+        ("store", json!("0d8b1c6e-0000-4000-8000-000000000002")),
+        ("position", json!("1700000000000-0")),
+        ("last", json!("1700000000000-5")),
+        ("offset", json!("1700000000001-0")),
+        ("credential", json!("0d8b1c6e-0000-4000-8000-000000000003")),
+        ("device", json!("0d8b1c6e-0000-4000-8000-000000000004")),
+        ("silent", json!("0d8b1c6e-0000-4000-8000-000000000005")),
+        ("file", json!("ab/0d8b1c6e000040008000000000000006.rrd")),
+        ("ds", json!("inOctets")),
+        ("deviceAddress", json!("192.0.2.1:161")),
+    ] {
+        vars.insert(name.to_owned(), value);
+    }
+    // The job as recorded, since the answers that list jobs carry it as a key.
+    let job = suite()
+        .cases
+        .iter()
+        .find(|c| c.method == "snmp.scanRanges" && c.outcome == Outcome::Success)
+        .map(|c| c.response["result"].clone())
+        .unwrap();
+    vars.insert("job".to_owned(), job);
+    vars
+}
+
+/// The time the replaying runs start at.
+const REPLAY_NOW: u64 = 1_800_000_000;
+
+/// The index of a case of the suite by its method and name.
+fn case_at(suite: &Suite, method: &str, name: &str) -> usize {
+    suite
+        .cases
+        .iter()
+        .position(|c| c.method == method && c.name == name)
+        .unwrap_or_else(|| panic!("no case {method}: {name}"))
+}
+
+/// A node that answers the n-th request with the recorded response of the n-th case, or with
+/// the answer `replace` gives for that case. It checks each request against the recorded one,
+/// the variables put in, and answers one that differs with an error.
+fn replaying_node(replace: Vec<(usize, Value)>) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "imedge-contract-replay-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("node.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let suite = suite();
+    let vars = run::start_vars(&replay_vars(), REPLAY_NOW);
+    let replace: BTreeMap<usize, Value> = replace.into_iter().collect();
+    thread::spawn(move || {
+        for (index, stream) in listener.incoming().enumerate() {
+            let mut stream = stream.unwrap();
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut request: Value = loop {
+                if let Some(payload) = unframe(&mut buffer).unwrap() {
+                    break serde_json::from_slice(&payload).unwrap();
+                }
+                let read = stream.read(&mut chunk).unwrap();
+                buffer.extend_from_slice(&chunk[..read]);
+            };
+            let id = request.as_object_mut().unwrap().remove("id").unwrap();
+            let case = &suite.cases[index];
+            let expected = substitute(&case.request, &vars).unwrap();
+            let recorded = replace.get(&index).unwrap_or(&case.response);
+            let mut answer = if request == expected {
+                substitute(recorded, &vars).unwrap()
+            } else {
+                json!({"jsonrpc": "2.0", "error": {"code": 0,
+                       "message": format!("request {request}, recorded {expected}")}})
+            };
+            answer["id"] = id;
+            // A notification first, as the PHP node sends log lines on the same connection.
+            let note = json!({"jsonrpc": "2.0", "method": "logger.log", "params": {}});
+            stream
+                .write_all(&frame(note.to_string().as_bytes()))
+                .unwrap();
+            stream
+                .write_all(&frame(answer.to_string().as_bytes()))
+                .unwrap();
+        }
+    });
+    path
+}
+
+fn fixture() -> BTreeMap<String, Value> {
+    let vars = replay_vars();
+    [
+        "credential",
+        "device",
+        "silent",
+        "file",
+        "ds",
+        "deviceAddress",
+    ]
+    .iter()
+    .map(|name| ((*name).to_owned(), vars[*name].clone()))
+    .collect()
+}
+
+/// The outcomes of a run against a replaying node.
+fn replay(suite: &Suite, replace: Vec<(usize, Value)>) -> Vec<run::Outcomes> {
+    let socket = replaying_node(replace);
+    let outcomes = run::run_at(&socket, suite, &fixture(), REPLAY_NOW);
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    outcomes
+}
+
+#[test]
+fn a_node_that_answers_as_recorded_passes() {
+    let outcomes = replay(&suite(), Vec::new());
+    let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Asserts that the case fails when the node answers it with `answer`, as recorded otherwise.
+fn fails_with(suite: &Suite, method: &str, name: &str, answer: Value, what: &str) {
+    let at = case_at(suite, method, name);
+    let outcomes = replay(suite, vec![(at, answer)]);
+    assert!(
+        !outcomes[at].failures.is_empty(),
+        "{method}: {name}: {what} passed"
+    );
+}
+
+fn response(suite: &Suite, method: &str, name: &str) -> Value {
+    suite.cases[case_at(suite, method, name)].response.clone()
+}
+
+#[test]
+fn a_node_that_answers_otherwise_fails() {
+    let suite = suite();
+    let mut code = response(&suite, "node.getName", "an unknown named parameter");
+    code["error"]["code"] = json!(-32603);
+    fails_with(
+        &suite,
+        "node.getName",
+        "an unknown named parameter",
+        code,
+        "another code",
+    );
+    let mut text = response(&suite, "snmp.walk", "address as ip:port");
+    text["error"]["message"] = json!("Something else in SnmpApi.php(203)");
+    fails_with(
+        &suite,
+        "snmp.walk",
+        "address as ip:port",
+        text,
+        "another message",
+    );
+    let error = json!({"jsonrpc": "2.0", "error": {"code": 32603, "message": "x"}});
+    fails_with(
+        &suite,
+        "node.getName",
+        "the local node",
+        error,
+        "an error for a result",
+    );
+    let mut bare = response(&suite, "node.getName", "the local node");
+    bare.as_object_mut().unwrap().remove("jsonrpc");
+    fails_with(
+        &suite,
+        "node.getName",
+        "the local node",
+        bare,
+        "a missing key",
+    );
+}
+
+// Criterion 3 of the compatibility contract ticket: a node that ignores a position fails.
+#[test]
+fn a_node_that_ignores_stream_positions_fails() {
+    let suite = suite();
+    let from_start = response(&suite, "node.streamDbChanges", "from 0-0");
+    fails_with(
+        &suite,
+        "node.streamDbChanges",
+        "after a position",
+        from_start,
+        "the stream from 0-0",
+    );
+    let mut two = response(&suite, "node.streamDbChanges", "from +, the last entry");
+    let entry = two["result"][1][0].clone();
+    two["result"][1] = json!([entry.clone(), entry]);
+    fails_with(
+        &suite,
+        "node.streamDbChanges",
+        "from +, the last entry",
+        two,
+        "two entries",
+    );
+    let mut broken = response(&suite, "node.streamDbChanges", "from 0-0");
+    broken["result"][1] = json!([["x", "y"]]);
+    fails_with(
+        &suite,
+        "node.streamDbChanges",
+        "from 0-0",
+        broken,
+        "an entry [x, y]",
+    );
+    let mut fields = response(&suite, "node.streamDbChanges", "from 0-0");
+    fields["result"][1] = json!([["${position}", ["x", "y"]]]);
+    fails_with(
+        &suite,
+        "node.streamDbChanges",
+        "from 0-0",
+        fields,
+        "a field list [x, y]",
+    );
+
+    // The newest entries, as a node answers that ignores the position: more than the one at it.
+    let mut newest = response(&suite, "node.getDbStream", "before +");
+    let entry = newest["result"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    newest["result"] = json!({"${position}": entry.clone(), "1799999999999-0": entry});
+    for name in [
+        "at the first position, only that entry",
+        "before 0-0",
+        "before -",
+    ] {
+        fails_with(
+            &suite,
+            "node.getDbStream",
+            name,
+            newest.clone(),
+            "the newest entries",
+        );
+    }
+
+    let all = response(&suite, "snmp.streamDiscoveryJobResults", "from 0-0");
+    for name in [
+        "after the offset of the last answer",
+        "from +, the last result",
+    ] {
+        fails_with(
+            &suite,
+            "snmp.streamDiscoveryJobResults",
+            name,
+            all.clone(),
+            "every result",
+        );
+    }
+    let mut stale = response(
+        &suite,
+        "snmp.streamDiscoveryJobResults",
+        "from +, the last result",
+    );
+    stale["result"]["offset"] = json!("1600000000000-0");
+    fails_with(
+        &suite,
+        "snmp.streamDiscoveryJobResults",
+        "from +, the last result",
+        stale,
+        "an earlier offset",
+    );
+}
+
+// Entries that the recording has must not be missing from the answer.
+#[test]
+fn a_node_that_answers_with_nothing_fails() {
+    let suite = suite();
+    let empty_map = json!({"jsonrpc": "2.0", "result": {}});
+    let empty_list = json!({"jsonrpc": "2.0", "result": []});
+    fails_with(
+        &suite,
+        "metrics.getStores",
+        "the node as target",
+        empty_map.clone(),
+        "{}",
+    );
+    fails_with(
+        &suite,
+        "node.getAvailableMethods",
+        "the node as target",
+        empty_list.clone(),
+        "[]",
+    );
+    fails_with(
+        &suite,
+        "node.getDbStream",
+        "as Icinga Web 2 asks, without a position",
+        empty_list.clone(),
+        "[]",
+    );
+    fails_with(
+        &suite,
+        "snmp.getScenarioDefinitions",
+        "the node as target",
+        empty_map,
+        "{}",
+    );
+    fails_with(
+        &suite,
+        "node.streamDbChanges",
+        "from 0-0",
+        json!({"jsonrpc": "2.0", "result": ["db-stream-${node}", []]}),
+        "no entries",
+    );
+}
+
+#[test]
+fn a_request_that_differs_from_the_recorded_one_fails() {
+    let mut suite = suite();
+    let at = case_at(&suite, "node.getName", "the node as target");
+    suite.cases[at].request["target"] = json!("${store}");
+    let outcomes = run::run_at(&replaying_node(Vec::new()), &suite, &fixture(), REPLAY_NOW);
+    assert!(!outcomes[at].failures.is_empty(), "{:?}", outcomes[at]);
+}
+
+#[test]
+fn a_recording_keeps_what_a_node_answers() {
+    let dir = std::env::temp_dir().join(format!("imedge-contract-record-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(default_dir()).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+    let original = suite();
+    let copy = Suite::load(&dir).unwrap();
+    // The node answers the cases written by hand otherwise; a recording must keep them.
+    let other = json!({"jsonrpc": "2.0", "result": {"other": 1}});
+    let hand_written: Vec<(usize, Value)> = copy
+        .cases
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.hand_written)
+        .map(|(i, _)| (i, other.clone()))
+        .collect();
+    assert_eq!(hand_written.len(), 2, "the definitions and the method list");
+    let socket = replaying_node(hand_written);
+    let outcomes = run::record_at(&socket, &copy, &fixture(), REPLAY_NOW).unwrap();
+    assert!(
+        outcomes.iter().all(|o| o.failures.is_empty()),
+        "{outcomes:#?}"
+    );
+    let recorded = Suite::load(&dir).unwrap();
+    for (before, after) in original.cases.iter().zip(&recorded.cases) {
+        if ["node.getIdentifier", "node.getSettings"].contains(&before.method.as_str())
+            || before.hand_written
+        {
+            assert_eq!(
+                before.response, after.response,
+                "{}: {}",
+                before.method, before.name
+            );
+        }
+    }
+    let rerun = replay(&recorded, Vec::new());
+    assert!(rerun.iter().all(|o| o.failures.is_empty()), "{rerun:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stream_positions_have_their_form() {
+    assert!(is_stream_id(replay_vars()["position"].as_str().unwrap()));
+}
+
+/// Runs the suite against the socket that `IMEDGE_CONTRACT_SOCKET` names, with the fixture
+/// variables of `IMEDGE_CONTRACT_VARS` (`name=value` separated by spaces), as
+/// `crates/imedge-contract-tests/php-node.py` prints them for a PHP node.
+// Criterion 1 of the compatibility contract ticket.
+// Verifies: API-icinga-via-compat-adapter, API-mixed-operation-compatible
+#[test]
+#[ignore = "needs a running node: set IMEDGE_CONTRACT_SOCKET and IMEDGE_CONTRACT_VARS"]
+fn the_suite_passes_against_a_node() {
+    let socket = std::env::var("IMEDGE_CONTRACT_SOCKET").expect("IMEDGE_CONTRACT_SOCKET");
+    let vars: BTreeMap<String, Value> = std::env::var("IMEDGE_CONTRACT_VARS")
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k.to_owned(), Value::String(v.to_owned())))
+        .collect();
+    let outcomes = run::run(PathBuf::from(socket).as_path(), &suite(), &vars);
+    let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+}

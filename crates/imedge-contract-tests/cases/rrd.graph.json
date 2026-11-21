@@ -1,0 +1,102 @@
+{
+  "cases": [
+    {
+      "name": "an SVG of the last hour",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.graph",
+        "params": {
+          "command": "graphv - --start ${hourAgo} --end ${now} --imgformat SVG --width 200 --height 80 DEF:a=${file}:${ds}:AVERAGE LINE1:a#1f77b4",
+          "format": "SVG"
+        },
+        "target": "${store}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "format": "svg",
+          "graph": {
+            "end": 1795293479,
+            "height": 80,
+            "left": 51,
+            "start": 1795289879,
+            "top": 15,
+            "width": 200
+          },
+          "headerLength": 234,
+          "image": {
+            "height": 121,
+            "width": 281
+          },
+          "imageSize": 28412,
+          "legend": [],
+          "print": [],
+          "raw": "",
+          "timeSpent": 0.010769164,
+          "type": "image/svg+xml",
+          "value": {
+            "max": 60.0,
+            "min": 50.0
+          }
+        }
+      },
+      "vary": {
+        "/result/graph": "shape",
+        "/result/headerLength": "integer",
+        "/result/image": "shape",
+        "/result/imageSize": "integer",
+        "/result/raw": "string",
+        "/result/timeSpent": "number",
+        "/result/value": "shape"
+      }
+    },
+    {
+      "name": "an invalid command",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.graph",
+        "params": {
+          "command": "graphv - --start",
+          "format": "SVG"
+        },
+        "target": "${store}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "ERROR: option requires argument -- 'start'"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.graph",
+        "params": {
+          "command": "graphv - --start ${hourAgo} --end ${now} --imgformat SVG --width 200 --height 80 DEF:a=${file}:${ds}:AVERAGE LINE1:a#1f77b4",
+          "format": "SVG"
+        },
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "rrd.graph"
+}

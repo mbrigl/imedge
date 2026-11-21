@@ -1,0 +1,83 @@
+{
+  "cases": [
+    {
+      "name": "an export of the last hour",
+      "outcome": "success",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.data",
+        "params": [
+          "xport --start ${hourAgo} -m 60 --end ${now} --json DEF:a=${file}:${ds}:AVERAGE XPORT:a:\"in\""
+        ],
+        "target": "${store}"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "data": [],
+          "meta": {
+            "end": 1795293480,
+            "legend": [
+              "in"
+            ],
+            "start": 1795289880,
+            "step": 60
+          },
+          "timeSpent": 0.003007262
+        }
+      },
+      "vary": {
+        "/result/data": "array",
+        "/result/meta/end": "integer",
+        "/result/meta/start": "integer",
+        "/result/meta/step": "integer",
+        "/result/timeSpent": "number"
+      }
+    },
+    {
+      "name": "an invalid command",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.data",
+        "params": [
+          "xport --start ${hourAgo} -m 4 --end ${now} --json DEF:a=${file}:${ds}:AVERAGE XPORT:a:\"in\""
+        ],
+        "target": "${store}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "ERROR: maxrows below 10 rows"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "php-message"
+      }
+    },
+    {
+      "name": "an unknown target",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.data",
+        "params": [
+          "xport --start ${hourAgo} -m 60 --end ${now} --json DEF:a=${file}:${ds}:AVERAGE XPORT:a:\"in\""
+        ],
+        "target": "00000000-0000-4000-8000-000000000000"
+      },
+      "response": {
+        "error": {
+          "code": -32004,
+          "message": "I am not 00000000-0000-4000-8000-000000000000"
+        },
+        "jsonrpc": "2.0"
+      },
+      "vary": {
+        "/error/message": "prefix:I am not 00000000-0000-4000-8000-000000000000"
+      }
+    }
+  ],
+  "method": "rrd.data"
+}
