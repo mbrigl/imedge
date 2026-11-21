@@ -49,14 +49,16 @@
   // Debian archive, so the pre-push hook runs the shell lint CI runs; without it the lint skips
   // itself locally.
   // The other packages are the test services of OPS-rust-devcontainer-image §2 and §3: the musl
-  // linker, rrdtool and rrdcached, the net-snmp tools, MariaDB, and the SNMP simulator.
+  // linker, rrdtool and rrdcached, the net-snmp tools, MariaDB, and the SNMP simulator. The
+  // simulator gets the Python package cryptography, without which its pysnmp decrypts no SNMPv3
+  // privacy protocol and the simulator tests of crates/imedge-adapter-snmp fail.
   // bench/setup.sh then adds what the PHP node of the baseline needs (§3): PHP, Composer, Redis,
   // and the adjustments its header names. It runs in the same entry, since the entries of this
   // object run side by side and two apt-get runs would contend for the lock; it reuses the package
   // lists the entry just fetched. Its failure, such as a network hiccup at PECL, leaves the entry
   // and the checks intact: only the benchmark needs it, and it can run again by hand.
   "postCreateCommand": {
-    "apt": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck musl-tools rrdtool rrdcached snmp mariadb-server pipx && pipx install snmpsim && { bash bench/setup.sh || echo 'bench/setup.sh failed; the benchmark needs it: run it again by hand' >&2; }",
+    "apt": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck musl-tools rrdtool rrdcached snmp mariadb-server pipx && pipx install snmpsim && pipx inject snmpsim cryptography && { bash bench/setup.sh || echo 'bench/setup.sh failed; the benchmark needs it: run it again by hand' >&2; }",
     "rust": "rustup target add x86_64-unknown-linux-musl && cargo install --locked cargo-deny"
   },
 
