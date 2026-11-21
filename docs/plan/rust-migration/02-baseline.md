@@ -11,8 +11,13 @@ saturation. Every figure of Q-1 is measured, with the resource that limits it at
 
 - [ ] Given the recorded walks, when the benchmark command runs, then it reports every figure that
       Q-1 lists.
-- [ ] Given two runs on the same hardware, when their figures are compared, then each differs by at
-      most 10 percent.
+- [ ] Given two runs on the same hardware, when their figures are compared, then each decisive
+      figure differs by at most 10 percent. End-to-end latency (p50 and p99) is informative. It is
+      reported and compared as a reference value with a note on its spread, but it does not count
+      toward this criterion. This is the maintainer's decision of 2026-11-21, and the Rust
+      measurement uses the same rule. The reason is that the harness takes the figure from 300
+      probe samples in whole milliseconds, and its p99 spread from 86 to 170 ms across earlier
+      runs.
 - [ ] Given saturation, when the report is read, then it names for each figure whether CPU, disk,
       network, or the simulator limited it.
 - [ ] Given no recorded walk of a real device for a scenario, when the benchmark runs, then the
