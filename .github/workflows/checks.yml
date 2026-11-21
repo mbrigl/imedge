@@ -87,6 +87,10 @@ jobs:
         run: bash scripts/test-ready-for-main.sh
       - name: Self-test the drop script of a merged branch
         run: bash scripts/test-drop-merged-branch.sh
+      - name: Self-test the check of the PHP hub schema description
+        run: bash scripts/test-check-php-hub-schema.sh
+      - name: Check the PHP hub schema description
+        run: bash scripts/check-php-hub-schema.sh
 
   traceability:
     runs-on: ubuntu-latest

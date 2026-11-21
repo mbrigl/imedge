@@ -169,6 +169,10 @@ run "Readiness script self-test" scripts/test-ready-for-main.sh
 # Integration branches of CONTRIBUTING.md; its self-test runs here.
 # On instruction: scripts/drop-merged-branch.sh
 run "Drop script self-test" scripts/test-drop-merged-branch.sh
+# The description of the PHP hub's central schema, held to itself; given the clones of the PHP
+# repositories, the same script compares it with them.
+run "PHP hub schema self-test" scripts/test-check-php-hub-schema.sh
+run "PHP hub schema" scripts/check-php-hub-schema.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh

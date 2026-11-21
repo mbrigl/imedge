@@ -1,0 +1,99 @@
+# Cases of scripts/check-php-hub-schema.sh, read by scripts/test-check-php-hub-schema.sh.
+#
+# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the stand-in's layout of schema/, the full schema file, the numbered migrations, and the version record
+# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the stand-in's scenario file data/scenarios.json and the scheduler's list of scenarios
+#
+# One case per line, four fields separated by ' | ':
+#
+#   <pass or fail> | <what the output holds> | <name> | <steps>
+#
+# A run exits 0 for pass and 1 for fail. The second field is '<key>', then ' @ <subject>' for each
+# datum the line names. A line of the output ends in '[<key>]' and holds each subject, in that
+# order and with no ASCII letter, digit, hyphen, or underscore beside it; the rest of its wording
+# is free. A line that starts with '#' is a comment, not a case. The first three fields hold no
+# ' | '; the steps may.
+#
+# The fixture is the one scripts/test-check-php-hub-schema.sh builds: a root whose description
+# names the tables widget (base) and owner (migration 2), the migrations m1 and m2, a change stream
+# row for widget written by the scenario widgets, and the scenarios widgets (present, active),
+# gadgets (missing, inactive), and counters (none, inactive); a stand-in for inventory-feature
+# whose full schema and migrations match it; a stand-in for snmp-feature whose scenario file and
+# scheduler match it. The commits are 1111… (inventory-feature), 2222… (snmp-feature), and 3333…
+# (metrics-feature).
+#
+# The steps are separated by '; ', or '-' for none, and applied in order:
+#
+#   upstream                    run with both stand-ins
+#   inventory                   run with the stand-in for inventory-feature
+#   desc <sed>                  the sed expression applied to the description
+#   inv <path> <sed>            applied to a file of the inventory-feature stand-in, which the run
+#                               then gets
+#   snmp <path> <sed>           the same for the snmp-feature stand-in
+#   write <root|inv|snmp> <path> <text>
+#                               the file written with exactly the text, each '\n' a line break
+#   rm <root|inv|snmp> <path>   the file removed; a step on inv or snmp hands the run that stand-in
+#   git inv                     the inventory-feature stand-in made a git repository with one
+#                               commit, which is not the described one
+
+# The baseline.
+pass | schema/upstream:skipped | the description passes alone and says it compared nothing | -
+pass | schema/check:passed @ inventory-feature @ snmp-feature | the description passes against both stand-ins | upstream
+pass | schema/check:passed @ inventory-feature | the description passes against inventory-feature alone | inventory
+
+# The description against itself.
+fail | schema/commit:reference @ snmp-feature | a commit other than the reference's | desc s/- snmp-feature 2222/- snmp-feature 1111/
+fail | schema/commit:absent @ metrics-feature | no commit for a repository | desc /^- metrics-feature/d
+fail | schema/origin:form @ widget.size | an origin that names an unlisted migration | desc s/| base, changed m1 |/| base, changed m7 |/
+fail | schema/origin:table @ owner.id | a column of a created table from elsewhere | desc s/| no | m2 | Key/| no | base | Key/
+fail | schema/origin:absent @ owner | a table without its line 'Origin:' | desc /^Origin: m2/d
+fail | schema/version:unlisted @ 9 | a recorded version that is no listed migration | desc s/records version 2/records version 9/
+fail | schema/table:twice @ owner | a table described twice | desc s/^### `widget`$/### `owner`/
+fail | schema/column:twice @ widget.kind | a column described twice | desc s/^| `size` |/| `kind` |/
+fail | schema/column:null @ widget.size | NULL neither yes nor no | desc s/| int unsigned | yes |/| int unsigned | maybe |/
+fail | schema/description:absent | no description | rm root schema/php-hub/central-schema.md
+fail | schema/table:none | a section 'Tables' without a table | desc /^### `/d; desc /^| `/d
+fail | schema/version:absent | no line with the recorded version | desc /^The full schema records version/d
+fail | schema/scenario:empty | a section 'Scenario destinations' without a scenario | desc /^| `widgets` \|^| `gadgets` \|^| `counters` /d
+fail | schema/stream:none | a section 'Change stream entries' without a table | desc /^| `widget` | `id` |/d
+fail | schema/table:empty @ owner | a table without a column | desc /| `id` | varbinary(16) | no | m2 |/d
+fail | schema/scenario:present @ gadgets | a present destination that is not described | desc s/| missing | inactive |/| present | inactive |/
+fail | schema/scenario:missing @ widgets | a missing destination that is described | desc s/| present | active |/| missing | active |/
+fail | schema/scenario:assessment @ gadgets | a missing destination without assessment | desc s/| No table. |/| |/
+fail | schema/scenario:none @ counters | no destination, but one named | desc s/| — | none |/| `gadget` | none |/
+fail | schema/scenario:status @ widgets | a word other than present, missing, or none | desc s/| present | active |/| here | active |/
+fail | schema/scenario:activity @ widgets | a word other than active or inactive | desc s/| present | active |/| present | busy |/
+fail | schema/stream:table @ gizmo | a change stream table that is not described | desc s/^| `widget` | `id` |/| `gizmo` | `id` |/
+fail | schema/stream:column @ widget.colour | a change stream column that is not described | desc s/`kind` | scenario/`colour` | scenario/
+fail | schema/stream:key @ widget.owner_id | a key property outside the columns the entries carry | desc s/^| `widget` | `id` |/| `widget` | `owner_id` |/
+
+# The description against inventory-feature.
+fail | schema/upstream:column @ widget.kind | a column upstream holds and the description lacks | upstream; desc /^| `kind` | enum/d
+fail | schema/upstream:column @ widget.colour | a column the description holds and upstream lacks | upstream; desc s/^| `kind` | enum/| `colour` | text | yes | base | Colour. |\n| `kind` | enum/
+fail | schema/upstream:type @ widget.size | another type | upstream; desc s/| int unsigned |/| bigint unsigned |/
+fail | schema/upstream:null @ widget.kind | another NULL | upstream; desc s/| enum(round, square) | no |/| enum(round, square) | yes |/
+fail | schema/upstream:origin @ widget.size | a change by a migration left out | upstream; desc s/| base, changed m1 |/| base |/
+fail | schema/upstream:origin @ owner | a created table called base | upstream; desc s/^Origin: m2/Origin: base/; desc s/| no | m2 | Key/| no | base | Key/
+fail | schema/upstream:table @ extra | a table upstream holds and the description lacks | inv schema/mysql.sql 1i CREATE TABLE extra (\n  id INT NOT NULL\n);
+fail | schema/upstream:migration @ 3 | a migration upstream holds and the description lacks | write inv schema/mysql-migrations/upgrade_3.sql ALTER TABLE widget ADD INDEX by_kind (kind);\n
+fail | schema/upstream:migration @ 1 | a migration the description lists and upstream lacks | rm inv schema/mysql-migrations/upgrade_1.sql
+fail | schema/upstream:version @ 1 | another recorded version | inv schema/mysql.sql s/VALUES (2,/VALUES (1,/
+fail | schema/upstream:drift @ widget.colour | a migration that adds a column the full schema lacks | inv schema/mysql-migrations/upgrade_2.sql $a ALTER TABLE widget ADD COLUMN colour TEXT NULL;
+fail | schema/upstream:layout | a stand-in without its full schema | rm inv schema/mysql.sql
+fail | schema/upstream:commit | a git checkout at another commit | git inv
+
+# The description against snmp-feature.
+fail | schema/upstream:layout | a stand-in without its scenario file | rm snmp data/scenarios.json
+fail | schema/upstream:scenario @ extras | a scenario upstream holds and the description lacks | snmp data/scenarios.json 2i {"uuid":"d","name":"extras","dbTable":null},
+fail | schema/upstream:scenario @ gadgets | a scenario the description names and upstream lacks | snmp data/scenarios.json /"name":"gadgets"/d
+fail | schema/upstream:destination @ widgets @ gizmo | another destination | snmp data/scenarios.json s/"dbTable":\["widget"/"dbTable":["gizmo"/
+fail | schema/upstream:held @ gadgets @ gadget | a missing destination that upstream holds | upstream; inv schema/mysql.sql $a CREATE TABLE gadget (\n  id INT NOT NULL\n);
+fail | schema/upstream:activity @ gadgets | an inactive scenario marked active | upstream; desc s/| missing | inactive |/| missing | active |/
+fail | schema/upstream:activity @ widgets | an active scenario the scheduler does not run | snmp src/Polling/Worker/Scheduler/SnmpScenarioScheduler.php s/'widgets',//
+fail | schema/upstream:columns @ widget | change stream columns other than the scenario's | upstream; desc s/, `kind` | scenario/ | scenario/
+fail | schema/upstream:keys @ widget | key properties other than the scenario's | snmp data/scenarios.json s/\["widget",\["id"\]\]/["widget",["id","size"]]/
+fail | schema/upstream:stream @ ghost | a change stream row that names a scenario upstream lacks | upstream; desc s/| scenario `widgets` |/| scenario `ghost` |/
+fail | schema/upstream:stream @ gadgets @ gadget | a change stream row that names a scenario of another table | upstream; desc s/| scenario `widgets` |/| scenario `gadgets` |/
+fail | schema/upstream:scenarios | a scenario file without a scenario | write snmp data/scenarios.json []\n
+fail | schema/upstream:split @ widget | a change stream row of two scenarios with different key properties | snmp data/scenarios.json s/"dbTable":\["gadget",\[0\]\]/"dbTable":["widget",["size"]]/; desc s/| scenario `widgets` |/| scenario `widgets`, `gadgets` |/; desc s/| `gadget` | missing |/| `widget` | present |/
+fail | schema/upstream:unparsed @ widgets | a destination in a form the reader does not know | snmp data/scenarios.json s/"dbTable":\["widget",\["id"\]\]/"dbTable":{"table":"widget"}/
+fail | schema/upstream:unparsed | a scenario line that does not start with its uuid and name | snmp data/scenarios.json s/{"uuid":"c","name":"counters"/{"name":"counters","uuid":"c"/
