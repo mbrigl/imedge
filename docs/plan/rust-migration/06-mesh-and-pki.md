@@ -17,6 +17,9 @@ of step 2 reuses. New keys are ECDSA, and the existing RSA CA of the PHP hub kee
 node receives its certificate from that CA through the PHP node's certificate commands, which the
 command line keeps. Enrollment with a one-time token belongs to the CA of step 2.
 
+The tracer bullet ticket already connects a Rust node to the PHP hub and exchanges one call; this
+ticket builds the rest on it.
+
 ## Acceptance criteria
 
 - [ ] Given a mesh of two PHP nodes, when the Rust node connects out and is connected to, then
@@ -44,8 +47,8 @@ command line keeps. Enrollment with a one-time token belongs to the CA of step 2
 
 ## Blocked by
 
-- docs/plan/rust-migration/23-mesh-protocol.md
-- docs/plan/rust-migration/05-workspace-and-gates.md
+- docs/plan/rust-migration/24-hub-link-tracer-bullet.md
+- docs/plan/rust-migration/13-metric-store.md
 
 ## Mode
 

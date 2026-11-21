@@ -16,8 +16,9 @@ link: `node.getName`, `node.getAvailableMethods`, `snmp.setCredentials`, `snmp.s
 into the architecture overview and the glossary.
 
 This ticket serves only the compatibility with the PHP hub. It was split from the protocol and
-schema ticket and the socket contract ticket, and it follows the tickets free of that
-compatibility, by the maintainer's decision of 2026-11-21.
+schema ticket and the socket contract ticket. It runs right after the scenario ticket and before
+the metric store, so that the tracer bullet to the PHP hub settles the riskiest part early, by the
+maintainer's decisions of 2026-11-21.
 
 ## Acceptance criteria
 
@@ -38,7 +39,7 @@ compatibility, by the maintainer's decision of 2026-11-21.
 
 ## Blocked by
 
-- docs/plan/rust-migration/13-metric-store.md
+- docs/plan/rust-migration/10-snmp-scenarios.md
 
 ## Mode
 

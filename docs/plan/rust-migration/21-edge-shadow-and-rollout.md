@@ -40,6 +40,7 @@ baseline ticket sets them up.
 
 ## Blocked by
 
+- docs/plan/rust-migration/12-discovery-and-snmp-methods.md
 - docs/plan/rust-migration/13-metric-store.md
 
 ## Mode

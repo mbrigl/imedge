@@ -10,7 +10,8 @@ by a client of the rrdcached protocol written in this project. Store management,
 RRD files, graphs through rrdtool, and the `rrd.*`, `metrics.*`, and `metricStore.*` methods of the
 contract follow. Paths and locale of rrdtool are configuration.
 
-The ticket comes before the tickets that serve the PHP hub, by the maintainer's decision of
+The ticket follows the tracer bullet to the PHP hub and comes before the other tickets that serve
+the PHP hub, by the maintainer's decision of
 2026-11-21. Where the compat RPC adapter does not exist yet, the session creates
 `crates/imedge-adapter-compat/` with the local socket and the `rrd.*`, `metrics.*`, and
 `metricStore.*` methods; the ticket that shows a Rust node in Icinga Web 2 adds the `node.*`
@@ -40,6 +41,7 @@ needs the node registered at the hub.
 
 - docs/plan/rust-migration/03-compat-contract.md
 - docs/plan/rust-migration/10-snmp-scenarios.md
+- docs/plan/rust-migration/24-hub-link-tracer-bullet.md
 
 ## Mode
 

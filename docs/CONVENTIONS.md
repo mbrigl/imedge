@@ -23,6 +23,11 @@ skimmed. The design revision drops what prevented nothing
   checks is held to the same cases. A case expects a key, a rule identifier and a reason word that
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
+- **PHP-hub work in commits of its own** — a change to `crates/imedge-adapter-php-hub/` or its
+  test data stands in commits apart from generic changes, with the scope `adapter-php-hub`, so
+  that the history shows what serves only the PHP hub and step 2 can replace it
+  ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)). A ticket that needs both
+  commits the generic part first. Decided by the maintainer on 2026-11-21.
 - **Pure utility crates** — `serde`, `thiserror`, `uuid`: the only crates the domain crate and
   the application crate depend on besides each other. They compute and perform no I/O, so domain
   tests stay exact and fast. The structural test `crates/imedge-node/tests/architecture.rs` reads
