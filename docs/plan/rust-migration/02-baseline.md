@@ -92,5 +92,30 @@ is still open after the runs of 2026-11-19 and 2026-11-20.
     maintainer.
   - Near the capacity, a load failed on its first measurement and sustained on its second at
     3,900, 4,100, and 4,350 targets. The retest rule decided each of them.
-- Next: the maintainer decides on the discovery race; after that, two runs in a quiet window of
-  about 2.5–3 hours.
+- Round 4 fixed the discovery race: a call that the node answers with "Got no credential" is
+  retried every second for up to 30 seconds.
+- The window of 2026-11-21 (06:19 to 16:57 UTC, same boot and kernel, no other session) did not
+  meet criterion 2. Both runs completed, and their comparison reads "criterion 2: not met".
+  - Eight of ten figures agreed within 10 percent:
+
+    | Figure | Run 1 | Run 2 | Deviation |
+    | --- | ---: | ---: | ---: |
+    | stored measurements/s, 3,900 targets | 2,946 | 2,980 | 1.1 % |
+    | polled targets/s, 5,150 targets | 1,163 | 1,155 | 0.7 % |
+    | scenario latency p50 / p99 | 35.7 / 103.7 ms | 34.7 / 103.1 ms | 2.9 / 0.6 % |
+    | discovered addresses/s | 2,679 | 2,670 | 0.3 % |
+    | CPU per 1,000 targets | 0.394 cores | 0.390 cores | 1.0 % |
+    | memory per 1,000 targets | 449 MiB | 450 MiB | 0.3 % |
+    | central DB changes/s | 18,864 | 20,610 | 9.3 % |
+
+  - End-to-end latency did not agree: p50 22 against 19 ms (13.6 percent), p99 170 against
+    111 ms (34.7 percent). The harness takes it at 1,000 targets from 300 probe samples, in
+    whole milliseconds. Its p99 is the third-highest sample.
+  - Foreign load stayed at most 0.24 and 0.25 cores. Both capacities were bracketed to 2.9 and
+    2.6 percent.
+  - The host was suspended from about 08:37 to 16:23 UTC, during run 2's warm-up of targets
+    3,900 to 4,899. Every figure outside the capacities, the two deviating ones included, was
+    measured before the suspend. The capacity steps after it showed no backlog, no I/O pressure,
+    and no foreign load above 0.25 cores.
+- Next: the maintainer decides how end-to-end latency is to be measured stably. Options are more
+  probe samples, a longer window, or sub-millisecond resolution. I retuned nothing.
