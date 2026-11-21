@@ -5,8 +5,12 @@
 For each recorded walk it starts MariaDB with the central schema, snmpsim serving the walk, and
 the PHP node with its snmp, metrics, and inventory features, as `bench/baseline.py` does, and
 hands the node one target with the walk. After the scheduled scenarios have run at least once it
-reads the first measurement of each measured instance of that target, with the name and type
-of each data source, into `crates/imedge-domain/tests/golden/<walk>.measurements.json`.
+reads, for that target:
+
+- the change stream entries the node wrote, in table, action, key, key properties, checksum,
+  and value, into `crates/imedge-adapter-php-hub/tests/golden/<walk>.entries.json`;
+- the first measurement of each measured instance, with the name and type of each data source,
+  into `crates/imedge-domain/tests/golden/<walk>.measurements.json`.
 
 It prints how far apart the executions of each scenario were. It reads no scenario file of the
 PHP node: what it records is what the node did.
@@ -31,6 +35,7 @@ sys.path.insert(0, HERE)
 
 import baseline  # noqa: E402
 
+ENTRIES = os.path.join(REPO, "crates", "imedge-adapter-php-hub", "tests", "golden")
 MEASUREMENTS = os.path.join(REPO, "crates", "imedge-domain", "tests", "golden")
 # The tables of RRD files belong to the metric store, not to the scenarios.
 RRD_PREFIX = "rrd_"
@@ -71,6 +76,18 @@ def capture(walk, workdir, port, wait):
         return bench.node_uuid, target, stream, results, files, updates
     finally:
         bench.processes.stop_all()
+
+
+def entries_of(stream, target):
+    out = []
+    for _id, flat in stream:
+        entry = fields(flat)
+        if entry["table"].startswith(RRD_PREFIX) or not entry["key"].startswith(target):
+            continue
+        out.append({"table": entry["table"], "action": entry["action"], "key": entry["key"],
+                    "keyProperties": json.loads(entry["keyProperties"]),
+                    "checksum": entry.get("checksum"), "value": entry["value"]})
+    return out
 
 
 def measurements_of(stream, files, updates, target):
@@ -135,8 +152,8 @@ def main(argv=None):
         intervals(results)
         header = {"walk": f"{name}.snmprec", "php": commits, "node": node, "target": target}
         for directory, key, data in (
-                (MEASUREMENTS, "measurements", measurements_of(stream, files, updates, target)),
-        ):
+                (ENTRIES, "entries", entries_of(stream, target)),
+                (MEASUREMENTS, "measurements", measurements_of(stream, files, updates, target))):
             os.makedirs(directory, exist_ok=True)
             with open(os.path.join(directory, f"{name}.{key}.json"), "w",
                       encoding="utf-8") as handle:
