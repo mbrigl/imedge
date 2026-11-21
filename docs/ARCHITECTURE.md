@@ -76,7 +76,16 @@ golden path and the test pattern an agent copies from are named here.
   `sampledata.py` writes the synthetic device the simulator serves while no recorded walk exists.
   It measures at the boundaries the Rust node shares (rrdcached, the central database, the
   simulator, the processes) except for the scenario durations, which only the PHP node's Redis
-  holds.
+  holds. Two rules of the comparison, by the maintainer's decision of 2026-11-21, apply equally
+  to the later measurement of the Rust node:
+  - End-to-end latency (p50 and p99) is informative. It is reported and compared with a note on
+    its spread, but it is not held to the 10 percent rule of two runs. The harness takes it from
+    300 probe samples in whole milliseconds at 1,000 targets, and its p99 spread from 86 to
+    170 ms across runs.
+  - Retest rule: the first failed load of a capacity search is measured a second time, and it
+    fails only if both measurements failed. This biases a capacity upward, by up to one bisection
+    step, at most about 3 percent once the bracket is narrow. The same rule on both nodes cancels
+    the bias.
 - **Golden path** — the run of the node through every layer: the use case `run_node` in
   `crates/imedge-app/src/run.rs` calls its ports, `crates/imedge-adapter-systemd` implements them,
   and `composition::run` in `crates/imedge-node/src/composition.rs` wires them; `main.rs` only
