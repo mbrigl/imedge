@@ -7,11 +7,13 @@ Step 1 of the migration: the edge node against the unchanged PHP hub.
 A developer without PHP knowledge can implement a peer that talks to PHP nodes. The session derives
 from the PHP repositories at the analysed commits the netstring framing, the JSON-RPC forms, the
 routing messages, the connection set-up, the peer types, and the fields of change stream entries.
-Recorded messages become test data. The compatibility suite of the socket contract ticket also
-records the calls a PHP hub makes to a node over a peer link: `node.getName`,
-`node.getAvailableMethods`, `snmp.setCredentials`, `snmp.setKnownTargets`, and
-`node.streamDbChanges`, taken at a PHP hub with MariaDB in the Dev Container. What has to last
-moves into the architecture overview and the glossary.
+Recorded messages become test data. The session puts the codec of the wire format into
+`crates/imedge-adapter-php-hub/`, as
+[ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides. The compatibility
+suite of the socket contract ticket also records the calls a PHP hub makes to a node over a peer
+link: `node.getName`, `node.getAvailableMethods`, `snmp.setCredentials`, `snmp.setKnownTargets`, and
+`node.streamDbChanges`, taken at a PHP hub with MariaDB in the Dev Container. What has to last moves
+into the architecture overview and the glossary.
 
 This ticket serves only the compatibility with the PHP hub. It was split from the protocol and
 schema ticket and the socket contract ticket, and it follows the tickets free of that
@@ -27,9 +29,10 @@ compatibility, by the maintainer's decision of 2026-11-21.
 
 ## Read first
 
-- Touches: `crates/imedge-adapter-mesh/tests/data/`, `crates/imedge-contract-tests/`,
+- Touches: `crates/imedge-adapter-php-hub/`, `crates/imedge-contract-tests/`,
   `docs/ARCHITECTURE.md`, `docs/GLOSSARY.md`
-- [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md).
+- [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
+  [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md).
 - Glossary: **Peer link**, **Change stream**, **Stream position**.
 - [`reference/README.md`](../../reference/README.md): the analysed commits.
 

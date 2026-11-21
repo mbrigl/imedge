@@ -6,7 +6,7 @@ Step 1 of the migration: the edge node against the unchanged PHP hub.
 
 The PHP hub reads a Rust node's change stream as it reads a PHP node's, through
 `node.streamDbChanges` with positions in the form of Redis stream IDs, and writes it into its
-database. The scheduler and the target
+database. The PHP-hub adapter serves that method. The scheduler and the target
 health are ported with the PHP behaviour, including the events for interfaces going up or down and
 for reboots. The state store keeps inventory records of the domain and writes each change with its
 stream entry in one transaction; the PHP-hub adapter of the scenario ticket translates the stream

@@ -6,9 +6,11 @@ Step 1 of the migration: the edge node against the unchanged PHP hub.
 
 An operator sees a Rust node in Icinga Web 2 like a PHP node: name, connections, listeners,
 features, and routes. The management port gets the node use cases; the compat RPC adapter offers the
-`node.*` methods of the contract on the local socket and forwards calls to remote nodes. The method
-that loads features over RPC is answered with a defined error. The command line uses the same
-socket.
+`node.*` methods of the contract on the local socket and forwards calls to remote nodes through a
+port that the PHP-hub adapter serves over its link to the hub. The PHP-hub adapter answers the hub's
+`node.getName` and `node.getAvailableMethods` through the same use cases, as
+[ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides. The method that
+loads features over RPC is answered with a defined error. The command line uses the same socket.
 
 ## Acceptance criteria
 
@@ -21,8 +23,10 @@ socket.
 
 ## Read first
 
-- Touches: `crates/imedge-adapter-compat/`, `crates/imedge-app/`, `crates/imedge-node/`
-- [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md).
+- Touches: `crates/imedge-adapter-compat/`, `crates/imedge-adapter-php-hub/`, `crates/imedge-app/`,
+  `crates/imedge-node/`
+- [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md),
+  [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md).
 - Glossary: **Management port**, **Compat RPC**.
 
 ## Blocked by

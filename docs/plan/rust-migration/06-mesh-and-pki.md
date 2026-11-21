@@ -7,8 +7,14 @@ Step 1 of the migration: the edge node against the unchanged PHP hub.
 An operator adds a Rust node to a mesh of PHP nodes. It connects in both directions, routes over
 several hops, and answers remote procedure calls. Peer links check the node UUID and the roles in
 the certificate; a transition mode accepts PHP certificates as peer only and stays on through
-step 1. New keys are ECDSA, and the existing RSA CA of the PHP hub keeps signing. A Rust node
-receives its certificate from that CA through the PHP node's certificate commands, which the
+step 1.
+
+The link to the PHP hub, its wire format and routing, the trust in the RSA CA of the PHP hub, and
+the transition mode belong to `crates/imedge-adapter-php-hub/`, as
+[ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides. The checks of node
+UUID, roles, and CA that hold no PHP specifics belong to `crates/imedge-adapter-pki/`, which the hub
+of step 2 reuses. New keys are ECDSA, and the existing RSA CA of the PHP hub keeps signing. A Rust
+node receives its certificate from that CA through the PHP node's certificate commands, which the
 command line keeps. Enrollment with a one-time token belongs to the CA of step 2.
 
 ## Acceptance criteria
@@ -28,12 +34,13 @@ command line keeps. Enrollment with a one-time token belongs to the CA of step 2
 
 ## Read first
 
-- Touches: `crates/imedge-adapter-mesh/`, `crates/imedge-adapter-pki/`, `crates/imedge-app/`,
+- Touches: `crates/imedge-adapter-php-hub/`, `crates/imedge-adapter-pki/`, `crates/imedge-app/`,
   `crates/imedge-node/`
 - [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md),
-  [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md).
+  [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
+  [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md).
 - Glossary: **Peer link**, **Node certificate**, **Certificate role**, **Mixed operation**.
-- The protocol description of the protocol ticket.
+- The protocol description and the codec of the mesh protocol ticket.
 
 ## Blocked by
 

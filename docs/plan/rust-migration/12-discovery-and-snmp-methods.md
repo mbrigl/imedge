@@ -8,7 +8,9 @@ An operator starts a discovery from Icinga Web 2 on a Rust node and uses every S
 jobs scan address ranges with the generators and rate of today; results can be listed, followed,
 stopped, and deleted. The remaining `snmp.*` methods of the contract go through the management port.
 The node accepts `snmp.setCredentials` and `snmp.setKnownTargets` from the PHP hub, polls the
-targets it receives, and keeps the credentials protected at rest.
+targets it receives, and keeps the credentials protected at rest. The PHP-hub adapter takes these
+two calls and turns them into the use cases for credentials and targets, as
+[ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides.
 
 ## Acceptance criteria
 
@@ -28,8 +30,9 @@ targets it receives, and keeps the credentials protected at rest.
 ## Read first
 
 - Touches: `crates/imedge-domain/`, `crates/imedge-app/`, `crates/imedge-adapter-snmp/`,
-  `crates/imedge-adapter-compat/`
-- [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md).
+  `crates/imedge-adapter-compat/`, `crates/imedge-adapter-php-hub/`
+- [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
+  [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md).
 - Glossary: **Discovery**, **Discovery job**, **Credential**.
 - Q-4 of [`SPECIFICATION.md`](../../SPECIFICATION.md#quality-goals).
 
