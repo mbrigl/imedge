@@ -1,0 +1,20 @@
+# Which interface runs on top of which, from ifStackTable of IF-MIB (RFC 2863); 0 stands for
+# no interface. Only the status is readable; both layers come from the instance identifier.
+name = "interface-stack"
+index = [{ name = "higher_layer", kind = "integer" }, { name = "lower_layer", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "status"
+raw = "1.3.6.1.2.1.31.1.2.1.3" # ifStackStatus
+conversion = "label"
+labels = { 1 = "active", 2 = "notInService", 3 = "notReady", 4 = "createAndGo", 5 = "createAndWait", 6 = "destroy" }
+
+[[records]]
+type = "interface_stack"
+key = ["higher_layer", "lower_layer"]
+fields = ["status"]

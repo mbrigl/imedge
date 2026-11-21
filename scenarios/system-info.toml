@@ -1,0 +1,66 @@
+# The system group of SNMPv2-MIB (RFC 3418), the engine of SNMP-FRAMEWORK-MIB (RFC 3411), and
+# the bridge address of BRIDGE-MIB (RFC 4188). An answer tells that the target is reachable.
+name = "system-info"
+
+[source]
+protocol = "snmp"
+interval = 10
+request = "get"
+health = true
+
+[[fields]]
+name = "name"
+raw = "1.3.6.1.2.1.1.5.0" # sysName
+conversion = "text"
+
+[[fields]]
+name = "description"
+raw = "1.3.6.1.2.1.1.1.0" # sysDescr
+conversion = "text"
+
+[[fields]]
+name = "location"
+raw = "1.3.6.1.2.1.1.6.0" # sysLocation
+conversion = "text"
+
+[[fields]]
+name = "contact"
+raw = "1.3.6.1.2.1.1.4.0" # sysContact
+conversion = "text"
+
+[[fields]]
+name = "services"
+raw = "1.3.6.1.2.1.1.7.0" # sysServices
+conversion = "integer"
+
+[[fields]]
+name = "object_id"
+raw = "1.3.6.1.2.1.1.2.0" # sysObjectID
+conversion = "oid"
+
+[[fields]]
+name = "engine_id"
+raw = "1.3.6.1.6.3.10.2.1.1.0" # snmpEngineID
+conversion = "octets"
+
+[[fields]]
+name = "engine_boots"
+raw = "1.3.6.1.6.3.10.2.1.2.0" # snmpEngineBoots
+conversion = "integer"
+
+[[fields]]
+name = "engine_max_message_size"
+raw = "1.3.6.1.6.3.10.2.1.4.0" # snmpEngineMaxMessageSize
+conversion = "integer"
+
+[[fields]]
+name = "bridge_address"
+raw = "1.3.6.1.2.1.17.1.1.0" # dot1dBaseBridgeAddress
+conversion = "octets"
+
+[[records]]
+type = "system"
+fields = [
+  "name", "description", "location", "contact", "services", "object_id", "engine_id",
+  "engine_boots", "engine_max_message_size", "bridge_address",
+]

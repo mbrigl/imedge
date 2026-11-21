@@ -1,0 +1,34 @@
+# The logical entities of a device, such as bridge instances or contexts, from entLogicalTable
+# of ENTITY-MIB (RFC 6933).
+name = "logical-entities"
+index = [{ name = "logical_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 900
+request = "table"
+
+[[fields]]
+name = "description"
+raw = "1.3.6.1.2.1.47.1.2.1.1.2" # entLogicalDescr
+conversion = "text"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.47.1.2.1.1.3" # entLogicalType
+conversion = "oid"
+
+[[fields]]
+name = "context_engine_id"
+raw = "1.3.6.1.2.1.47.1.2.1.1.7" # entLogicalContextEngineID
+conversion = "octets"
+
+[[fields]]
+name = "context_name"
+raw = "1.3.6.1.2.1.47.1.2.1.1.8" # entLogicalContextName
+conversion = "text"
+
+[[records]]
+type = "logical_entity"
+key = ["logical_index"]
+fields = ["description", "type", "context_engine_id", "context_name"]

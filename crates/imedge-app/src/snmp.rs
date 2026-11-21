@@ -7,6 +7,8 @@ use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use imedge_domain::{RawValue, RawValues};
+
 /// An SNMP object identifier, such as `1.3.6.1.2.1.1.1.0`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Oid(Vec<u32>);
@@ -303,6 +305,34 @@ pub enum SnmpError {
 /// The answer of one target: its variable bindings, in the order of the answer.
 pub type SnmpResult = Result<Vec<VarBind>, SnmpError>;
 
+/// The raw values of an answer, as a scenario's mapping reads them: each named by its object
+/// identifier in dotted form. A binding that says the target lacks the object, or a value of a
+/// type the port does not name, yields none; the mapping is the scenario's
+/// (ARC-protocol-neutral-scenarios §2).
+pub fn raw_values(bindings: &[VarBind]) -> RawValues {
+    bindings
+        .iter()
+        .filter_map(|binding| {
+            let value = match &binding.value {
+                SnmpValue::Integer(i) => RawValue::Integer(i128::from(*i)),
+                SnmpValue::Counter32(n) | SnmpValue::Gauge32(n) | SnmpValue::TimeTicks(n) => {
+                    RawValue::Integer(i128::from(*n))
+                }
+                SnmpValue::Counter64(n) => RawValue::Integer(i128::from(*n)),
+                SnmpValue::OctetString(o) | SnmpValue::Opaque(o) => RawValue::Octets(o.clone()),
+                SnmpValue::ObjectIdentifier(oid) => RawValue::ObjectIdentifier(oid.arcs().to_vec()),
+                SnmpValue::IpAddress(a) => RawValue::IpAddress(*a),
+                SnmpValue::Null
+                | SnmpValue::NoSuchObject
+                | SnmpValue::NoSuchInstance
+                | SnmpValue::EndOfMibView
+                | SnmpValue::Other { .. } => return None,
+            };
+            Some((binding.oid.to_string(), value))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,6 +370,34 @@ mod tests {
             assert!(!text.contains(secret), "{text}");
         }
         assert!(text.contains("monitor"), "the user is no secret: {text}");
+    }
+
+    #[test]
+    fn an_answer_becomes_raw_values_named_by_object_identifier() {
+        let bind = |oid: &str, value| VarBind {
+            oid: oid.parse().unwrap(),
+            value,
+        };
+        let raw = raw_values(&[
+            bind("1.3.6.1.2.1.1.5.0", SnmpValue::OctetString(b"sw1".to_vec())),
+            bind("1.3.6.1.2.1.2.2.1.10.1", SnmpValue::Counter32(7)),
+            bind("1.3.6.1.2.1.31.1.1.1.6.1", SnmpValue::Counter64(u64::MAX)),
+            bind("1.3.6.1.2.1.1.6.0", SnmpValue::NoSuchObject),
+        ]);
+        assert_eq!(
+            raw,
+            [
+                (
+                    "1.3.6.1.2.1.1.5.0".to_owned(),
+                    RawValue::Octets(b"sw1".to_vec())
+                ),
+                ("1.3.6.1.2.1.2.2.1.10.1".to_owned(), RawValue::Integer(7)),
+                (
+                    "1.3.6.1.2.1.31.1.1.1.6.1".to_owned(),
+                    RawValue::Integer(i128::from(u64::MAX))
+                ),
+            ]
+        );
     }
 
     #[test]

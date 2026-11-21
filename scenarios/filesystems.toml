@@ -1,0 +1,44 @@
+# The file systems of a host, from hrFSTable of HOST-RESOURCES-MIB (RFC 2790).
+name = "filesystems"
+index = [{ name = "filesystem_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "mount_point"
+raw = "1.3.6.1.2.1.25.3.8.1.2" # hrFSMountPoint
+conversion = "text"
+
+[[fields]]
+name = "remote_mount_point"
+raw = "1.3.6.1.2.1.25.3.8.1.3" # hrFSRemoteMountPoint
+conversion = "text"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.25.3.8.1.4" # hrFSType, one of hrFSTypes
+conversion = "oid"
+
+[[fields]]
+name = "access"
+raw = "1.3.6.1.2.1.25.3.8.1.5" # hrFSAccess
+conversion = "label"
+labels = { 1 = "readWrite", 2 = "readOnly" }
+
+[[fields]]
+name = "bootable"
+raw = "1.3.6.1.2.1.25.3.8.1.6" # hrFSBootable
+conversion = "truth"
+
+[[fields]]
+name = "storage_index"
+raw = "1.3.6.1.2.1.25.3.8.1.7" # hrFSStorageIndex, 0 for none
+conversion = "integer"
+
+[[records]]
+type = "filesystem"
+key = ["filesystem_index"]
+fields = ["mount_point", "remote_mount_point", "type", "access", "bootable", "storage_index"]

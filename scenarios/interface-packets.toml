@@ -1,0 +1,38 @@
+# The packets each interface received and sent, from ifTable of IF-MIB (RFC 2863).
+name = "interface-packets"
+index = [{ name = "if_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 60
+request = "table"
+
+[[fields]]
+name = "in_unicast"
+raw = "1.3.6.1.2.1.2.2.1.11" # ifInUcastPkts
+conversion = "integer"
+
+[[fields]]
+name = "out_unicast"
+raw = "1.3.6.1.2.1.2.2.1.17" # ifOutUcastPkts
+conversion = "integer"
+
+[[fields]]
+name = "in_non_unicast"
+raw = "1.3.6.1.2.1.2.2.1.12" # ifInNUcastPkts, deprecated
+conversion = "integer"
+
+[[fields]]
+name = "out_non_unicast"
+raw = "1.3.6.1.2.1.2.2.1.18" # ifOutNUcastPkts, deprecated
+conversion = "integer"
+
+[[metrics]]
+name = "if_packets"
+instance = "if_index"
+values = [
+  { name = "ifInUcastPkts", field = "in_unicast", type = "derive" },
+  { name = "ifOutUcastPkts", field = "out_unicast", type = "derive" },
+  { name = "ifInNUcastPkts", field = "in_non_unicast", type = "derive" },
+  { name = "ifOutNUcastPkts", field = "out_non_unicast", type = "derive" },
+]

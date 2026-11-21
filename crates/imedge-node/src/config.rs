@@ -70,10 +70,10 @@ impl ScenarioSection {
             .map(|t| t.parse::<Target>())
             .collect::<Result<Vec<_>, _>>()?;
         let interval = Duration::from_secs(self.interval);
-        match self.protocol {
-            Protocol::Tcp => Scenario::tcp(&self.name, targets, interval),
-            Protocol::Icmp => Scenario::icmp(&self.name, targets, interval),
+        if self.protocol == Protocol::Snmp {
+            return Err(ScenarioError::NotConfigurable(self.name.clone()));
         }
+        Scenario::configured(&self.protocol.to_string(), &self.name, targets, interval)
     }
 }
 
@@ -387,6 +387,20 @@ targets = ["192.0.2.1"]
                 })
             ),
             "{result:?}"
+        );
+    }
+
+    #[test]
+    fn an_snmp_scenario_section_is_refused_with_a_reason() {
+        let text = format!(
+            "{}{}",
+            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            SCENARIOS.replacen("protocol = \"icmp\"", "protocol = \"snmp\"", 1)
+        );
+        let error = Config::load(&write("snmp-scenario", &text)).unwrap_err();
+        assert!(
+            error.to_string().contains("defined under scenarios/"),
+            "{error}"
         );
     }
 

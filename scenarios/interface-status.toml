@@ -1,0 +1,50 @@
+# The state of each interface, from IF-MIB (RFC 2863), and its spanning tree state from
+# dot1dStpPortTable of BRIDGE-MIB (RFC 4188). The bridge port number is taken as the ifIndex,
+# as the PHP node does; BRIDGE-MIB maps them through dot1dBasePortIfIndex (see the backlog).
+name = "interface-status"
+index = [{ name = "if_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 60
+request = "table"
+
+[[fields]]
+name = "oper_status"
+raw = "1.3.6.1.2.1.2.2.1.8" # ifOperStatus
+conversion = "label"
+labels = { 1 = "up", 2 = "down", 3 = "testing", 4 = "unknown", 5 = "dormant", 6 = "notPresent", 7 = "lowerLayerDown" }
+
+[[fields]]
+name = "stp_state"
+raw = "1.3.6.1.2.1.17.2.15.1.3" # dot1dStpPortState
+conversion = "label"
+labels = { 1 = "disabled", 2 = "blocking", 3 = "listening", 4 = "learning", 5 = "forwarding", 6 = "broken" }
+
+[[fields]]
+name = "stp_designated_bridge"
+raw = "1.3.6.1.2.1.17.2.15.1.8" # dot1dStpPortDesignatedBridge
+conversion = "octets"
+
+[[fields]]
+name = "stp_designated_port"
+raw = "1.3.6.1.2.1.17.2.15.1.9" # dot1dStpPortDesignatedPort
+conversion = "octets"
+
+[[fields]]
+name = "promiscuous"
+raw = "1.3.6.1.2.1.31.1.1.1.16" # ifPromiscuousMode
+conversion = "truth"
+
+[[fields]]
+name = "connector_present"
+raw = "1.3.6.1.2.1.31.1.1.1.17" # ifConnectorPresent
+conversion = "truth"
+
+[[records]]
+type = "interface_status"
+key = ["if_index"]
+fields = [
+  "oper_status", "stp_state", "stp_designated_bridge", "stp_designated_port", "promiscuous",
+  "connector_present",
+]

@@ -1,0 +1,42 @@
+# The addresses of a device, IPv4 and IPv6, from ipAddressTable of IP-MIB (RFC 4293). The
+# instance identifier is an InetAddressType, a length, and the address.
+name = "ip-addresses"
+index = [{ name = "address", kind = "inet-address" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "if_index"
+raw = "1.3.6.1.2.1.4.34.1.3" # ipAddressIfIndex
+conversion = "integer"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.4.34.1.4" # ipAddressType
+conversion = "label"
+labels = { 1 = "unicast", 2 = "anycast", 3 = "broadcast" }
+
+[[fields]]
+name = "prefix"
+raw = "1.3.6.1.2.1.4.34.1.5" # ipAddressPrefix, a row of ipAddressPrefixTable
+conversion = "oid"
+
+[[fields]]
+name = "origin"
+raw = "1.3.6.1.2.1.4.34.1.6" # ipAddressOrigin
+conversion = "label"
+labels = { 1 = "other", 2 = "manual", 4 = "dhcp", 5 = "linklayer", 6 = "random" }
+
+[[fields]]
+name = "status"
+raw = "1.3.6.1.2.1.4.34.1.7" # ipAddressStatus
+conversion = "label"
+labels = { 1 = "preferred", 2 = "deprecated", 3 = "invalid", 4 = "inaccessible", 5 = "unknown", 6 = "tentative", 7 = "duplicate", 8 = "optimistic" }
+
+[[records]]
+type = "ip_address"
+key = ["address"]
+fields = ["if_index", "type", "prefix", "origin", "status"]

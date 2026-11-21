@@ -80,7 +80,9 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
             let target = target_of(name, &listening);
             let (collector, results) = (&collector, &results);
             s.spawn(move || {
-                let scenario = Scenario::tcp(name, vec![target], Duration::from_secs(60)).unwrap();
+                let scenario =
+                    Scenario::configured("tcp", name, vec![target], Duration::from_secs(60))
+                        .unwrap();
                 let store = MemoryMetricStore::new(10);
                 let state = Mutex::new(EventState::default());
                 let start = Instant::now();
@@ -137,7 +139,10 @@ fn the_collector_connects_and_closes_without_sending_a_byte() {
         stream.read_to_end(&mut received).unwrap();
         received
     });
-    let request = imedge_domain::Request::Tcp(Default::default());
+    let request = imedge_domain::Scenario::defined("tcp")
+        .unwrap()
+        .source
+        .request;
     let raw = imedge_app::ports::PollCollector::poll(&TcpCollector::default(), &request, &[target])
         .unwrap();
     assert_eq!(raw.len(), 1);

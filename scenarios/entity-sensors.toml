@@ -1,0 +1,53 @@
+# The sensors of the physical entities of a device, from entPhySensorTable of ENTITY-SENSOR-MIB
+# (RFC 3433), by the entPhysicalIndex of ENTITY-MIB. The value counts units of the scale, with as
+# many digits after the decimal point as the precision says.
+name = "entity-sensors"
+index = [{ name = "entity_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.99.1.1.1.1" # entPhySensorType
+conversion = "label"
+labels = { 1 = "other", 2 = "unknown", 3 = "voltsAC", 4 = "voltsDC", 5 = "amperes", 6 = "watts", 7 = "hertz", 8 = "celsius", 9 = "percentRH", 10 = "rpm", 11 = "cmm", 12 = "truthvalue" }
+
+[[fields]]
+name = "scale"
+raw = "1.3.6.1.2.1.99.1.1.1.2" # entPhySensorScale
+conversion = "label"
+labels = { 1 = "yocto", 2 = "zepto", 3 = "atto", 4 = "femto", 5 = "pico", 6 = "nano", 7 = "micro", 8 = "milli", 9 = "units", 10 = "kilo", 11 = "mega", 12 = "giga", 13 = "tera", 14 = "exa", 15 = "peta", 16 = "zetta", 17 = "yotta" }
+
+[[fields]]
+name = "precision"
+raw = "1.3.6.1.2.1.99.1.1.1.3" # entPhySensorPrecision
+conversion = "integer"
+
+[[fields]]
+name = "value"
+raw = "1.3.6.1.2.1.99.1.1.1.4" # entPhySensorValue
+conversion = "integer"
+
+[[fields]]
+name = "status"
+raw = "1.3.6.1.2.1.99.1.1.1.5" # entPhySensorOperStatus
+conversion = "label"
+labels = { 1 = "ok", 2 = "unavailable", 3 = "nonoperational" }
+
+[[fields]]
+name = "units_display"
+raw = "1.3.6.1.2.1.99.1.1.1.6" # entPhySensorUnitsDisplay
+conversion = "text"
+
+[[records]]
+type = "entity_sensor"
+key = ["entity_index"]
+fields = ["type", "scale", "precision", "value", "status", "units_display"]
+
+[[metrics]]
+name = "entity_sensor"
+instance = "entity_index"
+values = [{ name = "sensorValue", field = "value", type = "gauge" }]

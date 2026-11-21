@@ -71,7 +71,8 @@ fn ten_thousand_targets_are_polled_through_one_socket() {
         return;
     };
     let targets = loopback_targets(10_000);
-    let scenario = Scenario::icmp("loopback", targets.clone(), Duration::from_secs(60)).unwrap();
+    let scenario =
+        Scenario::configured("icmp", "loopback", targets.clone(), Duration::from_secs(60)).unwrap();
     let store = MemoryMetricStore::new(100_000);
     let failures = Failures(Mutex::new(Vec::new()));
     let state = Mutex::new(EventState::default());
@@ -109,7 +110,8 @@ fn a_target_that_does_not_answer_is_unreachable() {
     };
     // TEST-NET-1 (RFC 5737) answers nowhere; in the namespace it is not even routed.
     let targets = ["127.0.0.1", "192.0.2.1"].map(|t| t.parse::<Target>().unwrap());
-    let mut scenario = Scenario::icmp("mixed", targets.to_vec(), Duration::from_secs(60)).unwrap();
+    let mut scenario =
+        Scenario::configured("icmp", "mixed", targets.to_vec(), Duration::from_secs(60)).unwrap();
     if let imedge_domain::Request::Icmp(echo) = &mut scenario.source.request {
         echo.timeout = Duration::from_millis(300);
     }
@@ -138,8 +140,13 @@ fn polls_on_one_socket_run_at_the_same_time() {
             .map(|targets| {
                 let collector = &collector;
                 s.spawn(move || {
-                    let mut scenario =
-                        Scenario::icmp("slot", targets.to_vec(), Duration::from_secs(60)).unwrap();
+                    let mut scenario = Scenario::configured(
+                        "icmp",
+                        "slot",
+                        targets.to_vec(),
+                        Duration::from_secs(60),
+                    )
+                    .unwrap();
                     if let imedge_domain::Request::Icmp(echo) = &mut scenario.source.request {
                         echo.timeout = timeout;
                     }
@@ -188,7 +195,8 @@ fn the_median_latency_matches_the_system_ping() {
     };
     let target = std::env::var("IMEDGE_ICMP_TARGET").unwrap_or_else(|_| "127.0.0.1".into());
     let parsed: Target = target.parse().unwrap();
-    let scenario = Scenario::icmp("lan", vec![parsed], Duration::from_secs(60)).unwrap();
+    let scenario =
+        Scenario::configured("icmp", "lan", vec![parsed], Duration::from_secs(60)).unwrap();
     const COUNT: usize = 40;
     // The two alternate echo by echo, so that a change of the network shows in both.
     let (mut system, mut ours) = (Vec::new(), Vec::new());

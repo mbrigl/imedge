@@ -28,9 +28,10 @@ skimmed. The design revision drops what prevented nothing
   that the history shows what serves only the PHP hub and step 2 can replace it
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)). A ticket that needs both
   commits the generic part first. Decided by the maintainer on 2026-11-21.
-- **Pure utility crates** — `serde`, `thiserror`, `uuid`: the only crates the domain crate and
-  the application crate depend on besides each other. They compute and perform no I/O, so domain
-  tests stay exact and fast. The structural test `crates/imedge-node/tests/architecture.rs` reads
+- **Pure utility crates** — `serde`, `thiserror`, `toml`, `uuid`: the only crates the domain
+  crate and the application crate depend on besides each other. They compute and perform no I/O,
+  so domain tests stay exact and fast. `toml` joined to read the scenario definitions the domain
+  crate embeds. The structural test `crates/imedge-node/tests/architecture.rs` reads
   the crates named before the colon of this entry, so a crate joins by its name there
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md), *Latitude*).
 - **A test that depends on the role checks what the build carries** — a test of the composition

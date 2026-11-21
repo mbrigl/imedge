@@ -62,7 +62,9 @@ mod tests {
         Measurement {
             metric: "icmp".into(),
             target: "192.0.2.1".parse().unwrap(),
+            instance: None,
             field: "rtt".into(),
+            kind: imedge_domain::MetricKind::Gauge,
             timestamp: SystemTime::UNIX_EPOCH,
             value,
         }

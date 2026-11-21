@@ -1,0 +1,89 @@
+# The physical entities of a device, from entPhysicalTable of ENTITY-MIB (RFC 6933), with the
+# classes of IANA-ENTITY-MIB.
+name = "physical-entities"
+index = [{ name = "entity_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 900
+request = "table"
+
+[[fields]]
+name = "description"
+raw = "1.3.6.1.2.1.47.1.1.1.1.2" # entPhysicalDescr
+conversion = "text"
+
+[[fields]]
+name = "parent_index"
+raw = "1.3.6.1.2.1.47.1.1.1.1.4" # entPhysicalContainedIn, 0 for none
+conversion = "integer"
+
+[[fields]]
+name = "class"
+raw = "1.3.6.1.2.1.47.1.1.1.1.5" # entPhysicalClass
+conversion = "label"
+labels = { 1 = "other", 2 = "unknown", 3 = "chassis", 4 = "backplane", 5 = "container", 6 = "powerSupply", 7 = "fan", 8 = "sensor", 9 = "module", 10 = "port", 11 = "stack", 12 = "cpu", 13 = "energyObject", 14 = "battery", 15 = "storageDrive" }
+
+[[fields]]
+name = "relative_position"
+raw = "1.3.6.1.2.1.47.1.1.1.1.6" # entPhysicalParentRelPos, -1 for none
+conversion = "integer"
+
+[[fields]]
+name = "name"
+raw = "1.3.6.1.2.1.47.1.1.1.1.7" # entPhysicalName
+conversion = "text"
+
+[[fields]]
+name = "field_replaceable"
+raw = "1.3.6.1.2.1.47.1.1.1.1.16" # entPhysicalIsFRU
+conversion = "truth"
+
+[[fields]]
+name = "hardware_revision"
+raw = "1.3.6.1.2.1.47.1.1.1.1.8" # entPhysicalHardwareRev
+conversion = "text"
+
+[[fields]]
+name = "firmware_revision"
+raw = "1.3.6.1.2.1.47.1.1.1.1.9" # entPhysicalFirmwareRev
+conversion = "text"
+
+[[fields]]
+name = "software_revision"
+raw = "1.3.6.1.2.1.47.1.1.1.1.10" # entPhysicalSoftwareRev
+conversion = "text"
+
+[[fields]]
+name = "serial_number"
+raw = "1.3.6.1.2.1.47.1.1.1.1.11" # entPhysicalSerialNum
+conversion = "text"
+
+[[fields]]
+name = "manufacturer"
+raw = "1.3.6.1.2.1.47.1.1.1.1.12" # entPhysicalMfgName
+conversion = "text"
+
+[[fields]]
+name = "model_name"
+raw = "1.3.6.1.2.1.47.1.1.1.1.13" # entPhysicalModelName
+conversion = "text"
+
+[[fields]]
+name = "alias"
+raw = "1.3.6.1.2.1.47.1.1.1.1.14" # entPhysicalAlias
+conversion = "text"
+
+[[fields]]
+name = "asset_id"
+raw = "1.3.6.1.2.1.47.1.1.1.1.15" # entPhysicalAssetID
+conversion = "text"
+
+[[records]]
+type = "physical_entity"
+key = ["entity_index"]
+fields = [
+  "description", "parent_index", "class", "relative_position", "name", "field_replaceable",
+  "hardware_revision", "firmware_revision", "software_revision", "serial_number",
+  "manufacturer", "model_name", "alias", "asset_id",
+]

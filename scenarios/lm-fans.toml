@@ -1,0 +1,31 @@
+# The fan sensors of lm_sensors on a host, from LM-SENSORS-MIB of Net-SNMP; the value is
+# in revolutions per minute.
+name = "lm-fans"
+index = [{ name = "sensor_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 60
+request = "table"
+
+[[fields]]
+name = "device"
+raw = "1.3.6.1.4.1.2021.13.16.3.1.2" # lmFanSensorsDevice
+conversion = "text"
+
+[[fields]]
+name = "value"
+raw = "1.3.6.1.4.1.2021.13.16.3.1.3" # lmFanSensorsValue
+conversion = "integer"
+
+[[records]]
+type = "fan_sensor"
+key = ["sensor_index"]
+fields = ["device", "value"]
+
+[[metrics]]
+name = "lm_fan"
+instance = "sensor_index"
+values = [
+  { name = "speed", field = "value", type = "gauge" },
+]

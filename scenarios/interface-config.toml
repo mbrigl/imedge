@@ -1,0 +1,63 @@
+# The configuration of each interface, from ifTable and ifXTable of IF-MIB (RFC 2863).
+name = "interface-config"
+index = [{ name = "if_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 600
+request = "table"
+
+[[fields]]
+name = "admin_status"
+raw = "1.3.6.1.2.1.2.2.1.7" # ifAdminStatus
+conversion = "label"
+labels = { 1 = "up", 2 = "down", 3 = "testing" }
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.2.2.1.3" # ifType, a number of IANAifType
+conversion = "integer"
+
+[[fields]]
+name = "name"
+raw = "1.3.6.1.2.1.31.1.1.1.1" # ifName
+conversion = "text"
+
+[[fields]]
+name = "alias"
+raw = "1.3.6.1.2.1.31.1.1.1.18" # ifAlias
+conversion = "text"
+
+[[fields]]
+name = "description"
+raw = "1.3.6.1.2.1.2.2.1.2" # ifDescr
+conversion = "text"
+
+[[fields]]
+name = "mtu"
+raw = "1.3.6.1.2.1.2.2.1.4" # ifMtu
+conversion = "integer"
+
+[[fields]]
+name = "speed_kbit"
+raw = "1.3.6.1.2.1.31.1.1.1.15" # ifHighSpeed, in units of 1,000,000 bits per second
+conversion = "scaled"
+factor = 1000
+
+[[fields]]
+name = "physical_address"
+raw = "1.3.6.1.2.1.2.2.1.6" # ifPhysAddress
+conversion = "mac-address"
+
+[[fields]]
+name = "promiscuous"
+raw = "1.3.6.1.2.1.31.1.1.1.16" # ifPromiscuousMode
+conversion = "truth"
+
+[[records]]
+type = "interface_config"
+key = ["if_index"]
+fields = [
+  "admin_status", "type", "name", "alias", "description", "mtu", "speed_kbit",
+  "physical_address", "promiscuous",
+]

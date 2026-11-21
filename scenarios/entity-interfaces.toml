@@ -1,0 +1,22 @@
+# Which interface a physical entity is, from entAliasMappingTable of ENTITY-MIB (RFC 6933): the
+# alias points at an instance of ifIndex, whose last sub-identifier is the ifIndex.
+name = "entity-interfaces"
+index = [
+  { name = "entity_index", kind = "integer" },
+  { name = "logical_index", kind = "integer" },
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "if_index"
+raw = "1.3.6.1.2.1.47.1.3.2.1.2" # entAliasMappingIdentifier
+conversion = "last-arc"
+
+[[records]]
+type = "entity_interface"
+key = ["entity_index"]
+fields = ["if_index"]

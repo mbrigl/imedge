@@ -8,7 +8,14 @@
 //! - Each adapter crate, `imedge-adapter-<name>`, depends on the application crate and on no
 //!   other adapter crate (§4, §6).
 //! - No workspace crate but the composition root `imedge-node` depends on an adapter crate (§5).
-//! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2).
+//! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2); a collector
+//!   crate implements `PollCollector` or `SnmpPort`.
+//! - No crate but the PHP-hub adapter, and no scenario definition, names a table of the PHP hub's
+//!   central schema, a method only the PHP hub calls, or the netstring codec
+//!   (ARC-php-hub-rows-in-adapter §6). Test code and test data are exempt: the search reads the
+//!   `src/`, `benches/`, and `examples/` of each crate, its build script, and `scenarios/`, and
+//!   skips the test suite `imedge-contract-tests`. It matches whole identifiers, ignoring case; a
+//!   name spelled in pieces, or a column, escapes it.
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 
@@ -300,7 +307,8 @@ fn mapping_in(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// The source files under `src/` of each adapter crate that implements `PollCollector`.
+/// The source files under `src/` of each adapter crate that implements `PollCollector` or
+/// `SnmpPort`.
 fn collector_sources() -> Vec<(String, String)> {
     let crates = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     let mut found = Vec::new();
@@ -322,10 +330,9 @@ fn collector_sources() -> Vec<(String, String)> {
                 ));
             }
         }
-        if files
-            .iter()
-            .any(|(_, text)| text.contains("impl PollCollector for"))
-        {
+        if files.iter().any(|(_, text)| {
+            text.contains("impl PollCollector for") || text.contains("impl SnmpPort for")
+        }) {
             found.extend(files);
         }
     }
@@ -336,12 +343,12 @@ fn collector_sources() -> Vec<(String, String)> {
 #[test]
 fn no_collector_crate_contains_mapping_logic() {
     let sources = collector_sources();
-    assert!(
-        sources
-            .iter()
-            .any(|(_, t)| t.contains("impl PollCollector for")),
-        "the workspace has no collector"
-    );
+    for port in ["impl PollCollector for", "impl SnmpPort for"] {
+        assert!(
+            sources.iter().any(|(_, t)| t.contains(port)),
+            "the workspace has no collector with `{port}`"
+        );
+    }
     let found: Vec<String> = sources
         .iter()
         .filter_map(|(path, text)| {
@@ -357,4 +364,109 @@ fn no_collector_crate_contains_mapping_logic() {
 fn a_collector_that_maps_is_found() {
     let source = "impl PollCollector for X { fn poll() { scenario.mapping.apply(&raw); } }";
     assert_eq!(mapping_in(source), [".apply("]);
+}
+
+const PHP_HUB_ADAPTER: &str = "imedge-adapter-php-hub";
+
+/// The crates the boundary search skips: the adapter itself, and the contract suite, which is test
+/// code of the local socket, whose framing is a netstring too.
+const BOUNDARY_EXEMPT: &[&str] = &[PHP_HUB_ADAPTER, "imedge-contract-tests"];
+
+/// The methods only the PHP hub calls on a node, and the codec of the PHP wire format; the
+/// commits of the PHP-hub adapter name them.
+const HUB_ONLY: &[&str] = &[];
+
+/// The table names of the PHP hub's central schema: the headings of the section *Tables* of
+/// `schema/php-hub/central-schema.md`.
+fn php_hub_tables() -> Vec<String> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schema/php-hub/central-schema.md"
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let section = text
+        .split("\n## ")
+        .find(|s| s.starts_with("Tables\n"))
+        .expect("the schema description has the section Tables");
+    let tables: Vec<String> = section
+        .lines()
+        .filter_map(|l| l.strip_prefix("### `")?.strip_suffix('`'))
+        .map(str::to_owned)
+        .collect();
+    assert!(tables.len() > 30, "the schema description names {tables:?}");
+    tables
+}
+
+/// The names of the PHP hub that a text names, ignoring case: a table as a whole identifier, a
+/// hub-only method, or the netstring codec.
+fn php_hub_names_in(text: &str, tables: &[String]) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut found: Vec<String> = lower
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| tables.iter().any(|t| t == word))
+        .map(str::to_owned)
+        .collect();
+    found.extend(
+        HUB_ONLY
+            .iter()
+            .filter(|name| lower.contains(&name.to_ascii_lowercase()))
+            .map(|name| (*name).to_owned()),
+    );
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The production sources of every crate the boundary does not exempt, and the scenario
+/// definitions.
+fn sources_outside_the_php_hub_adapter() -> Vec<(String, String)> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let mut stack = vec![std::path::Path::new(root).join("scenarios")];
+    for entry in std::fs::read_dir(format!("{root}/crates")).unwrap() {
+        let dir = entry.unwrap().path();
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        if !BOUNDARY_EXEMPT.contains(&name.as_str()) {
+            for part in ["src", "benches", "examples", "build.rs"] {
+                stack.push(dir.join(part));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if path.is_file() {
+            files.push((
+                path.display().to_string(),
+                std::fs::read_to_string(&path).unwrap(),
+            ));
+        }
+    }
+    files
+}
+
+// Verifies: ARC-php-hub-rows-in-adapter
+#[test]
+fn no_crate_but_the_php_hub_adapter_names_the_php_hub() {
+    let tables = php_hub_tables();
+    let found: Vec<String> = sources_outside_the_php_hub_adapter()
+        .iter()
+        .filter_map(|(path, text)| {
+            let names = php_hub_names_in(text, &tables);
+            (!names.is_empty()).then(|| format!("{path}: {names:?}"))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "the PHP hub named outside its adapter: {found:?}"
+    );
+}
+
+// Verifies: ARC-php-hub-rows-in-adapter
+#[test]
+fn a_php_hub_table_method_or_codec_outside_the_adapter_is_found() {
+    let tables = php_hub_tables();
+    let source = "let t = \"SNMP_INTERFACE_CONFIG\";";
+    assert_eq!(php_hub_names_in(source, &tables), ["snmp_interface_config"]);
+    assert!(php_hub_names_in("the interface_config record", &tables).is_empty());
 }

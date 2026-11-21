@@ -1,0 +1,26 @@
+# Whether an IPv4 address answers an ICMP echo request, and the round-trip time. The operator
+# names the targets and the interval.
+name = "icmp"
+events = ["reachable"]
+
+[source]
+protocol = "icmp"
+timeout = 1
+rate = 10000
+
+[[fields]]
+name = "reachable"
+raw = "reachable"
+conversion = "boolean"
+
+[[fields]]
+name = "rtt"
+raw = "rtt"
+conversion = "milliseconds"
+
+[[metrics]]
+name = "icmp"
+values = [
+  { name = "reachable", field = "reachable", type = "gauge" },
+  { name = "rtt", field = "rtt", type = "gauge" },
+]

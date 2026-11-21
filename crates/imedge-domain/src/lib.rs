@@ -2,12 +2,15 @@
 //! crates only (ARC-hexagonal-ports-adapters §1, §2).
 
 mod node;
+pub mod record;
+pub mod recorded_walk;
 pub mod scenario;
 mod schedule;
 
 pub use node::{NodeIdentity, NodeRole, UnknownRole};
+pub use record::{FieldValue, Fields, InventoryRecord};
 pub use scenario::{
-    Destination, Event, EventState, Measurement, Protocol, RawValue, RawValues, Request, Scenario,
-    ScenarioError, Target,
+    Destination, Event, EventState, Measurement, MetricKind, Protocol, RawValue, RawValues,
+    Request, Scenario, ScenarioError, SnmpRequest, Target,
 };
 pub use schedule::Schedule;

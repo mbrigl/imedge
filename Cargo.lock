@@ -384,7 +384,9 @@ name = "imedge-domain"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror",
+ "toml",
  "uuid",
 ]
 

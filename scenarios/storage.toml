@@ -1,0 +1,53 @@
+# The storage areas of a host, from hrStorageTable of HOST-RESOURCES-MIB (RFC 2790). Size and
+# use count allocation units of the size the record names.
+name = "storage"
+index = [{ name = "storage_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.25.2.3.1.2" # hrStorageType, one of hrStorageTypes
+conversion = "oid"
+
+[[fields]]
+name = "description"
+raw = "1.3.6.1.2.1.25.2.3.1.3" # hrStorageDescr
+conversion = "text"
+
+[[fields]]
+name = "allocation_units"
+raw = "1.3.6.1.2.1.25.2.3.1.4" # hrStorageAllocationUnits, in bytes
+conversion = "integer"
+
+[[fields]]
+name = "size"
+raw = "1.3.6.1.2.1.25.2.3.1.5" # hrStorageSize
+conversion = "integer"
+
+[[fields]]
+name = "used"
+raw = "1.3.6.1.2.1.25.2.3.1.6" # hrStorageUsed
+conversion = "integer"
+
+[[fields]]
+name = "allocation_failures"
+raw = "1.3.6.1.2.1.25.2.3.1.7" # hrStorageAllocationFailures
+conversion = "integer"
+
+[[records]]
+type = "storage"
+key = ["storage_index"]
+fields = ["type", "description", "allocation_units"]
+
+[[metrics]]
+name = "storage"
+instance = "storage_index"
+values = [
+  { name = "size", field = "size", type = "gauge" },
+  { name = "used", field = "used", type = "gauge" },
+  { name = "allocationFailures", field = "allocation_failures", type = "counter" },
+]

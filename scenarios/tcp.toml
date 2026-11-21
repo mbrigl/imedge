@@ -1,0 +1,27 @@
+# Whether an address and port accept a TCP connection, and how fast. The operator names the
+# targets and the interval. The timeout and the retries are those of the PHP `tcp.check`
+# (LICENSE-PENDING.md).
+name = "tcp"
+events = ["reachable"]
+
+[source]
+protocol = "tcp"
+connect_timeout = 5
+retry_delays = [2, 4]
+
+[[fields]]
+name = "reachable"
+raw = "reachable"
+conversion = "boolean"
+
+[[fields]]
+name = "connect_time"
+raw = "connect_time"
+conversion = "milliseconds"
+
+[[metrics]]
+name = "tcp"
+values = [
+  { name = "reachable", field = "reachable", type = "gauge" },
+  { name = "connect_time", field = "connect_time", type = "gauge" },
+]

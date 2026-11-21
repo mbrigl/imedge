@@ -192,7 +192,8 @@ mod tests {
     #[test]
     fn a_poll_maps_raw_values_into_the_metric_store() {
         let targets = targets(3);
-        let scenario = Scenario::tcp("ssh", targets.clone(), Duration::from_secs(60)).unwrap();
+        let scenario =
+            Scenario::configured("tcp", "ssh", targets.clone(), Duration::from_secs(60)).unwrap();
         let collector = Fake {
             down: vec![targets[1]],
             ..Fake::default()
@@ -225,7 +226,8 @@ mod tests {
             }
         }
         let targets = targets(2);
-        let scenario = Scenario::tcp("ssh", targets.clone(), Duration::from_secs(60)).unwrap();
+        let scenario =
+            Scenario::configured("tcp", "ssh", targets.clone(), Duration::from_secs(60)).unwrap();
         let store = MemoryMetricStore::new(100);
         let state = Mutex::new(EventState::default());
         let err = poll_targets(
@@ -247,7 +249,8 @@ mod tests {
         // An interval of 10 slots of 20 ms and 25 targets, run for two intervals.
         let slot = Duration::from_millis(20);
         let targets = targets(25);
-        let mut scenario = Scenario::tcp("ssh", targets.clone(), Duration::from_secs(60)).unwrap();
+        let mut scenario =
+            Scenario::configured("tcp", "ssh", targets.clone(), Duration::from_secs(60)).unwrap();
         scenario.source.interval = slot * 10;
         let collector = Arc::new(Fake::default());
         let jobs = [Job {
@@ -297,7 +300,8 @@ mod tests {
     fn slow_polls_build_no_backlog() {
         // Slots of 50 ms, polls of 300 ms: in order, 20 polls would take 6 s; on schedule 1 s.
         let slot = Duration::from_millis(50);
-        let mut scenario = Scenario::tcp("slow", targets(10), Duration::from_secs(60)).unwrap();
+        let mut scenario =
+            Scenario::configured("tcp", "slow", targets(10), Duration::from_secs(60)).unwrap();
         scenario.source.interval = slot * 10;
         let collector = Arc::new(Slow {
             duration: Duration::from_millis(300),

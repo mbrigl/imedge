@@ -103,6 +103,13 @@ fn collector_jobs(config: &Config) -> Result<Vec<Job>, NodeError> {
                     icmp.insert(opened).clone()
                 }
             },
+            // Unreachable: `section.scenario` above refuses an SNMP section with this error.
+            Protocol::Snmp => {
+                return Err(NodeError::Scenario {
+                    name: section.name.clone(),
+                    source: imedge_domain::ScenarioError::NotConfigurable(section.name.clone()),
+                });
+            }
         };
         jobs.push(Job {
             scenario,

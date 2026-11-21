@@ -1,0 +1,441 @@
+{
+ "walk": "switch.snmprec",
+ "php": {
+  "node": "65f829b619116f7222462ac087e53e822fb4b3f8",
+  "snmp-feature": "e2647753a87211ed5b7c6851955d05b6f69ea66b",
+  "metrics-feature": "46e72805570fba3fac204d2de728b29a122b17a1",
+  "inventory-feature": "5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5"
+ },
+ "node": "879e14a9-b91d-4c8e-8b4d-f044a39c36f6",
+ "target": "ea739197-9cd9-540d-a057-4c3417f10906",
+ "measurements": [
+  {
+   "metric": "entity_sensor",
+   "instance": "2",
+   "tags": [],
+   "values": [
+    {
+     "name": "sensorValue",
+     "type": "GAUGE",
+     "value": "12050"
+    }
+   ]
+  },
+  {
+   "metric": "entity_sensor",
+   "instance": "3",
+   "tags": [],
+   "values": [
+    {
+     "name": "sensorValue",
+     "type": "GAUGE",
+     "value": "4200"
+    }
+   ]
+  },
+  {
+   "metric": "entity_sensor",
+   "instance": "4",
+   "tags": [],
+   "values": [
+    {
+     "name": "sensorValue",
+     "type": "GAUGE",
+     "value": "41"
+    }
+   ]
+  },
+  {
+   "metric": "entity_sensor",
+   "instance": "7",
+   "tags": [],
+   "values": [
+    {
+     "name": "sensorValue",
+     "type": "GAUGE",
+     "value": "-150"
+    }
+   ]
+  },
+  {
+   "metric": "if_error",
+   "instance": "1",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInDiscards",
+     "type": "DERIVE",
+     "value": "8"
+    },
+    {
+     "name": "ifInErrors",
+     "type": "DERIVE",
+     "value": "9"
+    },
+    {
+     "name": "ifOutDiscards",
+     "type": "DERIVE",
+     "value": "11"
+    },
+    {
+     "name": "ifOutErrors",
+     "type": "DERIVE",
+     "value": "12"
+    },
+    {
+     "name": "ifInUnknownProtos",
+     "type": "DERIVE",
+     "value": "10"
+    }
+   ]
+  },
+  {
+   "metric": "if_error",
+   "instance": "2",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInDiscards",
+     "type": "DERIVE",
+     "value": "9"
+    },
+    {
+     "name": "ifInErrors",
+     "type": "DERIVE",
+     "value": "11"
+    },
+    {
+     "name": "ifOutDiscards",
+     "type": "DERIVE",
+     "value": "15"
+    },
+    {
+     "name": "ifOutErrors",
+     "type": "DERIVE",
+     "value": "17"
+    },
+    {
+     "name": "ifInUnknownProtos",
+     "type": "DERIVE",
+     "value": "13"
+    }
+   ]
+  },
+  {
+   "metric": "if_error",
+   "instance": "3",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInDiscards",
+     "type": "DERIVE",
+     "value": "10"
+    },
+    {
+     "name": "ifInErrors",
+     "type": "DERIVE",
+     "value": "13"
+    },
+    {
+     "name": "ifOutDiscards",
+     "type": "DERIVE",
+     "value": "19"
+    },
+    {
+     "name": "ifOutErrors",
+     "type": "DERIVE",
+     "value": "22"
+    },
+    {
+     "name": "ifInUnknownProtos",
+     "type": "DERIVE",
+     "value": "16"
+    }
+   ]
+  },
+  {
+   "metric": "if_error",
+   "instance": "4",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInDiscards",
+     "type": "DERIVE",
+     "value": "11"
+    },
+    {
+     "name": "ifInErrors",
+     "type": "DERIVE",
+     "value": "15"
+    },
+    {
+     "name": "ifOutDiscards",
+     "type": "DERIVE",
+     "value": "23"
+    },
+    {
+     "name": "ifOutErrors",
+     "type": "DERIVE",
+     "value": "27"
+    },
+    {
+     "name": "ifInUnknownProtos",
+     "type": "DERIVE",
+     "value": "19"
+    }
+   ]
+  },
+  {
+   "metric": "if_error",
+   "instance": "5",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInDiscards",
+     "type": "DERIVE",
+     "value": "12"
+    },
+    {
+     "name": "ifInErrors",
+     "type": "DERIVE",
+     "value": "17"
+    },
+    {
+     "name": "ifOutDiscards",
+     "type": "DERIVE",
+     "value": "27"
+    },
+    {
+     "name": "ifOutErrors",
+     "type": "DERIVE",
+     "value": "32"
+    },
+    {
+     "name": "ifInUnknownProtos",
+     "type": "DERIVE",
+     "value": "22"
+    }
+   ]
+  },
+  {
+   "metric": "if_packets",
+   "instance": "1",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInUcastPkts",
+     "type": "DERIVE",
+     "value": "107"
+    },
+    {
+     "name": "ifOutUcastPkts",
+     "type": "DERIVE",
+     "value": "207"
+    },
+    {
+     "name": "ifInNUcastPkts",
+     "type": "DERIVE",
+     "value": "17"
+    },
+    {
+     "name": "ifOutNUcastPkts",
+     "type": "DERIVE",
+     "value": "27"
+    }
+   ]
+  },
+  {
+   "metric": "if_packets",
+   "instance": "2",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInUcastPkts",
+     "type": "DERIVE",
+     "value": "207"
+    },
+    {
+     "name": "ifOutUcastPkts",
+     "type": "DERIVE",
+     "value": "407"
+    },
+    {
+     "name": "ifInNUcastPkts",
+     "type": "DERIVE",
+     "value": "27"
+    },
+    {
+     "name": "ifOutNUcastPkts",
+     "type": "DERIVE",
+     "value": "47"
+    }
+   ]
+  },
+  {
+   "metric": "if_packets",
+   "instance": "3",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInUcastPkts",
+     "type": "DERIVE",
+     "value": "307"
+    },
+    {
+     "name": "ifOutUcastPkts",
+     "type": "DERIVE",
+     "value": "607"
+    },
+    {
+     "name": "ifInNUcastPkts",
+     "type": "DERIVE",
+     "value": "37"
+    },
+    {
+     "name": "ifOutNUcastPkts",
+     "type": "DERIVE",
+     "value": "67"
+    }
+   ]
+  },
+  {
+   "metric": "if_packets",
+   "instance": "4",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInUcastPkts",
+     "type": "DERIVE",
+     "value": "407"
+    },
+    {
+     "name": "ifOutUcastPkts",
+     "type": "DERIVE",
+     "value": "807"
+    },
+    {
+     "name": "ifInNUcastPkts",
+     "type": "DERIVE",
+     "value": "47"
+    },
+    {
+     "name": "ifOutNUcastPkts",
+     "type": "DERIVE",
+     "value": "87"
+    }
+   ]
+  },
+  {
+   "metric": "if_packets",
+   "instance": "5",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInUcastPkts",
+     "type": "DERIVE",
+     "value": "507"
+    },
+    {
+     "name": "ifOutUcastPkts",
+     "type": "DERIVE",
+     "value": "1007"
+    },
+    {
+     "name": "ifInNUcastPkts",
+     "type": "DERIVE",
+     "value": "57"
+    },
+    {
+     "name": "ifOutNUcastPkts",
+     "type": "DERIVE",
+     "value": "107"
+    }
+   ]
+  },
+  {
+   "metric": "if_traffic",
+   "instance": "1",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInOctets",
+     "type": "DERIVE",
+     "value": "1000000000011"
+    },
+    {
+     "name": "ifOutOctets",
+     "type": "DERIVE",
+     "value": "2000000000013"
+    }
+   ]
+  },
+  {
+   "metric": "if_traffic",
+   "instance": "2",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInOctets",
+     "type": "DERIVE",
+     "value": "2000000000011"
+    },
+    {
+     "name": "ifOutOctets",
+     "type": "DERIVE",
+     "value": "4000000000013"
+    }
+   ]
+  },
+  {
+   "metric": "if_traffic",
+   "instance": "3",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInOctets",
+     "type": "DERIVE",
+     "value": "3000000000011"
+    },
+    {
+     "name": "ifOutOctets",
+     "type": "DERIVE",
+     "value": "6000000000013"
+    }
+   ]
+  },
+  {
+   "metric": "if_traffic",
+   "instance": "4",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInOctets",
+     "type": "DERIVE",
+     "value": "4000000000011"
+    },
+    {
+     "name": "ifOutOctets",
+     "type": "DERIVE",
+     "value": "8000000000013"
+    }
+   ]
+  },
+  {
+   "metric": "if_traffic",
+   "instance": "5",
+   "tags": [],
+   "values": [
+    {
+     "name": "ifInOctets",
+     "type": "DERIVE",
+     "value": "5000000000011"
+    },
+    {
+     "name": "ifOutOctets",
+     "type": "DERIVE",
+     "value": "10000000000013"
+    }
+   ]
+  }
+ ]
+}

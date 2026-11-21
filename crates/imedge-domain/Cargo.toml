@@ -10,7 +10,16 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 uuid.workspace = true
+
+# The build script reads the scenario definitions with the module that the crate reads them with.
+[build-dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
