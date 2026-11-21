@@ -9,10 +9,9 @@ for Icinga Web 2. The session completes the list of methods Icinga Web 2 calls, 
 31 found by a code search and including names composed at run time. It records request and
 response of each method, error cases included, at a running PHP node, and turns them into a
 suite in its own crate. Fields that change by nature, such as timestamps and UUIDs, are compared
-by structure. Stream positions in the format of Redis streams are part of the contract. The suite
-also records the calls a PHP hub makes to a node over a peer link: `node.getName`,
-`node.getAvailableMethods`, `snmp.setCredentials`, `snmp.setKnownTargets`, and
-`node.streamDbChanges`, taken at a PHP hub with MariaDB in the Dev Container.
+by structure. Stream positions in the format of Redis streams are part of the contract. The
+calls a PHP hub makes to a node over a peer link are recorded by the mesh protocol ticket, by the
+maintainer's decision of 2026-11-21.
 
 ## Acceptance criteria
 

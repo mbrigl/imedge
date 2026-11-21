@@ -25,6 +25,8 @@ baseline ticket sets them up.
       loss compared with before.
 - [ ] Given a switched edge node, when the rollback script runs, then its PHP node runs again with
       its data, and the PHP hub and its database are untouched.
+- [ ] Given web-grapher, when it shows a graph of a Rust node, then it renders; screenshots are
+      attached.
 - [ ] Given the runbook, when it is followed in the Dev Container, then the shadow operation runs
       without a question back.
 

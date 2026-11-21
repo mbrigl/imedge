@@ -8,7 +8,7 @@ A developer adds or fixes an SNMP scenario without reading PHP. The 25 scenarios
 and the five that exist only as PHP classes (BGP4v2, Cisco VRF, Cisco sensors, CPU of older Cisco
 devices, ipAddrTable) become scenario data. The conversions and lookup maps the scenarios need
 belong to the mapping of the domain. Destinations keep the tables, columns, and metrics of today,
-as the schema description of the protocol and schema ticket names them.
+as the description of the central schema ticket names them.
 
 The TCP and ICMP scenarios of the TCP and ICMP ticket are Rust constructors today
 (`Scenario::tcp` and `Scenario::icmp` in `crates/imedge-domain/src/scenario.rs`). They become
@@ -46,7 +46,7 @@ session may translate `scenarios.json` and the PHP classes directly, and the mar
 
 - docs/plan/rust-migration/02-baseline.md
 - docs/plan/rust-migration/09-snmp-collector.md
-- docs/plan/rust-migration/04-protocol-and-schema.md
+- docs/plan/rust-migration/04-central-schema.md
 
 ## Mode
 

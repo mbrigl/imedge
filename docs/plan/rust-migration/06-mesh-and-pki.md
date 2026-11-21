@@ -37,7 +37,7 @@ command line keeps. Enrollment with a one-time token belongs to the CA of step 2
 
 ## Blocked by
 
-- docs/plan/rust-migration/04-protocol-and-schema.md
+- docs/plan/rust-migration/23-mesh-protocol.md
 - docs/plan/rust-migration/05-workspace-and-gates.md
 
 ## Mode

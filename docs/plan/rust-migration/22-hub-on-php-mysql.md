@@ -34,7 +34,7 @@ the baseline ticket sets it up.
 - [DAT-hub-optionally-on-php-mysql](../../adr/DAT-hub-optionally-on-php-mysql.md),
   [OPS-crates-chosen-per-port](../../adr/OPS-crates-chosen-per-port.md),
   [SEC-no-system-libraries](../../adr/SEC-no-system-libraries.md).
-- The schema description of the protocol and schema ticket.
+- The description of the central schema ticket.
 - Glossary: **Hub node**, **Change stream**, **Tenant**.
 
 ## Blocked by
