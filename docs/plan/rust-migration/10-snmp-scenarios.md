@@ -29,6 +29,10 @@ the doubts, and recorded in the backlog. Once `docs/reference/README.md` records
 `snmp-feature`, the session may translate `scenarios.json` and the PHP classes directly, and the
 markers go as `docs/CONVENTIONS.md` says.
 
+The maintainer accepted ARC-php-hub-rows-in-adapter on 2026-11-21. The test of this ticket that
+cites it with a `Verifies:` marker lands together with the flip of its header to accepted, as
+NUC-decisions-are-proposed-then-accepted §5 allows.
+
 ## Acceptance criteria
 
 - [ ] Given each recorded walk, when it is replayed through the mapping and the PHP-hub adapter,
