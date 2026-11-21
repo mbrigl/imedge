@@ -46,6 +46,14 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   _Avoid:_ legacy API.
 - **Compatibility contract** — The recorded requests and responses of the PHP node that the
   compat RPC must reproduce.
+- **Contract case** — One request of the compatibility contract, as Icinga Web 2 sends it, with
+  the response the PHP node gave and the places compared by structure instead of exactly.
+- **Contract fixture** — The state a node holds for the compatibility contract to run against
+  it: a credential, a device that answers and one that does not, discovery responders, and a
+  metric store with RRD files.
+- **Routing target** — The node or metric store a call on the local socket or a peer link is
+  meant for, named by the `target` member of the request; a node passes a call for another on.
+  Not a target in the sense above.
 - **Mixed operation** — The period in which PHP nodes and Rust nodes run in one mesh.
 - **Target** — A device or service that a node queries, with its address and its credential.
   _Avoid:_ SNMP agent.
@@ -78,6 +86,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Change stream entry** — One change of one inventory record in a change stream: its action
   (create, update, or delete), the record's type, its key, and its fields.
 - **Stream position** — The place in a change stream up to which a reader has processed changes.
+  On the local socket and the peer link it has the form of a Redis stream ID, `<ms>-<n>`, and
+  a request may also name `+` (the last entry), `-` (the first), or `0-0` (before the first).
 - **Central schema** — The MySQL schema of the PHP hub's central inventory, from
   `inventory-feature`, described in `schema/php-hub/central-schema.md`. Its tables, columns, key
   properties, and checksums are known only to the PHP-hub adapter.
