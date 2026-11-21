@@ -75,7 +75,12 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   _Avoid:_ Redis tables.
 - **Change stream** — The ordered log of inventory changes of one node.
   _Avoid:_ DB stream.
+- **Change stream entry** — One change of one inventory record in a change stream: its action
+  (create, update, or delete), the record's type, its key, and its fields.
 - **Stream position** — The place in a change stream up to which a reader has processed changes.
+- **Central schema** — The MySQL schema of the PHP hub's central inventory, from
+  `inventory-feature`, described in `schema/php-hub/central-schema.md`. Its tables, columns, key
+  properties, and checksums are known only to the PHP-hub adapter.
 - **Discovery** — The scan of address ranges for targets that answer.
   _Avoid:_ scan job.
 - **Discovery job** — One running or finished discovery with its results.

@@ -101,6 +101,32 @@ golden path and the test pattern an agent copies from are named here.
     fails only if both measurements failed. This biases a capacity upward, by up to one bisection
     step, at most about 3 percent once the bracket is narrow. The same rule on both nodes cancels
     the bias.
+- **Central schema description** —
+  [`schema/php-hub/central-schema.md`](../schema/php-hub/central-schema.md) describes the MySQL
+  schema of the PHP hub at the analysed commit of `inventory-feature`: its 39 tables with every
+  column, type, and origin, its 15 migrations, and what the hub's migration runner and its ingest
+  of change streams do with them. It is the interface of step 1 and the source
+  of the import of step 2
+  ([API-mixed-operation-compatible](adr/API-mixed-operation-compatible.md),
+  [DAT-central-store-own-schema](adr/DAT-central-store-own-schema.md),
+  [DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md)). What lasts from it:
+  - The PHP hub writes only the twelve tables and their columns that its section *Change stream
+    entries* names: six from the nine scenarios the PHP scheduler runs, the target health, and
+    five of RRD files. The PHP-hub adapter translates records into those rows
+    ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)). The PHP hub stops a
+    node's whole change stream on an entry it cannot write, such as one for a table the schema
+    lacks, until an operator clears `datanode.db_stream_error`; it skips a create of an existing
+    row.
+  - The sixteen other scenarios of `snmp-feature` do not run there, and fourteen of them name
+    tables the schema lacks. The PHP-hub adapter withholds from a PHP hub every record whose
+    destination table or columns the schema lacks, since one such entry stops the node's change
+    stream; its translation holds no table for them.
+  - A database of the analysed commit records version 14 or 15 with the same tables, and
+    `inventory_rack.tenant_uuid` exists only where the full schema created the database. The
+    import and the MySQL mode must accept both.
+  [`scripts/check-php-hub-schema.sh`](../scripts/check-php-hub-schema.sh) holds the description to
+  itself in every run of the checks, and compares it with clones of `inventory-feature` and
+  `snmp-feature` given by `--inventory` and `--snmp`.
 - **Golden path** — the run of the node through every layer: the use case `run_node` in
   `crates/imedge-app/src/run.rs` calls its ports, `crates/imedge-adapter-systemd` implements them,
   and `composition::run` in `crates/imedge-node/src/composition.rs` wires them; `main.rs` only
