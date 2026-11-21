@@ -39,6 +39,22 @@ golden path and the test pattern an agent copies from are named here.
   ([ARC-protocol-neutral-scenarios](adr/ARC-protocol-neutral-scenarios.md)). It performs no I/O
   and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
+  - Its build script reads every definition under `scenarios/` with `scenario/definition.rs`,
+    fails the build on an error, naming the scenario, and embeds the files; `Scenario::defined`
+    reads one, `Scenario::configured` gives a TCP or ICMP definition the operator's targets and
+    interval.
+  - The mapping turns raw values, named by object identifier for SNMP, into the rows of a get or
+    of a table, split by the instance identifier, with the conversions and label maps of the
+    definition. A row goes to metrics as measured instances and to inventory records
+    (`record.rs`): a record type, a key, and fields, all named in the words of the domain
+    ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)).
+  - `recorded_walk.rs` reads a recorded walk in the snmprec format of snmpsim and answers a
+    scenario's request from it; the golden tests replay the walks under `tests/golden/walks/`
+    with it.
+- **`scenarios/`** — the scenario definitions as TOML files, one per scenario: the TCP and ICMP
+  scenarios and 25 SNMP scenarios, each written from the public MIB it names. A file names the
+  source, the fields with their raw value and conversion, the index of a table, and the metrics,
+  records, and events it feeds.
 - **`imedge-app`** — the use cases and the port traits: `run_node` with the ports
   `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
   between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
@@ -46,7 +62,8 @@ golden path and the test pattern an agent copies from are named here.
   one of rrdcached; and the port `SnmpPort` (`ports.rs`, its words in `snmp.rs`): a blocking
   batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
   no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)). A credential hides
-  its secrets from Debug and hands them out only through `Secret::expose`.
+  its secrets from Debug and hands them out only through `Secret::expose`. `snmp::raw_values`
+  turns an answer into the raw values a scenario's mapping reads.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. Every further adapter is a
@@ -67,6 +84,17 @@ golden path and the test pattern an agent copies from are named here.
   and 3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process.
+- **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
+  ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation
+  of inventory records into the change stream entries the hub writes. `translation.toml` maps each
+  record type to its table, each field to its column with its JSON encoding, and the key to the
+  key properties; `Translation::create` writes the row as the PHP node's JSON and its SHA-1
+  checksum, and withholds a record whose type has no table. Its golden test replays the recorded
+  walks through the scenarios and the translation and compares the entries with those the PHP
+  node wrote; a test holds the tables and columns to the schema description. Its changes stand in
+  commits of their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the
+  `src/` of another crate, or a scenario, names a table of the schema or a method only the hub
+  calls; the netstring framing is shared with the compat RPC.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings,
   wires the adapters of the node role in `composition::run`, and translates the configuration of
@@ -115,6 +143,10 @@ golden path and the test pattern an agent copies from are named here.
   the suite needs. The suite's own tests replay the recorded responses on a socket of their own, so
   CI runs them without a node; the run against a node is an ignored test. A crate apart from the
   hexagon: no crate depends on it, and it on none of the workspace.
+- **Golden files** — `bench/golden.py` runs the PHP node with the harness of the baseline on
+  each recorded walk and writes the golden files of the SNMP scenarios for one target: the
+  measurements under `crates/imedge-domain/tests/golden/` and the change stream entries under
+  `crates/imedge-adapter-php-hub/tests/golden/`.
 - **Central schema description** —
   [`schema/php-hub/central-schema.md`](../schema/php-hub/central-schema.md) describes the MySQL
   schema of the PHP hub at the analysed commit of `inventory-feature`: its 39 tables with every
