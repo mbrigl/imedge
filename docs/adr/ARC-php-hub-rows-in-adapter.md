@@ -1,6 +1,6 @@
 # ARC-php-hub-rows-in-adapter: Everything a node does for the PHP hub sits in one adapter
 
-- **Status:** 🟢 accepted
+- **Status:** 🟡 proposed
 - **Date:** 2026-11-21
 - **Deciders:** Project maintainer
 - **Applies to:** the crate `crates/imedge-adapter-php-hub/`, scenario destinations, inventory records in the domain and the state store, and the peer link of an edge node in step 1
