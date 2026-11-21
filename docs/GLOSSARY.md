@@ -64,6 +64,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   _Avoid:_ customer.
 - **Scenario** — A definition of what to collect: a source, a mapping, and a destination.
   _Avoid:_ poll task.
+- **Scenario definition** — The data file under `scenarios/` that defines one scenario; the
+  build refuses one with an error, naming the scenario.
 - **Source** — The protocol part of a scenario: which request or subscription, against what, how
   often.
 - **Mapping** — The part of a scenario that turns raw values into fields, including conversions.
@@ -76,8 +78,13 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   _Avoid:_ RRD store.
 - **Inventory** — The structured state of targets: systems, hardware entities, interfaces,
   software, neighbours.
-- **Inventory record** — One row of inventory with its key and checksum.
+- **Inventory record** — One item of the inventory of a target: a record type, a key, and
+  fields, named in the words of the domain. Whoever stores it computes its checksum.
   _Avoid:_ table entry.
+- **Record type** — The kind of an inventory record, such as `interface_config` or
+  `physical_entity`; a scenario's inventory destination names it.
+- **Translation** — The data of the PHP-hub adapter that maps record types, fields, and keys to
+  the tables, columns, and key properties of the central schema.
 - **State store** — The embedded store on a node that holds inventory records and the change
   stream.
   _Avoid:_ Redis tables.
@@ -94,9 +101,12 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Discovery** — The scan of address ranges for targets that answer.
   _Avoid:_ scan job.
 - **Discovery job** — One running or finished discovery with its results.
-- **Recorded walk** — A file of SNMP responses captured from a real device, replayed by a
-  simulator in tests.
+- **Recorded walk** — A file of SNMP responses captured from a real device, or written from a
+  MIB as a synthetic device, in the snmprec format of snmpsim; replayed by a simulator and by the
+  golden tests.
   _Avoid:_ snmprec, fixture walk.
+- **Golden file** — The output of the PHP node on a recorded walk, which the replay through the
+  mapping, and for inventory records through the PHP-hub adapter, must equal.
 - **Baseline** — The measured performance of the PHP node that Q-1 compares against.
 - **Shadow operation** — PHP and Rust nodes querying the same targets into separate stores, for
   comparison.
