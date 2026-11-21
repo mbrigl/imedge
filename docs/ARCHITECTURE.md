@@ -101,6 +101,20 @@ golden path and the test pattern an agent copies from are named here.
     fails only if both measurements failed. This biases a capacity upward, by up to one bisection
     step, at most about 3 percent once the bracket is narrow. The same rule on both nodes cancels
     the bias.
+- **`imedge-contract-tests`** — the compatibility contract of the local socket as a suite that runs
+  against any socket ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)).
+  `cases/methods.json` lists the 35 methods Icinga Web 2 calls, four of them composed at run time,
+  with their call sites, and `node.streamDbChanges` for its stream positions. `cases/<method>.json`
+  holds the contract cases. A case compares the response exactly except where it names a place by a
+  JSON pointer and a kind (`src/matcher.rs`), and variables stand for what belongs to the node under
+  test. Stream positions bound the entries an answer may hold, and an error message is pinned up to
+  what changes by nature. Where the node sends upstream content, such as the scenario definitions,
+  the case holds a structure written by hand instead of a recording. The program `imedge-contract`
+  runs the suite (`run`) or records the answers of a node (`record`). `php-node.py` starts a PHP
+  node in the contract fixture with the services of the baseline benchmark, and prints the variables
+  the suite needs. The suite's own tests replay the recorded responses on a socket of their own, so
+  CI runs them without a node; the run against a node is an ignored test. A crate apart from the
+  hexagon: no crate depends on it, and it on none of the workspace.
 - **Central schema description** —
   [`schema/php-hub/central-schema.md`](../schema/php-hub/central-schema.md) describes the MySQL
   schema of the PHP hub at the analysed commit of `inventory-feature`: its 39 tables with every
