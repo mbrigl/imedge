@@ -17,7 +17,9 @@ domain.
 
 1. The source names the protocol, the request or subscription, and the interval.
 2. The mapping turns raw values into fields and lives in the domain.
-3. The destination names a metric, an inventory table, or an event.
+3. The destination names a metric, an inventory record type of the domain, or an event; only
+   the adapter of [ARC-php-hub-rows-in-adapter](ARC-php-hub-rows-in-adapter.md) maps
+   records to the tables of the PHP hub.
 4. Poll collectors run on the scheduler; push receivers run continuously.
 5. Scenario definitions are data in the repository, validated at build time.
 
@@ -43,5 +45,6 @@ None.
 
 ## Enforcement
 
-Golden-file tests replay recorded walks through the mapping and compare with the PHP output. A test
+Golden-file tests replay recorded walks through the mapping and, through the PHP-hub adapter,
+compare with the PHP output. A test
 asserts that no collector crate contains mapping logic.
