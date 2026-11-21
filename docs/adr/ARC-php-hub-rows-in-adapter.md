@@ -1,45 +1,68 @@
-# ARC-php-hub-rows-in-adapter: Only an adapter of the node knows the PHP hub's tables
+# ARC-php-hub-rows-in-adapter: Everything a node does for the PHP hub sits in one adapter
 
 - **Status:** 🟡 proposed
 - **Date:** 2026-11-21
 - **Deciders:** Project maintainer
-- **Applies to:** scenario destinations, inventory records in the domain and the state store, and the crate `crates/imedge-adapter-php-hub/`
+- **Applies to:** the crate `crates/imedge-adapter-php-hub/`, scenario destinations, inventory records in the domain and the state store, and the peer link of an edge node in step 1
 
 ## Context
 
-The PHP hub writes a node's change stream into its MySQL database without translating it. Each
-stream entry already names a table, a key, and column values, so a PHP node knows the hub's schema.
-In step 1 a Rust edge node talks to that PHP hub unchanged
-([API-mixed-operation-compatible](API-mixed-operation-compatible.md)), so its stream has to carry
-the same rows. In step 2 the Rust hub serves Rust nodes only and may replace the protocol. In MySQL
-mode it writes the same tables for Icinga Web 2
+In step 1 a Rust edge node talks to the unchanged PHP hub
+([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). The hub expects the node
+to do a number of things:
+
+- speak its wire format: netstring framing, JSON-RPC forms, routing messages, and peer types;
+- trust its RSA CA and accept PHP certificates in a transition mode
+  ([SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md));
+- answer its calls: `node.getName`, `node.getAvailableMethods`, `snmp.setCredentials`, and
+  `snmp.setKnownTargets` with credentials in plain text, under the peer role;
+- serve `node.streamDbChanges` with positions in the form of Redis stream IDs. The hub writes each
+  entry into its MySQL database without translating it, so every entry names a table, a key,
+  column values, and a checksum.
+
+In step 1 an edge node's only peer link is the one to the hub. Calls that Icinga Web 2 forwards to
+remote nodes run over that link too.
+
+In step 2 the Rust hub serves Rust nodes only and may replace all of this. In MySQL mode it writes
+the same tables for Icinga Web 2
 ([DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md)); in SQLite mode it keeps
 its own schema ([DAT-central-store-own-schema](DAT-central-store-own-schema.md)).
 
-The maintainer asked on 2026-11-21 that the node not know the MySQL structure. Its logic should
-stay free of the PHP hub, and what serves only that hub should sit in one place that step 2 can
-move or drop. [ARC-protocol-neutral-scenarios](ARC-protocol-neutral-scenarios.md) already keeps
-the mapping in the domain; until now its destination named an inventory table.
+On 2026-11-21 the maintainer asked that the node not know the MySQL structure, and that every part
+specific to the PHP hub sit in one adapter of the node. Step 2 can then replace that adapter and
+leave the rest of the node as it is.
 
 ## Decision
 
-We will make scenario destinations and the state store work on inventory records of the domain,
-and translate them into the tables, keys, columns, and checksums of the PHP hub only in the
-adapter `imedge-adapter-php-hub`.
+We will put everything a node implements only for the PHP hub into the adapter
+`imedge-adapter-php-hub`. The domain, the application layer, the collectors, the state store, the
+metric store, and the compat RPC stay free of it.
 
-1. An inventory record has a type of the domain, such as an interface or a sensor, a key, and
-   fields. Its names are chosen for the domain, not copied from MySQL.
-2. The state store keeps records and their changes in this form. Change detection works on the
-   records.
-3. The adapter holds the translation as data: record type to table, field to column, and key to
-   key properties. It computes the checksums of the PHP hub over the translated row.
-4. The change stream reaches the PHP hub (`node.streamDbChanges`) and Icinga Web 2 (`getDbStream`)
-   only through the adapter. Positions keep the form of Redis stream IDs there.
-5. No crate other than the adapter names a table or a column of the PHP hub's schema. Test data
-   and golden files are the exception.
+1. **Records:** scenario destinations and the state store work on inventory records of the domain.
+   A record has a type, such as an interface or a sensor, a key, and fields, with names chosen for
+   the domain. Change detection works on the records.
+2. **Translation:** the adapter holds the translation as data. It maps record type to table, field
+   to column, and key to key properties, and it computes the PHP hub's checksums over the translated
+   row.
+3. **Link:** the adapter opens and holds the peer link to the PHP hub. It holds the wire format of
+   the PHP nodes and the routing over that link, including the calls Icinga Web 2 forwards to remote
+   nodes.
+4. **Trust:** the adapter configures that link with the RSA CA of the PHP hub and the transition
+   mode for PHP certificates. It builds on the shared mTLS, identity, and role checks of
+   `imedge-adapter-pki`, which hold no PHP specifics.
+5. **Calls:** the adapter answers the hub's calls by translating them into the use cases of the
+   application layer. This covers registration, setting credentials and targets, and reading the
+   change stream with positions in the form of Redis stream IDs. It grants its methods to the peer
+   role itself.
+6. **Boundary:** no crate other than the adapter names a table or a column of the PHP hub's schema,
+   a method only the hub calls, or the PHP wire format. Test data and golden files are exempt.
 
-**Out of scope:** the protocol between the Rust hub and Rust nodes in step 2, and whether the hub
-of step 2 reuses the translation for MySQL mode.
+**Out of scope:**
+
+- the compat RPC for Icinga Web 2 on the local socket. It serves Icinga Web 2 permanently and keeps
+  `getDbStream` with its Redis-form positions; the adapter may share that code.
+- the tools for shadow operation and rollback, which do not run in the node;
+- the protocol between the Rust hub and Rust nodes in step 2.
 
 ## Latitude
 
@@ -47,38 +70,49 @@ None.
 
 ## Alternatives considered
 
-- **Destinations name PHP tables and columns, as today.** This is the smallest translation from
-  PHP. The PHP hub's schema then runs through the domain, the scenarios, and the state store. Step
-  2 would have to unpick it from every scenario.
-- **The hub translates.** That is the clean end state. It is impossible in step 1, where the hub is
-  the unchanged PHP hub.
-- **Translate inside the compat RPC adapter.** It serves Icinga Web 2 permanently. Mixing in what
-  serves only the PHP hub would hide the part step 2 can drop.
+- **Spread the PHP specifics over the domain, the scenarios, the state store, and the mesh and PKI
+  adapters, as a straight port would.** That is the smallest translation from PHP. Step 2 would
+  then have to unpick it from every layer.
+- **The hub translates.** That is the clean end state, but it cannot happen in step 1, where the
+  hub is the unchanged PHP hub.
+- **Keep the PHP wire format and the PHP CA in the mesh and PKI adapters as switchable modes.** In
+  step 1 the only peer is the PHP hub. Splitting its link over three crates would hide which part
+  step 2 replaces.
+- **Translate inside the compat RPC adapter.** That adapter stays for Icinga Web 2. Mixing in what
+  serves only the PHP hub would hide the part step 2 drops.
 
 ## Sources / Prior art
 
-- The PHP hub's ingest of `node.streamDbChanges` (inventory-feature at the analysed commit of
-  [`reference/README.md`](../reference/README.md)).
+- The PHP hub's handling of a node connection and its ingest of `node.streamDbChanges`
+  (inventory-feature at the analysed commit of [`reference/README.md`](../reference/README.md)).
 - [Target architecture, section 10](../reference/de/zielarchitektur.md).
 
 ## Consequences
 
 - Positive:
-  - The node's domain, scenarios, and state store carry no MySQL names.
+  - The node apart from the adapter carries no MySQL names, no PHP wire format, and no PHP CA.
   - A further technique such as gNMI writes the same records.
-  - The PHP-hub part is one crate that step 2 can move to the hub or drop.
+  - Step 2 replaces one crate with an adapter for the Rust hub.
 - Negative / trade-offs:
   - One more translation layer.
-  - Golden comparisons with the PHP node have to pass through the adapter.
-  - A checksum mismatch with the PHP hub can only show up in the adapter's tests.
+  - Golden comparisons with the PHP node pass through the adapter.
+  - The adapter is large, since it holds the whole link to the hub.
 - Follow-ups:
+  - The protocol ticket puts the codec into the adapter.
+  - The mesh and PKI ticket builds the link to the hub in the adapter, on shared mTLS building
+    blocks.
   - The scenario ticket defines the record types and the translation data.
-  - The state store and stream ticket routes the stream through the adapter.
+  - The state store and stream, node methods, and discovery tickets put their hub methods into the
+    adapter.
 
 ## Enforcement
 
-A test in `imedge-adapter-php-hub` replays the golden scenario results through the translation and
-compares them with the PHP node's stream entries in table, action, key, checksum, key properties,
-and value. A check searches every crate except the adapter for the table names of the schema
-description, test data excluded, and fails on a hit. Both tests cite this ADR with a `Verifies:`
-marker.
+- A test in `imedge-adapter-php-hub` replays the golden scenario results through the translation.
+  It compares them with the PHP node's stream entries in table, action, key, checksum, key
+  properties, and value.
+- A check searches every crate except the adapter, test data excluded, and fails on a hit. It looks
+  for:
+  - the table names of the schema description;
+  - the names of the methods only the hub calls;
+  - the netstring codec.
+- Both cite this ADR with a `Verifies:` marker.
