@@ -21,6 +21,11 @@ adapter sends the column's default instead (0 for a number), so that the hub's d
 refuses an entry and stops the stream. This is a deliberate deviation from the PHP node, decided by
 the maintainer on 2026-11-22; the adapter's golden files mark it.
 
+When no entry follows the position, the PHP-hub adapter answers `node.streamDbChanges` with null,
+never with an empty array. A PHP node without Redis answers an empty array, and the PHP hub then
+polls again at once in a tight loop (`schema/php-hub/mesh-protocol.md`, *The change stream
+answer*); found by the mesh protocol ticket.
+
 ## Acceptance criteria
 
 - [ ] Given the same scenario results, when they are applied and read through the PHP-hub adapter,
