@@ -25,13 +25,24 @@ import sampledata  # noqa: E402
 REPO = os.path.dirname(HERE)
 
 
-def q1_items():
+def q1_parts():
+    """The decisive figures Q-1 lists after the last colon of its first sentence, and the informative ones it names in the
+    sentence "<figure> is reported as an informative figure"."""
     with open(os.path.join(REPO, "docs", "SPECIFICATION.md"), encoding="utf-8") as handle:
         text = handle.read()
     item = re.search(r"\*\*Q-1\*\*(.*?)(?=\n- \*\*Q-2\*\*)", text, re.S).group(1)
-    listed = " ".join(item.split()).split("hardware:", 1)[1].rstrip(".")
+    flat = " ".join(item.split())
+    listed = flat.split(". ", 1)[0].rsplit(":", 1)[1].rstrip(".")
     parts = re.split(r",\s+(?:and\s+)?", listed)
-    return [p.strip() for p in parts if p.strip()]
+    decisive = [p.strip() for p in parts if p.strip()]
+    informative = [m[0].lower() + m[1:] for m in
+                   re.findall(r"(?:^|\. )([^.]*?) is reported as an informative figure", flat)]
+    return decisive, informative
+
+
+def q1_items():
+    decisive, informative = q1_parts()
+    return decisive + informative
 
 
 def full_report(value=1.0, limit="cpu"):
@@ -47,6 +58,12 @@ class FiguresOfQ1(unittest.TestCase):
         self.assertGreaterEqual(len(items), 7)
         specs = {f["spec"] for f in analysis.FIGURES}
         self.assertEqual(set(items), specs)
+
+    def test_the_informative_figures_of_q1_are_informative_in_the_report(self):
+        _, informative = q1_parts()
+        self.assertTrue(informative)
+        marked = {f["spec"] for f in analysis.FIGURES if analysis.is_informative(f["key"])}
+        self.assertEqual(set(informative), marked)
 
     def test_a_report_without_a_figure_is_incomplete(self):
         report = full_report()
