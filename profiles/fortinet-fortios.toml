@@ -1,0 +1,31 @@
+# Fortinet FortiGate firewalls running FortiOS. Their product object identifiers lie below
+# 1.3.6.1.4.1.12356.101.1, as Datadog's BSD-licensed profile fortinet-fortigate.yaml lists them;
+# 12356 is IANA's number of Fortinet. A v2c community names a VDOM as community-vdom, as a
+# Fortinet knowledge base article on SNMP in VDOMs shows (https://community.fortinet.com/t5/
+# FortiGate/Technical-Tip-SNMP-monitoring-of-BGP-and-OSPF-neighbors-in/ta-p/192879).
+name = "fortinet-fortios"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "fortigate-system",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "FortiOS answers fgSysCpuUsage, fgSysMemUsage, and fgSysSesCount of FORTINET-FORTIGATE-MIB; the object identifiers come from Datadog's profile.",
+  "FortiOS 7.2 and later append an index extension to some tables of the standard MIBs; whether one the profile reads is among them is not known.",
+  "A FortiGate with several VDOMs answers without random noSuchInstance.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.12356.101.1"]
+
+[quirks]
+context = "{community}-{context}"

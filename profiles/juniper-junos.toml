@@ -1,0 +1,34 @@
+# Juniper devices running Junos: MX, EX, QFX, SRX, and ACX. Their product object identifiers lie
+# below jnxProductName (1.3.6.1.4.1.2636.1.1.1), as Datadog's BSD-licensed profiles juniper-*.yaml
+# list them; 2636 is IANA's number of Juniper. A v2c community names a routing instance as
+# instance@community, as Juniper's documentation of SNMP for routing instances says
+# (https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/
+# topic-map/configuring-snmp-for-routing-instances.html).
+name = "juniper-junos"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "processor-load",
+  "storage",
+  "bgp-peers",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "Junos answers hrProcessorLoad and hrStorageTable of HOST-RESOURCES-MIB; Datadog's Juniper profiles read them, no Juniper document was read.",
+  "Junos answers entPhysicalTable and ENTITY-SENSOR-MIB; its own jnxOperatingTable of JUNIPER-MIB is not read, since its MIB text was not at hand.",
+  "mib2d answers a walk of a large ifTable within the timeout.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.2636.1.1.1"]
+
+[quirks]
+context = "{context}@{community}"

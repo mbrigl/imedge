@@ -1,0 +1,36 @@
+# Cisco devices running IOS, and every Cisco device that no more specific profile claims. The
+# product object identifiers of IOS, IOS-XE, and some NX-OS devices all lie below ciscoProducts
+# (1.3.6.1.4.1.9.1), so cisco-ios-xe and cisco-nx-os tell theirs apart by the sysDescr. The
+# enterprise number 9 of Cisco is IANA's; the rest rests on the public Cisco MIBs. A v2c
+# community names a VLAN context as community@vlan, as Cisco's document 40367 on SNMP community
+# string indexing shows (https://www.cisco.com/c/en/us/support/docs/ip/
+# simple-network-management-protocol-snmp/40367-camsnmp40367.html).
+name = "cisco-ios"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "cisco-entity-sensors",
+  "cdp-config",
+  "cdp-neighbours",
+  "bgp-peers",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+  ["cisco-process-cpu", "cisco-cpu"],
+]
+device_checks = [
+  "An IOS device answers cpmCPUTotalTable of CISCO-PROCESS-MIB, or only the lcpu scalars of OLD-CISCO-CPU-MIB on old images.",
+  "Some subinterfaces of old images lack the 64-bit counters of ifXTable, so interface-traffic-32 runs there; which images do is not known.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.9"]
+
+[quirks]
+context = "{community}@{context}"

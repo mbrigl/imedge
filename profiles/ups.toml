@@ -1,0 +1,26 @@
+# UPS devices that report the root of UPS-MIB (RFC 1628) as their sysObjectID, as Datadog's
+# BSD-licensed profile generic-ups.yaml matches them. A UPS of a vendor with a profile of its own
+# matches that one.
+name = "ups"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "ups-battery",
+  "ups-output",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "Which network cards report 1.3.6.1.2.1.33 as their sysObjectID; Datadog's profile is the only source.",
+  "The card of a UPS has no ifXTable, so interface-traffic-32 runs.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.2.1.33"]

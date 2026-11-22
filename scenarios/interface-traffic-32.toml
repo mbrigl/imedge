@@ -1,0 +1,33 @@
+# The octets each interface received and sent, from the 32-bit counters of ifTable of IF-MIB
+# (RFC 2863), for a device whose 64-bit counters of ifXTable are missing or broken. It feeds the
+# metric of interface-traffic, and a device profile picks one of the two. Its values count as a
+# counter, which the metric store keeps as DERIVE with a minimum of 0: the poll after a wrap of
+# the 32-bit counter yields an unknown sample, not the rate across the wrap. That holds in a file
+# this scenario created. In a file the 64-bit scenario created, whose minimum is unknown, the step
+# down from the 64-bit total to the 32-bit one is a negative rate, and so is every later wrap.
+name = "interface-traffic-32"
+probe = "1.3.6.1.2.1.2.2.1.10" # ifInOctets
+index = [{ name = "if_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 15
+request = "table"
+
+[[fields]]
+name = "in_octets"
+raw = "1.3.6.1.2.1.2.2.1.10" # ifInOctets
+conversion = "integer"
+
+[[fields]]
+name = "out_octets"
+raw = "1.3.6.1.2.1.2.2.1.16" # ifOutOctets
+conversion = "integer"
+
+[[metrics]]
+name = "if_traffic"
+instance = "if_index"
+values = [
+  { name = "ifInOctets", field = "in_octets", type = "counter" },
+  { name = "ifOutOctets", field = "out_octets", type = "counter" },
+]

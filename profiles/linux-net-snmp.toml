@@ -1,0 +1,32 @@
+# Linux hosts with the agent of Net-SNMP, which reports linux (1.3.6.1.4.1.8072.3.2.10 of
+# NET-SNMP-TC) as the sysObjectID. Appliances built on Linux and Net-SNMP report it as well and
+# get this profile unless a profile of their own matches their sysDescr.
+name = "linux-net-snmp"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "interface-stack",
+  "ip-addresses",
+  "processor-load",
+  "storage",
+  "filesystems",
+  "processes",
+  "installed-software",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "Net-SNMP answers hrProcessorLoad, hrStorageTable, hrFSTable, hrSWRunTable, and hrSWInstalledTable with its default configuration on a current distribution.",
+  "A host with thousands of veth interfaces walks its ifTable within the timeout.",
+  "A volume larger than 2^31 allocation units overflows hrStorageSize.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.8072.3.2.10"]

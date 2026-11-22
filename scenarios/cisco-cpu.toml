@@ -1,6 +1,7 @@
 # The processor load of older Cisco devices, from the lcpu scalars of OLD-CISCO-CPU-MIB, in
 # percent. Newer devices report it in cpmCPUTotalTable of CISCO-PROCESS-MIB.
 name = "cisco-cpu"
+probe = "1.3.6.1.4.1.9.2.1.57" # avgBusy1
 
 [source]
 protocol = "snmp"

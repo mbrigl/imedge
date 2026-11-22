@@ -1,0 +1,39 @@
+# Cisco Nexus switches running NX-OS. Their product object identifiers lie below
+# cevChassisN... (1.3.6.1.4.1.9.12.3.1.3), as Datadog's BSD-licensed profile cisco-nexus.yaml
+# lists them, and for some older models below ciscoProducts, where the sysDescr tells NX-OS apart.
+name = "cisco-nx-os"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "cisco-entity-sensors",
+  "cdp-config",
+  "cdp-neighbours",
+  "bgp-peers",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+  ["cisco-process-cpu", "cisco-cpu"],
+]
+device_checks = [
+  "The sysObjectID of a Nexus 9000 lies below 1.3.6.1.4.1.9.12.3.1.3, as Datadog's profile lists it.",
+  "The sysDescr of an older Nexus whose sysObjectID lies below ciscoProducts contains NX-OS.",
+  "NX-OS answers cpmCPUTotalTable; it has no OLD-CISCO-CPU-MIB.",
+  "A switch with fabric extenders walks its entity tables within the timeout.",
+  "A v2c community names a context as community@context, as on IOS, once snmp-server mib community-map is configured.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.9.12.3.1.3"]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.9"]
+sys_descr = ["*NX-OS*"]
+
+[quirks]
+context = "{community}@{context}"

@@ -28,6 +28,11 @@ pub struct Definition {
     /// The fields whose change between two polls of a target raises an event.
     #[serde(default)]
     pub events: Vec<String>,
+    /// For a scenario of several vendor variants: an object identifier below which a target
+    /// that answers this variant holds an object, such as a column of its table. A device
+    /// profile picks the first variant whose probe the target answers.
+    #[serde(default)]
+    pub probe: Option<String>,
 }
 
 /// The protocol part of a definition.
@@ -400,6 +405,11 @@ impl Definition {
         if !snmp && !self.index.is_empty() {
             return Err("only an SNMP table has an index".into());
         }
-        Ok(())
+        match &self.probe {
+            Some(probe) if !snmp || oid_arcs(probe).is_none() => Err(format!(
+                "the probe `{probe}` is no object identifier of an SNMP scenario"
+            )),
+            _ => Ok(()),
+        }
     }
 }

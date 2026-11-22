@@ -1,0 +1,45 @@
+# The processor load of Cisco devices, from cpmCPUTotalTable of CISCO-PROCESS-MIB, in percent:
+# one row per processor, which entPhysicalTable of ENTITY-MIB names by its physical index. Older
+# devices report it in the lcpu scalars of OLD-CISCO-CPU-MIB instead (cisco-cpu).
+name = "cisco-process-cpu"
+probe = "1.3.6.1.4.1.9.9.109.1.1.1.1.7" # cpmCPUTotal1minRev
+index = [{ name = "cpu_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 60
+request = "table"
+
+[[fields]]
+name = "physical_index"
+raw = "1.3.6.1.4.1.9.9.109.1.1.1.1.2" # cpmCPUTotalPhysicalIndex, 0 where it names none
+conversion = "integer"
+
+[[fields]]
+name = "busy_5s"
+raw = "1.3.6.1.4.1.9.9.109.1.1.1.1.6" # cpmCPUTotal5secRev
+conversion = "integer"
+
+[[fields]]
+name = "busy_1min"
+raw = "1.3.6.1.4.1.9.9.109.1.1.1.1.7" # cpmCPUTotal1minRev
+conversion = "integer"
+
+[[fields]]
+name = "busy_5min"
+raw = "1.3.6.1.4.1.9.9.109.1.1.1.1.8" # cpmCPUTotal5minRev
+conversion = "integer"
+
+[[records]]
+type = "processor"
+key = ["cpu_index"]
+fields = ["physical_index"]
+
+[[metrics]]
+name = "cisco_cpu"
+instance = "cpu_index"
+values = [
+  { name = "busy5s", field = "busy_5s", type = "gauge" },
+  { name = "busy1min", field = "busy_1min", type = "gauge" },
+  { name = "busy5min", field = "busy_5min", type = "gauge" },
+]

@@ -1,0 +1,15 @@
+# The profile of every target that no other profile matches: the scenarios the scheduler of the
+# PHP node runs on every target, so that a device of a family without a profile is polled as the
+# PHP node polls it. It carries no quirk.
+name = "generic"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-traffic",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+]

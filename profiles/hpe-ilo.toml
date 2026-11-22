@@ -1,0 +1,29 @@
+# The iLO of HPE ProLiant servers. iLO 4 reports 1.3.6.1.4.1.232.9.4.10 as its sysObjectID, as
+# Datadog's BSD-licensed profile hp-ilo4.yaml matches it; the profile takes everything below
+# 1.3.6.1.4.1.232.9.4, assuming later iLOs follow. 232 is IANA's number of Compaq.
+name = "hpe-ilo"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "hpe-thermal",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "iLO 5 and iLO 6 report a sysObjectID below 1.3.6.1.4.1.232.9.4.",
+  "The iLO answers the cpqHeThermal scalars of CPQHLTH-MIB without the Agentless Management Service of the operating system.",
+  "The iLO answers getBulk requests of 10 rows faster than larger ones; the number is a guess.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.232.9.4"]
+
+[quirks]
+max_repetitions = 10

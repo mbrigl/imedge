@@ -1,23 +1,66 @@
 //! The golden files of the SNMP scenarios: each recorded walk, replayed through the scenarios'
 //! mapping, yields the measurements the PHP node took from the same walk, in metric, instance,
 //! tags, and the name, type, and value of each data source (ARC-protocol-neutral-scenarios). The
-//! inventory side, through the PHP-hub adapter, is the golden test of that adapter.
+//! inventory side, through the PHP-hub adapter, is the golden test of that adapter. The replay
+//! runs the scenarios of the device profile `generic`, which are those the PHP node runs on every
+//! target.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::SystemTime;
 
 use imedge_domain::recorded_walk::RecordedWalk;
-use imedge_domain::{EventState, MetricKind, Request, Scenario, scenario};
+use imedge_domain::{
+    DeviceIdentity, EventState, MetricKind, Profiles, RawValue, Request, Scenario, SnmpRequest,
+};
 use serde_json::{Value, json};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
 
 fn snmp_scenarios() -> Vec<Scenario> {
-    scenario::defined()
+    let generic = Profiles::embedded().get("generic").unwrap();
+    generic
+        .scenarios
+        .iter()
         .map(|name| Scenario::defined(name).unwrap())
-        .filter(|s| matches!(s.source.request, Request::Snmp(_)))
         .collect()
+}
+
+/// The scenarios of the profile the walk is classified to, with the variants whose probes the
+/// walk answers.
+fn profile_scenarios(walk: &RecordedWalk) -> (String, Vec<Scenario>) {
+    let raw = walk.answer(&SnmpRequest::Get(vec![
+        vec![1, 3, 6, 1, 2, 1, 1, 2, 0],
+        vec![1, 3, 6, 1, 2, 1, 1, 1, 0],
+    ]));
+    let mut identity = DeviceIdentity::default();
+    for (name, value) in raw {
+        match (name.as_str(), value) {
+            ("1.3.6.1.2.1.1.2.0", RawValue::ObjectIdentifier(oid)) => {
+                identity.sys_object_id = Some(oid);
+            }
+            ("1.3.6.1.2.1.1.1.0", RawValue::Octets(text)) => {
+                identity.sys_descr = Some(String::from_utf8_lossy(&text).into_owned());
+            }
+            _ => {}
+        }
+    }
+    let profile = Profiles::embedded().classify(&identity);
+    let answered: Vec<Vec<u32>> = profile
+        .probes()
+        .into_iter()
+        .filter(|probe| {
+            !walk
+                .answer(&SnmpRequest::Table(vec![probe.clone()]))
+                .is_empty()
+        })
+        .collect();
+    let scenarios = profile
+        .select(&answered)
+        .iter()
+        .map(|name| Scenario::defined(name).unwrap())
+        .collect();
+    (profile.name.clone(), scenarios)
 }
 
 fn kind(kind: MetricKind) -> &'static str {
@@ -28,11 +71,11 @@ fn kind(kind: MetricKind) -> &'static str {
     }
 }
 
-/// The measurements of every SNMP scenario on the walk, as the golden file writes them.
-fn replay(walk: &RecordedWalk) -> Vec<Value> {
+/// The measurements of the scenarios on the walk, as the golden file writes them.
+fn replay(walk: &RecordedWalk, scenarios: &[Scenario]) -> Vec<Value> {
     let target = "192.0.2.1:161".parse().unwrap();
     let mut out: BTreeMap<(String, String), Vec<Value>> = BTreeMap::new();
-    for scenario in snmp_scenarios() {
+    for scenario in scenarios {
         let Request::Snmp(request) = &scenario.source.request else {
             continue;
         };
@@ -105,8 +148,24 @@ fn every_recorded_walk_yields_the_measurements_of_the_php_node() {
             .join("walks")
             .join(file["walk"].as_str().unwrap());
         let walk = RecordedWalk::parse(&std::fs::read_to_string(walk_path).unwrap()).unwrap();
-        let got = replay(&walk);
+        let got = replay(&walk, &snmp_scenarios());
         let want = golden(&file);
+        // Through the profile the walk is classified to, the replay holds at least the PHP
+        // node's measurements: each value of each measured instance.
+        let (profile, scenarios) = profile_scenarios(&walk);
+        let through_profile = replay(&walk, &scenarios);
+        for w in &want {
+            let same = |g: &&Value| g["metric"] == w["metric"] && g["instance"] == w["instance"];
+            let values = through_profile.iter().find(same).map(|g| &g["values"]);
+            let held = w["values"].as_array().unwrap().iter().all(|v| {
+                values
+                    .and_then(Value::as_array)
+                    .is_some_and(|values| values.contains(v))
+            });
+            if !held {
+                failures.push(format!("{name}: the profile {profile} lacks {w:#?}"));
+            }
+        }
         let missing: Vec<&Value> = want.iter().filter(|w| !got.contains(w)).collect();
         let extra: Vec<&Value> = got.iter().filter(|g| !want.contains(g)).collect();
         if !(missing.is_empty() && extra.is_empty() && got.len() == want.len()) {

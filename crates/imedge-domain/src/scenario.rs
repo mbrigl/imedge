@@ -28,6 +28,9 @@ pub struct Scenario {
     pub source: Source,
     pub mapping: Mapping,
     pub destinations: Vec<Destination>,
+    /// The object identifier below which a target that answers this variant of a scenario holds
+    /// an object; a device profile probes it to pick a variant.
+    pub probe: Option<Vec<u32>>,
 }
 
 /// The protocol part of a scenario: which request, against which targets, how often (§1).
@@ -690,6 +693,7 @@ impl Scenario {
             },
             mapping: Mapping { fields, index },
             destinations,
+            probe: d.probe.as_deref().and_then(definition::oid_arcs),
         }
     }
 

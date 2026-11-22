@@ -1,0 +1,39 @@
+# The thermal condition of an HPE ProLiant server as its iLO reports it, from the cpqHeThermal
+# scalars of CPQHLTH-MIB; each a condition number. The object identifiers are those Datadog's
+# BSD-licensed SNMP profiles name (integrations-core, snmp/datadog_checks/snmp/data/
+# default_profiles/_hp-compaq-health.yaml); the MIB text itself was not read.
+name = "hpe-thermal"
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "get"
+
+[[fields]]
+name = "condition"
+raw = "1.3.6.1.4.1.232.6.2.6.1.0" # cpqHeThermalCondition
+conversion = "integer"
+
+[[fields]]
+name = "temperature"
+raw = "1.3.6.1.4.1.232.6.2.6.3.0" # cpqHeThermalTempStatus
+conversion = "integer"
+
+[[fields]]
+name = "system_fans"
+raw = "1.3.6.1.4.1.232.6.2.6.4.0" # cpqHeThermalSystemFanStatus
+conversion = "integer"
+
+[[fields]]
+name = "cpu_fans"
+raw = "1.3.6.1.4.1.232.6.2.6.5.0" # cpqHeThermalCpuFanStatus
+conversion = "integer"
+
+[[metrics]]
+name = "hpe_thermal"
+values = [
+  { name = "condition", field = "condition", type = "gauge" },
+  { name = "temperature", field = "temperature", type = "gauge" },
+  { name = "systemFans", field = "system_fans", type = "gauge" },
+  { name = "cpuFans", field = "cpu_fans", type = "gauge" },
+]

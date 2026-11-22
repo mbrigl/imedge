@@ -1,0 +1,53 @@
+# The state of a Dell server as its iDRAC reports it, from systemStateTable of IDRAC-MIB-SMIv2:
+# one row per chassis, each status an ObjectStatusEnum number. The object identifiers are those
+# Datadog's BSD-licensed SNMP profiles name (integrations-core, snmp/datadog_checks/snmp/data/
+# default_profiles/_dell-rac.yaml); the MIB text itself was not read.
+name = "idrac-system-state"
+index = [{ name = "chassis_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "chassis"
+raw = "1.3.6.1.4.1.674.10892.5.4.200.10.1.4" # systemStateChassisStatus
+conversion = "integer"
+
+[[fields]]
+name = "power_supplies"
+raw = "1.3.6.1.4.1.674.10892.5.4.200.10.1.9" # systemStatePowerSupplyStatusCombined
+conversion = "integer"
+
+[[fields]]
+name = "cooling_devices"
+raw = "1.3.6.1.4.1.674.10892.5.4.200.10.1.21" # systemStateCoolingDeviceStatusCombined
+conversion = "integer"
+
+[[fields]]
+name = "temperatures"
+raw = "1.3.6.1.4.1.674.10892.5.4.200.10.1.24" # systemStateTemperatureStatusCombined
+conversion = "integer"
+
+[[fields]]
+name = "memory_devices"
+raw = "1.3.6.1.4.1.674.10892.5.4.200.10.1.27" # systemStateMemoryDeviceStatusCombined
+conversion = "integer"
+
+[[fields]]
+name = "processors"
+raw = "1.3.6.1.4.1.674.10892.5.4.200.10.1.50" # systemStateProcessorDeviceStatusCombined
+conversion = "integer"
+
+[[metrics]]
+name = "idrac_system_state"
+instance = "chassis_index"
+values = [
+  { name = "chassis", field = "chassis", type = "gauge" },
+  { name = "powerSupplies", field = "power_supplies", type = "gauge" },
+  { name = "coolingDevices", field = "cooling_devices", type = "gauge" },
+  { name = "temperatures", field = "temperatures", type = "gauge" },
+  { name = "memoryDevices", field = "memory_devices", type = "gauge" },
+  { name = "processors", field = "processors", type = "gauge" },
+]

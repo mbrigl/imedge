@@ -1,41 +1,93 @@
-//! Refuses a scenario definition with an error before the crate compiles, naming the scenario
-//! (ARC-protocol-neutral-scenarios §5), and embeds every definition of `scenarios/` into the
-//! crate as `catalog.rs`. `IMEDGE_SCENARIOS_DIR` names another directory, for the test that a
-//! definition with an error fails the build.
+//! Refuses a scenario definition or a device profile with an error before the crate compiles,
+//! naming the scenario or the profile (ARC-protocol-neutral-scenarios §5), and embeds every
+//! definition of `scenarios/` into the crate as `catalog.rs` and every profile of `profiles/` as
+//! `profiles.rs`. `IMEDGE_SCENARIOS_DIR` and `IMEDGE_PROFILES_DIR` name other directories, for
+//! the tests that a file with an error fails the build and that a new profile file is recognised.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 #[path = "src/scenario/definition.rs"]
 #[allow(dead_code)]
 mod definition;
 
-fn main() {
-    println!("cargo::rerun-if-env-changed=IMEDGE_SCENARIOS_DIR");
-    let dir = env::var_os("IMEDGE_SCENARIOS_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios"),
+#[path = "src/profile/definition.rs"]
+#[allow(dead_code)]
+mod profile;
+
+/// The directory an environment variable names, or the one beside the workspace's crates.
+fn directory(variable: &str, default: &str) -> PathBuf {
+    println!("cargo::rerun-if-env-changed={variable}");
+    let dir = env::var_os(variable).map_or_else(
+        || {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(default)
+        },
         Into::into,
     );
     println!("cargo::rerun-if-changed={}", dir.display());
-    let mut files: Vec<_> = fs::read_dir(&dir)
+    dir
+}
+
+/// The TOML files of a directory, by name, with their text.
+fn files(dir: &Path) -> Vec<(String, PathBuf, String)> {
+    let mut paths: Vec<_> = fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|e| e == "toml"))
         .collect();
-    files.sort();
-    let mut catalog = String::from("/// Every scenario definition of `scenarios/`, by name.\n");
-    catalog.push_str("pub const DEFINITIONS: &[(&str, &str)] = &[\n");
-    for path in &files {
-        println!("cargo::rerun-if-changed={}", path.display());
-        let name = path.file_stem().unwrap().to_string_lossy();
-        let text = fs::read_to_string(path).unwrap();
-        if let Err(error) = definition::parse(&name, &text) {
-            panic!("{error} ({})", path.display());
-        }
-        let absolute = fs::canonicalize(path).unwrap();
-        catalog.push_str(&format!("    ({name:?}, include_str!({:?})),\n", absolute));
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            println!("cargo::rerun-if-changed={}", path.display());
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let text = fs::read_to_string(&path).unwrap();
+            (name, fs::canonicalize(&path).unwrap(), text)
+        })
+        .collect()
+}
+
+/// The Rust source of a list of embedded files.
+fn embedded(what: &str, files: &[(String, PathBuf, String)]) -> String {
+    let mut source = format!("/// Every {what}, by name.\n");
+    source.push_str("pub const DEFINITIONS: &[(&str, &str)] = &[\n");
+    for (name, path, _) in files {
+        source.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
     }
-    catalog.push_str("];\n");
-    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("catalog.rs");
-    fs::write(out, catalog).unwrap();
+    source.push_str("];\n");
+    source
+}
+
+fn main() {
+    let scenarios = files(&directory("IMEDGE_SCENARIOS_DIR", "scenarios"));
+    let mut facts = BTreeMap::new();
+    for (name, path, text) in &scenarios {
+        match definition::parse(name, text) {
+            Ok(d) => {
+                let snmp = matches!(d.source, definition::SourceDef::Snmp { .. });
+                let probe = d.probe.is_some();
+                facts.insert(name.clone(), profile::ScenarioFacts { snmp, probe });
+            }
+            Err(error) => panic!("{error} ({})", path.display()),
+        }
+    }
+    let profiles = files(&directory("IMEDGE_PROFILES_DIR", "profiles"));
+    let mut definitions = Vec::new();
+    for (name, path, text) in &profiles {
+        match profile::parse(name, text) {
+            Ok(d) => definitions.push(d),
+            Err(error) => panic!("{error} ({})", path.display()),
+        }
+    }
+    if let Err(error) = profile::check_catalogue(&definitions, &facts) {
+        panic!("{error}");
+    }
+    let out = Path::new(&env::var("OUT_DIR").unwrap()).to_owned();
+    let catalog = embedded("scenario definition of `scenarios/`", &scenarios);
+    fs::write(out.join("catalog.rs"), catalog).unwrap();
+    let catalog = embedded("device profile of `profiles/`", &profiles);
+    fs::write(out.join("profiles.rs"), catalog).unwrap();
 }

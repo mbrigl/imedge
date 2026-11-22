@@ -1,0 +1,27 @@
+# Arista switches running EOS. Their product object identifiers lie below
+# 1.3.6.1.4.1.30065.1, as Datadog's BSD-licensed profile arista-switch.yaml lists them; 30065 is
+# IANA's number of Arista.
+name = "arista-eos"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "processor-load",
+  "bgp-peers",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "EOS answers hrProcessorLoad; Datadog's walk arista-switch.snmprec holds it, with synthetic values.",
+  "EOS answers ENTITY-SENSOR-MIB for its temperatures and fans.",
+  "bgp-peers of BGP4-MIB shows a peer of a 4-byte AS as 23456; ARISTA-BGP4V2-MIB is left to the BGP4v2 ticket.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.30065.1"]

@@ -1,0 +1,27 @@
+# HPE Aruba switches running AOS-CX. Their product object identifiers lie below
+# 1.3.6.1.4.1.47196.4.1.1.1, as Datadog's BSD-licensed profile aruba-cx-switch.yaml lists them;
+# 47196 is IANA's number of Hewlett Packard Enterprise. Aruba switches of ArubaOS-S (ProCurve)
+# have no profile of their own and get the profile generic.
+name = "aruba-aos-cx"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "processor-load",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "AOS-CX answers hrProcessorLoad; Datadog's walk aruba-cx-switch.snmprec holds one row, with synthetic values.",
+  "AOS-CX 10.06 and later answer ENTITY-MIB and ENTITY-SENSOR-MIB; whether older releases do is not known.",
+  "A VSF stack or a VSX pair answers one physical entity per member.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.47196.4.1.1.1"]

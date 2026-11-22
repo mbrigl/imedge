@@ -1,0 +1,26 @@
+# The iDRAC of Dell PowerEdge servers. iDRAC 7 and later report a sysObjectID below
+# 1.3.6.1.4.1.674.10892.5, older DRACs one below 1.3.6.1.4.1.674.10892.2, as Datadog's
+# BSD-licensed profile idrac.yaml lists them; 674 is IANA's number of Dell.
+name = "dell-idrac"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "idrac-system-state",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "The iDRAC answers systemStateTable of IDRAC-MIB-SMIv2 with one row per chassis, indexed by the chassis alone.",
+  "The status numbers of systemStateTable are those of ObjectStatusEnum; the MIB text was not read.",
+  "An iDRAC 6 or older DRAC below 1.3.6.1.4.1.674.10892.2 answers IDRAC-MIB-SMIv2 at all.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.674.10892.5", "1.3.6.1.4.1.674.10892.2"]

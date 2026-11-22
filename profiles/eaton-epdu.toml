@@ -1,0 +1,28 @@
+# Eaton ePDU power distribution units. They report 1.3.6.1.4.1.534.6.6.7 as their sysObjectID, as
+# Datadog's BSD-licensed profile eaton-epdu.yaml matches them; 534 is IANA's number of Eaton.
+# The profile reads no power yet: inputPowerTable of EATON-EPDU-MIB holds up to four rows per
+# input (each phase and the total), and inputTotalPowerTable (1.3.6.1.4.1.534.6.6.7.3.5.1) is
+# indexed by the strapping index and the input, while a measured instance takes one field; and
+# the MIB writes a negative value for one that is not available, which no conversion leaves out
+# yet. A scenario of inputTotalPowerTable needs both first.
+name = "eaton-epdu"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+]
+device_checks = [
+  "The ePDU answers inputTotalPowerTable, indexed by the strapping index and the input.",
+  "Network-M2 cards and older ones answer the same tables.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.534.6.6.7"]

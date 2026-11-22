@@ -78,6 +78,8 @@ deny.toml             # the dependency gates of cargo deny (SEC-no-system-librar
 .cargo/               # cargo settings: the linker of the aarch64 release binary
 crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
 scenarios/            # the scenario definitions, checked when the domain crate builds
+profiles/             # the device profiles, checked against the scenarios when the domain crate
+                      # builds
 packaging/            # the RPM: spec file, systemd unit, tmpfiles entry, and its build script
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it

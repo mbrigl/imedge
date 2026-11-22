@@ -1,0 +1,33 @@
+# APC (Schneider Electric) UPS devices with a network management card. Their sysObjectID lies
+# below 1.3.6.1.4.1.318.1, as Datadog's BSD-licensed profile apc_ups.yaml matches it; 318 is
+# IANA's number of APC. The card serves PowerNet-MIB, and UPS-MIB where it is enabled; the probe
+# picks which battery scenario runs.
+name = "apc-ups"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+  "ups-output",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+  ["ups-battery", "apc-ups-battery"],
+]
+device_checks = [
+  "The card answers getBulk requests of 10 rows within 10 seconds, and fails or times out with larger ones; both numbers are a guess.",
+  "The card answers UPS-MIB only where RFC 1628 is enabled in its settings; otherwise apc-ups-battery runs.",
+  "The card has no ifXTable, so interface-traffic-32 runs.",
+  "APC PDUs and other APC devices below 1.3.6.1.4.1.318.1 get this profile too; for them the list of battery variants adds nothing, and a profile of their own would add their tables.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.318.1"]
+
+[quirks]
+max_repetitions = 10
+timeout = 10.0

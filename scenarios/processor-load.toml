@@ -1,0 +1,22 @@
+# The load of each processor of a device, from hrProcessorTable of HOST-RESOURCES-MIB (RFC 2790):
+# the percentage of the last minute in which the processor was not idle.
+name = "processor-load"
+probe = "1.3.6.1.2.1.25.3.3.1.2" # hrProcessorLoad
+index = [{ name = "device_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 60
+request = "table"
+
+[[fields]]
+name = "load"
+raw = "1.3.6.1.2.1.25.3.3.1.2" # hrProcessorLoad, percent
+conversion = "integer"
+
+[[metrics]]
+name = "processor_load"
+instance = "device_index"
+values = [
+  { name = "load", field = "load", type = "gauge" },
+]
