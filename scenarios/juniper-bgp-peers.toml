@@ -1,0 +1,104 @@
+# The BGP peers of a Junos router, from jnxBgpM2PeerTable of BGP4-V2-MIB-JUNIPER, Juniper's copy
+# of draft-ietf-idr-bgp4-mibv2-03 under jnxBgpM2 (1.3.6.1.4.1.2636.5.1.1, JUNIPER-EXPERIMENT-MIB):
+# IPv4 and IPv6 peers, with AS numbers of four octets. Its index has five parts: the routing
+# instance, then the local and the remote address, each an InetAddressType, a length, and its
+# octets. The event times and the counters augment the peer table and share its index. The
+# routing instance is Junos's number of it as text, since the MIB names no name for it; the
+# number 0 is taken as the default instance, master, which is a device check of the profile, as
+# is which Junos releases serve the table in full.
+name = "juniper-bgp-peers"
+probe = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.2" # jnxBgpM2PeerState
+index = [
+  { name = "routing_instance", kind = "integer", labels = { 0 = "default" } }, # jnxBgpM2PeerRoutingInstance
+  { name = "local_address", kind = "inet-address" }, # jnxBgpM2PeerLocalAddrType, jnxBgpM2PeerLocalAddr
+  { name = "remote_address", kind = "inet-address" }, # jnxBgpM2PeerRemoteAddrType, jnxBgpM2PeerRemoteAddr
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "identifier"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.1" # jnxBgpM2PeerIdentifier, four octets
+conversion = "ipv4"
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.2" # jnxBgpM2PeerState
+conversion = "label"
+labels = { 1 = "idle", 2 = "connect", 3 = "active", 4 = "opensent", 5 = "openconfirm", 6 = "established" }
+
+[[fields]]
+name = "admin_status"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.3" # jnxBgpM2PeerStatus
+conversion = "label"
+labels = { 1 = "halted", 2 = "running" }
+
+[[fields]]
+name = "negotiated_version"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.5" # jnxBgpM2PeerNegotiatedVersion
+conversion = "integer"
+
+[[fields]]
+name = "local_port"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.8" # jnxBgpM2PeerLocalPort
+conversion = "integer"
+
+[[fields]]
+name = "local_as"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.9" # jnxBgpM2PeerLocalAs
+conversion = "integer"
+
+[[fields]]
+name = "remote_port"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.12" # jnxBgpM2PeerRemotePort
+conversion = "integer"
+
+[[fields]]
+name = "remote_as"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.13" # jnxBgpM2PeerRemoteAs
+conversion = "integer"
+
+[[fields]]
+name = "as_trans"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.13" # jnxBgpM2PeerRemoteAs
+conversion = "flag"
+equals = 23456
+
+[[fields]]
+name = "established_time"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.4.1.1.1" # jnxBgpM2PeerFsmEstablishedTime, in seconds
+conversion = "integer"
+
+[[fields]]
+name = "in_updates"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.1.1.1" # jnxBgpM2PeerInUpdates
+conversion = "integer"
+
+[[fields]]
+name = "out_updates"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.1.1.2" # jnxBgpM2PeerOutUpdates
+conversion = "integer"
+
+[[fields]]
+name = "established_transitions"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.1.1.5" # jnxBgpM2PeerFsmEstablishedTrans
+conversion = "integer"
+
+[[records]]
+type = "bgp_peer"
+key = ["routing_instance", "remote_address"]
+fields = ["identifier", "state", "admin_status", "negotiated_version", "local_address", "local_port", "local_as", "remote_port", "remote_as", "as_trans"]
+constants = { source = "BGP4-V2-MIB-JUNIPER" }
+
+[[metrics]]
+name = "bgp_peer"
+instance = ["routing_instance", "remote_address"]
+values = [
+  { name = "inUpdates", field = "in_updates", type = "derive" },
+  { name = "outUpdates", field = "out_updates", type = "derive" },
+  { name = "establishedTransitions", field = "established_transitions", type = "derive" },
+  { name = "establishedTime", field = "established_time", type = "gauge" },
+]

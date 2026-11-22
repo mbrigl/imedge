@@ -1,0 +1,92 @@
+# The BGP peers of FRR and of VyOS, which runs FRR, from bgp4V2PeerTable of the BGP4V2-MIB that
+# FRR serves under 1.3.6.1.3.5.1, a copy of draft-ietf-idr-bgp4-mibv2-11 (FRR's
+# bgpd/bgp_snmp_bgp4v2.h and doc/user/snmp.rst, read as an interface description). IANA never
+# assigned that arc to the draft.
+#
+# FRR writes the remote address into the index with no length before its octets: the index is
+# the instance, which FRR keeps at 1, the InetAddressType, and 4 or 16 octets. The column
+# bgp4V2PeerInstance holds the id of the peer's VRF, 0 for the default VRF, so it is the routing
+# instance, as text, with 0 written default. FRR looks a peer up by its address across all VRFs, so of two peers with the same
+# address in two VRFs one is served; FRR's behaviour with VRFs other than the default is a device
+# check. FRR serves neither the counters nor the prefix gauges of the draft.
+name = "bgp4v2-draft-peers"
+probe = "1.3.6.1.3.5.1.1.2.1.13" # bgp4V2PeerState
+index = [
+  { name = "instance_index", kind = "integer" }, # bgp4V2PeerInstance
+  { name = "remote_address", kind = "inet-address-by-type" }, # bgp4V2PeerRemoteAddrType, bgp4V2PeerRemoteAddr
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "routing_instance"
+raw = "1.3.6.1.3.5.1.1.2.1.1" # bgp4V2PeerInstance, the VRF's id in FRR
+conversion = "decimal"
+labels = { 0 = "default" }
+
+[[fields]]
+name = "local_address"
+raw = "1.3.6.1.3.5.1.1.2.1.3" # bgp4V2PeerLocalAddr
+conversion = "inet-address"
+
+[[fields]]
+name = "local_port"
+raw = "1.3.6.1.3.5.1.1.2.1.6" # bgp4V2PeerLocalPort
+conversion = "integer"
+
+[[fields]]
+name = "local_as"
+raw = "1.3.6.1.3.5.1.1.2.1.7" # bgp4V2PeerLocalAs
+conversion = "integer"
+
+[[fields]]
+name = "remote_port"
+raw = "1.3.6.1.3.5.1.1.2.1.9" # bgp4V2PeerRemotePort
+conversion = "integer"
+
+[[fields]]
+name = "remote_as"
+raw = "1.3.6.1.3.5.1.1.2.1.10" # bgp4V2PeerRemoteAs
+conversion = "integer"
+
+[[fields]]
+name = "as_trans"
+raw = "1.3.6.1.3.5.1.1.2.1.10" # bgp4V2PeerRemoteAs
+conversion = "flag"
+equals = 23456
+
+[[fields]]
+name = "identifier"
+raw = "1.3.6.1.3.5.1.1.2.1.11" # bgp4V2PeerRemoteIdentifier, four octets
+conversion = "ipv4"
+
+[[fields]]
+name = "admin_status"
+raw = "1.3.6.1.3.5.1.1.2.1.12" # bgp4V2PeerAdminStatus
+conversion = "label"
+labels = { 1 = "halted", 2 = "running" }
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.3.5.1.1.2.1.13" # bgp4V2PeerState
+conversion = "label"
+labels = { 1 = "idle", 2 = "connect", 3 = "active", 4 = "opensent", 5 = "openconfirm", 6 = "established" }
+
+[[fields]]
+name = "established_time"
+raw = "1.3.6.1.3.5.1.1.4.1.1" # bgp4V2PeerFsmEstablishedTime, in seconds
+conversion = "integer"
+
+[[records]]
+type = "bgp_peer"
+key = ["routing_instance", "remote_address"]
+fields = ["identifier", "state", "admin_status", "local_address", "local_port", "local_as", "remote_port", "remote_as", "as_trans"]
+constants = { source = "BGP4V2-MIB" }
+
+[[metrics]]
+name = "bgp_peer"
+instance = ["routing_instance", "remote_address"]
+values = [{ name = "establishedTime", field = "established_time", type = "gauge" }]

@@ -1,0 +1,33 @@
+# The interfaces of each VRF of a Cisco router, from cvVrfInterfaceTable of CISCO-VRF-MIB
+# (1.3.6.1.4.1.9.9.711): indexed by cvVrfIndex and the interface's ifIndex, so a row finds its
+# VRF's name by joining cvVrfTable on cvVrfIndex.
+name = "cisco-vrf-interfaces"
+probe = "1.3.6.1.4.1.9.9.711.1.2.1.1.2" # cvVrfInterfaceType
+index = [
+  { name = "vrf_index", kind = "integer" }, # cvVrfIndex
+  { name = "if_index", kind = "integer" }, # cvVrfInterfaceIndex
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.4.1.9.9.711.1.2.1.1.2" # cvVrfInterfaceType
+conversion = "label"
+labels = { 1 = "vnet-trunk-subinterface", 2 = "vnet-edge", 3 = "vrf-edge" }
+
+# The VRF of a row: the row of cvVrfTable whose cvVrfIndex is the row's.
+[[joins]]
+on = "vrf_index"
+with = "vrf_index"
+index = [{ name = "vrf_index", kind = "integer" }] # cvVrfIndex
+fields = [{ name = "vrf", raw = "1.3.6.1.4.1.9.9.711.1.1.1.1.2", conversion = "text" }] # cvVrfName
+
+[[records]]
+type = "vrf_interface"
+key = ["vrf", "if_index"]
+fields = ["type"]
+constants = { source = "CISCO-VRF-MIB" }

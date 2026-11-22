@@ -1,0 +1,110 @@
+# The BGP peers of every VRF of a Cisco router, from cbgpPeer3Table of CISCO-BGP4-MIB
+# (1.3.6.1.4.1.9.9.187, cisco/cisco-mibs, added in revision 202004140000Z): IPv4 and IPv6 peers,
+# with AS numbers of four octets, indexed by the VRF's id. Cisco's MIB support list of the Nexus
+# 9000 names it from NX-OS 9.3(5); which IOS-XE releases serve it is a device check. The routing
+# instance of a peer is its VRF's name, cbgpPeer3VrfName; the id is kept beside it.
+name = "cisco-bgp-vrf-peers"
+probe = "1.3.6.1.4.1.9.9.187.1.2.9.1.5" # cbgpPeer3State
+index = [
+  { name = "routing_instance_id", kind = "integer" }, # cbgpPeer3VrfId
+  { name = "remote_address", kind = "inet-address" }, # cbgpPeer3Type, cbgpPeer3RemoteAddr
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "routing_instance"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.4" # cbgpPeer3VrfName
+conversion = "text"
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.5" # cbgpPeer3State
+conversion = "label"
+labels = { 1 = "idle", 2 = "connect", 3 = "active", 4 = "opensent", 5 = "openconfirm", 6 = "established" }
+
+[[fields]]
+name = "admin_status"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.6" # cbgpPeer3AdminStatus, stop(1) and start(2)
+conversion = "label"
+labels = { 1 = "halted", 2 = "running" }
+
+[[fields]]
+name = "negotiated_version"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.7" # cbgpPeer3NegotiatedVersion
+conversion = "integer"
+
+[[fields]]
+name = "local_address"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.8" # cbgpPeer3LocalAddr
+conversion = "inet-address"
+
+[[fields]]
+name = "local_port"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.9" # cbgpPeer3LocalPort
+conversion = "integer"
+
+[[fields]]
+name = "local_as"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.10" # cbgpPeer3LocalAs
+conversion = "integer"
+
+[[fields]]
+name = "remote_port"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.12" # cbgpPeer3RemotePort
+conversion = "integer"
+
+[[fields]]
+name = "remote_as"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.13" # cbgpPeer3RemoteAs
+conversion = "integer"
+
+[[fields]]
+name = "as_trans"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.13" # cbgpPeer3RemoteAs
+conversion = "flag"
+equals = 23456
+
+[[fields]]
+name = "identifier"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.14" # cbgpPeer3RemoteIdentifier
+conversion = "ipv4"
+
+[[fields]]
+name = "in_updates"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.15" # cbgpPeer3InUpdates
+conversion = "integer"
+
+[[fields]]
+name = "out_updates"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.16" # cbgpPeer3OutUpdates
+conversion = "integer"
+
+[[fields]]
+name = "established_transitions"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.20" # cbgpPeer3FsmEstablishedTransitions
+conversion = "integer"
+
+[[fields]]
+name = "established_time"
+raw = "1.3.6.1.4.1.9.9.187.1.2.9.1.21" # cbgpPeer3FsmEstablishedTime, in seconds
+conversion = "integer"
+
+[[records]]
+type = "bgp_peer"
+key = ["routing_instance", "remote_address"]
+fields = ["routing_instance_id", "identifier", "state", "admin_status", "negotiated_version", "local_address", "local_port", "local_as", "remote_port", "remote_as", "as_trans"]
+constants = { source = "CISCO-BGP4-MIB" }
+
+[[metrics]]
+name = "bgp_peer"
+instance = ["routing_instance", "remote_address"]
+values = [
+  { name = "inUpdates", field = "in_updates", type = "derive" },
+  { name = "outUpdates", field = "out_updates", type = "derive" },
+  { name = "establishedTransitions", field = "established_transitions", type = "derive" },
+  { name = "establishedTime", field = "established_time", type = "gauge" },
+]

@@ -1,12 +1,27 @@
 # The BGP peers of a router, from bgpPeerTable of BGP4-MIB (RFC 4273): IPv4 peers with AS
-# numbers of two octets.
+# numbers of two octets. The vendor scenarios of BGP4v2 and CISCO-BGP4-MIB come first where a
+# target answers them; this one is the fallback.
+#
+# RFC 4273 knows no routing instance. The collector asks each SNMP context of a target, as Cisco
+# serves a VRF's peers in the VRF's context, and the routing instance of a peer is the VRF of its
+# context, default for the default context. A peer of an AS of four octets shows AS_TRANS, 23456
+# (RFC 6793), which `as_trans` flags. The administrative status stop(1) and start(2) is written
+# halted and running, the words of the BGP4v2 scenarios, so that one word names one state.
 name = "bgp-peers"
+probe = "1.3.6.1.2.1.15.3.1.2" # bgpPeerState
 index = [{ name = "remote_address", kind = "ipv4" }]
 
 [source]
 protocol = "snmp"
 interval = 300
 request = "table"
+contexts = true
+
+[[fields]]
+name = "routing_instance"
+raw = "vrf"
+conversion = "text"
+empty = "default"
 
 [[fields]]
 name = "identifier"
@@ -23,7 +38,7 @@ labels = { 1 = "idle", 2 = "connect", 3 = "active", 4 = "opensent", 5 = "opencon
 name = "admin_status"
 raw = "1.3.6.1.2.1.15.3.1.3" # bgpPeerAdminStatus
 conversion = "label"
-labels = { 1 = "stop", 2 = "start" }
+labels = { 1 = "halted", 2 = "running" }
 
 [[fields]]
 name = "negotiated_version"
@@ -51,6 +66,12 @@ raw = "1.3.6.1.2.1.15.3.1.9" # bgpPeerRemoteAs
 conversion = "integer"
 
 [[fields]]
+name = "as_trans"
+raw = "1.3.6.1.2.1.15.3.1.9" # bgpPeerRemoteAs
+conversion = "flag"
+equals = 23456
+
+[[fields]]
 name = "in_updates"
 raw = "1.3.6.1.2.1.15.3.1.10" # bgpPeerInUpdates
 conversion = "integer"
@@ -72,12 +93,13 @@ conversion = "integer"
 
 [[records]]
 type = "bgp_peer"
-key = ["remote_address"]
-fields = ["identifier", "state", "admin_status", "negotiated_version", "local_address", "local_port", "remote_port", "remote_as"]
+key = ["routing_instance", "remote_address"]
+fields = ["identifier", "state", "admin_status", "negotiated_version", "local_address", "local_port", "remote_port", "remote_as", "as_trans"]
+constants = { source = "BGP4-MIB" }
 
 [[metrics]]
 name = "bgp_peer"
-instance = "remote_address"
+instance = ["routing_instance", "remote_address"]
 values = [
   { name = "inUpdates", field = "in_updates", type = "derive" },
   { name = "outUpdates", field = "out_updates", type = "derive" },

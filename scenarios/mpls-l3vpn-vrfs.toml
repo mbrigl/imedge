@@ -1,0 +1,35 @@
+# The VRFs of a router, from mplsL3VpnVrfTable of MPLS-L3VPN-STD-MIB (RFC 4382, under
+# mplsStdMIB of RFC 3811, transmission 166): indexed by the VRF's name, a length and its octets.
+# The route distinguisher is an octet string "as defined in RFC 4364"; that a device fills it
+# with text such as 65000:1 rather than the eight octets of RFC 4364 is a device check of the
+# profiles that run this scenario.
+name = "mpls-l3vpn-vrfs"
+probe = "1.3.6.1.2.1.10.166.11.1.2.2.1.6" # mplsL3VpnVrfOperStatus
+index = [{ name = "name", kind = "string" }] # mplsL3VpnVrfName
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "description"
+raw = "1.3.6.1.2.1.10.166.11.1.2.2.1.3" # mplsL3VpnVrfDescription
+conversion = "text"
+
+[[fields]]
+name = "route_distinguisher"
+raw = "1.3.6.1.2.1.10.166.11.1.2.2.1.4" # mplsL3VpnVrfRD
+conversion = "text"
+
+[[fields]]
+name = "status"
+raw = "1.3.6.1.2.1.10.166.11.1.2.2.1.6" # mplsL3VpnVrfOperStatus
+conversion = "label"
+labels = { 1 = "up", 2 = "down" }
+
+[[records]]
+type = "vrf"
+key = ["name"]
+fields = ["description", "route_distinguisher", "status"]
+constants = { source = "MPLS-L3VPN-STD-MIB" }

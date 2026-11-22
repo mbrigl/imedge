@@ -1,0 +1,71 @@
+# The prefixes of each address family of a Junos router's BGP peers, from
+# jnxBgpM2PrefixCountersTable of BGP4-V2-MIB-JUNIPER (1.3.6.1.4.1.2636.5.1.1). The table is
+# indexed by jnxBgpM2PeerIndex, the AFI, and the SAFI, so a row finds its peer by joining
+# jnxBgpM2PeerTable on that index. The AFI is coded as an InetAddressType, which equals the AFI of
+# IANA for IPv4 and IPv6 only; the SAFI is a number of IANA. Every counter is a Gauge32. The
+# routing instance reads as in juniper-bgp-peers, 0 as default.
+name = "juniper-bgp-address-families"
+probe = "1.3.6.1.4.1.2636.5.1.1.2.6.2.1.7" # jnxBgpM2PrefixInPrefixes
+index = [
+  { name = "peer_index", kind = "integer" }, # jnxBgpM2PeerIndex
+  { name = "afi", kind = "integer", labels = { 1 = "ipv4", 2 = "ipv6" } }, # jnxBgpM2PrefixCountersAfi
+  { name = "safi", kind = "integer", labels = { 1 = "unicast", 2 = "multicast", 4 = "labeled-unicast", 5 = "mcast-vpn", 65 = "vpls", 66 = "mdt", 70 = "evpn", 73 = "sr-policy", 128 = "vpn", 129 = "vpn-multicast", 132 = "route-target", 133 = "flowspec", 134 = "flowspec-vpn" } }, # jnxBgpM2PrefixCountersSafi
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "received"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.2.1.7" # jnxBgpM2PrefixInPrefixes
+conversion = "integer"
+
+[[fields]]
+name = "accepted"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.2.1.8" # jnxBgpM2PrefixInPrefixesAccepted
+conversion = "integer"
+
+[[fields]]
+name = "rejected"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.2.1.9" # jnxBgpM2PrefixInPrefixesRejected
+conversion = "integer"
+
+[[fields]]
+name = "advertised"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.2.1.10" # jnxBgpM2PrefixOutPrefixes
+conversion = "integer"
+
+[[fields]]
+name = "active"
+raw = "1.3.6.1.4.1.2636.5.1.1.2.6.2.1.11" # jnxBgpM2PrefixInPrefixesActive
+conversion = "integer"
+
+# The peer of a row: the row of jnxBgpM2PeerTable whose jnxBgpM2PeerIndex is the row's.
+[[joins]]
+on = "peer_index"
+with = "peer_index"
+index = [
+  { name = "routing_instance", kind = "integer", labels = { 0 = "default" } },
+  { name = "local_address", kind = "inet-address" },
+  { name = "remote_address", kind = "inet-address" },
+]
+fields = [{ name = "peer_index", raw = "1.3.6.1.4.1.2636.5.1.1.2.1.1.1.14", conversion = "integer" }] # jnxBgpM2PeerIndex
+
+[[records]]
+type = "bgp_peer_address_family"
+key = ["routing_instance", "remote_address", "afi", "safi"]
+fields = []
+constants = { source = "BGP4-V2-MIB-JUNIPER" }
+
+[[metrics]]
+name = "bgp_prefixes"
+instance = ["routing_instance", "remote_address", "afi", "safi"]
+values = [
+  { name = "received", field = "received", type = "gauge" },
+  { name = "accepted", field = "accepted", type = "gauge" },
+  { name = "rejected", field = "rejected", type = "gauge" },
+  { name = "advertised", field = "advertised", type = "gauge" },
+  { name = "active", field = "active", type = "gauge" },
+]

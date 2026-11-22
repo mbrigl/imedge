@@ -1,0 +1,56 @@
+# The prefixes of each address family of a Cisco router's BGP peers, from
+# cbgpPeer2AddrFamilyPrefixTable of CISCO-BGP4-MIB (1.3.6.1.4.1.9.9.187, cisco/cisco-mibs). The
+# table codes the AFI as an InetAddressType, which equals the AFI of IANA for IPv4 and IPv6 only;
+# its SAFI is CbgpSafi. Both are written as the names the BGP scenarios share. The MIB types the
+# accepted prefixes as Counter32, but the count is the prefixes a peer holds now, which falls as
+# well as rises, so the metric keeps it as a gauge, as it keeps the others; a counter would read a
+# fall as a wrap. Like cisco-bgp-peers, the collector asks each SNMP context of a target.
+name = "cisco-bgp-address-families"
+probe = "1.3.6.1.4.1.9.9.187.1.2.8.1.1" # cbgpPeer2AcceptedPrefixes
+index = [
+  { name = "remote_address", kind = "inet-address" }, # cbgpPeer2Type, cbgpPeer2RemoteAddr
+  { name = "afi", kind = "integer", labels = { 1 = "ipv4", 2 = "ipv6" } }, # cbgpPeer2AddrFamilyAfi
+  { name = "safi", kind = "integer", labels = { 1 = "unicast", 2 = "multicast", 3 = "unicast-and-multicast", 128 = "vpn" } }, # cbgpPeer2AddrFamilySafi
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+contexts = true
+
+[[fields]]
+name = "routing_instance"
+raw = "vrf"
+conversion = "text"
+empty = "default"
+
+[[fields]]
+name = "accepted"
+raw = "1.3.6.1.4.1.9.9.187.1.2.8.1.1" # cbgpPeer2AcceptedPrefixes, Counter32 kept as a gauge
+conversion = "integer"
+
+[[fields]]
+name = "rejected"
+raw = "1.3.6.1.4.1.9.9.187.1.2.8.1.2" # cbgpPeer2DeniedPrefixes, Gauge32
+conversion = "integer"
+
+[[fields]]
+name = "advertised"
+raw = "1.3.6.1.4.1.9.9.187.1.2.8.1.6" # cbgpPeer2AdvertisedPrefixes, Gauge32
+conversion = "integer"
+
+[[records]]
+type = "bgp_peer_address_family"
+key = ["routing_instance", "remote_address", "afi", "safi"]
+fields = []
+constants = { source = "CISCO-BGP4-MIB" }
+
+[[metrics]]
+name = "bgp_prefixes"
+instance = ["routing_instance", "remote_address", "afi", "safi"]
+values = [
+  { name = "accepted", field = "accepted", type = "gauge" },
+  { name = "rejected", field = "rejected", type = "gauge" },
+  { name = "advertised", field = "advertised", type = "gauge" },
+]

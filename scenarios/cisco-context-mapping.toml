@@ -1,0 +1,24 @@
+# The SNMP contexts of a Cisco device and the VRF each one maps to, from cContextMappingTable of
+# CISCO-CONTEXT-MAPPING-MIB (1.3.6.1.4.1.9.9.468, cisco/cisco-mibs): indexed by the context's
+# name, a length and its octets. It yields a record of each context with its VRF, and the
+# collector asks each context of a VRF, over SNMPv3, for the scenarios that ask every context of a
+# target. A context that maps to no VRF, such as one of a bridge domain, has an empty VRF name.
+name = "cisco-context-mapping"
+probe = "1.3.6.1.4.1.9.9.468.1.1.1.2" # cContextMappingVrfName
+index = [{ name = "snmp_context", kind = "string" }] # cContextMappingVacmContextName
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "vrf"
+raw = "1.3.6.1.4.1.9.9.468.1.1.1.2" # cContextMappingVrfName
+conversion = "text"
+
+[[records]]
+type = "snmp_context"
+key = ["snmp_context"]
+fields = ["vrf"]
+constants = { source = "CISCO-CONTEXT-MAPPING-MIB" }
