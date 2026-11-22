@@ -1,0 +1,30 @@
+# Huawei routers and switches running VRP. Their product object identifiers lie below
+# 1.3.6.1.4.1.2011.2, as Datadog's BSD-licensed profile huawei.yaml lists them; 2011 is IANA's
+# number of Huawei. HUAWEI-BGP-VPN-MIB carries the BGP peers with the VRF's name as a column.
+name = "huawei-vrp"
+scenarios = [
+  "system-info",
+  "interface-config",
+  "interface-status",
+  "interface-packets",
+  "interface-errors",
+  "physical-entities",
+  "entity-interfaces",
+  "entity-sensors",
+]
+variants = [
+  ["interface-traffic", "interface-traffic-32"],
+  ["huawei-bgp-peers", "bgp-peers"],
+  ["mpls-l3vpn-vrfs"],
+  ["mpls-l3vpn-vrf-interfaces"],
+]
+device_checks = [
+  "The sysObjectID of a VRP device lies below 1.3.6.1.4.1.2011.2, as Datadog's profile lists it.",
+  "VRP serves hwBgpPeerAddrFamilyTable, hwBgpPeerTable, and hwBgpPeerRouteTable of HUAWEI-BGP-VPN-MIB.",
+  "hwBgpPeerFsmEstablishedTime holds the seconds since the session came up; the MIB describes it in the words of a counter of sessions.",
+  "hwBgpPeerVrfName of the public instance is empty, which the scenario writes default, as every BGP scenario names the default VRF.",
+  "VRP serves mplsL3VpnVrfTable and mplsL3VpnIfConfTable of MPLS-L3VPN-STD-MIB for its VPN instances.",
+]
+
+[[match]]
+sys_object_id = ["1.3.6.1.4.1.2011.2"]

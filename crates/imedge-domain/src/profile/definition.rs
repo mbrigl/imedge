@@ -24,7 +24,8 @@ pub struct ProfileDef {
     #[serde(default)]
     pub scenarios: Vec<String>,
     /// Lists of vendor variants of a scenario: of each list, the first variant whose probe the
-    /// target answers runs on it.
+    /// target answers runs on it. A list of one runs its scenario where the target answers its
+    /// probe.
     #[serde(default)]
     pub variants: Vec<Vec<String>>,
     /// What a real device of the family has to confirm, where the profile rests on a guess.
@@ -198,8 +199,8 @@ impl ProfileDef {
         if named.is_empty() {
             return Err("the profile names no scenario".into());
         }
-        if self.variants.iter().any(|v| v.len() < 2) {
-            return Err("a list of variants names two scenarios at least".into());
+        if self.variants.iter().any(Vec::is_empty) {
+            return Err("a list of variants names no scenario".into());
         }
         self.check_quirks()?;
         if self.name != GENERIC && self.device_checks.is_empty() && self.confirmed_by.is_empty() {

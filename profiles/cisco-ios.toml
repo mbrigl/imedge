@@ -18,15 +18,23 @@ scenarios = [
   "cisco-entity-sensors",
   "cdp-config",
   "cdp-neighbours",
-  "bgp-peers",
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
   ["cisco-process-cpu", "cisco-cpu"],
+  ["cisco-bgp-peers", "bgp-peers"],
+  ["cisco-bgp-address-families"],
+  ["mpls-l3vpn-vrfs", "cisco-vrfs"],
+  ["mpls-l3vpn-vrf-interfaces", "cisco-vrf-interfaces"],
+  ["cisco-context-mapping"],
 ]
 device_checks = [
   "An IOS device answers cpmCPUTotalTable of CISCO-PROCESS-MIB, or only the lcpu scalars of OLD-CISCO-CPU-MIB on old images.",
   "Some subinterfaces of old images lack the 64-bit counters of ifXTable, so interface-traffic-32 runs there; which images do is not known.",
+  "A Cisco agent serves bgpPeerTable and cbgpPeer2Table of each VRF in the SNMP context mapped to it, and cContextMappingTable names those contexts.",
+  "The node asks the contexts of VRFs over SNMPv3 only. Whether an SNMPv2c community of the rule community@context, or one that snmp-server community-map maps, reads a VRF's context decides whether the rule may serve the contexts of VRFs.",
+  "mplsL3VpnVrfRD holds a route distinguisher as text such as 65000:1, not as the eight octets of RFC 4364.",
+  "A VRF-lite VRF without a route distinguisher appears in mplsL3VpnVrfTable, or only in cvVrfTable where the image serves CISCO-VRF-MIB.",
 ]
 
 [[match]]

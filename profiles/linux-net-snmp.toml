@@ -21,11 +21,14 @@ scenarios = [
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
+  ["bgp4v2-draft-peers", "bgp-peers"],
 ]
 device_checks = [
   "Net-SNMP answers hrProcessorLoad, hrStorageTable, hrFSTable, hrSWRunTable, and hrSWInstalledTable with its default configuration on a current distribution.",
   "A host with thousands of veth interfaces walks its ifTable within the timeout.",
   "A volume larger than 2^31 allocation units overflows hrStorageSize.",
+  "FRR 8.5 or later with bgpd's SNMP module and Net-SNMP's AgentX serves bgp4V2PeerTable under 1.3.6.1.3.5.1, with the index FRR's documentation shows.",
+  "FRR serves the peers of a VRF other than the default in bgp4V2PeerTable, with the VRF's id in bgp4V2PeerInstance, and of two peers of one address in two VRFs only one.",
 ]
 
 [[match]]

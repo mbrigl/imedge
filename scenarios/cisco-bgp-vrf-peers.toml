@@ -1,10 +1,13 @@
 # The BGP peers of every VRF of a Cisco router, from cbgpPeer3Table of CISCO-BGP4-MIB
 # (1.3.6.1.4.1.9.9.187, cisco/cisco-mibs, added in revision 202004140000Z): IPv4 and IPv6 peers,
-# with AS numbers of four octets, indexed by the VRF's id. Cisco's MIB support list of the Nexus
-# 9000 names it from NX-OS 9.3(5); which IOS-XE releases serve it is a device check. The routing
-# instance of a peer is its VRF's name, cbgpPeer3VrfName; the id is kept beside it.
+# with AS numbers of four octets, indexed by the VRF's id. The routing instance of a peer is its
+# VRF's name, cbgpPeer3VrfName; the id is kept beside it. Cisco's MIB support list of the Nexus
+# 9000 (cisco/cisco-mibs) names the columns from cbgpPeer3LocalIdentifier (11) on from NX-OS
+# 9.3(5), but not cbgpPeer3VrfName (4) to cbgpPeer3LocalAs (10); the probe is a column it names.
+# Without cbgpPeer3VrfName a row lacks its key and yields no record, so that NX-OS serves it is a
+# device check of the profile, as is which IOS-XE releases serve the table at all.
 name = "cisco-bgp-vrf-peers"
-probe = "1.3.6.1.4.1.9.9.187.1.2.9.1.5" # cbgpPeer3State
+probe = "1.3.6.1.4.1.9.9.187.1.2.9.1.13" # cbgpPeer3RemoteAs
 index = [
   { name = "routing_instance_id", kind = "integer" }, # cbgpPeer3VrfId
   { name = "remote_address", kind = "inet-address" }, # cbgpPeer3Type, cbgpPeer3RemoteAddr

@@ -93,10 +93,23 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
         .unwrap()
         .probe
         .unwrap();
-    assert_eq!(
-        profile.probes(),
-        [hc.clone(), low.clone(), process.clone(), old.clone()]
+    // The probes of the lists of traffic and CPU come first, those of BGP and VRF after them.
+    let probe = |name: &str| Scenario::defined(name).unwrap().probe.unwrap();
+    let mut expected = vec![hc.clone(), low.clone(), process.clone(), old.clone()];
+    expected.extend(
+        [
+            "cisco-bgp-peers",
+            "bgp-peers",
+            "cisco-bgp-address-families",
+            "mpls-l3vpn-vrfs",
+            "cisco-vrfs",
+            "mpls-l3vpn-vrf-interfaces",
+            "cisco-vrf-interfaces",
+            "cisco-context-mapping",
+        ]
+        .map(probe),
     );
+    assert_eq!(profile.probes(), expected);
 
     let variants = |answered: &[Vec<u32>]| -> Vec<String> {
         let all = profile.select(answered);
@@ -136,6 +149,19 @@ fn every_profile_names_defined_scenarios_and_the_checks_a_guess_needs() {
             );
         }
     }
+}
+
+#[test]
+fn a_list_of_variants_that_names_no_scenario_is_refused() {
+    let text = "name = \"acme\"\nscenarios = [\"system-info\"]\nvariants = [[]]\n\
+                device_checks = [\"Acme answers IF-MIB.\"]\n\
+                [[match]]\nsys_object_id = [\"1.3.6.1.4.1.99999\"]\n";
+    let error = check_profile("acme", text).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the profile acme: a list of variants names no scenario"
+    );
+    check_profile("acme", &text.replace("[[]]", "[[\"bgp-peers\"]]")).unwrap();
 }
 
 #[test]
@@ -282,9 +308,17 @@ fn yields(scenario: &Scenario, walk: &RecordedWalk) -> usize {
 }
 
 /// The variants some test walks pick, since they lack the table of the first: an old IOS image,
-/// UPS cards without ifXTable, and an APC card without UPS-MIB.
+/// UPS cards without ifXTable, and an APC card without UPS-MIB; and the BGP scenario of each
+/// router's vendor MIB, which the walk answers besides BGP4-MIB.
 const VARIANTS_OF_THE_WALKS: &[(&str, &str)] = &[
     ("cisco-ios", "cisco-cpu"),
+    ("cisco-ios", "cisco-bgp-peers"),
+    ("cisco-ios-xe", "cisco-bgp-vrf-peers"),
+    ("cisco-nx-os", "cisco-bgp-vrf-peers"),
+    ("juniper-junos", "juniper-bgp-peers"),
+    ("arista-eos", "arista-bgp-peers"),
+    ("linux-net-snmp", "bgp4v2-draft-peers"),
+    ("huawei-vrp", "huawei-bgp-peers"),
     ("cisco-ios-xe", "cisco-process-cpu"),
     ("cisco-nx-os", "interface-traffic"),
     ("ups", "interface-traffic-32"),
@@ -380,6 +414,7 @@ const DATADOG: &[(&str, &str, &[&str])] = &[
     ("eaton-epdu", "eaton-epdu", &[]),
     ("_generic-ups", "generic", &["ups-battery", "ups-output"]),
     ("generic-ups", "ups", &[]),
+    ("huawei-routers", "huawei-vrp", &[]),
 ];
 
 // Verifies: ARC-protocol-neutral-scenarios
@@ -401,5 +436,43 @@ fn the_walks_of_datadog_are_classified_and_feed_the_scenarios_of_their_vendor_mi
                 "{file}: {name} yields nothing"
             );
         }
+    }
+}
+
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn the_bgp_rows_of_datadog_have_the_index_of_their_mib_but_no_address_that_decodes() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/profiles/datadog");
+    for (file, scenario, rows) in [
+        ("arista-switch", "arista-bgp-peers", 2),
+        ("arista-switch", "arista-bgp-address-families", 2),
+        ("huawei-routers", "huawei-bgp-peers", 2),
+    ] {
+        let text = std::fs::read_to_string(dir.join(format!("{file}.snmprec"))).unwrap();
+        let walk = RecordedWalk::parse(&text).unwrap();
+        let scenario = Scenario::defined(scenario).unwrap();
+        let Request::Snmp(request) = &scenario.source.request else {
+            unreachable!("BGP scenarios are SNMP scenarios")
+        };
+        let raw = walk.answer(request);
+        // The walk holds rows of the scenario's columns, but in place of an address each index
+        // holds a random phrase of a length that no InetAddressType has, so no row decodes and
+        // the scenario yields nothing rather than a wrong peer.
+        let probe = scenario.probe.clone().unwrap();
+        assert_eq!(
+            raw.iter()
+                .filter(|(name, _)| name.starts_with(&format!(
+                    "{}.",
+                    probe
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(".")
+                )))
+                .count(),
+            rows,
+            "{file}: {scenario:?}"
+        );
+        assert_eq!(yields(&scenario, &walk), 0, "{file}");
     }
 }

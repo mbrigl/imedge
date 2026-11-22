@@ -16,11 +16,15 @@ scenarios = [
   "cisco-entity-sensors",
   "cdp-config",
   "cdp-neighbours",
-  "bgp-peers",
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
   ["cisco-process-cpu", "cisco-cpu"],
+  ["cisco-bgp-vrf-peers", "cisco-bgp-peers", "bgp-peers"],
+  ["cisco-bgp-address-families"],
+  ["mpls-l3vpn-vrfs", "cisco-vrfs"],
+  ["mpls-l3vpn-vrf-interfaces", "cisco-vrf-interfaces"],
+  ["cisco-context-mapping"],
 ]
 device_checks = [
   "The sysDescr of IOS-XE 16 and 17 contains IOS-XE, IOS XE, or IOSXE (such as the image CAT9K_IOSXE).",
@@ -28,6 +32,11 @@ device_checks = [
   "A Catalyst 9000 walks its interface tables within the timeout with 25 rows per getBulk request.",
   "A stack answers one physical entity per member, and entity-interfaces maps the ports of every member.",
   "A v2c community names a VLAN or VRF context as community@context once snmp-server community-map or a context is configured.",
+  "IOS-XE 17 serves cbgpPeer3Table with cbgpPeer3VrfName; where it does not, the peers of a VRF come from cbgpPeer2Table or bgpPeerTable in the VRF's SNMP context.",
+  "A Cisco agent serves bgpPeerTable and cbgpPeer2Table of each VRF in the SNMP context mapped to it, and cContextMappingTable names those contexts.",
+  "The node asks the contexts of VRFs over SNMPv3 only. Whether an SNMPv2c community of the rule community@context, or one that snmp-server community-map maps, reads a VRF's context decides whether the rule may serve the contexts of VRFs.",
+  "mplsL3VpnVrfRD holds a route distinguisher as text such as 65000:1, not as the eight octets of RFC 4364.",
+  "A VRF-lite VRF without a route distinguisher appears in mplsL3VpnVrfTable, or only in cvVrfTable where the image serves CISCO-VRF-MIB.",
 ]
 
 [[match]]

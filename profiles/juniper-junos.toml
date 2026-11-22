@@ -16,15 +16,22 @@ scenarios = [
   "entity-sensors",
   "processor-load",
   "storage",
-  "bgp-peers",
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
+  ["juniper-bgp-peers", "bgp-peers"],
+  ["juniper-bgp-address-families"],
+  ["mpls-l3vpn-vrfs"],
+  ["mpls-l3vpn-vrf-interfaces"],
 ]
 device_checks = [
   "Junos answers hrProcessorLoad and hrStorageTable of HOST-RESOURCES-MIB; Datadog's Juniper profiles read them, no Juniper document was read.",
   "Junos answers entPhysicalTable and ENTITY-SENSOR-MIB; its own jnxOperatingTable of JUNIPER-MIB is not read, since its MIB text was not at hand.",
   "mib2d answers a walk of a large ifTable within the timeout.",
+  "A current Junos serves jnxBgpM2PeerTable and jnxBgpM2PrefixCountersTable in full; Junos 12.3 documented only the prefix objects as supported.",
+  "jnxBgpM2PeerRoutingInstance numbers the routing instance, and master is 0, which the scenarios write default; how to find an instance's name is not documented.",
+  "The node asks no routing instance over SNMPv2c as instance@community; whether that reads an instance's tables, and where the names of the instances come from, is for the real device.",
+  "Junos serves mplsL3VpnVrfTable for its routing instances of type vrf.",
 ]
 
 [[match]]
