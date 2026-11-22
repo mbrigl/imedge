@@ -19,8 +19,8 @@ We will base the Dev Container on the Rust image of Dev Containers and run test 
 processes inside it.
 
 1. The image is `mcr.microsoft.com/devcontainers/rust` on its major version tag with Debian trixie.
-2. The postCreateCommand installs musl-tools, rrdtool, rrdcached, snmp, mariadb-server, pipx,
-   and shellcheck from the Debian archive.
+2. The postCreateCommand installs musl-tools, clang, rrdtool, rrdcached, snmp, mariadb-server,
+   pipx, and shellcheck from the Debian archive.
 3. The PHP node, its Redis instances, and its PHP runtime run inside the container for the
    baseline and the comparison tests.
 4. The postCreateCommand installs snmpsim with pipx and cargo-deny with Cargo.
