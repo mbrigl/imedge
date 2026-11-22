@@ -1,9 +1,12 @@
 //! Everything an edge node does only for the PHP hub (ARC-php-hub-rows-in-adapter). This first
 //! part translates inventory records of the domain into the change stream entries the PHP hub
 //! writes into its central schema (§2): the translation is data, `translation.toml`, and the
-//! checksum is the hub's, the SHA-1 of the row's JSON.
+//! checksum is the hub's, the SHA-1 of the row's JSON. `mesh` holds the routing messages and the
+//! peer types of the PHP mesh (§3).
 
 use std::fmt::Write as _;
+
+pub mod mesh;
 
 // The adapter answers the hub's calls through the use cases of the application crate as the
 // ticket of each call adds it (§5); the records it translates come from the domain.

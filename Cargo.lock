@@ -339,6 +339,7 @@ version = "0.1.0"
 dependencies = [
  "imedge-app",
  "imedge-domain",
+ "imedge-wire",
  "serde",
  "serde_json",
  "sha1",
