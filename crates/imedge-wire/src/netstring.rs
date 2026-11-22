@@ -48,6 +48,20 @@ pub fn frame(payload: &[u8]) -> Vec<u8> {
 /// When the buffer does not start with a valid length, or a payload is not ended by a comma.
 /// The stream cannot be read further then.
 pub fn unframe(buffer: &mut Vec<u8>) -> Result<Option<Vec<u8>>, FrameError> {
+    let Some((payload, end)) = locate(buffer)? else {
+        return Ok(None);
+    };
+    let payload = buffer[payload].to_vec();
+    buffer.drain(..end);
+    Ok(Some(payload))
+}
+
+/// Finds the first complete netstring at the front of `buffer`: the range of its payload and the
+/// number of bytes the whole frame takes, or `None` while the frame is not complete.
+///
+/// # Errors
+/// As [`unframe`].
+pub fn locate(buffer: &[u8]) -> Result<Option<(std::ops::Range<usize>, usize)>, FrameError> {
     let window = &buffer[..buffer.len().min(MAX_LENGTH_DIGITS + 1)];
     let Some(colon) = window.iter().position(|&b| b == b':') else {
         if buffer.len() > MAX_LENGTH_DIGITS || !buffer.iter().all(u8::is_ascii_digit) {
@@ -70,9 +84,7 @@ pub fn unframe(buffer: &mut Vec<u8>) -> Result<Option<Vec<u8>>, FrameError> {
     if buffer[end] != b',' {
         return Err(FrameError::Comma);
     }
-    let payload = buffer[colon + 1..end].to_vec();
-    buffer.drain(..=end);
-    Ok(Some(payload))
+    Ok(Some((colon + 1..end, end + 1)))
 }
 
 #[cfg(test)]

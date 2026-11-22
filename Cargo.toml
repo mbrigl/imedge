@@ -19,6 +19,7 @@ imedge-adapter-systemd = { path = "crates/imedge-adapter-systemd" }
 imedge-adapter-tcp = { path = "crates/imedge-adapter-tcp" }
 imedge-adapter-icmp = { path = "crates/imedge-adapter-icmp" }
 imedge-wire = { path = "crates/imedge-wire" }
+bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",
   "derive",
@@ -33,6 +34,7 @@ signal-hook = { version = "0.4", default-features = false, features = ["iterator
 thiserror = "2"
 tokio = { version = "1", default-features = false }
 toml = "1"
+tokio-util = { version = "0.7", default-features = false, features = ["codec"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false }
 uuid = { version = "1", features = ["serde"] }

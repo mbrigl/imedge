@@ -425,7 +425,9 @@ dependencies = [
 name = "imedge-wire"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "serde_json",
+ "tokio-util",
 ]
 
 [[package]]
@@ -785,6 +787,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "libc",
  "pin-project-lite",
  "tokio",
 ]
