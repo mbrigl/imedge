@@ -32,7 +32,13 @@ toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# The tracer bullet of the hub link wires these in its test alone, so the release binaries carry
+# no TLS yet.
+imedge-adapter-php-hub.workspace = true
+imedge-adapter-pki.workspace = true
+imedge-wire.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [lints]
 workspace = true

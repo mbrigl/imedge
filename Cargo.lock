@@ -578,13 +578,17 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "imedge-adapter-icmp",
+ "imedge-adapter-php-hub",
+ "imedge-adapter-pki",
  "imedge-adapter-systemd",
  "imedge-adapter-tcp",
  "imedge-app",
  "imedge-domain",
+ "imedge-wire",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "toml",
  "uuid",
 ]

@@ -19,6 +19,8 @@ imedge-adapter-systemd = { path = "crates/imedge-adapter-systemd" }
 imedge-adapter-tcp = { path = "crates/imedge-adapter-tcp" }
 imedge-adapter-icmp = { path = "crates/imedge-adapter-icmp" }
 imedge-wire = { path = "crates/imedge-wire" }
+imedge-adapter-pki = { path = "crates/imedge-adapter-pki" }
+imedge-adapter-php-hub = { path = "crates/imedge-adapter-php-hub" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",
