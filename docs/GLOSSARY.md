@@ -79,10 +79,21 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Variant** — One of several scenarios that read the same thing from different vendor MIBs. A
   variant declares a probe, an object identifier below which a target that answers the variant
   holds an object; a device profile runs the first variant of a list whose probe the target
-  answers to a getNext.
+  answers to a getNext. A list of one runs its scenario where the target answers the probe.
 - **Quirk** — A way a device family departs from the defaults of a node, carried by its device
   profile: the rows of a getBulk request, the timeout, or the rule by which a community names an
   SNMP context.
+- **SNMP context** — A part of the objects of a target that a request names besides the default
+  one: by its context name in SNMPv3, by a community the device profile's rule writes in SNMPv1
+  and SNMPv2c. A Cisco device serves the tables of a VRF in a context of its own; a node asks
+  those over SNMPv3 only.
+- **VRF** — A routing table of a device apart from its global one, with its own interfaces and
+  BGP peers; Junos configures it as an instance of type vrf, Huawei as a VPN instance.
+- **Routing instance** — The part of a BGP peer's key that tells the VRF it belongs to, as text:
+  the VRF's name where the source names it, the source's number of the VRF otherwise, and
+  `default` for the default VRF in every source.
+- **Join** — The part of a scenario's mapping that adds to a row of a table the fields of the row
+  of a further table whose field matches, such as the peer of a prefix counter.
 - **Source** — The protocol part of a scenario: which request or subscription, against what, how
   often.
 - **Mapping** — The part of a scenario that turns raw values into fields, including conversions.
