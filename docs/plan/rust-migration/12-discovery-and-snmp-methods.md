@@ -60,6 +60,14 @@ commits, and the test fixture keeps working around it.
       it.
 - [ ] Given credentials received from the PHP hub, when the node's state store file and logs are
       searched for a secret, then it is not found in plain text.
+- [ ] Given an SNMPv3 target whose `snmp_context` records name contexts of VRFs, when the node
+      polls it again, then it feeds those records into `SnmpPollCollector::with_contexts` and
+      reads each context for the scenarios that ask every context. An SNMPv1 or SNMPv2c target
+      reads its default context alone, by the maintainer's decision of 2026-11-22.
+- [ ] Given a Junos target, whose routing instances a community names as `instance@community`,
+      and a FortiGate, whose VDOMs a community suffix names, when the node plans them, then it
+      learns the names of their instances and VDOMs from a source the ticket names, such as a
+      table of the device or the configuration, and keeps them as contexts of the target.
 
 ## Read first
 

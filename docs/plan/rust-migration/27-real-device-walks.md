@@ -33,6 +33,10 @@ devices differ.
       records the golden file holds.
 - [ ] Given the device checks the BGP4v2 and VRF ticket and the profile ticket listed, when a walk
       of such a device exists, then each check is answered in the hand-off.
+- [ ] Given two FRR containers, once podman or docker runs in the Dev Container, with a BGP
+      session in the default VRF and one in another VRF, when the node polls them over SNMP,
+      then it reports both peers with their VRF. The BGP4v2 and VRF ticket stood in for them with
+      agents of async-snmp in process, which the maintainer accepted on 2026-11-22.
 
 ## Read first
 
