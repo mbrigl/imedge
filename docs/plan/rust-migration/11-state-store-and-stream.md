@@ -16,6 +16,11 @@ port reads changes forwards and backwards; the compat adapter shows positions in
 today. A node started from an imported configuration begins its stream above the last position the
 hub stored.
 
+Where the PHP node sends null for a NOT NULL column, such as `sensor_precision`, the PHP-hub
+adapter sends the column's default instead (0 for a number), so that the hub's database never
+refuses an entry and stops the stream. This is a deliberate deviation from the PHP node, decided by
+the maintainer on 2026-11-22; the adapter's golden files mark it.
+
 ## Acceptance criteria
 
 - [ ] Given the same scenario results, when they are applied and read through the PHP-hub adapter,

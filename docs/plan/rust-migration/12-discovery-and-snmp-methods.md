@@ -12,6 +12,13 @@ targets it receives, and keeps the credentials protected at rest. The PHP-hub ad
 two calls and turns them into the use cases for credentials and targets, as
 [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides.
 
+Upstream defects that the contract suite records as error cases for `snmp.*` are fixed and
+re-recorded as deliberate deviations, as the node methods ticket does, by the maintainer's decision
+of 2026-11-22. The maintainer confirmed on 2026-11-22 that the production PHP hubs send credentials
+to their edge nodes. The defect of the analysed commits with a schema-15 database
+(`docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md`) is therefore a property of those
+commits, and the test fixture keeps working around it.
+
 ## Acceptance criteria
 
 - [ ] Given the compatibility suite, when every `snmp.*` case runs, then it passes.

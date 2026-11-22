@@ -12,6 +12,12 @@ port that the PHP-hub adapter serves over its link to the hub. The PHP-hub adapt
 [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides. The method that
 loads features over RPC is answered with a defined error. The command line uses the same socket.
 
+Where the contract suite records an upstream defect of the PHP node as an error case, the Rust
+node answers correctly instead, by the maintainer's decision of 2026-11-22. The session re-records
+those cases as the correct answer and marks each as a deliberate deviation in the case file, and
+Icinga Web 2 keeps working. Examples are `snmp.scenario` failing for the discovery view and the
+positive error codes 32602 and 32603.
+
 ## Acceptance criteria
 
 - [ ] Given the compatibility suite, when it runs against the Rust node, then every `node.*` case
