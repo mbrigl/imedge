@@ -7,7 +7,8 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use imedge_domain::{Quirks, RawValues, Request, SnmpRequest, Target};
+use imedge_domain::scenario::raw;
+use imedge_domain::{Quirks, RawValue, RawValues, Request, SnmpContext, SnmpRequest, Target};
 
 use crate::ports::{PollCollector, SnmpPort};
 use crate::snmp::{Oid, SnmpCredential, SnmpOperation, SnmpTarget, SnmpValue, VarBind, raw_values};
@@ -25,6 +26,7 @@ pub struct SnmpPollCollector {
     credentials: HashMap<Target, Arc<SnmpCredential>>,
     max_repetitions: u32,
     quirks: HashMap<Target, Quirks>,
+    contexts: HashMap<Target, Vec<SnmpContext>>,
 }
 
 impl SnmpPollCollector {
@@ -40,7 +42,19 @@ impl SnmpPollCollector {
             credentials,
             max_repetitions: max_repetitions.max(1),
             quirks: HashMap::new(),
+            contexts: HashMap::new(),
         }
+    }
+
+    /// The collector with the SNMP contexts of each target besides the default one, the contexts
+    /// of its VRFs, which a request in contexts asks too, in an SNMPv3 request that names the
+    /// context. An SNMPv1 or SNMPv2c target asks its default context alone: the profile's rule
+    /// of a community that names a context stays data until a device confirms it for the
+    /// contexts of VRFs.
+    #[must_use]
+    pub fn with_contexts(mut self, contexts: HashMap<Target, Vec<SnmpContext>>) -> Self {
+        self.contexts = contexts;
+        self
     }
 
     /// The collector with the quirks of each target's device profile: a target's limit of rows
@@ -82,7 +96,58 @@ impl SnmpPollCollector {
         match request {
             SnmpRequest::Get(oids) => self.get(oids, targets, raw),
             SnmpRequest::Table(columns) => self.table(columns, targets, polled, raw),
-            SnmpRequest::InContexts(request) => self.ask(request, targets, polled, raw),
+            SnmpRequest::InContexts(request) => {
+                self.ask(request, targets, polled, raw);
+                self.ask_contexts(request, targets, polled, raw);
+            }
+        }
+    }
+
+    /// Asks each further SNMP context of the targets for the objects of a request, and adds what
+    /// a context answered to its target's raw values after the context's name and VRF.
+    fn ask_contexts(
+        &self,
+        request: &SnmpRequest,
+        targets: &[(usize, SnmpTarget)],
+        polled: &[Target],
+        raw: &mut [RawValues],
+    ) {
+        let mut owners: Vec<(usize, &SnmpContext)> = Vec::new();
+        let mut asked: Vec<(usize, SnmpTarget)> = Vec::new();
+        let mut asked_as: Vec<Target> = Vec::new();
+        for (index, snmp) in targets {
+            if !matches!(snmp.credential.as_ref(), SnmpCredential::V3 { .. }) {
+                continue;
+            }
+            let target = polled[*index];
+            for context in self.contexts.get(&target).into_iter().flatten() {
+                let Some(credential) = snmp.credential.in_context(&context.name, None) else {
+                    continue;
+                };
+                asked.push((
+                    asked.len(),
+                    SnmpTarget {
+                        credential: Arc::new(credential),
+                        ..snmp.clone()
+                    },
+                ));
+                asked_as.push(target);
+                owners.push((*index, context));
+            }
+        }
+        if asked.is_empty() {
+            return;
+        }
+        let mut found = vec![RawValues::new(); asked.len()];
+        self.ask(request, &asked, &asked_as, &mut found);
+        for ((index, context), values) in owners.into_iter().zip(found) {
+            if values.is_empty() {
+                continue;
+            }
+            let text = |t: &str| RawValue::Octets(t.as_bytes().to_vec());
+            raw[index].push((raw::SNMP_CONTEXT.to_owned(), text(&context.name)));
+            raw[index].push((raw::VRF.to_owned(), text(&context.vrf)));
+            raw[index].extend(values);
         }
     }
 
@@ -491,5 +556,199 @@ mod tests {
         assert_eq!(of(slow), vec![(Some(Duration::from_secs(10)), Some(1)); 4]);
         assert_eq!(of(usual), [(None, Some(25))]);
         assert_eq!(of(generous), [(None, Some(25))]);
+    }
+
+    /// A Cisco router that serves the tables of each VRF in an SNMP context of its own: the
+    /// default context maps the contexts to VRFs and holds a peer of the global table, each
+    /// context of a VRF holds a peer of that VRF, all with the same address.
+    struct Router {
+        /// The communities or SNMPv3 context names each request named.
+        named: Mutex<Vec<String>>,
+    }
+
+    const STATE: &str = "1.3.6.1.2.1.15.3.1.2";
+    const REMOTE_AS: &str = "1.3.6.1.2.1.15.3.1.9";
+    const CONTEXT_VRF: &str = "1.3.6.1.4.1.9.9.468.1.1.1.2";
+
+    impl Router {
+        /// The objects of the context a credential names, in order.
+        fn objects(context: &str) -> Vec<(Oid, SnmpValue)> {
+            let peer = |asn: u32| {
+                vec![
+                    (oid(&format!("{STATE}.198.51.100.1")), SnmpValue::Integer(6)),
+                    (
+                        oid(&format!("{REMOTE_AS}.198.51.100.1")),
+                        SnmpValue::Integer(i32::try_from(asn).unwrap()),
+                    ),
+                ]
+            };
+            let named = |name: &str, vrf: &str| {
+                let index: Vec<String> = std::iter::once(name.len().to_string())
+                    .chain(name.bytes().map(|b| b.to_string()))
+                    .collect();
+                (
+                    oid(&format!("{CONTEXT_VRF}.{}", index.join("."))),
+                    SnmpValue::OctetString(vrf.as_bytes().to_vec()),
+                )
+            };
+            let mut objects = match context {
+                "" => {
+                    let mut o = peer(64500);
+                    o.extend([named("vrf-red", "RED"), named("vrf-blue", "BLUE")]);
+                    o
+                }
+                "vrf-red" => peer(64501),
+                "vrf-blue" => peer(65551),
+                _ => Vec::new(),
+            };
+            objects.sort_by(|a, b| a.0.cmp(&b.0));
+            objects
+        }
+
+        fn context_of(credential: &SnmpCredential) -> String {
+            match credential {
+                SnmpCredential::V3 { context, .. } => context.clone(),
+                SnmpCredential::V1 { community } | SnmpCredential::V2c { community } => community
+                    .expose()
+                    .strip_prefix("public")
+                    .and_then(|rest| rest.strip_prefix('@'))
+                    .unwrap_or_default()
+                    .to_owned(),
+            }
+        }
+    }
+
+    impl SnmpPort for Router {
+        fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+            targets
+                .iter()
+                .map(|t| {
+                    let name = match t.credential.as_ref() {
+                        SnmpCredential::V3 { context, .. } => context.clone(),
+                        SnmpCredential::V1 { community } | SnmpCredential::V2c { community } => {
+                            community.expose().to_owned()
+                        }
+                    };
+                    self.named.lock().unwrap().push(name);
+                    let objects = Router::objects(&Router::context_of(&t.credential));
+                    let after = |from: &Oid| {
+                        objects.iter().find(|(o, _)| o > from).map_or_else(
+                            || VarBind {
+                                oid: from.clone(),
+                                value: SnmpValue::EndOfMibView,
+                            },
+                            |(o, v)| VarBind {
+                                oid: o.clone(),
+                                value: v.clone(),
+                            },
+                        )
+                    };
+                    let SnmpOperation::GetBulk {
+                        max_repetitions,
+                        oids,
+                        ..
+                    } = operation
+                    else {
+                        unreachable!("the collector walks the tables of v2c and v3 with getBulk")
+                    };
+                    let mut current = oids.clone();
+                    let mut bindings = Vec::new();
+                    for _ in 0..*max_repetitions {
+                        for slot in &mut current {
+                            let binding = after(slot);
+                            *slot = binding.oid.clone();
+                            bindings.push(binding);
+                        }
+                    }
+                    Ok(bindings)
+                })
+                .collect()
+        }
+        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
+            Vec::new()
+        }
+        fn stop(&self) {}
+    }
+
+    /// The bgp_peer records of the router as the collector reads them in every context, after
+    /// it read the contexts from cContextMappingTable.
+    fn peers_in_contexts(credential: SnmpCredential, quirks: Quirks) -> (Vec<String>, Vec<String>) {
+        use imedge_domain::Scenario;
+        let router: Target = "192.0.2.10:161".parse().unwrap();
+        let port = Arc::new(Router {
+            named: Mutex::new(Vec::new()),
+        });
+        let credentials = HashMap::from([(router, Arc::new(credential))]);
+        let quirks = HashMap::from([(router, quirks)]);
+        let collector = SnmpPollCollector::new(
+            Arc::clone(&port) as Arc<dyn SnmpPort>,
+            credentials.clone(),
+            10,
+        )
+        .with_quirks(quirks.clone());
+        let mapping = Scenario::defined("cisco-context-mapping").unwrap();
+        let raw = collector.poll(&mapping.source.request, &[router]).unwrap();
+        let contexts = SnmpContext::named_by(&mapping.records(&raw[0]));
+        let collector =
+            SnmpPollCollector::new(Arc::clone(&port) as Arc<dyn SnmpPort>, credentials, 10)
+                .with_quirks(quirks)
+                .with_contexts(HashMap::from([(router, contexts)]));
+        let peers = Scenario::defined("bgp-peers").unwrap();
+        let raw = collector.poll(&peers.source.request, &[router]).unwrap();
+        let records = peers
+            .records(&raw[0])
+            .iter()
+            .map(|r| {
+                format!(
+                    "{}/{} as {}",
+                    r.get("routing_instance").unwrap(),
+                    r.get("remote_address").unwrap(),
+                    r.get("remote_as").unwrap()
+                )
+            })
+            .collect();
+        let mut named = port.named.lock().unwrap().clone();
+        named.dedup();
+        (records, named)
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn a_request_in_contexts_reads_each_context_and_maps_its_rows_to_its_vrf() {
+        let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
+        let (records, named) = peers_in_contexts(v3, Quirks::default());
+        // One peer address in three routing tables: the global one, BLUE, and RED, the contexts
+        // in the order of their names.
+        assert_eq!(
+            records,
+            [
+                "default/198.51.100.1 as 64500",
+                "BLUE/198.51.100.1 as 65551",
+                "RED/198.51.100.1 as 64501",
+            ]
+        );
+        assert_eq!(named, ["", "vrf-blue", "vrf-red"]);
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn an_snmpv2c_target_reads_its_default_context_alone_even_where_its_profile_has_a_rule() {
+        let v2c = || SnmpCredential::V2c {
+            community: Secret::new("public"),
+        };
+        let quirks = imedge_domain::Profiles::embedded()
+            .get("cisco-ios-xe")
+            .unwrap()
+            .quirks
+            .clone();
+        assert!(
+            quirks.context.is_some(),
+            "the profile keeps its rule as data"
+        );
+        for quirks in [quirks, Quirks::default()] {
+            let (records, named) = peers_in_contexts(v2c(), quirks);
+            assert_eq!(records, ["default/198.51.100.1 as 64500"]);
+            assert_eq!(named, ["public"]);
+        }
     }
 }
