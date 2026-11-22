@@ -775,5 +775,63 @@ class Percentile(unittest.TestCase):
         self.assertAlmostEqual(analysis.expected_executions_per_s(1000, [10, 60]), 116.6666, 3)
 
 
+class RustNode(unittest.TestCase):
+    """Ticket 13-metric-store: the Rust node under the same load and figures, and its
+    comparison with the PHP node of the same window."""
+
+    def report(self, stored, boot="b", load=0.1):
+        report = full_report(100.0)
+        report["figures"]["stored_measurements_per_s"]["value"] = stored
+        report["hardware"] = {"boot_id": boot, "kernel": "k"}
+        report["other_load_max_cores"] = load
+        return report
+
+    def versus(self, php, rust):
+        with tempfile.TemporaryDirectory() as work:
+            paths = []
+            for name, report in (("php", php), ("rust", rust)):
+                paths.append(os.path.join(work, f"{name}.json"))
+                with open(paths[-1], "w", encoding="utf-8") as handle:
+                    json.dump(report, handle)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                status = baseline.versus(*paths)
+            return status, out.getvalue()
+
+    def test_the_rust_node_meets_the_baseline_when_it_stores_at_least_as_much(self):
+        status, text = self.versus(self.report(2980.0), self.report(3100.0))
+        self.assertEqual(status, 0)
+        self.assertIn("| stored_measurements_per_s | 2,980.0 | 3,100.0 | 1.04 |", text)
+        self.assertIn("| polled_targets_per_s | 100.0 | 100.0 | 1.00 | cpu / cpu | not judged by "
+                      "ticket 13 |", text)
+        self.assertIn("| end_to_end_latency_p50_ms | 100.0 | 100.0 | 1.00 | cpu / cpu | "
+                      "informative |", text)
+        status, text = self.versus(self.report(2980.0), self.report(2900.0))
+        self.assertEqual(status, 1)
+        self.assertIn("NOT met", text)
+
+    def test_runs_of_two_boots_or_a_loud_window_decide_nothing(self):
+        self.assertEqual(self.versus(self.report(1.0), self.report(2.0, boot="c"))[0], 1)
+        self.assertEqual(self.versus(self.report(1.0), self.report(2.0, load=3.0))[0], 1)
+
+    def test_the_stats_line_of_the_rust_node_gives_its_polls_and_drops(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = baseline.build_parser().parse_args(["run", "--node", "rust"])
+            bench = baseline.RustBench(args, work)
+            with open(os.path.join(work, "node.log"), "w", encoding="utf-8") as handle:
+                handle.write("imedge: node bench-rust starts as edge\n"
+                             "<6>imedge: stats polls=10 poll_failures=1 queued=0 dropped=0\n"
+                             "<6>imedge: stats polls=25 poll_failures=2 queued=7 dropped=3\n")
+            self.assertEqual(bench.stats()["polls"], 25)
+            self.assertEqual(bench.dropped(), 3)
+            self.assertEqual(bench.failures_in_log(1), (1, 2))
+            self.assertEqual(bench.target_id(3), f"127.0.0.1:{baseline.SIM_BASE_PORT + 3}")
+            stream = baseline.RustStream(bench)
+            stream.samples = [(1000, 10), (11000, 25), (21000, 40)]
+            self.assertEqual(len(stream.window(1000, 21000)), 30)
+            self.assertEqual(len(stream.window(0, 11000)), 25)
+            # Between two samples the count is read by linear interpolation.
+            self.assertEqual(len(stream.window(6000, 16000)), 15)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -842,6 +842,15 @@ CREATE TRIGGER bench_latency_update AFTER UPDATE ON snmp_system_info FOR EACH RO
                                   "snmp.setKnownTargets")
         return list(targets)
 
+    @staticmethod
+    def target_id(index):
+        """How the metric store names the target of an index: its UUID for the PHP node."""
+        return str(uuid.uuid5(NAMESPACE, f"target-{index}"))
+
+    def dropped(self):
+        """Measurements the node dropped on overload; the PHP node queues in Redis instead."""
+        return 0
+
     def failures_in_log(self, offset):
         path = os.path.join(self.work, "node.log")
         with open(path, "rb") as handle:
@@ -851,6 +860,177 @@ CREATE TRIGGER bench_latency_update AFTER UPDATE ON snmp_system_info FOR EACH RO
 
     def log_size(self):
         return os.path.getsize(os.path.join(self.work, "node.log"))
+
+
+RUST_NODE = "4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f42"
+RUST_STORE = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0c"
+STATS = re.compile(r"imedge: stats (.*)$")
+
+
+class RustBench(Bench):
+    """The Rust node under the same load and figures (ticket 13-metric-store): it polls the
+    simulator's targets through the section [bench] of its configuration, which a build with
+    the Cargo feature bench takes, and stores into its metric store `snmp` in the same layout,
+    `<workdir>/metrics/rrdcached`. A new set of targets restarts it, as the file holds them. It
+    reports its polls, drops, and writes in a stats line of its log every 10 s, which stands in
+    for the PHP node's Redis; it has no central database, so no end-to-end latency."""
+
+    def __init__(self, args, workdir):
+        super().__init__(args, workdir)
+        self.binary = os.path.abspath(args.rust_binary)
+        self.store = os.path.join(self.work, "metrics")
+        self.rrdcached = os.path.join(self.store, "rrdcached", "rrdcached.sock")
+        self.control = os.path.join(self.work, "node.sock")
+        self.targets = []
+
+    @staticmethod
+    def target_id(index):
+        return f"127.0.0.1:{SIM_BASE_PORT + index}"
+
+    def write_config(self):
+        targets = ", ".join(f'"{t}"' for t in self.targets)
+        with open(os.path.join(self.work, "node.toml"), "w", encoding="utf-8") as handle:
+            handle.write(f"""[node]
+uuid = "{RUST_NODE}"
+name = "bench-rust"
+role = "edge"
+socket = "{os.path.join(self.work, 'node.sock')}"
+
+[metric-stores."{self.store}"]
+name = "snmp"
+uuid = "{RUST_STORE}"
+
+[bench]
+community = "public"
+targets = [{targets}]
+""")
+
+    def start_node(self):
+        self.write_config()
+        self.node = self.processes.start(
+            [self.binary, "run", "--config", os.path.join(self.work, "node.toml")],
+            os.path.join(self.work, "node.log"), cwd=self.work)
+        wait_for(lambda: alive(self.node, "the Rust node") and os.path.exists(self.control),
+                 600, "the Rust node")
+
+    def configure_node(self):
+        self.start_node()
+
+    def set_targets(self, indices):
+        targets = [self.target_id(i) for i in indices]
+        if targets != self.targets:
+            self.targets = targets
+            self.stop_node()
+            self.start_node()
+        return targets
+
+    def restart_node(self):
+        files = self.rrd_files()
+        log(f"  restarting the Rust node ({files} RRD files)")
+        self.stop_node()
+        self.start_node()
+        if self.mapped_instances() < files:
+            raise RuntimeError("the restart lost the inventory of the metric store")
+
+    def inventory(self):
+        path = os.path.join(self.store, "imedge-rrd-inventory.jsonl")
+        entries = {}
+        try:
+            with open(path, encoding="utf-8") as handle:
+                for line in handle:
+                    entry = json.loads(line)
+                    if "deleted" in entry:
+                        entries = {k: v for k, v in entries.items() if v != entry["deleted"]}
+                    else:
+                        key = (entry["device"], entry["metric"], entry["instance"])
+                        entries[key] = entry["filename"]
+        except FileNotFoundError:
+            pass
+        return entries
+
+    def mapped_instances(self):
+        return len(self.inventory())
+
+    def files_per_target(self):
+        counts = {}
+        for device, _metric, _instance in self.inventory():
+            counts[device] = counts.get(device, 0) + 1
+        return counts
+
+    def stats(self):
+        """The counters of the last stats line of the node's log, with the time it was read."""
+        last = {}
+        try:
+            with open(os.path.join(self.work, "node.log"), "rb") as handle:
+                handle.seek(max(0, os.path.getsize(handle.name) - 65536))
+                for line in handle.read().decode(errors="replace").splitlines():
+                    match = STATS.search(line)
+                    if match:
+                        last = dict(pair.split("=", 1) for pair in match.group(1).split())
+        except FileNotFoundError:
+            pass
+        return {k: int(v) for k, v in last.items()}
+
+    def dropped(self):
+        return self.stats().get("dropped", 0)
+
+    def stream_lag_s(self):
+        """A stand-in for the PHP store's lag: a queue to the metric store of 5,000 measurements
+        or more, a batch the writer has not taken, counts as a lag that does not drain."""
+        queued = self.stats().get("queued", 0)
+        return 0.0 if queued < 5000 else float("inf")
+
+    def failures_in_log(self, offset):
+        failures = self.stats().get("poll_failures", 0)
+        return max(0, failures - offset), failures
+
+    def log_size(self):
+        return 0
+
+    def sql(self, statement, database=None, check=True):
+        return []
+
+
+class RustStream:
+    """The scenario executions of the Rust node from its stats lines: the polls it counted,
+    sampled every second with the time of each sample, and read between two samples by linear
+    interpolation. No duration per execution."""
+
+    def __init__(self, bench):
+        self.bench = bench
+        self.samples = []
+        self.stopping = False
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def run(self):
+        last = None
+        while not self.stopping:
+            polls = self.bench.stats().get("polls")
+            if polls is not None and polls != last:
+                self.samples.append((int(time.time() * 1000), polls))
+                last = polls
+            time.sleep(1)
+
+    def window(self, start_ms, end_ms):
+        def at(ms):
+            before = [(t, p) for t, p in self.samples if t <= ms]
+            after = [(t, p) for t, p in self.samples if t > ms]
+            if not before:
+                return 0
+            (t0, p0) = before[-1]
+            if not after or after[0][1] < p0:
+                return p0
+            (t1, p1) = after[0]
+            return p0 + (p1 - p0) * (ms - t0) / (t1 - t0)
+        # A restart starts the count again; a window never spans one.
+        count = max(0, round(at(end_ms) - at(start_ms)))
+        return [(start_ms, "", None)] * count
+
+    def forget_before(self, ms):
+        pass
 
 
 def snmpsim_variation_dir(responder):
@@ -941,13 +1121,13 @@ def warm_up(bench, have, targets, warmup):
     chunk = bench.args.warmup_chunk
     for start in range(have, targets, chunk):
         indices = list(range(start, min(start + chunk, targets)))
-        identifiers = [str(uuid.uuid5(NAMESPACE, f"target-{i}")) for i in indices]
         log(f"  warm-up: RRD files of targets {indices[0]} to {indices[-1]}")
         files_before = bench.rrd_files()
         check_disk(bench.work, len(indices) * warmup.get("files_per_target",
                                                        FILES_PER_TARGET_ESTIMATE),
                    warmup.get("file_mib", FILE_MIB_ESTIMATE))
         bench.set_targets(indices)
+        identifiers = [bench.target_id(i) for i in indices]
         # The budget of --max-warmup starts once the node has the targets, after any retry.
         began = time.monotonic()
         previous, complete = None, False
@@ -1031,6 +1211,7 @@ def measure_step(bench, stream, usage, targets, intervals, per_target, files_per
         log(f"  {created_before_window} RRD files were created after the warm-up; the step does "
             "not count for storing")
     _failures, offset = bench.failures_in_log(bench.log_size())
+    dropped_before = bench.dropped()
     rrd_before = bench.rrd_updates()
     first = usage.snapshot()
     start_ms = int(time.time() * 1000)
@@ -1038,6 +1219,7 @@ def measure_step(bench, stream, usage, targets, intervals, per_target, files_per
     end_ms = int(time.time() * 1000)
     last = usage.snapshot()
     rrd_after = bench.rrd_updates()
+    dropped = bench.dropped() - dropped_before
     failures, _ = bench.failures_in_log(offset)
     entries = stream.window(start_ms, end_ms)
     stream.forget_before(end_ms)
@@ -1050,7 +1232,7 @@ def measure_step(bench, stream, usage, targets, intervals, per_target, files_per
     memory_kib = sum(pss_kib(pid) for pid in bench.node_pids())
     counts = bench.files_per_target()
     complete = not created_before_window and all(
-        counts.get(str(uuid.uuid5(NAMESPACE, f"target-{i}")), 0) >= files_per_target
+        counts.get(bench.target_id(i), 0) >= files_per_target
         for i in range(targets))
     step = {
         "targets": targets,
@@ -1072,17 +1254,25 @@ def measure_step(bench, stream, usage, targets, intervals, per_target, files_per
         "files_complete": complete,
         "rrd_files_created_before_window": created_before_window,
         "stream_lag_s": bench.stream_lag_s(),
+        "dropped": dropped,
         "warmup_s": warmup_s,
         "usage": used,
     }
     step["polling_saturated"] = analysis.is_saturated(step)
     # The measurement path saturates when it stores less per target than at the first step,
     # or when its backlog grows; a step whose files are not all there does not decide it.
-    step["measurements_saturated"] = not complete or step["stream_lag_s"] > 10 or (
+    step["measurements_saturated"] = not complete or step["stream_lag_s"] > 10 or dropped > 0 or (
         per_target is not None and analysis.measurements_saturated(step, per_target))
     step["saturated"] = step["polling_saturated"] or step["measurements_saturated"]
     limit, evidence = analysis.limiting_resource(as_limit_input(used))
-    step["limited_by"] = limit if step["saturated"] else "not saturated"
+    if not step["saturated"]:
+        step["limited_by"] = "not saturated"
+    elif limit == "not saturated":
+        # The step fell short, but no resource reached its threshold: the limit is unknown.
+        step["limited_by"] = "undetermined"
+        evidence = f"the step saturated, but no resource reached its threshold ({evidence})"
+    else:
+        step["limited_by"] = limit
     step["limit_evidence"] = evidence
     node = used["node"]
     log(f"  {step['executions_per_s']:.1f}/s of {step['expected_executions_per_s']:.1f}/s "
@@ -1293,7 +1483,7 @@ def resolution(steps):
     return shares
 
 
-def build_figures(steps, discovery, ingest, reference_targets=1000):
+def build_figures(steps, discovery, ingest, reference_targets=1000, node="php"):
     figures = {}
     by_targets = {s["targets"]: s for s in steps}
     results = search_results(steps)
@@ -1359,8 +1549,9 @@ def build_figures(steps, discovery, ingest, reference_targets=1000):
         "scenario_latency_p99_ms": ("latency_p99_ms", False, "the duration of each execution"),
         "end_to_end_latency_p50_ms": ("e2e_p50_ms", False, "from the probe's answer to its row"),
         "end_to_end_latency_p99_ms": ("e2e_p99_ms", False, "from the probe's answer to its row"),
-        "cpu_cores_per_1000_targets": ("node_cores", True, "all processes of the node, its "
-                                       "Redis instances and rrdcached"),
+        "cpu_cores_per_1000_targets": ("node_cores", True, (
+            "all processes of the node and the rrdcached of its metric store" if node == "rust"
+            else "all processes of the node, its Redis instances and rrdcached")),
         "memory_mib_per_1000_targets": ("node_memory_mib", True, "the proportional set size of "
                                         "the same processes"),
     }
@@ -1512,32 +1703,46 @@ def search_capacity(bench, stream, usage, args, intervals, warmup, steps):
 def run(args, out, workdir):
     started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     os.makedirs(workdir)
+    rust = args.node == "rust"
     php = fetch_php_node()
+    if rust:
+        php = {"rust_node": {"binary": os.path.abspath(args.rust_binary),
+                             "commit": first_line(["git", "-C", REPO, "rev-parse", "HEAD"])},
+               "php_node_for_the_intervals": php}
     chosen = scenario_intervals()
     intervals = [s["interval"] for s in chosen]
-    bench = Bench(args, workdir)
+    bench = RustBench(args, workdir) if rust else Bench(args, workdir)
     stream = None
     warmup, steps, discovery, ingest, aborted = {}, [], None, None, None
     try:
-        bench.start_mariadb()
+        if not rust:
+            bench.start_mariadb()
         log("starting the simulators")
         bench.start_simulators([f"127.0.0.1:{SIM_BASE_PORT + i}"
                                 for i in range(args.max_targets)])
-        log("starting the PHP node")
+        log(f"starting the {'Rust' if rust else 'PHP'} node")
         bench.configure_node()
+
+        def database():
+            if rust:
+                return []
+            directory = os.path.join(bench.work, "mariadb")
+            return [int(open(os.path.join(directory, f), encoding="ascii").read())
+                    for f in os.listdir(directory) if f.endswith(".pid")]
+
         usage = Usage({"node": bench.node_pids,
                        "simulator": lambda: [p.pid for p in bench.simulators],
-                       "database": lambda: [int(open(os.path.join(bench.work, "mariadb", f),
-                                                     encoding="ascii").read())
-                                            for f in os.listdir(os.path.join(bench.work,
-                                                                             "mariadb"))
-                                            if f.endswith(".pid")]},
+                       "database": database},
                       bench.work)
-        # Discovery and ingest run first, on the idle node: a ramp past saturation may leave
-        # the PHP node unresponsive.
-        discovery = measure_discovery(bench, usage)
-        ingest = measure_ingest(bench, usage)
-        stream = ResultStream(bench)
+        if rust:
+            # The Rust node offers no discovery and no central database yet.
+            stream = RustStream(bench)
+        else:
+            # Discovery and ingest run first, on the idle node: a ramp past saturation may
+            # leave the PHP node unresponsive.
+            discovery = measure_discovery(bench, usage)
+            ingest = measure_ingest(bench, usage)
+            stream = ResultStream(bench)
         stream.start()
         search_capacity(bench, stream, usage, args, intervals, warmup, steps)
     except RuntimeError as error:
@@ -1556,6 +1761,14 @@ def run(args, out, workdir):
             remove_tree(data)
     return write_report(args, out, workdir, started, php, chosen, steps, discovery, ingest,
                         warmup, aborted)
+
+
+def first_line(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              check=False).stdout.splitlines()[0]
+    except (OSError, IndexError):
+        return None
 
 
 NOT_MEASURED = {"limited_by": "not saturated", "evidence": "the run aborted before it",
@@ -1586,7 +1799,8 @@ def write_report(args, out, workdir, started, php, chosen, steps, discovery, ing
         "steps": steps,
         "discovery": discovery,
         "ingest": ingest,
-        "figures": build_figures(steps, discovery, ingest, args.reference) if steps else {},
+        "figures": (build_figures(steps, discovery, ingest, args.reference,
+                                  getattr(args, "node", "php")) if steps else {}),
         "resolution": resolution(steps) if steps else {},
         "warmup": warmup,
         "informational": {
@@ -1612,6 +1826,12 @@ def write_report(args, out, workdir, started, php, chosen, steps, discovery, ing
             "reference; memory is the proportional set size.",
         ],
     }
+    if getattr(args, "node", "php") == "rust":
+        report["node"] = "rust"
+        report["notes"].insert(0, "The Rust node: its processes are the node and the rrdcached of "
+                               "its metric store. It offers no discovery and no central database "
+                               "yet, and records no duration per execution, so those figures stay "
+                               "without a value.")
     if aborted:
         report["aborted"] = aborted
         report["notes"].insert(0, f"ABORTED: {aborted}; the report holds the steps measured "
@@ -1686,6 +1906,56 @@ def compare_reports(first_path, second_path, tolerance, across_boots=False, mark
     return 0 if decided and met else 1
 
 
+# The figures the Rust node is held to by a ticket so far, with the direction that is better.
+DECISIVE_VERSUS = {"stored_measurements_per_s": "higher"}
+LOWER_IS_BETTER = ("latency", "cores", "memory")
+
+
+def versus(php_path, rust_path, markdown=None):
+    """The figures of a PHP run and a Rust run of one quiet window side by side. A figure in
+    DECISIVE_VERSUS decides: met when the Rust node reaches at least the PHP node's value. The
+    others are shown as information. 0 when every decisive figure is met and the runs share a
+    boot and were quiet."""
+    with open(php_path, encoding="utf-8") as handle:
+        php = json.load(handle)
+    with open(rust_path, encoding="utf-8") as handle:
+        rust = json.load(handle)
+    rows = ["| Figure | PHP | Rust | Rust/PHP | Limited by (PHP / Rust) | Verdict |",
+            "| --- | ---: | ---: | ---: | --- | --- |"]
+    met = True
+    for key, figure in php.get("figures", {}).items():
+        other = rust.get("figures", {}).get(key, {})
+        a, b = figure.get("value"), other.get("value")
+        ratio = f"{b / a:.2f}" if a and b is not None else "n/a"
+        if key in DECISIVE_VERSUS:
+            ok = a is not None and b is not None and b >= a
+            met &= ok
+            verdict = "met" if ok else "NOT met"
+        elif analysis.is_informative(key):
+            verdict = "informative"
+        else:
+            verdict = "not judged by ticket 13"
+        rows.append(f"| {key} | {analysis._fmt(a)} | {analysis._fmt(b)} | {ratio} | "
+                    f"{figure.get('limited_by')} / {other.get('limited_by')} | {verdict} |")
+    same_boot, why = analysis.same_boot(php, rust)
+    loads = [php.get("other_load_max_cores"), rust.get("other_load_max_cores")]
+    quiet = all(load is not None and load <= QUIET_CORES for load in loads)
+    lines = ["# PHP node versus Rust node", "",
+             f"PHP run {php.get('started')}, Rust run {rust.get('started')}; same boot: "
+             f"{same_boot} ({why}); foreign load up to {loads[0]} / {loads[1]} cores (quiet at "
+             f"{QUIET_CORES}).", "", *rows, ""]
+    for name, report in (("Rust", rust), ("PHP", php)):
+        stored = report.get("figures", {}).get("stored_measurements_per_s", {})
+        lines.append(f"{name}, stored measurements: {stored.get('evidence')}")
+        lines.append("")
+    text = "\n".join(lines)
+    print(text)
+    if markdown:
+        with open(markdown, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    return 0 if met and same_boot and quiet else 1
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1700,6 +1970,8 @@ def main(argv=None):
             return 1
     if args.command == "rebuild":
         return rebuild(args.report)
+    if args.command == "versus":
+        return versus(args.php, args.rust, args.markdown)
     return compare_reports(args.first, args.second, args.tolerance, args.across_boots)
 
 
@@ -1737,12 +2009,22 @@ def build_parser():
     run_parser.add_argument("--changes", type=int, default=200000,
                             help="changes of the backlog through the ingest")
     run_parser.add_argument("--walk", help="a recorded walk (snmprec) instead of sample data")
+    run_parser.add_argument("--node", choices=("php", "rust"), default="php",
+                            help="the node measured: the PHP node, or the Rust node of "
+                                 "--rust-binary")
+    run_parser.add_argument("--rust-binary", default=os.path.join(REPO, "target", "release",
+                                                                  "imedge"),
+                            help="an imedge built with the Cargo feature bench")
     run_parser.add_argument("--out", default=os.path.join(REPO, ".scratch", "bench",
                                                           "baseline.json"))
     run_parser.add_argument("--compare", help="an earlier report to compare the figures with")
     run_parser.add_argument("--tolerance", type=float, default=0.10)
     run_parser.add_argument("--across-boots", action="store_true",
                             help="compare with a report of another boot, under a flag")
+    versus_parser = sub.add_parser("versus", help="the PHP node and the Rust node side by side")
+    versus_parser.add_argument("php")
+    versus_parser.add_argument("rust")
+    versus_parser.add_argument("--markdown")
     rebuild_parser = sub.add_parser("rebuild", help="derive the figures of a report again")
     rebuild_parser.add_argument("report")
     compare_parser = sub.add_parser("compare", help="compare the figures of two reports")
@@ -1759,7 +2041,8 @@ def rebuild(path):
     with open(path, encoding="utf-8") as handle:
         report = json.load(handle)
     report["figures"] = build_figures(report["steps"], report["discovery"], report["ingest"],
-                                      report["settings"].get("reference", 1000))
+                                      report["settings"].get("reference", 1000),
+                                      report.get("node", "php"))
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2)
     with open(os.path.splitext(path)[0] + ".md", "w", encoding="utf-8") as handle:

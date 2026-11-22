@@ -58,12 +58,19 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-app`** — the use cases and the port traits: `run_node` with the ports
   `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
   between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
-  `MetricStore`, and `EventSink`; `MemoryMetricStore`, the metric store in memory until the
-  one of rrdcached; and the port `SnmpPort` (`ports.rs`, its words in `snmp.rs`): a blocking
+  `MetricStore`, and `EventSink`, which also learns of each completed poll; the measurement path
+  of [DAT-metrics-stay-local](adr/DAT-metrics-stay-local.md): `MetricQueue`, the bounded channel
+  that implements `MetricStore`, drops and counts on overload, never blocks a collector, and
+  keeps the values of one measured instance at one time in one batch, and
+  `write_measurements`, which takes batches from it to the port `MetricWriter`; the management
+  port of the metric stores, `MetricStoreManagement` (`management.rs`), in the words of
+  rrdcached and rrdtool; the port `SnmpPort` (`ports.rs`, its words in `snmp.rs`): a blocking
   batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
-  no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)). A credential hides
-  its secrets from Debug and hands them out only through `Secret::expose`. `snmp::raw_values`
-  turns an answer into the raw values a scenario's mapping reads.
+  no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)); and
+  `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
+  table with one getBulk per round for all its columns. A credential hides its secrets from
+  Debug and hands them out only through `Secret::expose`. `snmp::raw_values` turns an answer
+  into the raw values a scenario's mapping reads.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. Every further adapter is a
@@ -84,12 +91,36 @@ golden path and the test pattern an agent copies from are named here.
   and 3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process.
+- **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
+  ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
+  `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
+  rrdcached with the directories and options of the PHP metric store (`daemon.rs`), so it takes
+  over a PHP store's files and journal in place. `rrdcached.rs` is the client of the rrdcached
+  protocol, written here; `store.rs` groups a batch into one update per measured instance and
+  second, creates the file of a new instance with `CREATE -O` in the layout of `layout.rs` (the
+  PHP node's file names, data source names and types, step, start, and fifteen RRAs), and sends
+  the updates as one `BATCH`, counting what rrdcached refuses. `inventory.rs` keeps which file
+  holds which instance in `<store>/imedge-rrd-inventory.jsonl`, so a restarted node writes into
+  its files; a file whose inventory line was lost is found again by its name, a UUID derived from
+  the instance. `rrdtool.rs` runs `rrdtool -` per command for graphs, exports, and summaries, in
+  the data directory with the configured locale and time zone, and only the verbs a call allows.
+  Its tests run against rrdcached and rrdtool, which CI installs, and fail in CI without them;
+  `tests/php_parity.rs` compares its files with those the PHP node wrote from the same
+  measurements, recorded by `bench/rrd_golden.py`.
+- **`imedge-adapter-compat`** — the compat RPC
+  ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
+  mode 0660, framed by `imedge-wire`, a thread per connection. It routes a request by its target
+  as the PHP node does: the node answers `metrics.getStores`, a metric store `rrd.*` and
+  `metricStore.*`, and any other target gets `-32004 I am not <target>`. It calls only
+  `MetricStoreManagement`, and answers with the PHP node's forms: errors of methods with the
+  code 32603, the graph info of `graphv` with its inline image (`graph.rs`), and the messages
+  of rrdcached and rrdtool. The `node.*` and `snmp.*` methods join with their tickets.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and their error codes (`jsonrpc.rs`), and the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
-  The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC will frame the
-  local socket with it
+  The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
+  socket with it
   ([ARC-php-hub-rows-in-adapter §3](adr/ARC-php-hub-rows-in-adapter.md)). It is a crate of its
   own, not an adapter, because two adapters share it and no adapter may depend on another
   ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and the
@@ -126,7 +157,14 @@ golden path and the test pattern an agent copies from are named here.
   wires the adapters of the node role in `composition::run`, and translates the configuration of
   a PHP node (`import-php`). The Cargo features `edge`, `hub`, and `all-in-one` select the roles a
   build carries ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)); the configuration
-  names one of them. The link to the PHP hub is wired so far only in its test `tests/hub_link.rs`,
+  names one of them. It opens the metric stores under `[metric-stores."<dir>"]`, each named and
+  identified by the settings the import of the PHP store carried; the measurements go to the
+  store the setting `metricStore` of the snmp feature names, or to the only one. `[rrd]` names
+  rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo feature `bench`, which no
+  package carries, lets a configuration hold `[bench]`: SNMP targets with a community in plain
+  text, polled through `SnmpPollCollector` and the SNMP adapter for the benchmark until the node
+  receives its targets from the hub (Q-4 forbids that credential on a node). The link to the PHP
+  hub is wired so far only in its test `tests/hub_link.rs`,
   which has a PHP hub of `php-mesh.py` sign the node's request through the PHP node's `sign`
   command and exchanges one call in each direction; the program carries no TLS yet. Once it does,
   the aarch64 release build compiles the C code of `ring` and needs a C compiler for that target.
@@ -146,6 +184,13 @@ golden path and the test pattern an agent copies from are named here.
   `baseline.py` drives the run, `analysis.py` derives and compares the figures and is the part the
   self-test decides, `phpnode.py` speaks to the PHP node's control socket and Redis, and
   `sampledata.py` writes the synthetic device the simulator serves while no recorded walk exists.
+  With `--node rust` it drives the Rust node of `--rust-binary`, built with the feature `bench`,
+  under the same simulators, targets, scenarios, ramp, and figures: a new set of targets rewrites
+  its `[bench]` and restarts it, its stats line in the log stands in for the PHP node's Redis
+  (polls, drops, the queue), and it measures no discovery, ingest, scenario latency, or
+  end-to-end latency, which the Rust node does not offer yet. `baseline.py versus <php> <rust>`
+  sets a PHP run and a Rust run of one quiet window side by side and decides the figures a ticket
+  holds the Rust node to; so far stored measurements per second.
   It measures at the boundaries the Rust node shares (rrdcached, the central database, the
   simulator, the processes) except for the scenario durations, which only the PHP node's Redis
   holds. Two rules of the comparison, by the maintainer's decision of 2026-11-21, apply equally
@@ -198,7 +243,11 @@ golden path and the test pattern an agent copies from are named here.
 - **Golden files** — `bench/golden.py` runs the PHP node with the harness of the baseline on
   each recorded walk and writes the golden files of the SNMP scenarios for one target: the
   measurements under `crates/imedge-domain/tests/golden/` and the change stream entries under
-  `crates/imedge-adapter-php-hub/tests/golden/`.
+  `crates/imedge-adapter-php-hub/tests/golden/`. `bench/rrd_golden.py` hands a fixed sequence of
+  measurements to the PHP node's metric store through its Lua script and writes what
+  `rrdtool info` and `rrdtool fetch` read from each file under
+  `crates/imedge-adapter-rrd/tests/golden/`. The PHP node loses the first measurement of an
+  instance whose file it creates; the Rust store writes it.
 - **Central schema description** —
   [`schema/php-hub/central-schema.md`](../schema/php-hub/central-schema.md) describes the MySQL
   schema of the PHP hub at the analysed commit of `inventory-feature`: its 39 tables with every
@@ -238,12 +287,15 @@ golden path and the test pattern an agent copies from are named here.
 systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user `imedge`. The
 program loads the file and refuses a role the build does not carry and an edge node with the
 settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
-handlers, starts the scheduler of the `[[scenarios]]` an edge node holds, sends `READY=1` with a
-status line to `NOTIFY_SOCKET`, and waits. Measurements stay in memory; events go to the journal.
-On SIGTERM it sends `STOPPING=1`, waits for the polls in flight, and exits with 0. The node holds
-no state between runs yet. The composition root does not wire the SNMP adapter yet; the SNMP
-scenarios and the snmp.* methods will, and its `stop` joins the node's stop path beside that of
-`PollCollector`.
+handlers, starts the rrdcached of each metric store, binds the local socket of the compat RPC,
+starts the writer of the measurement queue, the scheduler of the `[[scenarios]]` an edge node
+holds, sends `READY=1` with a status line to `NOTIFY_SOCKET`, and waits. Measurements go through
+the queue to the metric store; events go to the journal, and so does a stats line of polls,
+queued, dropped, and written measurements, every minute where it changed. On SIGTERM it sends
+`STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
+rrdcached, and exits with 0. Between runs it keeps only the RRD files and their inventory. The
+SNMP adapter is wired only for `[bench]`; the snmp.* methods and the targets of the hub will wire
+it for the edge, and its `stop` joins the node's stop path through `SnmpPollCollector`.
 
 The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links

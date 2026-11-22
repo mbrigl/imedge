@@ -35,7 +35,8 @@
 #                               [--warmup-chunk <targets>] [--warmup <seconds>]
 #                               [--max-warmup <seconds>] [--reference <targets>]
 #                               [--window <seconds>] [--out <file>] [--compare <report>]
-#                               [--across-boots] [--walk <snmprec>]
+#                               [--across-boots] [--walk <snmprec>] [--node <php|rust>]
+#                               [--rust-binary <path>]
 # --runs          measurement runs back to back, each compared with the first (default 2)
 # --steps         the fixed steps of the ramp, comma-separated (default 250,500,1000,2000)
 # --factor        the growth of each step above the fixed ones (default 1.25)
@@ -54,6 +55,11 @@
 # --compare       an earlier JSON report to hold the last run against
 # --across-boots  compare with a report of another boot instead of refusing it, not deciding
 # --walk          a recorded walk to replay instead of the sample data
+# --node          the node measured: php (default), or rust, the Rust node of --rust-binary under
+#                 the same load and figures; it has no discovery and no central database yet
+# --rust-binary   an imedge built with the Cargo feature bench (default target/release/imedge)
+# The PHP node and the Rust node are compared from one run of each in one quiet window with
+# `python3 bench/baseline.py versus <php.json> <rust.json>`.
 # Exit code 0 when every figure was measured and every comparison decides criterion 2 as met,
 # 1 otherwise (also when a check refuses the run), 2 on an unknown argument.
 
@@ -63,7 +69,7 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>]"
+usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust>] [--rust-binary <path>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 
@@ -71,7 +77,8 @@ pass=()
 while (($#)); do
   case "$1" in
     --runs | --steps | --factor | --resolution | --max-targets | --warmup-chunk | --warmup \
-      | --max-warmup | --reference | --window | --out | --compare | --walk)
+      | --max-warmup | --reference | --window | --out | --compare | --walk | --node \
+      | --rust-binary)
       (($# >= 2)) || { echo "bench-baseline.sh: '$1' needs a value — usage: $usage" >&2; exit 2; }
       pass+=("$1" "$2")
       shift 2

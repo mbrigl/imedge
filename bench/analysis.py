@@ -361,7 +361,9 @@ def _files(step):
 
 def render_markdown(report):
     """The report as Markdown, for a human to read beside the JSON."""
-    lines = ["# Baseline of the PHP node", ""]
+    title = ("The Rust node under the load of the baseline" if report.get("node") == "rust"
+             else "Baseline of the PHP node")
+    lines = [f"# {title}", ""]
     hw = report.get("hardware", {})
     if "other_load_max_cores" in report:
         quiet = report["other_load_max_cores"]
