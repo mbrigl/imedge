@@ -1,0 +1,24 @@
+[package]
+name = "imedge-adapter-pki"
+description = "The node's keys and certificates, and the mutual TLS of its peer links, without the specifics of any CA"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Every adapter builds on the application crate (ARC-hexagonal-ports-adapters §4); no port of the
+# PKI exists yet.
+imedge-app.workspace = true
+# OPS-crates-chosen-per-port §9: new keys are ECDSA P-256 (SEC-mtls-node-identity-roles §7).
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
+# The OID of SHA-256, which the request names as the digest of its ECDSA signature.
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
+x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem", "std"] }
+rustls.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

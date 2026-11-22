@@ -35,6 +35,9 @@ thiserror = "2"
 tokio = { version = "1", default-features = false }
 toml = "1"
 tokio-util = { version = "0.7", default-features = false, features = ["codec"] }
+# TLS of the peer links on ring alone (SEC-no-system-libraries §4, OPS-crates-chosen-per-port §8);
+# TLS 1.2 for a PHP hub whose OpenSSL has no TLS 1.3.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false }
 uuid = { version = "1", features = ["serde"] }
