@@ -112,9 +112,46 @@ node.
 3. **Identity.** Each side takes the common name of the other's first certificate as the other's
    node UUID.
 4. **Routing messages.** Each side then sends `node.getDirectlyConnectedNodes` to the other, see
-   below, and records the other as a directly connected peer.
+   below, and records the other as a directly connected peer. The hub's listener runs the TLS
+   handshake and waits for this answer in the path that accepts connections, without a timeout,
+   before it accepts the next connection. So:
+   - a peer that stalls its handshake or never answers blocks the listener without ending it;
+   - a peer that closes the link before it answers ends the hub's listener: the hub accepts no
+     connection on it until it listens again.
 5. **Calls.** The features of each side learn of the new peer. On the hub, the inventory feature
    starts its calls, see *The hub's calls to a node*.
+
+### Certificates and TLS parameters
+
+What a PHP hub of the analysed commits issues and negotiates, as a Rust node with rustls on
+`ring` met it in the Dev Container (OpenSSL 3.5 under PHP):
+
+- **The CA certificate**, made on the hub's first `ca.getCaCertificate` or `ca.sign`: an RSA key
+  of 4096 bits, signed with SHA-256 and PKCS#1 v1.5, the subject `CN=IMEdge CA`, valid for
+  15 years. Its extensions are basic constraints (critical, a CA), a subject key identifier, and
+  key usage (critical, certificate and CRL signing).
+- **A node certificate**, from `ca.sign` of a certificate signing request: signed like the CA
+  certificate and valid for three months. It takes the subject and the public key of the request
+  and replaces every extension the request asks for with its own:
+  - basic constraints (critical, no CA);
+  - key usage (critical, digital signature and key encipherment);
+  - extended key usage for both server and client authentication;
+  - subject and authority key identifiers;
+  - a subject alternative name that is a DNS name: the common name of the request, the node's
+    UUID.
+
+  The CA signs a request of an ECDSA P-256 key as well as one of RSA; a URI the request names as
+  a subject alternative name does not reach the certificate.
+- **A PHP node's own key** is RSA of 2048 bits; its request is signed with SHA-512.
+- **TLS**: the hub's listener negotiates TLS 1.3 with `TLS_AES_256_GCM_SHA384` and the group
+  X25519, signs with `rsa_pss_rsae_sha256`, sends its certificate with the CA certificate behind
+  it, and requires a client certificate. No SHA-1 signature and no key under 2048 bits takes part.
+  The listener's TLS context sets TLS 1.2 as its lowest version, and it takes TLS 1.2 with
+  `ECDHE-RSA-AES128-GCM-SHA256` when the client offers no more; a hub built on an OpenSSL older
+  than 1.1.1, such as that of RHEL 7, knows TLS 1.2 alone. The Rust node offers TLS 1.3 first and
+  TLS 1.2 with the safe cipher suites of rustls.
+
+A client that checks the hub's name can check the hub's UUID as a DNS name.
 
 When the link closes, each side drops the peer and its routes. A node keeps trying to reconnect a
 persisted connection.
