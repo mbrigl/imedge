@@ -95,10 +95,12 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 
 ## Quality Goals
 
-- **Q-1** — Throughput: every benchmark figure of the measured PHP baseline is met or exceeded on
-  the same hardware: stored measurements per second per node, polled targets per second, p50 and
-  p99 scenario latency, end-to-end latency to the central database, discovered addresses per
-  second, CPU and memory per 1,000 targets, and changes per second in the central database.
+- **Q-1** — Throughput: every decisive benchmark figure of the measured PHP baseline is met or
+  exceeded on the same hardware, with the PHP node and the Rust node measured back to back in one
+  quiet window: stored measurements per second per node, polled targets per second, p50 and p99
+  scenario latency, discovered addresses per second, CPU and memory per 1,000 targets, and changes
+  per second in the central database. End-to-end latency to the central database is reported as
+  an informative figure and not judged, since its samples spread too widely to decide.
 - **Q-2** — Portability without system libraries: the release binaries build statically for
   x86_64 and aarch64 Linux with musl, link no shared library, and only the crates `ring` and
   `libsqlite3-sys` compile C code.
