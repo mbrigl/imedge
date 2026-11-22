@@ -10,13 +10,14 @@
 //! - No workspace crate but the composition root `imedge-node` depends on an adapter crate (§5).
 //! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2); a collector
 //!   crate implements `PollCollector` or `SnmpPort`.
-//! - No crate but the PHP-hub adapter, and no scenario definition, names a table of the PHP hub's
-//!   central schema, a method only the PHP hub calls, or a routing message or peer type of the PHP
-//!   mesh (ARC-php-hub-rows-in-adapter §6); the netstring framing and the JSON-RPC forms, the
-//!   `target` property among them, are shared code (§3). Test code and test data are exempt: the search reads the
-//!   `src/`, `benches/`, and `examples/` of each crate, its build script, and `scenarios/`, and
-//!   skips the test suite `imedge-contract-tests`. It matches whole identifiers, ignoring case; a
-//!   name spelled in pieces, or a column, escapes it.
+//! - No crate but the PHP-hub adapter, and no scenario definition or device profile, names a
+//!   table of the PHP hub's central schema, a method only the PHP hub calls, or a routing message
+//!   or peer type of the PHP mesh (ARC-php-hub-rows-in-adapter §6); the netstring framing and the
+//!   JSON-RPC forms, the `target` property among them, are shared code (§3). Test code and test
+//!   data are exempt: the search reads the `src/`, `benches/`, and `examples/` of each crate, its
+//!   build script, `scenarios/`, and `profiles/`, and skips the test suite
+//!   `imedge-contract-tests`. It matches whole identifiers, ignoring case; a name spelled in
+//!   pieces, or a column, escapes it.
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 
@@ -431,11 +432,14 @@ fn php_hub_names_in(text: &str, tables: &[String]) -> Vec<String> {
     found
 }
 
-/// The production sources of every crate the boundary does not exempt, and the scenario
-/// definitions.
+/// The production sources of every crate the boundary does not exempt, the scenario
+/// definitions, and the device profiles.
 fn sources_outside_the_php_hub_adapter() -> Vec<(String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let mut stack = vec![std::path::Path::new(root).join("scenarios")];
+    let mut stack = vec![
+        std::path::Path::new(root).join("scenarios"),
+        std::path::Path::new(root).join("profiles"),
+    ];
     for entry in std::fs::read_dir(format!("{root}/crates")).unwrap() {
         let dir = entry.unwrap().path();
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
