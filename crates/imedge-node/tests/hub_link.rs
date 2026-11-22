@@ -1,16 +1,20 @@
-//! The tracer bullet of step 1: a Rust node gets its certificate from the PHP hub's RSA CA, opens
-//! the peer link to the unchanged PHP hub with TLS of its own, and exchanges one call in each
-//! direction. The composition root wires the PKI adapter, which makes the key, the request, and
-//! the crypto provider, to the PHP-hub adapter, which pins the hub's CA and holds the link
-//! (ARC-php-hub-rows-in-adapter §3, §4).
+//! A Rust node in a mesh of two PHP nodes, the hub and an edge node of
+//! `crates/imedge-contract-tests/php-mesh.py`: it gets its certificate from the PHP hub's RSA CA
+//! through the PHP node's `sign` command, connects out to the hub, is connected to by the edge
+//! node, and calls and is called over both links and over two hops. The composition root wires
+//! the PKI adapter, which makes the key, the request, the mutual TLS, and reads certificates, to
+//! the PHP-hub adapter, which trusts the hub's CA, applies the transition mode, and holds the
+//! links (ARC-php-hub-rows-in-adapter §3, §4, SEC-mtls-node-identity-roles §5).
 //!
-//! It needs the PHP hub of `crates/imedge-contract-tests/php-mesh.py`, which prints the
-//! variables the test reads.
+//! It needs the PHP nodes of `php-mesh.py`, which prints the variables the test reads.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the `sign` command of the PHP node and the
-//! calls of a peer link.
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the `sign` command of the PHP node, its
+//! control socket methods `node.connect` and the `target` of a request, and the calls of a peer
+//! link.
 //! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's first calls to a node.
 
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,10 +23,11 @@ use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshSettings, Methods, Namespa
 use imedge_adapter_php_hub::mesh::{self, DIRECTLY_CONNECTED_NODES};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::CertificateReader;
-use imedge_adapter_pki::tls::peer_tls;
-use imedge_adapter_pki::{NodeCredentials, certificate_request, crypto_provider, new_key};
+use imedge_adapter_pki::{NodeCredentials, certificate_request, new_key};
 use imedge_app::peer::Role;
-use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Request, Response};
+use imedge_node::peer_links::link_tls;
+use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, Request, Response, TARGET};
+use imedge_wire::netstring::{frame, unframe};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -69,6 +74,42 @@ impl Namespace for Noted {
     }
 }
 
+/// Sends `request` to the control socket of a PHP node and returns the result of its response,
+/// skipping the node's notifications.
+fn control(socket: &str, request: &Request) -> Value {
+    let mut stream = UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let message = Message::Request(request.clone());
+    stream.write_all(&frame(&message.to_bytes())).unwrap();
+    let mut buffer = Vec::new();
+    loop {
+        if let Some(payload) = unframe(&mut buffer).unwrap() {
+            if let Message::Response(response) = Message::parse(&payload).unwrap()
+                && response.id == request.id
+            {
+                return response
+                    .outcome
+                    .unwrap_or_else(|e| panic!("{}: {e:?}", request.method));
+            }
+            continue;
+        }
+        let mut chunk = [0u8; 65536];
+        let n = stream.read(&mut chunk).unwrap();
+        assert!(n > 0, "the control socket closed");
+        buffer.extend_from_slice(&chunk[..n]);
+    }
+}
+
+/// The same as [`control`], off the runtime's thread, so that the node answers meanwhile.
+async fn control_of_the_edge(request: Request) -> Value {
+    let socket = var("IMEDGE_MESH_EDGE_SOCKET");
+    tokio::task::spawn_blocking(move || control(&socket, &request))
+        .await
+        .unwrap()
+}
+
 /// Waits for `what`, at most 30 seconds.
 async fn within<T>(what: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(30), what)
@@ -76,12 +117,13 @@ async fn within<T>(what: impl Future<Output = T>) -> T {
         .expect("the hub answers within 30 seconds")
 }
 
-// Criteria 1 and 2 of the hub link ticket.
+// Criteria 1 to 3 of the mesh and PKI ticket, and 1 and 2 of the hub link ticket.
 // Verifies: API-mixed-operation-compatible, ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles
 #[test]
-#[ignore = "needs the PHP hub of php-mesh.py and its IMEDGE_MESH_* variables"]
-fn a_rust_node_signed_by_the_php_ca_exchanges_calls_with_the_php_hub() {
+#[ignore = "needs the PHP nodes of php-mesh.py and its IMEDGE_MESH_* variables"]
+fn a_rust_node_joins_a_mesh_of_two_php_nodes() {
     let hub = Uuid::parse_str(&var("IMEDGE_MESH_HUB")).unwrap();
+    let edge = Uuid::parse_str(&var("IMEDGE_MESH_EDGE")).unwrap();
     let key = new_key().unwrap();
     let certificate = signed_by_the_hub(&certificate_request(&key, NODE).unwrap());
     let trust = HubTrust::new(&std::fs::read(var("IMEDGE_MESH_CA")).unwrap()).unwrap();
@@ -89,14 +131,7 @@ fn a_rust_node_signed_by_the_php_ca_exchanges_calls_with_the_php_hub() {
     let (chain, private_key) = NodeCredentials::from_pem(certificate.as_bytes(), key.as_bytes())
         .unwrap()
         .into_parts();
-    let tls = peer_tls(
-        crypto_provider(),
-        trust.roots(),
-        chain,
-        private_key,
-        Arc::new(policy),
-    )
-    .unwrap();
+    let tls = link_tls(&trust, policy, chain, private_key).unwrap();
     let asked = Arc::new(Mutex::new(Vec::new()));
     let mut methods = Methods::default();
     methods.offer("node", Role::Peer, Arc::new(Noted(asked.clone())));
@@ -115,8 +150,13 @@ fn a_rust_node_signed_by_the_php_ca_exchanges_calls_with_the_php_hub() {
         .enable_all()
         .build()
         .unwrap();
-    let (hub_name, connected) = runtime.block_on(async {
-        // Criterion 1: the hub accepts the link and the node's certificate.
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at_node = listener.local_addr().unwrap().to_string();
+        let serving = node.clone();
+        tokio::spawn(async move { serving.serve(listener).await });
+
+        // Criterion 3: the hub accepts the link of a node whose certificate its CA signed.
         within(node.connect(&var("IMEDGE_MESH_LISTENER"), hub))
             .await
             .unwrap();
@@ -124,29 +164,58 @@ fn a_rust_node_signed_by_the_php_ca_exchanges_calls_with_the_php_hub() {
             .await
             .unwrap()
             .unwrap();
-        // Criterion 2: the node calls the hub, and the hub calls the node, which the hub does
-        // once the routing messages are exchanged.
+        let listed = mesh::directly_connected(&connected).unwrap();
+        assert!(
+            listed.iter().any(|n| n.identifier == NODE),
+            "the hub names the node by the UUID of its certificate: {listed:?}"
+        );
+        // Criterion 1, the link out: the node calls the hub, and the hub calls the node.
         let name = within(node.call(hub, "node.getName", Value::Null))
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(name, json!(var("IMEDGE_MESH_HUB_NAME")));
         within(async {
             while asked.lock().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
         .await;
-        (name, connected)
-    });
 
-    let listed = mesh::directly_connected(&connected).unwrap();
-    assert!(
-        listed
-            .iter()
-            .any(|n| n.identifier == NODE && n.address == NODE.to_string()),
-        "the hub names the node by the UUID of its certificate: {listed:?}"
-    );
-    assert_eq!(hub_name, json!(var("IMEDGE_MESH_HUB_NAME")));
+        // Criterion 2: the node reaches the edge node through the hub, over two hops.
+        assert!(
+            node.routes()
+                .iter()
+                .any(|r| r.target == edge && r.via == hub),
+            "{:?}",
+            node.routes()
+        );
+        let edge_name = within(node.call(edge, "node.getName", Value::Null))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(edge_name.is_string(), "{edge_name}");
+
+        // Criteria 1 and 3, the link in: the edge node connects to the node's listener, and
+        // each calls the other over that link.
+        let connect = Request::new(1, "node.connect", json!([at_node, false]));
+        within(control_of_the_edge(connect)).await;
+        within(async {
+            while !node.peers().iter().any(|p| p.node == edge) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        let direct = within(node.call(edge, "node.getName", Value::Null))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(direct, edge_name);
+        let mut ask = Request::new(2, "node.getName", Value::Null);
+        ask.extra.insert(TARGET.into(), json!(NODE.to_string()));
+        let answered = within(control_of_the_edge(ask)).await;
+        assert_eq!(answered, json!(NODE_NAME));
+    });
     assert_eq!(
         asked.lock().unwrap()[0],
         "node.getName",
