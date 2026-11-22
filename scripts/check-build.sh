@@ -21,7 +21,7 @@
 # The static release step decides Q-2 for the release binaries.
 # Verifies: Q-2, SEC-no-system-libraries
 #
-# Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, ldd, and readelf.
+# Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, ldd, and readelf.
 #
 # Usage:
 #     scripts/check-build.sh [--root <dir>]
@@ -39,6 +39,9 @@ set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+# ring compiles C code; for aarch64 musl, clang cross-compiles it (.cargo/config.toml). The
+# binutils ar archives its objects, since it reads any little-endian ELF.
+export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
 BINARY=imedge
 
 # step <label> <command...> — run one step; stop the script when it fails.

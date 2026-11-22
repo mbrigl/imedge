@@ -181,6 +181,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # clang compiles the C code of ring for the aarch64 musl release binary (.cargo/config.toml).
+    env:
+      CC_aarch64_unknown_linux_musl: clang
     steps:
       - uses: actions/checkout@v7
         with:
@@ -191,8 +194,9 @@ jobs:
         run: rustup toolchain install
       # The tests of the metric store run against rrdcached and rrdtool, and fail in CI without
       # them (crates/imedge-adapter-rrd/tests/common/mod.rs).
-      - name: Install rrdtool and rrdcached
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached
+      # clang cross-compiles the C code of ring for the aarch64 release binary.
+      - name: Install rrdtool, rrdcached, and clang
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached clang
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
