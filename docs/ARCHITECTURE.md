@@ -86,34 +86,50 @@ golden path and the test pattern an agent copies from are named here.
   process.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
-  `target` among them, and their error codes (`jsonrpc.rs`). It computes and performs no I/O.
+  `target` among them, and their error codes (`jsonrpc.rs`), and the framing as a codec of
+  tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC will frame the
   local socket with it
   ([ARC-php-hub-rows-in-adapter §3](adr/ARC-php-hub-rows-in-adapter.md)). It is a crate of its
   own, not an adapter, because two adapters share it and no adapter may depend on another
   ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and the
   application crate do not use it.
+- **`imedge-adapter-pki`** — the node's keys and certificates without the specifics of any CA:
+  a new ECDSA P-256 key, a certificate signing request that names the node's UUID as common name
+  and as a `urn:uuid:` URI, the node's credentials read from PEM, and the crypto provider of
+  rustls, `ring` ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)). No port
+  of the PKI exists yet; the composition root hands the credentials and the provider to the
+  adapter of a link.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
-  ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation
-  of inventory records into the change stream entries the hub writes, and the routing messages
-  and peer types of the PHP mesh (`mesh.rs`). `translation.toml` maps each
-  record type to its table, each field to its column with its JSON encoding, and the key to the
-  key properties; `Translation::create` writes the row as the PHP node's JSON and its SHA-1
-  checksum, and withholds a record whose type has no table. Its golden test replays the recorded
-  walks through the scenarios and the translation and compares the entries with those the PHP
-  node wrote; a test holds the tables and columns to the schema description. Its changes stand in
-  commits of their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the
-  `src/` of another crate, or a scenario, names a table of the schema, a method only the hub
-  calls, or a routing message or peer type of the PHP mesh; the framing and the JSON-RPC forms
-  are shared code in `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the
-  contract suite through the framing, the forms, and the routing messages, and, against a PHP node
-  of `php-mesh.py`, runs a test client built from the protocol description.
+  ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
+  inventory records into the change stream entries the hub writes, the routing messages and peer
+  types of the PHP mesh (`mesh.rs`), and the peer link to the hub (`link.rs`). `HubTrust` holds the
+  hub's CA and the hub's UUID, which its certificate carries as a DNS name and the node checks; it
+  builds the link's TLS configuration, `HubTls`, with the hub's CA pinned as the only root, the
+  standard verifier of rustls, TLS 1.3 first and TLS 1.2 with safe suites, from the credentials and
+  the provider of `imedge-adapter-pki`. `HubLink` opens TLS on tokio-rustls with it, exchanges the
+  routing message, calls the hub, and answers its calls. `tests/hub_trust.rs` holds the trust to the
+  CA and listener certificates of a PHP hub. `translation.toml` maps each record type to its table,
+  each field to its column with its JSON encoding, and the key to the key properties;
+  `Translation::create` writes the row as the PHP node's JSON and its SHA-1 checksum, and withholds
+  a record whose type has no table. Its golden test replays the recorded walks through the scenarios
+  and the translation and compares the entries with those the PHP node wrote; a test holds the
+  tables and columns to the schema description. Its changes stand in commits of their own
+  (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of another
+  crate, or a scenario, names a table of the schema, a method only the hub calls, or a routing
+  message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code in
+  `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
+  through the framing, the forms, and the routing messages, and, against a PHP node of
+  `php-mesh.py`, runs a test client built from the protocol description.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings,
   wires the adapters of the node role in `composition::run`, and translates the configuration of
   a PHP node (`import-php`). The Cargo features `edge`, `hub`, and `all-in-one` select the roles a
   build carries ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)); the configuration
-  names one of them.
+  names one of them. The link to the PHP hub is wired so far only in its test `tests/hub_link.rs`,
+  which has a PHP hub of `php-mesh.py` sign the node's request through the PHP node's `sign`
+  command and exchanges one call in each direction; the program carries no TLS yet. Once it does,
+  the aarch64 release build compiles the C code of `ring` and needs a C compiler for that target.
 - **`packaging/`** — the RPM `imedge-node-rust`: the static binary as `/usr/bin/imedge`, the
   service `imedge` of type notify, and the socket directory `/run/imedge`.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
@@ -163,7 +179,8 @@ golden path and the test pattern an agent copies from are named here.
     order, with the forms of the credentials and targets it sends. `php-mesh.py` starts that hub
     with MariaDB and that edge node, joins them through a relay that ends TLS on both sides and
     logs each message, and records the file (`--record`). It also opens a tunnel through which a
-    plain TCP client talks to the PHP hub over TLS as a peer.
+    plain TCP client talks to the PHP hub over TLS as a peer, and prints what a Rust node needs
+    to reach the hub's listener with TLS of its own.
 - **Wire protocol description** —
   [`schema/php-hub/mesh-protocol.md`](../schema/php-hub/mesh-protocol.md) describes the protocol
   of the PHP nodes: the framing, the JSON-RPC forms, the connection set-up, the routing messages,
@@ -173,6 +190,11 @@ golden path and the test pattern an agent copies from are named here.
     and, every 2 seconds while nothing is new, `node.streamDbChanges`.
   - The hub skips a node whose name contains `/`, and refuses to register two nodes of one name.
   - The PHP nodes compute a peer type but no call depends on it.
+  - The hub's CA is RSA with SHA-256 signatures and puts the node's UUID into a DNS name; the
+    hub negotiates TLS 1.3, which rustls with `ring` accepts with its standard verifier.
+  - The hub's listener runs each new peer's handshake and waits for its routing answer before it
+    accepts the next peer, without a timeout; a peer that closes before answering ends the
+    listener.
 - **Golden files** — `bench/golden.py` runs the PHP node with the harness of the baseline on
   each recorded walk and writes the golden files of the SNMP scenarios for one target: the
   measurements under `crates/imedge-domain/tests/golden/` and the change stream entries under
