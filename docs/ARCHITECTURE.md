@@ -50,11 +50,29 @@ golden path and the test pattern an agent copies from are named here.
     ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)).
   - `recorded_walk.rs` reads a recorded walk in the snmprec format of snmpsim and answers a
     scenario's request from it; the golden tests replay the walks under `tests/golden/walks/`
-    with it.
+    with it, through the scenarios of the device profile `generic`.
+  - `profile.rs` holds the device profiles under `profiles/`, which the build script checks
+    with `profile/definition.rs` against the scenario definitions and embeds. `Profiles::classify`
+    gives a target the profile whose sysObjectID prefix is longest, then whose sysDescr pattern
+    matched, then of the highest priority, or `generic`; `Profile::select` gives the scenarios
+    that run on it, of each list of vendor variants the first whose probe the target answered.
+    A profile carries `Quirks`: the rows of a getBulk request, the timeout, and the
+    `ContextRule` by which an SNMPv1 or SNMPv2c community names an SNMP context.
+    `tests/profiles.rs` replays a synthetic walk per profile under `tests/profiles/`, and
+    excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/` with their licence.
 - **`scenarios/`** — the scenario definitions as TOML files, one per scenario: the TCP and ICMP
-  scenarios and 25 SNMP scenarios, each written from the public MIB it names. A file names the
-  source, the fields with their raw value and conversion, the index of a table, and the metrics,
-  records, and events it feeds.
+  scenarios and 34 SNMP scenarios, each written from the public MIB it names, or from Datadog's
+  BSD-licensed profiles where it says so. A file names the source, the fields with their raw
+  value and conversion, the index of a table, and the metrics, records, and events it feeds; a
+  vendor variant names its probe.
+- **`profiles/`** — the device profiles as TOML files, one per device family: `generic`, which
+  runs the scenarios the PHP node runs on every target, and the families of Cisco IOS, IOS-XE,
+  and NX-OS, Juniper Junos, Arista EOS, HPE Aruba AOS-CX, Fortinet FortiOS, LANCOM LCOS,
+  MikroTik RouterOS, UPS-MIB devices, APC UPS, Eaton ePDU, Dell iDRAC, HPE iLO, and Linux with
+  Net-SNMP. Each runs at least the scenarios of `generic`, with the 32-bit traffic of
+  `interface-traffic-32` as the variant for a device without 64-bit counters. A profile names
+  the sources of its rules, and a profile that no walk of a real device confirms names the
+  device checks it still needs.
 - **`imedge-app`** — the use cases and the port traits: `run_node` with the ports
   `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
   between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
@@ -68,8 +86,12 @@ golden path and the test pattern an agent copies from are named here.
   batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
   no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)); and
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
-  table with one getBulk per round for all its columns. A credential hides its secrets from
-  Debug and hands them out only through `Secret::expose`. `snmp::raw_values` turns an answer
+  table with one getBulk per round for all its columns, with the rows per request and the timeout
+  of each target's profile (`with_quirks`); `plan_targets` (`plan.rs`), which asks each target
+  for its sysObjectID and sysDescr and the probes of its profile and selects its scenarios, and
+  `planned_scenarios`, which gives each selected scenario its targets. A credential hides its
+  secrets from Debug and hands them out only through `Secret::expose`; `in_context` names an SNMP
+  context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an answer
   into the raw values a scenario's mapping reads.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
@@ -87,8 +109,9 @@ golden path and the test pattern an agent copies from are named here.
   credential, and a client per target and credential that keeps the localized keys, which the
   key extension of Reeder makes costly to derive. It drops a client and its engine on a changed
   engine, a wrong digest, a decryption error, or three timeouts in a row, so a replaced device is
-  queried again. A probe builds a client of its own outside the caches. The boots epoch of DES
-  and 3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
+  queried again. A probe builds a client of its own outside the caches. A query waits for a
+  target as long as its profile's timeout says, where it names one. The boots epoch of DES and
+  3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
@@ -294,8 +317,10 @@ the queue to the metric store; events go to the journal, and so does a stats lin
 queued, dropped, and written measurements, every minute where it changed. On SIGTERM it sends
 `STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
 rrdcached, and exits with 0. Between runs it keeps only the RRD files and their inventory. The
-SNMP adapter is wired only for `[bench]`; the snmp.* methods and the targets of the hub will wire
-it for the edge, and its `stop` joins the node's stop path through `SnmpPollCollector`.
+SNMP adapter is wired only for `[bench]`, which polls the scenarios it names on every target
+without device profiles; the snmp.* methods and the targets of the hub will wire it for the edge,
+planned by `plan_targets`, and its `stop` joins the node's stop path through
+`SnmpPollCollector`.
 
 The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links
