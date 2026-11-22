@@ -1,0 +1,15 @@
+# Walks of Datadog's integrations-core
+
+The `.snmprec` files of this directory are excerpts of the walks under
+`snmp/tests/compose/data/` of
+[DataDog/integrations-core](https://github.com/DataDog/integrations-core)
+at commit `c6cac33b42ac12ef5f0e84008a7f008068e3bbbb`, each of the file of the same name. They are
+redistributed under the BSD 3-Clause licence of that repository, whose copyright notice, conditions,
+and disclaimer stand in [`LICENSE`](LICENSE) beside this file. Datadog does not endorse this
+project.
+
+Each excerpt keeps the lines of sysDescr and sysObjectID and the lines below the object identifiers
+the scenarios read that `crates/imedge-domain/tests/profiles.rs` replays on it; nothing else was
+changed. Many values of the walks are synthetic, such as random words in octet strings, and some
+sysObjectIDs are made up; their structure, the object identifiers and the shape of the indexes, is
+what the test holds the scenarios to.

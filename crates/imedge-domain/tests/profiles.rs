@@ -247,17 +247,20 @@ fn holds(walk: &RecordedWalk, root: &[u32]) -> bool {
         .is_empty()
 }
 
-/// The identity the walk tells: its sysObjectID and sysDescr.
+/// The identity the walk tells: its sysObjectID, where it is an object identifier, and its
+/// sysDescr.
 fn identity_of(walk: &RecordedWalk) -> DeviceIdentity {
     let raw = walk.answer(&SnmpRequest::Get(vec![
         vec![1, 3, 6, 1, 2, 1, 1, 2, 0],
         vec![1, 3, 6, 1, 2, 1, 1, 1, 0],
     ]));
     let mut identity = DeviceIdentity::default();
-    for (_, value) in raw {
-        match value {
-            RawValue::ObjectIdentifier(oid) => identity.sys_object_id = Some(oid),
-            RawValue::Octets(text) => {
+    for (name, value) in raw {
+        match (name.as_str(), value) {
+            ("1.3.6.1.2.1.1.2.0", RawValue::ObjectIdentifier(oid)) => {
+                identity.sys_object_id = Some(oid);
+            }
+            ("1.3.6.1.2.1.1.1.0", RawValue::Octets(text)) => {
                 identity.sys_descr = Some(String::from_utf8_lossy(&text).into_owned());
             }
             _ => {}
@@ -343,6 +346,59 @@ fn the_test_walk_of_each_profile_is_classified_to_it_and_feeds_every_scenario_it
                 yields(&scenario, &walk) > 0,
                 "{}: the scenario {name} yields nothing on the walk",
                 profile.name
+            );
+        }
+    }
+}
+
+/// The excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/`, the profile each
+/// is classified to, and the scenarios that yield records or measurements on it. The walk of the
+/// FortiGate types its sysObjectID as an octet string, and the walk `_generic-ups` makes one up,
+/// so both fall to the profile generic.
+const DATADOG: &[(&str, &str, &[&str])] = &[
+    (
+        "cisco-nexus",
+        "cisco-nx-os",
+        &[
+            "cisco-process-cpu",
+            "cisco-entity-sensors",
+            "physical-entities",
+        ],
+    ),
+    ("arista-switch", "arista-eos", &["processor-load"]),
+    ("aruba-cx-switch", "aruba-aos-cx", &["processor-load"]),
+    (
+        "mikrotik-router",
+        "mikrotik-routeros",
+        &["processor-load", "storage"],
+    ),
+    ("juniper-mx", "juniper-junos", &["bgp-peers"]),
+    ("apc_ups", "apc-ups", &["apc-ups-battery"]),
+    ("fortinet-fortigate", "generic", &["fortigate-system"]),
+    ("idrac", "dell-idrac", &["idrac-system-state"]),
+    ("hp-ilo4", "hpe-ilo", &["hpe-thermal"]),
+    ("eaton-epdu", "eaton-epdu", &[]),
+    ("_generic-ups", "generic", &["ups-battery", "ups-output"]),
+    ("generic-ups", "ups", &[]),
+];
+
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn the_walks_of_datadog_are_classified_and_feed_the_scenarios_of_their_vendor_mibs() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/profiles/datadog");
+    for (file, profile, scenarios) in DATADOG {
+        let text = std::fs::read_to_string(dir.join(format!("{file}.snmprec"))).unwrap();
+        let walk = RecordedWalk::parse(&text).unwrap();
+        assert_eq!(
+            Profiles::embedded().classify(&identity_of(&walk)).name,
+            *profile,
+            "{file}"
+        );
+        for name in *scenarios {
+            let scenario = Scenario::defined(name).unwrap();
+            assert!(
+                yields(&scenario, &walk) > 0,
+                "{file}: {name} yields nothing"
             );
         }
     }
