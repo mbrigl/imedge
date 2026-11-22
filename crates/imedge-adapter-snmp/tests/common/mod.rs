@@ -242,6 +242,7 @@ impl Simulator {
         let targets: Vec<SnmpTarget> = [self.address, *self.addresses.last().unwrap()]
             .into_iter()
             .map(|address| SnmpTarget {
+                timeout: None,
                 address,
                 credential: Arc::clone(&credential),
             })
@@ -365,6 +366,7 @@ impl Silent {
 
     pub fn target(&self) -> SnmpTarget {
         SnmpTarget {
+            timeout: None,
             address: self.address,
             credential: Arc::new(SnmpCredential::V2c {
                 community: Secret::new(COMMUNITY),

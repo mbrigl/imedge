@@ -60,6 +60,7 @@ fn every_privacy_protocol_answers_through_the_adapter() {
     let targets: Vec<SnmpTarget> = cases
         .iter()
         .map(|c| SnmpTarget {
+            timeout: None,
             address,
             credential: Arc::clone(&c.credential),
         })
@@ -87,6 +88,7 @@ fn a_target_keeps_its_client_and_its_derived_keys() {
     let dir = scratch("keeps");
     let collector = collector(&dir, |_| {});
     let target = SnmpTarget {
+        timeout: None,
         address,
         credential: Arc::clone(&case.credential),
     };
@@ -131,6 +133,7 @@ fn a_replaced_device_is_queried_again() {
         s.retries = 0;
     });
     let target = SnmpTarget {
+        timeout: None,
         address,
         credential: Arc::clone(&case.credential),
     };
@@ -166,5 +169,35 @@ fn a_replaced_device_is_queried_again() {
     assert!(
         answers.last().is_some_and(answered),
         "the replaced device answers within 5 queries: {answers:?}"
+    );
+}
+
+#[test]
+fn a_target_waits_as_long_as_its_own_timeout_says() {
+    // A socket that never answers; the adapter would wait 5 seconds for it.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let dir = scratch("timeout");
+    let collector = collector(&dir, |s| {
+        s.timeout = Duration::from_secs(5);
+        s.retries = 0;
+    });
+    let target = SnmpTarget {
+        timeout: Some(Duration::from_millis(200)),
+        address: silent.local_addr().unwrap(),
+        credential: cisco_case().credential,
+    };
+    let started = std::time::Instant::now();
+    let answer = collector.query(
+        &SnmpOperation::Get(vec![oid(SYS_DESCR)]),
+        std::slice::from_ref(&target),
+    );
+    assert!(
+        matches!(answer[0], Err(imedge_app::snmp::SnmpError::Timeout { .. })),
+        "{answer:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
     );
 }

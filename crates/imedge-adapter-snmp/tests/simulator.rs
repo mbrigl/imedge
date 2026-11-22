@@ -20,6 +20,7 @@ use imedge_app::snmp::{
 
 fn target(simulator: &Simulator, credential: &Arc<SnmpCredential>) -> SnmpTarget {
     SnmpTarget {
+        timeout: None,
         address: simulator.address,
         credential: Arc::clone(credential),
     }

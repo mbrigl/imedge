@@ -106,6 +106,7 @@ fn no_credential_reaches_a_log() {
     let mut targets: Vec<SnmpTarget> = credentials("")
         .into_iter()
         .map(|credential| SnmpTarget {
+            timeout: None,
             address: agent,
             credential,
         })
@@ -115,6 +116,7 @@ fn no_credential_reaches_a_log() {
             credentials(CONTEXT)
                 .into_iter()
                 .map(|credential| SnmpTarget {
+                    timeout: None,
                     address: simulator.address,
                     credential,
                 }),

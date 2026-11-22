@@ -222,6 +222,7 @@ impl SnmpPort for SnmpCollector {
         let targets = addresses
             .iter()
             .map(|address| SnmpTarget {
+                timeout: None,
                 address: *address,
                 credential: Arc::clone(&credential),
             })
@@ -282,10 +283,15 @@ impl Inner {
                 operation: "getBulk",
             });
         }
+        // A probe keeps its short timeout; a query waits as long as the target's profile says.
+        let timeout = match target.timeout {
+            Some(timeout) if patience.cached => timeout,
+            _ => patience.timeout,
+        };
         let key = ClientKey {
             address: target.address,
             credential: Arc::clone(&target.credential),
-            timeout: patience.timeout,
+            timeout,
             retries: patience.retries,
         };
         let result = match self.send(operation, &key, patience.cached).await {

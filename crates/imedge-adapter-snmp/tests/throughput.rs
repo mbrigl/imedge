@@ -115,6 +115,7 @@ fn mix(address: SocketAddr, context: &str) -> Vec<SnmpTarget> {
         .collect();
     (0..MIX_TARGETS)
         .map(|i| SnmpTarget {
+            timeout: None,
             address,
             credential: Arc::clone(&credentials[i % credentials.len()]),
         })
@@ -163,6 +164,7 @@ fn requests_per_second_reach_the_baseline() {
         .iter()
         .flat_map(|s| s.addresses.iter())
         .map(|&address| SnmpTarget {
+            timeout: None,
             address,
             credential: Arc::clone(&credential),
         })

@@ -7,7 +7,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use imedge_domain::{RawValues, Request, SnmpRequest, Target};
+use imedge_domain::{Quirks, RawValues, Request, SnmpRequest, Target};
 
 use crate::ports::{PollCollector, SnmpPort};
 use crate::snmp::{Oid, SnmpCredential, SnmpOperation, SnmpTarget, SnmpValue, VarBind, raw_values};
@@ -18,11 +18,13 @@ const SNMP_PORT: u16 = 161;
 /// The most rows the walk of one table column returns, which bounds its memory.
 const ROWS_PER_COLUMN: usize = 100_000;
 
-/// Polls SNMP scenarios through the SNMP port, with the credential of each target.
+/// Polls SNMP scenarios through the SNMP port, with the credential of each target and the quirks
+/// of its device profile.
 pub struct SnmpPollCollector {
     port: Arc<dyn SnmpPort>,
     credentials: HashMap<Target, Arc<SnmpCredential>>,
     max_repetitions: u32,
+    quirks: HashMap<Target, Quirks>,
 }
 
 impl SnmpPollCollector {
@@ -37,12 +39,33 @@ impl SnmpPollCollector {
             port,
             credentials,
             max_repetitions: max_repetitions.max(1),
+            quirks: HashMap::new(),
         }
+    }
+
+    /// The collector with the quirks of each target's device profile: a target's limit of rows
+    /// per getBulk request caps the collector's, and its own timeout replaces the adapter's, for
+    /// it alone.
+    #[must_use]
+    pub fn with_quirks(mut self, quirks: HashMap<Target, Quirks>) -> Self {
+        self.quirks = quirks;
+        self
+    }
+
+    /// The rows one getBulk request asks the target for: the collector's, capped by the
+    /// target's profile.
+    fn max_repetitions(&self, target: &Target) -> u32 {
+        self.quirks
+            .get(target)
+            .and_then(|q| q.max_repetitions)
+            .map_or(self.max_repetitions, |cap| cap.min(self.max_repetitions))
+            .max(1)
     }
 
     fn snmp_target(&self, target: &Target) -> Option<SnmpTarget> {
         let credential = self.credentials.get(target)?;
         Some(SnmpTarget {
+            timeout: self.quirks.get(target).and_then(|q| q.timeout),
             address: SocketAddr::new(target.address, target.port.unwrap_or(SNMP_PORT)),
             credential: Arc::clone(credential),
         })
@@ -60,14 +83,20 @@ impl SnmpPollCollector {
 
     /// Walks the columns of a table for every target. SNMPv1 has no getBulk, so a v1 target
     /// walks each column on its own.
-    fn table(&self, columns: &[Vec<u32>], targets: &[(usize, SnmpTarget)], raw: &mut [RawValues]) {
+    fn table(
+        &self,
+        columns: &[Vec<u32>],
+        targets: &[(usize, SnmpTarget)],
+        polled: &[Target],
+        raw: &mut [RawValues],
+    ) {
         let columns: Vec<Oid> = columns.iter().cloned().map(Oid::new).collect();
         let (v1, bulk): (Vec<_>, Vec<_>) = targets
             .iter()
             .cloned()
             .partition(|(_, t)| matches!(t.credential.as_ref(), SnmpCredential::V1 { .. }));
         self.walk_each_column(&columns, &v1, raw);
-        self.walk_in_bulk(&columns, bulk, raw);
+        self.walk_in_bulk(&columns, bulk, polled, raw);
     }
 
     fn walk_each_column(
@@ -104,28 +133,33 @@ impl SnmpPollCollector {
         &self,
         columns: &[Oid],
         targets: Vec<(usize, SnmpTarget)>,
+        polled: &[Target],
         raw: &mut [RawValues],
     ) {
         let mut walks: Vec<Walk> = targets
             .into_iter()
-            .map(|(index, target)| Walk::new(index, target, columns))
+            .map(|(index, target)| {
+                let rows = self.max_repetitions(&polled[index]);
+                Walk::new(index, target, columns, rows)
+            })
             .collect();
         loop {
-            // Targets at the same place of their walk share a request.
-            let mut rounds: HashMap<Vec<Oid>, Vec<usize>> = HashMap::new();
+            // Targets at the same place of their walk, with the same rows per request, share a
+            // request.
+            let mut rounds: HashMap<(Vec<Oid>, u32), Vec<usize>> = HashMap::new();
             for (i, walk) in walks.iter().enumerate() {
                 if !walk.failed && !walk.next.is_empty() {
                     let next = walk.next.iter().map(|(_, oid)| oid.clone()).collect();
-                    rounds.entry(next).or_default().push(i);
+                    rounds.entry((next, walk.rows)).or_default().push(i);
                 }
             }
             if rounds.is_empty() {
                 break;
             }
-            for (oids, members) in rounds {
+            for ((oids, rows), members) in rounds {
                 let operation = SnmpOperation::GetBulk {
                     non_repeaters: 0,
-                    max_repetitions: self.max_repetitions,
+                    max_repetitions: rows,
                     oids,
                 };
                 let snmp: Vec<SnmpTarget> =
@@ -154,16 +188,19 @@ struct Walk {
     next: Vec<(usize, Oid)>,
     found: Vec<VarBind>,
     failed: bool,
+    /// The rows one getBulk request asks for.
+    rows: u32,
 }
 
 impl Walk {
-    fn new(index: usize, target: SnmpTarget, columns: &[Oid]) -> Self {
+    fn new(index: usize, target: SnmpTarget, columns: &[Oid], rows: u32) -> Self {
         Walk {
             index,
             target,
             next: columns.iter().cloned().enumerate().collect(),
             found: Vec::new(),
             failed: false,
+            rows,
         }
     }
 
@@ -215,7 +252,7 @@ impl PollCollector for SnmpPollCollector {
             .collect();
         match request {
             SnmpRequest::Get(oids) => self.get(oids, &known, &mut raw),
-            SnmpRequest::Table(columns) => self.table(columns, &known, &mut raw),
+            SnmpRequest::Table(columns) => self.table(columns, &known, targets, &mut raw),
         }
         Ok(raw)
     }
@@ -228,6 +265,7 @@ impl PollCollector for SnmpPollCollector {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::time::Duration;
 
     use imedge_domain::RawValue;
 
@@ -235,9 +273,14 @@ mod tests {
     use crate::snmp::{Secret, SnmpError, SnmpResult};
 
     /// An agent with one table of two columns and three rows, which records the requests.
+    /// A target as the agent saw it: its address, its timeout, and the rows of a getBulk request.
+    type Asked = (SocketAddr, Option<Duration>, Option<u32>);
+
     #[derive(Default)]
     struct Agent {
         asked: Mutex<Vec<SnmpOperation>>,
+        /// Each target asked: its address, its timeout, and the rows of a getBulk request.
+        by_target: Mutex<Vec<Asked>>,
     }
 
     fn oid(text: &str) -> Oid {
@@ -309,6 +352,16 @@ mod tests {
     impl SnmpPort for Agent {
         fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
             self.asked.lock().unwrap().push(operation.clone());
+            let rows = match operation {
+                SnmpOperation::GetBulk {
+                    max_repetitions, ..
+                } => Some(*max_repetitions),
+                _ => None,
+            };
+            self.by_target
+                .lock()
+                .unwrap()
+                .extend(targets.iter().map(|t| (t.address, t.timeout, rows)));
             targets
                 .iter()
                 .map(|t| {
@@ -386,5 +439,45 @@ mod tests {
         assert!(raw[0].is_empty());
         assert!(raw[1].is_empty());
         assert_eq!(numbers(&raw[2]), [("1.3.6.1.2.1.1.3.0".to_owned(), 42)]);
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn the_quirks_of_a_profile_apply_to_its_target_only() {
+        let agent = Arc::new(Agent::default());
+        let slow: Target = "127.0.0.1:1161".parse().unwrap();
+        let usual: Target = "127.0.0.2:1161".parse().unwrap();
+        let generous: Target = "127.0.0.3:1161".parse().unwrap();
+        let quirks = Quirks {
+            max_repetitions: Some(1),
+            timeout: Some(Duration::from_secs(10)),
+            context: None,
+        };
+        // A limit above the collector's rows caps nothing.
+        let above = Quirks {
+            max_repetitions: Some(100),
+            ..Quirks::default()
+        };
+        let collector = collector(Arc::clone(&agent), &[slow, usual, generous], 25)
+            .with_quirks(HashMap::from([(slow, quirks), (generous, above)]));
+        let request = Request::Snmp(SnmpRequest::Table(vec![vec![
+            1, 3, 6, 1, 2, 1, 2, 2, 1, 10,
+        ]]));
+        let raw = collector.poll(&request, &[slow, usual, generous]).unwrap();
+        // Both walk the whole column, each with requests of its own size.
+        assert_eq!(raw[0].len(), 3);
+        assert_eq!(raw[1].len(), 3);
+        let asked = agent.by_target.lock().unwrap().clone();
+        let of = |target: Target| -> Vec<(Option<Duration>, Option<u32>)> {
+            asked
+                .iter()
+                .filter(|(address, _, _)| address.ip() == target.address)
+                .map(|(_, timeout, rows)| (*timeout, *rows))
+                .collect()
+        };
+        // One row per request: three rows and the request that finds the column's end.
+        assert_eq!(of(slow), vec![(Some(Duration::from_secs(10)), Some(1)); 4]);
+        assert_eq!(of(usual), [(None, Some(25))]);
+        assert_eq!(of(generous), [(None, Some(25))]);
     }
 }

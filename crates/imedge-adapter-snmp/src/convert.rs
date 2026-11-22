@@ -130,6 +130,7 @@ pub fn error(target: SocketAddr, error: &Error) -> SnmpError {
         Error::Snmp { status, index, .. } => SnmpError::Agent {
             target,
             status: status.to_string(),
+            code: status.as_i32(),
             index: *index,
         },
         _ => failed(target, error),

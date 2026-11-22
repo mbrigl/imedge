@@ -6,8 +6,9 @@ use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
-use imedge_domain::{RawValue, RawValues};
+use imedge_domain::{ContextRule, RawValue, RawValues};
 
 /// An SNMP object identifier, such as `1.3.6.1.2.1.1.1.0`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -249,16 +250,43 @@ impl SnmpCredential {
     }
 }
 
-/// A target of the SNMP port: the address it answers on and its credential.
+impl SnmpCredential {
+    /// The credential of a request to the SNMP context `context`: an SNMPv3 credential with that
+    /// context name, or an SNMPv1 or SNMPv2c credential with the community the rule of the
+    /// target's device profile writes. None for SNMPv1 and SNMPv2c where the profile names no
+    /// rule.
+    pub fn in_context(&self, context: &str, rule: Option<&ContextRule>) -> Option<SnmpCredential> {
+        Some(match self {
+            SnmpCredential::V1 { community } => SnmpCredential::V1 {
+                community: Secret::new(rule?.community(community.expose(), context)),
+            },
+            SnmpCredential::V2c { community } => SnmpCredential::V2c {
+                community: Secret::new(rule?.community(community.expose(), context)),
+            },
+            SnmpCredential::V3 { user, security, .. } => SnmpCredential::V3 {
+                user: user.clone(),
+                context: context.to_owned(),
+                security: security.clone(),
+            },
+        })
+    }
+}
+
+/// A target of the SNMP port: the address it answers on, its credential, and how long one
+/// request to it waits for its answer, where its device profile says so.
 #[derive(Debug, Clone)]
 pub struct SnmpTarget {
     pub address: SocketAddr,
     pub credential: Arc<SnmpCredential>,
+    /// The timeout of a request; none for the adapter's own.
+    pub timeout: Option<Duration>,
 }
 
 impl PartialEq for SnmpTarget {
     fn eq(&self, other: &Self) -> bool {
-        self.address == other.address && self.credential == other.credential
+        self.address == other.address
+            && self.credential == other.credential
+            && self.timeout == other.timeout
     }
 }
 
@@ -268,6 +296,7 @@ impl Hash for SnmpTarget {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.address.hash(state);
         self.credential.hash(state);
+        self.timeout.hash(state);
     }
 }
 
@@ -283,11 +312,13 @@ pub enum SnmpError {
         target: SocketAddr,
         reason: &'static str,
     },
-    /// The target answered with an error status.
+    /// The target answered with an error status: its name and its number of RFC 3416, such as
+    /// `NO_SUCH_NAME`.
     #[error("{target}: the agent answered {status} at index {index}")]
     Agent {
         target: SocketAddr,
         status: String,
+        code: i32,
         index: u32,
     },
     #[error("{target}: {operation} is not part of SNMPv1")]
@@ -301,6 +332,10 @@ pub enum SnmpError {
     #[error("{target}: {message}")]
     Failed { target: SocketAddr, message: String },
 }
+
+/// The error status noSuchName of RFC 3416, with which an SNMPv1 agent answers a getNext past its
+/// last object.
+pub const NO_SUCH_NAME: i32 = 2;
 
 /// The answer of one target: its variable bindings, in the order of the answer.
 pub type SnmpResult = Result<Vec<VarBind>, SnmpError>;
@@ -397,6 +432,29 @@ mod tests {
                     RawValue::Integer(i128::from(u64::MAX))
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_context_is_named_as_the_rule_of_the_profile_says() {
+        let rule = imedge_domain::Profiles::embedded()
+            .get("juniper-junos")
+            .and_then(|p| p.quirks.context.clone())
+            .unwrap();
+        let v2c = SnmpCredential::V2c {
+            community: Secret::new("public"),
+        };
+        assert_eq!(
+            v2c.in_context("blue", Some(&rule)),
+            Some(SnmpCredential::V2c {
+                community: Secret::new("blue@public")
+            })
+        );
+        assert_eq!(v2c.in_context("blue", None), None);
+        let v3 = SnmpCredential::v3("monitor", Security::NoAuthNoPriv).unwrap();
+        assert_eq!(
+            v3.in_context("blue", None),
+            Some(SnmpCredential::v3_in_context("monitor", "blue", Security::NoAuthNoPriv).unwrap())
         );
     }
 
