@@ -15,9 +15,13 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use imedge_adapter_php_hub::link::{HubLink, HubTrust};
+use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshSettings, Methods, Namespace};
 use imedge_adapter_php_hub::mesh::{self, DIRECTLY_CONNECTED_NODES};
+use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
+use imedge_adapter_pki::names::CertificateReader;
+use imedge_adapter_pki::tls::peer_tls;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, crypto_provider, new_key};
+use imedge_app::peer::Role;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -48,17 +52,18 @@ fn signed_by_the_hub(request: &str) -> String {
     stdout
 }
 
-/// The node's answers to the hub's calls: its name and the methods it offers.
-fn answer(asked: Arc<Mutex<Vec<String>>>) -> impl FnMut(&Request) -> Response + Send {
-    move |request| {
-        asked.lock().unwrap().push(request.method.clone());
+/// The namespace `node` of the Rust node, which notes each call: its name.
+struct Noted(Arc<Mutex<Vec<String>>>);
+
+impl Namespace for Noted {
+    fn methods(&self) -> Vec<String> {
+        vec!["node.getName".into(), "node.getAvailableMethods".into()]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        self.0.lock().unwrap().push(request.method.clone());
         match request.method.as_str() {
             "node.getName" => request.answer(json!(NODE_NAME)),
-            "node.getAvailableMethods" => request.answer(json!({
-                "node.getName": {},
-                "node.getAvailableMethods": {},
-                DIRECTLY_CONNECTED_NODES: {},
-            })),
             other => request.fail(METHOD_NOT_FOUND, other),
         }
     }
@@ -79,49 +84,58 @@ fn a_rust_node_signed_by_the_php_ca_exchanges_calls_with_the_php_hub() {
     let hub = Uuid::parse_str(&var("IMEDGE_MESH_HUB")).unwrap();
     let key = new_key().unwrap();
     let certificate = signed_by_the_hub(&certificate_request(&key, NODE).unwrap());
-    let ca = std::fs::read(var("IMEDGE_MESH_CA")).unwrap();
-    let trust = HubTrust::new(&ca, hub).unwrap();
-    let credentials = NodeCredentials::from_pem(certificate.as_bytes(), key.as_bytes()).unwrap();
-    let (chain, private_key) = credentials.into_parts();
-    let tls = trust.tls(crypto_provider(), chain, private_key).unwrap();
+    let trust = HubTrust::new(&std::fs::read(var("IMEDGE_MESH_CA")).unwrap()).unwrap();
+    let policy = TransitionMode::new(true);
+    let (chain, private_key) = NodeCredentials::from_pem(certificate.as_bytes(), key.as_bytes())
+        .unwrap()
+        .into_parts();
+    let tls = peer_tls(
+        crypto_provider(),
+        trust.roots(),
+        chain,
+        private_key,
+        Arc::new(policy),
+    )
+    .unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut methods = Methods::default();
+    methods.offer("node", Role::Peer, Arc::new(Noted(asked.clone())));
+    let node = Mesh::new(MeshSettings {
+        myself: NODE,
+        tls: Some(LinkTls {
+            client: tls.client,
+            server: tls.server,
+            certificates: Arc::new(CertificateReader),
+        }),
+        policy,
+        methods,
+    });
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    let asked = Arc::new(Mutex::new(Vec::new()));
     let (hub_name, connected) = runtime.block_on(async {
-        let mut answer = answer(asked.clone());
         // Criterion 1: the hub accepts the link and the node's certificate.
-        let mut link = within(HubLink::connect(
-            &var("IMEDGE_MESH_LISTENER"),
-            &tls,
-            NODE,
-            &mut answer,
-        ))
-        .await
-        .unwrap();
-        let connected = within(link.call(DIRECTLY_CONNECTED_NODES, Value::Null, &mut answer))
+        within(node.connect(&var("IMEDGE_MESH_LISTENER"), hub))
+            .await
+            .unwrap();
+        let connected = within(node.call(hub, DIRECTLY_CONNECTED_NODES, Value::Null))
             .await
             .unwrap()
             .unwrap();
         // Criterion 2: the node calls the hub, and the hub calls the node, which the hub does
-        // once the routing messages are exchanged: its name, then its methods.
-        let name = within(link.call("node.getName", Value::Null, &mut answer))
+        // once the routing messages are exchanged.
+        let name = within(node.call(hub, "node.getName", Value::Null))
             .await
             .unwrap()
             .unwrap();
-        let methods_asked = || {
-            let asked = asked.lock().unwrap();
-            asked.iter().any(|m| m == "node.getAvailableMethods")
-        };
         within(async {
-            while !methods_asked() {
-                link.answer_next(&mut answer).await.unwrap();
+            while asked.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
         .await;
-        link.close().await.unwrap();
         (name, connected)
     });
 
@@ -134,8 +148,8 @@ fn a_rust_node_signed_by_the_php_ca_exchanges_calls_with_the_php_hub() {
     );
     assert_eq!(hub_name, json!(var("IMEDGE_MESH_HUB_NAME")));
     assert_eq!(
-        *asked.lock().unwrap(),
-        ["node.getName", "node.getAvailableMethods"],
-        "the hub's calls"
+        asked.lock().unwrap()[0],
+        "node.getName",
+        "the hub's first call"
     );
 }

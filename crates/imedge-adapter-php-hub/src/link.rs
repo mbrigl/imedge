@@ -1,309 +1,650 @@
-//! The peer link of an edge node to the PHP hub (ARC-php-hub-rows-in-adapter §3, §4): TLS to the
-//! hub's listener with the trust in the hub's RSA CA, the netstring framing and the JSON-RPC forms
-//! of `imedge-wire` on top, and the routing message each side sends first.
+//! The node's peer links in the PHP mesh (ARC-php-hub-rows-in-adapter §3, §4): links it opens and
+//! links it accepts, each TLS with the configurations of the PKI adapter, the netstring framing
+//! and JSON-RPC forms of `imedge-wire` on top, and the routing of the PHP mesh over them.
 //!
-//! The node's key and certificate, and the crypto provider, come from the PKI adapter through the
-//! composition root. This module builds the TLS configuration from them and adds what is
-//! particular to the PHP mesh:
+//! - Each side of a new link asks the other for its directly connected nodes, and learns a route
+//!   to each one hop beyond that peer, as a PHP node does.
+//! - A request whose `target` names another node goes on to that node, over its link or along a
+//!   route, and its response comes back under the id it arrived with. Only a peer that holds the
+//!   peer role has its messages passed on, and never back over the link they came from.
+//! - A link to a node the configuration names, which the node opens itself, cannot be taken
+//!   over by an incoming link that claims the same node, nor can a peer claim this node.
+//! - Any other request reaches the node's [`Methods`], which check the role its namespace
+//!   requires against the peer's certificate first (SEC-mtls-node-identity-roles §4).
 //!
-//! - the CA to trust is the PHP hub's, pinned as the only root;
-//! - the hub's certificate names the hub's UUID as a DNS name, which is the name the node checks;
-//! - the link starts with `node.getDirectlyConnectedNodes` in both directions.
+//! A link reads and writes at once, so that calls overlap in both directions and the node answers
+//! the other side's routing message while it waits for its own. The PHP hub's listener waits for
+//! that answer before it accepts the next peer.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the connection set-up of a peer link and the
-//! certificates of the PHP node's CA, rebuilt from `schema/php-hub/mesh-protocol.md`.
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the connection set-up of a peer link, the
+//! routing messages, and the routing of a message by its target, rebuilt from
+//! `schema/php-hub/mesh-protocol.md`.
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use imedge_app::peer::{
+    CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity, Role,
+};
 use imedge_wire::codec::NetstringCodec;
-use imedge_wire::jsonrpc::{Error, Message, ProtocolError, Request, Response};
-use rustls::client::WebPkiServerVerifier;
-use rustls::crypto::CryptoProvider;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::{ClientConfig, RootCertStore};
-use serde_json::Value;
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
-use tokio_rustls::client::TlsStream;
-use tokio_util::codec::Framed;
+use imedge_wire::jsonrpc::{
+    Error, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request, Response, TARGET,
+};
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, ServerConfig};
+use serde_json::{Map, Value};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::AbortHandle;
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+use tokio_util::codec::{FramedRead, FramedWrite};
 use uuid::Uuid;
 
 use crate::mesh::{self, CONNECTED, ConnectedNode, DIRECTLY_CONNECTED_NODES, Route};
+use crate::trust::TransitionMode;
 
-/// Why the link to the hub cannot be opened or goes on no further.
+/// The error code of a call the dispatcher refused for want of a role. JSON-RPC leaves the codes
+/// from -32000 to -32099 to the implementation; the PHP nodes refuse no call.
+pub const CALL_REFUSED: i64 = -32003;
+
+/// How long the node waits for the response to a call, as long as a PHP node waits.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// How long the node waits before it opens a closed or failed link again.
+pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
+
+/// How long an accepted connection may take for its TLS handshake.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a new link waits for the answer to its routing message.
+pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long the listener rests after a failed accept, such as one for want of file descriptors.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+
+/// Why a link cannot be opened, or a call goes on no further.
 #[derive(Debug, thiserror::Error)]
 pub enum LinkError {
-    #[error("the PHP hub's CA certificate: {0}")]
-    Ca(String),
-    #[error("the hub's UUID {0} is no DNS name, the name its certificate carries")]
-    HubName(Uuid),
-    #[error("cannot configure TLS: {0}")]
-    Tls(String),
-    #[error("the link to the hub: {0}")]
+    #[error("the link: {0}")]
     Io(#[from] std::io::Error),
-    #[error("the hub sent no valid message: {0}")]
+    #[error("the peer's certificate: {0}")]
+    Identity(#[from] IdentityError),
+    #[error("the peer presented no certificate")]
+    NoCertificate,
+    #[error("the peer sent no valid message: {0}")]
     Protocol(#[from] ProtocolError),
-    #[error("the hub's answer to {method}: {reason}")]
+    #[error("the peer's answer to {method}: {reason}")]
     Answer { method: String, reason: String },
-    #[error("the hub closed the link")]
+    #[error("the link closed")]
     Closed,
+    #[error("no response within {0:?}")]
+    Timeout(Duration),
+    #[error("no link and no route to {0}")]
+    NoRoute(Uuid),
+    #[error("the peer claims to be {0}, a node this node links to itself or this node")]
+    Claimed(Uuid),
 }
 
-/// What the node trusts of the PHP hub: the hub's CA, and the hub's UUID as the name its
-/// certificate must carry.
-#[derive(Debug, Clone)]
-pub struct HubTrust {
-    ca: Vec<CertificateDer<'static>>,
-    hub: Uuid,
+/// The methods of a namespace, behind the role check.
+pub trait Namespace: Send + Sync {
+    /// The names of its methods, for `node.getAvailableMethods`.
+    fn methods(&self) -> Vec<String>;
+
+    /// Answers a call of one of its methods.
+    fn call(&self, request: &Request) -> Response;
 }
 
-impl HubTrust {
-    /// The trust in the hub `hub` whose CA certificate is the PEM document `ca_pem`, as the PHP
-    /// node's `ca.getCaCertificate` gives it.
-    ///
-    /// # Errors
-    /// When the document holds no certificate.
-    pub fn new(ca_pem: &[u8], hub: Uuid) -> Result<Self, LinkError> {
-        let ca = CertificateDer::pem_slice_iter(ca_pem)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| LinkError::Ca(e.to_string()))?;
-        if ca.is_empty() {
-            return Err(LinkError::Ca("no certificate".into()));
+/// The methods the node offers its peers, by namespace, each namespace with the role it requires.
+#[derive(Default)]
+pub struct Methods {
+    grants: Grants,
+    namespaces: HashMap<String, Arc<dyn Namespace>>,
+}
+
+impl Methods {
+    /// The methods of a node named `name`: the namespace `node` with `node.getName` and
+    /// `node.getAvailableMethods`, which the PHP hub calls first, under the peer role
+    /// (ARC-php-hub-rows-in-adapter §5, API-mixed-operation-compatible §2, §7).
+    pub fn for_node(name: &str) -> Self {
+        let mut methods = Self::default();
+        methods.offer("node", Role::Peer, Arc::new(NodeNamespace(name.to_owned())));
+        methods
+    }
+
+    /// Offers the methods of `namespace` to the peers that hold `role`.
+    pub fn offer(&mut self, namespace: &str, role: Role, methods: Arc<dyn Namespace>) {
+        self.grants.grant(namespace, role);
+        self.namespaces.insert(namespace.to_owned(), methods);
+    }
+
+    /// Every method the node offers, the routing message included.
+    fn available(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .namespaces
+            .values()
+            .flat_map(|namespace| namespace.methods())
+            .collect();
+        names.push(DIRECTLY_CONNECTED_NODES.to_owned());
+        names.sort();
+        names
+    }
+
+    /// Answers a call of `peer`, once the peer holds the role of the call's namespace.
+    fn dispatch(&self, peer: &PeerIdentity, request: &Request) -> Response {
+        if let Err(refused) = self.grants.authorize(peer, &request.method) {
+            return match refused {
+                CallRefused::Unknown(method) => {
+                    request.fail(METHOD_NOT_FOUND, &format!("Method not found: {method}"))
+                }
+                forbidden @ CallRefused::Forbidden { .. } => {
+                    request.fail(CALL_REFUSED, &forbidden.to_string())
+                }
+            };
         }
-        Ok(Self { ca, hub })
-    }
-
-    /// The hub's UUID.
-    pub fn hub(&self) -> Uuid {
-        self.hub
-    }
-
-    /// The verifier the link checks the hub's certificate with: the standard verifier of rustls
-    /// with the hub's CA as its only root.
-    ///
-    /// # Errors
-    /// When the CA certificate cannot serve as a root.
-    pub fn verifier(
-        &self,
-        provider: &Arc<CryptoProvider>,
-    ) -> Result<Arc<WebPkiServerVerifier>, LinkError> {
-        let mut roots = RootCertStore::empty();
-        for certificate in &self.ca {
-            roots
-                .add(certificate.clone())
-                .map_err(|e| LinkError::Ca(e.to_string()))?;
+        if request.method == AVAILABLE_METHODS {
+            let names: Map<String, Value> = self
+                .available()
+                .into_iter()
+                .map(|name| (name, Value::Object(Map::new())))
+                .collect();
+            return request.answer(Value::Object(names));
         }
-        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
-            .build()
-            .map_err(|e| LinkError::Tls(e.to_string()))
+        let namespace = request
+            .method
+            .split_once('.')
+            .map_or(request.method.as_str(), |(ns, _)| ns);
+        match self.namespaces.get(namespace) {
+            Some(methods) => methods.call(request),
+            None => request.fail(METHOD_NOT_FOUND, &request.method),
+        }
+    }
+}
+
+const AVAILABLE_METHODS: &str = "node.getAvailableMethods";
+
+/// `node.getName` and `node.getAvailableMethods`; the latter the dispatcher answers.
+struct NodeNamespace(String);
+
+impl Namespace for NodeNamespace {
+    fn methods(&self) -> Vec<String> {
+        vec!["node.getName".into(), AVAILABLE_METHODS.into()]
     }
 
-    /// The TLS configuration of the link: the hub's CA pinned as the only root, the node's
-    /// certificate chain and key presented, the crypto of `provider`. The protocol versions are
-    /// the safe defaults of rustls: TLS 1.3 first, and TLS 1.2 with its safe cipher suites for
-    /// a hub whose OpenSSL has no TLS 1.3.
+    fn call(&self, request: &Request) -> Response {
+        match request.method.as_str() {
+            "node.getName" => request.answer(Value::from(self.0.clone())),
+            other => request.fail(METHOD_NOT_FOUND, &format!("Method not found: {other}")),
+        }
+    }
+}
+
+/// The TLS of the links a node opens and accepts, from the PKI adapter.
+pub struct LinkTls {
+    /// The TLS configuration of the links the node opens.
+    pub client: Arc<ClientConfig>,
+    /// The TLS configuration of the links the node accepts.
+    pub server: Arc<ServerConfig>,
+    /// The port that reads the peer's certificate.
+    pub certificates: Arc<dyn NodeCertificates>,
+}
+
+/// What the node needs to hold peer links.
+pub struct MeshSettings {
+    /// The node's own UUID.
+    pub myself: Uuid,
+    /// The TLS of its links; without it, the node joins only links whose TLS is up already.
+    pub tls: Option<LinkTls>,
+    /// The policy the TLS configurations verify with, which names the peer of a link.
+    pub policy: TransitionMode,
+    pub methods: Methods,
+}
+
+/// The node in the PHP mesh: its links, the routes it learned over them, and its methods.
+#[derive(Clone)]
+pub struct Mesh {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    myself: Uuid,
+    tls: Option<LinkTls>,
+    policy: TransitionMode,
+    methods: Methods,
+    links: Mutex<HashMap<Uuid, Arc<Link>>>,
+    routes: Mutex<Vec<Route>>,
+    /// The nodes the node links to itself; no incoming link may claim them.
+    reserved: Mutex<HashSet<Uuid>>,
+}
+
+/// One open link to a peer.
+pub struct Link {
+    peer: PeerIdentity,
+    outgoing: mpsc::UnboundedSender<Vec<u8>>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Response>>>,
+    next_id: AtomicU64,
+    closed: watch::Sender<bool>,
+    tasks: Mutex<Vec<AbortHandle>>,
+}
+
+impl Link {
+    /// Ends the link: stops its reader and writer, which drops the connection, and fails its
+    /// pending calls.
+    pub fn shutdown(&self) {
+        for task in lock(&self.tasks).drain(..) {
+            task.abort();
+        }
+        lock(&self.pending).clear();
+        self.closed.send_replace(true);
+    }
+
+    /// The peer of the link.
+    pub fn peer(&self) -> PeerIdentity {
+        self.peer
+    }
+
+    /// Waits until the link closes.
+    pub async fn closed(&self) {
+        let mut closed = self.closed.subscribe();
+        let _ = closed.wait_for(|closed| *closed).await;
+    }
+
+    /// Sends `request` under an id of this link and waits for its response, which keeps the id
+    /// the link gave it.
+    async fn call(&self, mut request: Request) -> Result<Response, LinkError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        request.id = Value::from(id);
+        let (answer, response) = oneshot::channel();
+        lock(&self.pending).insert(id, answer);
+        if self
+            .outgoing
+            .send(Message::Request(request).to_bytes())
+            .is_err()
+        {
+            lock(&self.pending).remove(&id);
+            return Err(LinkError::Closed);
+        }
+        match tokio::time::timeout(CALL_TIMEOUT, response).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(_)) => Err(LinkError::Closed),
+            Err(_) => {
+                lock(&self.pending).remove(&id);
+                Err(LinkError::Timeout(CALL_TIMEOUT))
+            }
+        }
+    }
+
+    fn send(&self, message: &Message) {
+        // A closed link drops what it cannot send; its reader ends the link.
+        let _ = self.outgoing.send(message.to_bytes());
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Mesh {
+    pub fn new(settings: MeshSettings) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                myself: settings.myself,
+                tls: settings.tls,
+                policy: settings.policy,
+                methods: settings.methods,
+                links: Mutex::new(HashMap::new()),
+                routes: Mutex::new(Vec::new()),
+                reserved: Mutex::new(HashSet::new()),
+            }),
+        }
+    }
+
+    /// The node's own UUID.
+    pub fn myself(&self) -> Uuid {
+        self.shared.myself
+    }
+
+    /// The peers the node holds a link to.
+    pub fn peers(&self) -> Vec<PeerIdentity> {
+        lock(&self.shared.links).values().map(|l| l.peer).collect()
+    }
+
+    /// The routes the node learned from its peers.
+    pub fn routes(&self) -> Vec<Route> {
+        lock(&self.shared.routes).clone()
+    }
+
+    /// Opens a link to the node `peer` at `address`. The TLS configuration refuses a peer that
+    /// is not `peer`, or whose certificate the policy does not accept. Returns once the routing
+    /// messages are exchanged.
     ///
     /// # Errors
-    /// When the CA cannot serve as a root, or the key does not fit the certificate.
-    pub fn tls(
-        &self,
-        provider: Arc<CryptoProvider>,
-        chain: Vec<CertificateDer<'static>>,
-        key: PrivateKeyDer<'static>,
-    ) -> Result<HubTls, LinkError> {
-        let verifier = self.verifier(&provider)?;
-        let config = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .and_then(|builder| {
-                builder
-                    .with_webpki_verifier(verifier)
-                    .with_client_auth_cert(chain, key)
-            })
-            .map_err(|e| LinkError::Tls(e.to_string()))?;
-        Ok(HubTls {
-            config: Arc::new(config),
-            server_name: self.server_name()?,
-            hub: self.hub,
+    /// When the connection or TLS fails, or the peer answers the routing message out of form.
+    pub async fn connect(&self, address: &str, peer: Uuid) -> Result<Arc<Link>, LinkError> {
+        let tls = self.tls()?;
+        let tcp = TcpStream::connect(address).await?;
+        // The PKI adapter's verifier reads the expected node from the server name.
+        let name = ServerName::try_from(peer.to_string())
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        let stream = TlsConnector::from(tls.client.clone())
+            .connect(name, tcp)
+            .await?;
+        let identity = self.identify(stream.get_ref().1.peer_certificates(), address)?;
+        self.join(stream, identity).await
+    }
+
+    /// Accepts links on `listener` until the task is dropped, each on a task of its own. A
+    /// failed accept is logged and the listener goes on after a short rest.
+    ///
+    /// # Errors
+    /// When the node has no TLS.
+    pub async fn serve(&self, listener: TcpListener) -> std::io::Result<()> {
+        let acceptor = TlsAcceptor::from(self.tls()?.server.clone());
+        loop {
+            let (tcp, address) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(e) => {
+                    eprintln!("<4>imedge: a peer link listener cannot accept: {e}");
+                    tokio::time::sleep(ACCEPT_BACKOFF).await;
+                    continue;
+                }
+            };
+            let mesh = self.clone();
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let accepted = async {
+                    let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp))
+                        .await
+                        .map_err(|_| LinkError::Timeout(HANDSHAKE_TIMEOUT))??;
+                    let identity = mesh
+                        .identify(stream.get_ref().1.peer_certificates(), &address.to_string())?;
+                    if identity.node == mesh.shared.myself
+                        || lock(&mesh.shared.reserved).contains(&identity.node)
+                    {
+                        return Err(LinkError::Claimed(identity.node));
+                    }
+                    mesh.join(stream, identity).await
+                };
+                if let Err(e) = accepted.await {
+                    eprintln!("<4>imedge: refused the peer link from {address}: {e}");
+                }
+            });
+        }
+    }
+
+    /// Reserves the nodes `peers`, which the node links to itself: from now on it accepts no
+    /// incoming link that claims one of them. The composition root reserves its configured peers
+    /// before any listener starts.
+    pub fn reserve(&self, peers: impl IntoIterator<Item = Uuid>) {
+        lock(&self.shared.reserved).extend(peers);
+    }
+
+    /// Holds a link to the node `peer` at `address`: opens it, and opens it again after
+    /// [`RECONNECT_DELAY`] whenever it closes or fails, as a PHP node does with a persisted
+    /// connection. Runs until the task is dropped. From then on the node accepts no incoming
+    /// link that claims to be `peer`.
+    pub async fn keep_connected(&self, address: String, peer: Uuid) {
+        lock(&self.shared.reserved).insert(peer);
+        loop {
+            match self.connect(&address, peer).await {
+                Ok(link) => link.closed().await,
+                Err(e) => eprintln!("<4>imedge: the peer link to {peer} at {address}: {e}"),
+            }
+            tokio::time::sleep(RECONNECT_DELAY).await;
+        }
+    }
+
+    fn tls(&self) -> Result<&LinkTls, std::io::Error> {
+        self.shared.tls.as_ref().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::Unsupported, "the node has no TLS")
         })
     }
 
-    /// The name the hub's certificate must carry. The PHP CA writes the common name of a node,
-    /// its UUID, into a DNS name of the subject alternative names; the PHP nodes check no name,
-    /// the Rust node checks this one. The hyphens of a UUID keep every label from being all
-    /// digits, so each UUID is a DNS name; the error stays as a guard.
-    fn server_name(&self) -> Result<ServerName<'static>, LinkError> {
-        ServerName::try_from(self.hub.to_string()).map_err(|_| LinkError::HubName(self.hub))
-    }
-}
-
-/// The TLS configuration of a link to the PHP hub, made by [`HubTrust::tls`] alone, so that the
-/// link trusts the hub's CA and nothing else.
-///
-/// No other code builds one, nor hands the link a configuration of its own:
-///
-/// ```compile_fail,E0451
-/// let config = std::sync::Arc::new(todo!());
-/// let tls = imedge_adapter_php_hub::link::HubTls { config, server_name: todo!(), hub: todo!() };
-/// ```
-#[derive(Debug, Clone)]
-pub struct HubTls {
-    config: Arc<ClientConfig>,
-    server_name: ServerName<'static>,
-    hub: Uuid,
-}
-
-/// The node's answer to a call of the hub that is no routing message.
-pub type Answer<'a> = dyn FnMut(&Request) -> Response + Send + 'a;
-
-/// An open peer link to the PHP hub.
-pub struct HubLink {
-    framed: Framed<TlsStream<TcpStream>, NetstringCodec>,
-    hub: Uuid,
-    routes: Vec<Route>,
-    next_id: u64,
-}
-
-impl HubLink {
-    /// Opens the link to the hub's listener at `address` as the node `myself`, with the TLS
-    /// configuration `tls` of [`HubTrust::tls`].
-    /// It then asks the hub for its directly connected nodes, as each side of a new link does,
-    /// and answers the hub's same question; meanwhile `answer` answers any other call.
-    ///
-    /// # Errors
-    /// When the connection or TLS fails, or the hub answers out of form.
-    pub async fn connect(
+    /// The identity of the peer of a link whose TLS verified `certificates`, by the same policy.
+    fn identify(
+        &self,
+        certificates: Option<&[CertificateDer<'_>]>,
         address: &str,
-        tls: &HubTls,
-        myself: Uuid,
-        answer: &mut Answer<'_>,
-    ) -> Result<Self, LinkError> {
-        let tcp = TcpStream::connect(address).await?;
-        let stream = TlsConnector::from(tls.config.clone())
-            .connect(tls.server_name.clone(), tcp)
-            .await?;
-        let mut link = Self {
-            framed: Framed::new(stream, NetstringCodec),
-            hub: tls.hub,
-            routes: Vec::new(),
-            next_id: 0,
-        };
-        let connected = link
-            .call(DIRECTLY_CONNECTED_NODES, Value::Null, answer)
-            .await?
-            .map_err(|e| answer_error(DIRECTLY_CONNECTED_NODES, &e.message))?;
-        let nodes = mesh::directly_connected(&connected)
-            .map_err(|e| answer_error(DIRECTLY_CONNECTED_NODES, &e.to_string()))?;
-        link.routes = mesh::routes_via(link.hub, &nodes, myself);
-        Ok(link)
+    ) -> Result<PeerIdentity, LinkError> {
+        let end_entity = certificates
+            .and_then(<[_]>::first)
+            .ok_or(LinkError::NoCertificate)?;
+        let names = self.tls()?.certificates.names(end_entity)?;
+        let identity = self.shared.policy.identify(&names)?;
+        if self.shared.policy.takes_as_transitional(&names) {
+            eprintln!(
+                "<4>imedge: the peer {} at {address} holds a certificate without its node UUID \
+                 and roles; the transition mode accepts it as peer only",
+                identity.node
+            );
+        }
+        Ok(identity)
     }
 
-    /// The routes the node learned from the hub when the link opened.
-    pub fn routes(&self) -> &[Route] {
-        &self.routes
-    }
-
-    /// Calls `method` of the hub and waits for its response, answering the hub's calls
-    /// meanwhile. The outer error ends the link; the inner one is the hub's error response.
+    /// Runs a link to `peer` on `stream`, a connection whose TLS is up: answers the peer's
+    /// calls, asks it for its directly connected nodes, and learns the routes beyond it. Returns
+    /// once the routing messages are exchanged; the link runs on until either side closes it.
     ///
     /// # Errors
-    /// When the link fails or closes before the response arrives.
+    /// When the peer answers the routing message out of form, or the link closes first.
+    pub async fn join<S>(&self, stream: S, peer: PeerIdentity) -> Result<Arc<Link>, LinkError>
+    where
+        S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let (read, write) = tokio::io::split(stream);
+        let mut frames = FramedRead::new(read, NetstringCodec);
+        let mut sink = FramedWrite::new(write, NetstringCodec);
+        let (outgoing, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
+        let link = Arc::new(Link {
+            peer,
+            outgoing,
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(0),
+            closed: watch::channel(false).0,
+            tasks: Mutex::new(Vec::new()),
+        });
+        let writer = tokio::spawn(async move {
+            while let Some(frame) = queue.recv().await {
+                if sink.send(frame).await.is_err() {
+                    break;
+                }
+            }
+            let _ = sink.close().await;
+        });
+        let mesh = self.clone();
+        let reading = link.clone();
+        let reader = tokio::spawn(async move {
+            while let Some(Ok(payload)) = frames.next().await {
+                match Message::parse(&payload) {
+                    Ok(message) => mesh.receive(&reading, message),
+                    Err(e) => eprintln!("<4>imedge: the peer {}: {e}", reading.peer.node),
+                }
+            }
+            mesh.drop_link(&reading);
+        });
+        lock(&link.tasks).extend([writer.abort_handle(), reader.abort_handle()]);
+        if let Some(replaced) = lock(&self.shared.links).insert(peer.node, link.clone()) {
+            replaced.shutdown();
+        }
+        match self.exchange_routes(&link).await {
+            Ok(()) => Ok(link),
+            Err(e) => {
+                self.drop_link(&link);
+                link.shutdown();
+                Err(e)
+            }
+        }
+    }
+
+    /// Asks the peer of a new link for its directly connected nodes, within
+    /// [`ROUTING_TIMEOUT`], and learns the routes beyond it.
+    async fn exchange_routes(&self, link: &Link) -> Result<(), LinkError> {
+        let asked = link.call(Request::new(0, DIRECTLY_CONNECTED_NODES, Value::Null));
+        let response = tokio::time::timeout(ROUTING_TIMEOUT, asked)
+            .await
+            .map_err(|_| LinkError::Timeout(ROUTING_TIMEOUT))??;
+        let answer = |reason: String| LinkError::Answer {
+            method: DIRECTLY_CONNECTED_NODES.into(),
+            reason,
+        };
+        let connected = response.outcome.map_err(|e| answer(e.message))?;
+        let nodes = mesh::directly_connected(&connected).map_err(|e| answer(e.to_string()))?;
+        let learned = mesh::routes_via(link.peer.node, &nodes, self.shared.myself);
+        let mut routes = lock(&self.shared.routes);
+        routes.retain(|route| route.via != link.peer.node);
+        routes.extend(learned);
+        Ok(())
+    }
+
+    /// Ends a link whose reader stopped: drops it, the routes through it, and its pending calls.
+    fn drop_link(&self, link: &Arc<Link>) {
+        let mut links = lock(&self.shared.links);
+        if links
+            .get(&link.peer.node)
+            .is_some_and(|current| Arc::ptr_eq(current, link))
+        {
+            links.remove(&link.peer.node);
+            lock(&self.shared.routes).retain(|route| route.via != link.peer.node);
+        }
+        drop(links);
+        lock(&link.pending).clear();
+        link.closed.send_replace(true);
+    }
+
+    /// Handles a message the peer of `link` sent.
+    fn receive(&self, link: &Arc<Link>, message: Message) {
+        match message {
+            Message::Response(response) => {
+                let waiting = response
+                    .id
+                    .as_u64()
+                    .and_then(|id| lock(&link.pending).remove(&id));
+                if let Some(waiting) = waiting {
+                    let _ = waiting.send(response);
+                }
+            }
+            Message::Request(request) => {
+                let mesh = self.clone();
+                let link = link.clone();
+                tokio::spawn(async move {
+                    let response = mesh.answer(&link.peer, request).await;
+                    link.send(&Message::Response(response));
+                });
+            }
+            Message::Notification(notification) => {
+                // The node has no notification of its own to handle; one for another node goes
+                // on, and is dropped where no link or route reaches it.
+                let target = notification.extra.get(TARGET).and_then(Value::as_str);
+                if let Some(next) = target
+                    .and_then(|t| Uuid::parse_str(t).ok())
+                    .filter(|t| *t != self.shared.myself)
+                    .filter(|_| link.peer.roles.contains(Role::Peer))
+                    .and_then(|t| self.next_hop(t))
+                    .filter(|next| next.peer.node != link.peer.node)
+                {
+                    next.send(&Message::Notification(notification));
+                }
+            }
+        }
+    }
+
+    /// The answer to a request of `peer`: passed on to its target, the routing message, or a call
+    /// of the node's methods.
+    async fn answer(&self, peer: &PeerIdentity, request: Request) -> Response {
+        if let Some(target) = request.extra.get(TARGET).and_then(Value::as_str) {
+            let mine = Uuid::parse_str(target).is_ok_and(|t| t == self.shared.myself);
+            if !mine {
+                return self.pass_on(peer, target.to_owned(), request).await;
+            }
+        }
+        if request.method == DIRECTLY_CONNECTED_NODES {
+            let connected: Vec<ConnectedNode> = self
+                .peers()
+                .into_iter()
+                .map(|peer| ConnectedNode {
+                    identifier: peer.node,
+                    address: peer.node.to_string(),
+                    state: CONNECTED.into(),
+                })
+                .collect();
+            return mesh::answer_routing(&request, &connected)
+                .unwrap_or_else(|| request.fail(METHOD_NOT_FOUND, &request.method));
+        }
+        self.shared.methods.dispatch(peer, &request)
+    }
+
+    /// Passes a request of `from` on toward `target`, unchanged but for its id on the next link,
+    /// and answers with the target's response under the request's own id. Only a peer that holds
+    /// the peer role has its requests passed on, and never back to itself: the PHP mesh's wire
+    /// format carries no hop count to end a loop by.
+    async fn pass_on(&self, from: &PeerIdentity, target: String, request: Request) -> Response {
+        if !from.roles.contains(Role::Peer) {
+            let refused = format!(
+                "passing a request on to {target} requires the role {}, which the peer's \
+                 certificate does not carry",
+                Role::Peer
+            );
+            return request.fail(CALL_REFUSED, &refused);
+        }
+        let next = Uuid::parse_str(&target)
+            .ok()
+            .and_then(|t| self.next_hop(t))
+            .filter(|next| next.peer.node != from.node);
+        let Some(next) = next else {
+            let peers: Vec<String> = self.peers().iter().map(|p| p.node.to_string()).collect();
+            let message = if peers.is_empty() {
+                format!("I am not {target} and not connected to other nodes")
+            } else {
+                format!("I am not {target}. Connections: {}", peers.join(", "))
+            };
+            return request.fail(NO_SUCH_TARGET, &message);
+        };
+        let id = request.id.clone();
+        match next.call(request.clone()).await {
+            Ok(mut response) => {
+                response.id = id;
+                response
+            }
+            Err(e) => request.fail(NO_SUCH_TARGET, &format!("{target}: {e}")),
+        }
+    }
+
+    /// The link a message for `target` leaves on: the link to the target, or to the peer the
+    /// route to it runs through.
+    fn next_hop(&self, target: Uuid) -> Option<Arc<Link>> {
+        let links = lock(&self.shared.links);
+        if let Some(link) = links.get(&target) {
+            return Some(link.clone());
+        }
+        let routes = lock(&self.shared.routes);
+        routes
+            .iter()
+            .filter(|route| route.target == target)
+            .min_by_key(|route| route.distance)
+            .and_then(|route| links.get(&route.via).cloned())
+    }
+
+    /// Calls `method` of the node `target`: over the link to it, or with the target named along
+    /// the route to it. The outer error is the link's; the inner one the response's.
+    ///
+    /// # Errors
+    /// When no link or route reaches the target, or the link fails before the response.
     pub async fn call(
-        &mut self,
+        &self,
+        target: Uuid,
         method: &str,
         params: Value,
-        answer: &mut Answer<'_>,
     ) -> Result<Result<Value, Error>, LinkError> {
-        self.next_id += 1;
-        let id = Value::from(self.next_id);
-        self.send(&Message::Request(Request::new(id.clone(), method, params)))
-            .await?;
-        loop {
-            match self.receive().await? {
-                Message::Response(response) if response.id == id => return Ok(response.outcome),
-                Message::Request(request) => self.answer(&request, answer).await?,
-                Message::Response(_) | Message::Notification(_) => {}
-            }
+        let next = self.next_hop(target).ok_or(LinkError::NoRoute(target))?;
+        let mut request = Request::new(0, method, params);
+        if next.peer.node != target {
+            request
+                .extra
+                .insert(TARGET.into(), Value::from(target.to_string()));
         }
-    }
-
-    /// Waits for the hub's next call, answers it, and returns its method.
-    ///
-    /// # Errors
-    /// When the link fails or closes first.
-    pub async fn answer_next(&mut self, answer: &mut Answer<'_>) -> Result<String, LinkError> {
-        loop {
-            if let Message::Request(request) = self.receive().await? {
-                self.answer(&request, answer).await?;
-                return Ok(request.method);
-            }
-        }
-    }
-
-    /// Answers one call of the hub: the routing message with the hub as the one directly
-    /// connected node, any other call through `answer`.
-    async fn answer(
-        &mut self,
-        request: &Request,
-        answer: &mut Answer<'_>,
-    ) -> Result<(), LinkError> {
-        let hub = ConnectedNode {
-            identifier: self.hub,
-            address: self.hub.to_string(),
-            state: CONNECTED.into(),
-        };
-        let response = mesh::answer_routing(request, &[hub]).unwrap_or_else(|| answer(request));
-        self.send(&Message::Response(response)).await
-    }
-
-    async fn send(&mut self, message: &Message) -> Result<(), LinkError> {
-        Ok(self.framed.send(message.to_bytes()).await?)
-    }
-
-    async fn receive(&mut self) -> Result<Message, LinkError> {
-        let payload = self.framed.next().await.ok_or(LinkError::Closed)??;
-        Ok(Message::parse(&payload)?)
-    }
-
-    /// Closes the link with a TLS close notification.
-    ///
-    /// # Errors
-    /// When the close cannot be sent.
-    pub async fn close(mut self) -> Result<(), LinkError> {
-        Ok(self.framed.close().await?)
-    }
-}
-
-fn answer_error(method: &str, reason: &str) -> LinkError {
-    LinkError::Answer {
-        method: method.to_owned(),
-        reason: reason.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HUB: Uuid = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
-
-    #[test]
-    fn every_uuid_is_a_dns_name_of_the_hub() {
-        let decimal = Uuid::from_u128(0x1234_5678_1234_1234_1234_1234_5678_9012);
-        let trust = HubTrust::new(include_bytes!("../tests/golden/php-ca.pem"), decimal).unwrap();
-        assert!(trust.server_name().is_ok());
-    }
-
-    #[test]
-    fn the_trust_needs_a_certificate() {
-        assert!(matches!(HubTrust::new(b"", HUB), Err(LinkError::Ca(_))));
-        assert!(matches!(
-            HubTrust::new(
-                b"-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----\n",
-                HUB
-            ),
-            Err(LinkError::Ca(_))
-        ));
+        Ok(next.call(request).await?.outcome)
     }
 }

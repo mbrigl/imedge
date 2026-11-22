@@ -2,17 +2,15 @@
 //! part translates inventory records of the domain into the change stream entries the PHP hub
 //! writes into its central schema (§2): the translation is data, `translation.toml`, and the
 //! checksum is the hub's, the SHA-1 of the row's JSON. `mesh` holds the routing messages and the
-//! peer types of the PHP mesh (§3); `link` opens the peer link to the hub with the trust in the
-//! hub's CA (§3, §4).
+//! peer types of the PHP mesh (§3); `link` holds the node's peer links in that mesh and routes
+//! over them (§3); `trust` holds the trust in the hub's CA and the transition mode for its
+//! certificates (§4).
 
 use std::fmt::Write as _;
 
 pub mod link;
 pub mod mesh;
-
-// The adapter answers the hub's calls through the use cases of the application crate as the
-// ticket of each call adds it (§5); the records it translates come from the domain.
-use imedge_app as _;
+pub mod trust;
 
 use imedge_domain::{FieldValue, InventoryRecord};
 use serde::Deserialize;

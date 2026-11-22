@@ -1,0 +1,310 @@
+//! The peer links and the routing of the PHP mesh, held to nodes joined over streams in memory
+//! whose TLS stands in as up: calls in both directions and side by side, a call routed over two
+//! hops, and the role check before a call (ARC-php-hub-rows-in-adapter §3, §5,
+//! SEC-mtls-node-identity-roles §4).
+
+use std::sync::Arc;
+
+use futures_util::{SinkExt, StreamExt};
+use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshSettings, Methods, Namespace};
+use imedge_adapter_php_hub::mesh::DIRECTLY_CONNECTED_NODES;
+use imedge_adapter_php_hub::trust::TransitionMode;
+use imedge_app::peer::{PeerIdentity, Role, Roles};
+use imedge_wire::codec::NetstringCodec;
+use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET};
+use serde_json::{Value, json};
+use tokio_util::codec::Framed;
+use uuid::Uuid;
+
+const A: Uuid = Uuid::from_u128(0xa);
+const B: Uuid = Uuid::from_u128(0xb);
+const C: Uuid = Uuid::from_u128(0xc);
+
+/// An administrative namespace of tests: `admin.echo` answers its parameters.
+struct Admin;
+
+impl Namespace for Admin {
+    fn methods(&self) -> Vec<String> {
+        vec!["admin.echo".into()]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        request.answer(request.params.clone())
+    }
+}
+
+fn node(myself: Uuid) -> Mesh {
+    let mut methods = Methods::for_node(&format!("node-{}", myself.as_u128()));
+    methods.offer("admin", Role::Admin, Arc::new(Admin));
+    Mesh::new(MeshSettings {
+        myself,
+        tls: None,
+        policy: TransitionMode::new(false),
+        methods,
+    })
+}
+
+/// Joins `a` and `b` over a stream in memory; each takes the other for a holder of `roles`.
+async fn join(a: &Mesh, b: &Mesh, roles: &[Role]) {
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let of = |mesh: &Mesh| PeerIdentity {
+        node: mesh.myself(),
+        roles: Roles::of(roles),
+    };
+    let (left, right) = tokio::join!(a.join(one, of(b)), b.join(other, of(a)));
+    left.unwrap();
+    right.unwrap();
+}
+
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn calls_succeed_in_both_directions_and_side_by_side() {
+    let (a, b) = (node(A), node(B));
+    join(&a, &b, &[Role::Peer]).await;
+    let (one, other, back) = tokio::join!(
+        a.call(B, "node.getName", Value::Null),
+        a.call(B, "node.getAvailableMethods", Value::Null),
+        b.call(A, "node.getName", Value::Null),
+    );
+    assert_eq!(one.unwrap().unwrap(), json!("node-11"));
+    let methods = other.unwrap().unwrap();
+    assert!(methods.get(DIRECTLY_CONNECTED_NODES).is_some(), "{methods}");
+    assert!(methods.get("admin.echo").is_some(), "{methods}");
+    assert_eq!(back.unwrap().unwrap(), json!("node-10"));
+    let peers: Vec<Uuid> = a.peers().iter().map(|p| p.node).collect();
+    assert_eq!(peers, [B]);
+}
+
+// Criterion 2 of the mesh and PKI ticket, with the Rust node in the middle and at either end.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn a_call_to_the_third_node_in_a_line_is_routed_over_two_hops() {
+    let (a, b, c) = (node(A), node(B), node(C));
+    // As in the PHP mesh, a node learns the peers of a peer when their link opens.
+    join(&b, &c, &[Role::Peer]).await;
+    join(&a, &b, &[Role::Peer]).await;
+    assert!(
+        a.routes().iter().any(|r| r.target == C && r.via == B),
+        "{:?}",
+        a.routes()
+    );
+    let name = a.call(C, "node.getName", Value::Null).await.unwrap();
+    assert_eq!(name.unwrap(), json!("node-12"));
+    // C learned no route to A, as a PHP node would not.
+    assert!(c.call(A, "node.getName", Value::Null).await.is_err());
+}
+
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_target_beyond_reach_is_answered_with_no_such_target() {
+    let a = node(A);
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let mut peer = Framed::new(other, NetstringCodec);
+    let identity = PeerIdentity {
+        node: B,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let speak = async {
+        let mut asked = Request::new(7, "node.getName", Value::Null);
+        asked.extra.insert(TARGET.into(), json!(C.to_string()));
+        peer.send(Message::Request(asked).to_bytes()).await.unwrap();
+        loop {
+            let payload = peer.next().await.unwrap().unwrap();
+            match Message::parse(&payload).unwrap() {
+                Message::Request(routing) => {
+                    let answer = routing.answer(json!([]));
+                    peer.send(Message::Response(answer).to_bytes())
+                        .await
+                        .unwrap();
+                }
+                Message::Response(response) => return response,
+                Message::Notification(_) => {}
+            }
+        }
+    };
+    let (joined, response) = tokio::join!(a.join(one, identity), speak);
+    joined.unwrap();
+    assert_eq!(response.id, json!(7));
+    let refused = response.outcome.unwrap_err();
+    assert_eq!(refused.code, NO_SUCH_TARGET);
+    assert!(
+        refused.message.starts_with(&format!("I am not {C}")),
+        "{refused:?}"
+    );
+}
+
+// Criterion 4 of the mesh and PKI ticket.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn a_peer_without_a_role_is_refused_every_call_but_the_routing_message() {
+    let (a, b) = (node(A), node(B));
+    join(&a, &b, &[]).await;
+    for method in ["node.getName", "admin.echo"] {
+        let refused = a.call(B, method, Value::Null).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, CALL_REFUSED, "{method}: {refused:?}");
+    }
+    let routing = a.call(B, DIRECTLY_CONNECTED_NODES, Value::Null).await;
+    assert!(routing.unwrap().is_ok());
+    let unknown = a
+        .call(B, "ca.sign", Value::Null)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(unknown.code, METHOD_NOT_FOUND);
+}
+
+// Criterion 4 of the mesh and PKI ticket.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn a_peer_with_the_peer_role_alone_is_refused_an_administrative_call() {
+    let (a, b) = (node(A), node(B));
+    join(&a, &b, &[Role::Peer]).await;
+    let refused = a
+        .call(B, "admin.echo", json!([1]))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, CALL_REFUSED);
+    let (c, d) = (node(C), node(Uuid::from_u128(0xd)));
+    join(&c, &d, &[Role::Admin]).await;
+    let echoed = c.call(d.myself(), "admin.echo", json!([1])).await.unwrap();
+    assert_eq!(echoed.unwrap(), json!([1]));
+}
+
+// Maintainer decision D2 of the mesh and PKI review: only a peer with the peer role has its
+// calls passed on.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn a_peer_without_a_role_cannot_reach_a_third_node_through_the_middle() {
+    let (a, b, c) = (node(A), node(B), node(C));
+    join(&b, &c, &[Role::Peer]).await;
+    join(&a, &b, &[]).await;
+    assert!(a.routes().iter().any(|r| r.target == C && r.via == B));
+    let refused = a
+        .call(C, "node.getName", Value::Null)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, CALL_REFUSED, "{refused:?}");
+}
+
+/// A peer `B` of tests speaking on the raw framing: it answers the node's routing message with
+/// `routing`, then sends `then`, and returns the first response it gets.
+async fn raw_peer(
+    framed: &mut Framed<tokio::io::DuplexStream, NetstringCodec>,
+    routing: Value,
+    then: Option<Request>,
+) -> Option<Response> {
+    let mut then = then;
+    loop {
+        let payload = match framed.next().await {
+            Some(Ok(payload)) => payload,
+            _ => return None,
+        };
+        match Message::parse(&payload).unwrap() {
+            Message::Request(asked) => {
+                let answer = asked.answer(routing.clone());
+                framed
+                    .send(Message::Response(answer).to_bytes())
+                    .await
+                    .unwrap();
+                if let Some(request) = then.take() {
+                    framed
+                        .send(Message::Request(request).to_bytes())
+                        .await
+                        .unwrap();
+                }
+            }
+            Message::Response(response) => return Some(response),
+            Message::Notification(_) => {}
+        }
+    }
+}
+
+// A request is never passed back over the link it came from: the PHP wire format carries no
+// hop count that would end such a loop.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_request_is_not_passed_back_to_the_peer_it_came_from() {
+    let a = node(A);
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let mut peer = Framed::new(other, NetstringCodec);
+    let identity = PeerIdentity {
+        node: B,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    // B says it is connected to C, so A routes to C through B.
+    let routing = json!({C.to_string(): {"state": "connected", "peerAddress": C.to_string(),
+                                         "peerIdentifier": C.to_string()}});
+    let mut back = Request::new(9, "node.getName", Value::Null);
+    back.extra.insert(TARGET.into(), json!(C.to_string()));
+    let (joined, response) = tokio::join!(
+        a.join(one, identity),
+        raw_peer(&mut peer, routing, Some(back))
+    );
+    joined.unwrap();
+    let refused = response.unwrap().outcome.unwrap_err();
+    assert_eq!(refused.code, NO_SUCH_TARGET, "{refused:?}");
+}
+
+// Should-fix 2 of the mesh and PKI review: a second link for one node replaces the first and
+// ends it.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_second_link_for_one_node_replaces_and_ends_the_first() {
+    let a = node(A);
+    let first = node(B);
+    let mut second_methods = Methods::for_node("second");
+    second_methods.offer("admin", Role::Admin, Arc::new(Admin));
+    let second = Mesh::new(MeshSettings {
+        myself: B,
+        tls: None,
+        policy: TransitionMode::new(false),
+        methods: second_methods,
+    });
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let of = |node: Uuid| PeerIdentity {
+        node,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let (old, _) = tokio::join!(a.join(one, of(B)), first.join(other, of(A)));
+    let old = old.unwrap();
+    join(&a, &second, &[Role::Peer]).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), old.closed())
+        .await
+        .expect("the first link ends");
+    assert_eq!(a.peers().len(), 1);
+    let name = a.call(B, "node.getName", Value::Null).await.unwrap();
+    assert_eq!(name.unwrap(), json!("second"));
+    for _ in 0..100 {
+        if first.peers().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        first.peers().is_empty(),
+        "the first link's connection closed"
+    );
+}
+
+// Should-fix 2 of the mesh and PKI review: a peer that answers the routing message out of form
+// gets no link, and its connection closes.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_routing_answer_out_of_form_ends_the_link() {
+    let a = node(A);
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let mut peer = Framed::new(other, NetstringCodec);
+    let identity = PeerIdentity {
+        node: B,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let (joined, after) = tokio::join!(
+        a.join(one, identity),
+        raw_peer(&mut peer, json!("nonsense"), None)
+    );
+    assert!(joined.is_err());
+    assert!(after.is_none(), "the connection closed: {after:?}");
+    assert!(a.peers().is_empty());
+}
