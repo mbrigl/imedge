@@ -119,6 +119,9 @@ pub enum SnmpRequest {
     Get(Vec<Vec<u32>>),
     /// Every row below these columns.
     Table(Vec<Vec<u32>>),
+    /// The request, asked of the default SNMP context of a target and of each further context
+    /// the target holds, such as the context of each VRF.
+    InContexts(Box<SnmpRequest>),
 }
 
 /// What a source asks: an address, and a port where the protocol needs one.
@@ -188,6 +191,13 @@ pub mod raw {
     pub const CONNECT_TIME: &str = "connect_time";
     /// The round-trip time of the ICMP echo: a duration.
     pub const RTT: &str = "rtt";
+    /// The SNMP context the collector asked, as octets. The SNMP collector puts it before the
+    /// objects of each context it asks besides the default one; the objects before the first
+    /// belong to the default context, whose name is empty.
+    pub const SNMP_CONTEXT: &str = "snmp_context";
+    /// The VRF of the SNMP context the collector asked, as octets; it follows `SNMP_CONTEXT`.
+    /// The VRF of the default context is empty.
+    pub const VRF: &str = "vrf";
 }
 
 /// The part of a scenario that turns raw values into fields (§2).
@@ -196,6 +206,8 @@ pub struct Mapping {
     pub fields: Vec<FieldRule>,
     /// For a table: the parts the instance identifier of a row splits into, each a field.
     pub index: Vec<IndexPart>,
+    /// For a table: further tables whose rows add fields to a row.
+    pub joins: Vec<Join>,
 }
 
 /// One part of the instance identifier of a table row.
@@ -203,6 +215,18 @@ pub struct Mapping {
 pub struct IndexPart {
     pub field: String,
     pub kind: IndexKind,
+    /// For an integer: the label of each number; a number without one becomes its decimal text.
+    pub labels: BTreeMap<u32, String>,
+}
+
+/// A further table whose rows add fields to a row: the joined row whose field `with` equals the
+/// row's field `on` adds the fields the row lacks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Join {
+    pub on: String,
+    pub with: String,
+    /// The index and the columns of the joined table; it has no joins of its own.
+    pub mapping: Mapping,
 }
 
 /// One field of the mapping: the raw value it reads and its conversion.
@@ -238,8 +262,16 @@ pub enum Conversion {
     Truth,
     /// A number as its label; a number without one is left out.
     Label(BTreeMap<i128, String>),
-    /// An IpAddress as dotted text.
+    /// An IpAddress, or an octet string of four octets, as dotted text.
     Ipv4,
+    /// The octets of an InetAddress as text, its type told by its length.
+    InetAddress,
+    /// true when the number equals this one, false otherwise.
+    Flag(i128),
+    /// An octet string as text, and this text where the octet string is empty.
+    TextOr(String),
+    /// A number as decimal text, or as its label where one names it.
+    Decimal(BTreeMap<i128, String>),
 }
 
 impl Conversion {
@@ -270,6 +302,26 @@ impl Conversion {
             }
             (Conversion::Ipv4, RawValue::IpAddress(a)) => {
                 FieldValue::Text(std::net::Ipv4Addr::from(*a).to_string())
+            }
+            (Conversion::Ipv4, RawValue::Octets(o)) => FieldValue::Text(
+                std::net::Ipv4Addr::from(<[u8; 4]>::try_from(o.as_slice()).ok()?).to_string(),
+            ),
+            (Conversion::InetAddress, RawValue::Octets(o)) => {
+                let kind = match o.len() {
+                    4 => 1,
+                    16 => 2,
+                    8 => 3,
+                    20 => 4,
+                    _ => return None,
+                };
+                FieldValue::Text(inet_address(kind, o)?)
+            }
+            (Conversion::Flag(number), RawValue::Integer(i)) => FieldValue::Boolean(i == number),
+            (Conversion::TextOr(empty), RawValue::Octets(o)) => {
+                FieldValue::Text(if o.is_empty() { empty.clone() } else { text(o) })
+            }
+            (Conversion::Decimal(labels), RawValue::Integer(i)) => {
+                FieldValue::Text(labels.get(i).cloned().unwrap_or_else(|| i.to_string()))
             }
             _ => return None,
         })
@@ -315,8 +367,33 @@ impl Mapping {
     }
 
     /// The rows of one target's raw values: one row of fields, or one per instance of a table,
-    /// ordered by instance, with the index fields first.
+    /// ordered by SNMP context, then by instance, with the index fields first. The rows of each
+    /// SNMP context besides the default one follow those of the default context.
     pub fn rows(&self, raw: &[(String, RawValue)]) -> Vec<Fields> {
+        contexts(raw)
+            .into_iter()
+            .flat_map(|(context, values)| self.rows_in_context(context, values))
+            .collect()
+    }
+
+    /// The rows of the raw values of one SNMP context.
+    fn rows_in_context(
+        &self,
+        context: &[(String, RawValue)],
+        raw: &[(String, RawValue)],
+    ) -> Vec<Fields> {
+        // The SNMP collector names the context and its VRF; both are empty for the default one.
+        let given = |rule: &FieldRule| -> Option<(String, FieldValue)> {
+            if !definition::SNMP_RAW.contains(&rule.raw.as_str()) {
+                return None;
+            }
+            let value = context
+                .iter()
+                .find(|(name, _)| *name == rule.raw)
+                .map_or(RawValue::Octets(Vec::new()), |(_, v)| v.clone());
+            Some((rule.field.clone(), rule.conversion.convert(&value)?))
+        };
+        let given_fields: Fields = self.fields.iter().filter_map(given).collect();
         if self.index.is_empty() {
             let row: Fields = self
                 .fields
@@ -326,18 +403,54 @@ impl Mapping {
                     Some((rule.field.clone(), rule.conversion.convert(value)?))
                 })
                 .collect();
-            return if row.is_empty() { vec![] } else { vec![row] };
+            if row.is_empty() {
+                return vec![];
+            }
+            let mut row = row;
+            row.extend(given_fields);
+            return vec![row];
         }
         let parsed: Vec<(Vec<u32>, &RawValue)> = raw
             .iter()
             .filter_map(|(name, value)| Some((definition::oid_arcs(name)?, value)))
             .collect();
+        let joined: Vec<(&Join, Vec<Fields>)> = self
+            .joins
+            .iter()
+            .map(|join| (join, join.mapping.table_rows(&parsed)))
+            .collect();
+        self.table_rows(&parsed)
+            .into_iter()
+            .map(|mut row| {
+                for (join, rows) in &joined {
+                    let key = row
+                        .iter()
+                        .find(|(f, _)| *f == join.on)
+                        .map(|(_, v)| v.clone());
+                    let Some(key) = key else { continue };
+                    let found = rows
+                        .iter()
+                        .find(|r| r.iter().any(|(f, v)| *f == join.with && *v == key));
+                    for (field, value) in found.into_iter().flatten() {
+                        if !row.iter().any(|(f, _)| f == field) {
+                            row.push((field.clone(), value.clone()));
+                        }
+                    }
+                }
+                row.extend(given_fields.iter().cloned());
+                row
+            })
+            .collect()
+    }
+
+    /// The rows of a table, by instance, from the objects below the columns of its fields.
+    fn table_rows(&self, parsed: &[(Vec<u32>, &RawValue)]) -> Vec<Fields> {
         let mut rows: BTreeMap<Vec<u32>, Fields> = BTreeMap::new();
         for rule in &self.fields {
             let Some(column) = definition::oid_arcs(&rule.raw) else {
                 continue;
             };
-            for (arcs, value) in &parsed {
+            for (arcs, value) in parsed {
                 let Some(instance) = arcs.strip_prefix(column.as_slice()) else {
                     continue;
                 };
@@ -368,7 +481,16 @@ impl Mapping {
                 IndexKind::Integer => {
                     let (first, rest) = arcs.split_first()?;
                     arcs = rest;
-                    FieldValue::Integer(i128::from(*first))
+                    if part.labels.is_empty() {
+                        FieldValue::Integer(i128::from(*first))
+                    } else {
+                        FieldValue::Text(
+                            part.labels
+                                .get(first)
+                                .cloned()
+                                .unwrap_or_else(|| first.to_string()),
+                        )
+                    }
                 }
                 IndexKind::Ipv4 => {
                     let (address, rest) = octets(arcs, 4)?;
@@ -384,6 +506,19 @@ impl Mapping {
                     arcs = rest;
                     FieldValue::Text(inet_address(*kind, &address)?)
                 }
+                IndexKind::InetAddressByType => {
+                    let (kind, rest) = arcs.split_first()?;
+                    let length = match kind {
+                        1 => 4,
+                        2 => 16,
+                        3 => 8,
+                        4 => 20,
+                        _ => return None,
+                    };
+                    let (address, rest) = octets(rest, length)?;
+                    arcs = rest;
+                    FieldValue::Text(inet_address(*kind, &address)?)
+                }
                 IndexKind::String => {
                     let (length, rest) = arcs.split_first()?;
                     let (text, rest) = octets(rest, usize::try_from(*length).ok()?)?;
@@ -395,6 +530,49 @@ impl Mapping {
         }
         arcs.is_empty().then_some(fields)
     }
+}
+
+/// The measurements without those a later one of the same metric, instance, and value replaces.
+fn last_of_each_instance(measurements: Vec<Measurement>) -> Vec<Measurement> {
+    let mut last: HashMap<(&str, Option<&str>, &str), usize> = HashMap::new();
+    for (i, m) in measurements.iter().enumerate() {
+        last.insert((&m.metric, m.instance.as_deref(), &m.field), i);
+    }
+    let keep: std::collections::HashSet<usize> = last.into_values().collect();
+    measurements
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, m)| keep.contains(&i).then_some(m))
+        .collect()
+}
+
+/// Some of one target's raw values.
+type Values<'a> = &'a [(String, RawValue)];
+
+/// One target's raw values split by SNMP context: the values before the first `SNMP_CONTEXT`
+/// belong to the default context; each `SNMP_CONTEXT` and the `VRF` after it start the values of
+/// another one. Each part is the context's own values, then its objects.
+fn contexts(raw: &[(String, RawValue)]) -> Vec<(Values<'_>, Values<'_>)> {
+    let starts: Vec<usize> = raw
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _))| name == raw::SNMP_CONTEXT)
+        .map(|(i, _)| i)
+        .collect();
+    let mut parts = vec![(
+        &raw[..0],
+        &raw[..starts.first().copied().unwrap_or(raw.len())],
+    )];
+    for (n, start) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).copied().unwrap_or(raw.len());
+        let named = raw[*start..end]
+            .iter()
+            .take_while(|(name, _)| name == raw::SNMP_CONTEXT || name == raw::VRF)
+            .count()
+            .min(2);
+        parts.push((&raw[*start..*start + named], &raw[*start + named..end]));
+    }
+    parts
 }
 
 /// Whether a raw value's name is the name a field reads: equal, or the same object identifier.
@@ -462,7 +640,9 @@ pub enum Destination {
     /// Each row becomes a measured instance of this metric, named by the field `instance`.
     Metric {
         name: String,
-        instance: Option<String>,
+        /// The fields whose values, the ones that are not empty joined by `/`, name the
+        /// instance; none for a metric without instances.
+        instance: Vec<String>,
         values: Vec<MetricValue>,
     },
     /// Each row becomes an inventory record of this type.
@@ -470,6 +650,8 @@ pub enum Destination {
         kind: String,
         key: Vec<String>,
         fields: Vec<String>,
+        /// Fields of fixed text that every record carries.
+        constants: Vec<(String, String)>,
     },
     /// A poll with an answer yields the record `target_health` with the state `reachable`.
     Health,
@@ -556,6 +738,14 @@ pub fn check_definition(name: &str, text: &str) -> Result<(), DefinitionError> {
     definition::parse(name, text).map(|_| ())
 }
 
+/// The labels of a field's definition, by number.
+fn labels(f: &definition::FieldDef) -> BTreeMap<i128, String> {
+    f.labels
+        .iter()
+        .filter_map(|(k, v)| Some((k.parse().ok()?, v.clone())))
+        .collect()
+}
+
 /// The conversion of a field's definition.
 fn conversion(f: &definition::FieldDef) -> Conversion {
     match f.conversion {
@@ -563,19 +753,20 @@ fn conversion(f: &definition::FieldDef) -> Conversion {
         ConversionDef::Milliseconds => Conversion::Milliseconds,
         ConversionDef::Integer => Conversion::Integer,
         ConversionDef::Scaled => Conversion::Scaled(f.factor.unwrap_or(1)),
-        ConversionDef::Text => Conversion::Text,
+        ConversionDef::Text => match &f.empty {
+            Some(empty) => Conversion::TextOr(empty.clone()),
+            None => Conversion::Text,
+        },
         ConversionDef::Octets => Conversion::Octets,
         ConversionDef::MacAddress => Conversion::MacAddress,
         ConversionDef::Oid => Conversion::Oid,
         ConversionDef::LastArc => Conversion::LastArc,
         ConversionDef::Truth => Conversion::Truth,
         ConversionDef::Ipv4 => Conversion::Ipv4,
-        ConversionDef::Label => Conversion::Label(
-            f.labels
-                .iter()
-                .filter_map(|(k, v)| Some((k.parse().ok()?, v.clone())))
-                .collect(),
-        ),
+        ConversionDef::InetAddress => Conversion::InetAddress,
+        ConversionDef::Flag => Conversion::Flag(i128::from(f.equals.unwrap_or_default())),
+        ConversionDef::Decimal => Conversion::Decimal(labels(f)),
+        ConversionDef::Label => Conversion::Label(labels(f)),
     }
 }
 
@@ -583,7 +774,11 @@ fn conversion(f: &definition::FieldDef) -> Conversion {
 fn metric(m: &definition::MetricDef) -> Destination {
     Destination::Metric {
         name: m.name.clone(),
-        instance: m.instance.clone(),
+        instance: m
+            .instance
+            .as_ref()
+            .map(definition::InstanceDef::fields)
+            .unwrap_or_default(),
         values: m
             .values
             .iter()
@@ -594,6 +789,51 @@ fn metric(m: &definition::MetricDef) -> Destination {
                     MetricKindDef::Gauge => MetricKind::Gauge,
                     MetricKindDef::Derive => MetricKind::Derive,
                     MetricKindDef::Counter => MetricKind::Counter,
+                },
+            })
+            .collect(),
+    }
+}
+
+/// The mapping of a definition: its fields, its index, and its joins.
+fn mapping(d: &Definition) -> Mapping {
+    let rules = |fields: &[definition::FieldDef]| -> Vec<FieldRule> {
+        fields
+            .iter()
+            .map(|f| FieldRule {
+                field: f.name.clone(),
+                raw: f.raw.clone(),
+                conversion: conversion(f),
+            })
+            .collect()
+    };
+    let parts = |index: &[definition::IndexPart]| -> Vec<IndexPart> {
+        index
+            .iter()
+            .map(|p| IndexPart {
+                field: p.name.clone(),
+                kind: p.kind,
+                labels: p
+                    .labels
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.parse().ok()?, v.clone())))
+                    .collect(),
+            })
+            .collect()
+    };
+    Mapping {
+        fields: rules(&d.fields),
+        index: parts(&d.index),
+        joins: d
+            .joins
+            .iter()
+            .map(|j| Join {
+                on: j.on.clone(),
+                with: j.with.clone(),
+                mapping: Mapping {
+                    fields: rules(&j.fields),
+                    index: parts(&j.index),
+                    joins: Vec::new(),
                 },
             })
             .collect(),
@@ -619,6 +859,7 @@ impl Scenario {
         let oids = || {
             d.fields
                 .iter()
+                .chain(d.joins.iter().flat_map(|j| &j.fields))
                 .filter_map(|f| definition::oid_arcs(&f.raw))
                 .collect::<Vec<_>>()
         };
@@ -646,40 +887,39 @@ impl Scenario {
                 interval,
                 request,
                 health,
+                contexts,
             } => (
-                Request::Snmp(match request {
-                    SnmpRequestKind::Get => SnmpRequest::Get(oids()),
-                    SnmpRequestKind::Table => SnmpRequest::Table(oids()),
+                Request::Snmp({
+                    let objects = match request {
+                        SnmpRequestKind::Get => SnmpRequest::Get(oids()),
+                        SnmpRequestKind::Table => SnmpRequest::Table(oids()),
+                    };
+                    if *contexts {
+                        SnmpRequest::InContexts(Box::new(objects))
+                    } else {
+                        objects
+                    }
                 }),
                 Duration::from_secs(*interval),
                 *health,
             ),
         };
-        let fields = d
-            .fields
-            .iter()
-            .map(|f| FieldRule {
-                field: f.name.clone(),
-                raw: f.raw.clone(),
-                conversion: conversion(f),
-            })
-            .collect();
-        let index = d
-            .index
-            .iter()
-            .map(|p| IndexPart {
-                field: p.name.clone(),
-                kind: p.kind,
-            })
-            .collect();
+        let mapping = mapping(&d);
         let mut destinations: Vec<Destination> = d.metrics.iter().map(metric).collect();
         if health {
             destinations.push(Destination::Health);
         }
-        destinations.extend(d.records.iter().map(|r| Destination::Record {
-            kind: r.kind.clone(),
-            key: r.key.clone(),
-            fields: r.fields.clone(),
+        destinations.extend(d.records.iter().map(|r| {
+            Destination::Record {
+                kind: r.kind.clone(),
+                key: r.key.clone(),
+                fields: r.fields.clone(),
+                constants: r
+                    .constants
+                    .iter()
+                    .map(|(n, v)| (n.clone(), v.clone()))
+                    .collect(),
+            }
         }));
         destinations.extend(d.events.iter().map(|field| Destination::Event {
             field: field.clone(),
@@ -691,7 +931,7 @@ impl Scenario {
                 targets: Vec::new(),
                 interval,
             },
-            mapping: Mapping { fields, index },
+            mapping,
             destinations,
             probe: d.probe.as_deref().and_then(definition::oid_arcs),
         }
@@ -735,7 +975,9 @@ impl Scenario {
                         target,
                     });
                 }
-                Request::Snmp(_) => return Err(ScenarioError::NotConfigurable(definition.into())),
+                Request::Snmp(_) => {
+                    return Err(ScenarioError::NotConfigurable(definition.into()));
+                }
                 _ => {}
             }
         }
@@ -771,7 +1013,8 @@ impl Scenario {
         Ok(self)
     }
 
-    /// The measurements and events of one target's raw values, polled at `timestamp`.
+    /// The measurements and events of one target's raw values, polled at `timestamp`. Of rows
+    /// that name the same measured instance, the last yields its values.
     pub fn record(
         &self,
         target: Target,
@@ -792,12 +1035,22 @@ impl Scenario {
                     for row in &rows {
                         let get =
                             |field: &str| row.iter().find(|(f, _)| f == field).map(|(_, v)| v);
-                        let instance = match instance {
-                            Some(field) => match get(field) {
-                                Some(value) => Some(value.to_string()),
-                                None => continue,
-                            },
-                            None => None,
+                        let instance = if instance.is_empty() {
+                            None
+                        } else {
+                            let parts: Option<Vec<String>> =
+                                instance.iter().map(|f| Some(get(f)?.to_string())).collect();
+                            let Some(parts) = parts else { continue };
+                            let named: Vec<&str> = parts
+                                .iter()
+                                .map(String::as_str)
+                                .filter(|p| !p.is_empty())
+                                .collect();
+                            Some(if parts.len() == 1 {
+                                parts[0].clone()
+                            } else {
+                                named.join("/")
+                            })
                         };
                         measurements.extend(values.iter().filter_map(|v| {
                             Some(Measurement {
@@ -835,7 +1088,7 @@ impl Scenario {
                 Destination::Record { .. } | Destination::Health => {}
             }
         }
-        (measurements, events)
+        (last_of_each_instance(measurements), events)
     }
 
     /// The inventory records of one target's raw values. A record lacks the fields the target
@@ -851,7 +1104,12 @@ impl Scenario {
                     key: Vec::new(),
                     fields: vec![("state".into(), FieldValue::Text("reachable".into()))],
                 }),
-                Destination::Record { kind, key, fields } => {
+                Destination::Record {
+                    kind,
+                    key,
+                    fields,
+                    constants,
+                } => {
                     for row in &rows {
                         let pick = |names: &[String]| -> Fields {
                             names
@@ -866,10 +1124,16 @@ impl Scenario {
                         // A key names one record: of rows with the same key, the last counts.
                         records
                             .retain(|r: &InventoryRecord| r.kind != *kind || r.key != key_fields);
+                        let mut fields = pick(fields);
+                        fields.extend(
+                            constants
+                                .iter()
+                                .map(|(n, v)| (n.clone(), FieldValue::Text(v.clone()))),
+                        );
                         records.push(InventoryRecord {
                             kind: kind.clone(),
                             key: key_fields,
-                            fields: pick(fields),
+                            fields,
                         });
                     }
                 }
@@ -983,6 +1247,7 @@ mod tests {
                 conversion: Conversion::Milliseconds,
             }],
             index: vec![],
+            joins: vec![],
         };
         assert!(
             mapping
@@ -1075,5 +1340,234 @@ mod tests {
             request.retry_delays,
             [Duration::from_secs(2), Duration::from_secs(4)]
         );
+    }
+
+    /// A scenario of the definition `text`, checked as the build checks a file.
+    fn snmp(text: &str) -> Scenario {
+        Scenario::from_definition(definition::parse("t", text).unwrap())
+    }
+
+    fn octets(text: &str) -> RawValue {
+        RawValue::Octets(text.as_bytes().to_vec())
+    }
+
+    fn lines(scenario: &Scenario, raw: &[(String, RawValue)]) -> Vec<String> {
+        let mut out: Vec<String> = scenario
+            .records(raw)
+            .iter()
+            .map(|r| {
+                let parts: Vec<String> = r
+                    .key
+                    .iter()
+                    .chain(&r.fields)
+                    .map(|(n, v)| format!("{n}={v}"))
+                    .collect();
+                format!("{} {}", r.kind, parts.join(" "))
+            })
+            .collect();
+        let (measurements, _) = scenario.record(
+            t("192.0.2.1"),
+            raw,
+            SystemTime::UNIX_EPOCH,
+            &mut EventState::default(),
+        );
+        out.extend(measurements.iter().map(|m| {
+            format!(
+                "{}[{}] {}={}",
+                m.metric,
+                m.instance.as_deref().unwrap_or(""),
+                m.field,
+                m.value
+            )
+        }));
+        out
+    }
+
+    const PEERS: &str = r#"
+        name = "t"
+        index = [
+          { name = "instance", kind = "integer" },
+          { name = "address", kind = "inet-address-by-type" },
+          { name = "afi", kind = "integer", labels = { 1 = "ipv4", 2 = "ipv6" } },
+        ]
+        [source]
+        protocol = "snmp"
+        interval = 60
+        request = "table"
+        contexts = true
+        [[fields]]
+        name = "vrf"
+        raw = "vrf"
+        conversion = "text"
+        empty = "default"
+        [[fields]]
+        name = "remote_as"
+        raw = "1.3.6.1.9.1"
+        conversion = "integer"
+        [[fields]]
+        name = "as_trans"
+        raw = "1.3.6.1.9.1"
+        conversion = "flag"
+        equals = 23456
+        [[fields]]
+        name = "local"
+        raw = "1.3.6.1.9.2"
+        conversion = "inet-address"
+        [[fields]]
+        name = "identifier"
+        raw = "1.3.6.1.9.3"
+        conversion = "ipv4"
+        [[records]]
+        type = "peer"
+        key = ["vrf", "address", "afi"]
+        fields = ["remote_as", "as_trans", "local", "identifier"]
+        constants = { source = "TEST-MIB" }
+        [[metrics]]
+        name = "peer"
+        instance = ["vrf", "address", "afi"]
+        values = [{ name = "as", field = "remote_as", type = "gauge" }]
+    "#;
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn an_address_without_a_length_labels_and_flags_map_as_the_definition_says() {
+        let scenario = snmp(PEERS);
+        let raw: RawValues = vec![
+            (
+                "1.3.6.1.9.1.1.1.192.0.2.7.1".into(),
+                RawValue::Integer(23456),
+            ),
+            (
+                "1.3.6.1.9.1.1.2.32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.1.2".into(),
+                RawValue::Integer(4_200_000_000),
+            ),
+            (
+                "1.3.6.1.9.2.1.1.192.0.2.7.1".into(),
+                RawValue::Octets(vec![192, 0, 2, 254]),
+            ),
+            (
+                "1.3.6.1.9.3.1.1.192.0.2.7.1".into(),
+                RawValue::Octets(vec![10, 0, 0, 7]),
+            ),
+            // An index that does not decode, a type of no known length, yields no row.
+            ("1.3.6.1.9.1.1.9.1.2.3.4.1".into(), RawValue::Integer(1)),
+        ];
+        assert_eq!(
+            lines(&scenario, &raw),
+            [
+                "peer vrf=default address=192.0.2.7 afi=ipv4 remote_as=23456 as_trans=true local=192.0.2.254 identifier=10.0.0.7 source=TEST-MIB",
+                "peer vrf=default address=2001:db8::1 afi=ipv6 remote_as=4200000000 as_trans=false source=TEST-MIB",
+                "peer[default/192.0.2.7/ipv4] as=23456",
+                "peer[default/2001:db8::1/ipv6] as=4200000000",
+            ]
+        );
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn the_rows_of_each_snmp_context_carry_its_vrf() {
+        let scenario = snmp(PEERS);
+        let peer = |n: i128| {
+            (
+                "1.3.6.1.9.1.1.1.192.0.2.7.1".to_owned(),
+                RawValue::Integer(n),
+            )
+        };
+        let raw: RawValues = vec![
+            peer(64500),
+            (raw::SNMP_CONTEXT.into(), octets("vrf-red")),
+            (raw::VRF.into(), octets("RED")),
+            peer(64501),
+            (raw::SNMP_CONTEXT.into(), octets("vrf-blue")),
+            (raw::VRF.into(), octets("BLUE")),
+            peer(64502),
+        ];
+        assert_eq!(
+            lines(&scenario, &raw),
+            [
+                "peer vrf=default address=192.0.2.7 afi=ipv4 remote_as=64500 as_trans=false source=TEST-MIB",
+                "peer vrf=RED address=192.0.2.7 afi=ipv4 remote_as=64501 as_trans=false source=TEST-MIB",
+                "peer vrf=BLUE address=192.0.2.7 afi=ipv4 remote_as=64502 as_trans=false source=TEST-MIB",
+                "peer[default/192.0.2.7/ipv4] as=64500",
+                "peer[RED/192.0.2.7/ipv4] as=64501",
+                "peer[BLUE/192.0.2.7/ipv4] as=64502",
+            ]
+        );
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn a_join_adds_the_fields_of_the_row_whose_field_matches() {
+        let scenario = snmp(
+            r#"
+            name = "t"
+            index = [{ name = "peer_index", kind = "integer" }, { name = "afi", kind = "integer" }]
+            [source]
+            protocol = "snmp"
+            interval = 60
+            request = "table"
+            [[fields]]
+            name = "received"
+            raw = "1.3.6.1.9.5"
+            conversion = "integer"
+            [[joins]]
+            on = "peer_index"
+            with = "peer_index"
+            index = [{ name = "address", kind = "ipv4" }]
+            fields = [{ name = "peer_index", raw = "1.3.6.1.9.6", conversion = "integer" }]
+            [[records]]
+            type = "family"
+            key = ["address", "afi"]
+            fields = ["received"]
+            "#,
+        );
+        let raw: RawValues = vec![
+            ("1.3.6.1.9.5.7.1".into(), RawValue::Integer(10)),
+            ("1.3.6.1.9.5.8.2".into(), RawValue::Integer(20)),
+            ("1.3.6.1.9.5.9.1".into(), RawValue::Integer(30)),
+            ("1.3.6.1.9.6.192.0.2.1".into(), RawValue::Integer(8)),
+            ("1.3.6.1.9.6.192.0.2.2".into(), RawValue::Integer(7)),
+        ];
+        // The row of peer 9 has no peer, so it lacks the address of its key.
+        assert_eq!(
+            lines(&scenario, &raw),
+            [
+                "family address=192.0.2.2 afi=1 received=10",
+                "family address=192.0.2.1 afi=2 received=20",
+            ]
+        );
+    }
+
+    #[test]
+    fn of_rows_that_name_one_measured_instance_the_last_counts() {
+        let scenario = snmp(
+            r#"
+            name = "t"
+            index = [{ name = "row", kind = "integer" }]
+            [source]
+            protocol = "snmp"
+            interval = 60
+            request = "table"
+            [[fields]]
+            name = "name"
+            raw = "1.3.6.1.9.1"
+            conversion = "text"
+            [[fields]]
+            name = "value"
+            raw = "1.3.6.1.9.2"
+            conversion = "integer"
+            [[metrics]]
+            name = "m"
+            instance = "name"
+            values = [{ name = "v", field = "value", type = "gauge" }]
+            "#,
+        );
+        let raw: RawValues = vec![
+            ("1.3.6.1.9.1.1".into(), octets("a")),
+            ("1.3.6.1.9.1.2".into(), octets("a")),
+            ("1.3.6.1.9.2.1".into(), RawValue::Integer(1)),
+            ("1.3.6.1.9.2.2".into(), RawValue::Integer(2)),
+        ];
+        assert_eq!(lines(&scenario, &raw), ["m[a] v=2"]);
     }
 }

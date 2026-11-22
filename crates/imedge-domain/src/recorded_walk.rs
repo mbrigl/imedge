@@ -50,6 +50,8 @@ impl RecordedWalk {
         let (roots, exact) = match request {
             SnmpRequest::Get(oids) => (oids, true),
             SnmpRequest::Table(columns) => (columns, false),
+            // A recorded walk holds the default context only.
+            SnmpRequest::InContexts(request) => return self.answer(request),
         };
         self.objects
             .iter()

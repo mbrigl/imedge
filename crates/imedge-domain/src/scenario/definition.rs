@@ -28,6 +28,9 @@ pub struct Definition {
     /// The fields whose change between two polls of a target raises an event.
     #[serde(default)]
     pub events: Vec<String>,
+    /// For a table: further tables whose rows add fields to a row of this one.
+    #[serde(default)]
+    pub joins: Vec<JoinDef>,
     /// For a scenario of several vendor variants: an object identifier below which a target
     /// that answers this variant holds an object, such as a column of its table. A device
     /// profile picks the first variant whose probe the target answers.
@@ -62,6 +65,10 @@ pub enum SourceDef {
         /// record `target_health` with the state `reachable`.
         #[serde(default)]
         health: bool,
+        /// Whether the collector asks each SNMP context of a target besides the default one,
+        /// such as the context of each VRF.
+        #[serde(default)]
+        contexts: bool,
     },
 }
 
@@ -81,6 +88,10 @@ pub enum SnmpRequestKind {
 pub struct IndexPart {
     pub name: String,
     pub kind: IndexKind,
+    /// For `integer`: the label of each number, such as the name of an address family. A number
+    /// without a label becomes its decimal text.
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
 }
 
 /// How a part of the instance identifier is encoded.
@@ -93,6 +104,9 @@ pub enum IndexKind {
     Ipv4,
     /// An InetAddressType, a length, and that many octets: an address as text.
     InetAddress,
+    /// An InetAddressType and as many octets as an address of the type holds, with no length:
+    /// an address as text.
+    InetAddressByType,
     /// A length and that many octets: a string.
     String,
 }
@@ -111,6 +125,13 @@ pub struct FieldDef {
     /// For `scaled`: the factor the number is multiplied by.
     #[serde(default)]
     pub factor: Option<i64>,
+    /// For `flag`: the number that sets the flag.
+    #[serde(default)]
+    pub equals: Option<i64>,
+    /// For `text`: the text that stands for an empty octet string, such as `default` for the VRF
+    /// of the default context.
+    #[serde(default)]
+    pub empty: Option<String>,
 }
 
 /// The conversions of the mapping.
@@ -139,8 +160,15 @@ pub enum ConversionDef {
     Truth,
     /// A number as its label of `labels`.
     Label,
-    /// An IpAddress as dotted text.
+    /// An IpAddress, or an octet string of four octets, as dotted text.
     Ipv4,
+    /// The octets of an InetAddress as text, its type told by its length: 4 octets IPv4, 16
+    /// IPv6, 8 and 20 the same with a zone index.
+    InetAddress,
+    /// true when the number equals `equals`, false otherwise.
+    Flag,
+    /// A number as decimal text, or as its label where `labels` names one.
+    Decimal,
 }
 
 /// A metric destination: each row becomes one measured instance with these values.
@@ -148,10 +176,29 @@ pub enum ConversionDef {
 #[serde(deny_unknown_fields)]
 pub struct MetricDef {
     pub name: String,
-    /// The field that names the instance of a row, if the metric has instances.
+    /// The field that names the instance of a row, or the fields whose values, joined by `/`,
+    /// name it, if the metric has instances.
     #[serde(default)]
-    pub instance: Option<String>,
+    pub instance: Option<InstanceDef>,
     pub values: Vec<MetricValueDef>,
+}
+
+/// The field, or the fields, that name a measured instance.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum InstanceDef {
+    Field(String),
+    Fields(Vec<String>),
+}
+
+impl InstanceDef {
+    /// The fields in order.
+    pub fn fields(&self) -> Vec<String> {
+        match self {
+            InstanceDef::Field(field) => vec![field.clone()],
+            InstanceDef::Fields(fields) => fields.clone(),
+        }
+    }
 }
 
 /// One value of a measured instance: its name, the field it takes, and its kind.
@@ -188,6 +235,26 @@ pub struct RecordDef {
     pub key: Vec<String>,
     /// The further fields of the record.
     pub fields: Vec<String>,
+    /// Fields of fixed text that every record of this destination carries, such as the MIB it
+    /// was read from.
+    #[serde(default)]
+    pub constants: BTreeMap<String, String>,
+}
+
+/// A further table whose rows add fields to a row of the scenario's table: the row whose field
+/// `with` equals the row's field `on`. A row without such a row keeps its own fields only.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinDef {
+    /// The field of the scenario's row.
+    pub on: String,
+    /// The field of the joined row that must equal it.
+    pub with: String,
+    /// The parts the instance identifier of a joined row splits into, each a field.
+    pub index: Vec<IndexPart>,
+    /// The columns of the joined table.
+    #[serde(default)]
+    pub fields: Vec<FieldDef>,
 }
 
 /// Why a definition was refused; it names the scenario.
@@ -208,6 +275,9 @@ impl std::error::Error for DefinitionError {}
 /// The raw values the TCP and ICMP collectors deliver.
 pub const TCP_RAW: &[&str] = &["reachable", "connect_time"];
 pub const ICMP_RAW: &[&str] = &["reachable", "rtt"];
+/// The raw values the SNMP collector delivers besides the objects it asked for: the SNMP
+/// context it asked and the VRF of that context, each empty for the default context.
+pub const SNMP_RAW: &[&str] = &["snmp_context", "vrf"];
 
 /// Reads and checks the definition in `text` of the file named `scenario`.
 pub fn parse(scenario: &str, text: &str) -> Result<Definition, DefinitionError> {
@@ -252,12 +322,7 @@ impl Definition {
             return Err(format!("the name `{}` differs from the file's", self.name));
         }
         self.check_fields()?;
-        let known: Vec<&str> = self
-            .index
-            .iter()
-            .map(|p| p.name.as_str())
-            .chain(self.fields.iter().map(|f| f.name.as_str()))
-            .collect();
+        let known: Vec<&str> = self.field_names().collect();
         let field = |name: &str, place: &str| {
             if known.contains(&name) {
                 Ok(())
@@ -272,8 +337,8 @@ impl Definition {
                     metric.name
                 ));
             }
-            if let Some(instance) = &metric.instance {
-                field(instance, &format!("the metric {}", metric.name))?;
+            for instance in metric.instance.iter().flat_map(InstanceDef::fields) {
+                field(&instance, &format!("the metric {}", metric.name))?;
             }
             for value in &metric.values {
                 field(&value.field, &format!("the metric {}", metric.name))?;
@@ -286,6 +351,33 @@ impl Definition {
             for name in record.key.iter().chain(&record.fields) {
                 field(name, &format!("the record {}", record.kind))?;
             }
+            for name in record.constants.keys() {
+                if !is_name(name) || known.contains(&name.as_str()) {
+                    return Err(format!(
+                        "the record {}: the constant `{name}` is no new field name",
+                        record.kind
+                    ));
+                }
+            }
+        }
+        for join in &self.joins {
+            let joined: Vec<&str> = join
+                .index
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(join.fields.iter().map(|f| f.name.as_str()))
+                .collect();
+            if !self.fields.iter().any(|f| f.name == join.on)
+                && !self.index.iter().any(|p| p.name == join.on)
+            {
+                return Err(format!("a join is on the unknown field `{}`", join.on));
+            }
+            if !joined.contains(&join.with.as_str()) || join.index.is_empty() {
+                return Err(format!(
+                    "a join needs an index and a field `{}` of its own",
+                    join.with
+                ));
+            }
         }
         for name in &self.events {
             field(name, "an event")?;
@@ -296,14 +388,53 @@ impl Definition {
         self.check_source()
     }
 
+    /// The names of the fields of a row: the index parts and fields, then those of each join.
+    fn field_names(&self) -> impl Iterator<Item = &str> {
+        let joined = self.joins.iter().flat_map(|j| {
+            j.index
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(j.fields.iter().map(|f| f.name.as_str()))
+        });
+        self.index
+            .iter()
+            .map(|p| p.name.as_str())
+            .chain(self.fields.iter().map(|f| f.name.as_str()))
+            .chain(joined)
+    }
+
+    /// Every field definition, of the scenario's table and of its joins.
+    fn all_fields(&self) -> impl Iterator<Item = &FieldDef> {
+        self.fields
+            .iter()
+            .chain(self.joins.iter().flat_map(|j| &j.fields))
+    }
+
+    /// Every index part, of the scenario's table and of its joins.
+    fn all_index_parts(&self) -> impl Iterator<Item = &IndexPart> {
+        self.index
+            .iter()
+            .chain(self.joins.iter().flat_map(|j| &j.index))
+    }
+
     fn check_fields(&self) -> Result<(), String> {
         let mut seen: Vec<&str> = Vec::new();
-        for name in self
+        for (name, joined) in self
             .index
             .iter()
-            .map(|p| &p.name)
-            .chain(self.fields.iter().map(|f| &f.name))
+            .map(|p| (&p.name, false))
+            .chain(self.fields.iter().map(|f| (&f.name, false)))
+            .chain(self.joins.iter().flat_map(|j| {
+                j.index
+                    .iter()
+                    .map(|p| (&p.name, true))
+                    .chain(j.fields.iter().map(|f| (&f.name, true)))
+            }))
         {
+            // The field a join matches on may repeat the scenario's field of the same name.
+            if joined && self.joins.iter().any(|j| j.with == *name && j.on == *name) {
+                continue;
+            }
             if !is_name(name) {
                 return Err(format!("`{name}` is no field name of lower case letters"));
             }
@@ -312,15 +443,44 @@ impl Definition {
             }
             seen.push(name);
         }
-        for f in &self.fields {
-            let labelled = f.conversion == ConversionDef::Label;
-            if labelled == f.labels.is_empty() {
+        for part in self.all_index_parts() {
+            if !part.labels.is_empty() && part.kind != IndexKind::Integer {
                 return Err(format!(
-                    "the field `{}`: labels belong to the conversion label, and it needs them",
+                    "the index part `{}`: only an integer has labels",
+                    part.name
+                ));
+            }
+            if part.labels.keys().any(|k| k.parse::<u32>().is_err()) {
+                return Err(format!(
+                    "the index part `{}`: a label's key is no number",
+                    part.name
+                ));
+            }
+        }
+        for f in self.all_fields() {
+            if (f.conversion == ConversionDef::Flag) != f.equals.is_some() {
+                return Err(format!(
+                    "the field `{}`: `equals` belongs to the conversion flag, and it needs it",
                     f.name
                 ));
             }
-            if labelled && f.labels.keys().any(|k| k.parse::<i64>().is_err()) {
+            if f.empty.is_some() && f.conversion != ConversionDef::Text {
+                return Err(format!(
+                    "the field `{}`: `empty` belongs to the conversion text",
+                    f.name
+                ));
+            }
+            let labelled = f.conversion == ConversionDef::Label;
+            let decimal = f.conversion == ConversionDef::Decimal;
+            if (labelled && f.labels.is_empty()) || (!labelled && !decimal && !f.labels.is_empty())
+            {
+                return Err(format!(
+                    "the field `{}`: labels belong to the conversions label, which needs them, \
+                     and decimal",
+                    f.name
+                ));
+            }
+            if f.labels.keys().any(|k| k.parse::<i64>().is_err()) {
                 return Err(format!(
                     "the field `{}`: a label's key is no number",
                     f.name
@@ -343,12 +503,22 @@ impl Definition {
             SourceDef::Icmp { .. } => Some(ICMP_RAW),
             SourceDef::Snmp { .. } => None,
         };
-        for f in &self.fields {
+        for f in self.all_fields() {
             let numeric = matches!(
                 f.conversion,
                 ConversionDef::Boolean | ConversionDef::Milliseconds
             );
+            let joined = !self.fields.contains(f);
             match raw_names {
+                None if SNMP_RAW.contains(&f.raw.as_str()) => {
+                    if f.conversion != ConversionDef::Text || joined {
+                        return Err(format!(
+                            "the field `{}` reads `{}` of the collector, which is text and no \
+                             column of a join",
+                            f.name, f.raw
+                        ));
+                    }
+                }
                 Some(names) if !names.contains(&f.raw.as_str()) || !numeric => {
                     return Err(format!(
                         "the field `{}` reads `{}` with {:?}, which this protocol does not deliver",
@@ -375,8 +545,8 @@ impl Definition {
                 if (*request == SnmpRequestKind::Table) == self.index.is_empty() {
                     return Err("a table needs an index, and only a table has one".into());
                 }
-                if self.fields.is_empty() {
-                    return Err("an SNMP scenario needs fields".into());
+                if !self.fields.iter().any(|f| oid_arcs(&f.raw).is_some()) {
+                    return Err("an SNMP scenario needs a field that reads an object".into());
                 }
             }
             SourceDef::Tcp {
@@ -404,6 +574,9 @@ impl Definition {
         }
         if !snmp && !self.index.is_empty() {
             return Err("only an SNMP table has an index".into());
+        }
+        if self.index.is_empty() && !self.joins.is_empty() {
+            return Err("only a table has joins".into());
         }
         match &self.probe {
             Some(probe) if !snmp || oid_arcs(probe).is_none() => Err(format!(

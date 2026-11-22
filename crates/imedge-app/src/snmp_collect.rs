@@ -71,6 +71,21 @@ impl SnmpPollCollector {
         })
     }
 
+    /// Asks the targets for the objects of a request, each in its default SNMP context.
+    fn ask(
+        &self,
+        request: &SnmpRequest,
+        targets: &[(usize, SnmpTarget)],
+        polled: &[Target],
+        raw: &mut [RawValues],
+    ) {
+        match request {
+            SnmpRequest::Get(oids) => self.get(oids, targets, raw),
+            SnmpRequest::Table(columns) => self.table(columns, targets, polled, raw),
+            SnmpRequest::InContexts(request) => self.ask(request, targets, polled, raw),
+        }
+    }
+
     fn get(&self, oids: &[Vec<u32>], targets: &[(usize, SnmpTarget)], raw: &mut [RawValues]) {
         let operation = SnmpOperation::Get(oids.iter().cloned().map(Oid::new).collect());
         let (indices, snmp): (Vec<usize>, Vec<SnmpTarget>) = targets.iter().cloned().unzip();
@@ -250,10 +265,7 @@ impl PollCollector for SnmpPollCollector {
             .enumerate()
             .filter_map(|(i, t)| Some((i, self.snmp_target(t)?)))
             .collect();
-        match request {
-            SnmpRequest::Get(oids) => self.get(oids, &known, &mut raw),
-            SnmpRequest::Table(columns) => self.table(columns, &known, targets, &mut raw),
-        }
+        self.ask(request, &known, targets, &mut raw);
         Ok(raw)
     }
 

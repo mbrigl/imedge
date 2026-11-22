@@ -102,3 +102,84 @@ fn a_timeout_that_is_no_finite_number_of_seconds_is_refused() {
         );
     }
 }
+
+/// A table with a join, an index with labels, a flag, a constant, and the VRF of the collector:
+/// every part of a definition that the scenarios of BGP and VRF read.
+const JOINED: &str = r#"name = "t"
+index = [{ name = "peer_index", kind = "integer" }, { name = "afi", kind = "integer", labels = { 1 = "ipv4" } }]
+[source]
+protocol = "snmp"
+interval = 60
+request = "table"
+contexts = true
+[[fields]]
+name = "vrf"
+raw = "vrf"
+conversion = "text"
+empty = "default"
+[[fields]]
+name = "instance"
+raw = "1.3.6.1.9.3"
+conversion = "decimal"
+labels = { 0 = "default" }
+[[fields]]
+name = "as_trans"
+raw = "1.3.6.1.9.1"
+conversion = "flag"
+equals = 23456
+[[joins]]
+on = "peer_index"
+with = "peer_index"
+index = [{ name = "address", kind = "inet-address" }]
+fields = [{ name = "peer_index", raw = "1.3.6.1.9.2", conversion = "integer" }]
+[[records]]
+type = "x"
+key = ["vrf", "address", "afi"]
+fields = ["as_trans", "instance"]
+constants = { source = "TEST-MIB" }
+"#;
+
+#[test]
+fn a_join_a_label_a_flag_and_a_constant_are_checked() {
+    imedge_domain::scenario::check_definition("t", JOINED).unwrap();
+    for (change, from, to) in [
+        (
+            "an unknown field to join on",
+            "on = \"peer_index\"",
+            "on = \"peer\"",
+        ),
+        (
+            "a join without its field",
+            "with = \"peer_index\"",
+            "with = \"peer\"",
+        ),
+        ("a flag without its number", "equals = 23456\n", ""),
+        (
+            "labels of a string",
+            "kind = \"integer\", labels",
+            "kind = \"string\", labels",
+        ),
+        (
+            "a number of the collector",
+            "raw = \"vrf\"\nconversion = \"text\"",
+            "raw = \"vrf\"\nconversion = \"integer\"",
+        ),
+        (
+            "a constant that is a field",
+            "constants = { source",
+            "constants = { vrf",
+        ),
+        (
+            "a column of no object",
+            "raw = \"1.3.6.1.9.1\"",
+            "raw = \"snmp_context\"",
+        ),
+    ] {
+        let text = JOINED.replacen(from, to, 1);
+        assert_ne!(text, JOINED, "{change}");
+        assert!(
+            imedge_domain::scenario::check_definition("t", &text).is_err(),
+            "{change} passed"
+        );
+    }
+}
