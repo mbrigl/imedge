@@ -10,8 +10,6 @@ publish.workspace = true
 [dependencies]
 imedge-domain.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
 uuid.workspace = true
 
 [lints]

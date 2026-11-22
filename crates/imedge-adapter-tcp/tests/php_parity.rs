@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use imedge_adapter_tcp::TcpCollector;
-use imedge_app::{MemoryMetricStore, poll_targets};
+use imedge_app::{MetricQueue, poll_targets};
 use imedge_domain::{EventState, Scenario, Target};
 use serde_json::Value;
 
@@ -83,7 +83,7 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
                 let scenario =
                     Scenario::configured("tcp", name, vec![target], Duration::from_secs(60))
                         .unwrap();
-                let store = MemoryMetricStore::new(10);
+                let store = MetricQueue::new(10);
                 let state = Mutex::new(EventState::default());
                 let start = Instant::now();
                 poll_targets(&scenario, &[target], collector, &store, &NoEvents, &state).unwrap();

@@ -9,6 +9,8 @@ use imedge_domain::{Event, Measurement, RawValues, Request, Target};
 
 use crate::snmp::{SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget};
 
+pub use crate::management::MetricStoreManagement;
+
 /// The service manager that supervises the node, told when the node is ready and when it stops.
 pub trait ServiceManager {
     /// Tells the service manager that the node is ready, with a line of status.
@@ -38,17 +40,30 @@ pub trait PollCollector: Send + Sync {
     fn stop(&self) {}
 }
 
-/// The metric store, which takes the measurements of the node (DAT-metrics-stay-local).
+/// Where a collector hands the measurements of the node (DAT-metrics-stay-local). It must not
+/// block the collector.
 pub trait MetricStore: Send + Sync {
     fn store(&self, measurements: Vec<Measurement>);
 }
 
-/// Where events go, and where a failed poll is reported.
+/// The metric store as the writer of the measurement path sees it: it writes a batch of
+/// measurements on the shortest path to rrdcached (DAT-metrics-stay-local §2, §3).
+pub trait MetricWriter: Send + Sync {
+    /// Writes the batch. A measurement the store cannot take, such as one older than the last
+    /// it holds for its instance, is counted by the store and does not fail the batch; an error
+    /// means the batch as a whole was not written.
+    fn write(&self, measurements: &[Measurement]) -> io::Result<()>;
+}
+
+/// Where events go, and where a poll is reported.
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: &Event);
 
     /// Reports that a poll of the scenario failed as a whole.
     fn poll_failed(&self, scenario: &str, error: &io::Error);
+
+    /// Reports that a poll of the scenario completed for `targets` targets.
+    fn polled(&self, _scenario: &str, _targets: usize) {}
 }
 
 /// The SNMP port: the read operations of SNMP on many targets at once, and the probe of

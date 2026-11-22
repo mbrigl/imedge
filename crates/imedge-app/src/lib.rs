@@ -2,11 +2,14 @@
 //! pure utility crates (ARC-hexagonal-ports-adapters §3); adapter crates implement its ports.
 
 mod collect;
+pub mod management;
 mod metric_store;
 pub mod ports;
 mod run;
 pub mod snmp;
+mod snmp_collect;
 
 pub use collect::{Job, poll_targets, run_scenarios};
-pub use metric_store::MemoryMetricStore;
+pub use metric_store::{MetricQueue, WriterCounters, write_measurements};
 pub use run::{RunError, run_node};
+pub use snmp_collect::SnmpPollCollector;

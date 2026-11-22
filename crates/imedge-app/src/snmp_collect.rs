@@ -1,0 +1,390 @@
+//! The poll collector of the SNMP scenarios: it asks the SNMP port for the objects of a scenario's
+//! request and returns the raw values of each target, named by object identifier. It maps nothing
+//! (ARC-protocol-neutral-scenarios §2) and only reads (SEC-device-access-read-only).
+
+use std::collections::HashMap;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use imedge_domain::{RawValues, Request, SnmpRequest, Target};
+
+use crate::ports::{PollCollector, SnmpPort};
+use crate::snmp::{Oid, SnmpCredential, SnmpOperation, SnmpTarget, SnmpValue, VarBind, raw_values};
+
+/// The port of a target that names none.
+const SNMP_PORT: u16 = 161;
+
+/// The most rows the walk of one table column returns, which bounds its memory.
+const ROWS_PER_COLUMN: usize = 100_000;
+
+/// Polls SNMP scenarios through the SNMP port, with the credential of each target.
+pub struct SnmpPollCollector {
+    port: Arc<dyn SnmpPort>,
+    credentials: HashMap<Target, Arc<SnmpCredential>>,
+    max_repetitions: u32,
+}
+
+impl SnmpPollCollector {
+    /// A collector for the targets that `credentials` names. A table is walked with getBulk
+    /// requests of `max_repetitions` rows for all its columns at once.
+    pub fn new(
+        port: Arc<dyn SnmpPort>,
+        credentials: HashMap<Target, Arc<SnmpCredential>>,
+        max_repetitions: u32,
+    ) -> Self {
+        SnmpPollCollector {
+            port,
+            credentials,
+            max_repetitions: max_repetitions.max(1),
+        }
+    }
+
+    fn snmp_target(&self, target: &Target) -> Option<SnmpTarget> {
+        let credential = self.credentials.get(target)?;
+        Some(SnmpTarget {
+            address: SocketAddr::new(target.address, target.port.unwrap_or(SNMP_PORT)),
+            credential: Arc::clone(credential),
+        })
+    }
+
+    fn get(&self, oids: &[Vec<u32>], targets: &[(usize, SnmpTarget)], raw: &mut [RawValues]) {
+        let operation = SnmpOperation::Get(oids.iter().cloned().map(Oid::new).collect());
+        let (indices, snmp): (Vec<usize>, Vec<SnmpTarget>) = targets.iter().cloned().unzip();
+        for (index, answer) in indices.into_iter().zip(self.port.query(&operation, &snmp)) {
+            if let Ok(bindings) = answer {
+                raw[index] = raw_values(&bindings);
+            }
+        }
+    }
+
+    /// Walks the columns of a table for every target. SNMPv1 has no getBulk, so a v1 target
+    /// walks each column on its own.
+    fn table(&self, columns: &[Vec<u32>], targets: &[(usize, SnmpTarget)], raw: &mut [RawValues]) {
+        let columns: Vec<Oid> = columns.iter().cloned().map(Oid::new).collect();
+        let (v1, bulk): (Vec<_>, Vec<_>) = targets
+            .iter()
+            .cloned()
+            .partition(|(_, t)| matches!(t.credential.as_ref(), SnmpCredential::V1 { .. }));
+        self.walk_each_column(&columns, &v1, raw);
+        self.walk_in_bulk(&columns, bulk, raw);
+    }
+
+    fn walk_each_column(
+        &self,
+        columns: &[Oid],
+        targets: &[(usize, SnmpTarget)],
+        raw: &mut [RawValues],
+    ) {
+        if targets.is_empty() {
+            return;
+        }
+        let (indices, snmp): (Vec<usize>, Vec<SnmpTarget>) = targets.iter().cloned().unzip();
+        let mut failed = vec![false; indices.len()];
+        let mut found: Vec<Vec<VarBind>> = vec![Vec::new(); indices.len()];
+        for column in columns {
+            let answers = self.port.query(&SnmpOperation::Walk(column.clone()), &snmp);
+            for (i, answer) in answers.into_iter().enumerate() {
+                match answer {
+                    Ok(bindings) => found[i].extend(bindings),
+                    Err(_) => failed[i] = true,
+                }
+            }
+        }
+        for (i, index) in indices.into_iter().enumerate() {
+            if !failed[i] {
+                raw[index] = raw_values(&found[i]);
+            }
+        }
+    }
+
+    /// The getBulk walk: each round asks every target the next rows of the columns it has not
+    /// finished, one request for all of them, as long as a column returns rows below itself.
+    fn walk_in_bulk(
+        &self,
+        columns: &[Oid],
+        targets: Vec<(usize, SnmpTarget)>,
+        raw: &mut [RawValues],
+    ) {
+        let mut walks: Vec<Walk> = targets
+            .into_iter()
+            .map(|(index, target)| Walk::new(index, target, columns))
+            .collect();
+        loop {
+            // Targets at the same place of their walk share a request.
+            let mut rounds: HashMap<Vec<Oid>, Vec<usize>> = HashMap::new();
+            for (i, walk) in walks.iter().enumerate() {
+                if !walk.failed && !walk.next.is_empty() {
+                    let next = walk.next.iter().map(|(_, oid)| oid.clone()).collect();
+                    rounds.entry(next).or_default().push(i);
+                }
+            }
+            if rounds.is_empty() {
+                break;
+            }
+            for (oids, members) in rounds {
+                let operation = SnmpOperation::GetBulk {
+                    non_repeaters: 0,
+                    max_repetitions: self.max_repetitions,
+                    oids,
+                };
+                let snmp: Vec<SnmpTarget> =
+                    members.iter().map(|&i| walks[i].target.clone()).collect();
+                for (&i, answer) in members.iter().zip(self.port.query(&operation, &snmp)) {
+                    match answer {
+                        Ok(bindings) => walks[i].advance(columns, &bindings),
+                        Err(_) => walks[i].failed = true,
+                    }
+                }
+            }
+        }
+        for walk in walks {
+            if !walk.failed {
+                raw[walk.index] = raw_values(&walk.found);
+            }
+        }
+    }
+}
+
+/// The getBulk walk of a table for one target.
+struct Walk {
+    index: usize,
+    target: SnmpTarget,
+    /// The columns not finished yet, by their position, with the object to continue after.
+    next: Vec<(usize, Oid)>,
+    found: Vec<VarBind>,
+    failed: bool,
+}
+
+impl Walk {
+    fn new(index: usize, target: SnmpTarget, columns: &[Oid]) -> Self {
+        Walk {
+            index,
+            target,
+            next: columns.iter().cloned().enumerate().collect(),
+            found: Vec::new(),
+            failed: false,
+        }
+    }
+
+    /// Takes the rows of an answer: its bindings come row by row, one per asked column. A column
+    /// ends at the first binding outside it, at the end of the MIB view, at a binding that does
+    /// not advance, or at its row limit.
+    fn advance(&mut self, columns: &[Oid], bindings: &[VarBind]) {
+        let width = self.next.len();
+        let mut next = Vec::new();
+        for (slot, (position, after)) in self.next.iter().enumerate() {
+            let column = &columns[*position];
+            let mut last = after.clone();
+            let mut open = true;
+            for binding in bindings.iter().skip(slot).step_by(width) {
+                let inside = binding.oid.starts_with(column) && binding.oid != *column;
+                if !inside || binding.oid <= last || binding.value == SnmpValue::EndOfMibView {
+                    open = false;
+                    break;
+                }
+                last = binding.oid.clone();
+                self.found.push(binding.clone());
+            }
+            let rows = self
+                .found
+                .iter()
+                .filter(|b| b.oid.starts_with(column))
+                .count();
+            if open && last != *after && rows < ROWS_PER_COLUMN {
+                next.push((*position, last));
+            }
+        }
+        self.next = next;
+    }
+}
+
+impl PollCollector for SnmpPollCollector {
+    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        let Request::Snmp(request) = request else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the SNMP collector polls SNMP requests only",
+            ));
+        };
+        let mut raw = vec![RawValues::new(); targets.len()];
+        let known: Vec<(usize, SnmpTarget)> = targets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| Some((i, self.snmp_target(t)?)))
+            .collect();
+        match request {
+            SnmpRequest::Get(oids) => self.get(oids, &known, &mut raw),
+            SnmpRequest::Table(columns) => self.table(columns, &known, &mut raw),
+        }
+        Ok(raw)
+    }
+
+    fn stop(&self) {
+        self.port.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use imedge_domain::RawValue;
+
+    use super::*;
+    use crate::snmp::{Secret, SnmpError, SnmpResult};
+
+    /// An agent with one table of two columns and three rows, which records the requests.
+    #[derive(Default)]
+    struct Agent {
+        asked: Mutex<Vec<SnmpOperation>>,
+    }
+
+    fn oid(text: &str) -> Oid {
+        text.parse().unwrap()
+    }
+
+    const OBJECTS: &[(&str, u32)] = &[
+        ("1.3.6.1.2.1.1.3.0", 42),
+        ("1.3.6.1.2.1.2.2.1.10.1", 11),
+        ("1.3.6.1.2.1.2.2.1.10.2", 12),
+        ("1.3.6.1.2.1.2.2.1.10.3", 13),
+        ("1.3.6.1.2.1.2.2.1.16.1", 21),
+        ("1.3.6.1.2.1.2.2.1.16.2", 22),
+        ("1.3.6.1.2.1.2.2.1.16.3", 23),
+        ("1.3.6.1.2.1.4.1.0", 1),
+    ];
+
+    impl Agent {
+        fn after(&self, oid: &Oid) -> VarBind {
+            OBJECTS
+                .iter()
+                .map(|(o, v)| (self::oid(o), *v))
+                .find(|(o, _)| o > oid)
+                .map_or_else(
+                    || VarBind {
+                        oid: oid.clone(),
+                        value: SnmpValue::EndOfMibView,
+                    },
+                    |(o, v)| VarBind {
+                        oid: o,
+                        value: SnmpValue::Counter32(v),
+                    },
+                )
+        }
+
+        fn answer(&self, operation: &SnmpOperation) -> SnmpResult {
+            match operation {
+                SnmpOperation::GetBulk {
+                    max_repetitions,
+                    oids,
+                    ..
+                } => {
+                    let mut current = oids.clone();
+                    let mut bindings = Vec::new();
+                    for _ in 0..*max_repetitions {
+                        for slot in &mut current {
+                            let binding = self.after(slot);
+                            *slot = binding.oid.clone();
+                            bindings.push(binding);
+                        }
+                    }
+                    Ok(bindings)
+                }
+                SnmpOperation::Get(oids) => Ok(oids
+                    .iter()
+                    .map(|o| VarBind {
+                        oid: o.clone(),
+                        value: OBJECTS
+                            .iter()
+                            .find(|(x, _)| oid(x) == *o)
+                            .map_or(SnmpValue::NoSuchObject, |(_, v)| SnmpValue::Counter32(*v)),
+                    })
+                    .collect()),
+                _ => unreachable!("the collector asks with get and getBulk"),
+            }
+        }
+    }
+
+    impl SnmpPort for Agent {
+        fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+            self.asked.lock().unwrap().push(operation.clone());
+            targets
+                .iter()
+                .map(|t| {
+                    if t.address.port() == 9 {
+                        Err(SnmpError::Timeout { target: t.address })
+                    } else {
+                        self.answer(operation)
+                    }
+                })
+                .collect()
+        }
+        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
+            Vec::new()
+        }
+        fn stop(&self) {}
+    }
+
+    fn collector(agent: Arc<Agent>, targets: &[Target], max_repetitions: u32) -> SnmpPollCollector {
+        let credential = Arc::new(SnmpCredential::V2c {
+            community: Secret::new("public"),
+        });
+        let credentials = targets
+            .iter()
+            .map(|t| (*t, Arc::clone(&credential)))
+            .collect();
+        SnmpPollCollector::new(agent, credentials, max_repetitions)
+    }
+
+    fn numbers(raw: &RawValues) -> Vec<(String, i128)> {
+        raw.iter()
+            .map(|(name, value)| match value {
+                RawValue::Integer(n) => (name.clone(), *n),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn a_table_is_walked_for_all_columns_in_one_bulk_request_per_round() {
+        let agent = Arc::new(Agent::default());
+        let targets: Vec<Target> = vec!["127.0.0.1:1161".parse().unwrap()];
+        let collector = collector(Arc::clone(&agent), &targets, 2);
+        let request = Request::Snmp(SnmpRequest::Table(vec![
+            vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 10],
+            vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 16],
+        ]));
+        let raw = collector.poll(&request, &targets).unwrap();
+        let mut got = numbers(&raw[0]);
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("1.3.6.1.2.1.2.2.1.10.1".to_owned(), 11),
+                ("1.3.6.1.2.1.2.2.1.10.2".to_owned(), 12),
+                ("1.3.6.1.2.1.2.2.1.10.3".to_owned(), 13),
+                ("1.3.6.1.2.1.2.2.1.16.1".to_owned(), 21),
+                ("1.3.6.1.2.1.2.2.1.16.2".to_owned(), 22),
+                ("1.3.6.1.2.1.2.2.1.16.3".to_owned(), 23),
+            ]
+        );
+        // Two rows per request: the second round ends both columns.
+        assert_eq!(agent.asked.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_target_that_does_not_answer_or_has_no_credential_yields_no_values() {
+        let agent = Arc::new(Agent::default());
+        let silent: Target = "127.0.0.1:9".parse().unwrap();
+        let unknown: Target = "127.0.0.2:161".parse().unwrap();
+        let known: Target = "127.0.0.1:1161".parse().unwrap();
+        let collector = collector(agent, &[silent, known], 10);
+        let request = Request::Snmp(SnmpRequest::Get(vec![vec![1, 3, 6, 1, 2, 1, 1, 3, 0]]));
+        let raw = collector.poll(&request, &[silent, unknown, known]).unwrap();
+        assert!(raw[0].is_empty());
+        assert!(raw[1].is_empty());
+        assert_eq!(numbers(&raw[2]), [("1.3.6.1.2.1.1.3.0".to_owned(), 42)]);
+    }
+}

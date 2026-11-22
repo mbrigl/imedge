@@ -53,6 +53,7 @@ pub fn poll_targets(
     for event in &events {
         sink.emit(event);
     }
+    sink.polled(&scenario.name, targets.len());
     Ok(())
 }
 
@@ -141,7 +142,7 @@ mod tests {
     use imedge_domain::{Event, Measurement, RawValue, RawValues, Request};
 
     use super::*;
-    use crate::MemoryMetricStore;
+    use crate::MetricQueue;
 
     /// A collector that answers from a table and counts how often it was asked about each target.
     #[derive(Default)]
@@ -198,7 +199,7 @@ mod tests {
             down: vec![targets[1]],
             ..Fake::default()
         };
-        let store = MemoryMetricStore::new(100);
+        let store = MetricQueue::new(100);
         let sink = Sink::default();
         let state = Mutex::new(EventState::default());
         poll_targets(&scenario, &targets, &collector, &store, &sink, &state).unwrap();
@@ -228,7 +229,7 @@ mod tests {
         let targets = targets(2);
         let scenario =
             Scenario::configured("tcp", "ssh", targets.clone(), Duration::from_secs(60)).unwrap();
-        let store = MemoryMetricStore::new(100);
+        let store = MetricQueue::new(100);
         let state = Mutex::new(EventState::default());
         let err = poll_targets(
             &scenario,
@@ -257,7 +258,7 @@ mod tests {
             scenario,
             collector: collector.clone(),
         }];
-        let store = MemoryMetricStore::new(1000);
+        let store = MetricQueue::new(1000);
         let sink = Sink::default();
         let stop = AtomicBool::new(false);
         thread::scope(|s| {
@@ -311,7 +312,7 @@ mod tests {
             scenario,
             collector: collector.clone(),
         }];
-        let store = MemoryMetricStore::new(1000);
+        let store = MetricQueue::new(1000);
         let sink = Sink::default();
         let stop = AtomicBool::new(false);
         let begin = Instant::now();

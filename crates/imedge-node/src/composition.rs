@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
-use imedge_app::{Job, MemoryMetricStore, RunError};
+use imedge_app::{Job, MetricQueue, RunError};
 use imedge_domain::{NodeRole, Schedule};
 
 use crate::config::Config;
@@ -56,7 +56,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
     let jobs = collector_jobs(config)?;
-    let store = MemoryMetricStore::new(MEASUREMENTS_IN_MEMORY);
+    let store = MetricQueue::new(MEASUREMENTS_IN_MEMORY);
     let events = JournalEvents::stderr();
     let stopping = AtomicBool::new(false);
     thread::scope(|s| {
