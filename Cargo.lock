@@ -544,6 +544,7 @@ version = "0.1.0"
 dependencies = [
  "async-snmp",
  "imedge-app",
+ "imedge-domain",
  "serde_json",
  "tokio",
  "tracing",

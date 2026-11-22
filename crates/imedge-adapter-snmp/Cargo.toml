@@ -14,6 +14,7 @@ async-snmp = { version = "0.18.1", default-features = false, features = ["crypto
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 [dev-dependencies]
+imedge-domain.workspace = true
 serde_json.workspace = true
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto", "agent"] }
 tracing.workspace = true
