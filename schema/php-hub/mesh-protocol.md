@@ -1,0 +1,202 @@
+# Wire protocol of the PHP nodes
+
+How PHP nodes talk to each other over a peer link, and to Icinga Web 2 over their local socket,
+described for a developer who does not read PHP. In step 1 of the migration a Rust edge node
+speaks this protocol to the unchanged PHP hub
+([API-mixed-operation-compatible](../../docs/adr/API-mixed-operation-compatible.md)). The framing
+and the JSON-RPC forms hold on both the peer link and the local socket and are shared code of the
+node (`crates/imedge-wire`); the routing messages and the peer types hold only on a peer link and
+belong to the PHP-hub adapter
+([ARC-php-hub-rows-in-adapter §3](../../docs/adr/ARC-php-hub-rows-in-adapter.md)).
+
+Analysed commits:
+
+- node 65f829b619116f7222462ac087e53e822fb4b3f8
+- inventory-feature 5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5
+- snmp-feature e2647753a87211ed5b7c6851955d05b6f69ea66b
+
+The commits are those of [`docs/reference/README.md`](../../docs/reference/README.md). The
+libraries the node pulls in for the framing, the JSON-RPC messages, the routes, and the change
+stream were read at the versions its lock file names. This file restates the protocol in its own
+words and structure; it copies no file of the PHP repositories. The messages of a recorded peer
+link are in
+`crates/imedge-contract-tests/cases/peer-link.json`.
+
+LICENSE-PENDING(im-edge/node@65f829b): interface — the netstring framing, the JSON-RPC messages,
+the connection set-up, the routing messages, the peer types, and the change stream answer
+
+LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's calls to a node over a
+peer link, their order and timing
+
+LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the forms of the credentials and
+targets the hub sends
+
+## Framing
+
+A connection carries a stream of frames in both directions. A frame is a netstring:
+
+- the length of the payload in bytes, as decimal ASCII digits;
+- a colon;
+- the payload, one JSON-RPC message encoded as JSON in UTF-8;
+- a comma.
+
+`{"a":1}` travels as `7:{"a":1},`. A receiver reads frames back to back and acts on each one when
+its comma has arrived; one read may hold several frames, or part of one.
+
+The PHP reader looks for the colon within the first ten bytes of a frame. A length of more than
+nine digits, a length that is not all digits, or a payload not followed by a comma ends the
+connection. A payload that is no JSON or no valid message is logged and skipped; the third such
+payload on a connection ends it.
+
+## JSON-RPC messages
+
+Every payload is a JSON object with the member `"jsonrpc": "2.0"`. Three kinds of message exist:
+
+- **Request** — `method` (a string), `params`, and an `id`. It expects a response with the same
+  id.
+- **Notification** — `method` and `params`, and no `id` or a null one. It expects no response.
+  The local socket sends log lines as notifications.
+- **Response** — the `id` of the request it answers and either `result`, which may be null, or
+  `error`, an object with an integer `code`, a string `message`, and optional `data`.
+
+Rules of the forms:
+
+- `params` is an object of named parameters, an array of positional ones, or null. A PHP node
+  always writes `params`, null where a call has none.
+- An `id` is a string, a number, or a boolean. A PHP node picks a random integer between 1 and
+  10⁹ that none of its pending requests on that connection uses. Responses may come in any order;
+  the id pairs them.
+- A PHP node gives up on a request after 300 seconds without a response.
+- Members beyond those of JSON-RPC are the message's extra properties. A PHP node keeps them and
+  refuses a message whose extra properties use a name of JSON-RPC (`jsonrpc`, `method`, `id`,
+  `params`, `result`, `code`, `error`).
+- The order of members carries no meaning.
+
+Error codes the PHP nodes send:
+
+| Code | Meaning |
+| --- | --- |
+| -32700 | The payload is no JSON. |
+| -32600 | The JSON is no valid message. |
+| -32601 | No such method: the message is the method name after a fixed text. |
+| 32602 | Invalid parameters. The PHP nodes send it without the minus sign that JSON-RPC defines. |
+| 32603 | The method failed; the message is the exception's text with its PHP source file and line. The PHP nodes send it without the minus sign. |
+| -32004 | No such target, see below. |
+
+### The target of a message
+
+The extra property `target`, a node UUID, names the node a request or a notification is meant
+for. A node whose own UUID it is, or a message without it, handles the call itself. Any other node
+passes the message on unchanged, id included, over the connection to the target, directly or along
+a route, and relays the response back. With no connection to the target it answers the error
+-32004, whose message starts with `I am not <target>` and lists its connections. A notification
+for an unreachable target is dropped.
+
+Icinga Web 2 uses `target` on the local socket to reach remote nodes, so the property belongs to
+the shared forms; the routing it triggers over a peer link belongs to the PHP-hub adapter.
+
+## Connection set-up
+
+A peer link is a TCP connection with TLS on top, to a listener address the operator chooses, such
+as port 5661 in the PHP node's examples.
+The edge node connects to the hub's listener. The hub keeps no connection of its own to an edge
+node.
+
+1. **Certificates.** Every node holds a key and a certificate whose common name is its UUID. The
+   hub holds the CA: it signs the certificate signing request of each node, and each node trusts
+   the CA's certificate. A node creates its key with a self-signed certificate the first time it
+   listens or connects.
+2. **TLS.** Both sides present their certificate and check the other's chain against the CAs
+   they trust. Neither checks the host name. A listener whose own certificate is still self-signed
+   checks no peer, and then cannot read the peer's name, so such a link fails.
+3. **Identity.** Each side takes the common name of the other's first certificate as the other's
+   node UUID.
+4. **Routing messages.** Each side then sends `node.getDirectlyConnectedNodes` to the other, see
+   below, and records the other as a directly connected peer.
+5. **Calls.** The features of each side learn of the new peer. On the hub, the inventory feature
+   starts its calls, see *The hub's calls to a node*.
+
+When the link closes, each side drops the peer and its routes. A node keeps trying to reconnect a
+persisted connection.
+
+## Routing messages
+
+- **`node.getDirectlyConnectedNodes`**, no parameters. The result is an object keyed by node UUID.
+  Each value holds `state`, always `connected`, `peerIdentifier`, the UUID again, and
+  `peerAddress`: the UUID once more for a node over a peer link, or `process:///<pid>` for a
+  worker process of the node. A node with no connection answers an empty array. The receiver
+  learns a route to each listed node but itself, one hop away through the peer that answered.
+  `node.getConnections`, which Icinga Web 2 calls, answers in the same form.
+- **`node.getActiveRoutes`**, no parameters. The result lists routes with `target`, `via`, and
+  `distance`. The PHP nodes of the analysed commits offer it but call it nowhere.
+
+The PHP node declares a limit of 30 hops for a route but enforces none.
+
+## Peer types
+
+A PHP node classes the other side of a link:
+
+- **CONTROL** — an incoming link, whoever connected to the listener;
+- **PEER** — an outgoing link whose certificate chains to a trusted CA;
+- **ANONYMOUS** — any other link.
+
+The PHP nodes of the analysed commits compute the type but do not use it. A feature that a link
+finds already loaded is told of the link as `ANONYMOUS`; a feature loaded after the link is up is
+told of it as `CONTROL`. No feature acts on the type, and every link offers the same methods: the
+node's own and those of every loaded feature. No call on the wire depends on the type. The roles
+of the Rust node
+([SEC-mtls-node-identity-roles](../../docs/adr/SEC-mtls-node-identity-roles.md)) decide what it
+grants instead.
+
+## The hub's calls to a node
+
+Once a link is up, the hub's inventory feature calls the node in this order:
+
+1. `node.getName`, no parameters. The result is the node's name. A name that contains `/` is taken
+   for a sub-process, and the hub calls nothing more. A failed call ends the calls too.
+2. `node.getAvailableMethods`, no parameters. The result is an object keyed by method name; the
+   hub reads only the names. It then registers the node in its table `datanode` by UUID and name,
+   unless the UUID is there already. Two nodes of one name cannot both register.
+3. `snmp.setCredentials`, if the node offers it, with the named parameter `credentials`: an array
+   of the rows of `snmp_credential` that a target or a discovery candidate of the node uses. A row
+   holds its columns in plain text, a null column left out: `credential_uuid`, `credential_name`,
+   `snmp_version` (`1`, `2c`, or `3`), `security_name` (the community for v1 and v2c), and
+   `security_level`, and for SNMPv3 `auth_protocol`, `auth_key`, `priv_protocol`, and `priv_key`.
+   The node answers `true`.
+4. `snmp.setKnownTargets`, right after, with the named parameter `targets`: an object keyed by
+   target UUID, the targets of the node whose lifecycle enables monitoring or discovery, ordered by
+   address. Each value holds `identifier` (the UUID), `address` (`<ip>:<port>`),
+   `credentialUuid`, `state` (`pending`, `reachable`, or `failing`, `pending` where the hub holds
+   no health), and `capabilities`, an empty array. The node answers `true`.
+5. `node.streamDbChanges`, if the node offers it, one second after the start, with one positional
+   parameter: the position after which the node returns entries. The hub starts from the last
+   entry it holds of the node in its own Redis, or `0-0`. While the answer holds entries the hub
+   calls again at once from the last position; after a null answer or an error it waits 2 seconds.
+   It stops when the link closes.
+
+A failure of step 3 or 4 is logged and the calls go on with step 5. The schema description says
+what the hub does with the entries
+([`central-schema.md`](central-schema.md#change-stream-entries)).
+
+## The change stream answer
+
+`node.streamDbChanges` answers null when no entry follows the position. A PHP node whose Redis is
+not up yet answers an empty array instead; the hub then reads its first member, finds none, and
+calls again at once, in a tight loop until the node answers otherwise. A Rust node must answer null,
+never an empty array, when it has nothing to return. Otherwise the answer is an array of two
+members:
+
+- the stream name, `db-stream-<node UUID>`;
+- an array of entries in stream order, at most 10,000. Each entry is an array of its position and
+  its fields.
+
+A position has the form of a Redis stream ID, `<milliseconds>-<sequence>`. The fields are a flat
+array of names and values, all strings, in this order:
+
+- `action`: `create`, `update`, or `delete`;
+- `table`, `key`, and `keyProperties`, the last a JSON array encoded as a string;
+- on `create` and `update` only: `checksum` and `value`, the latter a JSON object encoded as a
+  string.
+
+What each field means is in
+[`central-schema.md`](central-schema.md#change-stream-entries).

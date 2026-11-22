@@ -54,6 +54,11 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Routing target** — The node or metric store a call on the local socket or a peer link is
   meant for, named by the `target` member of the request; a node passes a call for another on.
   Not a target in the sense above.
+- **Routing message** — A call that a node sends over a new peer link to learn which nodes the
+  other side is directly connected to, so that it can route calls to them; in the PHP mesh
+  `node.getDirectlyConnectedNodes`, described in `schema/php-hub/mesh-protocol.md`.
+- **Peer type** — How a PHP node classes the other side of a link: anonymous, peer, or control.
+  Known only to the PHP-hub adapter; no call depends on it. Not a certificate role.
 - **Mixed operation** — The period in which PHP nodes and Rust nodes run in one mesh.
 - **Target** — A device or service that a node queries, with its address and its credential.
   _Avoid:_ SNMP agent.
