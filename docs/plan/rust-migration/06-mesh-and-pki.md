@@ -48,7 +48,7 @@ ticket builds the rest on it.
 ## Blocked by
 
 - docs/plan/rust-migration/24-hub-link-tracer-bullet.md
-- docs/plan/rust-migration/13-metric-store.md
+- docs/plan/rust-migration/25-bgp4v2-and-vrf.md
 
 ## Mode
 
