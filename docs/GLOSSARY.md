@@ -71,6 +71,18 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   _Avoid:_ poll task.
 - **Scenario definition** — The data file under `scenarios/` that defines one scenario; the
   build refuses one with an error, naming the scenario.
+- **Device profile** — The data file under `profiles/` that describes one device family: the
+  targets it matches by sysObjectID and sysDescr, the scenarios that run on them, and their
+  quirks; the build refuses one with an error, naming the profile. A target that no other profile
+  matches gets the profile `generic`.
+  _Avoid:_ device template, OS definition.
+- **Variant** — One of several scenarios that read the same thing from different vendor MIBs. A
+  variant declares a probe, an object identifier below which a target that answers the variant
+  holds an object; a device profile runs the first variant of a list whose probe the target
+  answers to a getNext.
+- **Quirk** — A way a device family departs from the defaults of a node, carried by its device
+  profile: the rows of a getBulk request, the timeout, or the rule by which a community names an
+  SNMP context.
 - **Source** — The protocol part of a scenario: which request or subscription, against what, how
   often.
 - **Mapping** — The part of a scenario that turns raw values into fields, including conversions.
