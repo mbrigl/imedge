@@ -102,8 +102,9 @@ golden path and the test pattern an agent copies from are named here.
   walks through the scenarios and the translation and compares the entries with those the PHP
   node wrote; a test holds the tables and columns to the schema description. Its changes stand in
   commits of their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the
-  `src/` of another crate, or a scenario, names a table of the schema or a method only the hub
-  calls; the framing and the JSON-RPC forms are shared code in `imedge-wire`.
+  `src/` of another crate, or a scenario, names a table of the schema, a method only the hub
+  calls, or a routing message or peer type of the PHP mesh; the framing and the JSON-RPC forms
+  are shared code in `imedge-wire`.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings,
   wires the adapters of the node role in `composition::run`, and translates the configuration of
@@ -151,7 +152,24 @@ golden path and the test pattern an agent copies from are named here.
   node in the contract fixture with the services of the baseline benchmark, and prints the variables
   the suite needs. The suite's own tests replay the recorded responses on a socket of their own, so
   CI runs them without a node; the run against a node is an ignored test. A crate apart from the
-  hexagon: no crate depends on it, and it on none of the workspace.
+  hexagon: no crate depends on it, and it on none of the workspace. Its client keeps a netstring
+  framing of its own rather than `imedge-wire`'s, so that it stays an independent oracle of the
+  node's framing.
+  - `cases/peer-link.json` holds the messages of a peer link between a PHP hub and a PHP edge
+    node: the routing message each side sends first, then the hub's calls to the node in their
+    order, with the forms of the credentials and targets it sends. `php-mesh.py` starts that hub
+    with MariaDB and that edge node, joins them through a relay that ends TLS on both sides and
+    logs each message, and records the file (`--record`). It also opens a tunnel through which a
+    plain TCP client talks to the PHP hub over TLS as a peer.
+- **Wire protocol description** —
+  [`schema/php-hub/mesh-protocol.md`](../schema/php-hub/mesh-protocol.md) describes the protocol
+  of the PHP nodes: the framing, the JSON-RPC forms, the connection set-up, the routing messages,
+  the peer types, the hub's calls to a node, and the change stream answer. What lasts from it:
+  - Both sides of a new peer link first send `node.getDirectlyConnectedNodes`; then the hub calls
+    `node.getName`, `node.getAvailableMethods`, `snmp.setCredentials`, `snmp.setKnownTargets`,
+    and, every 2 seconds while nothing is new, `node.streamDbChanges`.
+  - The hub skips a node whose name contains `/`, and refuses to register two nodes of one name.
+  - The PHP nodes compute a peer type but no call depends on it.
 - **Golden files** — `bench/golden.py` runs the PHP node with the harness of the baseline on
   each recorded walk and writes the golden files of the SNMP scenarios for one target: the
   measurements under `crates/imedge-domain/tests/golden/` and the change stream entries under

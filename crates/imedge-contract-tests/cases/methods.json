@@ -63,7 +63,7 @@
       "method": "node.streamDbChanges",
       "caller": "hub",
       "callSites": [
-        "inventory-feature@5701d2b, the hub over a peer link (ticket 23 records those calls); held here for the stream positions of the local socket"
+        "inventory-feature@5701d2b, the hub over a peer link (cases/peer-link.json records those calls); held here for the stream positions of the local socket"
       ]
     },
     {

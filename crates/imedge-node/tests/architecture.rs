@@ -11,9 +11,9 @@
 //! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2); a collector
 //!   crate implements `PollCollector` or `SnmpPort`.
 //! - No crate but the PHP-hub adapter, and no scenario definition, names a table of the PHP hub's
-//!   central schema or a method only the PHP hub calls (ARC-php-hub-rows-in-adapter §6); the
-//!   netstring framing is shared code. The routing messages and peer types of the PHP mesh join
-//!   the list once the protocol ticket names them. Test code and test data are exempt: the search reads the
+//!   central schema, a method only the PHP hub calls, or a routing message or peer type of the PHP
+//!   mesh (ARC-php-hub-rows-in-adapter §6); the netstring framing and the JSON-RPC forms, the
+//!   `target` property among them, are shared code (§3). Test code and test data are exempt: the search reads the
 //!   `src/`, `benches/`, and `examples/` of each crate, its build script, and `scenarios/`, and
 //!   skips the test suite `imedge-contract-tests`. It matches whole identifiers, ignoring case; a
 //!   name spelled in pieces, or a column, escapes it.
@@ -380,6 +380,15 @@ const HUB_ONLY: &[&str] = &[
     "node.streamDbChanges",
 ];
 
+/// The routing messages and the peer types of the PHP mesh, as `schema/php-hub/mesh-protocol.md`
+/// names them: the two routing methods, the PHP name of the peer types, and the adapter's.
+const MESH_ONLY: &[&str] = &[
+    "node.getDirectlyConnectedNodes",
+    "node.getActiveRoutes",
+    "RpcPeerType",
+    "PhpPeerType",
+];
+
 /// The table names of the PHP hub's central schema: the headings of the section *Tables* of
 /// `schema/php-hub/central-schema.md`.
 fn php_hub_tables() -> Vec<String> {
@@ -402,7 +411,7 @@ fn php_hub_tables() -> Vec<String> {
 }
 
 /// The names of the PHP hub that a text names, ignoring case: a table as a whole identifier,
-/// or a hub-only method.
+/// or a hub-only method, routing message, or peer type anywhere.
 fn php_hub_names_in(text: &str, tables: &[String]) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     let mut found: Vec<String> = lower
@@ -413,6 +422,7 @@ fn php_hub_names_in(text: &str, tables: &[String]) -> Vec<String> {
     found.extend(
         HUB_ONLY
             .iter()
+            .chain(MESH_ONLY)
             .filter(|name| lower.contains(&name.to_ascii_lowercase()))
             .map(|name| (*name).to_owned()),
     );
@@ -470,12 +480,19 @@ fn no_crate_but_the_php_hub_adapter_names_the_php_hub() {
 #[test]
 fn a_php_hub_table_or_method_outside_the_adapter_is_found() {
     let tables = php_hub_tables();
-    let source =
-        "let t = \"SNMP_INTERFACE_CONFIG\"; rpc(\"snmp.setKnownTargets\"); Netstring::new()";
-    // The netstring framing is shared code (ARC-php-hub-rows-in-adapter §3), so it is not found.
+    let source = "let t = \"SNMP_INTERFACE_CONFIG\"; rpc(\"snmp.setKnownTargets\"); \
+                  Netstring::new(); request.extra.get(\"target\"); \
+                  rpc(\"node.getDirectlyConnectedNodes\"); enum RpcPeerType {}";
+    // The netstring framing and the JSON-RPC forms with their `target` are shared code
+    // (ARC-php-hub-rows-in-adapter §3), so they are not found.
     assert_eq!(
         php_hub_names_in(source, &tables),
-        ["snmp.setKnownTargets", "snmp_interface_config"]
+        [
+            "RpcPeerType",
+            "node.getDirectlyConnectedNodes",
+            "snmp.setKnownTargets",
+            "snmp_interface_config"
+        ]
     );
     assert!(php_hub_names_in("the interface_config record", &tables).is_empty());
 }

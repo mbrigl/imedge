@@ -8,6 +8,8 @@
 //!   the places compared by structure.
 //! - `php-node.py` starts a PHP node in the fixture the cases expect, and prints the variables of
 //!   the fixture.
+//! - `cases/peer-link.json` holds the messages of a peer link between a PHP hub and a PHP edge
+//!   node, the hub's calls to the node in their order; `php-mesh.py` starts both and records it.
 //! - The program `imedge-contract` runs the suite against a socket (`run`), or records the
 //!   answers of a node into the case files (`record`).
 //!

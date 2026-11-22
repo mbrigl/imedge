@@ -100,7 +100,7 @@ fn the_list_holds_every_method_icinga_web_2_calls() {
         .unwrap()
         .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
         .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
-        .filter(|name| name != "methods")
+        .filter(|name| name != "methods" && name != "peer-link")
         .collect();
     let listed: BTreeSet<String> = listed.iter().map(|s| (*s).to_owned()).collect();
     assert_eq!(files, listed, "every case file belongs to a listed method");
@@ -557,6 +557,160 @@ fn a_recording_keeps_what_a_node_answers() {
     let rerun = replay(&recorded, Vec::new());
     assert!(rerun.iter().all(|o| o.failures.is_empty()), "{rerun:#?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The messages of `cases/peer-link.json`, each with its sender.
+fn peer_link() -> Vec<(String, Value)> {
+    let text = std::fs::read_to_string(default_dir().join("peer-link.json")).unwrap();
+    let file: Value = serde_json::from_str(&text).unwrap();
+    file["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["from"].as_str().unwrap().to_owned(), m["message"].clone()))
+        .collect()
+}
+
+/// The answer of the other side to a request of `asker`.
+fn answer_to<'a>(messages: &'a [(String, Value)], asker: &str, request: &Value) -> &'a Value {
+    messages
+        .iter()
+        .find(|(from, m)| from != asker && m["id"] == request["id"] && m.get("method").is_none())
+        .map(|(_, m)| m)
+        .unwrap_or_else(|| panic!("no answer to {request}"))
+}
+
+/// The credentials as rows of the central database, in plain text, without null columns.
+fn holds_credential_rows(credentials: &[Value]) {
+    let base = [
+        "credential_uuid",
+        "credential_name",
+        "snmp_version",
+        "security_name",
+        "security_level",
+    ];
+    let v3 = ["auth_protocol", "auth_key", "priv_protocol", "priv_key"];
+    for credential in credentials {
+        let keys: BTreeSet<&str> = credential
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let expected: BTreeSet<&str> = if credential["snmp_version"] == "3" {
+            base.iter().chain(&v3).copied().collect()
+        } else {
+            base.into_iter().collect()
+        };
+        assert_eq!(keys, expected, "{credential}");
+        assert!(
+            credential
+                .as_object()
+                .unwrap()
+                .values()
+                .all(Value::is_string)
+        );
+    }
+    assert!(credentials.iter().any(|c| c["snmp_version"] == "3"));
+    assert!(credentials.iter().any(|c| c["snmp_version"] == "2c"));
+}
+
+/// The targets keyed by their UUID, each with its address, credential, and state.
+fn holds_targets(targets: &Value, credentials: &[Value]) {
+    let targets = targets.as_object().unwrap();
+    assert!(!targets.is_empty());
+    for (key, target) in targets {
+        assert_eq!(target["identifier"], json!(key));
+        let (ip, port) = target["address"]
+            .as_str()
+            .unwrap()
+            .rsplit_once(':')
+            .unwrap();
+        assert!(ip.parse::<std::net::IpAddr>().is_ok() && port.parse::<u16>().is_ok());
+        assert!(
+            credentials
+                .iter()
+                .any(|c| c["credential_uuid"] == target["credentialUuid"])
+        );
+        assert!(["pending", "reachable", "failing"].contains(&target["state"].as_str().unwrap()));
+        assert_eq!(target["capabilities"], json!([]));
+    }
+}
+
+/// The stream is polled from 0-0, then from the last position each answer held.
+fn polls_from_the_last_position(messages: &[(String, Value)]) {
+    let polls: Vec<&Value> = messages
+        .iter()
+        .filter(|(from, m)| from == "hub" && m["method"] == "node.streamDbChanges")
+        .map(|(_, m)| m)
+        .collect();
+    assert_eq!(polls[0]["params"], json!(["0-0"]));
+    let mut position = json!("0-0");
+    for poll in polls {
+        assert_eq!(poll["params"], json!([position]));
+        let answer = &answer_to(messages, "hub", poll)["result"];
+        if !answer.is_null() {
+            assert_eq!(answer[0], json!("db-stream-${node}"));
+            position = json!("${last}");
+        }
+    }
+    assert_eq!(position, json!("${last}"), "an answer with entries");
+}
+
+// Criterion 2 of the mesh protocol ticket.
+// Verifies: API-mixed-operation-compatible
+#[test]
+fn the_suite_holds_the_hub_calls_to_a_node_in_their_order() {
+    let messages = peer_link();
+    let calls: Vec<&Value> = messages
+        .iter()
+        .filter(|(from, m)| from == "hub" && m.get("method").is_some())
+        .map(|(_, m)| m)
+        .collect();
+    let mut order: Vec<&str> = calls
+        .iter()
+        .map(|m| m["method"].as_str().unwrap())
+        .collect();
+    order.dedup();
+    assert_eq!(
+        order,
+        [
+            "node.getDirectlyConnectedNodes",
+            "node.getName",
+            "node.getAvailableMethods",
+            "snmp.setCredentials",
+            "snmp.setKnownTargets",
+            "node.streamDbChanges",
+        ]
+    );
+    let call = |method: &str| *calls.iter().find(|m| m["method"] == method).unwrap();
+    let result = |method: &str| answer_to(&messages, "hub", call(method))["result"].clone();
+
+    let name = result("node.getName");
+    assert!(
+        !name.as_str().unwrap().contains('/'),
+        "a sub-process is not registered"
+    );
+    let offered = result("node.getAvailableMethods");
+    for method in ["snmp.setCredentials", "node.streamDbChanges"] {
+        assert!(
+            offered.get(method).is_some(),
+            "the hub calls {method} only when offered"
+        );
+    }
+
+    let credentials = call("snmp.setCredentials")["params"]["credentials"].clone();
+    let credentials = credentials.as_array().unwrap();
+    holds_credential_rows(credentials);
+    holds_targets(
+        &call("snmp.setKnownTargets")["params"]["targets"],
+        credentials,
+    );
+    for method in ["snmp.setCredentials", "snmp.setKnownTargets"] {
+        assert_eq!(result(method), json!(true), "{method}");
+    }
+
+    polls_from_the_last_position(&messages);
 }
 
 #[test]

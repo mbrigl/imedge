@@ -1,0 +1,308 @@
+{
+  "comment": "The messages of a peer link between a PHP hub and a PHP edge node, from the moment TLS is up, in the order the relay of php-mesh.py saw them: the routing message each side sends first, then the hub's calls to the node. Ids are renumbered in order of appearance, and the variables stand for what belongs to one run.",
+  "messages": [
+    {
+      "from": "node",
+      "message": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "node.getDirectlyConnectedNodes",
+        "params": null
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "node.getDirectlyConnectedNodes",
+        "params": null
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "${node}": {
+            "peerAddress": "${node}",
+            "peerIdentifier": "${node}",
+            "state": "connected"
+          }
+        }
+      }
+    },
+    {
+      "from": "node",
+      "message": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": {
+          "${hub}": {
+            "peerAddress": "${hub}",
+            "peerIdentifier": "${hub}",
+            "state": "connected"
+          },
+          "${worker}": {
+            "peerAddress": "process:///${pid}",
+            "peerIdentifier": "${worker}",
+            "state": "connected"
+          }
+        }
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "method": "node.getName",
+        "params": null
+      }
+    },
+    {
+      "from": "node",
+      "message": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "result": "edge-node"
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 4,
+        "jsonrpc": "2.0",
+        "method": "node.getAvailableMethods",
+        "params": null
+      }
+    },
+    {
+      "abridged": "the names of the methods only; each value describes its method",
+      "from": "node",
+      "message": {
+        "id": 4,
+        "jsonrpc": "2.0",
+        "result": {
+          "metrics.createStore": {},
+          "metrics.deleteStore": {},
+          "metrics.getMetricStoreSettings": {},
+          "metrics.getStores": {},
+          "node.addTrustedCa": {},
+          "node.connect": {},
+          "node.disconnect": {},
+          "node.enableFeature": {},
+          "node.getActiveRoutes": {},
+          "node.getAvailableMethods": {},
+          "node.getConnections": {},
+          "node.getCsr": {},
+          "node.getDbStream": {},
+          "node.getDirectlyConnectedNodes": {},
+          "node.getFeatures": {},
+          "node.getIdentifier": {},
+          "node.getName": {},
+          "node.getSettings": {},
+          "node.getUuid": {},
+          "node.listListeners": {},
+          "node.listen": {},
+          "node.restart": {},
+          "node.setSignedCertificate": {},
+          "node.stopListening": {},
+          "node.streamDbChanges": {},
+          "node.wait": {},
+          "snmp.deleteDiscoveryJobResults": {},
+          "snmp.get": {},
+          "snmp.getBulkNew": {},
+          "snmp.getDiscoveryJobResults": {},
+          "snmp.getDiscoveryJobs": {},
+          "snmp.getFromTarget": {},
+          "snmp.getKnownTargetsHealth": {},
+          "snmp.getNextNew": {},
+          "snmp.getScenarioDefinitions": {},
+          "snmp.getSchedulerSlotTargets": {},
+          "snmp.scanRanges": {},
+          "snmp.scenario": {},
+          "snmp.scenarioObject": {},
+          "snmp.setCredentials": {},
+          "snmp.setKnownTargets": {},
+          "snmp.stopDiscoveryJob": {},
+          "snmp.streamDiscoveryJobResults": {},
+          "snmp.triggerScenario": {},
+          "snmp.walk": {}
+        }
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "method": "snmp.setCredentials",
+        "params": {
+          "credentials": [
+            {
+              "credential_name": "public",
+              "credential_uuid": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a01",
+              "security_level": "noAuthNoPriv",
+              "security_name": "public",
+              "snmp_version": "2c"
+            },
+            {
+              "auth_key": "auth-passphrase",
+              "auth_protocol": "sha256",
+              "credential_name": "secure",
+              "credential_uuid": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a02",
+              "priv_key": "priv-passphrase",
+              "priv_protocol": "aes128",
+              "security_level": "authPriv",
+              "security_name": "monitor",
+              "snmp_version": "3"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "node",
+      "message": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "result": true
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "method": "snmp.setKnownTargets",
+        "params": {
+          "targets": {
+            "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03": {
+              "address": "127.0.0.1:26301",
+              "capabilities": [],
+              "credentialUuid": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a01",
+              "identifier": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03",
+              "state": "pending"
+            },
+            "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a04": {
+              "address": "127.0.0.1:26399",
+              "capabilities": [],
+              "credentialUuid": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a02",
+              "identifier": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a04",
+              "state": "failing"
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "node",
+      "message": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "result": true
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "0-0"
+        ]
+      }
+    },
+    {
+      "from": "node",
+      "message": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 8,
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "0-0"
+        ]
+      }
+    },
+    {
+      "abridged": "the first of 29 entries",
+      "from": "node",
+      "message": {
+        "id": 8,
+        "jsonrpc": "2.0",
+        "result": [
+          "db-stream-${node}",
+          [
+            [
+              "${first}",
+              [
+                "action",
+                "create",
+                "table",
+                "rrd_archive_set",
+                "key",
+                "92b28ffa-4c86-572d-927b-0675a94c66b4",
+                "keyProperties",
+                "[\"uuid\"]",
+                "checksum",
+                "b158124fb4a74d87cf49c06645cb9cd28b76d29e",
+                "value",
+                "{\"uuid\":\"92b28ffa-4c86-572d-927b-0675a94c66b4\"}"
+              ]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 9,
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "${last}"
+        ]
+      }
+    },
+    {
+      "from": "node",
+      "message": {
+        "id": 9,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "from": "hub",
+      "message": {
+        "id": 10,
+        "jsonrpc": "2.0",
+        "method": "node.streamDbChanges",
+        "params": [
+          "${last}"
+        ]
+      }
+    },
+    {
+      "from": "node",
+      "message": {
+        "id": 10,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    }
+  ],
+  "name": "edge-node"
+}

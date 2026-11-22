@@ -11,6 +11,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+// The suite keeps its own netstring framing instead of the node's (`imedge-wire`), so that it stays
+// an independent oracle: a framing bug of the node cannot hide in the suite as well.
+
 /// Frames one payload as a netstring.
 pub fn frame(payload: &[u8]) -> Vec<u8> {
     let mut out = format!("{}:", payload.len()).into_bytes();
