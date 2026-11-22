@@ -1,0 +1,483 @@
+//! One metric store: its rrdcached, its RRD files with their inventory, and rrdtool for graphs.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::UNIX_EPOCH;
+
+use imedge_app::management::{
+    ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
+};
+use imedge_domain::{Measurement, MetricKind};
+use sha1::{Digest, Sha1};
+use uuid::Uuid;
+
+use crate::daemon::{Daemon, Layout};
+use crate::inventory::{Entry, Instance, Inventory};
+use crate::layout;
+use crate::rrdcached::{Answer, RrdCached, escape};
+use crate::rrdtool::{Rrdtool, quote};
+
+/// The file of the inventory, in the directory of the store.
+const INVENTORY_FILE: &str = "imedge-rrd-inventory.jsonl";
+
+/// The namespace of the UUIDs that name the files the node creates.
+const FILE_NAMESPACE: Uuid = Uuid::from_u128(0x5c1f_6a2e_8b3d_4e70_9a41_d2c8_0b7e_6f13);
+
+/// The statistics of a summary: the name, the consolidation function the file is read with,
+/// and the function of the values.
+///
+/// LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the statistics `rrd.calculate`
+/// answers and how each is computed.
+const STATISTICS: [(&str, &str, &str); 5] = [
+    ("max", "MAX", "MAXIMUM"),
+    ("min", "MIN", "MINIMUM"),
+    ("avg", "AVERAGE", "AVERAGE"),
+    ("maxavg", "AVERAGE", "MAXIMUM"),
+    ("stdev", "AVERAGE", "STDEV"),
+];
+
+/// What a store counted while writing.
+#[derive(Debug, Default)]
+pub struct StoreCounters {
+    /// Updates rrdcached refused, such as one not newer than the last of its file.
+    pub rejected: AtomicU64,
+    /// Values whose name the file of their instance has no data source for.
+    pub unknown_values: AtomicU64,
+    /// Files the store created.
+    pub created: AtomicU64,
+}
+
+/// One metric store.
+pub struct RrdStore {
+    info: MetricStoreInfo,
+    layout: Layout,
+    rrdtool: Rrdtool,
+    connection: Mutex<Option<RrdCached>>,
+    inventory: Mutex<Inventory>,
+    scheduled: Mutex<Vec<RrdFileEntry>>,
+    pub counters: StoreCounters,
+    daemon: Option<Daemon>,
+}
+
+/// The values of one measured instance at one time, in the order they came.
+struct Update<'a> {
+    instance: Instance,
+    timestamp: u64,
+    values: Vec<(&'a str, MetricKind, f64)>,
+}
+
+impl RrdStore {
+    /// Opens the store in its directory. With `rrdcached`, the store starts that program as its
+    /// rrdcached; without, it uses the rrdcached that already answers on the store's socket.
+    pub fn open(
+        info: MetricStoreInfo,
+        rrdcached: Option<&Path>,
+        rrdtool: Rrdtool,
+    ) -> io::Result<Self> {
+        let layout = Layout::of_store(&info.path);
+        let inventory = Inventory::open(&info.path.join(INVENTORY_FILE))?;
+        let daemon = rrdcached
+            .map(|program| Daemon::start(program, &layout))
+            .transpose()?;
+        Ok(RrdStore {
+            info,
+            layout,
+            rrdtool,
+            connection: Mutex::new(None),
+            inventory: Mutex::new(inventory),
+            scheduled: Mutex::new(Vec::new()),
+            counters: StoreCounters::default(),
+            daemon,
+        })
+    }
+
+    pub fn info(&self) -> &MetricStoreInfo {
+        &self.info
+    }
+
+    /// The process of the store's rrdcached, where the store started it.
+    pub fn rrdcached_pid(&self) -> Option<u32> {
+        self.daemon.as_ref().map(Daemon::id)
+    }
+
+    /// How many files the inventory holds.
+    pub fn files(&self) -> usize {
+        lock(&self.inventory).len()
+    }
+
+    /// Writes the measurements: one update per measured instance and time, the files of new
+    /// instances created first, in one batch to rrdcached.
+    pub fn write(&self, measurements: &[Measurement]) -> io::Result<()> {
+        let updates = group(measurements);
+        let mut connection = lock(&self.connection);
+        if connection.is_none() {
+            *connection = Some(RrdCached::connect(&self.layout.socket())?);
+        }
+        let client = connection.as_mut().expect("connected above");
+        let result = self.write_updates(client, &updates);
+        if result.is_err() {
+            *connection = None;
+        }
+        result
+    }
+
+    fn write_updates(&self, client: &mut RrdCached, updates: &[Update<'_>]) -> io::Result<()> {
+        let mut inventory = lock(&self.inventory);
+        let mut lines = Vec::with_capacity(updates.len());
+        let mut files = Vec::with_capacity(updates.len());
+        for update in updates {
+            let entry = match inventory.get(&update.instance) {
+                Some(entry) => entry.clone(),
+                None => match self.create(client, update)? {
+                    Some(entry) => {
+                        inventory.insert(entry.clone())?;
+                        entry
+                    }
+                    None => {
+                        self.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                },
+            };
+            let unknown = update
+                .values
+                .iter()
+                .filter(|(name, _, _)| !entry.data_sources.iter().any(|(_, v)| v == name))
+                .count();
+            self.counters
+                .unknown_values
+                .fetch_add(unknown as u64, Ordering::Relaxed);
+            let values: Vec<String> = entry
+                .data_sources
+                .iter()
+                .map(|(_, name)| {
+                    let value = update.values.iter().find(|(n, _, _)| n == name);
+                    layout::value(value.map(|(_, _, v)| *v))
+                })
+                .collect();
+            lines.push(format!(
+                "UPDATE {} {}:{}",
+                escape(&entry.filename),
+                update.timestamp,
+                values.join(":")
+            ));
+            files.push(entry.filename);
+        }
+        for (index, message) in client.batch(&lines)? {
+            self.counters.rejected.fetch_add(1, Ordering::Relaxed);
+            // A file removed behind the store's back is created again with the next update.
+            if message.contains("No such file")
+                && let Some(filename) = files.get(index)
+            {
+                inventory.remove(filename)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Creates the file of a new instance. `None` where rrdcached refused it.
+    fn create(&self, client: &mut RrdCached, update: &Update<'_>) -> io::Result<Option<Entry>> {
+        let uuid = file_uuid(&update.instance);
+        let filename = layout::filename(uuid);
+        let mut data_sources: Vec<(String, String)> = Vec::new();
+        let mut definitions = Vec::new();
+        for (name, kind, _) in &update.values {
+            if data_sources.iter().any(|(_, v)| v == name) {
+                continue;
+            }
+            let taken: Vec<String> = data_sources.iter().map(|(n, _)| n.clone()).collect();
+            let ds = layout::data_source_name(name, &taken);
+            definitions.push(layout::data_source(&ds, *kind));
+            data_sources.push((ds, (*name).to_owned()));
+        }
+        let command = format!(
+            "CREATE {} -s {} -b {} -O {} {}",
+            escape(&filename),
+            layout::STEP,
+            layout::start(update.timestamp),
+            definitions.join(" "),
+            layout::RRAS.join(" ")
+        );
+        match client.command(&command)? {
+            Answer::Ok { .. } => {
+                self.counters.created.fetch_add(1, Ordering::Relaxed);
+            }
+            // A file of the instance that exists, created before the inventory recorded it,
+            // keeps its data sources.
+            Answer::Refused(why) if why.contains("exists") => {
+                match self.data_sources_of(client, &filename, &data_sources)? {
+                    Some(found) => data_sources = found,
+                    None => return Ok(None),
+                }
+            }
+            Answer::Refused(_) => return Ok(None),
+        }
+        Ok(Some(Entry {
+            uuid,
+            filename,
+            instance: update.instance.clone(),
+            tags: "[]".to_owned(),
+            data_sources,
+        }))
+    }
+
+    /// The data sources of an existing file, by `INFO`, with the value names of `wanted` where
+    /// a data source has the name the store would give it.
+    fn data_sources_of(
+        &self,
+        client: &mut RrdCached,
+        filename: &str,
+        wanted: &[(String, String)],
+    ) -> io::Result<Option<Vec<(String, String)>>> {
+        let Answer::Ok { lines, .. } = client.command(&format!("INFO {}", escape(filename)))?
+        else {
+            return Ok(None);
+        };
+        let mut indexed: Vec<(u64, String)> = lines
+            .iter()
+            .filter_map(|line| {
+                let rest = line.strip_prefix("ds[")?;
+                let (name, rest) = rest.split_once("].index ")?;
+                let index = rest.split_whitespace().last()?.parse().ok()?;
+                Some((index, name.to_owned()))
+            })
+            .collect();
+        indexed.sort();
+        Ok(Some(
+            indexed
+                .into_iter()
+                .map(|(_, ds)| {
+                    let label = wanted
+                        .iter()
+                        .find(|(n, _)| *n == ds)
+                        .map_or_else(|| ds.clone(), |(_, v)| v.clone());
+                    (ds, label)
+                })
+                .collect(),
+        ))
+    }
+
+    /// The answer of rrdcached to one command on a connection of its own; a connection that
+    /// fails is an error.
+    fn ask(&self, verb: &str, line: &str) -> Result<Answer, ManagementError> {
+        RrdCached::connect(&self.layout.socket())
+            .and_then(|mut client| client.command(line))
+            .map_err(|e| ManagementError::Refused(format!("{verb}: {e}")))
+    }
+
+    fn command(&self, verb: &str, line: &str) -> Result<Vec<String>, ManagementError> {
+        match self.ask(verb, line)? {
+            Answer::Ok { message, lines } => Ok(if lines.is_empty() {
+                vec![message]
+            } else {
+                lines
+            }),
+            Answer::Refused(why) => Err(ManagementError::Refused(format!("{verb}: {why}"))),
+        }
+    }
+
+    pub fn flush(&self, file: &str) -> Result<(), ManagementError> {
+        self.command("FLUSH", &format!("FLUSH {}", escape(file)))
+            .map(|_| ())
+    }
+
+    /// Whether rrdcached held the file; a failed connection is an error.
+    pub fn forget(&self, file: &str) -> Result<bool, ManagementError> {
+        Ok(matches!(
+            self.ask("FORGET", &format!("FORGET {}", escape(file)))?,
+            Answer::Ok { .. }
+        ))
+    }
+
+    pub fn delete(&self, file: &str) -> Result<(), ManagementError> {
+        let path = self.path_of(file)?;
+        let _ = self.forget(file);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ManagementError::Refused(format!("{}: {e}", path.display()))),
+        }
+        lock(&self.inventory)
+            .remove(file)
+            .map_err(|e| ManagementError::Refused(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn pending(&self, file: &str) -> Result<Vec<String>, ManagementError> {
+        Ok(
+            match self.ask("PENDING", &format!("PENDING {}", escape(file)))? {
+                Answer::Ok { lines, .. } => lines,
+                Answer::Refused(_) => Vec::new(),
+            },
+        )
+    }
+
+    pub fn first(&self, file: &str, rra: u32) -> Result<i64, ManagementError> {
+        let lines = self.command("FIRST", &format!("FIRST {} {rra}", escape(file)))?;
+        number("FIRST", &lines)
+    }
+
+    pub fn last(&self, file: &str) -> Result<i64, ManagementError> {
+        let lines = self.command("LAST", &format!("LAST {}", escape(file)))?;
+        number("LAST", &lines)
+    }
+
+    /// Runs an rrdtool command whose first word is one of `verbs`.
+    pub fn rrdtool(&self, verbs: &[&str], command: &str) -> Result<RrdtoolOutput, ManagementError> {
+        let verb = command.split_whitespace().next().unwrap_or("");
+        if !verbs.contains(&verb) {
+            return Err(ManagementError::Refused(format!(
+                "ERROR: only {} is allowed here, not `{verb}`",
+                verbs.join(" or ")
+            )));
+        }
+        self.rrdtool
+            .run(command, &self.layout.data(), &self.layout.socket())
+            .map_err(|f| ManagementError::Refused(f.0))
+    }
+
+    pub fn summarize(
+        &self,
+        files: &[String],
+        data_sources: &[String],
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<Summary>, ManagementError> {
+        let pairs: Vec<(&String, &String)> = files
+            .iter()
+            .flat_map(|f| data_sources.iter().map(move |d| (f, d)))
+            .collect();
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut command = format!("graph /dev/null -f \"\" --start {start} --end {end}");
+        for (index, (file, ds)) in pairs.iter().enumerate() {
+            for (name, cf, function) in STATISTICS {
+                let p = format!("{name}{index}");
+                command.push_str(&format!(
+                    " DEF:{p}a={}:{}:{cf} VDEF:{p}aa={p}a,{function} PRINT:{p}aa:\"{index} {name} %.4lf\"",
+                    quote(file).map_err(ManagementError::Refused)?,
+                    quote(ds).map_err(ManagementError::Refused)?
+                ));
+            }
+        }
+        let output = self
+            .rrdtool
+            .run(&command, &self.layout.data(), &self.layout.socket())
+            .map_err(|f| ManagementError::Refused(f.0))?;
+        let mut summaries: Vec<Summary> = Vec::new();
+        for line in String::from_utf8_lossy(&output.output).lines() {
+            let mut words = line.splitn(3, ' ');
+            let (Some(index), Some(name), Some(value)) = (words.next(), words.next(), words.next())
+            else {
+                continue;
+            };
+            let Some((file, ds)) = index.parse::<usize>().ok().and_then(|i| pairs.get(i)) else {
+                continue;
+            };
+            let value = value.trim().replace(',', ".").parse().unwrap_or(f64::NAN);
+            match summaries
+                .iter_mut()
+                .find(|s| s.filename == **file && s.data_source == **ds)
+            {
+                Some(summary) => summary.values.push((name.to_owned(), value)),
+                None => summaries.push(Summary {
+                    filename: (*file).clone(),
+                    data_source: (*ds).clone(),
+                    values: vec![(name.to_owned(), value)],
+                }),
+            }
+        }
+        Ok(summaries)
+    }
+
+    /// Deletes each file; a file whose deletion fails stays scheduled.
+    pub fn schedule_deletion(&self, files: Vec<RrdFileEntry>) {
+        for file in files {
+            if self.delete(&file.filename).is_err() {
+                lock(&self.scheduled).push(file);
+            }
+        }
+    }
+
+    pub fn scheduled_deletions(&self) -> Vec<RrdFileEntry> {
+        lock(&self.scheduled).clone()
+    }
+
+    /// The path of a file of the data directory; a name that leaves it is refused.
+    fn path_of(&self, file: &str) -> Result<PathBuf, ManagementError> {
+        let relative = Path::new(file);
+        if relative
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err(ManagementError::Refused(format!(
+                "{file} is no file of the data directory"
+            )));
+        }
+        Ok(self.layout.data().join(relative))
+    }
+}
+
+fn number(verb: &str, lines: &[String]) -> Result<i64, ManagementError> {
+    lines
+        .first()
+        .and_then(|l| l.trim().parse().ok())
+        .ok_or_else(|| ManagementError::Refused(format!("{verb}: rrdcached answered {lines:?}")))
+}
+
+/// The UUID of the file of an instance: the same for the same instance, so that a file created
+/// before its instance reached the inventory is found again.
+fn file_uuid(instance: &Instance) -> Uuid {
+    let mut hash = Sha1::new();
+    hash.update(FILE_NAMESPACE.as_bytes());
+    hash.update(instance.device.as_bytes());
+    hash.update([0]);
+    hash.update(instance.metric.as_bytes());
+    hash.update([0]);
+    if let Some(i) = &instance.instance {
+        hash.update(i.as_bytes());
+    }
+    let digest = hash.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_sha1_bytes(bytes).into_uuid()
+}
+
+/// The measurements grouped into one update per measured instance and second, in the order of
+/// their first measurement.
+fn group(measurements: &[Measurement]) -> Vec<Update<'_>> {
+    let mut updates: Vec<Update<'_>> = Vec::new();
+    let mut index: HashMap<(Instance, u64), usize> = HashMap::new();
+    for m in measurements {
+        let timestamp = m
+            .timestamp
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let instance = Instance {
+            device: m.target.to_string(),
+            metric: m.metric.clone(),
+            instance: m.instance.clone(),
+        };
+        let at = *index
+            .entry((instance.clone(), timestamp))
+            .or_insert_with(|| {
+                updates.push(Update {
+                    instance,
+                    timestamp,
+                    values: Vec::new(),
+                });
+                updates.len() - 1
+            });
+        updates[at].values.push((&m.field, m.kind, m.value));
+    }
+    updates
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

@@ -474,6 +474,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "imedge-adapter-compat"
+version = "0.1.0"
+dependencies = [
+ "imedge-app",
+ "imedge-wire",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "imedge-adapter-icmp"
 version = "0.1.0"
 dependencies = [
@@ -513,6 +523,19 @@ dependencies = [
  "thiserror",
  "uuid",
  "x509-cert",
+]
+
+[[package]]
+name = "imedge-adapter-rrd"
+version = "0.1.0"
+dependencies = [
+ "imedge-app",
+ "imedge-domain",
+ "nix",
+ "serde",
+ "serde_json",
+ "sha1",
+ "uuid",
 ]
 
 [[package]]

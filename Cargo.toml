@@ -21,6 +21,8 @@ imedge-adapter-icmp = { path = "crates/imedge-adapter-icmp" }
 imedge-wire = { path = "crates/imedge-wire" }
 imedge-adapter-pki = { path = "crates/imedge-adapter-pki" }
 imedge-adapter-php-hub = { path = "crates/imedge-adapter-php-hub" }
+imedge-adapter-rrd = { path = "crates/imedge-adapter-rrd" }
+imedge-adapter-compat = { path = "crates/imedge-adapter-compat" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",

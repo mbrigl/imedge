@@ -1,0 +1,17 @@
+[package]
+name = "imedge-adapter-compat"
+description = "The compat RPC of the IMEdge node: the PHP node's JSON-RPC methods on the local socket, for Icinga Web 2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-app.workspace = true
+imedge-wire.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

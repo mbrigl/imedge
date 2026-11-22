@@ -189,6 +189,10 @@ jobs:
       # musl targets.
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      # The tests of the metric store run against rrdcached and rrdtool, and fail in CI without
+      # them (crates/imedge-adapter-rrd/tests/common/mod.rs).
+      - name: Install rrdtool and rrdcached
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
