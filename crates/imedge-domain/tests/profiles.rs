@@ -2,12 +2,21 @@
 //! scenario definitions (ARC-protocol-neutral-scenarios §5): a profile matches a target by the
 //! longest prefix of its sysObjectID, then by a pattern on its sysDescr, then by its priority, and
 //! picks the scenarios that run on it, a vendor variant by its probe.
+//!
+//! Each profile has a test walk of its name under `tests/profiles/`: a synthetic device, put
+//! together from the interface and entity objects of the golden walk `switch`, the objects of the
+//! golden walk `host`, and objects written from the MIBs of the scenarios the profile adds, under
+//! the system group of a device of the family. No walk of a real device stands behind them.
 
 use std::path::Path;
 use std::process::Command;
+use std::time::SystemTime;
 
 use imedge_domain::profile::check_profile;
-use imedge_domain::{DeviceIdentity, Profiles, Scenario};
+use imedge_domain::recorded_walk::RecordedWalk;
+use imedge_domain::{
+    DeviceIdentity, EventState, Profiles, RawValue, Request, Scenario, SnmpRequest,
+};
 
 fn identity(oid: &str, descr: &str) -> DeviceIdentity {
     DeviceIdentity {
@@ -229,4 +238,112 @@ fn a_profile_with_an_error_fails_the_build_naming_the_profile() {
         output.contains("the profile acme-switch: no scenario is defined as uplink-errors"),
         "{output}"
     );
+}
+
+/// The objects below `root` in the walk, as a getNext of a probe finds them.
+fn holds(walk: &RecordedWalk, root: &[u32]) -> bool {
+    !walk
+        .answer(&SnmpRequest::Table(vec![root.to_vec()]))
+        .is_empty()
+}
+
+/// The identity the walk tells: its sysObjectID and sysDescr.
+fn identity_of(walk: &RecordedWalk) -> DeviceIdentity {
+    let raw = walk.answer(&SnmpRequest::Get(vec![
+        vec![1, 3, 6, 1, 2, 1, 1, 2, 0],
+        vec![1, 3, 6, 1, 2, 1, 1, 1, 0],
+    ]));
+    let mut identity = DeviceIdentity::default();
+    for (_, value) in raw {
+        match value {
+            RawValue::ObjectIdentifier(oid) => identity.sys_object_id = Some(oid),
+            RawValue::Octets(text) => {
+                identity.sys_descr = Some(String::from_utf8_lossy(&text).into_owned());
+            }
+            _ => {}
+        }
+    }
+    identity
+}
+
+/// What the scenario yields on the walk: its inventory records and measurements.
+fn yields(scenario: &Scenario, walk: &RecordedWalk) -> usize {
+    let Request::Snmp(request) = &scenario.source.request else {
+        return 0;
+    };
+    let raw = walk.answer(request);
+    let target = "192.0.2.1:161".parse().unwrap();
+    let (measurements, _) =
+        scenario.record(target, &raw, SystemTime::now(), &mut EventState::default());
+    scenario.records(&raw).len() + measurements.len()
+}
+
+/// The variants some test walks pick, since they lack the table of the first: an old IOS image,
+/// UPS cards without ifXTable, and an APC card without UPS-MIB.
+const VARIANTS_OF_THE_WALKS: &[(&str, &str)] = &[
+    ("cisco-ios", "cisco-cpu"),
+    ("cisco-ios-xe", "cisco-process-cpu"),
+    ("cisco-nx-os", "interface-traffic"),
+    ("ups", "interface-traffic-32"),
+    ("apc-ups", "interface-traffic-32"),
+    ("apc-ups", "apc-ups-battery"),
+    ("eaton-epdu", "interface-traffic-32"),
+];
+
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn the_test_walk_of_each_profile_is_classified_to_it_and_feeds_every_scenario_it_selects() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/profiles");
+    let mut walks: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| {
+            let path = e.unwrap().path();
+            (path.extension()? == "snmprec")
+                .then(|| path.file_stem().unwrap().to_string_lossy().into_owned())
+        })
+        .collect();
+    walks.sort();
+    let mut profiles: Vec<String> = Profiles::embedded()
+        .all()
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    profiles.sort();
+    assert_eq!(walks, profiles, "each profile has a test walk of its name");
+    for profile in Profiles::embedded().all() {
+        let text = std::fs::read_to_string(dir.join(format!("{}.snmprec", profile.name))).unwrap();
+        let walk = RecordedWalk::parse(&text).unwrap();
+        assert_eq!(
+            Profiles::embedded().classify(&identity_of(&walk)).name,
+            profile.name
+        );
+        let answered: Vec<Vec<u32>> = profile
+            .probes()
+            .into_iter()
+            .filter(|probe| holds(&walk, probe))
+            .collect();
+        let selected = profile.select(&answered);
+        for (walk, variant) in VARIANTS_OF_THE_WALKS {
+            if *walk == profile.name {
+                assert!(
+                    selected.iter().any(|s| s == variant),
+                    "{walk}: {selected:?}"
+                );
+            }
+        }
+        assert_eq!(
+            selected.len(),
+            profile.scenarios.len() + profile.variants.len(),
+            "{}: the walk answers a variant of each list",
+            profile.name
+        );
+        for name in selected {
+            let scenario = Scenario::defined(&name).unwrap();
+            assert!(
+                yields(&scenario, &walk) > 0,
+                "{}: the scenario {name} yields nothing on the walk",
+                profile.name
+            );
+        }
+    }
 }
