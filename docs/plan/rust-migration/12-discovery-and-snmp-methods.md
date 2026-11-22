@@ -12,6 +12,24 @@ targets it receives, and keeps the credentials protected at rest. The PHP-hub ad
 two calls and turns them into the use cases for credentials and targets, as
 [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides.
 
+The node polls the targets of the hub by their device profiles (`profiles/`, ticket 26).
+`plan_targets` plans each target: its profile, its scenarios, and its quirks. A target without a
+plan, because it did not answer its identity or a probe, is planned again later. The quirks of
+each plan reach the SNMP collector through `SnmpPollCollector::with_quirks`. The maintainer
+decided on 2026-11-22:
+
+- Vendor profiles are on by default, in mixed operation too. A switch in the node configuration
+  limits a node to the scenarios the PHP node runs, those of the profile `generic`, for a node
+  that has to match the PHP node, such as in the shadow comparison of the ticket of the edge
+  shadow and rollout.
+- The variant chosen for a target is pinned: a later plan keeps it, even where the probe answers
+  otherwise, so that no existing RRD file switches between the 64-bit and the 32-bit traffic.
+  The state store keeps the pinned variants across restarts; only a deliberate reset clears a
+  target's. Until the state store holds them, they are pinned in memory.
+- While the switch is set, it overrides a pinned variant, since the node then polls exactly what
+  the PHP node polls, which yields no `if_traffic` where a device has only 32-bit counters. The
+  pin stays stored and applies again once the switch is cleared.
+
 Upstream defects that the contract suite records as error cases for `snmp.*` are fixed and
 re-recorded as deliberate deviations, as the node methods ticket does, by the maintainer's decision
 of 2026-11-22. The maintainer confirmed on 2026-11-22 that the production PHP hubs send credentials
@@ -31,6 +49,15 @@ commits, and the test fixture keeps working around it.
       attached.
 - [ ] Given a PHP hub with targets assigned to a Rust node, when the node connects, then it
       receives their credentials and targets and polls them.
+- [ ] Given targets of the PHP hub of different device families, when the node polls them, then
+      each runs the scenarios its plan selects, with the quirks of its profile.
+- [ ] Given a target that does not answer when it is planned, when it answers later, then the
+      node plans it and polls it.
+- [ ] Given a node whose configuration sets the switch to the scenarios of the PHP node, when it
+      polls targets of vendor profiles, then it polls only the scenarios of `generic`.
+- [ ] Given a target whose variant was chosen, when it is planned again and its probe now answers
+      otherwise, then it keeps the chosen variant; after a restart too, and until a reset clears
+      it.
 - [ ] Given credentials received from the PHP hub, when the node's state store file and logs are
       searched for a secret, then it is not found in plain text.
 
@@ -40,7 +67,8 @@ commits, and the test fixture keeps working around it.
   `crates/imedge-adapter-compat/`, `crates/imedge-adapter-php-hub/`
 - [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md),
   [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md).
-- Glossary: **Discovery**, **Discovery job**, **Credential**.
+- Glossary: **Discovery**, **Discovery job**, **Credential**, **Device profile**, **Variant**,
+  **Quirk**.
 - Q-4 of [`SPECIFICATION.md`](../../SPECIFICATION.md#quality-goals).
 
 ## Blocked by
