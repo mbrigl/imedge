@@ -45,5 +45,9 @@ skimmed. The design revision drops what prevented nothing
   words, `derived` for content translated from upstream files; a data file carries the marker in a
   `LICENSE-PENDING.md` beside it, analysis under `docs/reference/` carries none, and a marker goes
   once `docs/reference/README.md` records the repository's licence.
+- **Third-party data keeps its licence beside it** — a file copied under another licence that
+  permits it, such as Datadog's BSD-licensed walks, stands in its own directory beside that
+  licence's text and a notice of its origin, commit, and changes, while a GPL-licensed walk, such
+  as one of LibreNMS, never enters the repository (the maintainer, 2026-11-22).
 - **The import refuses what it cannot carry** — the import of a PHP node's configuration fails on a
   field it has no place for instead of dropping it, so an operator never loses a setting silently.
