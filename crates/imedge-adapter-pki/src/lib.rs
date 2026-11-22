@@ -2,14 +2,20 @@
 //! of any CA (ARC-php-hub-rows-in-adapter §4, SEC-mtls-node-identity-roles).
 //!
 //! A node makes its own key, asks a CA for a certificate with a certificate signing request, and
-//! loads the key and the signed certificate to open a peer link. Which CA it trusts, how it names
-//! the other side, and the TLS configuration built from that, are for the adapter of that link.
+//! loads the key and the signed certificate to open a peer link. It implements the port
+//! `NodeCertificates` of the application crate (`names`), and builds the mutual TLS of the peer
+//! links, with the identity check of a policy (`tls`). Which CAs a link trusts and which policy it
+//! applies are for the adapter of the mesh, joined in the composition root.
+
+pub mod names;
+#[cfg(feature = "testing")]
+pub mod testing;
+pub mod tls;
 
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use imedge_app as _;
 use p256::ecdsa::{DerSignature, SigningKey};
 use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
@@ -34,6 +40,8 @@ pub enum PkiError {
     Request(String),
     #[error("cannot read {what}: {reason}")]
     Read { what: String, reason: String },
+    #[error("cannot configure TLS: {0}")]
+    Tls(String),
 }
 
 /// A new key of the node, ECDSA on P-256 (SEC-mtls-node-identity-roles §7), as a PKCS#8 PEM

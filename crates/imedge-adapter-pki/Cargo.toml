@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Every adapter builds on the application crate (ARC-hexagonal-ports-adapters §4); no port of the
-# PKI exists yet.
+# Every adapter builds on the application crate (ARC-hexagonal-ports-adapters §4); this one
+# implements its port NodeCertificates.
 imedge-app.workspace = true
 # OPS-crates-chosen-per-port §9: new keys are ECDSA P-256 (SEC-mtls-node-identity-roles §7).
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
@@ -19,6 +19,13 @@ x509-cert = { version = "0.3", default-features = false, features = ["builder", 
 rustls.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+
+[features]
+# The CA of tests, `testing::TestCa`, for the tests of the crates that compose peer links.
+testing = []
+
+[dev-dependencies]
+imedge-adapter-pki = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

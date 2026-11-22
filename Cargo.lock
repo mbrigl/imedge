@@ -516,6 +516,7 @@ dependencies = [
 name = "imedge-adapter-pki"
 version = "0.1.0"
 dependencies = [
+ "imedge-adapter-pki",
  "imedge-app",
  "p256",
  "rustls",
