@@ -84,6 +84,15 @@ golden path and the test pattern an agent copies from are named here.
   and 3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process.
+- **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
+  (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
+  `target` among them, and their error codes (`jsonrpc.rs`). It computes and performs no I/O.
+  The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC will frame the
+  local socket with it
+  ([ARC-php-hub-rows-in-adapter §3](adr/ARC-php-hub-rows-in-adapter.md)). It is a crate of its
+  own, not an adapter, because two adapters share it and no adapter may depend on another
+  ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and the
+  application crate do not use it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation
   of inventory records into the change stream entries the hub writes. `translation.toml` maps each
@@ -94,7 +103,7 @@ golden path and the test pattern an agent copies from are named here.
   node wrote; a test holds the tables and columns to the schema description. Its changes stand in
   commits of their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the
   `src/` of another crate, or a scenario, names a table of the schema or a method only the hub
-  calls; the netstring framing is shared with the compat RPC.
+  calls; the framing and the JSON-RPC forms are shared code in `imedge-wire`.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings,
   wires the adapters of the node role in `composition::run`, and translates the configuration of

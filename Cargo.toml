@@ -18,6 +18,7 @@ imedge-app = { path = "crates/imedge-app" }
 imedge-adapter-systemd = { path = "crates/imedge-adapter-systemd" }
 imedge-adapter-tcp = { path = "crates/imedge-adapter-tcp" }
 imedge-adapter-icmp = { path = "crates/imedge-adapter-icmp" }
+imedge-wire = { path = "crates/imedge-wire" }
 clap = { version = "4", default-features = false, features = [
   "std",
   "derive",

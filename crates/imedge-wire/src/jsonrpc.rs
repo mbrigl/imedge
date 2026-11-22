@@ -1,0 +1,425 @@
+//! The JSON-RPC 2.0 messages of the PHP nodes: a request, a notification, and a response with a
+//! result or an error, each a JSON object with `"jsonrpc": "2.0"`. A message may carry members
+//! beyond those of JSON-RPC, its extra properties; `target` is the one the nodes act on.
+
+use std::fmt;
+
+use serde_json::{Map, Value};
+
+/// The version every message names.
+pub const VERSION: &str = "2.0";
+
+/// The members JSON-RPC defines, which no extra property may take.
+pub const WELL_KNOWN: [&str; 7] = [
+    "jsonrpc", "method", "id", "params", "result", "code", "error",
+];
+
+/// The extra property that names the node a request or notification is meant for, by its UUID.
+/// A node that is not the target passes the message on, or answers [`NO_SUCH_TARGET`].
+pub const TARGET: &str = "target";
+
+/// The JSON could not be parsed.
+pub const PARSE_ERROR: i64 = -32700;
+/// The JSON is no valid message.
+pub const INVALID_REQUEST: i64 = -32600;
+/// The receiver offers no such method.
+pub const METHOD_NOT_FOUND: i64 = -32601;
+/// The parameters do not fit the method. The PHP nodes send `32602`, without the sign.
+pub const INVALID_PARAMS: i64 = -32602;
+/// The method failed. The PHP nodes send `32603`, without the sign.
+pub const INTERNAL_ERROR: i64 = -32603;
+/// The target names no node the receiver is or reaches.
+pub const NO_SUCH_TARGET: i64 = -32004;
+
+/// A call that expects a response.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    /// A string, a number, or a boolean, unique among the sender's pending requests.
+    pub id: Value,
+    pub method: String,
+    /// An object of named parameters, an array of positional ones, or null.
+    pub params: Value,
+    pub extra: Map<String, Value>,
+}
+
+/// A call that expects no response.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notification {
+    pub method: String,
+    pub params: Value,
+    pub extra: Map<String, Value>,
+}
+
+/// The error of a response.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Error {
+    pub code: i64,
+    pub message: String,
+    pub data: Option<Value>,
+}
+
+/// The answer to a request, carrying its id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    /// The id of the request; null in an error response to a request whose id was not readable.
+    pub id: Value,
+    pub outcome: Result<Value, Error>,
+    pub extra: Map<String, Value>,
+}
+
+/// One message of the wire.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    Request(Request),
+    Notification(Notification),
+    Response(Response),
+}
+
+/// Why a payload is no message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolError {
+    /// The code a receiver answers it with: [`PARSE_ERROR`] or [`INVALID_REQUEST`].
+    pub code: i64,
+    pub reason: String,
+}
+
+impl fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.reason, self.code)
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
+fn invalid(reason: impl Into<String>) -> ProtocolError {
+    ProtocolError {
+        code: INVALID_REQUEST,
+        reason: reason.into(),
+    }
+}
+
+impl Message {
+    /// Reads a message from the payload of a frame.
+    ///
+    /// # Errors
+    /// When the payload is no JSON, or no message of the forms of this module.
+    pub fn parse(payload: &[u8]) -> Result<Self, ProtocolError> {
+        let value: Value = serde_json::from_slice(payload).map_err(|e| ProtocolError {
+            code: PARSE_ERROR,
+            reason: e.to_string(),
+        })?;
+        Self::from_value(value)
+    }
+
+    /// Reads a message from a JSON value.
+    ///
+    /// # Errors
+    /// When the value is no message of the forms of this module.
+    pub fn from_value(value: Value) -> Result<Self, ProtocolError> {
+        let Value::Object(mut object) = value else {
+            return Err(invalid("a message is a JSON object"));
+        };
+        if object.remove("jsonrpc") != Some(Value::String(VERSION.to_owned())) {
+            return Err(invalid("a message names jsonrpc 2.0"));
+        }
+        let has_id = object.contains_key("id");
+        let id = object.remove("id").unwrap_or(Value::Null);
+        if matches!(id, Value::Array(_) | Value::Object(_)) {
+            return Err(invalid("an id is a string, a number, or a boolean"));
+        }
+        let error = object.remove("error");
+        let message = if let Some(method) = object.remove("method") {
+            let Value::String(method) = method else {
+                return Err(invalid("a method is a string"));
+            };
+            let params = object.remove("params").unwrap_or(Value::Null);
+            if !matches!(params, Value::Null | Value::Object(_) | Value::Array(_)) {
+                return Err(invalid("params are an object, an array, or null"));
+            }
+            if id.is_null() {
+                Self::Notification(Notification {
+                    method,
+                    params,
+                    extra: Map::new(),
+                })
+            } else {
+                Self::Request(Request {
+                    id,
+                    method,
+                    params,
+                    extra: Map::new(),
+                })
+            }
+        } else if !has_id {
+            return Err(invalid("a response has an id"));
+        } else {
+            let outcome = match error {
+                Some(Value::Object(error)) => Err(error_of(&error)?),
+                Some(Value::Null) | None => Ok(object
+                    .remove("result")
+                    .ok_or_else(|| invalid("a response has a result or an error"))?),
+                Some(_) => return Err(invalid("an error is an object")),
+            };
+            Self::Response(Response {
+                id,
+                outcome,
+                extra: Map::new(),
+            })
+        };
+        if let Some(name) = WELL_KNOWN.iter().find(|n| object.contains_key(**n)) {
+            return Err(invalid(format!("'{name}' cannot be an extra property")));
+        }
+        Ok(message.with_extra(object))
+    }
+
+    fn with_extra(mut self, extra: Map<String, Value>) -> Self {
+        match &mut self {
+            Self::Request(r) => r.extra = extra,
+            Self::Notification(n) => n.extra = extra,
+            Self::Response(r) => r.extra = extra,
+        }
+        self
+    }
+
+    /// The message as a JSON value. A request and a notification always carry `params`, null
+    /// where there are none, as the PHP nodes send them.
+    pub fn to_value(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("jsonrpc".into(), VERSION.into());
+        let extra = match self {
+            Self::Request(Request {
+                id,
+                method,
+                params,
+                extra,
+            }) => {
+                object.insert("id".into(), id.clone());
+                object.insert("method".into(), method.clone().into());
+                object.insert("params".into(), params.clone());
+                extra
+            }
+            Self::Notification(Notification {
+                method,
+                params,
+                extra,
+            }) => {
+                object.insert("method".into(), method.clone().into());
+                object.insert("params".into(), params.clone());
+                extra
+            }
+            Self::Response(Response { id, outcome, extra }) => {
+                match outcome {
+                    Ok(result) => {
+                        if !id.is_null() {
+                            object.insert("id".into(), id.clone());
+                        }
+                        object.insert("result".into(), result.clone());
+                    }
+                    Err(error) => {
+                        object.insert("id".into(), id.clone());
+                        object.insert("error".into(), error.to_value());
+                    }
+                }
+                extra
+            }
+        };
+        for (key, value) in extra {
+            object.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+        Value::Object(object)
+    }
+
+    /// The message as the payload of a frame.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.to_value().to_string().into_bytes()
+    }
+
+    /// The target of a request or notification, if it names one.
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            Self::Request(Request { extra, .. })
+            | Self::Notification(Notification { extra, .. }) => {
+                extra.get(TARGET).and_then(Value::as_str)
+            }
+            Self::Response(_) => None,
+        }
+    }
+}
+
+fn error_of(error: &Map<String, Value>) -> Result<Error, ProtocolError> {
+    let code = error
+        .get("code")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| invalid("an error has an integer code"))?;
+    let message = match error.get("message") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(_) => return Err(invalid("an error message is a string")),
+    };
+    Ok(Error {
+        code,
+        message,
+        data: error.get("data").filter(|d| !d.is_null()).cloned(),
+    })
+}
+
+impl Error {
+    /// The error as the JSON object of a response; `data` only where there is some.
+    pub fn to_value(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("code".into(), self.code.into());
+        object.insert("message".into(), self.message.clone().into());
+        if let Some(data) = &self.data {
+            object.insert("data".into(), data.clone());
+        }
+        Value::Object(object)
+    }
+}
+
+impl Request {
+    /// A request without extra properties.
+    pub fn new(id: impl Into<Value>, method: &str, params: Value) -> Self {
+        Self {
+            id: id.into(),
+            method: method.to_owned(),
+            params,
+            extra: Map::new(),
+        }
+    }
+
+    /// The result answering this request.
+    pub fn answer(&self, result: Value) -> Response {
+        Response {
+            id: self.id.clone(),
+            outcome: Ok(result),
+            extra: Map::new(),
+        }
+    }
+
+    /// The error answering this request.
+    pub fn fail(&self, code: i64, message: &str) -> Response {
+        Response {
+            id: self.id.clone(),
+            outcome: Err(Error {
+                code,
+                message: message.to_owned(),
+                data: None,
+            }),
+            extra: Map::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse(value: Value) -> Result<Message, ProtocolError> {
+        Message::parse(value.to_string().as_bytes())
+    }
+
+    #[test]
+    fn reads_a_request_with_a_target() {
+        let message = parse(json!({"jsonrpc": "2.0", "id": 7, "method": "node.getName",
+                                   "params": null, "target": "6f1e0b3c-2d6a-4f0e-9a51-7c1d1b0e5a10"}))
+        .unwrap();
+        assert_eq!(
+            message.target(),
+            Some("6f1e0b3c-2d6a-4f0e-9a51-7c1d1b0e5a10")
+        );
+        let Message::Request(request) = &message else {
+            panic!("{message:?}")
+        };
+        assert_eq!(
+            (request.id.clone(), request.method.as_str()),
+            (json!(7), "node.getName")
+        );
+        assert_eq!(
+            parse(message.to_value()).unwrap(),
+            message,
+            "it writes what it reads"
+        );
+    }
+
+    #[test]
+    fn tells_a_notification_by_a_missing_or_null_id() {
+        for value in [
+            json!({"jsonrpc": "2.0", "method": "logger.log", "params": {"level": "info"}}),
+            json!({"jsonrpc": "2.0", "id": null, "method": "logger.log", "params": []}),
+        ] {
+            assert!(matches!(parse(value), Ok(Message::Notification(_))));
+        }
+    }
+
+    #[test]
+    fn reads_results_and_errors() {
+        let ok = parse(json!({"jsonrpc": "2.0", "id": "a", "result": null})).unwrap();
+        assert!(matches!(
+            ok,
+            Message::Response(Response {
+                outcome: Ok(Value::Null),
+                ..
+            })
+        ));
+        let failed = parse(json!({"jsonrpc": "2.0", "id": null,
+                                  "error": {"code": 32603, "message": "x"}}))
+        .unwrap();
+        let Message::Response(Response {
+            outcome: Err(error),
+            ..
+        }) = failed
+        else {
+            panic!()
+        };
+        assert_eq!((error.code, error.message.as_str()), (32603, "x"));
+    }
+
+    #[test]
+    fn writes_params_null_and_leaves_out_a_null_id_of_a_result() {
+        let request = Message::Request(Request::new(3, "node.getName", Value::Null));
+        assert_eq!(
+            request.to_value(),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "node.getName", "params": null})
+        );
+        let Message::Request(r) = &request else {
+            unreachable!()
+        };
+        let failed = Message::Response(r.fail(METHOD_NOT_FOUND, "no"));
+        assert_eq!(
+            failed.to_value(),
+            json!({"jsonrpc": "2.0", "id": 3,
+                                             "error": {"code": -32601, "message": "no"}})
+        );
+        let anonymous = Message::Response(Response {
+            id: Value::Null,
+            outcome: Ok(json!(1)),
+            extra: Map::new(),
+        });
+        assert_eq!(anonymous.to_value(), json!({"jsonrpc": "2.0", "result": 1}));
+    }
+
+    #[test]
+    fn refuses_what_is_no_message() {
+        assert_eq!(Message::parse(b"{").unwrap_err().code, PARSE_ERROR);
+        for value in [
+            json!([]),
+            json!({"id": 1, "method": "m"}),
+            json!({"jsonrpc": "1.0", "id": 1, "method": "m"}),
+            json!({"jsonrpc": "2.0", "id": [1], "method": "m"}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": 5}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "m", "params": 3}),
+            json!({"jsonrpc": "2.0", "result": 1}),
+            json!({"jsonrpc": "2.0", "id": 1}),
+            json!({"jsonrpc": "2.0", "id": 1, "error": {"message": "no code"}}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "m", "result": 1}),
+            json!({"jsonrpc": "2.0", "id": 1, "result": 1, "code": 2}),
+        ] {
+            assert_eq!(
+                parse(value.clone()).map_err(|e| e.code),
+                Err(INVALID_REQUEST),
+                "{value}"
+            );
+        }
+    }
+}
