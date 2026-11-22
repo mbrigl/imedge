@@ -12,6 +12,11 @@ link. `--record` writes the hub's calls from that log, in the form of
 `cases/peer-link.json`, once the hub has polled the edge node's change stream past its first
 entries.
 
+A Rust node connects to the hub's listener itself, with TLS of its own: the last four variables
+the script prints name that listener, the hub's CA certificate, and the PHP program and control
+socket of the hub, through which the node has the PHP node's `sign` command sign its certificate
+signing request.
+
 The script also opens a tunnel for a test client: a plain TCP port that it joins, per connection,
 to the hub's listener over TLS, with a certificate the hub's CA signed for the UUID it prints.
 A client that speaks the framing and the JSON-RPC forms of `schema/php-hub/mesh-protocol.md`
@@ -390,7 +395,10 @@ def main():
                 "hub": hub_uuid, "node": node_uuid, "name": node_name,
                 "hubName": hub.rpc("node.getName")})
         print(f"IMEDGE_MESH_PEER={TUNNEL[0]}:{TUNNEL[1]} IMEDGE_MESH_SELF={client_uuid} "
-              f"IMEDGE_MESH_HUB={hub_uuid} IMEDGE_MESH_HUB_NAME={hub.rpc('node.getName')}",
+              f"IMEDGE_MESH_HUB={hub_uuid} IMEDGE_MESH_HUB_NAME={hub.rpc('node.getName')} "
+              f"IMEDGE_MESH_LISTENER={HUB_LISTENER[0]}:{HUB_LISTENER[1]} "
+              f"IMEDGE_MESH_CA={keys.ca} IMEDGE_MESH_PHP={hub.php} "
+              f"IMEDGE_MESH_HUB_SOCKET={hub.control}",
               flush=True)
         while True:
             time.sleep(3600)
