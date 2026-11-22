@@ -803,7 +803,8 @@ CREATE TRIGGER bench_latency_update AFTER UPDATE ON snmp_system_info FOR EACH RO
 
     def rrd_updates(self):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(10)
+        # After a restart at saturation, rrdcached replays its journal before it answers.
+        sock.settimeout(120)
         sock.connect(self.rrdcached)
         sock.sendall(b"STATS\n")
         data = b""
@@ -1745,9 +1746,10 @@ def run(args, out, workdir):
             stream = ResultStream(bench)
         stream.start()
         search_capacity(bench, stream, usage, args, intervals, warmup, steps)
-    except RuntimeError as error:
-        # A lost restart, a timeout, or a full disk ends the run, not the record of it.
-        aborted = str(error)
+    except (RuntimeError, OSError) as error:
+        # A lost restart, a timeout, a service that stopped answering, or a full disk ends the
+        # run, not the record of it.
+        aborted = f"{type(error).__name__}: {error}"
         log(f"run aborted: {aborted}")
     finally:
         if stream:

@@ -832,6 +832,70 @@ class RustNode(unittest.TestCase):
             # Between two samples the count is read by linear interpolation.
             self.assertEqual(len(stream.window(6000, 16000)), 15)
 
+    def test_a_run_whose_service_stops_answering_is_reported_as_aborted_with_its_steps(self):
+        # The first PHP run of the window of ticket 13 lost its report on a TimeoutError.
+        step = {"targets": 250, "saturated": False, "polling_saturated": False,
+                "measurements_saturated": False, "measurements_per_s": 200.0,
+                "executions_per_s": 50.0}
+
+        def search(bench, stream, usage, args, intervals, warmup, steps):
+            steps.append(dict(step))
+            raise TimeoutError("timed out")
+
+        class Quiet(baseline.Bench):
+            def start_mariadb(self):
+                pass
+
+            def start_simulators(self, endpoints):
+                return []
+
+            def configure_node(self):
+                pass
+
+        written = {}
+
+        def write_report(args, out, workdir, started, php, chosen, steps, discovery, ingest,
+                         warmup, aborted):
+            written.update(steps=steps, aborted=aborted)
+            return 1
+
+        saved = (baseline.search_capacity, baseline.Bench, baseline.write_report,
+                 baseline.fetch_php_node, baseline.scenario_intervals,
+                 baseline.measure_discovery, baseline.measure_ingest, baseline.ResultStream)
+
+        class Stream:
+            stopping = False
+
+            def __init__(self, bench):
+                pass
+
+            def start(self):
+                pass
+
+        try:
+            baseline.search_capacity = search
+            baseline.Bench = Quiet
+            baseline.write_report = write_report
+            baseline.fetch_php_node = lambda: {}
+            baseline.scenario_intervals = lambda: [{"interval": 10}]
+            baseline.measure_discovery = lambda bench, usage: None
+            baseline.measure_ingest = lambda bench, usage: None
+            baseline.ResultStream = Stream
+            with tempfile.TemporaryDirectory() as work:
+                args = baseline.build_parser().parse_args(["run"])
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    status = baseline.run(args, os.path.join(work, "r.json"),
+                                          os.path.join(work, "run-1"))
+        finally:
+            (baseline.search_capacity, baseline.Bench, baseline.write_report,
+             baseline.fetch_php_node, baseline.scenario_intervals,
+             baseline.measure_discovery, baseline.measure_ingest,
+             baseline.ResultStream) = saved
+        self.assertEqual(status, 1)
+        self.assertEqual(written["steps"], [step])
+        self.assertEqual(written["aborted"], "TimeoutError: timed out")
+
 
 if __name__ == "__main__":
     unittest.main()
