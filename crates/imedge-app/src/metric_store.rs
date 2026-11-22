@@ -52,14 +52,24 @@ impl MetricQueue {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    /// Takes up to `max` measurements, oldest first, and waits up to `wait` for the first.
+    /// Takes up to `max` measurements, oldest first, and waits up to `wait` for the first. The
+    /// values of one measured instance at one time stay together, as the metric store writes
+    /// them as one update: the last of them may go beyond `max`.
     pub fn take(&self, max: usize, wait: Duration) -> Vec<Measurement> {
         let queued = self.lock();
         let (mut queued, _) = self
             .arrived
             .wait_timeout_while(queued, wait, |q| q.is_empty())
             .unwrap_or_else(PoisonError::into_inner);
-        let count = max.min(queued.len());
+        let mut count = max.min(queued.len());
+        if count > 0 {
+            let last = &queued[count - 1];
+            count += queued
+                .iter()
+                .skip(count)
+                .take_while(|m| same_update(m, last))
+                .count();
+        }
         queued.drain(..count).collect()
     }
 
@@ -68,14 +78,32 @@ impl MetricQueue {
     }
 }
 
+/// Whether two measurements are values of one measured instance at one time.
+fn same_update(a: &Measurement, b: &Measurement) -> bool {
+    a.timestamp == b.timestamp
+        && a.target == b.target
+        && a.metric == b.metric
+        && a.instance == b.instance
+}
+
 impl MetricStore for MetricQueue {
     fn store(&self, measurements: Vec<Measurement>) {
         if measurements.is_empty() {
             return;
         }
         let mut queued = self.lock();
-        let room = self.capacity.saturating_sub(queued.len());
-        let lost = measurements.len().saturating_sub(room);
+        let mut room = self
+            .capacity
+            .saturating_sub(queued.len())
+            .min(measurements.len());
+        // The values of one instance at one time go whole or not at all: an update with a part
+        // of its values would write the rest as unknown.
+        if room < measurements.len() {
+            while room > 0 && same_update(&measurements[room - 1], &measurements[room]) {
+                room -= 1;
+            }
+        }
+        let lost = measurements.len() - room;
         queued.extend(measurements.into_iter().take(room));
         drop(queued);
         self.dropped.fetch_add(lost as u64, Ordering::Relaxed);
@@ -156,9 +184,15 @@ mod tests {
     // Verifies: DAT-metrics-stay-local
     #[test]
     fn a_full_store_drops_measurements_and_counts_them() {
+        // Each a measurement of its own second, so that no two form one update.
+        let at = |value: f64| {
+            let mut m = measurement(value);
+            m.timestamp += Duration::from_secs(value as u64);
+            m
+        };
         let store = MetricQueue::new(2);
-        store.store(vec![measurement(1.0), measurement(2.0), measurement(3.0)]);
-        store.store(vec![measurement(4.0)]);
+        store.store(vec![at(1.0), at(2.0), at(3.0)]);
+        store.store(vec![at(4.0)]);
         assert_eq!(values(&store.measurements()), [1.0, 2.0]);
         assert_eq!(store.dropped(), 2);
     }
@@ -218,6 +252,42 @@ mod tests {
         assert_eq!(counters.written.load(Ordering::Relaxed), 14);
     }
 
+    #[test]
+    fn a_full_queue_drops_the_values_of_one_instance_at_one_time_together() {
+        let store = MetricQueue::new(2);
+        let mut second = measurement(2.0);
+        second.field = "loss".into();
+        let mut third = measurement(3.0);
+        third.timestamp += Duration::from_secs(1);
+        let mut fourth = third.clone();
+        fourth.field = "loss".into();
+        store.store(vec![measurement(1.0), second, third, fourth]);
+        assert_eq!(values(&store.measurements()), [1.0, 2.0]);
+        assert_eq!(store.dropped(), 2);
+        let store = MetricQueue::new(3);
+        let mut a = measurement(1.0);
+        a.timestamp += Duration::from_secs(1);
+        let mut b = measurement(2.0);
+        b.field = "loss".into();
+        let mut c = b.clone();
+        c.field = "jitter".into();
+        store.store(vec![a, measurement(1.5), b, c]);
+        assert_eq!(values(&store.measurements()), [1.0]);
+        assert_eq!(store.dropped(), 3);
+    }
+
+    #[test]
+    fn a_batch_keeps_the_values_of_one_instance_at_one_time_together() {
+        let queue = MetricQueue::new(10);
+        let mut second = measurement(2.0);
+        second.field = "loss".into();
+        let mut later = measurement(3.0);
+        later.timestamp += Duration::from_secs(1);
+        queue.store(vec![measurement(1.0), second, later]);
+        assert_eq!(values(&queue.take(1, Duration::ZERO)), [1.0, 2.0]);
+        assert_eq!(values(&queue.take(1, Duration::ZERO)), [3.0]);
+    }
+
     // Verifies: DAT-metrics-stay-local
     #[test]
     fn the_writer_takes_batches_and_counts_a_refused_one() {
@@ -233,7 +303,15 @@ mod tests {
             }
         }
         let queue = MetricQueue::new(100);
-        queue.store((0..10).map(|v| measurement(f64::from(v))).collect());
+        queue.store(
+            (0..10u32)
+                .map(|v| {
+                    let mut m = measurement(f64::from(v));
+                    m.timestamp += Duration::from_secs(v.into());
+                    m
+                })
+                .collect(),
+        );
         let writer = Refusing(Mutex::new(Vec::new()));
         let counters = WriterCounters::default();
         let reported = Mutex::new(Vec::new());
