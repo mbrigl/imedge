@@ -3,11 +3,17 @@
 //! ARC-roles-by-composition). The adapters of the edge and the hub join here behind
 //! `#[cfg(feature = "edge")]` and `#[cfg(feature = "hub")]` as their tickets add them.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
+use imedge_adapter_compat::CompatRpc;
+use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
-use imedge_app::{Job, MetricQueue, RunError};
+use imedge_app::management::MetricStoreInfo;
+use imedge_app::ports::EventSink;
+use imedge_app::{Job, MetricQueue, RunError, WriterCounters};
 use imedge_domain::{NodeRole, Schedule};
 
 use crate::config::Config;
@@ -41,35 +47,177 @@ pub enum NodeError {
     },
     #[error(transparent)]
     Icmp(std::io::Error),
+    #[error("the SNMP adapter: {0}")]
+    Snmp(std::io::Error),
+    #[error("the metric stores: {0}")]
+    MetricStores(String),
+    #[error("the local socket: {0}")]
+    Socket(std::io::Error),
     #[error(transparent)]
     Run(#[from] RunError),
 }
 
-/// How many measurements the metric store in memory holds before it drops further ones.
-const MEASUREMENTS_IN_MEMORY: usize = 100_000;
+/// How many measurements the queue to the metric store holds before it drops further ones.
+const QUEUED_MEASUREMENTS: usize = 100_000;
 
-/// Wires the adapters of every role: the service manager and the stop request of systemd, and
-/// on an edge node the collectors of its scenarios, the metric store in memory, and the events to
-/// the journal. Runs the node until it is asked to stop. The configuration has passed
-/// `Config::load`, so this build carries its role.
+/// How many measurements the writer takes to rrdcached in one batch.
+const BATCH: usize = 5_000;
+
+/// How often the node reports what it polled and stored to the journal, where it changed; every
+/// second for the benchmark, whose windows count the polls from it.
+const STATS_INTERVAL: Duration = Duration::from_secs(60);
+const BENCH_STATS_INTERVAL: Duration = Duration::from_secs(1);
+
+/// An event sink that counts the polls before it hands everything on.
+struct CountingSink<S> {
+    inner: S,
+    polls: AtomicU64,
+    failures: AtomicU64,
+}
+
+impl<S: EventSink> EventSink for CountingSink<S> {
+    fn emit(&self, event: &imedge_domain::Event) {
+        self.inner.emit(event);
+    }
+
+    fn poll_failed(&self, scenario: &str, error: &std::io::Error) {
+        self.failures.fetch_add(1, Ordering::Relaxed);
+        self.inner.poll_failed(scenario, error);
+    }
+
+    fn polled(&self, _scenario: &str, targets: usize) {
+        self.polls.fetch_add(targets as u64, Ordering::Relaxed);
+    }
+}
+
+/// Wires the adapters of every role: the service manager and the stop request of systemd, the
+/// metric stores of the configuration with the compat RPC on the local socket, and on an edge
+/// node the collectors of its scenarios, whose measurements go through the queue to the metric
+/// store, and the events to the journal. Runs the node until it is asked to stop. The
+/// configuration has passed `Config::load`, so this build carries its role.
 pub fn run(config: &Config) -> Result<(), NodeError> {
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
     let jobs = collector_jobs(config)?;
-    let store = MetricQueue::new(MEASUREMENTS_IN_MEMORY);
-    let events = JournalEvents::stderr();
+    let stores = Arc::new(open_metric_stores(config)?);
+    let compat = Arc::new(CompatRpc::new(config.node.uuid, stores.clone()));
+    let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
+    let written = WriterCounters::default();
+    let events = CountingSink {
+        inner: JournalEvents::stderr(),
+        polls: AtomicU64::new(0),
+        failures: AtomicU64::new(0),
+    };
     let stopping = AtomicBool::new(false);
+    let writing = AtomicBool::new(false);
+    let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
+
+    let interval = if config.has_bench() {
+        BENCH_STATS_INTERVAL
+    } else {
+        STATS_INTERVAL
+    };
     thread::scope(|s| {
+        let socket = &config.node.socket;
+        let server = s.spawn(|| compat.clone().serve_on(listener, socket, &stopping));
+        // Without a metric store for them, the measurements stay in the queue, which drops and
+        // counts what does not fit.
+        let writer = stores.takes_measurements().then(|| {
+            s.spawn(|| {
+                let report = |e: &std::io::Error| eprintln!("<4>imedge: the metric store: {e}");
+                imedge_app::write_measurements(
+                    &queue, &*stores, BATCH, &written, &report, &writing,
+                );
+            })
+        });
+        let stats =
+            s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         let scheduler = s.spawn(|| {
-            imedge_app::run_scenarios(&jobs, &store, &events, Schedule::SLOT_LENGTH, &stopping);
+            imedge_app::run_scenarios(&jobs, &queue, &events, Schedule::SLOT_LENGTH, &stopping);
         });
         let result =
             imedge_app::run_node(&config.identity(), config.node.role, &manager, &mut stop);
         stopping.store(true, Ordering::Release);
         let _ = scheduler.join();
+        writing.store(true, Ordering::Release);
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
+        let _ = stats.join();
+        if let Ok(Err(e)) = server.join() {
+            eprintln!("<3>imedge: the local socket {}: {e}", socket.display());
+        }
         result
     })?;
     Ok(())
+}
+
+/// The metric stores of the configuration, each with its rrdcached started.
+fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, NodeError> {
+    let entries = config
+        .metric_store_entries()
+        .map_err(NodeError::MetricStores)?;
+    let measurements = config.measurement_store(&entries);
+    let infos = entries
+        .into_iter()
+        .map(|e| MetricStoreInfo {
+            uuid: e.uuid,
+            name: e.name,
+            path: e.path,
+        })
+        .collect();
+    let settings = imedge_adapter_rrd::Settings {
+        rrdcached: Some(config.rrd.rrdcached.clone()),
+        rrdtool: Rrdtool {
+            program: config.rrd.rrdtool.clone(),
+            locale: config.rrd.locale.clone(),
+            timezone: config.rrd.timezone.clone(),
+        },
+    };
+    RrdMetricStores::open(infos, measurements, &settings)
+        .map_err(|e| NodeError::MetricStores(e.to_string()))
+}
+
+/// Reports every `interval` what the node polled and stored since it started, a line to the
+/// journal where it changed, until the node stops: the measurements the queue dropped are
+/// counted there (DAT-metrics-stay-local §6).
+fn report_stats<S: EventSink>(
+    stores: &RrdMetricStores,
+    queue: &MetricQueue,
+    written: &WriterCounters,
+    events: &CountingSink<S>,
+    interval: Duration,
+    stopping: &AtomicBool,
+) {
+    let mut next = Instant::now() + interval;
+    let mut last = String::new();
+    while !stopping.load(Ordering::Acquire) {
+        if Instant::now() < next {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        next += interval;
+        let (mut rejected, mut unknown, mut files) = (0, 0, 0);
+        for store in stores.stores() {
+            rejected += store.counters.rejected.load(Ordering::Relaxed);
+            unknown += store.counters.unknown_values.load(Ordering::Relaxed);
+            files += store.files();
+        }
+        let line = format!(
+            "polls={} poll_failures={} queued={} dropped={} written={} \
+             failed_batches={} rejected={rejected} unknown_values={unknown} files={files}",
+            events.polls.load(Ordering::Relaxed),
+            events.failures.load(Ordering::Relaxed),
+            queue.len(),
+            queue.dropped(),
+            written.written.load(Ordering::Relaxed),
+            written.failed_batches.load(Ordering::Relaxed),
+        );
+        if line != last {
+            eprintln!("<6>imedge: stats {line}");
+            last = line;
+        }
+    }
 }
 
 /// The scenarios of the configuration, each with the collector of its protocol. A collector is
@@ -116,7 +264,53 @@ fn collector_jobs(config: &Config) -> Result<Vec<Job>, NodeError> {
             collector,
         });
     }
+    #[cfg(feature = "bench")]
+    if let Some(bench) = &config.bench {
+        jobs.extend(bench_jobs(bench)?);
+    }
     Ok(jobs)
+}
+
+/// The SNMP scenarios of the section [bench], on one SNMP adapter, every target with the
+/// section's community.
+#[cfg(feature = "bench")]
+fn bench_jobs(bench: &crate::config::BenchSection) -> Result<Vec<Job>, NodeError> {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use imedge_adapter_snmp::{Settings, SnmpCollector};
+    use imedge_app::SnmpPollCollector;
+    use imedge_app::ports::PollCollector;
+    use imedge_app::snmp::{Secret, SnmpCredential};
+
+    let scenarios = bench.scenarios().map_err(|source| NodeError::Scenario {
+        name: "of the section [bench]".into(),
+        source,
+    })?;
+    // SNMPv2c keeps no state; the directory holds the boots epoch of DES privacy only.
+    let port = SnmpCollector::open(Settings::new(std::env::temp_dir())).map_err(NodeError::Snmp)?;
+    let credential = Arc::new(SnmpCredential::V2c {
+        community: Secret::new(bench.community.clone()),
+    });
+    let credentials: HashMap<_, _> = scenarios
+        .first()
+        .map(|s| s.source.targets.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| (t, Arc::clone(&credential)))
+        .collect();
+    let collector: Arc<dyn PollCollector> = Arc::new(SnmpPollCollector::new(
+        Arc::new(port),
+        credentials,
+        bench.max_repetitions,
+    ));
+    Ok(scenarios
+        .into_iter()
+        .map(|scenario| Job {
+            scenario,
+            collector: Arc::clone(&collector),
+        })
+        .collect())
 }
 
 /// A build without the edge role collects nothing; `Config::load` refuses scenarios on a hub.

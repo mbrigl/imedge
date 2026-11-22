@@ -70,6 +70,11 @@ impl RrdMetricStores {
         })
     }
 
+    /// Whether a store takes the measurements of the node.
+    pub fn takes_measurements(&self) -> bool {
+        self.measurements.is_some()
+    }
+
     pub fn stores(&self) -> &[Arc<RrdStore>] {
         &self.stores
     }

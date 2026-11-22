@@ -272,8 +272,23 @@ fn every_field_of_the_php_configuration_arrives_in_the_toml_file() {
     }
 }
 
-/// Starts the node with the configuration, waits for its readiness, and stops it.
+/// Starts the node with the configuration, waits for its readiness, and stops it. The node binds
+/// its local socket, so it runs with one in `dir` instead of the imported one under `/run`.
 fn assert_starts(dir: &Path, config: &Path) {
+    let text = std::fs::read_to_string(config).unwrap();
+    let local = dir.join("node.sock");
+    let text: String = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("socket = ") {
+                format!("socket = \"{}\"\n", local.display())
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect();
+    let config = &dir.join("node-run.toml");
+    std::fs::write(config, text).unwrap();
     let notify = dir.join("notify.sock");
     let socket = UnixDatagram::bind(&notify).unwrap();
     socket

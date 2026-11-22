@@ -97,7 +97,16 @@ impl CompatRpc {
     /// own, each request answered in turn. The socket is made readable and writable for the
     /// group of the node, which Icinga Web 2 is a member of.
     pub fn serve(self: Arc<Self>, path: &Path, stop: &AtomicBool) -> io::Result<()> {
-        let listener = bind(path)?;
+        self.serve_on(bind(path)?, path, stop)
+    }
+
+    /// Serves a socket bound by [`bind`] as [`CompatRpc::serve`] does.
+    pub fn serve_on(
+        self: Arc<Self>,
+        listener: UnixListener,
+        path: &Path,
+        stop: &AtomicBool,
+    ) -> io::Result<()> {
         listener.set_nonblocking(true)?;
         while !stop.load(Ordering::Acquire) {
             match listener.accept() {

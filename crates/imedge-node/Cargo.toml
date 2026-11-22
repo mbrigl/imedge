@@ -17,6 +17,9 @@ default = ["all-in-one"]
 edge = ["dep:imedge-adapter-tcp", "dep:imedge-adapter-icmp"]
 hub = []
 all-in-one = ["edge", "hub"]
+# Takes the section [bench] of SNMP targets with a community in plain text, for the benchmark of
+# Q-1 only; no package carries it (Q-4).
+bench = ["edge", "dep:imedge-adapter-snmp"]
 
 [dependencies]
 imedge-domain.workspace = true
@@ -24,6 +27,9 @@ imedge-app.workspace = true
 imedge-adapter-systemd.workspace = true
 imedge-adapter-tcp = { workspace = true, optional = true }
 imedge-adapter-icmp = { workspace = true, optional = true }
+imedge-adapter-snmp = { workspace = true, optional = true }
+imedge-adapter-rrd.workspace = true
+imedge-adapter-compat.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

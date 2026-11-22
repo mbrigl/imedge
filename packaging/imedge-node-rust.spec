@@ -16,8 +16,10 @@ License:        MIT
 URL:            https://github.com/im-edge
 # The PHP node's package installs the same program and service.
 Conflicts:      imedge-node
-# The binary is static: it requires no shared library.
+# The binary is static: it requires no shared library. It runs rrdcached and rrdtool as programs
+# for its metric stores.
 AutoReq:        no
+Requires:       rrdtool
 
 %description
 The IMEdge node as one statically linked program: the service imedge with the local socket

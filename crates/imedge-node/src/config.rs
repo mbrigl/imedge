@@ -45,6 +45,133 @@ pub struct Config {
     /// The scenarios the node polls, which an edge node runs (ARC-roles-by-composition §1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scenarios: Vec<ScenarioSection>,
+    /// Where rrdtool and rrdcached are, and how rrdtool runs.
+    #[serde(default, skip_serializing_if = "RrdSection::is_default")]
+    pub rrd: RrdSection,
+    /// SNMP targets for the benchmark; only a build with the Cargo feature `bench` has the
+    /// section, any other refuses it as an unknown key.
+    #[cfg(feature = "bench")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bench: Option<BenchSection>,
+}
+
+/// Where the programs of rrdtool are, and the locale and time zone rrdtool runs in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RrdSection {
+    /// The rrdcached each metric store starts.
+    #[serde(default = "default_rrdcached")]
+    pub rrdcached: PathBuf,
+    /// The rrdtool that draws graphs and exports data.
+    #[serde(default = "default_rrdtool")]
+    pub rrdtool: PathBuf,
+    /// `LC_ALL` of rrdtool.
+    #[serde(default = "default_locale")]
+    pub locale: String,
+    /// `TZ` of rrdtool; the node's own where it is not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+}
+
+impl Default for RrdSection {
+    fn default() -> Self {
+        RrdSection {
+            rrdcached: default_rrdcached(),
+            rrdtool: default_rrdtool(),
+            locale: default_locale(),
+            timezone: None,
+        }
+    }
+}
+
+impl RrdSection {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn default_rrdcached() -> PathBuf {
+    PathBuf::from("/usr/bin/rrdcached")
+}
+
+fn default_rrdtool() -> PathBuf {
+    PathBuf::from("/usr/bin/rrdtool")
+}
+
+fn default_locale() -> String {
+    "C.UTF-8".into()
+}
+
+/// SNMP targets polled with the SNMPv2c community of the section, for the benchmark of Q-1 until
+/// the node receives its targets from the hub. The community stands in the file in plain text,
+/// which Q-4 forbids on a node, so only a build with the Cargo feature `bench` takes the section.
+#[cfg(feature = "bench")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BenchSection {
+    pub community: String,
+    /// `address:port` of each target.
+    pub targets: Vec<String>,
+    /// The scenario definitions polled on every target, each at its interval.
+    #[serde(default = "default_bench_scenarios")]
+    pub scenarios: Vec<String>,
+    /// The rows of each getBulk request of a table walk.
+    #[serde(default = "default_max_repetitions")]
+    pub max_repetitions: u32,
+}
+
+/// The scenarios the scheduler of the PHP node runs.
+///
+/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the scenarios the PHP scheduler runs.
+#[cfg(feature = "bench")]
+fn default_bench_scenarios() -> Vec<String> {
+    [
+        "system-info",
+        "interface-config",
+        "interface-status",
+        "interface-traffic",
+        "interface-packets",
+        "interface-errors",
+        "physical-entities",
+        "entity-interfaces",
+        "entity-sensors",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+#[cfg(feature = "bench")]
+fn default_max_repetitions() -> u32 {
+    10
+}
+
+#[cfg(feature = "bench")]
+impl BenchSection {
+    /// The scenarios of the section, each with every target.
+    pub fn scenarios(&self) -> Result<Vec<Scenario>, ScenarioError> {
+        let targets = self
+            .targets
+            .iter()
+            .map(|t| t.parse::<Target>())
+            .collect::<Result<Vec<_>, _>>()?;
+        self.scenarios
+            .iter()
+            .map(|name| {
+                let mut scenario = Scenario::defined(name)?;
+                scenario.source.targets = targets.clone();
+                Ok(scenario)
+            })
+            .collect()
+    }
+}
+
+/// A metric store of the configuration: its directory, UUID, and name, as the metric store file
+/// of the PHP node names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetricStoreEntry {
+    pub path: PathBuf,
+    pub uuid: Uuid,
+    pub name: String,
 }
 
 /// A scenario as the operator configures it: the protocol selects the definition of its mapping
@@ -135,6 +262,8 @@ pub enum ConfigError {
         path: PathBuf,
         source: ScenarioError,
     },
+    #[error("{path}: {why}")]
+    MetricStore { path: PathBuf, why: String },
 }
 
 /// A configuration that gives a role settings of another role.
@@ -167,6 +296,44 @@ impl Config {
             features: BTreeMap::new(),
             metric_stores: BTreeMap::new(),
             scenarios: Vec::new(),
+            rrd: RrdSection::default(),
+            #[cfg(feature = "bench")]
+            bench: None,
+        }
+    }
+
+    /// The metric stores, each with the UUID and name of its settings.
+    pub fn metric_store_entries(&self) -> Result<Vec<MetricStoreEntry>, String> {
+        self.metric_stores
+            .iter()
+            .map(|(dir, settings)| {
+                let uuid = settings
+                    .get("uuid")
+                    .and_then(toml::Value::as_str)
+                    .and_then(|u| Uuid::parse_str(u).ok())
+                    .ok_or_else(|| format!("the metric store {dir} has no valid uuid"))?;
+                let name = settings
+                    .get("name")
+                    .and_then(toml::Value::as_str)
+                    .ok_or_else(|| format!("the metric store {dir} has no name"))?;
+                Ok(MetricStoreEntry {
+                    path: PathBuf::from(dir),
+                    uuid,
+                    name: name.to_owned(),
+                })
+            })
+            .collect()
+    }
+
+    /// The metric store the measurements of the node go to: the one the setting `metricStore`
+    /// of the snmp feature names, as on the PHP node, or else the only one.
+    ///
+    /// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the setting metricStore.
+    pub fn measurement_store(&self, stores: &[MetricStoreEntry]) -> Option<Uuid> {
+        match self.named_measurement_store() {
+            Some(path) => stores.iter().find(|s| s.path == path).map(|s| s.uuid),
+            None if stores.len() == 1 => Some(stores[0].uuid),
+            None => None,
         }
     }
 
@@ -191,6 +358,31 @@ impl Config {
                 path: path.to_owned(),
                 source,
             })?;
+        }
+        #[cfg(feature = "bench")]
+        if let Some(bench) = &config.bench {
+            bench.scenarios().map_err(|source| ConfigError::Scenario {
+                path: path.to_owned(),
+                source,
+            })?;
+        }
+        let stores = config
+            .metric_store_entries()
+            .map_err(|why| ConfigError::MetricStore {
+                path: path.to_owned(),
+                why,
+            })?;
+        if let Some(named) = config.named_measurement_store()
+            && !stores.iter().any(|s| s.path == named)
+        {
+            return Err(ConfigError::MetricStore {
+                path: path.to_owned(),
+                why: format!(
+                    "the snmp feature sends its measurements to the metric store {}, which \
+                     [metric-stores] does not hold",
+                    named.display()
+                ),
+            });
         }
         config
             .check_duties()
@@ -222,6 +414,9 @@ impl Config {
         {
             return Err(DutyError::ScenarioOnHub(section.name.clone()));
         }
+        if self.has_bench() && !self.node.role.includes_edge() {
+            return Err(DutyError::ScenarioOnHub("of the section [bench]".into()));
+        }
         if self.node.role.includes_hub() {
             return Ok(());
         }
@@ -233,6 +428,24 @@ impl Config {
             Some(name) => Err(DutyError::HubSettingsOnEdge((*name).to_owned())),
             None => Ok(()),
         }
+    }
+
+    /// The directory the setting `metricStore` of the snmp feature names, if any.
+    fn named_measurement_store(&self) -> Option<PathBuf> {
+        self.features
+            .get("snmp")
+            .and_then(|f| f.settings.get("metricStore"))
+            .and_then(toml::Value::as_str)
+            .map(PathBuf::from)
+    }
+
+    /// Whether the configuration holds the section [bench], which only a build with the Cargo
+    /// feature `bench` reads.
+    pub fn has_bench(&self) -> bool {
+        #[cfg(feature = "bench")]
+        return self.bench.is_some();
+        #[cfg(not(feature = "bench"))]
+        false
     }
 
     /// The identity of the node.
@@ -451,5 +664,87 @@ targets = ["192.0.2.1"]
         );
         let back: Config = toml::from_str(&config.to_toml()).unwrap();
         assert_eq!(back, config);
+    }
+
+    // Verifies: DAT-metrics-stay-local
+    #[test]
+    fn the_measurements_go_to_the_store_the_snmp_feature_names() {
+        let role = composition::built_roles()[0];
+        let stores = "\n[metric-stores.\"/srv/a\"]\nname = \"a\"\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0a\"\n\
+                      \n[metric-stores.\"/srv/b\"]\nname = \"snmp\"\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0b\"\n";
+        let path = write(
+            "stores",
+            &format!("{}{stores}", MINIMAL.replace("ROLE", role.as_str())),
+        );
+        let mut config = Config::load(&path).unwrap();
+        let entries = config.metric_store_entries().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(config.measurement_store(&entries), None);
+        let mut settings = toml::Table::new();
+        settings.insert("metricStore".into(), "/srv/b".into());
+        config.features.insert(
+            "snmp".into(),
+            Feature {
+                enabled: true,
+                settings,
+            },
+        );
+        assert_eq!(
+            config.measurement_store(&entries).unwrap().to_string(),
+            "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0b"
+        );
+        assert_eq!(config.rrd, RrdSection::default());
+        let broken = write(
+            "store-without-uuid",
+            &format!(
+                "{}\n[metric-stores.\"/srv/c\"]\nname = \"c\"\n",
+                MINIMAL.replace("ROLE", role.as_str())
+            ),
+        );
+        assert!(matches!(
+            Config::load(&broken),
+            Err(ConfigError::MetricStore { .. })
+        ));
+        let elsewhere = write(
+            "store-not-configured",
+            &format!(
+                "{}{stores}\n[features.snmp]\nenabled = true\n\n[features.snmp.settings]\n\
+                 metricStore = \"/srv/z\"\n",
+                MINIMAL.replace("ROLE", role.as_str())
+            ),
+        );
+        let refused = Config::load(&elsewhere);
+        assert!(
+            matches!(&refused, Err(ConfigError::MetricStore { why, .. }) if why.contains("/srv/z")),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn the_bench_section_needs_the_feature_bench() {
+        let Some(role) = composition::built_roles()
+            .into_iter()
+            .find(|r| r.includes_edge())
+        else {
+            return;
+        };
+        let bench = "\n[bench]\ncommunity = \"public\"\ntargets = [\"127.0.0.1:20000\"]\n";
+        let path = write(
+            "bench",
+            &format!("{}{bench}", MINIMAL.replace("ROLE", role.as_str())),
+        );
+        let result = Config::load(&path);
+        #[cfg(feature = "bench")]
+        {
+            let scenarios = result.unwrap().bench.unwrap().scenarios().unwrap();
+            assert_eq!(scenarios.len(), 9);
+        }
+        #[cfg(not(feature = "bench"))]
+        {
+            assert!(
+                matches!(result, Err(ConfigError::Parse { .. })),
+                "{result:?}"
+            );
+        }
     }
 }

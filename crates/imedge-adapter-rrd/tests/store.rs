@@ -245,6 +245,35 @@ fn the_management_port_answers_as_rrdcached_and_rrdtool_do() {
     );
     assert!(stores.first(STORE, &file, 0).unwrap() > 0);
 
+    rrdtool_commands(&stores, &file, missing);
+    assert!(stores.forget(STORE, &file).is_ok());
+    stores.delete(STORE, &file).unwrap();
+    stores.delete(STORE, missing).unwrap();
+    assert!(files(&dir).is_empty());
+    assert!(matches!(
+        stores.delete(STORE, "../x.rrd"),
+        Err(ManagementError::Refused(_))
+    ));
+    assert!(matches!(
+        stores.last(uuid::Uuid::nil(), &file),
+        Err(ManagementError::NoSuchStore(_))
+    ));
+    // The deleted file's instance gets a new file with its next measurement.
+    stores
+        .write(&[measurement(
+            "cpu",
+            None,
+            "load",
+            MetricKind::Gauge,
+            T + 200,
+            1.0,
+        )])
+        .unwrap();
+    assert_eq!(files(&dir).len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn rrdtool_commands(stores: &imedge_adapter_rrd::RrdMetricStores, file: &str, missing: &str) {
     let start = (T + 1).to_string();
     let end = (T + 120).to_string();
     let export = stores
@@ -280,7 +309,7 @@ fn the_management_port_answers_as_rrdcached_and_rrdtool_do() {
     let summaries = stores
         .summarize(
             STORE,
-            &[file.clone()],
+            &[file.to_owned()],
             &["load".into()],
             (T + 1) as i64,
             (T + 120) as i64,
@@ -299,30 +328,4 @@ fn the_management_port_answers_as_rrdcached_and_rrdtool_do() {
         refused(stores.summarize(STORE, &[missing.to_owned()], &["load".into()], 0, 1))
             .contains("No such file or directory")
     );
-
-    assert!(stores.forget(STORE, &file).is_ok());
-    stores.delete(STORE, &file).unwrap();
-    stores.delete(STORE, missing).unwrap();
-    assert!(files(&dir).is_empty());
-    assert!(matches!(
-        stores.delete(STORE, "../x.rrd"),
-        Err(ManagementError::Refused(_))
-    ));
-    assert!(matches!(
-        stores.last(uuid::Uuid::nil(), &file),
-        Err(ManagementError::NoSuchStore(_))
-    ));
-    // The deleted file's instance gets a new file with its next measurement.
-    stores
-        .write(&[measurement(
-            "cpu",
-            None,
-            "load",
-            MetricKind::Gauge,
-            T + 200,
-            1.0,
-        )])
-        .unwrap();
-    assert_eq!(files(&dir).len(), 1);
-    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -600,9 +600,12 @@ name = "imedge-node"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "imedge-adapter-compat",
  "imedge-adapter-icmp",
  "imedge-adapter-php-hub",
  "imedge-adapter-pki",
+ "imedge-adapter-rrd",
+ "imedge-adapter-snmp",
  "imedge-adapter-systemd",
  "imedge-adapter-tcp",
  "imedge-app",

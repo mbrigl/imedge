@@ -56,3 +56,43 @@ fn the_socket_directory_of_today_is_created_for_the_service_user() {
         ["d", "/run/imedge", "0755", "imedge", "imedge"]
     );
 }
+
+/// The cargo commands of a script that build the release binary.
+fn release_builds(script: &str) -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(script);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .lines()
+        .filter(|l| l.contains("cargo build") && l.contains("--release"))
+        .map(str::to_owned)
+        .collect()
+}
+
+// The section [bench] holds a community in plain text, which Q-4 forbids on a node: no package
+// and no release build carries the Cargo feature bench.
+// Verifies: Q-4
+#[test]
+fn no_release_build_carries_the_feature_bench() {
+    let manifest =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+    let features = manifest.split("[features]").nth(1).unwrap();
+    let features = features.split("\n[").next().unwrap();
+    for line in features
+        .lines()
+        .filter(|l| !l.starts_with("bench") && !l.starts_with('#'))
+    {
+        assert!(!line.contains("bench"), "a feature enables bench: {line}");
+    }
+    for script in ["packaging/build-rpm.sh", "scripts/check-build.sh"] {
+        let builds = release_builds(script);
+        assert!(!builds.is_empty(), "{script} builds a release binary");
+        for build in builds {
+            assert!(
+                !build.contains("--features") && !build.contains("--all-features"),
+                "{script}: {build}"
+            );
+        }
+    }
+}

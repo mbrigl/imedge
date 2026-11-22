@@ -188,15 +188,24 @@ fn the_socket_routes_by_target_and_answers_as_the_php_node() {
                 .unwrap()
                 .starts_with("Too few arguments to function IMEdge\\MetricsFeature\\Api\\StoreApi\\RrdApi::delete(), 0 passed")
         );
+        rrdtool_methods(&socket);
+        stop.store(true, Ordering::Release);
+        server.join().unwrap().unwrap();
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn rrdtool_methods(socket: &PathBuf) {
+    {
         let data = call(
-            &socket,
+            socket,
             request("rrd.data", json!(["xport --json"]), Some(STORE)),
         );
         assert_eq!(data["result"]["meta"], json!({"step": 60}));
         assert!(data["result"].get("about").is_none());
         assert!(data["result"]["timeSpent"].is_number());
         let calculate = call(
-            &socket,
+            socket,
             request(
                 "rrd.calculate",
                 json!({"files": ["a.rrd"], "dsNames": ["in"], "start": 1, "end": 2}),
@@ -208,7 +217,7 @@ fn the_socket_routes_by_target_and_answers_as_the_php_node() {
             json!({"a.rrd": {"in": {"max": 53.0, "stdev": "NAN"}}})
         );
         let graph = call(
-            &socket,
+            socket,
             request(
                 "rrd.graph",
                 json!({"format": "PNG", "command": "graphv -"}),
@@ -217,12 +226,12 @@ fn the_socket_routes_by_target_and_answers_as_the_php_node() {
         );
         assert_eq!(graph["result"]["raw"], "data:image/png;base64,eHk=");
         let none = call(
-            &socket,
+            socket,
             request("metricStore.scheduleForDeletion", json!([[]]), Some(STORE)),
         );
         assert_eq!(none["result"], json!(false));
         let bad = call(
-            &socket,
+            socket,
             request(
                 "metricStore.scheduleForDeletion",
                 json!([["x.rrd"]]),
@@ -230,8 +239,5 @@ fn the_socket_routes_by_target_and_answers_as_the_php_node() {
             ),
         );
         assert_eq!(bad["error"]["message"], "Valid file objects are required");
-        stop.store(true, Ordering::Release);
-        server.join().unwrap().unwrap();
-    });
-    let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -45,6 +45,12 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
         .status()
         .unwrap();
     assert!(init.success());
+    // The node binds its local socket: here one in the test's directory, not under /run.
+    let text = std::fs::read_to_string(&config).unwrap().replace(
+        "socket = \"/run/imedge/node.sock\"",
+        &format!("socket = \"{}\"", dir.join("node.sock").display()),
+    );
+    std::fs::write(&config, text).unwrap();
 
     let notify = dir.join("notify.sock");
     let socket = UnixDatagram::bind(&notify).unwrap();
