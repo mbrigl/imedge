@@ -95,7 +95,8 @@ golden path and the test pattern an agent copies from are named here.
   application crate do not use it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation
-  of inventory records into the change stream entries the hub writes. `translation.toml` maps each
+  of inventory records into the change stream entries the hub writes, and the routing messages
+  and peer types of the PHP mesh (`mesh.rs`). `translation.toml` maps each
   record type to its table, each field to its column with its JSON encoding, and the key to the
   key properties; `Translation::create` writes the row as the PHP node's JSON and its SHA-1
   checksum, and withholds a record whose type has no table. Its golden test replays the recorded
@@ -104,7 +105,9 @@ golden path and the test pattern an agent copies from are named here.
   commits of their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the
   `src/` of another crate, or a scenario, names a table of the schema, a method only the hub
   calls, or a routing message or peer type of the PHP mesh; the framing and the JSON-RPC forms
-  are shared code in `imedge-wire`.
+  are shared code in `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the
+  contract suite through the framing, the forms, and the routing messages, and, against a PHP node
+  of `php-mesh.py`, runs a test client built from the protocol description.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings,
   wires the adapters of the node role in `composition::run`, and translates the configuration of
