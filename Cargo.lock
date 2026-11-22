@@ -401,6 +401,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
+ "futures-sink",
  "futures-task",
  "pin-project-lite",
  "slab",
@@ -485,12 +486,18 @@ dependencies = [
 name = "imedge-adapter-php-hub"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "imedge-app",
  "imedge-domain",
  "imedge-wire",
+ "rustls",
  "serde",
  "serde_json",
  "sha1",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
  "toml",
  "uuid",
 ]
@@ -1140,6 +1147,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
 ]
 
 [[package]]
