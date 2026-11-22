@@ -47,7 +47,15 @@ golden path and the test pattern an agent copies from are named here.
     of a table, split by the instance identifier, with the conversions and label maps of the
     definition. A row goes to metrics as measured instances and to inventory records
     (`record.rs`): a record type, a key, and fields, all named in the words of the domain
-    ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)).
+    ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)). An index part decodes
+    an integer, with labels where the definition names them, an IPv4 address, a string, or an
+    InetAddress with or without its length octet; a join adds to a row the fields of the row of a
+    further table whose field matches. A table may be asked in every SNMP context of a target: the
+    raw values of each further context follow its name and VRF, which a field reads as
+    `snmp_context` and `vrf`, both empty for the default context; a text field may name what an
+    empty value stands for, so the scenarios write the default VRF as `default`.
+    `SnmpContext::named_by` (`context.rs`) reads a target's contexts from its `snmp_context`
+    records.
   - `recorded_walk.rs` reads a recorded walk in the snmprec format of snmpsim and answers a
     scenario's request from it; the golden tests replay the walks under `tests/golden/walks/`
     with it, through the scenarios of the device profile `generic`.
@@ -61,15 +69,21 @@ golden path and the test pattern an agent copies from are named here.
     `tests/profiles.rs` replays a synthetic walk per profile under `tests/profiles/`, and
     excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/` with their licence.
 - **`scenarios/`** — the scenario definitions as TOML files, one per scenario: the TCP and ICMP
-  scenarios and 34 SNMP scenarios, each written from the public MIB it names, or from Datadog's
-  BSD-licensed profiles where it says so. A file names the source, the fields with their raw
-  value and conversion, the index of a table, and the metrics, records, and events it feeds; a
-  vendor variant names its probe.
+  scenarios and 48 SNMP scenarios, each written from the public MIB it names, or from Datadog's
+  BSD-licensed profiles where it says so. The scenarios of BGP and VRF map the MIB of each vendor
+  into the record types `bgp_peer`, `bgp_peer_address_family`, `vrf`, and `vrf_interface`, keyed
+  by the routing instance as text, `default` for the default VRF, and with the AFI and SAFI as
+  names; `cisco-context-mapping` yields `snmp_context` records; `tests/routing.rs` of the domain
+  replays them on a synthetic walk per MIB under `tests/routing/`. A file names the source, the
+  fields with their raw value and conversion, the index of a table, and the metrics, records, and
+  events it feeds; a vendor variant names its probe.
 - **`profiles/`** — the device profiles as TOML files, one per device family: `generic`, which
   runs the scenarios the PHP node runs on every target, and the families of Cisco IOS, IOS-XE,
-  and NX-OS, Juniper Junos, Arista EOS, HPE Aruba AOS-CX, Fortinet FortiOS, LANCOM LCOS,
-  MikroTik RouterOS, UPS-MIB devices, APC UPS, Eaton ePDU, Dell iDRAC, HPE iLO, and Linux with
-  Net-SNMP. Each runs at least the scenarios of `generic`, with the 32-bit traffic of
+  and NX-OS, Juniper Junos, Arista EOS, Huawei VRP, HPE Aruba AOS-CX, Fortinet FortiOS, LANCOM
+  LCOS, MikroTik RouterOS, UPS-MIB devices, APC UPS, Eaton ePDU, Dell iDRAC, HPE iLO, and Linux
+  with Net-SNMP. A router's profile runs the BGP scenario of its vendor's MIB before
+  `bgp-peers`, and the scenarios of address families, VRFs, and SNMP contexts where the target
+  answers their probes. Each runs at least the scenarios of `generic`, with the 32-bit traffic of
   `interface-traffic-32` as the variant for a device without 64-bit counters. A profile names
   the sources of its rules, and a profile that no walk of a real device confirms names the
   device checks it still needs.
@@ -87,8 +101,10 @@ golden path and the test pattern an agent copies from are named here.
   no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)); and
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
   table with one getBulk per round for all its columns, with the rows per request and the timeout
-  of each target's profile (`with_quirks`); `plan_targets` (`plan.rs`), which asks each target
-  for its sysObjectID and sysDescr and the probes of its profile and selects its scenarios, and
+  of each target's profile (`with_quirks`), and asks a request in contexts of each further SNMP
+  context of an SNMPv3 target as well (`with_contexts`), which nothing feeds yet; `plan_targets`
+  (`plan.rs`), which asks each target for its sysObjectID and sysDescr and the probes of its
+  profile and selects its scenarios, and
   `planned_scenarios`, which gives each selected scenario its targets. A credential hides its
   secrets from Debug and hands them out only through `Secret::expose`; `in_context` names an SNMP
   context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an answer
@@ -113,7 +129,8 @@ golden path and the test pattern an agent copies from are named here.
   target as long as its profile's timeout says, where it names one. The boots epoch of DES and
   3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
-  process.
+  process; `tests/routing.rs` has that agent serve the routing walks per community and reads BGP
+  peers and the VRFs of SNMP contexts through the adapter and `SnmpPollCollector`.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
   ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
@@ -166,7 +183,8 @@ golden path and the test pattern an agent copies from are named here.
   CA and listener certificates of a PHP hub. `translation.toml` maps each record type to its table,
   each field to its column with its JSON encoding, and the key to the key properties;
   `Translation::create` writes the row as the PHP node's JSON and its SHA-1 checksum, and withholds
-  a record whose type has no table. Its golden test replays the recorded walks through the scenarios
+  a record whose type has no table, such as those of BGP and VRF (`tests/withheld.rs`). Its
+  golden test replays the recorded walks through the scenarios
   and the translation and compares the entries with those the PHP node wrote; a test holds the
   tables and columns to the schema description. Its changes stand in commits of their own
   (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of another
