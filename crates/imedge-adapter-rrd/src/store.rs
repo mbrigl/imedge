@@ -79,6 +79,7 @@ impl RrdStore {
         rrdtool: Rrdtool,
     ) -> io::Result<Self> {
         let layout = Layout::of_store(&info.path);
+        fs::create_dir_all(&info.path)?;
         let inventory = Inventory::open(&info.path.join(INVENTORY_FILE))?;
         let daemon = rrdcached
             .map(|program| Daemon::start(program, &layout))

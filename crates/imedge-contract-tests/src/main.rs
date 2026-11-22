@@ -1,4 +1,5 @@
-//! `imedge-contract run|record --socket <path> [--var name=value]... [--cases <dir>]`
+//! `imedge-contract run|record --socket <path> [--var name=value]... [--cases <dir>]
+//! [--methods <prefix>,...]`
 //!
 //! `run` asks the socket every case and reports each that differs from its recorded response;
 //! it exits with 1 when one does. `record` writes the answers into the case files instead.
@@ -11,8 +12,8 @@ use imedge_contract_tests::case::{Suite, default_dir};
 use imedge_contract_tests::run;
 use serde_json::Value;
 
-const USAGE: &str =
-    "usage: imedge-contract run|record --socket <path> [--var name=value]... [--cases <dir>]";
+const USAGE: &str = "usage: imedge-contract run|record --socket <path> [--var name=value]... \
+                     [--cases <dir>] [--methods <prefix>,...]";
 
 fn main() -> ExitCode {
     match main_result() {
@@ -28,11 +29,13 @@ fn main_result() -> Result<ExitCode, String> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().ok_or(USAGE)?;
     let (mut socket, mut dir, mut vars) = (None, default_dir(), BTreeMap::new());
+    let mut prefixes = Vec::new();
     while let Some(arg) = args.next() {
         let value = args.next().ok_or(USAGE)?;
         match arg.as_str() {
             "--socket" => socket = Some(PathBuf::from(value)),
             "--cases" => dir = PathBuf::from(value),
+            "--methods" => prefixes = value.split(',').map(str::to_owned).collect(),
             "--var" => {
                 let (name, text) = value.split_once('=').ok_or(USAGE)?;
                 vars.insert(name.to_owned(), Value::String(text.to_owned()));
@@ -41,7 +44,7 @@ fn main_result() -> Result<ExitCode, String> {
         }
     }
     let socket = socket.ok_or(USAGE)?;
-    let suite = Suite::load(&dir)?;
+    let suite = Suite::load(&dir)?.only(&prefixes);
     let outcomes = match mode.as_str() {
         "run" => run::run(&socket, &suite, &vars),
         "record" => run::record(&socket, &suite, &vars)?,

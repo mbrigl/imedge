@@ -106,6 +106,20 @@ fn the_list_holds_every_method_icinga_web_2_calls() {
     assert_eq!(files, listed, "every case file belongs to a listed method");
 }
 
+#[test]
+fn a_suite_narrowed_to_prefixes_keeps_only_their_cases() {
+    let all = suite().cases.len();
+    let narrowed = suite().only(&["rrd.".to_owned(), "metrics.".to_owned()]);
+    assert!(!narrowed.cases.is_empty() && narrowed.cases.len() < all);
+    assert!(
+        narrowed
+            .cases
+            .iter()
+            .all(|c| c.method.starts_with("rrd.") || c.method.starts_with("metrics."))
+    );
+    assert_eq!(suite().only(&[]).cases.len(), all);
+}
+
 // Criterion 2 of the compatibility contract ticket.
 #[test]
 fn every_method_has_a_success_and_an_error_case() {
@@ -720,7 +734,9 @@ fn stream_positions_have_their_form() {
 
 /// Runs the suite against the socket that `IMEDGE_CONTRACT_SOCKET` names, with the fixture
 /// variables of `IMEDGE_CONTRACT_VARS` (`name=value` separated by spaces), as
-/// `crates/imedge-contract-tests/php-node.py` prints them for a PHP node.
+/// `crates/imedge-contract-tests/php-node.py` prints them for a PHP node. `IMEDGE_CONTRACT_METHODS`
+/// may name method prefixes, comma-separated, to run only their cases, as
+/// `crates/imedge-contract-tests/rust-node.py` prints them for the namespaces a Rust node offers.
 // Criterion 1 of the compatibility contract ticket.
 // Verifies: API-icinga-via-compat-adapter, API-mixed-operation-compatible
 #[test]
@@ -733,7 +749,14 @@ fn the_suite_passes_against_a_node() {
         .filter_map(|pair| pair.split_once('='))
         .map(|(k, v)| (k.to_owned(), Value::String(v.to_owned())))
         .collect();
-    let outcomes = run::run(PathBuf::from(socket).as_path(), &suite(), &vars);
+    let prefixes: Vec<String> = std::env::var("IMEDGE_CONTRACT_METHODS")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let suite = suite().only(&prefixes);
+    let outcomes = run::run(PathBuf::from(socket).as_path(), &suite, &vars);
     let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
     assert!(failed.is_empty(), "{failed:#?}");
 }

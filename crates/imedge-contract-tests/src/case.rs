@@ -233,6 +233,16 @@ impl Suite {
             cases,
         })
     }
+
+    /// The suite with only the cases of the methods that start with one of `prefixes`, such as
+    /// `rrd.`, for a node that offers only some namespaces so far. No prefix keeps every case.
+    pub fn only(mut self, prefixes: &[String]) -> Self {
+        if !prefixes.is_empty() {
+            self.cases
+                .retain(|c| prefixes.iter().any(|p| c.method.starts_with(p.as_str())));
+        }
+        self
+    }
 }
 
 /// Replaces the variables in a value: `"${name}"` by the value, `${name}` in a longer string or a
