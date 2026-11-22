@@ -108,7 +108,12 @@ golden path and the test pattern an agent copies from are named here.
   `planned_scenarios`, which gives each selected scenario its targets. A credential hides its
   secrets from Debug and hands them out only through `Secret::expose`; `in_context` names an SNMP
   context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an answer
-  into the raw values a scenario's mapping reads.
+  into the raw values a scenario's mapping reads. `peer.rs` holds what a peer link knows of its
+  peer ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate
+  roles, the port `NodeCertificates`, which reads a node certificate into `CertificateNames`, an
+  `IdentityPolicy` that turns those into a `PeerIdentity` (`Strict` requires the node UUID as a
+  URI), and `Grants`, the role each RPC namespace requires, checked before a call. A role grants
+  only itself: the admin role does not imply the peer role.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. Every further adapter is a
@@ -165,28 +170,46 @@ golden path and the test pattern an agent copies from are named here.
   own, not an adapter, because two adapters share it and no adapter may depend on another
   ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and the
   application crate do not use it.
-- **`imedge-adapter-pki`** — the node's keys and certificates without the specifics of any CA:
-  a new ECDSA P-256 key, a certificate signing request that names the node's UUID as common name
-  and as a `urn:uuid:` URI, the node's credentials read from PEM, and the crypto provider of
-  rustls, `ring` ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)). No port
-  of the PKI exists yet; the composition root hands the credentials and the provider to the
-  adapter of a link.
+- **`imedge-adapter-pki`** — the node's keys and certificates and the mutual TLS of its peer
+  links, without the specifics of any CA
+  ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): a new ECDSA P-256 key, a
+  certificate signing request that names the node's UUID as common name and as a `urn:uuid:` URI,
+  the node's credentials read from PEM, and the crypto provider of rustls, `ring`. `names.rs`
+  implements the port `NodeCertificates`: the URI, the common name, and the roles extension
+  `1.3.6.1.4.1.26840.5670.509.2`, provisional, a SEQUENCE OF UTF8String. `tls.rs` holds
+  `PeerVerifier`, one verifier for both directions: the chain against the trusted CAs, then the
+  names through the identity policy of the trust domain the chain leads to, and on an outgoing
+  link the node UUID given as the server name; `peer_tls_with` builds the client and server
+  configurations from trust domains, TLS 1.3 first and TLS 1.2 with safe suites. The
+  feature `testing` brings `TestCa`, a CA of tests that issues certificates of any shape;
+  `tests/peer_tls.rs` runs handshakes in memory with it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the routing messages and peer
-  types of the PHP mesh (`mesh.rs`), and the peer link to the hub (`link.rs`). `HubTrust` holds the
-  hub's CA and the hub's UUID, which its certificate carries as a DNS name and the node checks; it
-  builds the link's TLS configuration, `HubTls`, with the hub's CA pinned as the only root, the
-  standard verifier of rustls, TLS 1.3 first and TLS 1.2 with safe suites, from the credentials and
-  the provider of `imedge-adapter-pki`. `HubLink` opens TLS on tokio-rustls with it, exchanges the
-  routing message, calls the hub, and answers its calls. `tests/hub_trust.rs` holds the trust to the
-  CA and listener certificates of a PHP hub. `translation.toml` maps each record type to its table,
-  each field to its column with its JSON encoding, and the key to the key properties;
-  `Translation::create` writes the row as the PHP node's JSON and its SHA-1 checksum, and withholds
-  a record whose type has no table, such as those of BGP and VRF (`tests/withheld.rs`). Its
-  golden test replays the recorded walks through the scenarios
-  and the translation and compares the entries with those the PHP node wrote; a test holds the
-  tables and columns to the schema description. Its changes stand in commits of their own
+  types of the PHP mesh (`mesh.rs`), the trust in the hub's CA and the transition mode (`trust.rs`),
+  and the node's peer links in the PHP mesh (`link.rs`). `HubTrust` holds the trusted CAs and, among
+  them, the PHP hub's CA, named by a document of its own or as the only CA. `TransitionMode` is the
+  identity policy of the mesh: on, it takes a certificate without the node UUID as a URI, as the
+  hub's CA issues every one, by its common name and as the peer role alone, and the link logs a
+  warning; off, it is `Strict`. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
+  after five seconds) and accepts them (`serve`, with a ten-second handshake, resting after a failed
+  accept) on tokio-rustls with the configurations of the PKI adapter, and joins a stream whose TLS
+  is up (`join`). An incoming link that claims this node, or a node `keep_connected` links to, is
+  refused. Each link reads and writes at once, so calls overlap both ways; each side sends the
+  routing message first and learns a route to each node one hop beyond the peer. A link that is
+  replaced, or whose routing exchange fails or times out, ends: its tasks stop and its connection
+  drops. A request whose `target` names another node goes on over its link or along a route under an
+  id of that link and comes back under its own id, or is answered with -32004; only a peer with the
+  peer role has its requests passed on, and never back over the link they came from. Any other
+  request reaches `Methods`, which check the role of its namespace first and refuse with -32003; the
+  adapter grants `node.getName` and `node.getAvailableMethods` to the peer role. `tests/links.rs`
+  holds the routing and the role check to nodes joined in memory. `translation.toml` maps each
+  record type to its table, each field to its column with its JSON encoding, and the key to the key
+  properties; `Translation::create` writes the row as the PHP node's JSON and its SHA-1 checksum,
+  and withholds a record whose type has no table, such as those of BGP and VRF
+  (`tests/withheld.rs`). Its golden test replays the recorded walks through the scenarios and the
+  translation and compares the entries with those the PHP node wrote; a test holds the tables and
+  columns to the schema description. Its changes stand in commits of their own
   (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of another
   crate, or a scenario, names a table of the schema, a method only the hub calls, or a routing
   message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code in
@@ -194,21 +217,32 @@ golden path and the test pattern an agent copies from are named here.
   through the framing, the forms, and the routing messages, and, against a PHP node of
   `php-mesh.py`, runs a test client built from the protocol description.
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
-  file, refuses a role the build does not carry and an edge node that holds hub-only settings,
-  wires the adapters of the node role in `composition::run`, and translates the configuration of
-  a PHP node (`import-php`). The Cargo features `edge`, `hub`, and `all-in-one` select the roles a
-  build carries ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)); the configuration
-  names one of them. It opens the metric stores under `[metric-stores."<dir>"]`, each named and
-  identified by the settings the import of the PHP store carried; the measurements go to the
-  store the setting `metricStore` of the snmp feature names, or to the only one. `[rrd]` names
-  rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo feature `bench`, which no
-  package carries, lets a configuration hold `[bench]`: SNMP targets with a community in plain
-  text, polled through `SnmpPollCollector` and the SNMP adapter for the benchmark until the node
-  receives its targets from the hub (Q-4 forbids that credential on a node). The link to the PHP
-  hub is wired so far only in its test `tests/hub_link.rs`,
-  which has a PHP hub of `php-mesh.py` sign the node's request through the PHP node's `sign`
-  command and exchanges one call in each direction; the program carries no TLS yet. Once it does,
-  the aarch64 release build compiles the C code of `ring` and needs a C compiler for that target.
+  file, refuses a role the build does not carry and an edge node that holds hub-only settings, wires
+  the adapters of the node role in `composition::run`, and translates the configuration of a PHP
+  node (`import-php`). The Cargo features `edge`, `hub`, and `all-in-one` select the roles a build
+  carries ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)); the configuration names one
+  of them. It opens the metric stores under `[metric-stores."<dir>"]`, each named and identified by
+  the settings the import of the PHP store carried; the measurements go to the store the setting
+  `metricStore` of the snmp feature names, or to the only one. `[rrd]` names rrdcached, rrdtool, and
+  rrdtool's locale and time zone. The Cargo feature `bench`, which no package carries, lets a
+  configuration hold `[bench]`: SNMP targets with a community in plain text, polled through
+  `SnmpPollCollector` and the SNMP adapter for the benchmark until the node receives its targets
+  from the hub (Q-4 forbids that credential on a node). `peer_links.rs` joins the PKI adapter to the
+  PHP-hub adapter's mesh from `[mesh]`: the trusted CAs, the PHP hub's CA among them
+  (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
+  at load while the transition mode is on), the node's certificate and key under
+  `/var/lib/imedge/pki/` by default, the transition mode, on by default through step 1 and holding
+  for the hub's CA alone (`link_tls`), and in `[mesh.peers]` the node UUID each address of
+  `node.connections` must present; a connection without one is refused at load, and peers with the
+  transition mode off draw a warning there. A peer UUID under two addresses, or the node's own, is
+  refused at load, and the configured peers are reserved before the listeners start. The same module
+  serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the
+  key where it has none, `certificate`, which stores a certificate of this node alone, and `trust`,
+  which refuses a second CA while the transition mode is on and `transition-ca` is not set.
+  `tests/peer_links.rs` holds the links over TCP among Rust nodes of a CA of tests, the program's
+  own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
+  the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
+  build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
 - **`packaging/`** — the RPM `imedge-node-rust`: the static binary as `/usr/bin/imedge`, the
   service `imedge` of type notify, and the socket directory `/run/imedge`.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
@@ -329,8 +363,9 @@ systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user 
 program loads the file and refuses a role the build does not carry and an edge node with the
 settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
 handlers, starts the rrdcached of each metric store, binds the local socket of the compat RPC,
-starts the writer of the measurement queue, the scheduler of the `[[scenarios]]` an edge node
-holds, sends `READY=1` with a status line to `NOTIFY_SOCKET`, and waits. Measurements go through
+starts the writer of the measurement queue, the peer links of `[mesh]` on a tokio runtime of
+their own, the scheduler of the `[[scenarios]]` an edge node holds, sends `READY=1` with a status
+line to `NOTIFY_SOCKET`, and waits. Measurements go through
 the queue to the metric store; events go to the journal, and so does a stats line of polls,
 queued, dropped, and written measurements, every minute where it changed. On SIGTERM it sends
 `STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
