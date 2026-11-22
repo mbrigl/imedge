@@ -1,0 +1,514 @@
+//! The peer links as the composition root wires them: the PKI adapter's mutual TLS under the
+//! PHP-hub adapter's mesh, over TCP on the loopback, between Rust nodes whose certificates a CA of
+//! tests issued. A peer is accepted only with a certificate of a trusted CA that carries the
+//! expected node identity, the transition mode decides on certificates without the node UUID, and
+//! a call needs the role of its namespace (SEC-mtls-node-identity-roles, Q-3,
+//! ARC-php-hub-rows-in-adapter §3, §4).
+//!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the certificates of the PHP node's CA.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use imedge_adapter_php_hub::link::{CALL_REFUSED, LinkTls, Mesh, MeshSettings, Methods, Namespace};
+use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
+use imedge_adapter_pki::names::CertificateReader;
+use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
+use imedge_adapter_pki::tls::{PeerVerifier, server_name};
+use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_app::peer::{IdentityPolicy, Role, Roles};
+use imedge_node::peer_links::link_tls;
+use imedge_wire::jsonrpc::{Request, Response};
+use rustls::client::danger::ServerCertVerifier;
+use rustls::pki_types::UnixTime;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use uuid::Uuid;
+
+const A: Uuid = Uuid::from_u128(0xa1a1_a1a1_a1a1_4a1a_8a1a_a1a1_a1a1_a1a1);
+const B: Uuid = Uuid::from_u128(0xb2b2_b2b2_b2b2_4b2b_8b2b_b2b2_b2b2_b2b2);
+const C: Uuid = Uuid::from_u128(0xc3c3_c3c3_c3c3_4c3c_8c3c_c3c3_c3c3_c3c3);
+const D: Uuid = Uuid::from_u128(0xd4d4_d4d4_d4d4_4d4d_8d4d_d4d4_d4d4_d4d4);
+
+/// An administrative namespace of tests: `admin.echo` answers its parameters. The node offers no
+/// administrative method over a peer link yet.
+struct Admin;
+
+impl Namespace for Admin {
+    fn methods(&self) -> Vec<String> {
+        vec!["admin.echo".into()]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        request.answer(request.params.clone())
+    }
+}
+
+/// A node `myself` with the certificate `issued`, trusting `roots` as the composition root does,
+/// the first as the PHP hub's CA, under the transition mode `transition`.
+fn node(myself: Uuid, issued: &Issued, roots: &[&TestCa], transition: bool) -> Mesh {
+    let pem: String = roots.iter().map(|ca| ca.certificate()).collect();
+    let trust = HubTrust::with_hub_ca(pem.as_bytes(), roots[0].certificate().as_bytes()).unwrap();
+    let (chain, key) =
+        NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
+            .unwrap()
+            .into_parts();
+    let policy = TransitionMode::new(transition);
+    let tls = link_tls(&trust, policy, chain, key).unwrap();
+    let mut methods = Methods::for_node(&format!("node-{myself}"));
+    methods.offer("admin", Role::Admin, Arc::new(Admin));
+    Mesh::new(MeshSettings {
+        myself,
+        tls: Some(LinkTls {
+            client: tls.client,
+            server: tls.server,
+            certificates: Arc::new(CertificateReader),
+        }),
+        policy,
+        methods,
+    })
+}
+
+/// Lets `mesh` accept links on a port of the loopback, and returns its address.
+async fn listen(mesh: &Mesh) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let mesh = mesh.clone();
+    tokio::spawn(async move { mesh.serve(listener).await });
+    address
+}
+
+/// Waits until `mesh` holds a link to `peer`, at most five seconds.
+async fn linked(mesh: &Mesh, peer: Uuid) -> bool {
+    for _ in 0..100 {
+        if mesh.peers().iter().any(|p| p.node == peer) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+async fn name(mesh: &Mesh, target: Uuid) -> Value {
+    mesh.call(target, "node.getName", Value::Null)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+// Criteria 1 and 2 of the mesh and PKI ticket, among Rust nodes: B is connected to by A and C,
+// calls go both ways over each link, and A reaches C over two hops.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn links_in_both_directions_carry_calls_and_a_line_routes_over_two_hops() {
+    let ca = TestCa::new("mesh CA");
+    let [a, b, c] = [A, B, C].map(|id| {
+        node(
+            id,
+            &ca.issue(&Holder::node(id, &[Role::Peer])),
+            &[&ca],
+            false,
+        )
+    });
+    let at_b = listen(&b).await;
+    c.connect(&at_b, B).await.unwrap();
+    a.connect(&at_b, B).await.unwrap();
+    assert!(linked(&b, A).await && linked(&b, C).await);
+    assert_eq!(name(&a, B).await, json!(format!("node-{B}")));
+    assert_eq!(
+        name(&b, A).await,
+        json!(format!("node-{A}")),
+        "over an incoming link"
+    );
+    assert_eq!(name(&b, C).await, json!(format!("node-{C}")));
+    assert_eq!(
+        name(&a, C).await,
+        json!(format!("node-{C}")),
+        "over two hops"
+    );
+}
+
+// Criterion 5 of the mesh and PKI ticket.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn a_certificate_of_a_foreign_ca_or_of_another_node_is_refused() {
+    let ca = TestCa::new("mesh CA");
+    let foreign = TestCa::new("foreign CA");
+    let b = node(B, &ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let at_b = listen(&b).await;
+    // The stranger trusts both CAs, so that B's verdict alone decides.
+    let stranger = node(
+        A,
+        &foreign.issue(&Holder::node(A, &Role::ALL)),
+        &[&ca, &foreign],
+        false,
+    );
+    assert!(
+        stranger.connect(&at_b, B).await.is_err(),
+        "an incoming stranger"
+    );
+    let a = node(A, &ca.issue(&Holder::node(A, &[Role::Peer])), &[&ca], false);
+    let wrong = a.connect(&at_b, C).await;
+    assert!(wrong.is_err(), "B is not the node C the link expects");
+    assert!(!linked(&b, A).await, "B holds no link: {:?}", b.peers());
+    a.connect(&at_b, B).await.unwrap();
+}
+
+// Criterion 6 of the mesh and PKI ticket, and the transition mode on.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_transition_mode_decides_on_a_certificate_without_the_node_uuid() {
+    let ca = TestCa::new("mesh CA");
+    let legacy = node(A, &ca.issue(&Holder::legacy(A)), &[&ca], true);
+    let strict = node(B, &ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let at_strict = listen(&strict).await;
+    assert!(legacy.connect(&at_strict, B).await.is_err());
+    assert!(!linked(&strict, A).await);
+
+    let lenient = node(C, &ca.issue(&Holder::node(C, &[Role::Peer])), &[&ca], true);
+    let at_lenient = listen(&lenient).await;
+    legacy.connect(&at_lenient, C).await.unwrap();
+    assert!(linked(&lenient, A).await);
+    let peer = lenient.peers()[0];
+    assert_eq!(peer.roles, Roles::of(&[Role::Peer]), "peer only");
+    assert_eq!(name(&legacy, C).await, json!(format!("node-{C}")));
+    let refused = legacy
+        .call(C, "admin.echo", json!([1]))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, CALL_REFUSED);
+}
+
+// Maintainer decision D4 of the mesh and PKI review: the transition mode holds for certificates
+// of the PHP hub's CA alone, the first of the trusted CAs; those of any other CA are checked
+// strictly.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_transition_mode_holds_for_the_php_hub_ca_alone() {
+    let hub_ca = TestCa::new("PHP hub CA");
+    let other = TestCa::new("other CA");
+    let b = node(
+        B,
+        &other.issue(&Holder::node(B, &[Role::Peer])),
+        &[&hub_ca, &other],
+        true,
+    );
+    let at_b = listen(&b).await;
+    let of_the_hub = node(
+        A,
+        &hub_ca.issue(&Holder::legacy(A)),
+        &[&hub_ca, &other],
+        true,
+    );
+    of_the_hub.connect(&at_b, B).await.unwrap();
+    let of_another = node(
+        C,
+        &other.issue(&Holder::legacy(C)),
+        &[&hub_ca, &other],
+        true,
+    );
+    assert!(of_another.connect(&at_b, B).await.is_err());
+    assert!(linked(&b, A).await);
+    assert!(!b.peers().iter().any(|p| p.node == C), "{:?}", b.peers());
+    // Outgoing too: a node of the other CA without the node URI is refused.
+    let at_c = listen(&of_another).await;
+    assert!(b.connect(&at_c, C).await.is_err());
+}
+
+// Maintainer decision D3 and a nit of the mesh and PKI review: an incoming link cannot claim a
+// node the node links to itself, nor the node itself.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn an_incoming_link_cannot_claim_a_configured_peer_or_the_node_itself() {
+    let ca = TestCa::new("mesh CA");
+    let a = node(A, &ca.issue(&Holder::node(A, &[Role::Peer])), &[&ca], false);
+    let b = node(B, &ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let at_a = listen(&a).await;
+    let at_b = listen(&b).await;
+    let holding = a.clone();
+    tokio::spawn(async move { holding.keep_connected(at_b, B).await });
+    assert!(linked(&a, B).await);
+    let impostor = node(B, &ca.issue(&Holder::node(B, &Role::ALL)), &[&ca], false);
+    assert!(impostor.connect(&at_a, A).await.is_err(), "B is configured");
+    let me = node(A, &ca.issue(&Holder::node(A, &Role::ALL)), &[&ca], false);
+    assert!(me.connect(&at_a, A).await.is_err(), "A is the node itself");
+    assert_eq!(a.peers().len(), 1);
+    assert_eq!(name(&a, B).await, json!(format!("node-{B}")));
+    // A node the configuration does not name may still link in, as with PHP.
+    let c = node(C, &ca.issue(&Holder::node(C, &[Role::Peer])), &[&ca], false);
+    c.connect(&at_a, A).await.unwrap();
+}
+
+// Nit 2 of the mesh and PKI re-review: a peer reserved before the listener starts is refused on
+// it, before any link to it is held.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn a_peer_reserved_before_the_listener_starts_is_refused_on_it() {
+    let ca = TestCa::new("mesh CA");
+    let a = node(A, &ca.issue(&Holder::node(A, &[Role::Peer])), &[&ca], false);
+    a.reserve([B]);
+    let at_a = listen(&a).await;
+    let impostor = node(B, &ca.issue(&Holder::node(B, &Role::ALL)), &[&ca], false);
+    assert!(impostor.connect(&at_a, A).await.is_err());
+    assert!(a.peers().is_empty(), "{:?}", a.peers());
+}
+
+// Criterion 4 of the mesh and PKI ticket.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn an_administrative_call_needs_the_admin_role_in_the_certificate() {
+    let ca = TestCa::new("mesh CA");
+    let b = node(B, &ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let at_b = listen(&b).await;
+    for (id, roles, admitted) in [
+        (A, vec![], false),
+        (C, vec![Role::Peer], false),
+        (Uuid::from_u128(0xd), vec![Role::Admin], true),
+    ] {
+        let caller = node(id, &ca.issue(&Holder::node(id, &roles)), &[&ca], false);
+        caller.connect(&at_b, B).await.unwrap();
+        let answer = caller.call(B, "admin.echo", json!([1])).await.unwrap();
+        match answer {
+            Ok(echoed) => {
+                assert!(admitted, "{roles:?}");
+                assert_eq!(echoed, json!([1]));
+            }
+            Err(refused) => {
+                assert!(!admitted, "{roles:?}: {refused:?}");
+                assert_eq!(refused.code, CALL_REFUSED);
+            }
+        }
+    }
+}
+
+const PHP_CA: &[u8] = include_bytes!("../../imedge-adapter-php-hub/tests/golden/php-ca.pem");
+const PHP_HUB: &[u8] = include_bytes!("../../imedge-adapter-php-hub/tests/golden/php-hub.pem");
+const PHP_HUB_UUID: Uuid = Uuid::from_u128(0xf1fe_e063_8fce_48bb_9490_3025_1b0f_5fdb);
+/// A day after the PHP hub's certificate was issued, within its three months.
+const RECORDED: u64 = 1_795_392_000;
+
+/// Checks the PHP hub's certificate, as an outgoing link to `expected` would, under the PHP CA
+/// or the roots `roots`, and the policy `policy`.
+fn verify_php_hub(
+    roots: &[u8],
+    expected: Uuid,
+    policy: TransitionMode,
+) -> Result<(), rustls::Error> {
+    let trust = HubTrust::new(roots).unwrap();
+    let policy: Arc<dyn IdentityPolicy> = Arc::new(policy);
+    let verifier = PeerVerifier::new(crypto_provider(), trust.roots(), policy).unwrap();
+    let hub = certificates(PHP_HUB, "the hub").unwrap();
+    verifier
+        .verify_server_cert(
+            &hub[0],
+            &[],
+            &server_name(expected),
+            &[],
+            UnixTime::since_unix_epoch(Duration::from_secs(RECORDED)),
+        )
+        .map(|_| ())
+}
+
+// Criteria 3 and 6 of the mesh and PKI ticket, on the certificates a PHP hub issued: its CA (RSA
+// 4096) and its listener's certificate (RSA 2048, the UUID as common name and DNS name).
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[test]
+fn the_php_hub_certificate_passes_in_the_transition_mode_for_the_hub_alone() {
+    verify_php_hub(PHP_CA, PHP_HUB_UUID, TransitionMode::new(true)).unwrap();
+    let off = verify_php_hub(PHP_CA, PHP_HUB_UUID, TransitionMode::new(false)).unwrap_err();
+    assert!(off.to_string().contains("NoNodeUuid"), "{off}");
+    let other = verify_php_hub(PHP_CA, A, TransitionMode::new(true)).unwrap_err();
+    assert!(other.to_string().contains("WrongNode"), "{other}");
+    let unknown = verify_php_hub(PHP_HUB, PHP_HUB_UUID, TransitionMode::new(true)).unwrap_err();
+    assert!(unknown.to_string().contains("UnknownIssuer"), "{unknown}");
+}
+
+/// Runs `imedge` with `args`, and returns whether it succeeded and what it printed.
+fn imedge(args: &[&str]) -> (bool, String) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+        .args(args)
+        .output()
+        .unwrap();
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.success(), text)
+}
+
+// The certificate commands of the PHP node, which the command line keeps: `csr` makes the key
+// and prints the request, `certificate` stores the signed certificate of this node alone, and
+// `trust` adds a CA once.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn the_certificate_commands_make_the_key_and_store_the_certificates() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("imedge-pki-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let role = imedge_node::composition::built_roles()[0];
+    let config = dir.join("node.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[node]\nuuid = \"{A}\"\nname = \"edge\"\nrole = \"{role}\"\n\n[mesh]\n\
+             ca = \"{0}/pki/ca.pem\"\ncertificate = \"{0}/pki/node.pem\"\nkey = \"{0}/pki/node.key\"\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    let config = config.to_str().unwrap();
+
+    let (ok, request) = imedge(&["csr", "--config", config]);
+    assert!(
+        ok && request.contains("BEGIN CERTIFICATE REQUEST"),
+        "{request}"
+    );
+    let key = dir.join("pki/node.key");
+    let mode = std::fs::metadata(&key).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "the key is the node's alone");
+    let (ok, again) = imedge(&["csr", "--config", config]);
+    assert!(ok && again == request, "the key stays");
+
+    let ca = TestCa::new("mesh CA");
+    let other = ca.issue(&Holder::legacy(B));
+    let (ok, text) = imedge(&[
+        "certificate",
+        "--cert",
+        &other.certificate,
+        "--config",
+        config,
+    ]);
+    assert!(!ok && text.contains(&B.to_string()), "{text}");
+    let mine = ca.issue(&Holder::legacy(A));
+    let (ok, text) = imedge(&[
+        "certificate",
+        "--cert",
+        &mine.certificate,
+        "--config",
+        config,
+    ]);
+    assert!(ok, "{text}");
+    let stored = std::fs::read_to_string(dir.join("pki/node.pem")).unwrap();
+    assert_eq!(stored, mine.certificate);
+
+    for _ in 0..2 {
+        let (ok, text) = imedge(&["trust", "--ca-cert", ca.certificate(), "--config", config]);
+        assert!(ok, "{text}");
+    }
+    let trusted = std::fs::read_to_string(dir.join("pki/ca.pem")).unwrap();
+    assert_eq!(trusted.matches("BEGIN CERTIFICATE").count(), 1, "{trusted}");
+    // A second CA, with the transition mode on and no transition-ca, is refused and not added.
+    let second = TestCa::new("second CA");
+    let (ok, text) = imedge(&[
+        "trust",
+        "--ca-cert",
+        second.certificate(),
+        "--config",
+        config,
+    ]);
+    assert!(!ok && text.contains("transition-ca"), "{text}");
+    let after = std::fs::read_to_string(dir.join("pki/ca.pem")).unwrap();
+    assert_eq!(after, trusted, "the trusted CAs stay as they were");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Criterion 1 of the mesh and PKI ticket for the program itself: `imedge run` with the section
+// [mesh] connects out to its peer and is connected to on its listener, and answers calls on both
+// links.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
+    let dir = std::env::temp_dir().join(format!("imedge-run-mesh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ca = TestCa::new("mesh CA");
+    let issued = ca.issue(&Holder::node(A, &[Role::Peer]));
+    std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
+    std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
+    std::fs::write(dir.join("node.key"), &issued.key).unwrap();
+
+    let b = node(B, &ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let at_b = listen(&b).await;
+    // A peer the configuration names, whose certificate a foreign CA issued.
+    let foreign = TestCa::new("foreign CA");
+    let f_node = Uuid::from_u128(0xf);
+    let f = node(
+        f_node,
+        &foreign.issue(&Holder::node(f_node, &[Role::Peer])),
+        &[&foreign, &ca],
+        false,
+    );
+    let at_f = listen(&f).await;
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at_node = free.local_addr().unwrap().to_string();
+    drop(free);
+    let role = imedge_node::composition::built_roles()[0];
+    let config = dir.join("node.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[node]\nuuid = \"{A}\"\nname = \"edge\"\nrole = \"{role}\"\n\
+             socket = \"{dir}/node.sock\"\nlisteners = [\"{at_node}\"]\n\
+             connections = [\"{at_b}\", \"{at_f}\"]\n\n[mesh]\nca = \"{dir}/ca.pem\"\n\
+             certificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n\n\
+             [mesh.peers]\n\"{at_b}\" = \"{B}\"\n\"{at_f}\" = \"{f_node}\"\n",
+            dir = dir.display()
+        ),
+    )
+    .unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+        .arg("run")
+        .arg("--config")
+        .arg(&config)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let mut connected_out = false;
+    for _ in 0..3 {
+        connected_out = linked(&b, A).await;
+        if connected_out {
+            break;
+        }
+    }
+    let c = node(C, &ca.issue(&Holder::node(C, &[Role::Peer])), &[&ca], false);
+    let mut connected_to = Err(String::new());
+    for _ in 0..50 {
+        connected_to = c.connect(&at_node, A).await.map_err(|e| e.to_string());
+        if connected_to.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let names = if connected_out && connected_to.is_ok() {
+        Some((name(&b, A).await, name(&c, A).await))
+    } else {
+        None
+    };
+    // The ticket-24 guarantee at the composition root: a certificate of a foreign CA is refused
+    // on the listener and on the link out.
+    let stranger = node(
+        D,
+        &foreign.issue(&Holder::node(D, &Role::ALL)),
+        &[&foreign, &ca],
+        false,
+    );
+    let stranger_in = stranger.connect(&at_node, A).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let foreign_out = f.peers().iter().any(|p| p.node == A);
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status();
+    let stopped = child.wait().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(connected_out, "the node connects out to B");
+    connected_to.expect("C connects to the node's listener");
+    assert_eq!(names, Some((json!("edge"), json!("edge"))));
+    assert!(stopped.success(), "{stopped}");
+    assert!(
+        stranger_in.is_err(),
+        "the listener refuses a foreign certificate"
+    );
+    assert!(!foreign_out, "the node refuses its foreign peer");
+}

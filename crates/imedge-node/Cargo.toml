@@ -30,21 +30,24 @@ imedge-adapter-icmp = { workspace = true, optional = true }
 imedge-adapter-snmp = { workspace = true, optional = true }
 imedge-adapter-rrd.workspace = true
 imedge-adapter-compat.workspace = true
+imedge-adapter-php-hub.workspace = true
+imedge-adapter-pki.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+# The certificate types the composition root hands from the PKI adapter to the mesh.
+rustls.workspace = true
+# The runtime of the peer links (OPS-crates-chosen-per-port §8).
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 uuid.workspace = true
 
 [dev-dependencies]
-# The tracer bullet of the hub link wires these in its test alone, so the release binaries carry
-# no TLS yet.
-imedge-adapter-php-hub.workspace = true
-imedge-adapter-pki.workspace = true
+imedge-adapter-pki = { workspace = true, features = ["testing"] }
 imedge-wire.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 
 [lints]
 workspace = true

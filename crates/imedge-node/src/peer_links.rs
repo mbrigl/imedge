@@ -1,0 +1,262 @@
+//! The node's peer links: the PKI adapter's key, certificates, and mutual TLS joined to the PHP-hub
+//! adapter's mesh, its CA trust, and its transition mode (ARC-php-hub-rows-in-adapter §4,
+//! SEC-mtls-node-identity-roles). The command line's certificate commands work on the same files.
+
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshSettings, Methods};
+use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
+use imedge_adapter_pki::names::{CertificateReader, read_names};
+use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with};
+use imedge_adapter_pki::{
+    NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
+};
+use imedge_app::peer::Strict;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use uuid::Uuid;
+
+use crate::config::{Config, MeshSection};
+
+/// The mesh of a node, with its listeners bound and the peers it connects to.
+pub struct PeerLinks {
+    pub mesh: Mesh,
+    listeners: Vec<std::net::TcpListener>,
+    connections: Vec<(String, Uuid)>,
+}
+
+/// The node's peer links as the configuration holds them; none without the section [mesh].
+///
+/// # Errors
+/// When a file of the section cannot be read, the node's certificate names another node, or a
+/// listener cannot be bound.
+pub fn open(config: &Config) -> Result<Option<PeerLinks>, String> {
+    let Some(section) = &config.mesh else {
+        if !config.node.listeners.is_empty() || !config.node.connections.is_empty() {
+            eprintln!(
+                "<4>imedge: without the section [mesh] the node opens and accepts no peer link"
+            );
+        }
+        return Ok(None);
+    };
+    let trust = section
+        .trust()?
+        .ok_or_else(|| format!("{} does not exist", section.ca.display()))?;
+    let credentials =
+        NodeCredentials::load(&section.certificate, &section.key).map_err(|e| e.to_string())?;
+    let (chain, key) = credentials.into_parts();
+    names_node(&chain[0], config.node.uuid)
+        .map_err(|why| format!("{}: {why}", section.certificate.display()))?;
+    let policy = TransitionMode::new(section.transition_mode);
+    let tls = link_tls(&trust, policy, chain, key)?;
+    let mesh = Mesh::new(MeshSettings {
+        myself: config.node.uuid,
+        tls: Some(LinkTls {
+            client: tls.client,
+            server: tls.server,
+            certificates: Arc::new(CertificateReader),
+        }),
+        policy,
+        methods: Methods::for_node(&config.node.name),
+    });
+    let listeners = config
+        .node
+        .listeners
+        .iter()
+        .map(|address| {
+            std::net::TcpListener::bind(address)
+                .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+                .map_err(|e| format!("cannot listen on {address}: {e}"))
+        })
+        .collect::<Result<_, _>>()?;
+    // The configured peers are reserved before any listener starts.
+    mesh.reserve(section.peers.values().copied());
+    // Config::load has checked that each connection names its node.
+    let connections = config
+        .node
+        .connections
+        .iter()
+        .filter_map(|address| Some((address.clone(), *section.peers.get(address)?)))
+        .collect();
+    Ok(Some(PeerLinks {
+        mesh,
+        listeners,
+        connections,
+    }))
+}
+
+/// The TLS of the peer links of a node that trusts the CAs of `trust`: the transition mode
+/// `policy` holds for the PHP hub's CA alone, and the other CAs are checked strictly. A trust
+/// that names no PHP hub's CA checks every CA strictly.
+///
+/// # Errors
+/// When a CA cannot serve as a trust anchor, or the key does not fit the certificate.
+pub fn link_tls(
+    trust: &HubTrust,
+    policy: TransitionMode,
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> Result<PeerTls, String> {
+    let mut domains = Vec::new();
+    if !trust.hub_ca().is_empty() {
+        domains.push(TrustDomain {
+            roots: trust.hub_ca().to_vec(),
+            policy: Arc::new(policy),
+        });
+    }
+    let others = trust.others();
+    if !others.is_empty() {
+        domains.push(TrustDomain {
+            roots: others,
+            policy: Arc::new(Strict),
+        });
+    }
+    peer_tls_with(crypto_provider(), &domains, chain, key).map_err(|e| e.to_string())
+}
+
+/// Whether the certificate `der` names the node `node`, by its URI or its common name.
+fn names_node(der: &[u8], node: Uuid) -> Result<(), String> {
+    let names = read_names(der).map_err(|e| e.to_string())?;
+    let named = names.node.or_else(|| {
+        names
+            .common_name
+            .as_deref()
+            .and_then(|n| Uuid::parse_str(n).ok())
+    });
+    match named {
+        Some(found) if found == node => Ok(()),
+        Some(found) => Err(format!("the certificate belongs to {found}, not to {node}")),
+        None => Err("the certificate names no node".into()),
+    }
+}
+
+impl PeerLinks {
+    /// Accepts links on each listener and holds a link to each peer, until `stopping` is set.
+    pub fn run(self, stopping: &AtomicBool) {
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(e) => {
+                eprintln!("<3>imedge: cannot run the peer links: {e}");
+                return;
+            }
+        };
+        runtime.block_on(async {
+            for listener in self.listeners {
+                let mesh = self.mesh.clone();
+                match tokio::net::TcpListener::from_std(listener) {
+                    Ok(listener) => {
+                        tokio::spawn(async move {
+                            if let Err(e) = mesh.serve(listener).await {
+                                eprintln!("<3>imedge: a peer link listener: {e}");
+                            }
+                        });
+                    }
+                    Err(e) => eprintln!("<3>imedge: a peer link listener: {e}"),
+                }
+            }
+            for (address, peer) in self.connections {
+                let mesh = self.mesh.clone();
+                tokio::spawn(async move { mesh.keep_connected(address, peer).await });
+            }
+            while !stopping.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+    }
+}
+
+/// The section [mesh] of the configuration, or its defaults.
+fn section(config: &Config) -> MeshSection {
+    config.mesh.clone().unwrap_or_default()
+}
+
+/// The certificate signing request of the node, as the PHP node's `csr` command prints its own.
+/// It makes the node's key first where the file of the key does not exist.
+///
+/// # Errors
+/// When the key cannot be made, written, or read.
+pub fn csr(config: &Config) -> Result<String, String> {
+    let section = section(config);
+    if !section.key.exists() {
+        let key = new_key().map_err(|e| e.to_string())?;
+        write_new(&section.key, key.as_bytes(), 0o600)?;
+    }
+    let key = std::fs::read_to_string(&section.key)
+        .map_err(|e| format!("cannot read {}: {e}", section.key.display()))?;
+    certificate_request(&key, config.node.uuid).map_err(|e| e.to_string())
+}
+
+/// Stores the node's signed certificate, as the PHP node's `certificate` command does, once it
+/// names this node.
+///
+/// # Errors
+/// When the document holds no certificate, names another node, or cannot be written.
+pub fn store_certificate(config: &Config, pem: &str) -> Result<(), String> {
+    let section = section(config);
+    let chain = certificates(pem.as_bytes(), "the certificate").map_err(|e| e.to_string())?;
+    names_node(&chain[0], config.node.uuid)?;
+    replace(&section.certificate, pem.as_bytes(), 0o644)
+}
+
+/// Adds a CA certificate to those the node trusts, as the PHP node's `trust` command does. With
+/// the transition mode on and no `transition-ca`, it refuses a second CA, after which the
+/// configuration would no longer load.
+///
+/// # Errors
+/// When the document holds no certificate, the second CA lacks `transition-ca`, or the file
+/// cannot be written.
+pub fn trust(config: &Config, pem: &str) -> Result<(), String> {
+    let section = section(config);
+    certificates(pem.as_bytes(), "the CA certificate").map_err(|e| e.to_string())?;
+    let mut trusted = std::fs::read_to_string(&section.ca).unwrap_or_default();
+    if trusted.contains(pem.trim()) {
+        return Ok(());
+    }
+    if section.transition_mode
+        && section.transition_ca.is_none()
+        && certificates(trusted.as_bytes(), "the trusted CAs").is_ok()
+    {
+        return Err(format!(
+            "{} already holds a CA; with the transition mode on, a second CA needs the PHP \
+             hub's CA named first: store its certificate in a file of its own and name that \
+             file with transition-ca in [mesh]",
+            section.ca.display()
+        ));
+    }
+    if !trusted.is_empty() && !trusted.ends_with('\n') {
+        trusted.push('\n');
+    }
+    trusted.push_str(pem.trim());
+    trusted.push('\n');
+    replace(&section.ca, trusted.as_bytes(), 0o644)
+}
+
+/// Writes a new file of mode `mode`, its directory made where missing; an existing file stays.
+fn write_new(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)
+        .and_then(|mut file| file.write_all(content))
+        .map_err(failed)
+}
+
+/// Replaces a file by a new one of mode `mode`, written beside it first.
+fn replace(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
+    let staged = path.with_extension("new");
+    let _ = std::fs::remove_file(&staged);
+    write_new(&staged, content, mode)?;
+    std::fs::rename(&staged, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}

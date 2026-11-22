@@ -613,6 +613,7 @@ dependencies = [
  "imedge-app",
  "imedge-domain",
  "imedge-wire",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror",

@@ -1,4 +1,5 @@
-//! The program `imedge`: runs the node, creates a configuration, or imports one of a PHP node.
+//! The program `imedge`: runs the node, creates a configuration, imports one of a PHP node, and
+//! keeps the PHP node's certificate commands for the node's own key and certificates.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -8,7 +9,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::{composition, import_php};
+use imedge_node::{composition, import_php, peer_links};
 
 #[derive(Parser)]
 #[command(name = "imedge", version, about = "The IMEdge node")]
@@ -50,6 +51,30 @@ enum Command {
         role: Option<NodeRole>,
         #[command(flatten)]
         output: Output,
+    },
+    /// Print the node's certificate signing request, making its key first where it has none.
+    Csr {
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Store the node's certificate, signed by the CA, e.g. by `imedge sign` of a PHP hub.
+    Certificate {
+        /// The signed certificate, e.g. --cert "-----BEGIN CERTIFICATE-----...".
+        #[arg(long, allow_hyphen_values = true)]
+        cert: String,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Trust a CA certificate for the peer links.
+    Trust {
+        /// The CA certificate, e.g. --ca-cert "-----BEGIN CERTIFICATE-----...".
+        #[arg(long = "ca-cert", alias = "caCert", allow_hyphen_values = true)]
+        ca_cert: String,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
     },
 }
 
@@ -109,11 +134,30 @@ fn run(command: Command) -> Result<(), String> {
             let config = import_php::import(&home, &options).map_err(|e| e.to_string())?;
             write_output(&output, &config.to_toml())
         }
+        Command::Csr { config } => {
+            let request = peer_links::csr(&load(&config)?)?;
+            print!("{request}");
+            Ok(())
+        }
+        Command::Certificate { cert, config } => {
+            peer_links::store_certificate(&load(&config)?, &cert)?;
+            eprintln!("imedge: the certificate has been stored");
+            Ok(())
+        }
+        Command::Trust { ca_cert, config } => {
+            peer_links::trust(&load(&config)?, &ca_cert)?;
+            eprintln!("imedge: the CA certificate is trusted");
+            Ok(())
+        }
     }
 }
 
+fn load(path: &Path) -> Result<Config, String> {
+    Config::load(path).map_err(|e| e.to_string())
+}
+
 fn run_node(path: &Path) -> Result<(), String> {
-    let config = Config::load(path).map_err(|e| e.to_string())?;
+    let config = load(path)?;
     eprintln!(
         "imedge: node {} ({}) starts as {}",
         config.node.name, config.node.uuid, config.node.role

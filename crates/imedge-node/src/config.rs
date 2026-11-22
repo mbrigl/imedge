@@ -9,6 +9,8 @@ use imedge_domain::{NodeIdentity, NodeRole, Protocol, Scenario, ScenarioError, T
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use imedge_adapter_php_hub::trust::HubTrust;
+
 use crate::composition;
 
 /// Where the package keeps the configuration.
@@ -48,11 +50,129 @@ pub struct Config {
     /// Where rrdtool and rrdcached are, and how rrdtool runs.
     #[serde(default, skip_serializing_if = "RrdSection::is_default")]
     pub rrd: RrdSection,
+    /// The certificates and the peers of the node's peer links; without the section, the node
+    /// opens and accepts no peer link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<MeshSection>,
     /// SNMP targets for the benchmark; only a build with the Cargo feature `bench` has the
     /// section, any other refuses it as an unknown key.
     #[cfg(feature = "bench")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bench: Option<BenchSection>,
+}
+
+/// Where the node keeps its key and certificates for the peer links, by default.
+pub const DEFAULT_PKI_DIR: &str = "/var/lib/imedge/pki";
+
+/// The node's key and certificates for its peer links, the transition mode, and the node each
+/// connection expects (SEC-mtls-node-identity-roles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshSection {
+    /// The certificates of the CAs the node trusts, a PEM document.
+    #[serde(default = "default_ca")]
+    pub ca: PathBuf,
+    /// The node's certificate, with the certificates between it and the CA behind it.
+    #[serde(default = "default_certificate")]
+    pub certificate: PathBuf,
+    /// The node's key, readable by the node alone.
+    #[serde(default = "default_key")]
+    pub key: PathBuf,
+    /// Whether a certificate without the node UUID as a URI is accepted as the peer role alone
+    /// (SEC-mtls-node-identity-roles §5, §6): on through step 1, while the CA of the PHP hub
+    /// issues every certificate.
+    #[serde(default = "default_transition_mode", rename = "transition-mode")]
+    pub transition_mode: bool,
+    /// The certificate of the PHP hub's CA, the one CA whose certificates may pass by the
+    /// transition mode; it must be one of `ca`. Where it is absent, the only CA of `ca` is the
+    /// PHP hub's.
+    #[serde(
+        default,
+        rename = "transition-ca",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transition_ca: Option<PathBuf>,
+    /// The node UUID each address of `node.connections` must present.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub peers: BTreeMap<String, Uuid>,
+}
+
+impl MeshSection {
+    /// The trust in the CAs of `ca`, with the PHP hub's CA that `transition-ca` names or, where
+    /// it is absent, the only one. Where `ca` does not exist yet, as before `imedge trust`, none.
+    ///
+    /// # Errors
+    /// When a file cannot be read or holds no certificate, the transition CA is none of the
+    /// trusted CAs, or the transition mode is on and several CAs leave the PHP hub's unnamed.
+    pub fn trust(&self) -> Result<Option<HubTrust>, String> {
+        let ca = match std::fs::read(&self.ca) {
+            Ok(ca) => ca,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("cannot read {}: {e}", self.ca.display())),
+        };
+        let trust = match &self.transition_ca {
+            Some(path) => {
+                let hub_ca = std::fs::read(path)
+                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                HubTrust::with_hub_ca(&ca, &hub_ca)
+                    .map_err(|e| format!("transition-ca {}: {e}", path.display()))?
+            }
+            None => HubTrust::new(&ca).map_err(|e| format!("{}: {e}", self.ca.display()))?,
+        };
+        if self.transition_mode && trust.hub_ca().is_empty() {
+            return Err(format!(
+                "{} holds {} CAs; name the PHP hub's CA, to which the transition mode applies, \
+                 with transition-ca in [mesh]",
+                self.ca.display(),
+                trust.roots().len()
+            ));
+        }
+        Ok(Some(trust))
+    }
+}
+
+/// Refuses a peer UUID listed under two addresses, whose two links would replace each other
+/// without end, and the node's own UUID.
+fn check_peers(mesh: &MeshSection, myself: Uuid) -> Result<(), String> {
+    let mut seen: BTreeMap<Uuid, &str> = BTreeMap::new();
+    for (address, node) in &mesh.peers {
+        if *node == myself {
+            return Err(format!("{address} names {node}, the node itself"));
+        }
+        if let Some(earlier) = seen.insert(*node, address) {
+            return Err(format!("{node} is listed under {earlier} and {address}"));
+        }
+    }
+    Ok(())
+}
+
+impl Default for MeshSection {
+    fn default() -> Self {
+        Self {
+            ca: default_ca(),
+            certificate: default_certificate(),
+            key: default_key(),
+            transition_mode: default_transition_mode(),
+            transition_ca: None,
+            peers: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_ca() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("ca.pem")
+}
+
+fn default_certificate() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("node.pem")
+}
+
+fn default_key() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("node.key")
+}
+
+fn default_transition_mode() -> bool {
+    true
 }
 
 /// Where the programs of rrdtool are, and the locale and time zone rrdtool runs in.
@@ -264,6 +384,18 @@ pub enum ConfigError {
     },
     #[error("{path}: {why}")]
     MetricStore { path: PathBuf, why: String },
+    #[error(
+        "{path}: the connection {address} names no node UUID; add it to [mesh.peers], since a \
+         peer link checks the node it reaches (SEC-mtls-node-identity-roles)"
+    )]
+    PeerWithoutUuid { path: PathBuf, address: String },
+    #[error("{path}: [mesh]: {why}")]
+    Trust { path: PathBuf, why: String },
+    #[error(
+        "{path}: [mesh.peers]: {why}; each peer is one node the node links to itself, at one \
+         address"
+    )]
+    Peers { path: PathBuf, why: String },
 }
 
 /// A configuration that gives a role settings of another role.
@@ -297,6 +429,7 @@ impl Config {
             metric_stores: BTreeMap::new(),
             scenarios: Vec::new(),
             rrd: RrdSection::default(),
+            mesh: None,
             #[cfg(feature = "bench")]
             bench: None,
         }
@@ -384,6 +517,31 @@ impl Config {
                 ),
             });
         }
+        if let Some(mesh) = &config.mesh
+            && let Some(address) = config
+                .node
+                .connections
+                .iter()
+                .find(|address| !mesh.peers.contains_key(*address))
+        {
+            return Err(ConfigError::PeerWithoutUuid {
+                path: path.to_owned(),
+                address: address.clone(),
+            });
+        }
+        if let Some(mesh) = &config.mesh {
+            check_peers(mesh, config.node.uuid).map_err(|why| ConfigError::Peers {
+                path: path.to_owned(),
+                why,
+            })?;
+            mesh.trust().map_err(|why| ConfigError::Trust {
+                path: path.to_owned(),
+                why,
+            })?;
+        }
+        for warning in config.warnings() {
+            eprintln!("<4>imedge: {}: {warning}", path.display());
+        }
         config
             .check_duties()
             .map_err(|source| ConfigError::Duties {
@@ -439,6 +597,20 @@ impl Config {
             .map(PathBuf::from)
     }
 
+    /// What the configuration allows but makes fragile: the transition mode off while peers are
+    /// configured, since the node then refuses a PHP peer in its handshake, which ends the PHP
+    /// hub's listener until it listens again.
+    pub fn warnings(&self) -> Vec<String> {
+        match &self.mesh {
+            Some(mesh) if !mesh.transition_mode && !mesh.peers.is_empty() => vec![
+                "the transition mode is off, so the node refuses the certificate of a PHP peer in \
+                 its handshake, which ends the PHP hub's listener until it listens again"
+                    .into(),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the configuration holds the section [bench], which only a build with the Cargo
     /// feature `bench` reads.
     pub fn has_bench(&self) -> bool {
@@ -489,6 +661,158 @@ role = "ROLE"
         assert_eq!(config.node.socket, Path::new("/run/imedge/node.sock"));
         assert_eq!(config.node.role, role);
         assert!(config.features.is_empty());
+    }
+
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn the_mesh_section_names_the_node_of_each_connection() {
+        let role = composition::built_roles()[0];
+        let node = MINIMAL.replace("ROLE", &role.to_string())
+            + "connections = [\"192.0.2.20:5661\"]\nlisteners = [\"0.0.0.0:5661\"]\n";
+        let peer =
+            "\n[mesh.peers]\n\"192.0.2.20:5661\" = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\n";
+        let config = Config::load(&write("mesh", &format!("{node}{peer}"))).unwrap();
+        let mesh = config.mesh.unwrap();
+        assert!(mesh.transition_mode, "on through step 1");
+        assert_eq!(mesh.key, Path::new("/var/lib/imedge/pki/node.key"));
+        assert_eq!(mesh.peers.len(), 1);
+
+        let refused = Config::load(&write("mesh-unnamed", &format!("{node}\n[mesh]\n")));
+        assert!(
+            matches!(refused, Err(ConfigError::PeerWithoutUuid { ref address, .. })
+                if address == "192.0.2.20:5661"),
+            "{refused:?}"
+        );
+        let off = format!("{node}\n[mesh]\ntransition-mode = false\n{peer}");
+        let config = Config::load(&write("mesh-off", &off)).unwrap();
+        assert!(!config.mesh.unwrap().transition_mode);
+        let without = Config::load(&write("mesh-none", &node)).unwrap();
+        assert!(without.mesh.is_none(), "no section, no peer link");
+    }
+
+    /// A configuration whose [mesh] trusts the CAs `cas`, with the transition mode `transition`,
+    /// the PHP hub's CA `transition_ca` if any, and one peer.
+    fn mesh_config(
+        dir: &str,
+        cas: &[&imedge_adapter_pki::testing::TestCa],
+        transition: bool,
+        transition_ca: Option<&imedge_adapter_pki::testing::TestCa>,
+    ) -> PathBuf {
+        let role = composition::built_roles()[0];
+        let config = write(dir, "");
+        let base = config.parent().unwrap().to_owned();
+        let ca = base.join("ca.pem");
+        let pems: String = cas.iter().map(|c| c.certificate()).collect();
+        std::fs::write(&ca, pems).unwrap();
+        let mut text = MINIMAL.replace("ROLE", &role.to_string())
+            + "connections = [\"192.0.2.20:5661\"]\n\n[mesh]\n"
+            + &format!(
+                "ca = \"{}\"\ntransition-mode = {transition}\n",
+                ca.display()
+            );
+        if let Some(hub) = transition_ca {
+            let path = base.join("hub-ca.pem");
+            std::fs::write(&path, hub.certificate()).unwrap();
+            text += &format!("transition-ca = \"{}\"\n", path.display());
+        }
+        text += "\n[mesh.peers]\n\"192.0.2.20:5661\" = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\n";
+        std::fs::write(&config, text).unwrap();
+        config
+    }
+
+    // The coordinator's decision on D4 of the mesh and PKI review: the transition mode applies
+    // to the CA `transition-ca` names, or to the only trusted CA, and to no other.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn the_transition_ca_is_named_or_the_only_trusted_ca() {
+        use imedge_adapter_pki::testing::TestCa;
+
+        let hub = TestCa::new("PHP hub CA");
+        let other = TestCa::new("other CA");
+        // One CA and no transition-ca: that CA is the PHP hub's, as in step 1.
+        let config = Config::load(&mesh_config("ca-one", &[&hub], true, None)).unwrap();
+        let trust = config.mesh.unwrap().trust().unwrap().unwrap();
+        assert_eq!(trust.hub_ca(), trust.roots());
+
+        // Several CAs and no transition-ca, with the transition mode on: refused, naming the key.
+        let refused = Config::load(&mesh_config("ca-two", &[&other, &hub], true, None));
+        assert!(
+            matches!(&refused, Err(ConfigError::Trust { why, .. }) if why.contains("transition-ca")),
+            "{refused:?}"
+        );
+        // With the transition mode off, several CAs need no transition-ca.
+        Config::load(&mesh_config("ca-two-off", &[&other, &hub], false, None)).unwrap();
+
+        // Several CAs and a transition-ca among them: that one is the PHP hub's.
+        let config =
+            Config::load(&mesh_config("ca-named", &[&other, &hub], true, Some(&hub))).unwrap();
+        let trust = config.mesh.unwrap().trust().unwrap().unwrap();
+        assert_eq!(trust.hub_ca(), &trust.roots()[1..]);
+
+        // A transition-ca that is none of the trusted CAs: refused.
+        let stranger = TestCa::new("stranger CA");
+        let refused = Config::load(&mesh_config(
+            "ca-stranger",
+            &[&other, &hub],
+            true,
+            Some(&stranger),
+        ));
+        assert!(
+            matches!(&refused, Err(ConfigError::Trust { why, .. })
+                if why.contains("transition-ca") && why.contains("none of the trusted CAs")),
+            "{refused:?}"
+        );
+    }
+
+    // Should-fix 1 of the mesh and PKI re-review: a peer UUID under two addresses, or the node's
+    // own UUID, is refused at load.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn a_peer_uuid_twice_or_the_node_itself_is_refused() {
+        let role = composition::built_roles()[0];
+        let node = MINIMAL.replace("ROLE", &role.to_string())
+            + "connections = [\"192.0.2.20:5661\", \"192.0.2.21:5661\"]\n\n[mesh.peers]\n";
+        let peer = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf";
+        let twice =
+            format!("{node}\"192.0.2.20:5661\" = \"{peer}\"\n\"192.0.2.21:5661\" = \"{peer}\"\n");
+        let refused = Config::load(&write("peers-twice", &twice));
+        assert!(
+            matches!(&refused, Err(ConfigError::Peers { why, .. }) if why.contains(peer)),
+            "{refused:?}"
+        );
+        let myself = "4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40";
+        let itself =
+            format!("{node}\"192.0.2.20:5661\" = \"{peer}\"\n\"192.0.2.21:5661\" = \"{myself}\"\n");
+        let refused = Config::load(&write("peers-itself", &itself));
+        assert!(
+            matches!(&refused, Err(ConfigError::Peers { why, .. }) if why.contains("the node itself")),
+            "{refused:?}"
+        );
+        let other = "7acf4c67-0cb0-4725-be4d-c371fb4c576a";
+        let fine =
+            format!("{node}\"192.0.2.20:5661\" = \"{peer}\"\n\"192.0.2.21:5661\" = \"{other}\"\n");
+        Config::load(&write("peers-fine", &fine)).unwrap();
+    }
+
+    // The coordinator's decision on the dispatcher in the mesh and PKI review.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn the_transition_mode_off_with_peers_draws_a_warning() {
+        use imedge_adapter_pki::testing::TestCa;
+
+        let ca = TestCa::new("mesh CA");
+        let off = Config::load(&mesh_config("warn-off", &[&ca], false, None)).unwrap();
+        let warnings = off.warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("transition mode is off"),
+            "{warnings:?}"
+        );
+        let on = Config::load(&mesh_config("warn-on", &[&ca], true, None)).unwrap();
+        assert!(on.warnings().is_empty());
+        let mut no_peers = off;
+        no_peers.mesh.as_mut().unwrap().peers.clear();
+        assert!(no_peers.warnings().is_empty());
     }
 
     // Verifies: ARC-roles-by-composition

@@ -53,6 +53,8 @@ pub enum NodeError {
     MetricStores(String),
     #[error("the local socket: {0}")]
     Socket(std::io::Error),
+    #[error("the peer links: {0}")]
+    PeerLinks(String),
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -91,7 +93,8 @@ impl<S: EventSink> EventSink for CountingSink<S> {
 }
 
 /// Wires the adapters of every role: the service manager and the stop request of systemd, the
-/// metric stores of the configuration with the compat RPC on the local socket, and on an edge
+/// metric stores of the configuration with the compat RPC on the local socket, the peer links of
+/// the section [mesh], and on an edge
 /// node the collectors of its scenarios, whose measurements go through the queue to the metric
 /// store, and the events to the journal. Runs the node until it is asked to stop. The
 /// configuration has passed `Config::load`, so this build carries its role.
@@ -111,6 +114,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let stopping = AtomicBool::new(false);
     let writing = AtomicBool::new(false);
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
+    let peer_links = crate::peer_links::open(config).map_err(NodeError::PeerLinks)?;
 
     let interval = if config.has_bench() {
         BENCH_STATS_INTERVAL
@@ -132,6 +136,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         });
         let stats =
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
+        let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let scheduler = s.spawn(|| {
             imedge_app::run_scenarios(&jobs, &queue, &events, Schedule::SLOT_LENGTH, &stopping);
         });
@@ -144,6 +149,9 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             let _ = writer.join();
         }
         let _ = stats.join();
+        if let Some(links) = links {
+            let _ = links.join();
+        }
         if let Ok(Err(e)) = server.join() {
             eprintln!("<3>imedge: the local socket {}: {e}", socket.display());
         }
