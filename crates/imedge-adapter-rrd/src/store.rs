@@ -51,6 +51,54 @@ pub struct StoreCounters {
     pub created: AtomicU64,
 }
 
+/// How many files whose deletion failed a store keeps scheduled at most.
+pub const SCHEDULED_AT_MOST: usize = 10_000;
+
+/// Refuses an rrdtool command that could write a file or reach another daemon than the store's
+/// own rrdcached, before rrdtool reads it:
+///
+/// - `graph` and `graphv` write their image to standard output alone: their file is `-`, the
+///   word right after the verb, which `getopt` takes as the first operand;
+/// - no word names a daemon: neither `--daemon`, nor a long option `getopt` reads as its
+///   abbreviation, nor a cluster of short options with `-d`, nor `daemon=` in a `DEF`.
+///
+/// The check reads the command's words with their quotes removed, so that a quoted option is
+/// found too; a word that only looks like such an option is refused as well.
+///
+/// # Errors
+/// With rrdtool's form of an error line, which the compat RPC passes on.
+pub fn confined(command: &str) -> Result<(), String> {
+    let words: Vec<String> = command
+        .split_whitespace()
+        .map(|w| w.replace(['\'', '"'], ""))
+        .collect();
+    let verb = words.first().map_or("", String::as_str);
+    if matches!(verb, "graph" | "graphv") && words.get(1).map(String::as_str) != Some("-") {
+        return Err(format!(
+            "ERROR: {verb} writes to standard output alone here: its file must be `-`"
+        ));
+    }
+    for word in words.iter().skip(1) {
+        let lower = word.to_ascii_lowercase();
+        let long = lower
+            .strip_prefix("--")
+            .map(|name| name.split('=').next().unwrap_or(""));
+        let names_daemon = lower.contains("daemon")
+            || long.is_some_and(|name| !name.is_empty() && "daemon".starts_with(name))
+            || (long.is_none()
+                && word.len() > 1
+                && word.starts_with('-')
+                && word[1..].starts_with(|c: char| c.is_ascii_alphabetic())
+                && word[1..].contains('d'));
+        if names_daemon {
+            return Err(format!(
+                "ERROR: `{word}` names a daemon; only the store's own rrdcached is reached"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// One metric store.
 pub struct RrdStore {
     info: MetricStoreInfo,
@@ -327,7 +375,8 @@ impl RrdStore {
         number("LAST", &lines)
     }
 
-    /// Runs an rrdtool command whose first word is one of `verbs`.
+    /// Runs an rrdtool command whose first word is one of `verbs`, confined by [`confined`]: it
+    /// writes no file and reaches no daemon but the store's own.
     pub fn rrdtool(&self, verbs: &[&str], command: &str) -> Result<RrdtoolOutput, ManagementError> {
         let verb = command.split_whitespace().next().unwrap_or("");
         if !verbs.contains(&verb) {
@@ -336,6 +385,7 @@ impl RrdStore {
                 verbs.join(" or ")
             )));
         }
+        confined(command).map_err(ManagementError::Refused)?;
         self.rrdtool
             .run(command, &self.layout.data(), &self.layout.socket())
             .map_err(|f| ManagementError::Refused(f.0))
@@ -396,11 +446,20 @@ impl RrdStore {
         Ok(summaries)
     }
 
-    /// Deletes each file; a file whose deletion fails stays scheduled.
+    /// Deletes each file. A file whose deletion fails on the file system stays scheduled, up to
+    /// [`SCHEDULED_AT_MOST`] files; a name that leaves the data directory is dropped.
     pub fn schedule_deletion(&self, files: Vec<RrdFileEntry>) {
         for file in files {
+            if self.path_of(&file.filename).is_err() {
+                continue;
+            }
             if self.delete(&file.filename).is_err() {
-                lock(&self.scheduled).push(file);
+                let mut scheduled = lock(&self.scheduled);
+                if scheduled.len() < SCHEDULED_AT_MOST
+                    && !scheduled.iter().any(|s| s.filename == file.filename)
+                {
+                    scheduled.push(file);
+                }
             }
         }
     }
@@ -481,4 +540,39 @@ fn group(measurements: &[Measurement]) -> Vec<Update<'_>> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod confinement {
+    use super::confined;
+
+    // The review of the ticket for Icinga Web 2 at the PHP hub: rrd.graph wrote any file the
+    // node could write, and graph, graphv, and xport reached any daemon.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn a_command_that_writes_a_file_or_names_a_daemon_is_refused() {
+        for allowed in [
+            "graphv - --start 1 --end 2 --imgformat SVG DEF:a='a/b.rrd':ds:AVERAGE LINE1:a#1f77b4",
+            "graph - --start -1d -D --width 200",
+            "xport --start -1h -m 60 --end now --json DEF:a=a.rrd:ds:AVERAGE XPORT:a:\"in\"",
+        ] {
+            assert_eq!(confined(allowed), Ok(()), "{allowed}");
+        }
+        for refused in [
+            "graphv /etc/imedge/node.toml --start 1",
+            "graph '/tmp/x.png' --start 1",
+            "graphv --start 1 - DEF:a=a.rrd:ds:AVERAGE",
+            "graph",
+            "graphv - --daemon unix:/run/other.sock",
+            "graphv - --daemon=unix:/run/other.sock",
+            "graphv - --dae unix:/run/other.sock",
+            "graphv - '--daemon' x",
+            "graphv - -d unix:/x",
+            "graphv - -gdunix:/x",
+            "xport --start 1 -d unix:/x XPORT:a",
+            "xport DEF:a=a.rrd:ds:AVERAGE:daemon=unix\\:/x XPORT:a",
+        ] {
+            assert!(confined(refused).is_err(), "{refused}");
+        }
+    }
 }

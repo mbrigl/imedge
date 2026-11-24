@@ -75,6 +75,39 @@
       }
     },
     {
+      "deviation": {
+        "php": {
+          "error": {
+            "code": 32603,
+            "message": "Unable to parse rrdgraph info, there is no more newline after char #210 in GraphInfo.php(102)"
+          },
+          "jsonrpc": "2.0"
+        },
+        "vary": {
+          "/error/message": "prefix:Unable to parse rrdgraph info"
+        },
+        "why": "The PHP node has rrdtool write the graph into any file the command names, and reach any rrdcached a --daemon names, which lets any peer of the PHP hub's CA overwrite the node's files. The Rust node writes graphs to standard output alone and refuses the command (the review of the ticket for Icinga Web 2 at the PHP hub, 2026-11-24). The PHP node writes the file, then fails to read the graph info."
+      },
+      "name": "a graph into a file is refused",
+      "outcome": "error",
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "rrd.graph",
+        "params": {
+          "command": "graphv /dev/null --start ${hourAgo} --end ${now} --imgformat SVG --width 200 --height 80 DEF:a=${file}:${ds}:AVERAGE LINE1:a#1f77b4",
+          "format": "SVG"
+        },
+        "target": "${store}"
+      },
+      "response": {
+        "error": {
+          "code": 32603,
+          "message": "ERROR: graphv writes to standard output alone here: its file must be `-`"
+        },
+        "jsonrpc": "2.0"
+      }
+    },
+    {
       "name": "an unknown target",
       "outcome": "error",
       "request": {

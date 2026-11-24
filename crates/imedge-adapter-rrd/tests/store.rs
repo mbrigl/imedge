@@ -329,3 +329,45 @@ fn rrdtool_commands(stores: &imedge_adapter_rrd::RrdMetricStores, file: &str, mi
             .contains("No such file or directory")
     );
 }
+
+fn entry(filename: &str) -> imedge_app::management::RrdFileEntry {
+    imedge_app::management::RrdFileEntry {
+        uuid: STORE,
+        filename: filename.into(),
+        device: "device".into(),
+        metric: "cpu".into(),
+        instance: None,
+        tags: "[]".into(),
+    }
+}
+
+// The review of the ticket for Icinga Web 2 at the PHP hub: only a file whose deletion failed on
+// the file system stays scheduled, once; a name outside the data directory is dropped.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn only_a_deletion_that_failed_on_the_file_system_stays_scheduled() {
+    if !available() {
+        return;
+    }
+    let dir = directory("scheduled");
+    let stores = open(&dir);
+    // A directory of the data directory cannot be removed as a file.
+    std::fs::create_dir_all(dir.join("rrdcached/data/00/busy.rrd")).unwrap();
+    let files = || {
+        vec![
+            entry("../../outside.rrd"),
+            entry("/etc/passwd"),
+            entry("00/5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e00.rrd"),
+            entry("00/busy.rrd"),
+        ]
+    };
+    stores.schedule_deletion(STORE, files()).unwrap();
+    stores.schedule_deletion(STORE, files()).unwrap();
+    let scheduled: Vec<String> = stores
+        .scheduled_deletions(STORE)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.filename)
+        .collect();
+    assert_eq!(scheduled, ["00/busy.rrd"]);
+}

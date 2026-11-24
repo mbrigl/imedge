@@ -643,6 +643,18 @@ fn suite_with_a_deviation(
     (suite, at)
 }
 
+/// The answers of the PHP node for the cases of `suite` that deviate from it: each deviation's
+/// recorded response, by the index of its case, `but` left out.
+fn php_answers(suite: &Suite, but: usize) -> Vec<(usize, Value)> {
+    suite
+        .cases
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != but)
+        .filter_map(|(i, c)| Some((i, c.deviation.as_ref()?.php.clone())))
+        .collect()
+}
+
 /// The PHP node's recorded answer of `node.getName: an unknown named parameter`.
 fn php_unknown_parameter() -> Value {
     let suite = suite();
@@ -660,9 +672,10 @@ fn a_deviation_passes_on_the_php_nodes_answer_only_against_the_php_node() {
     let mut correct = php_unknown_parameter();
     correct["error"]["message"] = json!("No parameter $x");
     let (copy, at) = suite_with_a_deviation(&dir, &correct, "error", json!({}));
-    // The replaying node answers as the PHP node recorded.
+    // The replaying node answers as the PHP node recorded, the suite's own deviations included.
+    let others = php_answers(&copy, at);
     let php = run::run_at(
-        &replaying_node(Vec::new()),
+        &replaying_node(others.clone()),
         &copy,
         &fixture(),
         REPLAY_NOW,
@@ -671,7 +684,9 @@ fn a_deviation_passes_on_the_php_nodes_answer_only_against_the_php_node() {
     let failed: Vec<_> = php.iter().filter(|o| !o.failures.is_empty()).collect();
     assert!(failed.is_empty(), "{failed:#?}");
     let deviating: Vec<usize> = (0..php.len()).filter(|i| php[*i].deviates).collect();
-    assert_eq!(deviating, [at]);
+    let mut expected: Vec<usize> = others.iter().map(|(i, _)| *i).chain([at]).collect();
+    expected.sort_unstable();
+    assert_eq!(deviating, expected);
     let rust = replay(&copy, Vec::new());
     assert!(
         !rust[at].failures.is_empty() && !rust[at].deviates,
@@ -717,8 +732,10 @@ fn a_deviation_whose_php_answer_is_an_error_deviates_against_the_php_node() {
     // The PHP node's message with a source suffix, which only the deviation's rule allows.
     let mut php = php_unknown_parameter();
     php["error"]["message"] = json!("Unknown named parameter $x in NodeApi.php(12)");
+    let mut answers = php_answers(&copy, at);
+    answers.push((at, php.clone()));
     let outcomes = run::run_at(
-        &replaying_node(vec![(at, php.clone())]),
+        &replaying_node(answers),
         &copy,
         &fixture(),
         REPLAY_NOW,
