@@ -1,6 +1,9 @@
 //! The node's peer links: the PKI adapter's key, certificates, and mutual TLS joined to the PHP-hub
 //! adapter's mesh, its CA trust, and its transition mode (ARC-php-hub-rows-in-adapter §4,
-//! SEC-mtls-node-identity-roles). The command line's certificate commands work on the same files.
+//! SEC-mtls-node-identity-roles). Over the links the compat RPC's handlers answer the calls Icinga
+//! Web 2 sends through the hub, for the node and for its metric stores, to the peers that hold the
+//! peer role (API-icinga-via-compat-adapter, SEC-mtls-node-identity-roles §4). The command line's
+//! certificate commands work on the same files.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -9,16 +12,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods};
+use imedge_adapter_compat::CompatRpc;
+use imedge_adapter_php_hub::link::{
+    CALL_REFUSED, LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
+};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::{CertificateReader, read_names};
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
 };
+use imedge_app::management::MetricStoreInfo;
 use imedge_app::node::NodeInfo;
-use imedge_app::peer::Strict;
+use imedge_app::peer::{PeerIdentity, Role, Strict};
+use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Request, Response};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::config::{Config, MeshSection};
@@ -135,6 +144,126 @@ pub fn link_tls(
         });
     }
     peer_tls_with(crypto_provider(), &domains, chain, key).map_err(|e| e.to_string())
+}
+
+/// The methods of the compat RPC that the peer links serve, those Icinga Web 2 calls through the
+/// hub. A method the compat RPC gains later, such as an administrative one, reaches the links only
+/// once it is named here.
+pub const OVER_LINKS: &[&str] = &[
+    "node.getIdentifier",
+    "node.getName",
+    "node.getUuid",
+    "node.getAvailableMethods",
+    "node.getFeatures",
+    "node.getConnections",
+    "node.getSettings",
+    "node.listListeners",
+    "metrics.getStores",
+    "rrd.pending",
+    "rrd.first",
+    "rrd.last",
+    "rrd.graph",
+    "rrd.data",
+    "rrd.calculate",
+    "rrd.flush",
+    "rrd.forget",
+    "rrd.flushAndForget",
+    "rrd.delete",
+    "metricStore.getFilesScheduledForDeletion",
+    "metricStore.scheduleForDeletion",
+];
+
+/// The methods of [`OVER_LINKS`] that change a metric store: over a link, only the node's own
+/// hubs, the peers of `[mesh.peers]`, may call them (the maintainer, 2026-11-24).
+pub const HUBS_ONLY: &[&str] = &[
+    "rrd.flush",
+    "rrd.forget",
+    "rrd.flushAndForget",
+    "rrd.delete",
+    "metricStore.scheduleForDeletion",
+];
+
+/// The handlers of one namespace of the compat RPC, as a namespace of the mesh: the methods of
+/// [`OVER_LINKS`] in it, those of [`HUBS_ONLY`] to `hubs` alone.
+struct CompatNamespace {
+    rpc: Arc<CompatRpc>,
+    namespace: &'static str,
+    hubs: Vec<Uuid>,
+}
+
+impl CompatNamespace {
+    fn serves(&self, method: &str) -> bool {
+        OVER_LINKS.contains(&method)
+            && method
+                .split_once('.')
+                .is_some_and(|(namespace, _)| namespace == self.namespace)
+    }
+}
+
+impl Namespace for CompatNamespace {
+    fn methods(&self) -> Vec<String> {
+        CompatRpc::available_methods()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| self.serves(name))
+            .collect()
+    }
+
+    fn describe(&self, method: &str) -> Value {
+        CompatRpc::available_methods()
+            .remove(method)
+            .unwrap_or(Value::Null)
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        if !self.serves(&request.method) {
+            let message = format!("Method not found: {}", request.method);
+            return request.fail(METHOD_NOT_FOUND, &message);
+        }
+        self.rpc.answer(request)
+    }
+
+    fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
+        if HUBS_ONLY.contains(&request.method.as_str()) && !self.hubs.contains(&peer.node) {
+            let refused = format!(
+                "{} is the node's own hub's alone, which {} is not",
+                request.method, peer.node
+            );
+            return request.fail(CALL_REFUSED, &refused);
+        }
+        self.call(request)
+    }
+}
+
+/// Serves the compat RPC over the peer links of `mesh`: the methods of [`OVER_LINKS`] to the peers
+/// that hold the peer role, as the PHP hub does, those of [`HUBS_ONLY`] to `hubs` alone, and the
+/// metric stores `stores` as nodes the mesh answers for, so that the hub routes their requests to
+/// this node. The mesh answers a request itself only where it is for the node or one of these
+/// stores, so the compat RPC passes nothing on for a peer.
+///
+/// # Panics
+/// When a namespace other than the PHP-hub adapter's own `node` stood under one of these names
+/// already: two adapters would then share a namespace, and one would silently lose its methods.
+pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo], hubs: &[Uuid]) {
+    let namespaces: std::collections::BTreeSet<&'static str> = OVER_LINKS
+        .iter()
+        .filter_map(|method| method.split_once('.').map(|(namespace, _)| namespace))
+        .collect();
+    for namespace in namespaces {
+        let handlers = CompatNamespace {
+            rpc: rpc.clone(),
+            namespace,
+            hubs: hubs.to_vec(),
+        };
+        let replaced = mesh.offer(namespace, Role::Peer, Arc::new(handlers));
+        assert!(
+            replaced.is_none() || namespace == "node",
+            "the namespace {namespace} of the peer links is taken already"
+        );
+    }
+    for store in stores {
+        mesh.answer_for(store.uuid, store.path.display().to_string());
+    }
 }
 
 /// Whether the certificate `der` names the node `node`, by its URI or its common name.

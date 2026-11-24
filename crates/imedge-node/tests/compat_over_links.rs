@@ -1,0 +1,421 @@
+//! The compat RPC over the peer links as the composition root wires it: an edge node answers the
+//! calls Icinga Web 2 sends through a hub, for the node and for its metric stores, from the same
+//! handlers as on its local socket, and only to a peer that holds the peer role. A Rust node
+//! stands in for the PHP hub: its own compat RPC passes the calls on over its link to the edge
+//! node, as the PHP hub passes them on (API-icinga-via-compat-adapter,
+//! ARC-php-hub-rows-in-adapter §3, SEC-mtls-node-identity-roles §4).
+//!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespaces `node`,
+//! `metrics`, `rrd`, and `metricStore`, the routing of a request by its target, and the worker
+//! processes a node names in its routing answer.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use imedge_adapter_compat::CompatRpc;
+use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods};
+use imedge_adapter_php_hub::trust::TransitionMode;
+use imedge_app::management::{
+    ManagementError, MetricStoreInfo, MetricStoreManagement, RrdFileEntry, RrdtoolOutput, Summary,
+};
+use imedge_app::node::{NodeInfo, NodeManagement, PeerLinks, RemoteError};
+use imedge_app::peer::{PeerIdentity, Role, Roles};
+use imedge_contract_tests::case::{Suite, default_dir};
+use imedge_contract_tests::run;
+use imedge_domain::{NodeIdentity, NodeRole};
+use imedge_node::peer_links::serve_compat;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const EDGE: Uuid = Uuid::from_u128(0xe1e1_e1e1_e1e1_4e1e_8e1e_e1e1_e1e1_e1e1);
+const HUB: Uuid = Uuid::from_u128(0xa0a0_a0a0_a0a0_4a0a_8a0a_a0a0_a0a0_a0a0);
+const STORE: Uuid = Uuid::from_u128(0x5050_5050_5050_4505_8505_5050_5050_5050);
+const HOST: &str = "edge.example.com";
+
+/// The metric store `STORE` of the edge node: it answers `rrd.last` with 9 and holds no file
+/// scheduled for deletion.
+struct OneStore;
+
+impl MetricStoreManagement for OneStore {
+    fn stores(&self) -> Vec<MetricStoreInfo> {
+        vec![MetricStoreInfo {
+            uuid: STORE,
+            name: "snmp".into(),
+            path: PathBuf::from("/var/lib/imedge/metrics"),
+        }]
+    }
+    fn flush(&self, _: Uuid, _: &str) -> Result<(), ManagementError> {
+        Ok(())
+    }
+    fn forget(&self, _: Uuid, _: &str) -> Result<bool, ManagementError> {
+        Ok(false)
+    }
+    fn delete(&self, _: Uuid, _: &str) -> Result<(), ManagementError> {
+        Ok(())
+    }
+    fn pending(&self, _: Uuid, _: &str) -> Result<Vec<String>, ManagementError> {
+        Ok(Vec::new())
+    }
+    fn first(&self, _: Uuid, _: &str, _: u32) -> Result<i64, ManagementError> {
+        Ok(7)
+    }
+    fn last(&self, _: Uuid, _: &str) -> Result<i64, ManagementError> {
+        Ok(9)
+    }
+    fn graph(&self, _: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+        Err(ManagementError::Refused("no graph in this test".into()))
+    }
+    fn export(&self, _: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+        Err(ManagementError::Refused("no export in this test".into()))
+    }
+    fn summarize(
+        &self,
+        _: Uuid,
+        _: &[String],
+        _: &[String],
+        _: i64,
+        _: i64,
+    ) -> Result<Vec<Summary>, ManagementError> {
+        Ok(Vec::new())
+    }
+    fn schedule_deletion(&self, _: Uuid, _: Vec<RrdFileEntry>) -> Result<(), ManagementError> {
+        Ok(())
+    }
+    fn scheduled_deletions(&self, _: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError> {
+        Ok(Vec::new())
+    }
+}
+
+/// A node that holds no metric store, as the stand-in hub.
+struct NoStore;
+
+impl MetricStoreManagement for NoStore {
+    fn stores(&self) -> Vec<MetricStoreInfo> {
+        Vec::new()
+    }
+    fn flush(&self, store: Uuid, _: &str) -> Result<(), ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn forget(&self, store: Uuid, _: &str) -> Result<bool, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn delete(&self, store: Uuid, _: &str) -> Result<(), ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn pending(&self, store: Uuid, _: &str) -> Result<Vec<String>, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn first(&self, store: Uuid, _: &str, _: u32) -> Result<i64, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn last(&self, store: Uuid, _: &str) -> Result<i64, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn graph(&self, store: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn export(&self, store: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn summarize(
+        &self,
+        store: Uuid,
+        _: &[String],
+        _: &[String],
+        _: i64,
+        _: i64,
+    ) -> Result<Vec<Summary>, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn schedule_deletion(&self, store: Uuid, _: Vec<RrdFileEntry>) -> Result<(), ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+    fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError> {
+        Err(ManagementError::NoSuchStore(store))
+    }
+}
+
+fn info(uuid: Uuid, name: &str) -> Arc<NodeInfo> {
+    Arc::new(NodeInfo {
+        identity: NodeIdentity {
+            uuid,
+            name: name.into(),
+        },
+        host: HOST.into(),
+        role: NodeRole::Edge,
+        listeners: Vec::new(),
+        connections: Vec::new(),
+    })
+}
+
+fn mesh(myself: Uuid, name: &str) -> Mesh {
+    Mesh::new(MeshSettings {
+        myself,
+        tls: None,
+        policy: TransitionMode::new(true),
+        methods: Methods::for_node(info(myself, name)),
+    })
+}
+
+/// The edge node and the stand-in hub, linked; the edge node takes the hub for a holder of
+/// `roles`. The hub's compat RPC passes its calls on over the link, and the runtime of both
+/// meshes runs on a thread of its own until the pair is dropped.
+struct Linked {
+    hub: Arc<CompatRpc>,
+    port: Arc<MeshPeerLinks>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    driver: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for Linked {
+    fn drop(&mut self) {
+        let _ = self.stop.take().map(|stop| stop.send(()));
+        let _ = self.driver.take().map(thread::JoinHandle::join);
+    }
+}
+
+fn linked(roles: &[Role]) -> Linked {
+    linked_as(roles, &[HUB])
+}
+
+/// As [`linked`], with `hubs` as the peers of the edge node's `[mesh.peers]`.
+fn linked_as(roles: &[Role], hubs: &[Uuid]) -> Linked {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (edge, hub) = (mesh(EDGE, "edge"), mesh(HUB, "hub"));
+    let edge_links: Arc<dyn PeerLinks> =
+        Arc::new(MeshPeerLinks::new(edge.clone(), runtime.handle().clone()));
+    let edge_rpc = Arc::new(CompatRpc::new(Arc::new(NodeManagement::new(
+        info(EDGE, "edge"),
+        Arc::new(OneStore),
+        Some(edge_links),
+    ))));
+    serve_compat(&edge, &edge_rpc, &OneStore.stores(), hubs);
+    let port = Arc::new(MeshPeerLinks::new(hub.clone(), runtime.handle().clone()));
+    let hub_rpc = Arc::new(CompatRpc::new(Arc::new(NodeManagement::new(
+        info(HUB, "hub"),
+        Arc::new(NoStore),
+        Some(port.clone()),
+    ))));
+    let roles = Roles::of(roles);
+    runtime.block_on(async {
+        let (one, other) = tokio::io::duplex(1 << 20);
+        let (at_edge, at_hub) = tokio::join!(
+            edge.join(one, PeerIdentity { node: HUB, roles }),
+            hub.join(
+                other,
+                PeerIdentity {
+                    node: EDGE,
+                    roles: Roles::of(&[Role::Peer]),
+                }
+            ),
+        );
+        at_edge.unwrap();
+        at_hub.unwrap();
+    });
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let driver = thread::spawn(move || {
+        runtime.block_on(async {
+            let _ = stopped.await;
+        });
+    });
+    Linked {
+        hub: hub_rpc,
+        port,
+        stop: Some(stop),
+        driver: Some(driver),
+    }
+}
+
+/// Serves `rpc` on a local socket of its own while `test` runs with the socket's path; the
+/// socket stops when `test` fails, too.
+fn serving(rpc: &Arc<CompatRpc>, name: &str, test: impl FnOnce(&PathBuf)) {
+    let dir = std::env::temp_dir().join(format!("imedge-over-links-{name}-{}", std::process::id()));
+    let socket = dir.join("node.sock");
+    let stop = AtomicBool::new(false);
+    thread::scope(|s| {
+        let server = s.spawn(|| rpc.clone().serve(&socket, &stop));
+        while !socket.exists() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&socket)));
+        stop.store(true, Ordering::Release);
+        server.join().unwrap().unwrap();
+        if let Err(failed) = tested {
+            std::panic::resume_unwind(failed);
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The methods of the namespace `node` that Icinga Web 2 calls and the compat RPC offers, and
+/// `metrics.getStores`; the change stream's are the change stream ticket's.
+const METHODS: &[&str] = &[
+    "metrics.getStores",
+    "node.getIdentifier",
+    "node.getName",
+    "node.getAvailableMethods",
+    "node.getFeatures",
+    "node.getConnections",
+    "node.getSettings",
+    "node.listListeners",
+];
+
+// Criterion 1 of the ticket for Icinga Web 2 at the PHP hub, without the PHP hub: every case of
+// these methods that names a target, sent to the hub's local socket with the edge node as the
+// target, answers as the case records.
+// Verifies: API-icinga-via-compat-adapter, ARC-php-hub-rows-in-adapter
+#[test]
+fn the_node_methods_answer_through_the_hub_as_the_contract_records() {
+    let methods: Vec<String> = METHODS.iter().map(|m| (*m).to_owned()).collect();
+    let suite = Suite::load(&default_dir())
+        .unwrap()
+        .only(&methods)
+        .targeted();
+    for method in METHODS {
+        assert!(
+            suite.cases.iter().any(|c| c.method == *method),
+            "{method} has a case with a target"
+        );
+    }
+    let pair = linked(&[Role::Peer]);
+    let vars: BTreeMap<String, Value> = [
+        ("node", json!(EDGE.to_string())),
+        ("name", json!("edge")),
+        ("fqdn", json!(HOST)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value))
+    .collect();
+    serving(&pair.hub, "contract", |socket| {
+        let outcomes = run::run(socket, &suite, &vars);
+        let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
+        assert!(failed.is_empty(), "{failed:#?}");
+        assert_eq!(outcomes.len(), suite.cases.len());
+    });
+}
+
+// Criterion 2 of the ticket for Icinga Web 2 at the PHP hub: the hub learns the edge node's
+// metric store from its routing answer, and a request for the store reaches the edge node.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[test]
+fn the_hub_routes_a_request_for_a_metric_store_to_the_edge_node() {
+    let pair = linked(&[Role::Peer]);
+    let last = pair
+        .port
+        .call(STORE, "rrd.last", r#"{"file": "a.rrd"}"#)
+        .unwrap();
+    assert_eq!(last, "9");
+    let scheduled = pair
+        .port
+        .call(STORE, "metricStore.getFilesScheduledForDeletion", "null")
+        .unwrap();
+    assert_eq!(scheduled, "[]");
+    let stores = pair.port.call(EDGE, "metrics.getStores", "null").unwrap();
+    let stores: Value = serde_json::from_str(&stores).unwrap();
+    assert_eq!(stores[STORE.to_string()]["name"], json!("snmp"));
+    // The edge node lists the hub beside its store, as a PHP node behind a hub does.
+    let connections = pair.port.call(EDGE, "node.getConnections", "null").unwrap();
+    let connected = |node: Uuid, address: &str| {
+        let peer = node.to_string();
+        json!({"peerIdentifier": peer, "peerAddress": address, "state": "connected"})
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&connections).unwrap(),
+        json!({
+            HUB.to_string(): connected(HUB, &HUB.to_string()),
+            STORE.to_string(): connected(STORE, "/var/lib/imedge/metrics"),
+        })
+    );
+}
+
+// Criterion 3 of the ticket for Icinga Web 2 at the PHP hub: a peer without the peer role is
+// refused every method of these namespaces with the code of a refused call; the admin role alone
+// does not imply it. With the peer role, no administrative method of the PHP node is reachable.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn a_peer_without_the_peer_role_is_refused_the_compat_namespaces() {
+    for roles in [&[][..], &[Role::Admin], &[Role::Control]] {
+        let pair = linked(roles);
+        for (target, method, params) in [
+            (EDGE, "node.getName", "null"),
+            (EDGE, "node.getIdentifier", "null"),
+            (EDGE, "metrics.getStores", "null"),
+            (STORE, "rrd.last", r#"{"file": "a.rrd"}"#),
+            (STORE, "rrd.delete", r#"{"file": "a.rrd"}"#),
+            (STORE, "metricStore.getFilesScheduledForDeletion", "null"),
+        ] {
+            match pair.port.call(target, method, params) {
+                Err(RemoteError::Failed { code, .. }) => {
+                    assert_eq!(code, CALL_REFUSED, "{roles:?} {method}");
+                }
+                other => panic!("{roles:?} {method}: {other:?}"),
+            }
+        }
+    }
+    let pair = linked(&[Role::Peer]);
+    let available = pair
+        .port
+        .call(EDGE, "node.getAvailableMethods", "null")
+        .unwrap();
+    let available: Value = serde_json::from_str(&available).unwrap();
+    for method in [
+        "node.enableFeature",
+        "node.wait",
+        "node.connect",
+        "node.listen",
+        "node.addTrustedCa",
+        "node.restart",
+        "metrics.createStore",
+        "metrics.deleteStore",
+        "ca.sign",
+    ] {
+        assert!(
+            matches!(
+                pair.port.call(EDGE, method, "null"),
+                Err(RemoteError::Failed { .. })
+            ),
+            "{method} is refused"
+        );
+        assert!(available.get(method).is_none(), "{method} is listed");
+    }
+}
+
+// The maintainer's decision of 2026-11-24 in the review of the ticket for Icinga Web 2 at the PHP
+// hub: over a link, the methods that change a metric store are the node's own hub's alone, the
+// peers of [mesh.peers]; another peer with the peer role is refused, and may still read.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn only_the_nodes_own_hub_changes_a_metric_store_over_a_link() {
+    const CHANGES: [(&str, &str); 5] = [
+        ("rrd.flush", r#"{"file": "a.rrd"}"#),
+        ("rrd.forget", r#"{"file": "a.rrd"}"#),
+        ("rrd.flushAndForget", r#"{"file": "a.rrd"}"#),
+        ("rrd.delete", r#"{"file": "a.rrd"}"#),
+        ("metricStore.scheduleForDeletion", r#"{"rrdFiles": []}"#),
+    ];
+    let configured = linked_as(&[Role::Peer], &[HUB]);
+    for (method, params) in CHANGES {
+        assert!(
+            configured.port.call(STORE, method, params).is_ok(),
+            "{method} of the configured hub"
+        );
+    }
+    let other = linked_as(&[Role::Peer], &[Uuid::from_u128(0x0bad)]);
+    for (method, params) in CHANGES {
+        match other.port.call(STORE, method, params) {
+            Err(RemoteError::Failed { code, .. }) => assert_eq!(code, CALL_REFUSED, "{method}"),
+            refused => panic!("{method} of another peer: {refused:?}"),
+        }
+    }
+    assert_eq!(
+        other.port.call(STORE, "rrd.last", r#"{"file": "a.rrd"}"#),
+        Ok("9".into())
+    );
+}

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
-use imedge_app::management::MetricStoreInfo;
+use imedge_app::management::{MetricStoreInfo, MetricStoreManagement};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
 use imedge_app::{Job, MetricQueue, RunError, WriterCounters};
@@ -121,6 +121,20 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         .map(|links| links.port() as Arc<dyn imedge_app::node::PeerLinks>);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     let compat = Arc::new(CompatRpc::new(node));
+    if let Some(links) = &peer_links {
+        // The node's own hubs are the peers it connects to itself.
+        let hubs: Vec<uuid::Uuid> = config
+            .mesh
+            .iter()
+            .flat_map(|mesh| mesh.peers.values().copied())
+            .collect();
+        crate::peer_links::serve_compat(
+            &links.mesh,
+            &compat,
+            &MetricStoreManagement::stores(&*stores),
+            &hubs,
+        );
+    }
 
     let interval = if config.has_bench() {
         BENCH_STATS_INTERVAL

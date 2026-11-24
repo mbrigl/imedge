@@ -613,6 +613,7 @@ dependencies = [
  "imedge-adapter-systemd",
  "imedge-adapter-tcp",
  "imedge-app",
+ "imedge-contract-tests",
  "imedge-domain",
  "imedge-wire",
  "rustls",
