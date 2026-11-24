@@ -400,8 +400,9 @@ fn the_test_walk_of_each_profile_is_classified_to_it_and_feeds_every_scenario_it
 
 /// The excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/`, the profile each
 /// is classified to, and the scenarios that yield records or measurements on it. The walk of the
-/// FortiGate types its sysObjectID as an octet string, and the walk `_generic-ups` makes one up,
-/// so both fall to the profile generic.
+/// FortiGate types its sysObjectID as an octet string, and the walks `_generic-ups`,
+/// `_generic-lldp`, `_generic-ospf`, and `_generic-ucd*` make one up, so they fall to the profile
+/// generic, as does `aos-lldp` of Alcatel-Lucent, a family without a profile.
 const DATADOG: &[(&str, &str, &[&str])] = &[
     (
         "cisco-nexus",
@@ -412,8 +413,16 @@ const DATADOG: &[(&str, &str, &[&str])] = &[
             "physical-entities",
         ],
     ),
-    ("arista-switch", "arista-eos", &["processor-load"]),
-    ("aruba-cx-switch", "aruba-aos-cx", &["processor-load"]),
+    (
+        "arista-switch",
+        "arista-eos",
+        &["processor-load", "ospf-neighbours"],
+    ),
+    (
+        "aruba-cx-switch",
+        "aruba-aos-cx",
+        &["processor-load", "ospf-neighbours"],
+    ),
     (
         "mikrotik-router",
         "mikrotik-routeros",
@@ -428,6 +437,29 @@ const DATADOG: &[(&str, &str, &[&str])] = &[
     ("_generic-ups", "generic", &["ups-battery", "ups-output"]),
     ("generic-ups", "ups", &[]),
     ("huawei-routers", "huawei-vrp", &[]),
+    ("_generic-lldp", "generic", &["lldp-neighbours"]),
+    ("aos-lldp", "generic", &["lldp-neighbours"]),
+    ("cisco-cdp-lldp", "cisco-ios", &["lldp-neighbours"]),
+    (
+        "_generic-ospf",
+        "generic",
+        &["ospf-neighbours", "ospf-interfaces"],
+    ),
+    (
+        "_generic-ucd",
+        "generic",
+        &["ucd-memory", "ucd-load", "ucd-cpu"],
+    ),
+    (
+        "_generic-ucd-base",
+        "generic",
+        &["ucd-memory", "ucd-load", "ucd-cpu"],
+    ),
+    (
+        "_generic-ucd-cpu-mem",
+        "generic",
+        &["ucd-memory", "ucd-load"],
+    ),
 ];
 
 // Verifies: ARC-protocol-neutral-scenarios
@@ -663,4 +695,166 @@ fn the_profile_generic_selects_the_nine_scenarios_of_the_php_node_alone() {
         ]
     );
     assert!(generic.variants.is_empty());
+}
+
+/// The key of each record of the scenario on the walk and the instance of each measured
+/// instance, one line each, without the values.
+fn instances(name: &str, walk: &RecordedWalk) -> Vec<String> {
+    let scenario = Scenario::defined(name).unwrap();
+    let Request::Snmp(request) = &scenario.source.request else {
+        panic!("{name} is no SNMP scenario");
+    };
+    let raw = walk.answer(request);
+    let mut lines: Vec<String> = scenario
+        .records(&raw)
+        .iter()
+        .map(|r| {
+            let key: Vec<String> = r.key.iter().map(|(n, v)| format!("{n}={v}")).collect();
+            format!("{} {}", r.kind, key.join(" "))
+        })
+        .collect();
+    let target = "192.0.2.100:161".parse().unwrap();
+    let (measurements, _) =
+        scenario.record(target, &raw, SystemTime::now(), &mut EventState::default());
+    for m in measurements {
+        let line = format!("{}[{}]", m.metric, m.instance.as_deref().unwrap_or(""));
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+/// Datadog's walks of the standard MIBs: each new scenario reads its rows by the index of its MIB,
+/// lldpRemTable by time mark, local port, and remote index, ospfNbrTable and ospfIfTable by
+/// address and address-less index, laTable by laIndex. A record of LLDP is keyed by the local port
+/// and the remote index alone, without the time mark (the maintainer's decision of 2026-11-24);
+/// one of OSPF by the routing instance besides the index, default in the default context.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn the_walks_of_datadog_yield_the_rows_of_the_standard_mibs_by_the_index_of_their_mib() {
+    for (file, scenario, expected) in DATADOG_STANDARD {
+        let walk = walk_at(&format!("datadog/{file}.snmprec"));
+        // A walk of a family with a profile: the profile picks the scenario by its probe. The
+        // others classify as generic, which runs none of them, so the scenario replays them
+        // directly.
+        let profile = Profiles::embedded()
+            .classify(&identity_of(&walk))
+            .name
+            .clone();
+        if profile != "generic" {
+            assert!(
+                selected_on(&profile, &walk).iter().any(|s| s == scenario),
+                "{file}: {profile} does not select {scenario}"
+            );
+        }
+        assert_eq!(instances(scenario, &walk), *expected, "{file}: {scenario}");
+    }
+}
+
+const DATADOG_STANDARD: &[(&str, &str, &[&str])] = &[
+    (
+        "_generic-lldp",
+        "lldp-neighbours",
+        &[
+            "lldp_neighbour local_port=15 remote_index=17",
+            "lldp_neighbour local_port=18 remote_index=24",
+        ],
+    ),
+    (
+        "aos-lldp",
+        "lldp-neighbours",
+        &[
+            "lldp_neighbour local_port=1 remote_index=216",
+            "lldp_neighbour local_port=2 remote_index=221",
+            "lldp_neighbour local_port=4 remote_index=218",
+            "lldp_neighbour local_port=5 remote_index=214",
+            "lldp_neighbour local_port=6 remote_index=223",
+            "lldp_neighbour local_port=7 remote_index=220",
+            "lldp_neighbour local_port=8 remote_index=222",
+            "lldp_neighbour local_port=9 remote_index=213",
+            "lldp_neighbour local_port=11 remote_index=217",
+            "lldp_neighbour local_port=12 remote_index=219",
+            "lldp_neighbour local_port=22 remote_index=210",
+            "lldp_neighbour local_port=23 remote_index=209",
+            "lldp_neighbour local_port=50 remote_index=1",
+        ],
+    ),
+    (
+        "cisco-cdp-lldp",
+        "lldp-neighbours",
+        &["lldp_neighbour local_port=7 remote_index=1"],
+    ),
+    (
+        "_generic-ospf",
+        "ospf-neighbours",
+        &[
+            "ospf_neighbour routing_instance=default address=153.137.11.77 address_less_index=23",
+            "ospf_neighbour routing_instance=default address=185.206.44.173 address_less_index=20",
+            "ospf_neighbour[default/153.137.11.77/23]",
+            "ospf_neighbour[default/185.206.44.173/20]",
+        ],
+    ),
+    (
+        "_generic-ospf",
+        "ospf-interfaces",
+        &[
+            "ospf_interface routing_instance=default address=153.137.11.77 address_less_interface=23",
+            "ospf_interface routing_instance=default address=185.206.44.173 address_less_interface=20",
+            "ospf_interface[default/153.137.11.77/23]",
+            "ospf_interface[default/185.206.44.173/20]",
+        ],
+    ),
+    (
+        "arista-switch",
+        "ospf-neighbours",
+        &[
+            "ospf_neighbour routing_instance=default address=192.29.116.26 address_less_index=0",
+            "ospf_neighbour[default/192.29.116.26/0]",
+        ],
+    ),
+    (
+        "aruba-cx-switch",
+        "ospf-neighbours",
+        &[
+            "ospf_neighbour routing_instance=default address=192.29.116.26 address_less_index=0",
+            "ospf_neighbour[default/192.29.116.26/0]",
+        ],
+    ),
+    ("_generic-ucd", "ucd-memory", &["ucd_memory[]"]),
+    ("_generic-ucd", "ucd-load", &["ucd_load[0]", "ucd_load[1]"]),
+    ("_generic-ucd", "ucd-cpu", &["ucd_cpu[]"]),
+    ("_generic-ucd-base", "ucd-memory", &["ucd_memory[]"]),
+    ("_generic-ucd-base", "ucd-load", &["ucd_load[0]"]),
+    ("_generic-ucd-base", "ucd-cpu", &["ucd_cpu[]"]),
+    ("_generic-ucd-cpu-mem", "ucd-memory", &["ucd_memory[]"]),
+    ("_generic-ucd-cpu-mem", "ucd-load", &["ucd_load[1]"]),
+    ("_generic-ucd-cpu-mem", "ucd-cpu", &[]),
+];
+
+/// Datadog's walk `cisco-nexus` answers the probe of cisco-enhanced-mempool, so a Nexus picks it,
+/// but indexes its four rows of cempMemPoolTable by one sub-identifier where the MIB has two,
+/// entPhysicalIndex and cempMemPoolIndex: no row decodes, and the scenario yields nothing rather
+/// than a pool of a wrong entity. Which index a real Nexus serves is a device check of the profile.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn the_mempool_rows_of_datadogs_nexus_have_one_index_part_where_the_mib_has_two() {
+    let walk = walk_at("datadog/cisco-nexus.snmprec");
+    assert!(selected_on("cisco-nx-os", &walk).contains(&"cisco-enhanced-mempool".to_owned()));
+    let scenario = Scenario::defined("cisco-enhanced-mempool").unwrap();
+    let Request::Snmp(request) = &scenario.source.request else {
+        unreachable!("cisco-enhanced-mempool is an SNMP scenario")
+    };
+    let raw = walk.answer(request);
+    let rows: Vec<&str> = raw.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        rows,
+        [
+            "1.3.6.1.4.1.9.9.221.1.1.1.1.7.1",
+            "1.3.6.1.4.1.9.9.221.1.1.1.1.8.1",
+            "1.3.6.1.4.1.9.9.221.1.1.1.1.18.1",
+            "1.3.6.1.4.1.9.9.221.1.1.1.1.20.1",
+        ]
+    );
+    assert!(instances("cisco-enhanced-mempool", &walk).is_empty());
 }
