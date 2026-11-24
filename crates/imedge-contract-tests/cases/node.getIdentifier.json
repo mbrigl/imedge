@@ -2,6 +2,7 @@
   "cases": [
     {
       "capture": {
+        "fqdn": "/result/fqdn",
         "name": "/result/name",
         "node": "/result/uuid"
       },
@@ -15,7 +16,7 @@
       "response": {
         "jsonrpc": "2.0",
         "result": {
-          "fqdn": "",
+          "fqdn": "${fqdn}",
           "name": "${name}",
           "uuid": "${node}"
         }
@@ -38,7 +39,7 @@
       "response": {
         "jsonrpc": "2.0",
         "result": {
-          "fqdn": "${name}",
+          "fqdn": "${fqdn}",
           "name": "${name}",
           "uuid": "${node}"
         }

@@ -6,6 +6,8 @@ The node, MariaDB with the central schema, and snmpsim run as processes in the D
 as the baseline benchmark runs them (`bench/baseline.py`, whose services this script reuses).
 When the node is ready, the script prints the socket and the fixture variables as arguments of
 `cargo run -p imedge-contract-tests --bin imedge-contract -- run|record`, and waits for Ctrl-C.
+A run against this node adds `--php`, so that a case that deviates from the PHP node on purpose
+expects the PHP node's response its deviation records and is reported as deviating.
 `--php` names the clones of the PHP repositories at the commits of `bench/php-node.json`, with
 their vendor directories, as the baseline benchmark fetches them.
 

@@ -1,8 +1,10 @@
 //! `imedge-contract run|record --socket <path> [--var name=value]... [--cases <dir>]
-//! [--methods <prefix>,...]`
+//! [--methods <prefix>,...] [--php]`
 //!
 //! `run` asks the socket every case and reports each that differs from its recorded response;
-//! it exits with 1 when one does. `record` writes the answers into the case files instead.
+//! it exits with 1 when one does. With `--php` the socket is a PHP node's: a case with a
+//! deviation expects the PHP node's response the deviation records, and is reported as
+//! `deviates` where it gets it. `record` writes the answers into the case files instead.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,7 +15,7 @@ use imedge_contract_tests::run;
 use serde_json::Value;
 
 const USAGE: &str = "usage: imedge-contract run|record --socket <path> [--var name=value]... \
-                     [--cases <dir>] [--methods <prefix>,...]";
+                     [--cases <dir>] [--methods <prefix>,...] [--php]";
 
 fn main() -> ExitCode {
     match main_result() {
@@ -29,8 +31,12 @@ fn main_result() -> Result<ExitCode, String> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().ok_or(USAGE)?;
     let (mut socket, mut dir, mut vars) = (None, default_dir(), BTreeMap::new());
-    let mut prefixes = Vec::new();
+    let (mut prefixes, mut against) = (Vec::new(), run::Against::Correct);
     while let Some(arg) = args.next() {
+        if arg == "--php" {
+            against = run::Against::Php;
+            continue;
+        }
         let value = args.next().ok_or(USAGE)?;
         match arg.as_str() {
             "--socket" => socket = Some(PathBuf::from(value)),
@@ -46,13 +52,16 @@ fn main_result() -> Result<ExitCode, String> {
     let socket = socket.ok_or(USAGE)?;
     let suite = Suite::load(&dir)?.only(&prefixes);
     let outcomes = match mode.as_str() {
-        "run" => run::run(&socket, &suite, &vars),
+        "run" => run::run_at(&socket, &suite, &vars, run::now(), against),
         "record" => run::record(&socket, &suite, &vars)?,
         _ => return Err(USAGE.to_owned()),
     };
-    let mut failed = 0;
+    let (mut failed, mut deviating) = (0, 0);
     for outcome in &outcomes {
-        if outcome.failures.is_empty() {
+        if outcome.deviates {
+            deviating += 1;
+            println!("deviates {}", outcome.case);
+        } else if outcome.failures.is_empty() {
             println!("ok    {}", outcome.case);
         } else {
             failed += 1;
@@ -65,7 +74,10 @@ fn main_result() -> Result<ExitCode, String> {
             }
         }
     }
-    println!("{} cases, {failed} failed", outcomes.len());
+    println!(
+        "{} cases, {failed} failed, {deviating} deviate as recorded",
+        outcomes.len()
+    );
     Ok(if failed == 0 {
         ExitCode::SUCCESS
     } else {

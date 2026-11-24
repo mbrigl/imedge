@@ -57,6 +57,32 @@ pub struct Case {
     pub timeout: u64,
     /// The response is written by hand, as a structure in own words, and a recording keeps it.
     pub hand_written: bool,
+    /// Where the PHP node answers with an upstream defect: the case holds the correct answer as
+    /// its response, and the deviation why and what the PHP node answers. A recording keeps both.
+    pub deviation: Option<Deviation>,
+}
+
+/// A deliberate deviation of a case from the PHP node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deviation {
+    /// Why the case holds another answer than the PHP node's.
+    pub why: String,
+    /// The response the PHP node gives.
+    pub php: Value,
+    /// The places of `php` compared by kind, as `vary` of a case; none by default, since the
+    /// case's own rules describe its correct answer.
+    pub vary: Vec<(String, String)>,
+}
+
+impl Deviation {
+    /// Whether the PHP node answers with an error.
+    pub fn outcome(&self) -> Outcome {
+        if self.php.get("error").is_some() {
+            Outcome::Error
+        } else {
+            Outcome::Success
+        }
+    }
 }
 
 impl Case {
@@ -65,16 +91,26 @@ impl Case {
     /// # Errors
     /// On a variable without a value, or a pointer or kind the matcher does not know.
     pub fn rules(&self, vars: &BTreeMap<String, Value>) -> Result<Vec<Rule>, String> {
-        self.vary
-            .iter()
-            .map(|(pointer, kind)| {
-                Rule::new(
-                    &interpolate_pointer(pointer, vars)?,
-                    &interpolate(kind, vars)?,
-                )
-            })
-            .collect()
+        rules_of(&self.vary, vars)
     }
+}
+
+/// The rules of a `vary` list, the variables in their pointers and kinds replaced.
+///
+/// # Errors
+/// On a variable without a value, or a pointer or kind the matcher does not know.
+pub fn rules_of(
+    vary: &[(String, String)],
+    vars: &BTreeMap<String, Value>,
+) -> Result<Vec<Rule>, String> {
+    vary.iter()
+        .map(|(pointer, kind)| {
+            Rule::new(
+                &interpolate_pointer(pointer, vars)?,
+                &interpolate(kind, vars)?,
+            )
+        })
+        .collect()
 }
 
 /// Replaces each `${name}` in a JSON pointer by the text of the variable, escaped as one
@@ -193,7 +229,28 @@ fn case_of(method: &str, value: &Value) -> Result<Case, String> {
             .map(str::to_owned),
         timeout: value.get("timeout").and_then(Value::as_u64).unwrap_or(30),
         hand_written: value.get("handWritten").and_then(Value::as_bool) == Some(true),
+        deviation: match value.get("deviation") {
+            None => None,
+            Some(deviation) => Some(deviation_of(deviation, &at)?),
+        },
         name,
+    })
+}
+
+fn deviation_of(value: &Value, at: &str) -> Result<Deviation, String> {
+    let why = value
+        .get("why")
+        .and_then(Value::as_str)
+        .filter(|why| !why.trim().is_empty())
+        .ok_or_else(|| format!("{at}: a deviation must say 'why'"))?;
+    let php = value
+        .get("php")
+        .cloned()
+        .ok_or_else(|| format!("{at}: a deviation must hold the PHP node's response as 'php'"))?;
+    Ok(Deviation {
+        why: why.to_owned(),
+        php,
+        vary: string_pairs(value.get("vary"), at)?,
     })
 }
 

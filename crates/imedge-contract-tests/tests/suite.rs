@@ -12,7 +12,7 @@ use std::thread;
 
 use imedge_contract_tests::case::{Outcome, Suite, default_dir, substitute};
 use imedge_contract_tests::matcher::is_stream_id;
-use imedge_contract_tests::run;
+use imedge_contract_tests::run::{self, Against};
 use imedge_contract_tests::wire::{frame, unframe};
 use serde_json::{Value, json};
 
@@ -211,6 +211,7 @@ fn replay_vars() -> BTreeMap<String, Value> {
     for (name, value) in [
         ("node", json!("0d8b1c6e-0000-4000-8000-000000000001")),
         ("name", json!("replay-node")),
+        ("fqdn", json!("replay-node.example.com")),
         ("store", json!("0d8b1c6e-0000-4000-8000-000000000002")),
         ("position", json!("1700000000000-0")),
         ("last", json!("1700000000000-5")),
@@ -318,7 +319,7 @@ fn fixture() -> BTreeMap<String, Value> {
 /// The outcomes of a run against a replaying node.
 fn replay(suite: &Suite, replace: Vec<(usize, Value)>) -> Vec<run::Outcomes> {
     let socket = replaying_node(replace);
-    let outcomes = run::run_at(&socket, suite, &fixture(), REPLAY_NOW);
+    let outcomes = run::run_at(&socket, suite, &fixture(), REPLAY_NOW, Against::Correct);
     let _ = std::fs::remove_dir_all(socket.parent().unwrap());
     outcomes
 }
@@ -525,7 +526,13 @@ fn a_request_that_differs_from_the_recorded_one_fails() {
     let mut suite = suite();
     let at = case_at(&suite, "node.getName", "the node as target");
     suite.cases[at].request["target"] = json!("${store}");
-    let outcomes = run::run_at(&replaying_node(Vec::new()), &suite, &fixture(), REPLAY_NOW);
+    let outcomes = run::run_at(
+        &replaying_node(Vec::new()),
+        &suite,
+        &fixture(),
+        REPLAY_NOW,
+        Against::Correct,
+    );
     assert!(!outcomes[at].failures.is_empty(), "{:?}", outcomes[at]);
 }
 
@@ -570,6 +577,163 @@ fn a_recording_keeps_what_a_node_answers() {
     }
     let rerun = replay(&recorded, Vec::new());
     assert!(rerun.iter().all(|o| o.failures.is_empty()), "{rerun:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The error codes the PHP node sends positive, against JSON-RPC 2.0, and their correct form.
+const PHP_CODES: [(i64, i64); 2] = [(32602, -32602), (32603, -32603)];
+
+// As long as PHP code reads the answers, the Rust node sends the PHP node's positive error codes,
+// a deliberate deviation from JSON-RPC 2.0 until step 2: the PHP jsonrpc library rewrites the
+// correct codes into "Got invalid error code …" (the maintainer, 2026-11-24).
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn error_codes_are_the_php_nodes_positive_ones() {
+    let suite = suite();
+    let mut positive = 0;
+    for case in &suite.cases {
+        let at = format!("{}: {}", case.method, case.name);
+        let answers = std::iter::once(&case.response).chain(case.deviation.iter().map(|d| &d.php));
+        for code in answers.filter_map(|r| r.pointer("/error/code").and_then(Value::as_i64)) {
+            assert!(
+                !PHP_CODES.iter().any(|(_, correct)| *correct == code),
+                "{at}: {code} instead of the PHP node's positive code"
+            );
+            positive += usize::from(PHP_CODES.iter().any(|(php, _)| *php == code));
+        }
+    }
+    assert!(positive > 10, "the suite records the positive codes");
+    let at = case_at(&suite, "node.getName", "an unknown named parameter");
+    assert_eq!(suite.cases[at].response["error"]["code"], 32603);
+}
+
+/// A copy of the suite in a directory of its own, where the case `node.getName: an unknown
+/// named parameter` deviates: it holds `correct` as its response with `outcome`, and the PHP
+/// node's recorded response as its deviation, compared by the deviation's own `vary`.
+fn suite_with_a_deviation(
+    dir: &std::path::Path,
+    correct: &Value,
+    outcome: &str,
+    vary: Value,
+) -> (Suite, usize) {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    for entry in std::fs::read_dir(default_dir()).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+    let path = dir.join("node.getName.json");
+    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let case = file["cases"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["name"] == "an unknown named parameter")
+        .unwrap();
+    let php = case["response"].clone();
+    case["response"] = correct.clone();
+    case["outcome"] = json!(outcome);
+    if outcome == "success" {
+        case.as_object_mut().unwrap().remove("vary");
+    }
+    case["deviation"] = json!({"why": "a test's own deviation", "php": php, "vary": vary});
+    std::fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+    let suite = Suite::load(dir).unwrap();
+    let at = case_at(&suite, "node.getName", "an unknown named parameter");
+    (suite, at)
+}
+
+/// The PHP node's recorded answer of `node.getName: an unknown named parameter`.
+fn php_unknown_parameter() -> Value {
+    let suite = suite();
+    suite.cases[case_at(&suite, "node.getName", "an unknown named parameter")]
+        .response
+        .clone()
+}
+
+// Review finding 1 of the node methods ticket: a run against the PHP node reports a deviation
+// as deviating where the PHP node answers as the deviation records, and a recording keeps it.
+#[test]
+fn a_deviation_passes_on_the_php_nodes_answer_only_against_the_php_node() {
+    let dir =
+        std::env::temp_dir().join(format!("imedge-contract-deviation-{}", std::process::id()));
+    let mut correct = php_unknown_parameter();
+    correct["error"]["message"] = json!("No parameter $x");
+    let (copy, at) = suite_with_a_deviation(&dir, &correct, "error", json!({}));
+    // The replaying node answers as the PHP node recorded.
+    let php = run::run_at(
+        &replaying_node(Vec::new()),
+        &copy,
+        &fixture(),
+        REPLAY_NOW,
+        Against::Php,
+    );
+    let failed: Vec<_> = php.iter().filter(|o| !o.failures.is_empty()).collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+    let deviating: Vec<usize> = (0..php.len()).filter(|i| php[*i].deviates).collect();
+    assert_eq!(deviating, [at]);
+    let rust = replay(&copy, Vec::new());
+    assert!(
+        !rust[at].failures.is_empty() && !rust[at].deviates,
+        "{:?}",
+        rust[at]
+    );
+    let correct_node = replay(&copy, vec![(at, correct.clone())]);
+    assert!(
+        correct_node
+            .iter()
+            .all(|o| o.failures.is_empty() && !o.deviates)
+    );
+    let wrong = run::run_at(
+        &replaying_node(vec![(at, correct.clone())]),
+        &copy,
+        &fixture(),
+        REPLAY_NOW,
+        Against::Php,
+    );
+    assert!(
+        !wrong[at].failures.is_empty(),
+        "the PHP node answers otherwise than recorded"
+    );
+    run::record_at(&replaying_node(Vec::new()), &copy, &fixture(), REPLAY_NOW).unwrap();
+    let recorded = Suite::load(&dir).unwrap();
+    assert_eq!(recorded.cases[at].response, correct);
+    assert_eq!(recorded.cases[at].deviation, copy.cases[at].deviation);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Re-review finding A of the node methods ticket: where the correct answer is a result and the
+// PHP node's an error, a run against the PHP node takes the outcome and the rules of the
+// deviation, and reports the case as deviating.
+#[test]
+fn a_deviation_whose_php_answer_is_an_error_deviates_against_the_php_node() {
+    let dir = std::env::temp_dir().join(format!(
+        "imedge-contract-deviation-outcome-{}",
+        std::process::id()
+    ));
+    let correct = json!({"jsonrpc": "2.0", "result": "${name}"});
+    let vary = json!({"/error/message": "php-message"});
+    let (copy, at) = suite_with_a_deviation(&dir, &correct, "success", vary);
+    // The PHP node's message with a source suffix, which only the deviation's rule allows.
+    let mut php = php_unknown_parameter();
+    php["error"]["message"] = json!("Unknown named parameter $x in NodeApi.php(12)");
+    let outcomes = run::run_at(
+        &replaying_node(vec![(at, php.clone())]),
+        &copy,
+        &fixture(),
+        REPLAY_NOW,
+        Against::Php,
+    );
+    assert!(outcomes[at].deviates, "{:?}", outcomes[at]);
+    let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+    let rust = replay(&copy, vec![(at, php)]);
+    assert!(
+        !rust[at].failures.is_empty(),
+        "an error, where the result is correct"
+    );
+    let correct_node = replay(&copy, vec![(at, correct)]);
+    assert!(correct_node.iter().all(|o| o.failures.is_empty()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -736,7 +900,10 @@ fn stream_positions_have_their_form() {
 /// variables of `IMEDGE_CONTRACT_VARS` (`name=value` separated by spaces), as
 /// `crates/imedge-contract-tests/php-node.py` prints them for a PHP node. `IMEDGE_CONTRACT_METHODS`
 /// may name method prefixes, comma-separated, to run only their cases, as
-/// `crates/imedge-contract-tests/rust-node.py` prints them for the namespaces a Rust node offers.
+/// `crates/imedge-contract-tests/rust-node.py` prints them for the methods a Rust node offers.
+/// `IMEDGE_CONTRACT_PHP=1` says the socket is a PHP node's: a case with a deviation then expects
+/// the PHP node's response its deviation records, and passes as deviating. Without it, every case
+/// expects its correct response, and against a PHP node each case with a deviation fails.
 // Criterion 1 of the compatibility contract ticket.
 // Verifies: API-icinga-via-compat-adapter, API-mixed-operation-compatible
 #[test]
@@ -755,8 +922,19 @@ fn the_suite_passes_against_a_node() {
         .filter(|p| !p.is_empty())
         .map(str::to_owned)
         .collect();
+    let against = if std::env::var("IMEDGE_CONTRACT_PHP").is_ok_and(|v| v == "1") {
+        Against::Php
+    } else {
+        Against::Correct
+    };
     let suite = suite().only(&prefixes);
-    let outcomes = run::run(PathBuf::from(socket).as_path(), &suite, &vars);
+    let outcomes = run::run_at(
+        PathBuf::from(socket).as_path(),
+        &suite,
+        &vars,
+        run::now(),
+        against,
+    );
     let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
     assert!(failed.is_empty(), "{failed:#?}");
 }
