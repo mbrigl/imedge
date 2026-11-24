@@ -145,10 +145,13 @@ fn described(method: &str) -> Value {
 }
 
 /// The methods the node offers its peers, by namespace, each namespace with the role it requires.
+/// A method offered by its name alone goes before the namespace it belongs to, so that two
+/// adapters may serve methods of one namespace.
 #[derive(Default)]
 pub struct Methods {
     grants: Grants,
     namespaces: HashMap<String, Arc<dyn Namespace>>,
+    by_name: HashMap<String, Arc<dyn Namespace>>,
 }
 
 impl Methods {
@@ -174,11 +177,32 @@ impl Methods {
         self.namespaces.insert(namespace.to_owned(), methods)
     }
 
+    /// Offers each method of `methods` by its name to the peers that hold `role`, before the
+    /// namespace the method belongs to, whichever namespace is offered under that name.
+    pub fn offer_by_name(&mut self, role: Role, methods: Arc<dyn Namespace>) {
+        for method in methods.methods() {
+            match self.grants.required(&method) {
+                // The role is granted by namespace: a method offered by name keeps its
+                // namespace's role, so that offering it widens access to no other method.
+                Some(granted) => assert!(
+                    granted == role,
+                    "{method}: its namespace is granted to {granted:?}, not to {role:?}"
+                ),
+                None => {
+                    let namespace = method.split_once('.').map_or(method.as_str(), |(ns, _)| ns);
+                    self.grants.grant(namespace, role);
+                }
+            }
+            self.by_name.insert(method.clone(), methods.clone());
+        }
+    }
+
     /// Every method the node offers, the routing message included, each with its description.
     fn available(&self) -> Map<String, Value> {
         let mut described: Map<String, Value> = self
             .namespaces
             .values()
+            .chain(self.by_name.values())
             .flat_map(|namespace| {
                 namespace
                     .methods()
@@ -211,6 +235,9 @@ impl Methods {
         }
         if request.method == AVAILABLE_METHODS {
             return request.answer(Value::Object(self.available()));
+        }
+        if let Some(methods) = self.by_name.get(&request.method) {
+            return methods.call_from(peer, request);
         }
         let namespace = request
             .method
@@ -389,6 +416,23 @@ impl Mesh {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .offer(namespace, role, methods)
+    }
+
+    /// Serves the PHP hub's reading of the change stream, `node.streamDbChanges`, from `stream`
+    /// to the peers that hold the peer role (ARC-php-hub-rows-in-adapter §5); only the positions
+    /// of `hubs`, the node's own hubs, move the stream's floor. The method goes before any
+    /// namespace `node` offered, the compat RPC's included.
+    pub fn serve_change_stream(
+        &self,
+        stream: Arc<imedge_app::management::ChangeStream>,
+        hubs: Vec<Uuid>,
+    ) {
+        let methods = crate::stream::StreamMethods::new(stream, self.shared.myself, hubs);
+        self.shared
+            .methods
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .offer_by_name(Role::Peer, Arc::new(methods));
     }
 
     /// Answers for the node `node` at `address` besides the node itself, as a PHP node does for

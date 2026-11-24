@@ -1,0 +1,593 @@
+//! `node.streamDbChanges`, by which the PHP hub reads a node's change stream
+//! (ARC-php-hub-rows-in-adapter §5, API-mixed-operation-compatible §4–§6), answered from the
+//! node's change stream through the translation, as `schema/php-hub/mesh-protocol.md` describes
+//! it under *The change stream answer*.
+//!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::streamDbChanges`, its answer of
+//! Redis's `XREAD COUNT 10000`, and its errors.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use imedge_app::management::ChangeStream;
+use imedge_app::peer::PeerIdentity;
+use imedge_domain::{Change, StreamPosition};
+use imedge_wire::jsonrpc::{Request, Response};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::Translation;
+use crate::link::{METHOD_FAILED, Namespace};
+
+/// The method the hub calls.
+pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
+
+/// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`.
+pub const ENTRIES_AT_MOST: usize = 10_000;
+
+/// Redis's error for a position it cannot read, which the PHP node passes on.
+const INVALID_POSITION: &str = "ERR Invalid stream ID specified as stream command argument";
+
+/// The handler of `node.streamDbChanges` for the node `node`.
+pub struct StreamMethods {
+    stream: Arc<ChangeStream>,
+    translation: Translation,
+    node: Uuid,
+    /// Where the last answer of null left off: the position the hub asked from, and the last
+    /// change found after it, none of which the hub takes. Asked from there again, the scan
+    /// resumes behind those changes instead of reading them anew.
+    passed: Mutex<Option<(StreamPosition, StreamPosition)>>,
+    /// The highest position the hub asked from, which the stream starts above.
+    floor: Mutex<StreamPosition>,
+    /// The node's own hubs, the peers of `[mesh.peers]`: only their positions move the floor.
+    hubs: Vec<Uuid>,
+    /// The newest change the last search for the last entry saw, and the entry it found.
+    seen: Mutex<Option<Last>>,
+}
+
+/// The newest change a search for the last entry saw, and the entry it found.
+type Last = (StreamPosition, Option<(StreamPosition, Vec<String>)>);
+
+impl StreamMethods {
+    /// The handler for the node `node`, whose own hubs are `hubs`.
+    pub fn new(stream: Arc<ChangeStream>, node: Uuid, hubs: Vec<Uuid>) -> Self {
+        StreamMethods {
+            stream,
+            translation: Translation::php_hub(),
+            node,
+            passed: Mutex::new(None),
+            floor: Mutex::new(StreamPosition::ZERO),
+            hubs,
+            seen: Mutex::new(None),
+        }
+    }
+
+    /// The answer to the hub asking for the entries after `position`: null where none follows,
+    /// never an empty array, on which the PHP hub would ask again at once; otherwise the stream's
+    /// name and at most [`ENTRIES_AT_MOST`] entries, each its position and its fields. Where
+    /// `moves_floor`, the position becomes the floor of the stream, as the node's own hub's does.
+    ///
+    /// # Errors
+    /// The text of the error the hub gets: a position Redis cannot read, or a failed read.
+    pub fn changes_after(&self, position: &str, moves_floor: bool) -> Result<Value, String> {
+        let entries = match position {
+            // Redis's XREAD with `$` waits for an entry newer than the last; the PHP node waits
+            // 1 ms, so it finds none.
+            "$" => Vec::new(),
+            "+" => self
+                .last()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .collect(),
+            text => {
+                let position: StreamPosition =
+                    text.parse().map_err(|_| INVALID_POSITION.to_owned())?;
+                if moves_floor {
+                    self.start_above(position).map_err(|e| e.to_string())?;
+                }
+                self.after(position).map_err(|e| e.to_string())?
+            }
+        };
+        if entries.is_empty() {
+            return Ok(Value::Null);
+        }
+        let entries: Vec<Value> = entries
+            .into_iter()
+            .map(|(position, fields)| {
+                Value::Array(vec![
+                    Value::String(position.to_string()),
+                    Value::Array(fields.into_iter().map(Value::String).collect()),
+                ])
+            })
+            .collect();
+        Ok(Value::Array(vec![
+            Value::String(format!("db-stream-{}", self.node)),
+            Value::Array(entries),
+        ]))
+    }
+
+    /// The entry of a change, with its fields; none for a change of a target without an identity
+    /// of its own, which the hub does not know, for a change the hub's schema has no place for,
+    /// or for one that changes no column of its rows.
+    fn entry(&self, change: &Change) -> Option<(StreamPosition, Vec<String>)> {
+        if !self.stream.identified(change.target) {
+            return None;
+        }
+        let entry = self.translation.entry(self.node, change)?;
+        Some((change.position, entry.fields()))
+    }
+
+    /// The entries after `position`: those of the first changes that yield any, so that changes
+    /// withheld from the hub delay no entry behind them.
+    fn after(
+        &self,
+        position: StreamPosition,
+    ) -> std::io::Result<Vec<(StreamPosition, Vec<String>)>> {
+        let mut from = position;
+        if let Some((asked, scanned)) = *self.passed()
+            && asked == position
+            && scanned > position
+        {
+            from = scanned;
+        }
+        loop {
+            let changes = self.stream.forwards(from, ENTRIES_AT_MOST)?;
+            let Some(last) = changes.last().map(|c| c.position) else {
+                *self.passed() = (from > position).then_some((position, from));
+                return Ok(Vec::new());
+            };
+            let entries: Vec<_> = changes.iter().filter_map(|c| self.entry(c)).collect();
+            if !entries.is_empty() {
+                return Ok(entries);
+            }
+            from = last;
+        }
+    }
+
+    /// The last entry of the stream. The scan reads back only to the newest change the last
+    /// scan saw, whose answer it keeps, so that a stream of changes the hub takes none of is read
+    /// once, not on every call.
+    fn last(&self) -> std::io::Result<Option<(StreamPosition, Vec<String>)>> {
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut known, mut kept) = seen.clone().unwrap_or((StreamPosition::ZERO, None));
+        // A trim of the stream past the newest change the last search saw drops what it knew.
+        if known > StreamPosition::ZERO {
+            let oldest = self.stream.forwards(StreamPosition::ZERO, 1)?;
+            if oldest.first().is_none_or(|c| c.position > known) {
+                (known, kept) = (StreamPosition::ZERO, None);
+            }
+        }
+        let mut newest = None;
+        let mut from = StreamPosition::MAX;
+        let found = 'scan: loop {
+            let changes = self.stream.backwards(from, ENTRIES_AT_MOST)?;
+            newest = newest.or(changes.first().map(|c| c.position));
+            for change in &changes {
+                if change.position <= known {
+                    break 'scan kept;
+                }
+                if let Some(entry) = self.entry(change) {
+                    break 'scan Some(entry);
+                }
+            }
+            match changes.last().and_then(|c| preceding(c.position)) {
+                Some(position) => from = position,
+                None => break None,
+            }
+        };
+        *seen = Some((newest.unwrap_or(known).max(known), found.clone()));
+        Ok(found)
+    }
+
+    /// Lets the stream start above the position the hub asked from, so that a node that replaced
+    /// another one, whose entries the hub holds up to there, writes no entry the hub skips.
+    fn start_above(&self, position: StreamPosition) -> std::io::Result<()> {
+        let mut floor = self.floor.lock().unwrap_or_else(PoisonError::into_inner);
+        if position > *floor {
+            self.stream.start_above(position)?;
+            *floor = position;
+        }
+        Ok(())
+    }
+
+    fn passed(&self) -> std::sync::MutexGuard<'_, Option<(StreamPosition, StreamPosition)>> {
+        self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The position right before `position`, if any.
+fn preceding(position: StreamPosition) -> Option<StreamPosition> {
+    match position {
+        StreamPosition { ms: 0, seq: 0 } => None,
+        StreamPosition { ms, seq: 0 } => Some(StreamPosition {
+            ms: ms - 1,
+            seq: u64::MAX,
+        }),
+        StreamPosition { ms, seq } => Some(StreamPosition { ms, seq: seq - 1 }),
+    }
+}
+
+impl Namespace for StreamMethods {
+    fn methods(&self) -> Vec<String> {
+        vec![STREAM_DB_CHANGES.to_owned()]
+    }
+
+    /// A call of an unknown peer: its position moves no floor.
+    fn call(&self, request: &Request) -> Response {
+        self.answer(request, false)
+    }
+
+    /// A call of `peer`, whose position moves the floor only where it is one of the node's own
+    /// hubs, so that no other peer can make the stream skip ahead.
+    fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
+        self.answer(request, self.hubs.contains(&peer.node))
+    }
+}
+
+impl StreamMethods {
+    fn answer(&self, request: &Request, moves_floor: bool) -> Response {
+        let position = match &request.params {
+            Value::Array(params) => params.first(),
+            Value::Object(params) => params.get("position"),
+            _ => None,
+        };
+        let position = match position {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(_) => return request.fail(METHOD_FAILED, INVALID_POSITION),
+            None => {
+                return request.fail(
+                    METHOD_FAILED,
+                    "Too few arguments to function IMEdge\\Node\\Rpc\\Api\\NodeApi::\
+                     streamDbChanges(), 0 passed and exactly 1 expected",
+                );
+            }
+        };
+        match self.changes_after(&position, moves_floor) {
+            Ok(answer) => request.answer(answer),
+            Err(message) => request.fail(METHOD_FAILED, &message),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::Mutex;
+
+    use imedge_app::ports::StateStore;
+    use imedge_domain::{
+        ChangeAction, FieldValue, Fields, InventoryRecord, RecordUpdate, StreamPosition,
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    /// A change stream in memory; `start_above` records the floors it was given.
+    #[derive(Default)]
+    struct Stream {
+        changes: Mutex<Vec<Change>>,
+        floors: Mutex<Vec<StreamPosition>>,
+        /// How many changes `before` returned.
+        read: std::sync::atomic::AtomicUsize,
+    }
+
+    impl StateStore for Stream {
+        fn apply(&self, _: &RecordUpdate) -> io::Result<Vec<Change>> {
+            unreachable!()
+        }
+        fn after(&self, position: StreamPosition, count: usize) -> io::Result<Vec<Change>> {
+            Ok(self
+                .changes
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|c| c.position > position)
+                .take(count)
+                .cloned()
+                .collect())
+        }
+        fn before(&self, position: StreamPosition, count: usize) -> io::Result<Vec<Change>> {
+            let found: Vec<Change> = self
+                .changes
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .filter(|c| c.position <= position)
+                .take(count)
+                .cloned()
+                .collect();
+            self.read
+                .fetch_add(found.len(), std::sync::atomic::Ordering::Relaxed);
+            Ok(found)
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &Fields,
+        ) -> io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, position: StreamPosition) -> io::Result<()> {
+            self.floors.lock().unwrap().push(position);
+            Ok(())
+        }
+    }
+
+    const NODE: Uuid = Uuid::from_u128(0xe506_add4_7ef8_4739_bbe7_12a6_d0ec_475f);
+    const TARGET: Uuid = Uuid::from_u128(0xea73_9197_9cd9_540d_a057_4c34_17f1_0906);
+
+    fn health(state: &str) -> InventoryRecord {
+        InventoryRecord::target_health(state)
+    }
+
+    fn storage(index: i128) -> InventoryRecord {
+        InventoryRecord {
+            kind: "storage".into(),
+            key: vec![("index".into(), FieldValue::Integer(index))],
+            fields: vec![],
+        }
+    }
+
+    fn change(
+        seq: u64,
+        action: ChangeAction,
+        previous: Option<InventoryRecord>,
+        record: Option<InventoryRecord>,
+    ) -> Change {
+        Change {
+            position: StreamPosition { ms: 1_000, seq },
+            target: TARGET,
+            action,
+            previous,
+            record,
+        }
+    }
+
+    fn methods(changes: Vec<Change>) -> (StreamMethods, Arc<Stream>) {
+        let stream = Arc::new(Stream {
+            changes: Mutex::new(changes),
+            ..Stream::default()
+        });
+        let port: Arc<dyn StateStore> = stream.clone();
+        (
+            StreamMethods::new(
+                Arc::new(ChangeStream::new(port).identifying([TARGET])),
+                NODE,
+                vec![HUB],
+            ),
+            stream,
+        )
+    }
+
+    /// The node's own hub.
+    const HUB: Uuid = Uuid::from_u128(0x40b);
+
+    fn call(methods: &StreamMethods, params: Value) -> Value {
+        call_by(methods, HUB, params)
+    }
+
+    fn call_by(methods: &StreamMethods, peer: Uuid, params: Value) -> Value {
+        let request = Request::new(1, STREAM_DB_CHANGES, params);
+        let peer = PeerIdentity {
+            node: peer,
+            roles: imedge_app::peer::Roles::of(&[imedge_app::peer::Role::Peer]),
+        };
+        match methods.call_from(&peer, &request).outcome {
+            Ok(result) => json!({ "result": result }),
+            Err(error) => json!({ "error": error.to_value() }),
+        }
+    }
+
+    const HEALTH: &str =
+        "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"state\":\"reachable\"}";
+
+    // Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+    #[test]
+    fn the_entries_after_a_position_are_those_of_the_php_node() {
+        let (methods, _) = methods(vec![
+            change(0, ChangeAction::Create, None, Some(health("reachable"))),
+            change(1, ChangeAction::Create, None, Some(storage(1))),
+            change(
+                2,
+                ChangeAction::Update,
+                Some(health("reachable")),
+                Some(health("failing")),
+            ),
+            change(3, ChangeAction::Delete, Some(health("failing")), None),
+        ]);
+        let answer = call(&methods, json!(["0-0"]));
+        let stream = format!("db-stream-{NODE}");
+        let failing = "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"state\":\"failing\"}";
+        let sha1 = |text: &str| super::super::checksum(text);
+        assert_eq!(
+            answer["result"],
+            json!([
+                stream,
+                [
+                    [
+                        "1000-0",
+                        [
+                            "action",
+                            "create",
+                            "table",
+                            "snmp_target_health",
+                            "key",
+                            TARGET.to_string(),
+                            "keyProperties",
+                            "[\"uuid\"]",
+                            "checksum",
+                            sha1(HEALTH),
+                            "value",
+                            HEALTH
+                        ]
+                    ],
+                    [
+                        "1000-2",
+                        [
+                            "action",
+                            "update",
+                            "table",
+                            "snmp_target_health",
+                            "key",
+                            TARGET.to_string(),
+                            "keyProperties",
+                            "[\"uuid\"]",
+                            "checksum",
+                            sha1(failing),
+                            "value",
+                            failing
+                        ]
+                    ],
+                    [
+                        "1000-3",
+                        [
+                            "action",
+                            "delete",
+                            "table",
+                            "snmp_target_health",
+                            "key",
+                            TARGET.to_string(),
+                            "keyProperties",
+                            "[\"uuid\"]"
+                        ]
+                    ],
+                ]
+            ]),
+            "the storage record is withheld"
+        );
+        assert_eq!(call(&methods, json!(["1000-3"]))["result"], Value::Null);
+        assert_eq!(
+            call(&methods, json!({"position": "1000-1"}))["result"][1][0][0],
+            "1000-2"
+        );
+        assert_eq!(call(&methods, json!(["+"]))["result"][1][0][0], "1000-3");
+        assert_eq!(call(&methods, json!(["$"]))["result"], Value::Null);
+    }
+
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn an_empty_stream_and_one_of_withheld_records_answer_null() {
+        let (empty, _) = methods(vec![]);
+        assert_eq!(call(&empty, json!(["0-0"]))["result"], Value::Null);
+        assert_eq!(call(&empty, json!(["+"]))["result"], Value::Null);
+        let withheld: Vec<Change> = (0..25_000)
+            .map(|i| change(i, ChangeAction::Create, None, Some(storage(i.into()))))
+            .collect();
+        let (methods, _) = methods(withheld);
+        assert_eq!(call(&methods, json!(["0-0"]))["result"], Value::Null);
+        assert_eq!(
+            *methods.passed(),
+            Some((
+                StreamPosition::ZERO,
+                StreamPosition {
+                    ms: 1_000,
+                    seq: 24_999
+                }
+            )),
+            "the next call resumes behind what it passed"
+        );
+        assert_eq!(call(&methods, json!(["0-0"]))["result"], Value::Null);
+    }
+
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn the_last_entry_of_a_stream_without_one_for_the_hub_is_searched_once() {
+        let derived = Uuid::from_u128(0xde);
+        let changes: Vec<Change> = (0..25_000)
+            .map(|i| Change {
+                target: derived,
+                ..change(i, ChangeAction::Create, None, Some(health("reachable")))
+            })
+            .collect();
+        let (methods, stream) = methods(changes);
+        let read = || stream.read.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(call(&methods, json!(["+"]))["result"], Value::Null);
+        assert_eq!(read(), 25_000);
+        for _ in 0..3 {
+            assert_eq!(call(&methods, json!(["+"]))["result"], Value::Null);
+        }
+        assert!(read() <= 25_000 + 3 * ENTRIES_AT_MOST, "{}", read());
+        // A change the hub takes, written after the search was kept, is the next answer.
+        stream.changes.lock().unwrap().push(change(
+            30_000,
+            ChangeAction::Create,
+            None,
+            Some(health("reachable")),
+        ));
+        assert_eq!(
+            call(&methods, json!(["+"]))["result"][1][0][0],
+            "1000-30000"
+        );
+        // Trimmed past what the search knew, the stream is searched anew.
+        stream.changes.lock().unwrap().clear();
+        assert_eq!(call(&methods, json!(["+"]))["result"], Value::Null);
+    }
+
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn the_stream_starts_above_the_position_the_nodes_own_hub_asks_from() {
+        let (methods, stream) = methods(vec![]);
+        call(&methods, json!(["1795293387319-4"]));
+        call(&methods, json!(["5-0"]));
+        call(&methods, json!(["1795293387319-4"]));
+        assert_eq!(
+            *stream.floors.lock().unwrap(),
+            [StreamPosition {
+                ms: 1_795_293_387_319,
+                seq: 4
+            }]
+        );
+        // Another peer reads, but its position, the highest included, moves no floor.
+        let other = Uuid::from_u128(0xbad);
+        let max = format!("{}-{}", u64::MAX, u64::MAX);
+        assert_eq!(
+            call_by(&methods, other, json!([max]))["result"],
+            Value::Null
+        );
+        assert_eq!(
+            call_by(&methods, other, json!(["0-0"]))["result"],
+            Value::Null
+        );
+        let request = Request::new(1, STREAM_DB_CHANGES, json!([max]));
+        methods.call(&request);
+        assert_eq!(stream.floors.lock().unwrap().len(), 1);
+    }
+
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn a_target_without_an_identity_of_its_own_reaches_no_hub() {
+        let derived = Uuid::from_u128(0xde);
+        let (methods, _) = methods(vec![
+            Change {
+                target: derived,
+                ..change(0, ChangeAction::Create, None, Some(health("reachable")))
+            },
+            change(1, ChangeAction::Create, None, Some(health("reachable"))),
+        ]);
+        let answer = call(&methods, json!(["0-0"]));
+        let entries = answer["result"][1].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0][0], "1000-1");
+    }
+
+    #[test]
+    fn a_position_redis_cannot_read_fails_as_the_php_node_does() {
+        let (methods, _) = methods(vec![]);
+        for bad in [json!(["-"]), json!(["x"]), json!([true])] {
+            let answer = call(&methods, bad);
+            assert_eq!(answer["error"]["code"], 32603);
+            assert_eq!(answer["error"]["message"], INVALID_POSITION);
+        }
+        let answer = call(&methods, json!([]));
+        assert_eq!(answer["error"]["code"], 32603);
+        assert!(
+            answer["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Too few arguments to function IMEdge\\Node\\Rpc\\Api\\NodeApi::streamDbChanges(), 0 passed")
+        );
+    }
+}

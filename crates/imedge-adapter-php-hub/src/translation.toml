@@ -9,6 +9,11 @@
 # `position` and `position-text` write a label as its position in `labels`, the enumeration of
 # the column, as the hub's database reads a number for an enumeration.
 #
+# `default` is the value a column the central schema declares NOT NULL takes where the record
+# lacks the field, in the column's encoding: the default the schema gives it. The PHP node writes
+# null there, which the hub's database refuses, and a refused entry stops the node's whole change
+# stream (a deviation from the PHP node, decided by the maintainer on 2026-11-22).
+#
 # LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the tables, key properties, and
 # columns of the central schema the change stream entries write
 # LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the order and the JSON types of the
@@ -119,9 +124,9 @@ columns = [
   { column = "sensor_type", field = "type", encoding = "position-text", labels = [
     "other", "unknown", "voltsAC", "voltsDC", "amperes", "watts", "hertz", "celsius",
     "percentRH", "rpm", "cmm", "truthvalue",
-  ] },
-  { column = "sensor_scale", field = "scale" },
-  { column = "sensor_precision", field = "precision" },
+  ], default = "2" },
+  { column = "sensor_scale", field = "scale", default = "units" },
+  { column = "sensor_precision", field = "precision", default = 0 },
   { column = "sensor_value", field = "value" },
   { column = "sensor_status", field = "status", encoding = "position", labels = [
     "ok", "unavailable", "nonoperational",

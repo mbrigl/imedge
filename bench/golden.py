@@ -144,7 +144,7 @@ def entries_of(stream, target):
             continue
         out.append({"table": entry["table"], "action": entry["action"], "key": entry["key"],
                     "keyProperties": json.loads(entry["keyProperties"]),
-                    "checksum": entry.get("checksum"), "value": entry["value"]})
+                    "checksum": entry.get("checksum"), "value": entry.get("value")})
     return out
 
 
@@ -229,8 +229,32 @@ def main(argv=None):
             write(directory, f"{name}.{key}.json", header, key, data)
 
 
+def deviating(path, entries):
+    """The entries with the marks of deviation the file at `path` holds: an entry equal to the PHP
+    form a mark holds becomes the adapter's form with its mark again."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            marked = [e for e in json.load(handle).get("entries", []) if "deviation" in e]
+    except FileNotFoundError:
+        return entries
+    out = []
+    for entry in entries:
+        for mark in marked:
+            php = mark["deviation"]["php"]
+            if (entry["table"], entry["key"], entry["action"]) == (
+                    mark["table"], mark["key"], mark["action"]) and (
+                    entry.get("checksum"), entry.get("value")) == (
+                    php.get("checksum"), php.get("value")):
+                entry = mark
+                break
+        out.append(entry)
+    return out
+
+
 def write(directory, filename, header, key, data):
     os.makedirs(directory, exist_ok=True)
+    if key == "entries":
+        data = deviating(os.path.join(directory, filename), data)
     with open(os.path.join(directory, filename), "w", encoding="utf-8") as handle:
         json.dump({**header, key: data}, handle, indent=1, ensure_ascii=False)
         handle.write("\n")

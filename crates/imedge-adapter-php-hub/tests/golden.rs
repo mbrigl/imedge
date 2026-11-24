@@ -3,6 +3,10 @@
 //! change stream entries the PHP node wrote from the same walk, in table, action, key, key
 //! properties, checksum, and value (ARC-php-hub-rows-in-adapter, ARC-protocol-neutral-scenarios).
 //!
+//! An entry that deviates from the PHP node's on purpose holds the adapter's form and a member
+//! `deviation`, which says why and holds the PHP node's `checksum` and `value`; `bench/golden.py`
+//! keeps the mark when it records the file again.
+//!
 //! A golden file that names `scenarios` holds the scenarios the PHP node runs only on request
 //! (`snmp.scenario`). Their tables are missing from the PHP hub's schema, so the translation
 //! withholds every record of them; through the rows of `on-request.translation.toml` the Rust
@@ -103,7 +107,22 @@ fn every_recorded_walk_yields_the_entries_of_the_php_node() {
         let walk = RecordedWalk::parse(&std::fs::read_to_string(walk_path).unwrap()).unwrap();
         let node: Uuid = file["node"].as_str().unwrap().parse().unwrap();
         let target: Uuid = file["target"].as_str().unwrap().parse().unwrap();
-        let mut want: Vec<Value> = file["entries"].as_array().unwrap().clone();
+        let mut want: Vec<Value> = file["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                let mut entry = entry.clone();
+                if let Some(deviation) = entry.as_object_mut().unwrap().remove("deviation") {
+                    assert!(deviation["why"].is_string(), "{name}: a deviation says why");
+                    assert_ne!(
+                        deviation["php"]["value"], entry["value"],
+                        "{name}: {deviation}"
+                    );
+                }
+                entry
+            })
+            .collect();
         want.sort_by_key(sort_key);
         let got = replay(&walk, node, target);
         let missing: Vec<&Value> = want.iter().filter(|w| !got.contains(w)).collect();

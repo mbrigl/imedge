@@ -103,8 +103,15 @@
     "device_uuid",
     "entity_index"
    ],
-   "checksum": "a657c6fffc54e1e2e0e68698ce1ef7170350310c",
-   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":21,\"sensor_type\":\"8\",\"sensor_scale\":\"units\",\"sensor_precision\":null,\"sensor_value\":44,\"sensor_status\":1,\"sensor_units_display\":null}"
+   "checksum": "26a5cf2f0d98dc08698bbde5ff26a070efdb7dbf",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":21,\"sensor_type\":\"8\",\"sensor_scale\":\"units\",\"sensor_precision\":0,\"sensor_value\":44,\"sensor_status\":1,\"sensor_units_display\":null}",
+   "deviation": {
+    "why": "inventory_physical_entity_sensor.sensor_precision is NOT NULL: the PHP node's null makes the hub's database refuse the row and stops the node's change stream, so the adapter writes the column's default, 0 (the maintainer, 2026-11-22)",
+    "php": {
+     "checksum": "a657c6fffc54e1e2e0e68698ce1ef7170350310c",
+     "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":21,\"sensor_type\":\"8\",\"sensor_scale\":\"units\",\"sensor_precision\":null,\"sensor_value\":44,\"sensor_status\":1,\"sensor_units_display\":null}"
+    }
+   }
   },
   {
    "table": "inventory_physical_entity_sensor",
@@ -114,8 +121,15 @@
     "device_uuid",
     "entity_index"
    ],
-   "checksum": "befad6fc55b34846bf80177fec97eaf02d23696d",
-   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":20,\"sensor_type\":\"8\",\"sensor_scale\":\"units\",\"sensor_precision\":null,\"sensor_value\":55,\"sensor_status\":3,\"sensor_units_display\":null}"
+   "checksum": "46a1f888551c0ede1427cfb387c2b4017c116a75",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":20,\"sensor_type\":\"8\",\"sensor_scale\":\"units\",\"sensor_precision\":0,\"sensor_value\":55,\"sensor_status\":3,\"sensor_units_display\":null}",
+   "deviation": {
+    "why": "inventory_physical_entity_sensor.sensor_precision is NOT NULL: the PHP node's null makes the hub's database refuse the row and stops the node's change stream, so the adapter writes the column's default, 0 (the maintainer, 2026-11-22)",
+    "php": {
+     "checksum": "befad6fc55b34846bf80177fec97eaf02d23696d",
+     "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"entity_index\":20,\"sensor_type\":\"8\",\"sensor_scale\":\"units\",\"sensor_precision\":null,\"sensor_value\":55,\"sensor_status\":3,\"sensor_units_display\":null}"
+    }
+   }
   },
   {
    "table": "inventory_physical_entity_sensor",

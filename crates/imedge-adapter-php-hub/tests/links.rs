@@ -529,3 +529,77 @@ async fn a_peer_that_takes_every_handler_does_not_starve_the_nodes_own_hub() {
     assert!(own.is_ok(), "the node's own hub gets through: {own:?}");
     while calls.join_next().await.is_some() {}
 }
+
+/// A namespace `node` of another adapter, as the compat RPC's: `node.getName` answers its own.
+struct OtherNode;
+
+impl Namespace for OtherNode {
+    fn methods(&self) -> Vec<String> {
+        vec!["node.getName".into()]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        request.answer(json!("other"))
+    }
+}
+
+// Ticket 11: the change stream's method stays the adapter's when the composition root offers
+// another adapter's namespace `node` afterwards, as `serve_compat` does.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn the_change_stream_is_served_beside_another_namespace_node() {
+    use imedge_app::management::ChangeStream;
+    use imedge_app::ports::StateStore;
+    use imedge_domain::{Change, Fields, InventoryRecord, RecordUpdate, StreamPosition};
+
+    struct Empty;
+    impl StateStore for Empty {
+        fn apply(&self, _: &RecordUpdate) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn after(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn before(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &Fields,
+        ) -> std::io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, _: StreamPosition) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let (a, b) = (node(A), node(B));
+    a.serve_change_stream(Arc::new(ChangeStream::new(Arc::new(Empty))), vec![B]);
+    a.offer("node", Role::Peer, Arc::new(OtherNode));
+    join(&a, &b, &[Role::Peer]).await;
+    let answer = b
+        .call(A, "node.streamDbChanges", json!(["0-0"]))
+        .await
+        .unwrap();
+    assert_eq!(answer.unwrap(), Value::Null, "an empty stream answers null");
+    let name = b.call(A, "node.getName", Value::Null).await.unwrap();
+    assert_eq!(name.unwrap(), json!("other"));
+    let methods = b
+        .call(A, "node.getAvailableMethods", Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(methods.get("node.streamDbChanges").is_some(), "{methods}");
+    // A peer without the peer role is refused it.
+    let c = node(C);
+    join(&a, &c, &[]).await;
+    let refused = c
+        .call(A, "node.streamDbChanges", json!(["0-0"]))
+        .await
+        .unwrap();
+    assert_eq!(refused.unwrap_err().code, CALL_REFUSED);
+}

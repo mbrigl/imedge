@@ -1,18 +1,19 @@
 //! Everything an edge node does only for the PHP hub (ARC-php-hub-rows-in-adapter). This first
 //! part translates inventory records of the domain into the change stream entries the PHP hub
 //! writes into its central schema (§2): the translation is data, `translation.toml`, and the
-//! checksum is the hub's, the SHA-1 of the row's JSON. `mesh` holds the routing messages and the
-//! peer types of the PHP mesh (§3); `link` holds the node's peer links in that mesh and routes
-//! over them (§3); `trust` holds the trust in the hub's CA and the transition mode for its
-//! certificates (§4).
+//! checksum is the hub's, the SHA-1 of the row's JSON. `stream` answers the hub's reading of the
+//! change stream with these entries (§5); `mesh` holds the routing messages and the peer types of
+//! the PHP mesh (§3); `link` holds the node's peer links in that mesh and routes over them (§3);
+//! `trust` holds the trust in the hub's CA and the transition mode for its certificates (§4).
 
 use std::fmt::Write as _;
 
 pub mod link;
 pub mod mesh;
+pub mod stream;
 pub mod trust;
 
-use imedge_domain::{FieldValue, InventoryRecord};
+use imedge_domain::{Change, ChangeAction, FieldValue, InventoryRecord};
 use serde::Deserialize;
 use sha1::{Digest, Sha1};
 use uuid::Uuid;
@@ -47,6 +48,10 @@ struct Column {
     encoding: Option<Encoding>,
     #[serde(default)]
     labels: Vec<String>,
+    /// The value the column takes where the record lacks the field: the default of a column the
+    /// central schema declares NOT NULL, so that the hub's database never refuses the row.
+    #[serde(default)]
+    default: Option<toml::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -65,18 +70,7 @@ enum Encoding {
 }
 
 /// The actions of a change stream entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    Create,
-}
-
-impl Action {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Action::Create => "create",
-        }
-    }
-}
+pub type Action = ChangeAction;
 
 /// One change stream entry, as the PHP hub reads it from `node.streamDbChanges`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,10 +80,45 @@ pub struct Entry {
     /// The values of the key properties joined by `/`.
     pub key: String,
     pub key_properties: Vec<String>,
-    /// The SHA-1 in hex of `value`.
-    pub checksum: String,
-    /// The row as JSON, in the encoding of the PHP node.
-    pub value: String,
+    /// The SHA-1 in hex of the full row's JSON; none on delete.
+    pub checksum: Option<String>,
+    /// On create the row as JSON, in the encoding of the PHP node; on update the columns that
+    /// changed and the key properties; none on delete.
+    pub value: Option<String>,
+}
+
+impl Entry {
+    /// The fields of the entry as the PHP node's Redis stream holds them: names and values by
+    /// turns, all strings, in the PHP node's order.
+    pub fn fields(&self) -> Vec<String> {
+        let mut key_properties = String::from("[");
+        for (i, property) in self.key_properties.iter().enumerate() {
+            if i > 0 {
+                key_properties.push(',');
+            }
+            string(&mut key_properties, property);
+        }
+        key_properties.push(']');
+        let mut fields = vec![
+            "action".to_owned(),
+            self.action.as_str().to_owned(),
+            "table".to_owned(),
+            self.table.clone(),
+            "key".to_owned(),
+            self.key.clone(),
+            "keyProperties".to_owned(),
+            key_properties,
+        ];
+        if let (Some(checksum), Some(value)) = (&self.checksum, &self.value) {
+            fields.extend([
+                "checksum".to_owned(),
+                checksum.clone(),
+                "value".to_owned(),
+                value.clone(),
+            ]);
+        }
+        fields
+    }
 }
 
 /// A JSON value of a row.
@@ -109,6 +138,11 @@ impl Translation {
         translation
     }
 
+    /// The record types the translation writes into tables of the PHP hub.
+    pub fn record_types(&self) -> impl Iterator<Item = &str> {
+        self.tables.iter().map(|t| t.record.as_str())
+    }
+
     /// Each table the translation writes, with its key properties and its columns in order.
     pub fn tables(&self) -> impl Iterator<Item = (&str, &[String], Vec<&str>)> {
         self.tables.iter().map(|t| {
@@ -124,36 +158,104 @@ impl Translation {
     /// PHP hub's schema has no table for the record's type: such a record is withheld, since an
     /// entry the hub cannot write stops the node's whole change stream.
     pub fn create(&self, node: Uuid, target: Uuid, record: &InventoryRecord) -> Option<Entry> {
-        let table = self.tables.iter().find(|t| t.record == record.kind)?;
-        let row: Vec<(&str, Json)> = table
-            .columns
-            .iter()
-            .map(|c| (c.column.as_str(), c.value(node, target, record)))
-            .collect();
-        let key = table
-            .key
-            .iter()
-            .map(|k| {
-                row.iter()
-                    .find(|(c, _)| c == k)
-                    .map_or_else(String::new, |(_, v)| v.key_part())
-            })
-            .collect::<Vec<_>>()
-            .join("/");
+        let (table, row) = self.row(node, target, record)?;
         let value = object(&row);
         Some(Entry {
             table: table.table.clone(),
             action: Action::Create,
-            key,
+            key: key(table, &row),
             key_properties: table.key.clone(),
-            checksum: checksum(&value),
-            value,
+            checksum: Some(checksum(&value)),
+            value: Some(value),
         })
     }
+
+    /// The entry of a change of the node's change stream, as the PHP node writes it: a create
+    /// with the full row, an update with the columns that changed, a column that disappeared as
+    /// null, and every key property, and a delete with the key alone. None for a record withheld
+    /// from the hub, and for an update that changes no column of the hub's row.
+    pub fn entry(&self, node: Uuid, change: &Change) -> Option<Entry> {
+        match (change.action, &change.previous, &change.record) {
+            (ChangeAction::Create, _, Some(record)) => self.create(node, change.target, record),
+            (ChangeAction::Update, Some(previous), Some(record)) => {
+                let (table, row) = self.row(node, change.target, record)?;
+                let (_, before) = self.row(node, change.target, previous)?;
+                let differs = |column: &str, value: &Json| {
+                    before.iter().find(|(c, _)| *c == column).map(|(_, v)| v) != Some(value)
+                };
+                if !row.iter().any(|(c, v)| differs(c, v)) {
+                    return None;
+                }
+                // The columns in the order of the row: those that changed, and the key properties.
+                let changed: Vec<(&str, Json)> = row
+                    .iter()
+                    .filter(|(c, v)| differs(c, v) || table.key.iter().any(|k| k == c))
+                    .cloned()
+                    .collect();
+                Some(Entry {
+                    table: table.table.clone(),
+                    action: Action::Update,
+                    key: key(table, &row),
+                    key_properties: table.key.clone(),
+                    checksum: Some(checksum(&object(&row))),
+                    value: Some(object(&changed)),
+                })
+            }
+            (ChangeAction::Delete, Some(previous), _) => {
+                let (table, row) = self.row(node, change.target, previous)?;
+                Some(Entry {
+                    table: table.table.clone(),
+                    action: Action::Delete,
+                    key: key(table, &row),
+                    key_properties: table.key.clone(),
+                    checksum: None,
+                    value: None,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The table of `record` and its row, or none for a record type without a table.
+    fn row(
+        &self,
+        node: Uuid,
+        target: Uuid,
+        record: &InventoryRecord,
+    ) -> Option<(&Table, Vec<(&str, Json)>)> {
+        let table = self.tables.iter().find(|t| t.record == record.kind)?;
+        let row = table
+            .columns
+            .iter()
+            .map(|c| (c.column.as_str(), c.value(node, target, record)))
+            .collect();
+        Some((table, row))
+    }
+}
+
+/// The key of a row: the values of the table's key properties joined by `/`.
+fn key(table: &Table, row: &[(&str, Json)]) -> String {
+    table
+        .key
+        .iter()
+        .map(|k| {
+            row.iter()
+                .find(|(c, _)| c == k)
+                .map_or_else(String::new, |(_, v)| v.key_part())
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 impl Column {
     fn value(&self, node: Uuid, target: Uuid, record: &InventoryRecord) -> Json {
+        match self.translated(node, target, record) {
+            Json::Null => self.default.as_ref().map_or(Json::Null, Json::of),
+            value => value,
+        }
+    }
+
+    fn translated(&self, node: Uuid, target: Uuid, record: &InventoryRecord) -> Json {
         match self.from {
             Some(From::Target) => return Json::Text(target.to_string()),
             Some(From::Node) => return Json::Text(node.to_string()),
@@ -198,6 +300,17 @@ fn plain(value: &FieldValue) -> Json {
 }
 
 impl Json {
+    /// A default of the translation as JSON; a table or an array, which no column takes, as null.
+    fn of(value: &toml::Value) -> Self {
+        match value {
+            toml::Value::String(t) => Json::Text(t.clone()),
+            toml::Value::Integer(i) => Json::Number(i.to_string()),
+            toml::Value::Float(f) => Json::Number(f.to_string()),
+            toml::Value::Boolean(b) => Json::Bool(*b),
+            _ => Json::Null,
+        }
+    }
+
     fn key_part(&self) -> String {
         match self {
             Json::Null => String::new(),
