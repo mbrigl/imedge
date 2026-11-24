@@ -2,8 +2,8 @@
 
     python3 crates/imedge-contract-tests/rust-node.py [--workdir DIR] [--binary PATH]
 
-The counterpart of `php-node.py` for the namespaces the Rust node offers so far: `metrics.*`,
-`rrd.*`, and `metricStore.*`. The node polls the device `DEVICE` at 127.0.0.1:26101, which
+The counterpart of `php-node.py` for the methods the Rust node offers so far: `metrics.*`,
+`rrd.*`, `metricStore.*`, and those of `node.*` but the change stream's. The node polls the device `DEVICE` at 127.0.0.1:26101, which
 snmpsim answers with the sample data of `bench/sampledata.py`, through its section [bench], so
 a build with the Cargo feature `bench` runs it; without --binary the script builds one. Its
 metric store `snmp` holds the RRD files of the device. When an RRD file holds a few updates, the
@@ -36,7 +36,11 @@ DEVICE = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e02"
 SILENT = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e03"
 CREDENTIAL = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e01"
 DEVICE_ADDRESS = "127.0.0.1:26101"
-METHODS = "metrics.,rrd.,metricStore."
+METHODS = ",".join([
+    "metrics.", "rrd.", "metricStore.", "node.getIdentifier", "node.getName",
+    "node.getAvailableMethods", "node.getFeatures", "node.getConnections", "node.getSettings",
+    "node.listListeners",
+])
 
 
 def config(workdir, store):
