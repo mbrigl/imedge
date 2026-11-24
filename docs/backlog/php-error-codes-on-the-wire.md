@@ -12,6 +12,7 @@ answers: a deliberate, temporary deviation from JSON-RPC 2.0. It revises the dec
 contract records the positive codes, and a test of the suite pins them. The node sends the codes
 of JSON-RPC 2.0 once no PHP code reads its answers, with step 2 or the REST adapter.
 
-**Where.** `METHOD_FAILED` in `crates/imedge-adapter-compat/src/lib.rs`, the error codes of the
-methods of `crates/imedge-adapter-php-hub/`, and `error_codes_are_the_php_nodes_positive_ones` in
-`crates/imedge-contract-tests/tests/suite.rs`.
+**Where.** `METHOD_FAILED` in `crates/imedge-adapter-compat/src/lib.rs` and in
+`crates/imedge-adapter-php-hub/src/link.rs`, the error codes of the methods of
+`crates/imedge-adapter-php-hub/`, which serve the compat RPC's answers over the hub link, and
+`error_codes_are_the_php_nodes_positive_ones` in `crates/imedge-contract-tests/tests/suite.rs`.

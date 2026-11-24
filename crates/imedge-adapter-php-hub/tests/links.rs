@@ -373,3 +373,159 @@ fn the_port_of_the_peer_links_calls_other_nodes_from_another_thread() {
         Err(RemoteError::Link(_))
     ));
 }
+
+/// A namespace of tests for a node the mesh answers for: `store.target` answers the request's
+/// `target`, and `store.wait` blocks its thread for a second first.
+struct Store;
+
+impl Namespace for Store {
+    fn methods(&self) -> Vec<String> {
+        vec!["store.target".into()]
+    }
+
+    fn describe(&self, method: &str) -> Value {
+        json!({"name": method, "described": true})
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        if request.method == "store.wait" {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        request.answer(request.extra.get(TARGET).cloned().unwrap_or(Value::Null))
+    }
+}
+
+// Criterion 2 of the ticket for Icinga Web 2 at the PHP hub: the routing answer names the metric
+// stores, as a PHP edge node names its worker processes, and a request for one reaches the node's
+// methods with its target.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn a_node_answered_for_is_routed_to_and_its_requests_reach_the_methods() {
+    const STORE: Uuid = Uuid::from_u128(0x5);
+    let (a, b) = (node(A), node(B));
+    a.offer("store", Role::Peer, Arc::new(Store));
+    a.answer_for(STORE, "/var/lib/imedge/snmp".into());
+    join(&a, &b, &[Role::Peer]).await;
+    assert!(
+        b.routes().iter().any(|r| r.target == STORE && r.via == A),
+        "{:?}",
+        b.routes()
+    );
+    let connected = b
+        .call(A, DIRECTLY_CONNECTED_NODES, Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        connected[STORE.to_string()],
+        json!({"peerIdentifier": STORE.to_string(), "peerAddress": "/var/lib/imedge/snmp",
+               "state": "connected"})
+    );
+    let target = b.call(STORE, "store.target", Value::Null).await.unwrap();
+    assert_eq!(target.unwrap(), json!(STORE.to_string()));
+    // The mesh does not take the store for a peer of its own.
+    let peers: Vec<Uuid> = a.peers().iter().map(|p| p.node).collect();
+    assert_eq!(peers, [B]);
+}
+
+// The ticket for Icinga Web 2 at the PHP hub: node.getAvailableMethods describes each method as
+// its namespace does, and a namespace offered once the mesh is built replaces the one before.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn the_available_methods_carry_the_descriptions_of_their_namespaces() {
+    let (a, b) = (node(A), node(B));
+    assert!(a.offer("store", Role::Peer, Arc::new(Store)).is_none());
+    assert!(
+        node(C).offer("node", Role::Peer, Arc::new(Store)).is_some(),
+        "the adapter's own namespace node is replaced"
+    );
+    join(&a, &b, &[Role::Peer]).await;
+    let methods = b
+        .call(A, "node.getAvailableMethods", Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        methods["store.target"],
+        json!({"name": "store.target", "described": true})
+    );
+    assert_eq!(methods["node.getName"]["name"], json!("getName"));
+    assert_eq!(methods["node.getName"]["returnType"], json!("mixed"));
+    assert_eq!(
+        methods[DIRECTLY_CONNECTED_NODES]["name"],
+        json!("getDirectlyConnectedNodes")
+    );
+}
+
+// The ticket for Icinga Web 2 at the PHP hub: a method that blocks, as one that waits on rrdtool
+// does, holds up no other call on the link.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_method_that_blocks_holds_up_no_other_call() {
+    let (a, b) = (node(A), node(B));
+    a.offer("store", Role::Peer, Arc::new(Store));
+    join(&a, &b, &[Role::Peer]).await;
+    let started = std::time::Instant::now();
+    let waiting = b.call(A, "store.wait", Value::Null);
+    let quick = async {
+        let name = b.call(A, "node.getName", Value::Null).await.unwrap();
+        (name, started.elapsed())
+    };
+    let (waited, (name, took)) = tokio::join!(waiting, quick);
+    assert!(waited.unwrap().is_ok());
+    assert_eq!(name.unwrap(), json!("node-10"));
+    assert!(took < std::time::Duration::from_millis(800), "{took:?}");
+}
+
+// Should-fix 2 of the review of the ticket for Icinga Web 2 at the PHP hub: the handlers that run
+// at once are bounded, and a call beyond them is refused as busy rather than queued.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn calls_beyond_the_bound_of_handlers_are_refused_as_busy() {
+    use imedge_adapter_php_hub::link::{HANDLERS_AT_MOST, METHOD_FAILED};
+    let (a, b) = (node(A), node(B));
+    a.offer("store", Role::Peer, Arc::new(Store));
+    join(&a, &b, &[Role::Peer]).await;
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..HANDLERS_AT_MOST + 8 {
+        let b = b.clone();
+        calls.spawn(async move { b.call(A, "store.wait", Value::Null).await.unwrap() });
+    }
+    let (mut answered, mut busy) = (0, 0);
+    while let Some(outcome) = calls.join_next().await {
+        match outcome.unwrap() {
+            Ok(_) => answered += 1,
+            Err(e) => {
+                assert_eq!(e.code, METHOD_FAILED, "{e:?}");
+                assert_eq!(e.message, "store.wait failed: busy");
+                busy += 1;
+            }
+        }
+    }
+    assert_eq!((answered, busy), (HANDLERS_AT_MOST, 8));
+}
+
+// The re-review of the ticket for Icinga Web 2 at the PHP hub: a peer that takes every handler
+// does not starve the node's own hub, a reserved peer, which has handlers of its own.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_peer_that_takes_every_handler_does_not_starve_the_nodes_own_hub() {
+    use imedge_adapter_php_hub::link::HANDLERS_AT_MOST;
+    let (a, b, hub) = (node(A), node(B), node(C));
+    a.offer("store", Role::Peer, Arc::new(Store));
+    a.reserve([C]);
+    join(&a, &b, &[Role::Peer]).await;
+    join(&a, &hub, &[Role::Peer]).await;
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..HANDLERS_AT_MOST + 8 {
+        let b = b.clone();
+        calls.spawn(async move { b.call(A, "store.wait", Value::Null).await.unwrap() });
+    }
+    // Let the other peer's calls take every handler first.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let busy = b.call(A, "store.target", Value::Null).await.unwrap();
+    assert!(busy.is_err(), "the other peer is refused as busy: {busy:?}");
+    let own = hub.call(A, "store.target", Value::Null).await.unwrap();
+    assert!(own.is_ok(), "the node's own hub gets through: {own:?}");
+    while calls.join_next().await.is_some() {}
+}

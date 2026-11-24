@@ -9,8 +9,11 @@
 //!   peer role has its messages passed on, and never back over the link they came from.
 //! - A link to a node the configuration names, which the node opens itself, cannot be taken
 //!   over by an incoming link that claims the same node, nor can a peer claim this node.
-//! - Any other request reaches the node's [`Methods`], which check the role its namespace
-//!   requires against the peer's certificate first (SEC-mtls-node-identity-roles §4).
+//! - A request for the node itself, or for a node it answers for, such as one of its metric
+//!   stores, reaches the node's [`Methods`], which check the role its namespace requires against
+//!   the peer's certificate first (SEC-mtls-node-identity-roles §4). The routing answer names the
+//!   nodes it answers for, as a PHP node names its worker processes, so that the other side
+//!   routes their requests to this node.
 //!
 //! A link reads and writes at once, so that calls overlap in both directions and the node answers
 //! the other side's routing message while it waits for its own. The PHP hub's listener waits for
@@ -22,7 +25,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -39,7 +42,7 @@ use rustls::{ClientConfig, ServerConfig};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tokio_util::codec::{FramedRead, FramedWrite};
@@ -51,6 +54,20 @@ use crate::trust::TransitionMode;
 /// The error code of a call the dispatcher refused for want of a role. JSON-RPC leaves the codes
 /// from -32000 to -32099 to the implementation; the PHP nodes refuse no call.
 pub const CALL_REFUSED: i64 = -32003;
+
+/// The code of a method that failed, as the PHP node sends it: JSON-RPC's internal error, but
+/// positive, since the PHP hub's JSON-RPC library refuses -32603 (the maintainer, 2026-11-24;
+/// `docs/backlog/php-error-codes-on-the-wire.md`).
+pub const METHOD_FAILED: i64 = 32603;
+
+/// How many calls of the node's methods run at once over all its links; the mesh refuses a call
+/// beyond them with [`METHOD_FAILED`] rather than queue it without bound.
+pub const HANDLERS_AT_MOST: usize = 32;
+
+/// How many calls of the node's methods run at once for the peers the node links to itself (see
+/// [`Mesh::reserve`]), its own hub, beside [`HANDLERS_AT_MOST`]: another peer that takes every
+/// handler does not starve them.
+pub const RESERVED_HANDLERS: usize = 8;
 
 /// How long the node waits for the response to a call, as long as a PHP node waits.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -95,8 +112,36 @@ pub trait Namespace: Send + Sync {
     /// The names of its methods, for `node.getAvailableMethods`.
     fn methods(&self) -> Vec<String>;
 
-    /// Answers a call of one of its methods.
+    /// The description of one of its methods for `node.getAvailableMethods`, in the PHP node's
+    /// form; by default one that names the method alone.
+    fn describe(&self, method: &str) -> Value {
+        described(method)
+    }
+
+    /// Answers a call of one of its methods. It may block: the mesh calls it off the runtime's
+    /// threads.
     fn call(&self, request: &Request) -> Response;
+
+    /// Answers a call of one of its methods from `peer`, whose role the dispatcher has checked;
+    /// by default as [`Namespace::call`]. A namespace that grants a method to some peers of the
+    /// role alone decides here.
+    fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
+        let _ = peer;
+        self.call(request)
+    }
+}
+
+/// The description of `method` in the PHP node's form, which names the method alone.
+fn described(method: &str) -> Value {
+    let short = method.split_once('.').map_or(method, |(_, name)| name);
+    serde_json::json!({
+        "name": short,
+        "type": "request",
+        "title": null,
+        "description": "",
+        "parameters": [],
+        "returnType": "mixed",
+    })
 }
 
 /// The methods the node offers its peers, by namespace, each namespace with the role it requires.
@@ -117,22 +162,39 @@ impl Methods {
         methods
     }
 
-    /// Offers the methods of `namespace` to the peers that hold `role`.
-    pub fn offer(&mut self, namespace: &str, role: Role, methods: Arc<dyn Namespace>) {
+    /// Offers the methods of `namespace` to the peers that hold `role`, and returns the
+    /// namespace offered under that name before, which it replaces.
+    pub fn offer(
+        &mut self,
+        namespace: &str,
+        role: Role,
+        methods: Arc<dyn Namespace>,
+    ) -> Option<Arc<dyn Namespace>> {
         self.grants.grant(namespace, role);
-        self.namespaces.insert(namespace.to_owned(), methods);
+        self.namespaces.insert(namespace.to_owned(), methods)
     }
 
-    /// Every method the node offers, the routing message included.
-    fn available(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
+    /// Every method the node offers, the routing message included, each with its description.
+    fn available(&self) -> Map<String, Value> {
+        let mut described: Map<String, Value> = self
             .namespaces
             .values()
-            .flat_map(|namespace| namespace.methods())
+            .flat_map(|namespace| {
+                namespace
+                    .methods()
+                    .into_iter()
+                    .map(|name| {
+                        let description = namespace.describe(&name);
+                        (name, description)
+                    })
+                    .collect::<Vec<_>>()
+            })
             .collect();
-        names.push(DIRECTLY_CONNECTED_NODES.to_owned());
-        names.sort();
-        names
+        described.insert(
+            DIRECTLY_CONNECTED_NODES.to_owned(),
+            self::described(DIRECTLY_CONNECTED_NODES),
+        );
+        described
     }
 
     /// Answers a call of `peer`, once the peer holds the role of the call's namespace.
@@ -148,19 +210,14 @@ impl Methods {
             };
         }
         if request.method == AVAILABLE_METHODS {
-            let names: Map<String, Value> = self
-                .available()
-                .into_iter()
-                .map(|name| (name, Value::Object(Map::new())))
-                .collect();
-            return request.answer(Value::Object(names));
+            return request.answer(Value::Object(self.available()));
         }
         let namespace = request
             .method
             .split_once('.')
             .map_or(request.method.as_str(), |(ns, _)| ns);
         match self.namespaces.get(namespace) {
-            Some(methods) => methods.call(request),
+            Some(methods) => methods.call_from(peer, request),
             None => request.fail(METHOD_NOT_FOUND, &request.method),
         }
     }
@@ -215,7 +272,13 @@ struct Shared {
     myself: Uuid,
     tls: Option<LinkTls>,
     policy: TransitionMode,
-    methods: Methods,
+    methods: RwLock<Methods>,
+    /// The nodes the node answers for besides itself, such as its metric stores.
+    answered: RwLock<Vec<ConnectedNode>>,
+    /// The permits of the handlers that may run at once.
+    handlers: Arc<Semaphore>,
+    /// The permits kept for the reserved peers, which they take first.
+    reserved_handlers: Arc<Semaphore>,
     links: Mutex<HashMap<Uuid, Arc<Link>>>,
     routes: Mutex<Vec<Route>>,
     /// The nodes the node links to itself; no incoming link may claim them.
@@ -296,7 +359,10 @@ impl Mesh {
                 myself: settings.myself,
                 tls: settings.tls,
                 policy: settings.policy,
-                methods: settings.methods,
+                methods: RwLock::new(settings.methods),
+                answered: RwLock::new(Vec::new()),
+                handlers: Arc::new(Semaphore::new(HANDLERS_AT_MOST)),
+                reserved_handlers: Arc::new(Semaphore::new(RESERVED_HANDLERS)),
                 links: Mutex::new(HashMap::new()),
                 routes: Mutex::new(Vec::new()),
                 reserved: Mutex::new(HashSet::new()),
@@ -307,6 +373,54 @@ impl Mesh {
     /// The node's own UUID.
     pub fn myself(&self) -> Uuid {
         self.shared.myself
+    }
+
+    /// Offers the methods of `namespace` to the peers that hold `role`, as [`Methods::offer`]
+    /// does, once the mesh is built, and returns the namespace it replaces. The composition root
+    /// offers the namespaces of other adapters so, before the links run.
+    pub fn offer(
+        &self,
+        namespace: &str,
+        role: Role,
+        methods: Arc<dyn Namespace>,
+    ) -> Option<Arc<dyn Namespace>> {
+        self.shared
+            .methods
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .offer(namespace, role, methods)
+    }
+
+    /// Answers for the node `node` at `address` besides the node itself, as a PHP node does for
+    /// a worker process such as a metric store: the routing answer names it, so that a peer
+    /// routes its requests here, and a request for it reaches the node's methods with its
+    /// `target` unchanged. The composition root announces the nodes before the links run, since
+    /// a peer asks for them once, as its link comes up.
+    pub fn answer_for(&self, node: Uuid, address: String) {
+        let mut answered = self
+            .shared
+            .answered
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        answered.retain(|n| n.identifier != node);
+        answered.push(ConnectedNode {
+            identifier: node,
+            address,
+            state: CONNECTED.into(),
+        });
+    }
+
+    /// Whether a request for `target` is the node's to answer: the node itself, or a node it
+    /// answers for.
+    fn answers_for(&self, target: Uuid) -> bool {
+        target == self.shared.myself
+            || self
+                .shared
+                .answered
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|n| n.identifier == target)
     }
 
     /// The peers the node holds a link to.
@@ -557,13 +671,13 @@ impl Mesh {
     /// of the node's methods.
     async fn answer(&self, peer: &PeerIdentity, request: Request) -> Response {
         if let Some(target) = request.extra.get(TARGET).and_then(Value::as_str) {
-            let mine = Uuid::parse_str(target).is_ok_and(|t| t == self.shared.myself);
+            let mine = Uuid::parse_str(target).is_ok_and(|t| self.answers_for(t));
             if !mine {
                 return self.pass_on(peer, target.to_owned(), request).await;
             }
         }
         if request.method == DIRECTLY_CONNECTED_NODES {
-            let connected: Vec<ConnectedNode> = self
+            let mut connected: Vec<ConnectedNode> = self
                 .peers()
                 .into_iter()
                 .map(|peer| ConnectedNode {
@@ -572,10 +686,54 @@ impl Mesh {
                     state: CONNECTED.into(),
                 })
                 .collect();
+            connected.extend(
+                self.shared
+                    .answered
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                    .cloned(),
+            );
             return mesh::answer_routing(&request, &connected)
                 .unwrap_or_else(|| request.fail(METHOD_NOT_FOUND, &request.method));
         }
-        self.shared.methods.dispatch(peer, &request)
+        // A method may block, such as on rrdtool; the link goes on meanwhile. At most
+        // HANDLERS_AT_MOST run at once, and a call beyond them is refused, not queued.
+        // A reserved peer, the node's own hub, takes from permits of its own first.
+        let reserved = lock(&self.shared.reserved).contains(&peer.node);
+        let own = reserved
+            .then(|| {
+                self.shared
+                    .reserved_handlers
+                    .clone()
+                    .try_acquire_owned()
+                    .ok()
+            })
+            .flatten();
+        let permit = match own {
+            Some(permit) => Ok(permit),
+            None => self.shared.handlers.clone().try_acquire_owned(),
+        };
+        let Ok(permit) = permit else {
+            return request.fail(METHOD_FAILED, &format!("{} failed: busy", request.method));
+        };
+        let (mesh, peer, asked) = (self.clone(), *peer, request.clone());
+        let answered = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            mesh.shared
+                .methods
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .dispatch(&peer, &asked)
+        })
+        .await;
+        answered.unwrap_or_else(|e| {
+            eprintln!(
+                "<3>imedge: {} of the peer {}: {e}",
+                request.method, peer.node
+            );
+            request.fail(METHOD_FAILED, &format!("{} failed", request.method))
+        })
     }
 
     /// Passes a request of `from` on toward `target`, unchanged but for its id on the next link,
