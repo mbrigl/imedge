@@ -36,7 +36,16 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-domain`** — the models of the node: its identity, its node role, and the scenarios
   with their source, mapping, and destinations, and the schedule that spreads the targets of an
   interval over slots
-  ([ARC-protocol-neutral-scenarios](adr/ARC-protocol-neutral-scenarios.md)). It performs no I/O
+  ([ARC-protocol-neutral-scenarios](adr/ARC-protocol-neutral-scenarios.md)). `Spread` spreads
+  those of an SNMP scenario as the PHP scheduler does: 20 slots per interval at times of the wall
+  clock shifted by the scenario's offset, each target in the slot of a hash of the scenario's UUID
+  and its own; the nine scenarios the PHP scheduler runs carry its UUIDs, and
+  `tests/scheduler.rs` holds the slots to those `bench/scheduler_golden.php` took from the PHP
+  classes. `stream.rs` holds the change stream's words: the `StreamPosition` in the form of a
+  Redis stream ID, a `Change` with the record before and after it, and the `RecordUpdate` of one
+  poll with the record types it yielded in full
+  ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)). It performs no
+  I/O
   and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
   - Its build script reads every definition under `scenarios/` with `scenario/definition.rs`,
@@ -105,7 +114,12 @@ golden path and the test pattern an agent copies from are named here.
   keeps the values of one measured instance at one time in one batch, and
   `write_measurements`, which takes batches from it to the port `MetricWriter`; the management
   port of the metric stores, `MetricStoreManagement` (`management.rs`), in the words of
-  rrdcached and rrdtool; the management port of the node itself (`node.rs`): `NodeInfo`, what
+  rrdcached and rrdtool; the management port of the change stream, `ChangeStream`, which reads it
+  forwards and backwards; the port `StateStore` and the use case `Inventory` (`inventory.rs`),
+  which hands the records of each poll to the state store, records a target as reachable or
+  failing by its health scenario, and lets the other scenarios poll a target with a health
+  scenario only while it is reachable, as the PHP poller does; the management port of the node
+  itself (`node.rs`): `NodeInfo`, what
   the node is as it started, and `NodeManagement`, which answers its connections, the peer links
   and the metric stores, and calls other nodes through the port `PeerLinks`, which passes
   parameters and results on as JSON text unread; the port `SnmpPort` (`ports.rs`, its words in
@@ -167,6 +181,17 @@ golden path and the test pattern an agent copies from are named here.
   Its tests run against rrdcached and rrdtool, which CI installs, and fail in CI without them;
   `tests/php_parity.rs` compares its files with those the PHP node wrote from the same
   measurements, recorded by `bench/rrd_golden.py`.
+- **`imedge-adapter-store`** — the state store in redb
+  ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)), redb 4.4: the
+  records of each target by type, the scenario's UUID, and key, so that two scenarios that write one
+  type keep a record each, with the SHA-1 of their encoding, the change stream by position, and the
+  version of the format, which it refuses another of. A poll that changes nothing is found by a read
+  and writes nothing; otherwise its changes and their entries are written in one transaction,
+  durable when `apply` returns. A record of a type the poll yielded in full that it did not yield
+  again is deleted. Positions come from the wall clock, never below the last one or the floor a
+  reader set (`start_above`), which lies at most a minute ahead of the clock, and the stream keeps
+  about 500,000 entries, as the PHP node's Redis stream. `tests/store.rs` kills a writing process
+  and finds every acknowledged change.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
   mode 0660, framed by `imedge-wire`, a thread per connection. It routes a request by its target
@@ -182,8 +207,11 @@ golden path and the test pattern an agent copies from are named here.
   the answers. `node.enableFeature` loads nothing and answers -32601; `node.wait` exists in debug
   builds only, and the release build of `check-build.sh` fails on a binary that names it.
   `client.rs` is a client of the socket for the command
-  `imedge rpc`. Its tests run the contract cases of `node.*` against it with ports of tests. The
-  methods of the change stream and `snmp.*` join with their tickets.
+  `imedge rpc`. `node.getDbStream` (`stream.rs`) shows the change stream, the last entries first,
+  through the `StreamView` the composition root hands in, in the order of the stream: a
+  response's `order` of `imedge-wire` (`Request::answer_ordered`), which the wire writes the
+  members of the result by; a parsed message has none. Its tests run the contract cases of
+  `node.*` against it with ports of tests. `snmp.*` joins with its ticket.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and their error codes (`jsonrpc.rs`), and the framing as a codec of
@@ -209,7 +237,8 @@ golden path and the test pattern an agent copies from are named here.
   `tests/peer_tls.rs` runs handshakes in memory with it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
-  inventory records into the change stream entries the hub writes, the routing messages and peer
+  inventory records into the change stream entries the hub writes, `node.streamDbChanges`
+  (`stream.rs`), the routing messages and peer
   types of the PHP mesh (`mesh.rs`), the trust in the hub's CA and the transition mode (`trust.rs`),
   and the node's peer links in the PHP mesh (`link.rs`). `HubTrust` holds the trusted CAs and, among
   them, the PHP hub's CA, named by a document of its own or as the only CA. `TransitionMode` is the
@@ -241,9 +270,16 @@ golden path and the test pattern an agent copies from are named here.
   `tests/links.rs`
   holds the routing and the role check to nodes joined in memory. `translation.toml` maps each
   record type to its table, each field to its column with its JSON encoding, and the key to the key
-  properties; `Translation::create` writes the row as the PHP node's JSON and its SHA-1 checksum,
-  and withholds a record whose type has no table, such as those of BGP and VRF
-  (`tests/withheld.rs`). Its golden test replays the recorded walks through the scenarios and the
+  properties; `Translation::entry` writes the entry of a change as the PHP node's Redis tables
+  do, a create with the row as the PHP node's JSON and its SHA-1 checksum, an update with the
+  columns that changed and the key properties, a delete with the key; it writes the default of a
+  NOT NULL column where the PHP node writes null, and withholds a record whose type has no table,
+  such as those of BGP and VRF (`tests/withheld.rs`), and an update that changes no column.
+  `Mesh::serve_change_stream` answers the hub's `node.streamDbChanges` to the peer role, before
+  any namespace `node` (`Methods::offer_by_name`): null where no entry follows, at most 10,000
+  entries otherwise; the position the node's own hub, a peer of `[mesh.peers]`, asks from becomes
+  the stream's floor, and a target without an identity of its own reaches no hub. Its golden test
+  replays the recorded walks through the scenarios and the
   translation and compares the entries with those the PHP node wrote; a test holds the tables and
   columns to the schema description. Its changes stand in commits of their own
   (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of another
@@ -283,7 +319,10 @@ golden path and the test pattern an agent copies from are named here.
   `metricStore`, as namespaces of the mesh under the peer role, the role the PHP hub holds. The
   methods of `HUBS_ONLY`, which change a metric store, answer only the peers of `[mesh.peers]`.
   It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
-  node and its graphs through the hub; neither adapter knows the other, and a namespace another
+  node and its graphs through the hub. It opens the state store at `[node] state` and hands its
+  change stream to the PHP-hub adapter and to the compat RPC, which shows it through
+  `stream_view::HubEntries`, the PHP-hub adapter's entries; neither adapter knows the other, and a
+  namespace another
   adapter holds already stops the start. `tests/compat_over_links.rs` holds that with a Rust node
   in the hub's place.
   `tests/peer_links.rs` holds the links over TCP among Rust nodes of a CA of tests, the program's
@@ -373,7 +412,12 @@ golden path and the test pattern an agent copies from are named here.
 - **Golden files** — `bench/golden.py` runs the PHP node with the harness of the baseline on
   each recorded walk and writes the golden files of the SNMP scenarios for one target: the
   measurements under `crates/imedge-domain/tests/golden/` and the change stream entries under
-  `crates/imedge-adapter-php-hub/tests/golden/`. `bench/rrd_golden.py` hands a fixed sequence of
+  `crates/imedge-adapter-php-hub/tests/golden/`; with `--sequence` it polls walks in turn with an
+  outage of the target before the last, and `crates/imedge-node/tests/golden_stream.rs` holds the
+  creates, updates, and deletes of the state store read through the PHP-hub adapter to them.
+  `crates/imedge-contract-tests/hub-rows.py` has the PHP hub of `php-mesh.py` read a Rust and a
+  PHP edge node that poll one walk and compares the rows in its database. `bench/rrd_golden.py`
+  hands a fixed sequence of
   measurements to the PHP node's metric store through its Lua script and writes what
   `rrdtool info` and `rrdtool fetch` read from each file under
   `crates/imedge-adapter-rrd/tests/golden/`. The PHP node loses the first measurement of an
@@ -417,7 +461,8 @@ golden path and the test pattern an agent copies from are named here.
 systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user `imedge`. The
 program loads the file and refuses a role the build does not carry and an edge node with the
 settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
-handlers, starts the rrdcached of each metric store, binds the local socket of the compat RPC,
+handlers, opens the state store, starts the rrdcached of each metric store, binds the local
+socket of the compat RPC,
 starts the writer of the measurement queue, the peer links of `[mesh]` on a tokio runtime of
 their own, through which the compat RPC calls other nodes and answers the peers with the peer
 role, the scheduler of the `[[scenarios]]` an
@@ -426,7 +471,8 @@ line to `NOTIFY_SOCKET`, and waits. Measurements go through
 the queue to the metric store; events go to the journal, and so does a stats line of polls,
 queued, dropped, and written measurements, every minute where it changed. On SIGTERM it sends
 `STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
-rrdcached, and exits with 0. Between runs it keeps only the RRD files and their inventory. The
+rrdcached, and exits with 0. Between runs it keeps the RRD files and their inventory, and the
+state store with the inventory records and the change stream. The
 SNMP adapter is wired only for `[bench]`, which polls the scenarios it names on every target
 without device profiles; the snmp.* methods and the targets of the hub will wire it for the edge,
 planned by `plan_targets`, and its `stop` joins the node's stop path through
