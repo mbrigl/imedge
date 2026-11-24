@@ -16,9 +16,15 @@ Icinga Web 2 beside the PHP hub reaches the `snmp.*` methods of a Rust node thro
 `OVER_LINKS`, the allow-list the composition root serves over the peer links to the hub's role
 (`serve_compat`), names them. The hub's `snmp.setCredentials` and `snmp.setKnownTargets` share that
 namespace, and the PHP-hub adapter's `Methods` hold one `Namespace` per namespace: `serve_compat`
-stops the start when the adapter holds `snmp` already. Ticket 11 meets the same for
-`node.streamDbChanges`. A `snmp.*` method that changes the node's state, such as a discovery job,
-needs the same decision as the methods of `HUBS_ONLY`.
+stops the start when the adapter holds `snmp` already. Ticket 11 met the same for
+`node.streamDbChanges` with `Methods::offer_by_name`. A `snmp.*` method that changes the node's
+state, such as a discovery job, needs the same decision as the methods of `HUBS_ONLY`.
+
+Until this ticket, a target is named by a UUID the node derives from its address
+(`Inventory::TARGET_NAMESPACE`), and `node.streamDbChanges` sends the hub no change of such a
+target (ticket 11, decided by the dispatcher on 2026-11-25). Once the hub's targets arrive with
+their UUIDs (`Inventory::new` and `ChangeStream::identifying`), the records the state store holds
+under derived UUIDs are migrated to the hub's UUIDs or deleted, never shipped to the hub.
 
 The node polls the targets of the hub by their device profiles (`profiles/`, ticket 26).
 `plan_targets` plans each target: its profile, its scenarios, and its quirks. A target without a
