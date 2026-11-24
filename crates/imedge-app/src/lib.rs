@@ -4,6 +4,7 @@
 mod collect;
 pub mod management;
 mod metric_store;
+pub mod node;
 pub mod peer;
 mod plan;
 pub mod ports;
