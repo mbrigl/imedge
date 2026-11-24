@@ -1,0 +1,75 @@
+# The neighbours a device learnt by LLDP, from lldpRemTable of LLDP-MIB (IEEE 802.1AB-2005,
+# LLDP-MIB-200505060000Z, the text IEEE publishes at https://www.ieee802.org/1/files/public/MIBs/):
+# the counterpart of cdp-neighbours for every vendor. The object identifiers are read from that
+# text: lldpRemTable is lldpRemoteSystemsData 1 below lldpMIB (1.0.8802.1.1.2). A row is indexed
+# by lldpRemTimeMark (a TimeFilter), lldpRemLocalPortNum, and lldpRemIndex; the three index
+# objects are not accessible, so the index of the row names them. The record is keyed by the
+# local port and the remote index alone: the time mark, a TimeFilter, moves when the agent
+# updates the entry, and a row of the same port and index replaces the earlier one. The local port
+# is lldpLocPortNum, an LldpPortNumber, not an ifIndex: on a bridge the MIB makes it the bridge
+# port (dot1dBasePort), elsewhere the ifIndex. lldpLocPortTable, which describes the local port,
+# is not read yet. The subtypes are the numbers of LldpChassisIdSubtype and
+# LldpPortIdSubtype, which tell how to read the identifiers, such as macAddress(4) of a chassis;
+# the identifiers stay octets for that reason.
+name = "lldp-neighbours"
+probe = "1.0.8802.1.1.2.1.4.1.1.4" # lldpRemChassisIdSubtype
+index = [
+  { name = "time_mark", kind = "integer" },
+  { name = "local_port", kind = "integer" },
+  { name = "remote_index", kind = "integer" },
+]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "chassis_id_subtype"
+raw = "1.0.8802.1.1.2.1.4.1.1.4" # lldpRemChassisIdSubtype, an LldpChassisIdSubtype
+conversion = "integer"
+
+[[fields]]
+name = "chassis_id"
+raw = "1.0.8802.1.1.2.1.4.1.1.5" # lldpRemChassisId
+conversion = "octets"
+
+[[fields]]
+name = "port_id_subtype"
+raw = "1.0.8802.1.1.2.1.4.1.1.6" # lldpRemPortIdSubtype, an LldpPortIdSubtype
+conversion = "integer"
+
+[[fields]]
+name = "port_id"
+raw = "1.0.8802.1.1.2.1.4.1.1.7" # lldpRemPortId
+conversion = "octets"
+
+[[fields]]
+name = "port_description"
+raw = "1.0.8802.1.1.2.1.4.1.1.8" # lldpRemPortDesc
+conversion = "text"
+
+[[fields]]
+name = "system_name"
+raw = "1.0.8802.1.1.2.1.4.1.1.9" # lldpRemSysName
+conversion = "text"
+
+[[fields]]
+name = "system_description"
+raw = "1.0.8802.1.1.2.1.4.1.1.10" # lldpRemSysDesc
+conversion = "text"
+
+[[fields]]
+name = "capabilities_supported"
+raw = "1.0.8802.1.1.2.1.4.1.1.11" # lldpRemSysCapSupported, a bit map
+conversion = "octets"
+
+[[fields]]
+name = "capabilities_enabled"
+raw = "1.0.8802.1.1.2.1.4.1.1.12" # lldpRemSysCapEnabled, a bit map
+conversion = "octets"
+
+[[records]]
+type = "lldp_neighbour"
+key = ["local_port", "remote_index"]
+fields = ["chassis_id_subtype", "chassis_id", "port_id_subtype", "port_id", "port_description", "system_name", "system_description", "capabilities_supported", "capabilities_enabled"]

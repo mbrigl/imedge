@@ -2,7 +2,9 @@
 //! `tests/routing/`: whatever the MIB, the peers come out as records of the type `bgp_peer`, their
 //! address families as `bgp_peer_address_family` with the AFI and SAFI as the same names, the AS
 //! numbers as numbers of four octets with AS_TRANS flagged, and the VRFs as `vrf` and
-//! `vrf_interface` (ARC-protocol-neutral-scenarios).
+//! `vrf_interface` (ARC-protocol-neutral-scenarios). The scenarios of OSPF-MIB key their
+//! neighbours and interfaces by the routing instance of the SNMP context they were read in, like
+//! `bgp-peers`; the walk `ospf-mib` holds one of each.
 //!
 //! The walks are synthetic: each was written from the MIB it names, with the index shapes the MIB
 //! declares, documentation addresses (RFC 5737, RFC 3849), and documentation AS numbers
@@ -12,7 +14,8 @@
 use std::time::SystemTime;
 
 use imedge_domain::recorded_walk::RecordedWalk;
-use imedge_domain::{EventState, InventoryRecord, Request, Scenario};
+use imedge_domain::scenario::raw;
+use imedge_domain::{EventState, InventoryRecord, RawValue, Request, Scenario};
 
 fn walk(name: &str) -> RecordedWalk {
     let path = format!(
@@ -441,4 +444,70 @@ fn an_address_family_huawei_numbers_outside_iana_stays_its_number() {
         "afi",
     );
     assert!(afi.contains(&("192.0.2.1".into(), "196".into())), "{afi:?}");
+}
+
+/// The raw values of the scenario on the walk asked in the default context and again in the
+/// context `vrf-red` of the VRF `RED`, as the SNMP collector delivers them: the objects of each
+/// further context follow its name and its VRF.
+fn in_two_contexts(name: &str, walk_name: &str) -> Vec<String> {
+    let scenario = Scenario::defined(name).unwrap();
+    let Request::Snmp(request) = &scenario.source.request else {
+        panic!("{name} is no SNMP scenario");
+    };
+    let walk = walk(walk_name);
+    let mut raw = walk.answer(request);
+    raw.push((
+        raw::SNMP_CONTEXT.into(),
+        RawValue::Octets(b"vrf-red".to_vec()),
+    ));
+    raw.push((raw::VRF.into(), RawValue::Octets(b"RED".to_vec())));
+    raw.extend(walk.answer(request));
+    let mut lines: Vec<String> = scenario.records(&raw).iter().map(line).collect();
+    let target = "192.0.2.100:161".parse().unwrap();
+    let (measurements, _) =
+        scenario.record(target, &raw, SystemTime::now(), &mut EventState::default());
+    lines.extend(measurements.iter().map(|m| {
+        format!(
+            "{}[{}] {} {:?} {}",
+            m.metric,
+            m.instance.as_deref().unwrap_or(""),
+            m.field,
+            m.kind,
+            m.value
+        )
+    }));
+    lines
+}
+
+/// OSPF-MIB knows no routing instance, like BGP4-MIB: the scenarios of OSPF ask each SNMP
+/// context, and the same neighbour or interface address in the default VRF and in the VRF of
+/// another context gives two records, each keyed by its routing instance. The states are words in
+/// the record and numbers in the measurement.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn an_ospf_neighbour_of_one_address_in_two_vrfs_gives_a_record_for_each() {
+    assert_eq!(
+        in_two_contexts("ospf-neighbours", "ospf-mib"),
+        [
+            "ospf_neighbour routing_instance=default address=192.0.2.1 address_less_index=0 router_id=198.51.100.1 options=2 priority=1 state=full",
+            "ospf_neighbour routing_instance=RED address=192.0.2.1 address_less_index=0 router_id=198.51.100.1 options=2 priority=1 state=full",
+            "ospf_neighbour[default/192.0.2.1/0] state Gauge 8",
+            "ospf_neighbour[default/192.0.2.1/0] events Counter 6",
+            "ospf_neighbour[default/192.0.2.1/0] retransQueue Gauge 0",
+            "ospf_neighbour[RED/192.0.2.1/0] state Gauge 8",
+            "ospf_neighbour[RED/192.0.2.1/0] events Counter 6",
+            "ospf_neighbour[RED/192.0.2.1/0] retransQueue Gauge 0",
+        ]
+    );
+    assert_eq!(
+        in_two_contexts("ospf-interfaces", "ospf-mib"),
+        [
+            "ospf_interface routing_instance=default address=192.0.2.2 address_less_interface=0 area=0.0.0.0 type=1 admin_status=enabled state=designatedRouter designated_router=192.0.2.2 backup_designated_router=192.0.2.1 designated_router_id=198.51.100.2 backup_designated_router_id=198.51.100.1",
+            "ospf_interface routing_instance=RED address=192.0.2.2 address_less_interface=0 area=0.0.0.0 type=1 admin_status=enabled state=designatedRouter designated_router=192.0.2.2 backup_designated_router=192.0.2.1 designated_router_id=198.51.100.2 backup_designated_router_id=198.51.100.1",
+            "ospf_interface[default/192.0.2.2/0] state Gauge 5",
+            "ospf_interface[default/192.0.2.2/0] events Counter 3",
+            "ospf_interface[RED/192.0.2.2/0] state Gauge 5",
+            "ospf_interface[RED/192.0.2.2/0] events Counter 3",
+        ]
+    );
 }

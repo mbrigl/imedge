@@ -1,0 +1,92 @@
+# The OSPF interfaces of a router, from ospfIfTable of OSPF-MIB (RFC 4750), whose object
+# identifiers are read from the RFC: ospfIfTable is ospf 7 (1.3.6.1.2.1.14.7). A row is indexed by
+# ospfIfIpAddress, an IpAddress, and ospfAddressLessIf, the ifIndex of an address-less interface
+# or 0. The area and the designated routers are IpAddresses; the type is the number of ospfIfType.
+# ospfIfDesignatedRouterId and ospfIfBackupDesignatedRouterId are new in RFC 4750; an agent of
+# RFC 1850 leaves them out.
+#
+# As in ospf-neighbours, the collector asks each SNMP context of a target, and the routing
+# instance of an interface is the VRF of its context, default for the default context. The record
+# names the state by the word of ospfIfState, down(1) to otherDesignatedRouter(7), and the
+# administrative status by that of the Status TC, enabled(1) or disabled(2); the measurement keeps
+# the number of the state, so that it can be graphed.
+name = "ospf-interfaces"
+probe = "1.3.6.1.2.1.14.7.1.12" # ospfIfState
+index = [{ name = "address", kind = "ipv4" }, { name = "address_less_interface", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+contexts = true
+
+[[fields]]
+name = "routing_instance"
+raw = "vrf"
+conversion = "text"
+empty = "default"
+
+[[fields]]
+name = "area"
+raw = "1.3.6.1.2.1.14.7.1.3" # ospfIfAreaId
+conversion = "ipv4"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.14.7.1.4" # ospfIfType
+conversion = "integer"
+
+[[fields]]
+name = "admin_status"
+raw = "1.3.6.1.2.1.14.7.1.5" # ospfIfAdminStat
+conversion = "decimal"
+labels = { 1 = "enabled", 2 = "disabled" }
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.2.1.14.7.1.12" # ospfIfState
+conversion = "decimal"
+labels = { 1 = "down", 2 = "loopback", 3 = "waiting", 4 = "pointToPoint", 5 = "designatedRouter", 6 = "backupDesignatedRouter", 7 = "otherDesignatedRouter" }
+
+[[fields]]
+name = "state_number"
+raw = "1.3.6.1.2.1.14.7.1.12" # ospfIfState
+conversion = "integer"
+
+[[fields]]
+name = "designated_router"
+raw = "1.3.6.1.2.1.14.7.1.13" # ospfIfDesignatedRouter, its address
+conversion = "ipv4"
+
+[[fields]]
+name = "backup_designated_router"
+raw = "1.3.6.1.2.1.14.7.1.14" # ospfIfBackupDesignatedRouter, its address
+conversion = "ipv4"
+
+[[fields]]
+name = "events"
+raw = "1.3.6.1.2.1.14.7.1.15" # ospfIfEvents
+conversion = "integer"
+
+[[fields]]
+name = "designated_router_id"
+raw = "1.3.6.1.2.1.14.7.1.23" # ospfIfDesignatedRouterId
+conversion = "ipv4"
+
+[[fields]]
+name = "backup_designated_router_id"
+raw = "1.3.6.1.2.1.14.7.1.24" # ospfIfBackupDesignatedRouterId
+conversion = "ipv4"
+
+[[records]]
+type = "ospf_interface"
+key = ["routing_instance", "address", "address_less_interface"]
+fields = ["area", "type", "admin_status", "state", "designated_router", "backup_designated_router", "designated_router_id", "backup_designated_router_id"]
+
+[[metrics]]
+name = "ospf_interface"
+instance = ["routing_instance", "address", "address_less_interface"]
+values = [
+  { name = "state", field = "state_number", type = "gauge" },
+  { name = "events", field = "events", type = "counter" },
+]

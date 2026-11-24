@@ -1,0 +1,76 @@
+# The OSPF neighbours of a router, from ospfNbrTable of OSPF-MIB (RFC 4750), whose object
+# identifiers are read from the RFC: ospfNbrTable is ospf 10 (1.3.6.1.2.1.14.10). A row is indexed
+# by ospfNbrIpAddr, an IpAddress, and ospfNbrAddressLessIndex, the ifIndex of an address-less
+# neighbour or 0. A router id is an IpAddress. The events count the state changes and errors of
+# the neighbour (Counter32); the retransmission queue is a current holding (Gauge32).
+#
+# RFC 4750 knows no routing instance. The collector asks each SNMP context of a target, as a
+# router serves a VRF's OSPF instance in the VRF's context, and the routing instance of a
+# neighbour is the VRF of its context, default for the default context, as in bgp-peers. The
+# record names the state by the word of ospfNbrState, down(1) to full(8); the measurement keeps
+# its number, so that it can be graphed.
+name = "ospf-neighbours"
+probe = "1.3.6.1.2.1.14.10.1.6" # ospfNbrState
+index = [{ name = "address", kind = "ipv4" }, { name = "address_less_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+contexts = true
+
+[[fields]]
+name = "routing_instance"
+raw = "vrf"
+conversion = "text"
+empty = "default"
+
+[[fields]]
+name = "router_id"
+raw = "1.3.6.1.2.1.14.10.1.3" # ospfNbrRtrId
+conversion = "ipv4"
+
+[[fields]]
+name = "options"
+raw = "1.3.6.1.2.1.14.10.1.4" # ospfNbrOptions, a bit mask
+conversion = "integer"
+
+[[fields]]
+name = "priority"
+raw = "1.3.6.1.2.1.14.10.1.5" # ospfNbrPriority
+conversion = "integer"
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.2.1.14.10.1.6" # ospfNbrState
+conversion = "decimal"
+labels = { 1 = "down", 2 = "attempt", 3 = "init", 4 = "twoWay", 5 = "exchangeStart", 6 = "exchange", 7 = "loading", 8 = "full" }
+
+[[fields]]
+name = "state_number"
+raw = "1.3.6.1.2.1.14.10.1.6" # ospfNbrState
+conversion = "integer"
+
+[[fields]]
+name = "events"
+raw = "1.3.6.1.2.1.14.10.1.7" # ospfNbrEvents
+conversion = "integer"
+
+[[fields]]
+name = "retransmission_queue"
+raw = "1.3.6.1.2.1.14.10.1.8" # ospfNbrLsRetransQLen
+conversion = "integer"
+
+[[records]]
+type = "ospf_neighbour"
+key = ["routing_instance", "address", "address_less_index"]
+fields = ["router_id", "options", "priority", "state"]
+
+[[metrics]]
+name = "ospf_neighbour"
+instance = ["routing_instance", "address", "address_less_index"]
+values = [
+  { name = "state", field = "state_number", type = "gauge" },
+  { name = "events", field = "events", type = "counter" },
+  { name = "retransQueue", field = "retransmission_queue", type = "gauge" },
+]

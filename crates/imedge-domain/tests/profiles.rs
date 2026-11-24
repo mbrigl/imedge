@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use imedge_domain::profile::check_profile;
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{
-    DeviceIdentity, EventState, Profiles, RawValue, Request, Scenario, SnmpRequest,
+    DeviceIdentity, EventState, InventoryRecord, Profiles, RawValue, Request, Scenario, SnmpRequest,
 };
 
 fn identity(oid: &str, descr: &str) -> DeviceIdentity {
@@ -475,4 +475,108 @@ fn the_bgp_rows_of_datadog_have_the_index_of_their_mib_but_no_address_that_decod
         );
         assert_eq!(yields(&scenario, &walk), 0, "{file}");
     }
+}
+
+fn walk_at(path: &str) -> RecordedWalk {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/profiles")
+        .join(path);
+    RecordedWalk::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn line(record: &InventoryRecord) -> String {
+    let parts: Vec<String> = record
+        .key
+        .iter()
+        .chain(&record.fields)
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    format!("{} {}", record.kind, parts.join(" "))
+}
+
+/// The records and measurements of the scenario on the walk, one line each.
+fn replay(name: &str, walk: &RecordedWalk) -> Vec<String> {
+    let scenario = Scenario::defined(name).unwrap();
+    let Request::Snmp(request) = &scenario.source.request else {
+        panic!("{name} is no SNMP scenario");
+    };
+    let raw = walk.answer(request);
+    let mut lines: Vec<String> = scenario.records(&raw).iter().map(line).collect();
+    let target = "192.0.2.100:161".parse().unwrap();
+    let (measurements, _) =
+        scenario.record(target, &raw, SystemTime::now(), &mut EventState::default());
+    lines.extend(measurements.iter().map(|m| {
+        format!(
+            "{}[{}] {} {:?} {}",
+            m.metric,
+            m.instance.as_deref().unwrap_or(""),
+            m.field,
+            m.kind,
+            m.value
+        )
+    }));
+    lines
+}
+
+/// A neighbour of LLDP that the agent learnt again stands under a new time mark; the record is
+/// keyed by the local port and the remote index alone, so the rows of one port and index give one
+/// record, the last row's (the maintainer's decision of 2026-11-24).
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_neighbour_of_lldp_under_two_time_marks_gives_one_record() {
+    let walk = RecordedWalk::parse(
+        "1.0.8802.1.1.2.1.4.1.1.9.100.2.1|4|core-01\n\
+         1.0.8802.1.1.2.1.4.1.1.9.200.2.1|4|core-02\n",
+    )
+    .unwrap();
+    assert_eq!(
+        replay("lldp-neighbours", &walk),
+        ["lldp_neighbour local_port=2 remote_index=1 system_name=core-02"]
+    );
+}
+
+/// The two tables no walk of Datadog holds, each in a walk written from its MIB under
+/// `tests/profiles/mibs/` with documentation addresses (RFC 5737, RFC 3849): every value comes
+/// out as the MIB states it, the intervals of BFD in microseconds, the sizes of memory in bytes,
+/// counters as counters, and enumerations as their words in a record and their numbers in a
+/// measurement.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn the_synthetic_walks_of_bfd_and_the_cisco_memory_pool_yield_their_values_as_the_mib_states() {
+    let bfd = walk_at("mibs/bfd-std-mib.snmprec");
+    assert_eq!(
+        replay("bfd-sessions", &bfd),
+        [
+            "bfd_session session_index=1 type=1 discriminator=101 admin_status=enabled state=up diagnostic=noDiagnostic interface=3 source=192.0.2.2 destination=192.0.2.1 desired_min_tx_interval=300000 required_min_rx_interval=300000 detect_multiplier=3 negotiated_interval=300000 negotiated_detect_multiplier=3",
+            "bfd_session session_index=2 type=2 discriminator=102 admin_status=enabled state=down diagnostic=controlDetectionTimeExpired interface=0 source=2001:db8::2 destination=2001:db8::1 desired_min_tx_interval=1000000 required_min_rx_interval=1000000 detect_multiplier=5 negotiated_interval=0 negotiated_detect_multiplier=0",
+            "bfd_session[1] state Gauge 4",
+            "bfd_session[1] diagnostic Gauge 0",
+            "bfd_session[1] negotiatedInterval Gauge 300000",
+            "bfd_session[1] ctrlPktIn Counter 86400",
+            "bfd_session[1] ctrlPktOut Counter 86410",
+            "bfd_session[1] ctrlPktDrop Counter 2",
+            "bfd_session[1] upCount Counter 1",
+            "bfd_session[2] state Gauge 2",
+            "bfd_session[2] diagnostic Gauge 1",
+            "bfd_session[2] negotiatedInterval Gauge 0",
+            "bfd_session[2] ctrlPktIn Counter 12",
+            "bfd_session[2] ctrlPktOut Counter 3600",
+            "bfd_session[2] ctrlPktDrop Counter 0",
+            "bfd_session[2] upCount Counter 4",
+        ]
+    );
+    let pools = walk_at("mibs/cisco-memory-pool-mib.snmprec");
+    assert_eq!(
+        replay("cisco-memory-pool", &pools),
+        [
+            "memory_pool pool_type=1 name=Processor alternate=0 valid=true source=CISCO-MEMORY-POOL-MIB",
+            "memory_pool pool_type=2 name=I/O alternate=0 valid=true source=CISCO-MEMORY-POOL-MIB",
+            "memory_pool[1] used Gauge 41943040",
+            "memory_pool[1] free Gauge 125829120",
+            "memory_pool[1] largestFree Gauge 100663296",
+            "memory_pool[2] used Gauge 8388608",
+            "memory_pool[2] free Gauge 8388608",
+            "memory_pool[2] largestFree Gauge 4194304",
+        ]
+    );
 }

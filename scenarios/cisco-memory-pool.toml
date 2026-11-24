@@ -1,0 +1,59 @@
+# The memory pools of older Cisco devices, from ciscoMemoryPoolTable of CISCO-MEMORY-POOL-MIB
+# (the text of cisco/cisco-mibs, v2/CISCO-MEMORY-POOL-MIB.my), whose object identifiers are read
+# from that text: ciscoMemoryPoolTable is ciscoMemoryPoolObjects 1 below ciscoMemoryPoolMIB
+# (ciscoMgmt 48). A row is indexed by ciscoMemoryPoolType, the number of CiscoMemoryPoolTypes,
+# such as processor memory (1) and i/o memory (2). Sizes are Gauge32 in bytes. Devices with
+# cempMemPoolTable of CISCO-ENHANCED-MEMPOOL-MIB run cisco-enhanced-mempool instead.
+name = "cisco-memory-pool"
+probe = "1.3.6.1.4.1.9.9.48.1.1.1.5" # ciscoMemoryPoolUsed
+index = [{ name = "pool_type", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "name"
+raw = "1.3.6.1.4.1.9.9.48.1.1.1.2" # ciscoMemoryPoolName
+conversion = "text"
+
+[[fields]]
+name = "alternate"
+raw = "1.3.6.1.4.1.9.9.48.1.1.1.3" # ciscoMemoryPoolAlternate, a pool type or 0
+conversion = "integer"
+
+[[fields]]
+name = "valid"
+raw = "1.3.6.1.4.1.9.9.48.1.1.1.4" # ciscoMemoryPoolValid, a TruthValue
+conversion = "truth"
+
+[[fields]]
+name = "used"
+raw = "1.3.6.1.4.1.9.9.48.1.1.1.5" # ciscoMemoryPoolUsed, bytes
+conversion = "integer"
+
+[[fields]]
+name = "free"
+raw = "1.3.6.1.4.1.9.9.48.1.1.1.6" # ciscoMemoryPoolFree, bytes
+conversion = "integer"
+
+[[fields]]
+name = "largest_free"
+raw = "1.3.6.1.4.1.9.9.48.1.1.1.7" # ciscoMemoryPoolLargestFree, bytes
+conversion = "integer"
+
+[[records]]
+type = "memory_pool"
+key = ["pool_type"]
+fields = ["name", "alternate", "valid"]
+constants = { source = "CISCO-MEMORY-POOL-MIB" }
+
+[[metrics]]
+name = "memory_pool"
+instance = "pool_type"
+values = [
+  { name = "used", field = "used", type = "gauge" },
+  { name = "free", field = "free", type = "gauge" },
+  { name = "largestFree", field = "largest_free", type = "gauge" },
+]

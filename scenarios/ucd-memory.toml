@@ -1,0 +1,72 @@
+# The memory of a host with the agent of Net-SNMP, from the memory scalars of UCD-SNMP-MIB
+# (Net-SNMP's mibs/UCD-SNMP-MIB.txt, https://github.com/net-snmp/net-snmp), whose object
+# identifiers are read from that text: memory is ucdavis 4 (1.3.6.1.4.1.2021.4). Each object is
+# an Integer32 in kB (UNITS "kB"), which the scenario converts to bytes. An Integer32 of kB ends at
+# 2 TiB; the 64-bit columns memTotalRealX and the others are not read.
+name = "ucd-memory"
+
+[source]
+protocol = "snmp"
+interval = 60
+request = "get"
+
+[[fields]]
+name = "total_swap"
+raw = "1.3.6.1.4.1.2021.4.3.0" # memTotalSwap, kB
+conversion = "scaled"
+factor = 1024
+
+[[fields]]
+name = "available_swap"
+raw = "1.3.6.1.4.1.2021.4.4.0" # memAvailSwap, kB
+conversion = "scaled"
+factor = 1024
+
+[[fields]]
+name = "total_real"
+raw = "1.3.6.1.4.1.2021.4.5.0" # memTotalReal, kB
+conversion = "scaled"
+factor = 1024
+
+[[fields]]
+name = "available_real"
+raw = "1.3.6.1.4.1.2021.4.6.0" # memAvailReal, kB
+conversion = "scaled"
+factor = 1024
+
+[[fields]]
+name = "total_free"
+raw = "1.3.6.1.4.1.2021.4.11.0" # memTotalFree, kB
+conversion = "scaled"
+factor = 1024
+
+[[fields]]
+name = "shared"
+raw = "1.3.6.1.4.1.2021.4.13.0" # memShared, kB
+conversion = "scaled"
+factor = 1024
+
+[[fields]]
+name = "buffered"
+raw = "1.3.6.1.4.1.2021.4.14.0" # memBuffer, kB
+conversion = "scaled"
+factor = 1024
+
+[[fields]]
+name = "cached"
+raw = "1.3.6.1.4.1.2021.4.15.0" # memCached, kB
+conversion = "scaled"
+factor = 1024
+
+[[metrics]]
+name = "ucd_memory"
+values = [
+  { name = "totalSwap", field = "total_swap", type = "gauge" },
+  { name = "availableSwap", field = "available_swap", type = "gauge" },
+  { name = "totalReal", field = "total_real", type = "gauge" },
+  { name = "availableReal", field = "available_real", type = "gauge" },
+  { name = "totalFree", field = "total_free", type = "gauge" },
+  { name = "shared", field = "shared", type = "gauge" },
+  { name = "buffered", field = "buffered", type = "gauge" },
+  { name = "cached", field = "cached", type = "gauge" },
+]

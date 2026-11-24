@@ -1,0 +1,135 @@
+# The BFD sessions of a router, from bfdSessTable and bfdSessPerfTable of BFD-STD-MIB (RFC 7331),
+# whose object identifiers are read from the RFC: bfdMIB is mib-2 222, bfdSessTable is bfdObjects
+# 2 and bfdSessPerfTable, which augments it, bfdObjects 3. A row is indexed by bfdSessIndex alone.
+# The record names the state by the word of IANAbfdSessStateTC, adminDown(1), down(2), init(3),
+# up(4), and failing(5) (RFC 7330), the diagnostic by that of IANAbfdDiagTC, which starts at
+# noDiagnostic(0), and the administrative status by that of bfdSessAdminStatus; the measurements
+# keep the numbers of state and diagnostic, so that they can be graphed. A session is global: the
+# table names its interface and addresses, and the scenario asks no SNMP context. An interval is a
+# BfdIntervalTC of RFC 7330, in microseconds, and stays in microseconds. The addresses are an
+# InetAddress each, read by their length. The packets and the times a session came up are
+# Counter32.
+name = "bfd-sessions"
+probe = "1.3.6.1.2.1.222.1.2.1.11" # bfdSessState
+index = [{ name = "session_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.2.1.222.1.2.1.3" # bfdSessType, an IANAbfdSessTypeTC
+conversion = "integer"
+
+[[fields]]
+name = "discriminator"
+raw = "1.3.6.1.2.1.222.1.2.1.4" # bfdSessDiscriminator
+conversion = "integer"
+
+[[fields]]
+name = "admin_status"
+raw = "1.3.6.1.2.1.222.1.2.1.9" # bfdSessAdminStatus
+conversion = "decimal"
+labels = { 1 = "enabled", 2 = "disabled", 3 = "adminDown", 4 = "down" }
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.2.1.222.1.2.1.11" # bfdSessState
+conversion = "decimal"
+labels = { 1 = "adminDown", 2 = "down", 3 = "init", 4 = "up", 5 = "failing" }
+
+[[fields]]
+name = "diagnostic"
+raw = "1.3.6.1.2.1.222.1.2.1.13" # bfdSessDiag
+conversion = "decimal"
+labels = { 0 = "noDiagnostic", 1 = "controlDetectionTimeExpired", 2 = "echoFunctionFailed", 3 = "neighborSignaledSessionDown", 4 = "forwardingPlaneReset", 5 = "pathDown", 6 = "concatenatedPathDown", 7 = "administrativelyDown", 8 = "reverseConcatenatedPathDown", 9 = "misConnectivityDefect" }
+
+[[fields]]
+name = "state_number"
+raw = "1.3.6.1.2.1.222.1.2.1.11" # bfdSessState
+conversion = "integer"
+
+[[fields]]
+name = "diagnostic_number"
+raw = "1.3.6.1.2.1.222.1.2.1.13" # bfdSessDiag
+conversion = "integer"
+
+[[fields]]
+name = "interface"
+raw = "1.3.6.1.2.1.222.1.2.1.18" # bfdSessInterface, an ifIndex or 0
+conversion = "integer"
+
+[[fields]]
+name = "source"
+raw = "1.3.6.1.2.1.222.1.2.1.20" # bfdSessSrcAddr
+conversion = "inet-address"
+
+[[fields]]
+name = "destination"
+raw = "1.3.6.1.2.1.222.1.2.1.22" # bfdSessDstAddr
+conversion = "inet-address"
+
+[[fields]]
+name = "desired_min_tx_interval"
+raw = "1.3.6.1.2.1.222.1.2.1.25" # bfdSessDesiredMinTxInterval, microseconds
+conversion = "integer"
+
+[[fields]]
+name = "required_min_rx_interval"
+raw = "1.3.6.1.2.1.222.1.2.1.26" # bfdSessReqMinRxInterval, microseconds
+conversion = "integer"
+
+[[fields]]
+name = "detect_multiplier"
+raw = "1.3.6.1.2.1.222.1.2.1.28" # bfdSessDetectMult
+conversion = "integer"
+
+[[fields]]
+name = "negotiated_interval"
+raw = "1.3.6.1.2.1.222.1.2.1.29" # bfdSessNegotiatedInterval, microseconds
+conversion = "integer"
+
+[[fields]]
+name = "negotiated_detect_multiplier"
+raw = "1.3.6.1.2.1.222.1.2.1.31" # bfdSessNegotiatedDetectMult
+conversion = "integer"
+
+[[fields]]
+name = "control_packets_in"
+raw = "1.3.6.1.2.1.222.1.3.1.1" # bfdSessPerfCtrlPktIn
+conversion = "integer"
+
+[[fields]]
+name = "control_packets_out"
+raw = "1.3.6.1.2.1.222.1.3.1.2" # bfdSessPerfCtrlPktOut
+conversion = "integer"
+
+[[fields]]
+name = "control_packets_dropped"
+raw = "1.3.6.1.2.1.222.1.3.1.3" # bfdSessPerfCtrlPktDrop
+conversion = "integer"
+
+[[fields]]
+name = "up_count"
+raw = "1.3.6.1.2.1.222.1.3.1.12" # bfdSessPerfSessUpCount
+conversion = "integer"
+
+[[records]]
+type = "bfd_session"
+key = ["session_index"]
+fields = ["type", "discriminator", "admin_status", "state", "diagnostic", "interface", "source", "destination", "desired_min_tx_interval", "required_min_rx_interval", "detect_multiplier", "negotiated_interval", "negotiated_detect_multiplier"]
+
+[[metrics]]
+name = "bfd_session"
+instance = "session_index"
+values = [
+  { name = "state", field = "state_number", type = "gauge" },
+  { name = "diagnostic", field = "diagnostic_number", type = "gauge" },
+  { name = "negotiatedInterval", field = "negotiated_interval", type = "gauge" },
+  { name = "ctrlPktIn", field = "control_packets_in", type = "counter" },
+  { name = "ctrlPktOut", field = "control_packets_out", type = "counter" },
+  { name = "ctrlPktDrop", field = "control_packets_dropped", type = "counter" },
+  { name = "upCount", field = "up_count", type = "counter" },
+]
