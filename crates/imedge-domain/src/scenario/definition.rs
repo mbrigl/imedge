@@ -14,6 +14,10 @@ use serde::Deserialize;
 pub struct Definition {
     /// The name, the same as the file's name without `.toml`.
     pub name: String,
+    /// The UUID of the scenario, where it must be a given one, such as the PHP node's, so that
+    /// the scheduler spreads the targets as the PHP node does.
+    #[serde(default)]
+    pub uuid: Option<String>,
     pub source: SourceDef,
     /// For a table: the parts the instance identifier of a row splits into, in order. Each part
     /// becomes a field of the row.
@@ -316,10 +320,24 @@ fn is_name(text: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
+/// Whether `text` is a UUID in its hyphenated lower-case form.
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_digit() || ('a'..='f').contains(&c),
+        })
+}
+
 impl Definition {
     fn check(&self, file: &str) -> Result<(), String> {
         if self.name != file {
             return Err(format!("the name `{}` differs from the file's", self.name));
+        }
+        if let Some(uuid) = &self.uuid
+            && !is_uuid(uuid)
+        {
+            return Err(format!("`{uuid}` is no UUID in lower-case text"));
         }
         self.check_fields()?;
         let known: Vec<&str> = self.field_names().collect();

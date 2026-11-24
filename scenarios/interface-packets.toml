@@ -1,5 +1,7 @@
 # The packets each interface received and sent, from ifTable of IF-MIB (RFC 2863).
 name = "interface-packets"
+# The UUID of the PHP node's scenario interfacePacket: the scheduler spreads the targets by it.
+uuid = "d942e749-0587-5a70-b4a9-e656d302e21e"
 index = [{ name = "if_index", kind = "integer" }]
 
 [source]

@@ -2,6 +2,8 @@
 # dot1dStpPortTable of BRIDGE-MIB (RFC 4188). The bridge port number is taken as the ifIndex,
 # as the PHP node does; BRIDGE-MIB maps them through dot1dBasePortIfIndex (see the backlog).
 name = "interface-status"
+# The UUID of the PHP node's scenario interfaceStatus: the scheduler spreads the targets by it.
+uuid = "71e53a3a-f2b6-5a80-8d2e-5760bbdcf2ee"
 index = [{ name = "if_index", kind = "integer" }]
 
 [source]

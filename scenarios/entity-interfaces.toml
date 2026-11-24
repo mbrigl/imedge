@@ -1,6 +1,8 @@
 # Which interface a physical entity is, from entAliasMappingTable of ENTITY-MIB (RFC 6933): the
 # alias points at an instance of ifIndex, whose last sub-identifier is the ifIndex.
 name = "entity-interfaces"
+# The UUID of the PHP node's scenario entityIfMap: the scheduler spreads the targets by it.
+uuid = "f624e8dd-6fc9-5a32-9c52-3c3ad913ab49"
 index = [
   { name = "entity_index", kind = "integer" },
   { name = "logical_index", kind = "integer" },

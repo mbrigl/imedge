@@ -11,6 +11,8 @@ use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 use std::time::{Duration, SystemTime};
 
+use uuid::Uuid;
+
 use crate::Schedule;
 use crate::record::{FieldValue, Fields, InventoryRecord};
 
@@ -25,6 +27,9 @@ mod catalog {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scenario {
     pub name: String,
+    /// The identity of the scenario, which spreads its targets over the slots of its interval:
+    /// the one its definition names, or the UUIDv5 of its name in [`Scenario::NAMESPACE`].
+    pub uuid: Uuid,
     pub source: Source,
     pub mapping: Mapping,
     pub destinations: Vec<Destination>,
@@ -122,6 +127,17 @@ pub enum SnmpRequest {
     /// The request, asked of the default SNMP context of a target and of each further context
     /// the target holds, such as the context of each VRF.
     InContexts(Box<SnmpRequest>),
+}
+
+impl SnmpRequest {
+    /// Whether the request walks a table rather than getting single objects.
+    pub fn walks(&self) -> bool {
+        match self {
+            SnmpRequest::Get(_) => false,
+            SnmpRequest::Table(_) => true,
+            SnmpRequest::InContexts(request) => request.walks(),
+        }
+    }
 }
 
 /// What a source asks: an address, and a port where the protocol needs one.
@@ -845,6 +861,37 @@ fn seconds(value: f64) -> Duration {
 }
 
 impl Scenario {
+    /// The namespace of the UUIDs of scenarios whose definition names none.
+    pub const NAMESPACE: Uuid = Uuid::from_u128(0x5c1e_7a0d_93b4_4c27_8f6e_2d1b_0a9c_e417);
+
+    /// Whether the scenario tells if a target answers (its destination `Health`).
+    pub fn is_health(&self) -> bool {
+        self.destinations
+            .iter()
+            .any(|d| matches!(d, Destination::Health))
+    }
+
+    /// The record types of `records` that a poll of this scenario yields in full: those of its
+    /// inventory destinations, where it walks a table, that `records` holds at least one of.
+    pub fn complete(&self, records: &[InventoryRecord]) -> Vec<String> {
+        let walks = match &self.source.request {
+            Request::Snmp(request) => request.walks(),
+            _ => false,
+        };
+        if !walks {
+            return Vec::new();
+        }
+        self.destinations
+            .iter()
+            .filter_map(|d| match d {
+                Destination::Record { kind, .. } if records.iter().any(|r| r.kind == *kind) => {
+                    Some(kind.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The scenario defined as `definition` under `scenarios/`, without targets. A TCP or ICMP
     /// scenario has an interval of zero until `configured` gives it one.
     pub fn defined(definition: &str) -> Result<Self, ScenarioError> {
@@ -924,8 +971,14 @@ impl Scenario {
         destinations.extend(d.events.iter().map(|field| Destination::Event {
             field: field.clone(),
         }));
+        let uuid = d
+            .uuid
+            .as_deref()
+            .and_then(|text| Uuid::parse_str(text).ok())
+            .unwrap_or_else(|| crate::uuid_v5(&Self::NAMESPACE, d.name.as_bytes()));
         Scenario {
             name: d.name,
+            uuid,
             source: Source {
                 request,
                 targets: Vec::new(),
@@ -1099,11 +1152,9 @@ impl Scenario {
         let mut records = Vec::new();
         for destination in &self.destinations {
             match destination {
-                Destination::Health if !rows.is_empty() => records.push(InventoryRecord {
-                    kind: InventoryRecord::TARGET_HEALTH.into(),
-                    key: Vec::new(),
-                    fields: vec![("state".into(), FieldValue::Text("reachable".into()))],
-                }),
+                Destination::Health if !rows.is_empty() => {
+                    records.push(InventoryRecord::target_health("reachable"));
+                }
                 Destination::Record {
                     kind,
                     key,

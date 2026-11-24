@@ -1,6 +1,8 @@
 # The physical entities of a device, from entPhysicalTable of ENTITY-MIB (RFC 6933), with the
 # classes of IANA-ENTITY-MIB.
 name = "physical-entities"
+# The UUID of the PHP node's scenario entity: the scheduler spreads the targets by it.
+uuid = "268c845c-7331-5022-b43a-3dd642da44b7"
 index = [{ name = "entity_index", kind = "integer" }]
 
 [source]

@@ -61,6 +61,15 @@ impl InventoryRecord {
     /// The record type of the health of a target, with the field `state`.
     pub const TARGET_HEALTH: &str = "target_health";
 
+    /// The record of the health of a target in `state`: `reachable` or `failing`.
+    pub fn target_health(state: &str) -> Self {
+        InventoryRecord {
+            kind: Self::TARGET_HEALTH.into(),
+            key: Vec::new(),
+            fields: vec![("state".into(), FieldValue::Text(state.into()))],
+        }
+    }
+
     /// The value of the key part or field `name`.
     pub fn get(&self, name: &str) -> Option<&FieldValue> {
         self.key

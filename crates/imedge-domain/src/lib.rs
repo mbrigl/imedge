@@ -2,14 +2,17 @@
 //! crates only (ARC-hexagonal-ports-adapters §1, §2).
 
 mod context;
+mod name;
 mod node;
 pub mod profile;
 pub mod record;
 pub mod recorded_walk;
 pub mod scenario;
 mod schedule;
+pub mod stream;
 
 pub use context::SnmpContext;
+pub use name::uuid_v5;
 pub use node::{NodeIdentity, NodeRole, UnknownRole};
 pub use profile::{ContextRule, DeviceIdentity, Profile, Profiles, Quirks};
 pub use record::{FieldValue, Fields, InventoryRecord};
@@ -17,4 +20,5 @@ pub use scenario::{
     Destination, Event, EventState, Measurement, MetricKind, Protocol, RawValue, RawValues,
     Request, Scenario, ScenarioError, SnmpRequest, Target,
 };
-pub use schedule::Schedule;
+pub use schedule::{Schedule, Spread};
+pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamPosition};

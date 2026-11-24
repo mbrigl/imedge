@@ -9,3 +9,7 @@ which the file names. No upstream file is copied.
 
 The recorded walks under `walks/` are synthetic devices written from the public MIBs; they rest on
 no upstream file.
+
+`scheduler.slots.json` holds the slots the PHP scheduler's own classes give 1,500 targets and the
+slot each scenario runs at given times, captured by `bench/scheduler_golden.php` with the commit
+the file names. No upstream file is copied.

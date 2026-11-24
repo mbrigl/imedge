@@ -1,5 +1,7 @@
 # The discarded and erroneous packets of each interface, from ifTable of IF-MIB (RFC 2863).
 name = "interface-errors"
+# The UUID of the PHP node's scenario interfaceError: the scheduler spreads the targets by it.
+uuid = "404ab9e4-9e8f-56e0-bc92-f7e22d9d672d"
 index = [{ name = "if_index", kind = "integer" }]
 
 [source]

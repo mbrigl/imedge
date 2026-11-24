@@ -1,6 +1,8 @@
 # The system group of SNMPv2-MIB (RFC 3418), the engine of SNMP-FRAMEWORK-MIB (RFC 3411), and
 # the bridge address of BRIDGE-MIB (RFC 4188). An answer tells that the target is reachable.
 name = "system-info"
+# The UUID of the PHP node's scenario sysInfo: the scheduler spreads the targets by it.
+uuid = "fa0d446f-0e10-50f6-ae2b-cc5907b3f39d"
 
 [source]
 protocol = "snmp"

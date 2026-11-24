@@ -1,5 +1,7 @@
 # The configuration of each interface, from ifTable and ifXTable of IF-MIB (RFC 2863).
 name = "interface-config"
+# The UUID of the PHP node's scenario interfaceConfig: the scheduler spreads the targets by it.
+uuid = "83eb8cd6-9e44-5a8f-ba72-bff234d48236"
 index = [{ name = "if_index", kind = "integer" }]
 
 [source]
