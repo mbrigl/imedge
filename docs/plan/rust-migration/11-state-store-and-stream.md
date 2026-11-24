@@ -32,6 +32,15 @@ never with an empty array. A PHP node without Redis answers an empty array, and 
 polls again at once in a tight loop (`schema/php-hub/mesh-protocol.md`, *The change stream
 answer*); found by the mesh protocol ticket.
 
+The peer links serve the compat RPC's `node.*` methods of `OVER_LINKS` to the hub's role
+(`serve_compat` in `crates/imedge-node/src/peer_links.rs`, the ticket for Icinga Web 2 at the PHP
+hub). The PHP-hub adapter's `Methods` hold one `Namespace` per namespace, and `Mesh::offer`
+replaces an earlier one and returns it. `serve_compat` replaces the adapter's own `node` on
+purpose and stops the start on any other namespace taken. So the adapter's `node.streamDbChanges`
+would be dropped silently under `node`: the adapter dispatches by method within a namespace
+first, or the composition root joins the two. `node.getDbStream` reaches the hub link once the
+compat RPC answers it and `OVER_LINKS` names it.
+
 ## Acceptance criteria
 
 - [ ] Given the same scenario results, when they are applied and read through the PHP-hub adapter,

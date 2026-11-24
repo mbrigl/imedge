@@ -12,6 +12,14 @@ targets it receives, and keeps the credentials protected at rest. The PHP-hub ad
 two calls and turns them into the use cases for credentials and targets, as
 [ARC-php-hub-rows-in-adapter](../../adr/ARC-php-hub-rows-in-adapter.md) decides.
 
+Icinga Web 2 beside the PHP hub reaches the `snmp.*` methods of a Rust node through the hub once
+`OVER_LINKS`, the allow-list the composition root serves over the peer links to the hub's role
+(`serve_compat`), names them. The hub's `snmp.setCredentials` and `snmp.setKnownTargets` share that
+namespace, and the PHP-hub adapter's `Methods` hold one `Namespace` per namespace: `serve_compat`
+stops the start when the adapter holds `snmp` already. Ticket 11 meets the same for
+`node.streamDbChanges`. A `snmp.*` method that changes the node's state, such as a discovery job,
+needs the same decision as the methods of `HUBS_ONLY`.
+
 The node polls the targets of the hub by their device profiles (`profiles/`, ticket 26).
 `plan_targets` plans each target: its profile, its scenarios, and its quirks. A target without a
 plan, because it did not answer its identity or a probe, is planned again later. The quirks of
