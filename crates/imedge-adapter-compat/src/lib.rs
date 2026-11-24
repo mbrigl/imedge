@@ -71,6 +71,13 @@ impl CompatRpc {
         CompatRpc { node }
     }
 
+    /// The methods the node answers itself, each with its description, as
+    /// `node.getAvailableMethods` lists them. A metric store's methods are not among them, as
+    /// the PHP node does not list them either.
+    pub fn available_methods() -> serde_json::Map<String, Value> {
+        node::available_methods()
+    }
+
     /// The response to a request.
     pub fn answer(&self, request: &Request) -> Response {
         match self.dispatch(request) {

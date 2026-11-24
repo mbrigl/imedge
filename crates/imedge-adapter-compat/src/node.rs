@@ -111,7 +111,7 @@ pub fn method(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fa
     refuse_unknown_names(known, params)?;
     let info = rpc.node.info();
     match method {
-        "node.getAvailableMethods" => Ok(available_methods()),
+        "node.getAvailableMethods" => Ok(Value::Object(available_methods())),
         "node.getConnections" => Ok(connections(rpc)),
         "node.getFeatures" => Ok(features(info.role)),
         "node.getIdentifier" => Ok(json!({
@@ -175,8 +175,8 @@ fn refuse_unknown_names(method: &Method, params: &Value) -> Result<(), Failure> 
 }
 
 /// The description of each method, by its full name.
-fn available_methods() -> Value {
-    let methods: Map<String, Value> = METHODS
+pub fn available_methods() -> Map<String, Value> {
+    METHODS
         .iter()
         .map(|m| {
             let short = m.name.split_once('.').map_or(m.name, |(_, name)| name);
@@ -203,8 +203,7 @@ fn available_methods() -> Value {
             });
             (m.name.to_owned(), description)
         })
-        .collect();
-    Value::Object(methods)
+        .collect()
 }
 
 /// The connections by UUID; PHP writes an empty set as an empty array.
