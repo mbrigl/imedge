@@ -1,11 +1,13 @@
 # The storage areas of a host, from hrStorageTable of HOST-RESOURCES-MIB (RFC 2790). Size and
-# use count allocation units of the size the record names.
+# use count allocation units of the size the record names. Unlike the row of the PHP node's
+# scenario, the record holds only what does not change from poll to poll; size, use, and
+# allocation failures are measurements alone.
 name = "storage"
 index = [{ name = "storage_index", kind = "integer" }]
 
 [source]
 protocol = "snmp"
-interval = 300
+interval = 600
 request = "table"
 
 [[fields]]

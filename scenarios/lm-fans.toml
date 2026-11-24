@@ -5,7 +5,7 @@ index = [{ name = "sensor_index", kind = "integer" }]
 
 [source]
 protocol = "snmp"
-interval = 60
+interval = 300
 request = "table"
 
 [[fields]]

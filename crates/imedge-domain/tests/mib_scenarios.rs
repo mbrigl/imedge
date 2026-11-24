@@ -1,7 +1,8 @@
-//! The SNMP scenarios the PHP node does not run, written from their public MIB alone: replayed
-//! on the recorded walk `host.snmprec`, each yields the records and measurements the MIB
-//! describes for the objects of the walk (ARC-protocol-neutral-scenarios). No PHP output settles
-//! them; the expectations below are read from the walk and the MIB.
+//! The SNMP scenarios the PHP node does not run on its schedule, written from their public MIB:
+//! replayed on the recorded walk `host.snmprec`, each yields the records and measurements the MIB
+//! describes for the objects of the walk (ARC-protocol-neutral-scenarios). The expectations below
+//! are read from the walk and the MIB; where the PHP node runs a scenario on request, the golden
+//! file `host.on-request` of `golden.rs` holds it to the PHP node as well.
 
 use std::time::SystemTime;
 
@@ -59,7 +60,9 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ),
     (
         "cdp-config",
-        &["cdp_config running=true message_interval=60 hold_time=180 device_id=host-01"],
+        &[
+            "cdp_config running=true message_interval=60 hold_time=180 device_id=host-01 last_change=12345",
+        ],
     ),
     (
         "cdp-neighbours",

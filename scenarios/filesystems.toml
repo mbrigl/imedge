@@ -4,7 +4,7 @@ index = [{ name = "filesystem_index", kind = "integer" }]
 
 [source]
 protocol = "snmp"
-interval = 300
+interval = 600
 request = "table"
 
 [[fields]]

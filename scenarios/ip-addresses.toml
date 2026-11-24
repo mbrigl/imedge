@@ -5,7 +5,7 @@ index = [{ name = "address", kind = "inet-address" }]
 
 [source]
 protocol = "snmp"
-interval = 300
+interval = 900
 request = "table"
 
 [[fields]]
