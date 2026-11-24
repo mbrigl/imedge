@@ -68,6 +68,7 @@ uuid = "{NODE}"
 name = "contract-rust"
 role = "edge"
 socket = "{os.path.join(workdir, 'node.sock')}"
+state = "{os.path.join(workdir, 'state.redb')}"
 {connections}
 {mesh}
 [metric-stores."{store}"]

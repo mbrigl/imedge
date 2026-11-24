@@ -76,8 +76,10 @@ fn ten_thousand_targets_are_polled_through_one_socket() {
     let store = MetricQueue::new(100_000);
     let failures = Failures(Mutex::new(Vec::new()));
     let state = Mutex::new(EventState::default());
-    poll_targets(&scenario, &targets, &collector, &store, &failures, &state)
-        .expect("the poll succeeds");
+    poll_targets(
+        &scenario, &targets, &collector, &store, &failures, &state, None,
+    )
+    .expect("the poll succeeds");
     let measurements = store.measurements();
     let reachable: Vec<_> = measurements
         .iter()

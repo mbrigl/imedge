@@ -110,6 +110,7 @@ fn the_records_of_bgp_and_vrf_are_withheld_and_their_counters_still_reach_the_me
             &store,
             &Quiet,
             &Mutex::new(EventState::default()),
+            None,
         )
         .unwrap();
         let stored = store.0.into_inner().unwrap();
@@ -144,6 +145,7 @@ fn the_prefix_counters_of_each_address_family_reach_the_metric_store() {
         &store,
         &Quiet,
         &Mutex::new(EventState::default()),
+        None,
     )
     .unwrap();
     let stored: Vec<String> = store
@@ -219,6 +221,7 @@ fn the_records_of_the_standard_mibs_are_withheld_and_their_measurements_reach_th
             &store,
             &Quiet,
             &Mutex::new(EventState::default()),
+            None,
         )
         .unwrap();
         let stored = store.0.into_inner().unwrap();

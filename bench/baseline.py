@@ -896,6 +896,7 @@ uuid = "{RUST_NODE}"
 name = "bench-rust"
 role = "edge"
 socket = "{os.path.join(self.work, 'node.sock')}"
+state = "{os.path.join(self.work, 'state.redb')}"
 
 [metric-stores."{self.store}"]
 name = "snmp"

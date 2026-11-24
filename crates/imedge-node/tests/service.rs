@@ -1,5 +1,6 @@
 //! The node as systemd runs it: started with `NOTIFY_SOCKET`, it reports ready; stopped with
-//! SIGTERM, it reports stopping and exits without error.
+//! SIGTERM, it reports stopping and exits without error. It keeps its state in its own state
+//! store and starts no Redis.
 
 mod common;
 
@@ -23,7 +24,21 @@ fn receive(socket: &UnixDatagram) -> String {
     String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
-// Verifies: OPS-rust-stable-cargo, ARC-hexagonal-ports-adapters
+/// The names of the processes whose parent is `pid`.
+fn children(pid: u32) -> Vec<String> {
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| {
+            let stat = std::fs::read_to_string(entry.ok()?.path().join("stat")).ok()?;
+            // pid (comm) state ppid …; the name may hold spaces and parentheses.
+            let (name, rest) = stat.split_once(" (")?.1.rsplit_once(") ")?;
+            let parent: u32 = rest.split_whitespace().nth(1)?.parse().ok()?;
+            (parent == pid).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+// Verifies: OPS-rust-stable-cargo, ARC-hexagonal-ports-adapters, DAT-embedded-store-replaces-redis
 #[test]
 fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
     let dir = temp_dir("notify");
@@ -46,10 +61,17 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
         .unwrap();
     assert!(init.success());
     // The node binds its local socket: here one in the test's directory, not under /run.
-    let text = std::fs::read_to_string(&config).unwrap().replace(
-        "socket = \"/run/imedge/node.sock\"",
-        &format!("socket = \"{}\"", dir.join("node.sock").display()),
-    );
+    // So does its state store: one in the test's directory, not under /var/lib.
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(
+            "socket = \"/run/imedge/node.sock\"",
+            &format!("socket = \"{}\"", dir.join("node.sock").display()),
+        )
+        .replace(
+            "state = \"/var/lib/imedge/state.redb\"",
+            &format!("state = \"{}\"", dir.join("state.redb").display()),
+        );
     std::fs::write(&config, text).unwrap();
 
     let notify = dir.join("notify.sock");
@@ -76,6 +98,14 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
         ready.ends_with(&format!(") is ready as {role}\n")),
         "{ready}"
     );
+    let started = children(child.id());
+    assert!(
+        !started
+            .iter()
+            .any(|name| name.contains("redis") || name.contains("valkey")),
+        "the node started {started:?}"
+    );
+    assert!(dir.join("state.redb").is_file(), "the state store");
 
     let kill = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])

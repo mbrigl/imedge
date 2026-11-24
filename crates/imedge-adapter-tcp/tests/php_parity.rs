@@ -86,7 +86,16 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
                 let store = MetricQueue::new(10);
                 let state = Mutex::new(EventState::default());
                 let start = Instant::now();
-                poll_targets(&scenario, &[target], collector, &store, &NoEvents, &state).unwrap();
+                poll_targets(
+                    &scenario,
+                    &[target],
+                    collector,
+                    &store,
+                    &NoEvents,
+                    &state,
+                    None,
+                )
+                .unwrap();
                 let seconds = start.elapsed().as_secs_f64();
                 let reachable = store
                     .measurements()

@@ -501,7 +501,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
         &config,
         format!(
             "[node]\nuuid = \"{A}\"\nname = \"edge\"\nrole = \"{role}\"\n\
-             socket = \"{dir}/node.sock\"\nlisteners = [\"{at_node}\"]\n\
+             socket = \"{dir}/node.sock\"\nstate = \"{dir}/state.redb\"\nlisteners = [\"{at_node}\"]\n\
              connections = [\"{at_b}\", \"{at_f}\"]\n\n[mesh]\nca = \"{dir}/ca.pem\"\n\
              certificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n\n\
              [mesh.peers]\n\"{at_b}\" = \"{B}\"\n\"{at_f}\" = \"{f_node}\"\n",

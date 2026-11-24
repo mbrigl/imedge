@@ -107,3 +107,72 @@ pub trait MetricStoreManagement: Send + Sync {
     /// The files scheduled for deletion and not deleted yet.
     fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError>;
 }
+
+/// The management port of the change stream (DAT-embedded-store-replaces-redis): it reads the
+/// changes of the node's inventory forwards and backwards from a stream position, for the
+/// adapters that show them, such as the compat RPC and the PHP-hub adapter.
+pub struct ChangeStream {
+    store: std::sync::Arc<dyn crate::ports::StateStore>,
+    identified: std::collections::HashSet<Uuid>,
+}
+
+impl ChangeStream {
+    pub fn new(store: std::sync::Arc<dyn crate::ports::StateStore>) -> Self {
+        ChangeStream {
+            store,
+            identified: std::collections::HashSet::new(),
+        }
+    }
+
+    /// The change stream where `targets` are the targets with an identity of their own, given by
+    /// whoever handed the node its targets; the others are named by a UUID the node derived.
+    #[must_use]
+    pub fn identifying(mut self, targets: impl IntoIterator<Item = Uuid>) -> Self {
+        self.identified = targets.into_iter().collect();
+        self
+    }
+
+    /// Whether `target` has an identity of its own. A reader that keeps the records of the
+    /// targets it knows, such as the PHP hub, takes the changes of such targets alone.
+    pub fn identified(&self, target: Uuid) -> bool {
+        self.identified.contains(&target)
+    }
+
+    /// Whether any target has an identity of its own.
+    pub fn identifies_any(&self) -> bool {
+        !self.identified.is_empty()
+    }
+
+    /// At most `count` changes after `position`, in the order of the stream.
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    pub fn forwards(
+        &self,
+        position: imedge_domain::StreamPosition,
+        count: usize,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        self.store.after(position, count)
+    }
+
+    /// At most `count` changes at or before `position`, the last first.
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    pub fn backwards(
+        &self,
+        position: imedge_domain::StreamPosition,
+        count: usize,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        self.store.before(position, count)
+    }
+
+    /// Makes every later change take a position above `position`: a reader that holds the
+    /// changes up to there, such as the hub of a node that replaced another, misses none.
+    ///
+    /// # Errors
+    /// When the state store cannot be written.
+    pub fn start_above(&self, position: imedge_domain::StreamPosition) -> std::io::Result<()> {
+        self.store.start_above(position)
+    }
+}

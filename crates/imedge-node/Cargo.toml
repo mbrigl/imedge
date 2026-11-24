@@ -29,6 +29,7 @@ imedge-adapter-tcp = { workspace = true, optional = true }
 imedge-adapter-icmp = { workspace = true, optional = true }
 imedge-adapter-snmp = { workspace = true, optional = true }
 imedge-adapter-rrd.workspace = true
+imedge-adapter-store.workspace = true
 imedge-adapter-compat.workspace = true
 imedge-adapter-php-hub.workspace = true
 imedge-adapter-pki.workspace = true

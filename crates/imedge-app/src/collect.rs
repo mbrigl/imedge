@@ -1,15 +1,16 @@
 //! The use case of the poll collectors: the scheduler calls a collector for the targets of each
-//! slot, the scenario maps the raw values, and the measurements and events go to their ports
-//! (ARC-protocol-neutral-scenarios).
+//! slot, the scenario maps the raw values, and the measurements, the inventory records, and the
+//! events go to their ports (ARC-protocol-neutral-scenarios).
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use imedge_domain::{EventState, Scenario, Schedule, Target};
+use imedge_domain::{EventState, Request, Scenario, Schedule, Spread, Target};
 
+use crate::inventory::Inventory;
 use crate::ports::{EventSink, MetricStore, PollCollector};
 
 /// A scenario and the collector of its protocol, as the composition root pairs them.
@@ -18,7 +19,10 @@ pub struct Job {
     pub collector: Arc<dyn PollCollector>,
 }
 
-/// Polls the targets once and hands their measurements to the store and their events to the sink.
+/// Polls the targets once and hands their measurements to the store, their events to the sink,
+/// and their inventory records to `inventory`. Of a target that a health scenario polls, only
+/// the health scenario polls it while it is not reachable. A failure of the state store is
+/// reported to the sink and fails no poll.
 pub fn poll_targets(
     scenario: &Scenario,
     targets: &[Target],
@@ -26,7 +30,23 @@ pub fn poll_targets(
     store: &dyn MetricStore,
     sink: &dyn EventSink,
     state: &Mutex<EventState>,
+    inventory: Option<&Inventory>,
 ) -> io::Result<()> {
+    let polled: Vec<Target>;
+    let targets = match inventory {
+        Some(inventory) => {
+            polled = targets
+                .iter()
+                .copied()
+                .filter(|t| inventory.polls(scenario, t))
+                .collect();
+            if polled.is_empty() {
+                return Ok(());
+            }
+            &polled[..]
+        }
+        None => targets,
+    };
     let timestamp = SystemTime::now();
     let raw = collector.poll(&scenario.source.request, targets)?;
     if raw.len() != targets.len() {
@@ -50,6 +70,14 @@ pub fn poll_targets(
         }
     }
     store.store(measurements);
+    if let Some(inventory) = inventory {
+        for (target, raw) in targets.iter().zip(&raw) {
+            if let Err(error) = inventory.apply(scenario, *target, raw) {
+                let error = io::Error::new(error.kind(), format!("the state store: {error}"));
+                sink.poll_failed(&scenario.name, &error);
+            }
+        }
+    }
     for event in &events {
         sink.emit(event);
     }
@@ -59,47 +87,113 @@ pub fn poll_targets(
 
 /// Runs every job on the scheduler until `stop` is set, then waits for the polls in flight.
 ///
-/// Each job cuts its interval into slots of `slot_length` and polls the targets of one slot per
-/// slot. A slot's poll runs on a thread of its own, so a slow target delays no other slot; a slot
-/// whose previous poll still runs is skipped and reported.
+/// An SNMP scenario polls its targets in the slots and at the times of the PHP node's scheduler
+/// ([`Spread`]), each target named by its UUID in `inventory`. Any other cuts its interval into
+/// slots of `slot_length` and polls the targets of one slot per slot. A slot's poll runs on a
+/// thread of its own, so a slow target delays no other slot; a slot whose previous poll still
+/// runs is skipped and reported.
 pub fn run_scenarios(
     jobs: &[Job],
     store: &dyn MetricStore,
     sink: &dyn EventSink,
+    inventory: &Inventory,
     slot_length: Duration,
     stop: &AtomicBool,
 ) {
     thread::scope(|s| {
         for job in jobs {
-            s.spawn(move || run_job(job, store, sink, slot_length, stop));
+            s.spawn(move || run_job(job, store, sink, inventory, slot_length, stop));
         }
     });
 }
+
+/// The targets of each slot, and when each slot starts.
+enum Slots {
+    /// Slots of `slot_length` from the start of the job, filled in the order of the targets.
+    Even(Schedule),
+    /// The slots of the PHP node's scheduler, the targets of each.
+    Spread(Spread, Vec<Vec<Target>>),
+}
+
+impl Slots {
+    fn of(scenario: &Scenario, inventory: &Inventory, slot_length: Duration) -> Self {
+        if !matches!(scenario.source.request, Request::Snmp(_)) {
+            return Slots::Even(Schedule::new(scenario.source.interval, slot_length));
+        }
+        let spread = Spread::new(scenario.uuid, scenario.source.interval);
+        let mut slots = vec![Vec::new(); Spread::SLOTS];
+        for target in &scenario.source.targets {
+            slots[spread.slot_of(inventory.uuid(target))].push(*target);
+        }
+        Slots::Spread(spread, slots)
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Slots::Even(schedule) => schedule.slots(),
+            Slots::Spread(..) => Spread::SLOTS,
+        }
+    }
+}
+
+/// How many slots the scheduler polls one by one when it finds itself behind, before it skips
+/// to the present slot, as the PHP node's scheduler does.
+const CATCH_UP: u32 = 4;
 
 fn run_job(
     job: &Job,
     store: &dyn MetricStore,
     sink: &dyn EventSink,
+    inventory: &Inventory,
     slot_length: Duration,
     stop: &AtomicBool,
 ) {
     let scenario = &job.scenario;
     let targets = &scenario.source.targets;
-    let schedule = Schedule::new(scenario.source.interval, slot_length);
-    let busy: Vec<AtomicBool> = (0..schedule.slots())
-        .map(|_| AtomicBool::new(false))
-        .collect();
+    let slots = Slots::of(scenario, inventory, slot_length);
+    let busy: Vec<AtomicBool> = (0..slots.count()).map(|_| AtomicBool::new(false)).collect();
     let state = Mutex::new(EventState::default());
     let start = Instant::now();
+    // The slot to poll next and when it starts, on the wall clock for the slots of the PHP node.
+    let mut next = match &slots {
+        Slots::Spread(spread, _) => Some(spread.slot_at(since_epoch()).1),
+        Slots::Even(_) => None,
+    };
     thread::scope(|s| {
         for tick in 0u32.. {
-            if !wait_until(start + slot_length * tick, stop) {
-                job.collector.stop();
+            let (slot, polled): (usize, &[Target]) = match &slots {
+                Slots::Even(schedule) => {
+                    if !wait_until(start + slot_length * tick, stop) {
+                        break;
+                    }
+                    let slot = tick as usize % schedule.slots();
+                    (slot, &targets[schedule.targets_in(slot, targets.len())])
+                }
+                Slots::Spread(spread, members) => {
+                    let mut due = next.expect("a spread schedule knows its next slot");
+                    let slot = loop {
+                        match step(spread, due, since_epoch()) {
+                            Step::Wait(wait, then) => {
+                                due = then;
+                                if !wait_until(Instant::now() + wait, stop) {
+                                    break None;
+                                }
+                            }
+                            Step::Poll(slot, following) => {
+                                due = following;
+                                break Some(slot);
+                            }
+                        }
+                    };
+                    let Some(slot) = slot else { break };
+                    next = Some(due);
+                    (slot, &members[slot][..])
+                }
+            };
+            if stop.load(Ordering::Acquire) {
                 break;
             }
-            let slot = tick as usize % schedule.slots();
-            let range = schedule.targets_in(slot, targets.len());
-            if range.is_empty() {
+            if polled.is_empty() {
                 continue;
             }
             if busy[slot].swap(true, Ordering::AcqRel) {
@@ -110,14 +204,60 @@ fn run_job(
             let (busy, state) = (&busy[slot], &state);
             let collector = job.collector.as_ref();
             s.spawn(move || {
-                let result = poll_targets(scenario, &targets[range], collector, store, sink, state);
+                let result = poll_targets(
+                    scenario,
+                    polled,
+                    collector,
+                    store,
+                    sink,
+                    state,
+                    Some(inventory),
+                );
                 if let Err(error) = result {
                     sink.poll_failed(&scenario.name, &error);
                 }
                 busy.store(false, Ordering::Release);
             });
         }
+        job.collector.stop();
     });
+}
+
+/// What the scheduler of a spread does next, the slot `due` being the next to poll.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// Wait this long, then look again, with the slot starting then as the one due.
+    Wait(Duration, Duration),
+    /// Poll this slot now; the next one is due at the time given.
+    Poll(usize, Duration),
+}
+
+/// The next step at the time `now` of the wall clock. A slot due more than a slot ahead means
+/// the clock stepped back: the slot is taken anew from the clock rather than waited for. A slot
+/// overdue by more than [`CATCH_UP`] slots is skipped to the present one; one less overdue is
+/// polled, as the PHP scheduler catches up.
+fn step(spread: &Spread, due: Duration, now: Duration) -> Step {
+    let length = spread.slot_length();
+    if due > now {
+        if due - now > length {
+            let (_, next) = spread.slot_at(now);
+            return Step::Wait(next - now, next);
+        }
+        return Step::Wait(due - now, due);
+    }
+    if now - due > length * CATCH_UP {
+        let (slot, following) = spread.slot_at(now);
+        Step::Poll(slot, following)
+    } else {
+        Step::Poll(spread.slot_at(due).0, due + length)
+    }
+}
+
+/// The time of the wall clock since the Unix epoch.
+fn since_epoch() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
 }
 
 /// Sleeps until the deadline; false when `stop` is set first.
@@ -183,6 +323,13 @@ mod tests {
         }
     }
 
+    fn inventory() -> Inventory {
+        Inventory::new(
+            Arc::new(crate::inventory::tests::MemoryStore::default()),
+            std::collections::HashMap::new(),
+        )
+    }
+
     fn targets(n: u8) -> Vec<Target> {
         (1..=n)
             .map(|i| format!("192.0.2.{i}:22").parse().unwrap())
@@ -202,7 +349,7 @@ mod tests {
         let store = MetricQueue::new(100);
         let sink = Sink::default();
         let state = Mutex::new(EventState::default());
-        poll_targets(&scenario, &targets, &collector, &store, &sink, &state).unwrap();
+        poll_targets(&scenario, &targets, &collector, &store, &sink, &state, None).unwrap();
         let got: Vec<(String, f64)> = store
             .measurements()
             .iter()
@@ -238,6 +385,7 @@ mod tests {
             &store,
             &Sink::default(),
             &state,
+            None,
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -262,7 +410,7 @@ mod tests {
         let sink = Sink::default();
         let stop = AtomicBool::new(false);
         thread::scope(|s| {
-            s.spawn(|| run_scenarios(&jobs, &store, &sink, slot, &stop));
+            s.spawn(|| run_scenarios(&jobs, &store, &sink, &inventory(), slot, &stop));
             while collector.asked.lock().unwrap().values().sum::<usize>() < 50 {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -317,7 +465,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let begin = Instant::now();
         thread::scope(|s| {
-            s.spawn(|| run_scenarios(&jobs, &store, &sink, slot, &stop));
+            s.spawn(|| run_scenarios(&jobs, &store, &sink, &inventory(), slot, &stop));
             while collector.started.lock().unwrap().len() < 20 {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -330,5 +478,99 @@ mod tests {
             "the 20th poll started after {twentieth:?}"
         );
         assert!(sink.failures.lock().unwrap().is_empty());
+    }
+
+    /// A collector that records which targets each poll asked, and when.
+    #[derive(Default)]
+    struct Recording {
+        polls: Mutex<Vec<(Duration, Vec<Target>)>>,
+    }
+
+    impl PollCollector for Recording {
+        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+            self.polls
+                .lock()
+                .unwrap()
+                .push((since_epoch(), targets.to_vec()));
+            Ok(targets.iter().map(|_| Vec::new()).collect())
+        }
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn an_snmp_scenario_polls_each_target_in_its_slot_of_the_php_scheduler() {
+        // An interval of 400 ms has 20 slots of 20 ms and no offset.
+        let mut scenario = Scenario::defined("interface-status").unwrap();
+        scenario.source.interval = Duration::from_millis(400);
+        scenario.source.targets = (1..=60)
+            .map(|i| format!("192.0.2.{i}:161").parse().unwrap())
+            .collect();
+        let collector = Arc::new(Recording::default());
+        let jobs = [Job {
+            scenario: scenario.clone(),
+            collector: collector.clone(),
+        }];
+        let (store, sink, stop) = (
+            MetricQueue::new(10),
+            Sink::default(),
+            AtomicBool::new(false),
+        );
+        let inventory = inventory();
+        thread::scope(|s| {
+            s.spawn(|| {
+                run_scenarios(
+                    &jobs,
+                    &store,
+                    &sink,
+                    &inventory,
+                    Schedule::SLOT_LENGTH,
+                    &stop,
+                )
+            });
+            thread::sleep(Duration::from_millis(1_000));
+            stop.store(true, Ordering::Release);
+        });
+        let spread = Spread::new(scenario.uuid, scenario.source.interval);
+        let polls = collector.polls.lock().unwrap();
+        let mut seen: BTreeMap<Target, usize> = BTreeMap::new();
+        for (at, targets) in polls.iter() {
+            // Each poll is of one slot, started within that slot.
+            let slot = spread.slot_at(*at).0;
+            for target in targets {
+                assert_eq!(spread.slot_of(inventory.uuid(target)), slot, "{target}");
+                *seen.entry(*target).or_default() += 1;
+            }
+        }
+        assert_eq!(seen.len(), 60, "every target was polled");
+        assert!(seen.values().all(|n| (2..=3).contains(n)), "{seen:?}");
+    }
+
+    #[test]
+    fn the_scheduler_follows_the_clock_when_it_steps_back_or_jumps_ahead() {
+        // Slots of 500 ms of an interval of 10 s without offset; the slot due starts at 100 s.
+        let spread = Spread::new(uuid::Uuid::from_u128(16), Duration::from_secs(10));
+        let ms = Duration::from_millis;
+        let due = ms(100_000);
+        let slot = spread.slot_at(due).0;
+        assert_eq!(step(&spread, due, ms(99_800)), Step::Wait(ms(200), due));
+        assert_eq!(
+            step(&spread, due, ms(100_010)),
+            Step::Poll(slot, ms(100_500))
+        );
+        // Two slots late: the overdue slot is polled, the next follows at once.
+        assert_eq!(
+            step(&spread, due, ms(101_000)),
+            Step::Poll(slot, ms(100_500))
+        );
+        // Far behind, as after a suspend: the present slot.
+        let now = ms(150_250);
+        assert_eq!(
+            step(&spread, due, now),
+            Step::Poll(spread.slot_at(now).0, ms(150_500))
+        );
+        // The clock stepped back an hour: no wait of an hour, the slot is taken anew.
+        let due = ms(4_000_000);
+        let back = ms(400_120);
+        assert_eq!(step(&spread, due, back), Step::Wait(ms(380), ms(400_500)));
     }
 }

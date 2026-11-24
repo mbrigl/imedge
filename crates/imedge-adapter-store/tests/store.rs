@@ -1,0 +1,351 @@
+//! The state store in redb against its port (DAT-embedded-store-replaces-redis): changes and
+//! their stream entries, reading forwards and backwards, the floor of the positions, and that no
+//! acknowledged change is lost when the process is killed during a write.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use imedge_adapter_store::RedbStateStore;
+use imedge_app::ports::StateStore;
+use imedge_domain::{
+    Change, ChangeAction, FieldValue, InventoryRecord, RecordUpdate, StreamPosition,
+};
+use uuid::Uuid;
+
+/// The UUID of the scenario of the interfaces' status.
+const STATUS: Uuid = Uuid::from_u128(0x5747);
+
+fn dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("imedge-store-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn interface(index: i128, status: &str) -> InventoryRecord {
+    InventoryRecord {
+        kind: "interface_status".into(),
+        key: vec![("if_index".into(), FieldValue::Integer(index))],
+        fields: vec![
+            ("oper_status".into(), FieldValue::Text(status.into())),
+            ("speed".into(), FieldValue::Float(0.1)),
+            ("mac".into(), FieldValue::Octets(vec![0, 0xff, 7])),
+            ("up".into(), FieldValue::Boolean(true)),
+        ],
+    }
+}
+
+fn walk(target: Uuid, records: Vec<InventoryRecord>) -> RecordUpdate {
+    RecordUpdate {
+        target,
+        scenario: STATUS,
+        complete: if records.is_empty() {
+            vec![]
+        } else {
+            vec!["interface_status".into()]
+        },
+        records,
+    }
+}
+
+fn actions(changes: &[Change]) -> Vec<(ChangeAction, i128)> {
+    changes
+        .iter()
+        .map(|c| {
+            let FieldValue::Integer(i) = c.key()[0].1 else {
+                panic!()
+            };
+            (c.action, i)
+        })
+        .collect()
+}
+
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn a_change_and_its_entry_are_written_together_and_read_both_ways() {
+    let dir = dir("both-ways");
+    let path = dir.join("state.redb");
+    let target = Uuid::from_u128(1);
+    let store = RedbStateStore::open(&path).unwrap();
+    let created = store
+        .apply(&walk(target, vec![interface(1, "up"), interface(2, "up")]))
+        .unwrap();
+    assert_eq!(
+        actions(&created),
+        [(ChangeAction::Create, 1), (ChangeAction::Create, 2)]
+    );
+    assert!(created[0].position < created[1].position);
+    assert!(
+        store
+            .apply(&walk(target, vec![interface(1, "up"), interface(2, "up")]))
+            .unwrap()
+            .is_empty(),
+        "an unchanged poll writes nothing"
+    );
+    let changed = store
+        .apply(&walk(target, vec![interface(2, "down")]))
+        .unwrap();
+    assert_eq!(
+        actions(&changed),
+        [(ChangeAction::Update, 2), (ChangeAction::Delete, 1)]
+    );
+    assert_eq!(changed[0].previous, Some(interface(2, "up")));
+    assert_eq!(changed[0].record, Some(interface(2, "down")));
+    assert_eq!(changed[1].previous, Some(interface(1, "up")));
+    assert_eq!(changed[1].record, None);
+    // Another target and another scenario's records are left alone.
+    let other = Uuid::from_u128(2);
+    store.apply(&walk(other, vec![interface(9, "up")])).unwrap();
+    let mut elsewhere = walk(target, vec![interface(5, "up")]);
+    elsewhere.scenario = Uuid::from_u128(0x07e);
+    store.apply(&elsewhere).unwrap();
+    assert!(
+        store
+            .apply(&walk(target, vec![interface(2, "down")]))
+            .unwrap()
+            .is_empty()
+    );
+    drop(store);
+
+    let store = RedbStateStore::open(&path).unwrap();
+    let all = store.after(StreamPosition::ZERO, 100).unwrap();
+    assert_eq!(all.len(), 6);
+    assert_eq!(all[..4], [created.clone(), changed.clone()].concat()[..]);
+    let after = store.after(created[1].position, 2).unwrap();
+    assert_eq!(after, changed);
+    let before = store.before(changed[0].position, 10).unwrap();
+    assert_eq!(
+        before,
+        vec![changed[0].clone(), created[1].clone(), created[0].clone()]
+    );
+    assert_eq!(
+        store.before(StreamPosition::MAX, 1).unwrap(),
+        vec![all[5].clone()]
+    );
+    assert!(store.before(StreamPosition::ZERO, 10).unwrap().is_empty());
+    assert_eq!(
+        store
+            .record(target, "interface_status", STATUS, &interface(2, "x").key)
+            .unwrap(),
+        Some(interface(2, "down"))
+    );
+    assert_eq!(
+        store
+            .record(target, "interface_status", STATUS, &interface(1, "x").key)
+            .unwrap(),
+        None
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn every_later_entry_lies_above_the_floor_which_lies_at_most_a_minute_ahead() {
+    let dir = dir("floor");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    let target = Uuid::from_u128(1);
+    let floor = StreamPosition {
+        ms: now_ms() + 30_000,
+        seq: 7,
+    };
+    store.start_above(floor).unwrap();
+    store.start_above(StreamPosition { ms: 5, seq: 0 }).unwrap();
+    let changes = store
+        .apply(&walk(target, vec![interface(1, "up")]))
+        .unwrap();
+    assert_eq!(
+        changes[0].position,
+        StreamPosition {
+            ms: floor.ms,
+            seq: 8
+        }
+    );
+    assert_eq!(store.after(floor, 10).unwrap(), changes);
+    // A position far ahead, such as the highest, moves the floor a minute ahead of the clock
+    // at most, so that the stream never skips ahead for good.
+    store.start_above(StreamPosition::MAX).unwrap();
+    let before = now_ms();
+    let changes = store
+        .apply(&walk(target, vec![interface(1, "down")]))
+        .unwrap();
+    let position = changes[0].position;
+    assert!(position.ms > floor.ms, "{position}");
+    assert!(
+        position.ms <= before + imedge_adapter_store::FLOOR_AHEAD_MS + 1_000,
+        "{position}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn two_scenarios_that_write_one_record_type_keep_their_records_apart() {
+    let dir = dir("scenarios");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    let target = Uuid::from_u128(1);
+    let (cisco_bgp, bgp) = (Uuid::from_u128(0xc15c0), Uuid::from_u128(0xb69));
+    let by = |scenario: Uuid, records: Vec<InventoryRecord>| {
+        let mut update = walk(target, records);
+        update.scenario = scenario;
+        update
+    };
+    // Two variants yield the same key with other fields, each in full.
+    let first = store
+        .apply(&by(cisco_bgp, vec![interface(1, "up"), interface(2, "up")]))
+        .unwrap();
+    let second = store.apply(&by(bgp, vec![interface(1, "down")])).unwrap();
+    assert_eq!(
+        actions(&first),
+        [(ChangeAction::Create, 1), (ChangeAction::Create, 2)]
+    );
+    assert_eq!(actions(&second), [(ChangeAction::Create, 1)]);
+    // Polled again and again, neither updates nor deletes the other's records.
+    for _ in 0..3 {
+        assert!(
+            store
+                .apply(&by(cisco_bgp, vec![interface(1, "up"), interface(2, "up")]))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .apply(&by(bgp, vec![interface(1, "down")]))
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let key = interface(1, "x").key;
+    let cisco = store.record(target, "interface_status", cisco_bgp, &key);
+    let standard = store.record(target, "interface_status", bgp, &key);
+    assert_eq!(cisco.unwrap(), Some(interface(1, "up")));
+    assert_eq!(standard.unwrap(), Some(interface(1, "down")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_store_of_another_format_is_refused() {
+    let dir = dir("format");
+    let path = dir.join("state.redb");
+    drop(RedbStateStore::open(&path).unwrap());
+    {
+        let db = redb::Database::create(&path).unwrap();
+        let txn = db.begin_write().unwrap();
+        {
+            let meta: redb::TableDefinition<&str, (u64, u64)> = redb::TableDefinition::new("meta");
+            let mut meta = txn.open_table(meta).unwrap();
+            meta.insert("version", (2, 0)).unwrap();
+        }
+        txn.commit().unwrap();
+    }
+    let refused = RedbStateStore::open(&path).err().expect("refused");
+    assert!(refused.to_string().contains("format 2.0"), "{refused}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_oldest_entries_go_beyond_the_limit() {
+    let dir = dir("trim");
+    let store = RedbStateStore::open(&dir.join("state.redb"))
+        .unwrap()
+        .keeping(50);
+    let target = Uuid::from_u128(1);
+    for i in 0..60 {
+        let state = if i % 2 == 0 { "up" } else { "down" };
+        store
+            .apply(&walk(target, vec![interface(1, state)]))
+            .unwrap();
+    }
+    let kept = store.after(StreamPosition::ZERO, 1_000).unwrap();
+    assert!(kept.len() <= 51, "{}", kept.len());
+    assert_eq!(
+        kept.last(),
+        store.before(StreamPosition::MAX, 1).unwrap().first()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The writer of `no_acknowledged_change_is_lost_when_the_process_is_killed`: run as a process of
+/// its own, it applies polls with a new record each and prints the position of each change once
+/// `apply` returned it.
+#[test]
+fn writer() {
+    let Ok(path) = std::env::var("IMEDGE_STORE_WRITER") else {
+        return;
+    };
+    let store = RedbStateStore::open(Path::new(&path)).unwrap();
+    let target = Uuid::from_u128(3);
+    let mut out = std::io::stdout().lock();
+    for i in 0..i128::MAX {
+        let mut update = walk(target, vec![interface(i, "up")]);
+        update.complete.clear();
+        for change in store.apply(&update).unwrap() {
+            writeln!(out, "acked {i} {}", change.position).unwrap();
+            out.flush().unwrap();
+        }
+    }
+}
+
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn no_acknowledged_change_is_lost_when_the_process_is_killed() {
+    let dir = dir("killed");
+    let path = dir.join("state.redb");
+    let mut acked: Vec<(i128, StreamPosition)> = Vec::new();
+    for round in 0..5 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "writer", "--nocapture", "--test-threads=1"])
+            .env("IMEDGE_STORE_WRITER", &path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        // Killed at a varying point, most likely in the middle of a transaction.
+        let wanted = 50 + round * 37;
+        let mut seen = 0;
+        for line in lines {
+            let line = line.unwrap();
+            let Some(rest) = line.strip_prefix("acked ") else {
+                continue;
+            };
+            let (i, position) = rest.split_once(' ').unwrap();
+            acked.push((i.parse().unwrap(), position.parse().unwrap()));
+            seen += 1;
+            if seen == wanted {
+                child.kill().unwrap();
+                break;
+            }
+        }
+        child.wait().unwrap();
+        let store = RedbStateStore::open(&path).unwrap();
+        let target = Uuid::from_u128(3);
+        let stream = store.after(StreamPosition::ZERO, usize::MAX).unwrap();
+        for (i, position) in &acked {
+            let record = store
+                .record(target, "interface_status", STATUS, &interface(*i, "up").key)
+                .unwrap();
+            assert_eq!(
+                record,
+                Some(interface(*i, "up")),
+                "round {round}: record {i}"
+            );
+            assert!(
+                stream.iter().any(|c| c.position == *position),
+                "round {round}: the entry at {position}"
+            );
+        }
+    }
+    assert!(acked.len() > 100);
+    std::fs::remove_dir_all(dir).unwrap();
+}

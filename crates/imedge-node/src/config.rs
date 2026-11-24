@@ -238,6 +238,10 @@ pub struct BenchSection {
     /// The rows of each getBulk request of a table walk.
     #[serde(default = "default_max_repetitions")]
     pub max_repetitions: u32,
+    /// The UUID of a target by its `address:port`, as a hub knows it; a target without one is
+    /// named by a UUID the node derives, whose records the node keeps from the PHP hub.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub uuids: BTreeMap<String, Uuid>,
 }
 
 /// The scenarios the scheduler of the PHP node runs.
@@ -333,6 +337,9 @@ pub struct NodeSection {
     pub role: NodeRole,
     #[serde(default = "default_socket")]
     pub socket: PathBuf,
+    /// The file of the state store, which keeps the inventory records and the change stream.
+    #[serde(default = "default_state")]
+    pub state: PathBuf,
     /// The addresses the node listens on for peer links.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub listeners: Vec<String>,
@@ -352,6 +359,14 @@ pub struct Feature {
 
 fn default_socket() -> PathBuf {
     PathBuf::from(DEFAULT_SOCKET)
+}
+
+/// Where the node keeps its state store, by default: in the home directory of the service user,
+/// beside the PHP node's files, which it does not touch.
+pub const DEFAULT_STATE: &str = "/var/lib/imedge/state.redb";
+
+fn default_state() -> PathBuf {
+    PathBuf::from(DEFAULT_STATE)
 }
 
 /// Why a configuration was refused.
@@ -422,6 +437,7 @@ impl Config {
                 name: identity.name,
                 role,
                 socket: default_socket(),
+                state: default_state(),
                 listeners: Vec::new(),
                 connections: Vec::new(),
             },
@@ -609,6 +625,20 @@ impl Config {
             ],
             _ => Vec::new(),
         }
+    }
+
+    /// The targets with a UUID of their own, by target: those `[bench] uuids` names. The targets
+    /// of the hub join with the snmp methods.
+    pub fn target_identities(&self) -> std::collections::HashMap<Target, Uuid> {
+        #[cfg(feature = "bench")]
+        if let Some(bench) = &self.bench {
+            return bench
+                .uuids
+                .iter()
+                .filter_map(|(target, uuid)| Some((target.parse().ok()?, *uuid)))
+                .collect();
+        }
+        std::collections::HashMap::new()
     }
 
     /// Whether the configuration holds the section [bench], which only a build with the Cargo

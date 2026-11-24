@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
+use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
 use imedge_app::management::{MetricStoreInfo, MetricStoreManagement};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
-use imedge_app::{Job, MetricQueue, RunError, WriterCounters};
+use imedge_app::ports::StateStore;
+use imedge_app::{Inventory, Job, MetricQueue, RunError, WriterCounters};
 use imedge_domain::{NodeRole, Schedule};
 
 use crate::config::Config;
@@ -52,6 +54,8 @@ pub enum NodeError {
     Snmp(std::io::Error),
     #[error("the metric stores: {0}")]
     MetricStores(String),
+    #[error("the state store: {0}")]
+    StateStore(std::io::Error),
     #[error("the local socket: {0}")]
     Socket(std::io::Error),
     #[error("the peer links: {0}")]
@@ -95,14 +99,21 @@ impl<S: EventSink> EventSink for CountingSink<S> {
 
 /// Wires the adapters of every role: the service manager and the stop request of systemd, the
 /// metric stores of the configuration with the compat RPC on the local socket, the peer links of
-/// the section [mesh], over which the compat RPC calls other nodes, and on an edge
-/// node the collectors of its scenarios, whose measurements go through the queue to the metric
-/// store, and the events to the journal. Runs the node until it is asked to stop. The
+/// the section [mesh], over which the compat RPC calls other nodes, the state store, and on an
+/// edge node the collectors of its scenarios, whose measurements go through the queue to the
+/// metric store, their inventory records to the state store, and the events to the journal. Runs the node until it is asked to stop. The
 /// configuration has passed `Config::load`, so this build carries its role.
 pub fn run(config: &Config) -> Result<(), NodeError> {
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
     let jobs = collector_jobs(config)?;
+    let state: Arc<dyn StateStore> =
+        Arc::new(RedbStateStore::open(&config.node.state).map_err(NodeError::StateStore)?);
+    let scenarios: Vec<_> = jobs.iter().map(|job| job.scenario.clone()).collect();
+    let identities = config.target_identities();
+    let inventory = Inventory::new(state.clone(), identities.clone())
+        .checking_health(&scenarios)
+        .map_err(NodeError::StateStore)?;
     let stores = Arc::new(open_metric_stores(config)?);
     let info = Arc::new(node_info(config, crate::peer_links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
@@ -158,7 +169,14 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let scheduler = s.spawn(|| {
-            imedge_app::run_scenarios(&jobs, &queue, &events, Schedule::SLOT_LENGTH, &stopping);
+            imedge_app::run_scenarios(
+                &jobs,
+                &queue,
+                &events,
+                &inventory,
+                Schedule::SLOT_LENGTH,
+                &stopping,
+            );
         });
         let result =
             imedge_app::run_node(&config.identity(), config.node.role, &manager, &mut stop);

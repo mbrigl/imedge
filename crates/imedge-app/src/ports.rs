@@ -5,7 +5,11 @@ use std::io;
 
 use std::net::SocketAddr;
 
-use imedge_domain::{Event, Measurement, RawValues, Request, Target};
+use imedge_domain::{
+    Change, Event, Fields, InventoryRecord, Measurement, RawValues, RecordUpdate, Request,
+    StreamPosition, Target,
+};
+use uuid::Uuid;
 
 use crate::snmp::{SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget};
 
@@ -81,4 +85,35 @@ pub trait SnmpPort: Send + Sync {
     /// Tells the port that the node stops: a query in flight ends at once, and every target it
     /// did not finish returns `SnmpError::Stopped`.
     fn stop(&self);
+}
+
+/// The state store (DAT-embedded-store-replaces-redis): the inventory records of each target and
+/// the change stream of the node.
+pub trait StateStore: Send + Sync {
+    /// Applies the records of one poll in one transaction: a record that is new is created, one
+    /// whose fields changed is updated, and one of a type the poll yielded in full that it did not
+    /// yield again is deleted, each with its entry in the change stream. A record belongs to the
+    /// scenario that yielded it: two scenarios that yield records of one type and key keep one
+    /// each, and neither updates nor deletes the other's. Returns the changes once they are
+    /// durable; an unchanged record writes nothing.
+    fn apply(&self, update: &RecordUpdate) -> io::Result<Vec<Change>>;
+
+    /// At most `count` entries after `position`, in the order of the stream.
+    fn after(&self, position: StreamPosition, count: usize) -> io::Result<Vec<Change>>;
+
+    /// At most `count` entries at or before `position`, the last first.
+    fn before(&self, position: StreamPosition, count: usize) -> io::Result<Vec<Change>>;
+
+    /// The stored record of the target with this type and key, as the scenario yielded it.
+    fn record(
+        &self,
+        target: Uuid,
+        kind: &str,
+        scenario: Uuid,
+        key: &Fields,
+    ) -> io::Result<Option<InventoryRecord>>;
+
+    /// Makes every later entry take a position above `position`, such as the last one a reader
+    /// already holds of this node, but no further than a minute ahead of the clock.
+    fn start_above(&self, position: StreamPosition) -> io::Result<()>;
 }

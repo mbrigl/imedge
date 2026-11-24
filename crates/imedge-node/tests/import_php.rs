@@ -282,6 +282,8 @@ fn assert_starts(dir: &Path, config: &Path) {
         .map(|line| {
             if line.starts_with("socket = ") {
                 format!("socket = \"{}\"\n", local.display())
+            } else if line.starts_with("state = ") {
+                format!("state = \"{}\"\n", dir.join("state.redb").display())
             } else {
                 format!("{line}\n")
             }

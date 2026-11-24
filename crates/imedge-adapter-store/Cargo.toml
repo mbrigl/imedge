@@ -1,0 +1,26 @@
+[package]
+name = "imedge-adapter-store"
+description = "The state store of the IMEdge node in redb: inventory records and the change stream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-domain.workspace = true
+imedge-app.workspace = true
+# OPS-crates-chosen-per-port §2, DAT-embedded-store-replaces-redis: pure Rust.
+redb = "~4.4"
+serde.workspace = true
+serde_json.workspace = true
+# The checksum of a stored record; RustCrypto, as the other adapters.
+sha1.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The test of a store of another format writes its version itself.
+redb = "~4.4"
+
+[lints]
+workspace = true

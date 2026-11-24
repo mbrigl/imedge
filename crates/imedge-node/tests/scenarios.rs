@@ -30,9 +30,10 @@ fn an_edge_node_reports_a_target_that_starts_answering() {
         &config,
         format!(
             "[node]\nuuid = \"4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40\"\nname = \"edge-01\"\n\
-             role = \"{role}\"\nsocket = \"{socket}\"\n\n[[scenarios]]\nname = \"service\"\nprotocol = \"tcp\"\n\
+             role = \"{role}\"\nsocket = \"{socket}\"\nstate = \"{state}\"\n\n[[scenarios]]\nname = \"service\"\nprotocol = \"tcp\"\n\
              interval = 22\ntargets = [\"{target}\"]\n",
-            socket = dir.join("node.sock").display()
+            socket = dir.join("node.sock").display(),
+            state = dir.join("state.redb").display(),
         ),
     )
     .unwrap();
