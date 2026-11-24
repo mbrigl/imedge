@@ -24,6 +24,7 @@ imedge-adapter-php-hub = { path = "crates/imedge-adapter-php-hub" }
 imedge-adapter-snmp = { path = "crates/imedge-adapter-snmp" }
 imedge-adapter-rrd = { path = "crates/imedge-adapter-rrd" }
 imedge-adapter-compat = { path = "crates/imedge-adapter-compat" }
+imedge-contract-tests = { path = "crates/imedge-contract-tests" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",

@@ -1,0 +1,252 @@
+//! The methods of the namespace `node`, each answered from the management port in the form the
+//! PHP node gives: the node's identity and settings, its features, its connections, and its
+//! listeners. `node.enableFeature` loads nothing and answers with a defined error
+//! (API-icinga-via-compat-adapter §4); `node.wait` exists in debug builds only (§5).
+//!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespace `node`, their
+//! answers, the form of a method's description, and the message of an unknown named parameter, as
+//! the compatibility contract recorded them.
+
+use imedge_domain::NodeRole;
+use imedge_wire::jsonrpc::METHOD_NOT_FOUND;
+use serde_json::{Map, Value, json};
+
+use crate::{CompatRpc, Failure};
+
+/// The PHP node's configuration format, which `node.getSettings` answers in.
+const CONFIG_TYPE: &str = "IMEdge/Node";
+const CONFIG_VERSION: &str = "v1";
+
+/// A method of the node this adapter answers, as `node.getAvailableMethods` describes it.
+pub struct Method {
+    pub name: &'static str,
+    /// The parameters by name, with their type, and whether each is optional.
+    pub parameters: &'static [(&'static str, &'static str, bool)],
+    pub returns: &'static str,
+    pub description: &'static str,
+}
+
+/// The methods the node answers itself, in the order `node.getAvailableMethods` lists them.
+pub const METHODS: &[Method] = &[
+    Method {
+        name: "metrics.getStores",
+        parameters: &[],
+        returns: "object",
+        description: "The metric stores of the node, by UUID",
+    },
+    Method {
+        name: "node.getAvailableMethods",
+        parameters: &[],
+        returns: "array",
+        description: "The methods the node answers on this socket, by name",
+    },
+    Method {
+        name: "node.getConnections",
+        parameters: &[],
+        returns: "array",
+        description: "The peer links and the metric stores of the node",
+    },
+    Method {
+        name: "node.getFeatures",
+        parameters: &[],
+        returns: "object",
+        description: "What the node does, under the names of the PHP features",
+    },
+    Method {
+        name: "node.getIdentifier",
+        parameters: &[],
+        returns: "object",
+        description: "The UUID, the name, and the host name of the node",
+    },
+    Method {
+        name: "node.getName",
+        parameters: &[],
+        returns: "string",
+        description: "The name of the node",
+    },
+    Method {
+        name: "node.getSettings",
+        parameters: &[],
+        returns: "object",
+        description: "The identity, the listeners, and the peer connections the node is configured with",
+    },
+    Method {
+        name: "node.getUuid",
+        parameters: &[],
+        returns: "string",
+        description: "The UUID of the node",
+    },
+    Method {
+        name: "node.listListeners",
+        parameters: &[],
+        returns: "array",
+        description: "The addresses the node listens on for peer links",
+    },
+    #[cfg(debug_assertions)]
+    Method {
+        name: "node.wait",
+        parameters: &[("delay", "int", true)],
+        returns: "bool",
+        description: "Waits delay seconds, 10 by default, and answers true; debug builds only",
+    },
+];
+
+/// The method that would load a feature at run time, which the node does not offer.
+pub const ENABLE_FEATURE: &str = "node.enableFeature";
+
+/// A method of the namespace `node`.
+pub fn method(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Failure> {
+    if method == ENABLE_FEATURE {
+        return Err(Failure {
+            code: METHOD_NOT_FOUND,
+            message: format!(
+                "{ENABLE_FEATURE} is not offered: the node's build carries its features, and the \
+                 node loads none at run time"
+            ),
+        });
+    }
+    let Some(known) = METHODS.iter().find(|m| m.name == method) else {
+        return Err(crate::metrics::no_such_method(method));
+    };
+    refuse_unknown_names(known, params)?;
+    let info = rpc.node.info();
+    match method {
+        "node.getAvailableMethods" => Ok(available_methods()),
+        "node.getConnections" => Ok(connections(rpc)),
+        "node.getFeatures" => Ok(features(info.role)),
+        "node.getIdentifier" => Ok(json!({
+            "uuid": info.uuid().to_string(),
+            "name": info.name(),
+            "fqdn": info.host,
+        })),
+        "node.getName" => Ok(json!(info.name())),
+        "node.getSettings" => {
+            let mut settings = json!({
+                "config-type": CONFIG_TYPE,
+                "config-version": CONFIG_VERSION,
+                "uuid": info.uuid().to_string(),
+                "name": info.name(),
+            });
+            for (key, addresses) in [
+                ("listeners", &info.listeners),
+                ("connections", &info.connections),
+            ] {
+                if !addresses.is_empty() {
+                    let set: Map<String, Value> =
+                        addresses.iter().map(|a| (a.clone(), json!({}))).collect();
+                    settings[key] = Value::Object(set);
+                }
+            }
+            Ok(settings)
+        }
+        "node.getUuid" => Ok(json!(info.uuid().to_string())),
+        "node.listListeners" => Ok(info
+            .listeners
+            .iter()
+            .map(|address| json!(format!("tcp://{address}")))
+            .collect()),
+        #[cfg(debug_assertions)]
+        "node.wait" => {
+            let delay = match params.get(0).or_else(|| params.get("delay")) {
+                None | Some(Value::Null) => 10,
+                Some(value) => value
+                    .as_u64()
+                    .ok_or_else(|| Failure::method("delay must be an integer"))?,
+            };
+            std::thread::sleep(std::time::Duration::from_secs(delay));
+            Ok(json!(true))
+        }
+        _ => crate::metrics::node_method(rpc, method, params),
+    }
+}
+
+/// Refuses a named parameter the method does not take, as PHP refuses one.
+fn refuse_unknown_names(method: &Method, params: &Value) -> Result<(), Failure> {
+    if let Value::Object(named) = params
+        && let Some(unknown) = named
+            .keys()
+            .find(|name| !method.parameters.iter().any(|(p, _, _)| p == name))
+    {
+        return Err(Failure::method(format!(
+            "Unknown named parameter ${unknown}"
+        )));
+    }
+    Ok(())
+}
+
+/// The description of each method, by its full name.
+fn available_methods() -> Value {
+    let methods: Map<String, Value> = METHODS
+        .iter()
+        .map(|m| {
+            let short = m.name.split_once('.').map_or(m.name, |(_, name)| name);
+            let parameters: Vec<Value> = m
+                .parameters
+                .iter()
+                .map(|(name, kind, optional)| {
+                    json!({
+                        "name": name,
+                        "type": kind,
+                        "isOptional": optional,
+                        "isVariadic": false,
+                        "description": null,
+                    })
+                })
+                .collect();
+            let description = json!({
+                "name": short,
+                "type": "request",
+                "title": null,
+                "description": m.description,
+                "parameters": parameters,
+                "returnType": m.returns,
+            });
+            (m.name.to_owned(), description)
+        })
+        .collect();
+    Value::Object(methods)
+}
+
+/// The connections by UUID; PHP writes an empty set as an empty array.
+fn connections(rpc: &CompatRpc) -> Value {
+    let connections: Map<String, Value> = rpc
+        .node
+        .connections()
+        .into_iter()
+        .map(|c| {
+            let peer = c.peer.to_string();
+            let connection = json!({
+                "peerIdentifier": peer,
+                "peerAddress": c.address,
+                "state": "connected",
+            });
+            (peer, connection)
+        })
+        .collect();
+    if connections.is_empty() {
+        json!([])
+    } else {
+        Value::Object(connections)
+    }
+}
+
+/// The PHP features whose work the node does in its role.
+fn features(role: NodeRole) -> Value {
+    let mut names = vec!["inventory", "metrics"];
+    if role.includes_edge() {
+        names.push("snmp");
+    }
+    let features: Map<String, Value> = names
+        .into_iter()
+        .map(|name| {
+            let feature = json!({
+                "name": name,
+                "directory": "",
+                "registered": true,
+                "enabled": true,
+            });
+            (name.to_owned(), feature)
+        })
+        .collect();
+    Value::Object(features)
+}

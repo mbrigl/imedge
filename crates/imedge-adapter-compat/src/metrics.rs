@@ -20,7 +20,7 @@ pub fn node_method(rpc: &CompatRpc, method: &str, _params: &Value) -> Result<Val
     match method {
         "metrics.getStores" => {
             let mut stores = Map::new();
-            for store in rpc.management.stores() {
+            for store in rpc.node.metric_stores().stores() {
                 let uuid = store.uuid.to_string();
                 stores.insert(
                     uuid.clone(),
@@ -40,7 +40,7 @@ pub fn store_method(
     method: &str,
     params: &Value,
 ) -> Result<Value, Failure> {
-    let m = rpc.management.as_ref();
+    let m = rpc.node.metric_stores();
     let p = Params { method, params };
     match method {
         "rrd.flush" => {
@@ -159,7 +159,8 @@ fn calculate(rpc: &CompatRpc, store: Uuid, p: &Params<'_>) -> Result<Value, Fail
     let data_sources = strings(1, "dsNames")?;
     let (start, end) = (integer(2, "start")?, integer(3, "end")?);
     let summaries = rpc
-        .management
+        .node
+        .metric_stores()
         .summarize(store, &files, &data_sources, start, end)
         .map_err(refused)?;
     let mut result = Map::new();
@@ -221,7 +222,7 @@ fn refused(error: ManagementError) -> Failure {
     Failure::method(error.to_string())
 }
 
-fn no_such_method(method: &str) -> Failure {
+pub(crate) fn no_such_method(method: &str) -> Failure {
     Failure {
         code: imedge_wire::jsonrpc::METHOD_NOT_FOUND,
         message: format!("Method {method} does not exist"),

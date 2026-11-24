@@ -478,6 +478,8 @@ name = "imedge-adapter-compat"
 version = "0.1.0"
 dependencies = [
  "imedge-app",
+ "imedge-contract-tests",
+ "imedge-domain",
  "imedge-wire",
  "serde_json",
  "uuid",

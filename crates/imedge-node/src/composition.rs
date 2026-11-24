@@ -12,6 +12,7 @@ use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
 use imedge_app::management::MetricStoreInfo;
+use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
 use imedge_app::{Job, MetricQueue, RunError, WriterCounters};
 use imedge_domain::{NodeRole, Schedule};
@@ -103,7 +104,9 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
     let jobs = collector_jobs(config)?;
     let stores = Arc::new(open_metric_stores(config)?);
-    let compat = Arc::new(CompatRpc::new(config.node.uuid, stores.clone()));
+    let info = Arc::new(node_info(config, Vec::new()));
+    let node = Arc::new(NodeManagement::new(info, stores.clone(), None));
+    let compat = Arc::new(CompatRpc::new(node));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
     let written = WriterCounters::default();
     let events = CountingSink {
@@ -158,6 +161,21 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         result
     })?;
     Ok(())
+}
+
+/// What the node is as it starts: its identity and role, the host it runs on, the addresses it
+/// listens on for peer links, `listening`, and those it connects to.
+fn node_info(config: &Config, listening: Vec<String>) -> NodeInfo {
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_default();
+    NodeInfo {
+        identity: config.identity(),
+        host,
+        role: config.node.role,
+        listeners: listening,
+        connections: config.node.connections.clone(),
+    }
 }
 
 /// The metric stores of the configuration, each with its rrdcached started.

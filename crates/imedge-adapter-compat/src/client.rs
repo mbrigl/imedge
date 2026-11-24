@@ -1,0 +1,55 @@
+//! A client of the local socket, for the command line: one request, one response, framed as the
+//! compat RPC frames them.
+
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
+use imedge_wire::jsonrpc::{self, Message, Request};
+use imedge_wire::netstring;
+use serde_json::Value;
+use uuid::Uuid;
+
+/// Calls `method` with `params` on the node whose local socket is `socket`, or through it on the
+/// node `target`. The outer error is the socket's; the inner one the response's.
+///
+/// # Errors
+/// When the socket cannot be reached, or closes before it answers.
+pub fn call(
+    socket: &Path,
+    method: &str,
+    params: Value,
+    target: Option<Uuid>,
+) -> io::Result<Result<Value, jsonrpc::Error>> {
+    let mut stream = UnixStream::connect(socket)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", socket.display())))?;
+    let mut request = Request::new(1, method, params);
+    if let Some(target) = target {
+        request
+            .extra
+            .insert(jsonrpc::TARGET.into(), Value::from(target.to_string()));
+    }
+    stream.write_all(&netstring::frame(&Message::Request(request).to_bytes()))?;
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        if let Some(payload) = netstring::unframe(&mut buffer)? {
+            return match Message::parse(&payload) {
+                Ok(Message::Response(response)) => Ok(response.outcome),
+                Ok(_) => Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the node answered with no response",
+                )),
+                Err(e) => Err(io::Error::new(io::ErrorKind::InvalidData, e.reason)),
+            };
+        }
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the node closed the socket before it answered",
+            ));
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+}

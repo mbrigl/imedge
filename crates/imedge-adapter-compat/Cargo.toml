@@ -9,9 +9,13 @@ publish.workspace = true
 
 [dependencies]
 imedge-app.workspace = true
+imedge-domain.workspace = true
 imedge-wire.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+imedge-contract-tests.workspace = true
 
 [lints]
 workspace = true

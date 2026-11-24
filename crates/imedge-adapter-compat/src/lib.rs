@@ -3,15 +3,26 @@
 //! as the peer links frame theirs. The adapter calls only the management port of the node
 //! (§3); it answers as the PHP node does, as the compatibility contract recorded it.
 //!
-//! A request names in `target` whom it is for: the node, by its UUID or by naming none, or one
-//! of its metric stores, by the store's UUID. The node answers `metrics.*`, a metric store
-//! `rrd.*` and `metricStore.*`; any other target is refused as the PHP node refuses it.
+//! A request names in `target` whom it is for: the node, by its UUID or by naming none, one of
+//! its metric stores, by the store's UUID, or another node. The node answers `node.*` and
+//! `metrics.*`, a metric store `rrd.*` and `metricStore.*`. A request for another node goes to it
+//! over the node's peer links, through the management port; one that no peer link reaches is
+//! refused as the PHP node refuses it.
+//!
+//! Errors carry the PHP node's codes: 32603 for a failed call or a parameter it refuses, positive
+//! as the PHP node sends it. That is a deliberate, temporary deviation from JSON-RPC 2.0, whose
+//! codes are negative: the PHP jsonrpc library, which Icinga Web 2 and the PHP hub read answers
+//! with, rewrites -32602 and -32603 into "Got invalid error code …". The node sends the codes of
+//! JSON-RPC 2.0 once no PHP code reads its answers, with step 2 or REST (the maintainer,
+//! 2026-11-24; `docs/backlog/php-error-codes-on-the-wire.md`).
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the routing of a request by its target and
 //! the answer to an unknown target.
 
+pub mod client;
 mod graph;
 mod metrics;
+mod node;
 
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -22,22 +33,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use imedge_app::ports::MetricStoreManagement;
+use imedge_app::node::{NodeManagement, RemoteError};
 use imedge_wire::jsonrpc::{self, Message, Request, Response};
 use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
 
-/// The code of an error the PHP node answers for an exception of a method, as it sends it:
-/// positive.
+/// The code of a failed call as the PHP node sends it: JSON-RPC's internal error, positive.
 ///
 /// LICENSE-PENDING(im-edge/node@65f829b): interface — the error code of a failed method.
 pub const METHOD_FAILED: i64 = 32603;
 
 /// The compat RPC of one node.
 pub struct CompatRpc {
-    node: Uuid,
-    management: Arc<dyn MetricStoreManagement>,
+    node: Arc<NodeManagement>,
 }
 
 /// Why a method failed: the code and the message of the error response.
@@ -58,8 +67,8 @@ impl Failure {
 }
 
 impl CompatRpc {
-    pub fn new(node: Uuid, management: Arc<dyn MetricStoreManagement>) -> Self {
-        CompatRpc { node, management }
+    pub fn new(node: Arc<NodeManagement>) -> Self {
+        CompatRpc { node }
     }
 
     /// The response to a request.
@@ -78,18 +87,30 @@ impl CompatRpc {
             .map(str::to_owned);
         let parsed = target.as_deref().map(Uuid::parse_str);
         let method = request.method.as_str();
+        let myself = self.node.info().uuid();
+        let stores = self.node.metric_stores();
         match parsed {
-            None => metrics::node_method(self, method, &request.params),
-            Some(Ok(uuid)) if uuid == self.node => {
-                metrics::node_method(self, method, &request.params)
-            }
-            Some(Ok(uuid)) if self.management.stores().iter().any(|s| s.uuid == uuid) => {
+            None => node::method(self, method, &request.params),
+            Some(Ok(uuid)) if uuid == myself => node::method(self, method, &request.params),
+            Some(Ok(uuid)) if stores.stores().iter().any(|s| s.uuid == uuid) => {
                 metrics::store_method(self, uuid, method, &request.params)
             }
-            _ => Err(Failure {
+            Some(Ok(uuid)) => self.forward(uuid, method, &request.params),
+            Some(Err(_)) => Err(not_me(target.as_deref().unwrap_or_default())),
+        }
+    }
+
+    /// Calls the method of another node over the node's peer links, through the management port.
+    fn forward(&self, target: Uuid, method: &str, params: &Value) -> Result<Value, Failure> {
+        match self.node.call_remote(target, method, &params.to_string()) {
+            Ok(result) => serde_json::from_str(&result)
+                .map_err(|e| Failure::method(format!("{target} answered no JSON: {e}"))),
+            Err(RemoteError::Unreachable(_)) => Err(not_me(&target.to_string())),
+            Err(RemoteError::Link(why)) => Err(Failure {
                 code: jsonrpc::NO_SUCH_TARGET,
-                message: format!("I am not {}", target.unwrap_or_default()),
+                message: format!("{target}: {why}"),
             }),
+            Err(RemoteError::Failed { code, message }) => Err(Failure { code, message }),
         }
     }
 
@@ -156,6 +177,14 @@ impl CompatRpc {
             }
             buffer.extend_from_slice(&chunk[..read]);
         }
+    }
+}
+
+/// The refusal of a request for a target that is neither this node nor any node it reaches.
+fn not_me(target: &str) -> Failure {
+    Failure {
+        code: jsonrpc::NO_SUCH_TARGET,
+        message: format!("I am not {target}"),
     }
 }
 

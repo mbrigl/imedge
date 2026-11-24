@@ -15,11 +15,12 @@
 #                                              the feature bench of the benchmark, linted too
 #                                              (no package carries it)
 #   8. cargo build --release for the musl targets of x86_64 and aarch64, and ldd and readelf on
-#      each binary: no shared library, no program interpreter
+#      each binary: no shared library, no program interpreter, and no method node.wait, which
+#      only debug builds offer (API-icinga-via-compat-adapter §5)
 # The cheap gates run first, so a banned crate fails before anything compiles.
 #
 # The static release step decides Q-2 for the release binaries.
-# Verifies: Q-2, SEC-no-system-libraries
+# Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 #
 # Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, ldd, and readelf.
 #
@@ -97,8 +98,8 @@ role_tests() {
 }
 
 # static_release — the release binary of each musl target links no shared library
-# (SEC-no-system-libraries §1). ldd reads the x86_64 binary; readelf reads both, since ldd cannot
-# run a binary of another architecture.
+# (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64 binary;
+# readelf reads both, since ldd cannot run a binary of another architecture.
 static_release() {
   local target bin dynamic
   for target in "${RELEASE_TARGETS[@]}"; do
@@ -115,7 +116,11 @@ static_release() {
       echo "check-build: $bin names a shared library or a program interpreter" >&2
       return 1
     fi
-    echo "$bin links no shared library"
+    if grep -qaF 'node.wait' "$bin"; then
+      echo "check-build: $bin offers node.wait, which only debug builds offer" >&2
+      return 1
+    fi
+    echo "$bin links no shared library and offers no node.wait"
   done
 }
 
