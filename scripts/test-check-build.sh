@@ -7,8 +7,10 @@
 # as the crate that links the system OpenSSL is named, fails at cargo deny; a crate that depends
 # on cc, the crate that compiles C code, fails at the gate that only ring compiles C. The added
 # crates are local path crates, so the cases run without the network and stop before anything
-# compiles; only cargo deny reads its advisory database over the network. The workspace as it
-# stands passes in the run of check-build.sh itself.
+# compiles; only cargo deny reads its advisory database over the network. Two cases put a cargo
+# of their own first on the PATH: its cargo tree writes a notice on stderr, which is no crate,
+# and fails when asked to, which fails the gate. The workspace as it stands passes in the run of
+# check-build.sh itself.
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2
 # Inputs: scripts/check-build.sh deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/
@@ -90,5 +92,34 @@ fake_crate "$dir" sneaky "[build-dependencies]" "cc = { path = \"../cc\" }"
 depend "$dir" sneaky
 expect "a crate other than ring that compiles C fails" "$dir" "sneaky" \
   "Only ring compiles C code failed"
+
+# A cargo that writes a notice on stderr for cargo tree, as a wait for the lock of the package
+# cache does, fails cargo tree on FAKE_TREE_ERROR, and stops at clippy, the step after the gate.
+real_cargo="$(command -v cargo)"
+mkdir -p "$work/bin"
+cat > "$work/bin/cargo" << FAKE
+#!/usr/bin/env bash
+case "\$1" in
+  tree)
+    echo "    Blocking waiting for file lock on package cache" >&2
+    if [[ -n "\${FAKE_TREE_ERROR:-}" ]]; then echo "error: \$FAKE_TREE_ERROR" >&2; exit 101; fi
+    exec "$real_cargo" "\$@" ;;
+  clippy) echo "clippy stopped by the self-test" >&2; exit 1 ;;
+  *) exec "$real_cargo" "\$@" ;;
+esac
+FAKE
+chmod +x "$work/bin/cargo"
+path="$PATH"
+export PATH="$work/bin:$path"
+
+dir="$(workspace notice)"
+expect "a notice of cargo tree on stderr is no crate that compiles C" "$dir" \
+  "only ring compiles C code" "Lints (clippy) failed"
+
+export FAKE_TREE_ERROR="the self-test breaks cargo tree"
+expect "a failing cargo tree fails the gate" "$dir" "the self-test breaks cargo tree" \
+  "Only ring compiles C code failed"
+unset FAKE_TREE_ERROR
+export PATH="$path"
 
 summary "Build script self-test"

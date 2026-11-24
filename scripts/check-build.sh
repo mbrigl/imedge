@@ -58,17 +58,22 @@ step() {
 # only_ring_compiles_c — fails when a crate other than ring depends on cc, the crate that compiles
 # C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes.
 only_ring_compiles_c() {
-  local out rc others crate
+  local out err rc others crate
+  # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
+  err="$(mktemp)"
   out="$(cargo tree --workspace --locked --all-features --target all -e normal,build \
-    -i cc --depth 1 --prefix none 2>&1)"; rc=$?
+    -i cc --depth 1 --prefix none 2> "$err")"; rc=$?
   if ((rc != 0)); then
-    if grep -q 'did not match any packages' <<< "$out"; then
+    if grep -q 'did not match any packages' "$err"; then
+      rm -f "$err"
       echo "no crate compiles C code"
       return 0
     fi
-    echo "$out" >&2
+    cat "$err" >&2
+    rm -f "$err"
     return 1
   fi
+  rm -f "$err"
   others="$(tail -n +2 <<< "$out" | awk '{print $1}' | sort -u | grep -vx 'ring')"
   if [[ -n "$others" ]]; then
     echo "check-build: crates other than ring depend on cc and compile C code" \
