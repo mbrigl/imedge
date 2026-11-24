@@ -300,6 +300,14 @@ impl Suite {
         }
         self
     }
+
+    /// The suite with only the cases whose request names a target, for a socket that passes
+    /// them on to the node under test, such as a hub's: a case without a target asks the hub
+    /// itself.
+    pub fn targeted(mut self) -> Self {
+        self.cases.retain(|c| c.request.get("target").is_some());
+        self
+    }
 }
 
 /// Replaces the variables in a value: `"${name}"` by the value, `${name}` in a longer string or a

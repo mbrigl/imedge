@@ -120,6 +120,27 @@ fn a_suite_narrowed_to_prefixes_keeps_only_their_cases() {
     assert_eq!(suite().only(&[]).cases.len(), all);
 }
 
+#[test]
+fn a_suite_narrowed_to_targets_keeps_only_the_cases_that_name_one() {
+    let all = suite().only(&["node.getName".to_owned()]);
+    let targeted = suite().only(&["node.getName".to_owned()]).targeted();
+    assert!(targeted.cases.len() < all.cases.len());
+    assert!(
+        targeted
+            .cases
+            .iter()
+            .all(|c| c.request.get("target").is_some()),
+        "{:?}",
+        targeted.cases.iter().map(|c| &c.name).collect::<Vec<_>>()
+    );
+    assert!(
+        targeted
+            .cases
+            .iter()
+            .any(|c| c.name == "the node as target")
+    );
+}
+
 // Criterion 2 of the compatibility contract ticket.
 #[test]
 fn every_method_has_a_success_and_an_error_case() {
