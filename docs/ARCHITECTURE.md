@@ -66,15 +66,21 @@ golden path and the test pattern an agent copies from are named here.
     that run on it, of each list of vendor variants the first whose probe the target answered.
     A profile carries `Quirks`: the rows of a getBulk request, the timeout, and the
     `ContextRule` by which an SNMPv1 or SNMPv2c community names an SNMP context.
-    `tests/profiles.rs` replays a synthetic walk per profile under `tests/profiles/`, and
+    `tests/profiles.rs` replays a synthetic walk per profile under `tests/profiles/`, walks
+    written from a MIB under `tests/profiles/mibs/` for tables no public walk holds, and
     excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/` with their licence.
 - **`scenarios/`** — the scenario definitions as TOML files, one per scenario: the TCP and ICMP
-  scenarios and 48 SNMP scenarios, each written from the public MIB it names, or from Datadog's
+  scenarios and 57 SNMP scenarios, each written from the public MIB it names, or from Datadog's
   BSD-licensed profiles where it says so. The scenarios of BGP and VRF map the MIB of each vendor
   into the record types `bgp_peer`, `bgp_peer_address_family`, `vrf`, and `vrf_interface`, keyed
   by the routing instance as text, `default` for the default VRF, and with the AFI and SAFI as
   names; `cisco-context-mapping` yields `snmp_context` records; `tests/routing.rs` of the domain
-  replays them on a synthetic walk per MIB under `tests/routing/`. A file names the source, the
+  replays them on a synthetic walk per MIB under `tests/routing/`. The scenarios of LLDP-MIB,
+  OSPF-MIB, BFD-STD-MIB, UCD-SNMP-MIB, and Cisco's memory pools yield the record types
+  `lldp_neighbour`, `ospf_neighbour`, `ospf_interface`, `bfd_session`, and `memory_pool`, which
+  the PHP-hub adapter withholds, and measurements; the OSPF scenarios ask each SNMP context and
+  key by the routing instance, like `bgp-peers`, and their records and those of BFD name states
+  by the words of the MIB, their measurements by its numbers. A file names the source, the
   fields with their raw value and conversion, the index of a table, and the metrics, records, and
   events it feeds; a vendor variant names its probe.
 - **`profiles/`** — the device profiles as TOML files, one per device family: `generic`, which
@@ -83,7 +89,10 @@ golden path and the test pattern an agent copies from are named here.
   LCOS, MikroTik RouterOS, UPS-MIB devices, APC UPS, Eaton ePDU, Dell iDRAC, HPE iLO, and Linux
   with Net-SNMP. A router's profile runs the BGP scenario of its vendor's MIB before
   `bgp-peers`, and the scenarios of address families, VRFs, and SNMP contexts where the target
-  answers their probes. Each runs at least the scenarios of `generic`, with the 32-bit traffic of
+  answers their probes. The switch and router families probe LLDP, the router families OSPF and
+  BFD, and the Cisco profiles pick the memory pools of CISCO-ENHANCED-MEMPOOL-MIB or of
+  CISCO-MEMORY-POOL-MIB; Linux with Net-SNMP runs the memory, load, and processor counters of
+  UCD-SNMP-MIB. Each runs at least the scenarios of `generic`, with the 32-bit traffic of
   `interface-traffic-32` as the variant for a device without 64-bit counters. A profile names
   the sources of its rules, and a profile that no walk of a real device confirms names the
   device checks it still needs.
