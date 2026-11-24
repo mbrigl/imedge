@@ -31,8 +31,9 @@ devices differ.
       secret is named and dropped.
 - [ ] Given each anonymised walk, when it is replayed, then its profile and scenarios produce the
       records the golden file holds.
-- [ ] Given the device checks the BGP4v2 and VRF ticket and the profile ticket listed, when a walk
-      of such a device exists, then each check is answered in the hand-off.
+- [ ] Given the device checks the BGP4v2 and VRF ticket, the profile ticket, and the ticket of the
+      standard MIB scenarios listed, when a walk of such a device exists, then each check is
+      answered in the hand-off.
 - [ ] Given two FRR containers, once podman or docker runs in the Dev Container, with a BGP
       session in the default VRF and one in another VRF, when the node polls them over SNMP,
       then it reports both peers with their VRF. The BGP4v2 and VRF ticket stood in for them with
@@ -41,7 +42,9 @@ devices differ.
 ## Read first
 
 - Touches: `tools/`, `crates/imedge-domain/tests/`, `profiles/`, `scenarios/`
-- The hand-offs of the BGP4v2 and VRF ticket and of the profile ticket, for the device checks.
+- The hand-offs of the BGP4v2 and VRF ticket, of the profile ticket, and of the ticket of the
+  standard MIB scenarios (LLDP, OSPF, BFD, UCD-SNMP, Cisco's memory pools), for the device
+  checks; the `device_checks` of each profile under `profiles/` hold them all.
 
 ## Blocked by
 
