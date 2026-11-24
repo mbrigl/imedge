@@ -16,6 +16,7 @@ use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
 };
+use imedge_app::node::NodeInfo;
 use imedge_app::peer::Strict;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use uuid::Uuid;
@@ -61,7 +62,13 @@ pub fn open(config: &Config) -> Result<Option<PeerLinks>, String> {
             certificates: Arc::new(CertificateReader),
         }),
         policy,
-        methods: Methods::for_node(&config.node.name),
+        methods: Methods::for_node(Arc::new(NodeInfo {
+            identity: config.identity(),
+            host: String::new(),
+            role: config.node.role,
+            listeners: config.node.listeners.clone(),
+            connections: config.node.connections.clone(),
+        })),
     });
     let listeners = config
         .node

@@ -6,10 +6,14 @@
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshSettings, Methods, Namespace};
+use imedge_adapter_php_hub::link::{
+    CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
+};
 use imedge_adapter_php_hub::mesh::DIRECTLY_CONNECTED_NODES;
 use imedge_adapter_php_hub::trust::TransitionMode;
+use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{PeerIdentity, Role, Roles};
+use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_wire::codec::NetstringCodec;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET};
 use serde_json::{Value, json};
@@ -33,8 +37,22 @@ impl Namespace for Admin {
     }
 }
 
+/// The node `uuid` named `name`, as its use cases know it.
+fn info(uuid: Uuid, name: &str) -> Arc<NodeInfo> {
+    Arc::new(NodeInfo {
+        identity: NodeIdentity {
+            uuid,
+            name: name.into(),
+        },
+        host: String::new(),
+        role: NodeRole::Edge,
+        listeners: Vec::new(),
+        connections: Vec::new(),
+    })
+}
+
 fn node(myself: Uuid) -> Mesh {
-    let mut methods = Methods::for_node(&format!("node-{}", myself.as_u128()));
+    let mut methods = Methods::for_node(info(myself, &format!("node-{}", myself.as_u128())));
     methods.offer("admin", Role::Admin, Arc::new(Admin));
     Mesh::new(MeshSettings {
         myself,
@@ -254,7 +272,7 @@ async fn a_request_is_not_passed_back_to_the_peer_it_came_from() {
 async fn a_second_link_for_one_node_replaces_and_ends_the_first() {
     let a = node(A);
     let first = node(B);
-    let mut second_methods = Methods::for_node("second");
+    let mut second_methods = Methods::for_node(info(B, "second"));
     second_methods.offer("admin", Role::Admin, Arc::new(Admin));
     let second = Mesh::new(MeshSettings {
         myself: B,
@@ -307,4 +325,51 @@ async fn a_routing_answer_out_of_form_ends_the_link() {
     assert!(joined.is_err());
     assert!(after.is_none(), "the connection closed: {after:?}");
     assert!(a.peers().is_empty());
+}
+
+// The port the compat RPC passes Icinga Web 2's calls for other nodes through: it calls over the
+// links from a thread of its own while another thread drives the mesh.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[test]
+fn the_port_of_the_peer_links_calls_other_nodes_from_another_thread() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (a, b, c) = (node(A), node(B), node(C));
+    runtime.block_on(async {
+        join(&b, &c, &[Role::Peer]).await;
+        join(&a, &b, &[Role::Peer]).await;
+    });
+    let port = MeshPeerLinks::new(a, runtime.handle().clone());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let driver = std::thread::spawn(move || {
+        runtime.block_on(async {
+            let _ = stopped.await;
+        });
+    });
+    assert_eq!(port.linked(), [B]);
+    assert_eq!(
+        port.call(B, "node.getName", "null").unwrap(),
+        r#""node-11""#
+    );
+    assert_eq!(
+        port.call(C, "node.getName", "null").unwrap(),
+        r#""node-12""#
+    );
+    match port.call(B, "node.noSuchMethod", "null") {
+        Err(RemoteError::Failed { code, .. }) => assert_eq!(code, METHOD_NOT_FOUND),
+        other => panic!("{other:?}"),
+    }
+    let far = Uuid::from_u128(0xf);
+    assert_eq!(
+        port.call(far, "node.getName", "null"),
+        Err(RemoteError::Unreachable(far))
+    );
+    stop.send(()).unwrap();
+    driver.join().unwrap();
+    assert!(matches!(
+        port.call(B, "node.getName", "null"),
+        Err(RemoteError::Link(_))
+    ));
 }

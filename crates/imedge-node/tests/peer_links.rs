@@ -16,7 +16,9 @@ use imedge_adapter_pki::names::CertificateReader;
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
 use imedge_adapter_pki::tls::{PeerVerifier, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_app::node::NodeInfo;
 use imedge_app::peer::{IdentityPolicy, Role, Roles};
+use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{Request, Response};
 use rustls::client::danger::ServerCertVerifier;
@@ -55,7 +57,16 @@ fn node(myself: Uuid, issued: &Issued, roots: &[&TestCa], transition: bool) -> M
             .into_parts();
     let policy = TransitionMode::new(transition);
     let tls = link_tls(&trust, policy, chain, key).unwrap();
-    let mut methods = Methods::for_node(&format!("node-{myself}"));
+    let mut methods = Methods::for_node(Arc::new(NodeInfo {
+        identity: NodeIdentity {
+            uuid: myself,
+            name: format!("node-{myself}"),
+        },
+        host: String::new(),
+        role: NodeRole::Edge,
+        listeners: Vec::new(),
+        connections: Vec::new(),
+    }));
     methods.offer("admin", Role::Admin, Arc::new(Admin));
     Mesh::new(MeshSettings {
         myself,

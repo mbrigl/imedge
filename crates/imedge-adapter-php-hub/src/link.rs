@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{
     CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity, Role,
 };
@@ -106,12 +107,13 @@ pub struct Methods {
 }
 
 impl Methods {
-    /// The methods of a node named `name`: the namespace `node` with `node.getName` and
-    /// `node.getAvailableMethods`, which the PHP hub calls first, under the peer role
-    /// (ARC-php-hub-rows-in-adapter §5, API-mixed-operation-compatible §2, §7).
-    pub fn for_node(name: &str) -> Self {
+    /// The methods of the node `node`: the namespace `node` with `node.getName` and
+    /// `node.getAvailableMethods`, which the PHP hub calls first, under the peer role, answered
+    /// from the node's use cases (ARC-php-hub-rows-in-adapter §5, API-mixed-operation-compatible
+    /// §2, §7).
+    pub fn for_node(node: Arc<NodeInfo>) -> Self {
         let mut methods = Self::default();
-        methods.offer("node", Role::Peer, Arc::new(NodeNamespace(name.to_owned())));
+        methods.offer("node", Role::Peer, Arc::new(NodeNamespace(node)));
         methods
     }
 
@@ -167,7 +169,7 @@ impl Methods {
 const AVAILABLE_METHODS: &str = "node.getAvailableMethods";
 
 /// `node.getName` and `node.getAvailableMethods`; the latter the dispatcher answers.
-struct NodeNamespace(String);
+struct NodeNamespace(Arc<NodeInfo>);
 
 impl Namespace for NodeNamespace {
     fn methods(&self) -> Vec<String> {
@@ -176,7 +178,7 @@ impl Namespace for NodeNamespace {
 
     fn call(&self, request: &Request) -> Response {
         match request.method.as_str() {
-            "node.getName" => request.answer(Value::from(self.0.clone())),
+            "node.getName" => request.answer(Value::from(self.0.name())),
             other => request.fail(METHOD_NOT_FOUND, &format!("Method not found: {other}")),
         }
     }
@@ -646,5 +648,49 @@ impl Mesh {
                 .insert(TARGET.into(), Value::from(target.to_string()));
         }
         Ok(next.call(request).await?.outcome)
+    }
+}
+
+/// The node's peer links as the port of the management port: who is linked, and calls to the
+/// nodes they reach, which the compat RPC passes on for Icinga Web 2
+/// (ARC-php-hub-rows-in-adapter §3). The mesh runs on `runtime`, which another thread drives; a
+/// call waits for its answer on the caller's thread, which must not be one of the runtime's.
+pub struct MeshPeerLinks {
+    mesh: Mesh,
+    runtime: tokio::runtime::Handle,
+}
+
+impl MeshPeerLinks {
+    pub fn new(mesh: Mesh, runtime: tokio::runtime::Handle) -> Self {
+        MeshPeerLinks { mesh, runtime }
+    }
+}
+
+impl PeerLinks for MeshPeerLinks {
+    fn linked(&self) -> Vec<Uuid> {
+        let mut nodes: Vec<Uuid> = self.mesh.peers().iter().map(|p| p.node).collect();
+        nodes.sort();
+        nodes
+    }
+
+    fn call(&self, target: Uuid, method: &str, params: &str) -> Result<String, RemoteError> {
+        let params: Value = serde_json::from_str(params)
+            .map_err(|e| RemoteError::Link(format!("the parameters are no JSON: {e}")))?;
+        let (answer, response) = oneshot::channel();
+        let mesh = self.mesh.clone();
+        let method = method.to_owned();
+        self.runtime.spawn(async move {
+            let _ = answer.send(mesh.call(target, &method, params).await);
+        });
+        match response.blocking_recv() {
+            Ok(Ok(Ok(result))) => Ok(result.to_string()),
+            Ok(Ok(Err(error))) => Err(RemoteError::Failed {
+                code: error.code,
+                message: error.message,
+            }),
+            Ok(Err(LinkError::NoRoute(target))) => Err(RemoteError::Unreachable(target)),
+            Ok(Err(e)) => Err(RemoteError::Link(e.to_string())),
+            Err(_) => Err(RemoteError::Link("the peer links have stopped".into())),
+        }
     }
 }
