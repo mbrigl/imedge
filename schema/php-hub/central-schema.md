@@ -787,7 +787,7 @@ scenario without a destination produces measurements only.
 
 | Scenario | Destination | Schema | Runs | Assessment |
 | --- | --- | --- | --- | --- |
-| `cdpConfig` | `network_cdp_config` | missing | inactive | Not scheduled. Its key properties are written as positions (`0`) instead of column names, which the key of an entry cannot use; it needs a table and a fix before it can run. |
+| `cdpConfig` | `network_cdp_config` | missing | inactive | Not scheduled. Its key properties are written as positions (`0`) instead of column names, which the key of an entry cannot use; it needs a table and a fix before it can run. Run on request, its entry (key `- no key -`) stopped the node's change stream on the missing table (ticket 28). |
 | `cdpCache` | `network_cdp_cache` | missing | inactive | Not scheduled. Key properties written as positions (`0`, `1`, `2`); needs a table and a fix. |
 | `entity` | `inventory_physical_entity` | present | active | |
 | `entityLogical` | `inventory_logical_entity` | missing | inactive | Not scheduled; needs a table. |
@@ -799,8 +799,8 @@ scenario without a destination produces measurements only.
 | `interfaceStatus` | `snmp_interface_status` | present | active | |
 | `interfaceTraffic` | — | none | active | Measurements only. |
 | `ipAddressTable` | — | none | inactive | Not scheduled; it would produce nothing for the database. |
-| `bgp4Peers` | `bgp_peer` | missing | inactive | Not scheduled. Key properties written as positions (`0`, `1`, `2`); needs a table and a fix. |
-| `filesystems` | `device_filesystem` | missing | inactive | Not scheduled; needs a table. Two of its properties both write `fs_access`. |
+| `bgp4Peers` | `bgp_peer` | missing | inactive | Not scheduled. Key properties written as positions (`0`, `1`, `2`); needs a table and a fix. Run on request, its result handler fails on every row, since it casts the IpAddress index to an integer (ticket 28). |
+| `filesystems` | `device_filesystem` | missing | inactive | Not scheduled; needs a table. Two of its properties both write `fs_access`; run on request, the column held hrFSBootable (ticket 28). |
 | `storage` | `device_storage` | missing | inactive | Not scheduled; needs a table. |
 | `processList` | `device_process_list` | missing | inactive | Not scheduled; needs a table. |
 | `sensors` | `inventory_physical_entity_sensor` | present | active | |
