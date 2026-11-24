@@ -56,8 +56,8 @@ shadow comparison of ticket 21 is not affected.
       replay them, then they yield the values the walk holds, converted as the MIB states (units,
       enumerations as numbers, counters as counters).
 - [ ] Given a Cisco walk with cempMemPoolTable and one with only ciscoMemoryPoolTable, when the
-      probe runs, then each target gets the variant whose table it answers, and the pinned variant
-      of ticket 12 holds for it.
+      probe runs, then each target gets the variant whose table it answers. Ticket 12 holds the
+      pinned variant for these targets, as it does for the variants of ticket 26.
 - [ ] Given the profile `generic`, when this ticket is done, then it selects the same nine
       scenarios as before, and the golden tests of the PHP node's nine pass unchanged.
 - [ ] Given a record or measurement of a new scenario, when the PHP-hub adapter translates it,
@@ -86,7 +86,6 @@ shadow comparison of ticket 21 is not affected.
 
 ## Blocked by
 
-- docs/plan/rust-migration/21-edge-shadow-and-rollout.md
 - docs/plan/rust-migration/28-php-catalogue-scenarios-parity.md
 
 ## Mode
@@ -95,3 +94,6 @@ unattended. The MIB texts are public and the walks are in hand, so no human inpu
 the criteria. Stop and hand back if a MIB text cannot be read from a public source, if a table
 needs a measured instance of several index parts that the node does not have yet (as Eaton's
 power did in ticket 26), or after two review rounds that still block.
+
+On 2026-11-24 the maintainer moved this ticket ahead of ticket 21, right after ticket 28. It leaves
+`generic` unchanged, so the shadow comparison of ticket 21 does not wait for it.
