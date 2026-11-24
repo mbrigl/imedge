@@ -4,6 +4,10 @@
 //! inventory side, through the PHP-hub adapter, is the golden test of that adapter. The replay
 //! runs the scenarios of the device profile `generic`, which are those the PHP node runs on every
 //! target.
+//!
+//! A golden file that names `scenarios` holds the scenarios the PHP node runs only on request
+//! (`snmp.scenario`): the replay runs the Rust scenario of each. The PHP scenarios of the
+//! catalogue measure nothing; where a Rust scenario measures, `ONLY_RUST` names the metric.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,6 +20,34 @@ use imedge_domain::{
 use serde_json::{Value, json};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
+
+/// The Rust scenario of each scenario the PHP node runs on request.
+const ON_REQUEST: &[(&str, &str)] = &[
+    ("bgp4Peers", "bgp-peers"),
+    ("cdpConfig", "cdp-config"),
+    ("cdpCache", "cdp-neighbours"),
+    ("entityLogical", "logical-entities"),
+    ("filesystems", "filesystems"),
+    ("interfaceStack", "interface-stack"),
+    ("ipAddressTable", "ip-addresses"),
+    ("lmFanSensors", "lm-fans"),
+    ("lmTempSensors", "lm-temperatures"),
+    ("lmVoltSensors", "lm-voltages"),
+    ("processList", "processes"),
+    ("softwareInstalled", "installed-software"),
+    ("storage", "storage"),
+];
+
+/// The metrics a Rust scenario of `ON_REQUEST` measures where its PHP scenario measures nothing,
+/// deliberately: the PHP scenarios keep these values in rows of tables the PHP hub's schema
+/// lacks, or, for BGP, declare metrics but no measurement and fail on every row of the table.
+const ONLY_RUST: &[&str] = &[
+    "bgp_peer",
+    "lm_fan",
+    "lm_temperature",
+    "lm_voltage",
+    "storage",
+];
 
 fn snmp_scenarios() -> Vec<Scenario> {
     let generic = Profiles::embedded().get("generic").unwrap();
@@ -148,6 +180,10 @@ fn every_recorded_walk_yields_the_measurements_of_the_php_node() {
             .join("walks")
             .join(file["walk"].as_str().unwrap());
         let walk = RecordedWalk::parse(&std::fs::read_to_string(walk_path).unwrap()).unwrap();
+        if let Some(names) = file["scenarios"].as_array() {
+            failures.extend(on_request(name, &file, names, &walk));
+            continue;
+        }
         let got = replay(&walk, &snmp_scenarios());
         let want = golden(&file);
         // Through the profile the walk is classified to, the replay holds at least the PHP
@@ -176,4 +212,40 @@ fn every_recorded_walk_yields_the_measurements_of_the_php_node() {
     }
     assert!(files > 0, "no golden file in {GOLDEN}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The differences of a golden file of scenarios the PHP node ran on request: each measurement
+/// of the PHP node the replay lacks, and each the replay adds outside `ONLY_RUST`.
+fn on_request(name: &str, file: &Value, names: &[Value], walk: &RecordedWalk) -> Vec<String> {
+    let scenarios: Vec<Scenario> = names
+        .iter()
+        .map(|php| {
+            let php = php.as_str().unwrap();
+            let (_, rust) = ON_REQUEST
+                .iter()
+                .find(|(p, _)| *p == php)
+                .unwrap_or_else(|| panic!("{name}: no Rust scenario stands for {php}"));
+            Scenario::defined(rust).unwrap()
+        })
+        .collect();
+    let got = replay(walk, &scenarios);
+    let want = golden(file);
+    let mut failures = Vec::new();
+    let missing: Vec<&Value> = want.iter().filter(|w| !got.contains(w)).collect();
+    let extra: Vec<&Value> = got
+        .iter()
+        .filter(|g| !want.contains(g))
+        .filter(|g| !ONLY_RUST.contains(&g["metric"].as_str().unwrap()))
+        .collect();
+    if !(missing.is_empty() && extra.is_empty()) {
+        failures.push(format!(
+            "{name}: the replay lacks {missing:#?}\nand adds {extra:#?}"
+        ));
+    }
+    for metric in ONLY_RUST {
+        if !got.iter().any(|g| g["metric"] == *metric) {
+            failures.push(format!("{name}: the replay no longer measures {metric}"));
+        }
+    }
+    failures
 }

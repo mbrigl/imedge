@@ -1,0 +1,27 @@
+{
+ "walk": "host.snmprec",
+ "php": {
+  "node": "65f829b619116f7222462ac087e53e822fb4b3f8",
+  "snmp-feature": "e2647753a87211ed5b7c6851955d05b6f69ea66b",
+  "metrics-feature": "46e72805570fba3fac204d2de728b29a122b17a1",
+  "inventory-feature": "5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5"
+ },
+ "node": "b7d93b87-c21e-4ea6-8e60-ed89b6739878",
+ "target": "ea739197-9cd9-540d-a057-4c3417f10906",
+ "scenarios": [
+  "cdpConfig",
+  "cdpCache",
+  "entityLogical",
+  "interfaceStack",
+  "ipAddressTable",
+  "bgp4Peers",
+  "filesystems",
+  "storage",
+  "processList",
+  "softwareInstalled",
+  "lmTempSensors",
+  "lmVoltSensors",
+  "lmFanSensors"
+ ],
+ "measurements": []
+}
