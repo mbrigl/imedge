@@ -1,0 +1,231 @@
+{
+ "walk": "host.snmprec",
+ "php": {
+  "node": "65f829b619116f7222462ac087e53e822fb4b3f8",
+  "snmp-feature": "e2647753a87211ed5b7c6851955d05b6f69ea66b",
+  "metrics-feature": "46e72805570fba3fac204d2de728b29a122b17a1",
+  "inventory-feature": "5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5"
+ },
+ "node": "b7d93b87-c21e-4ea6-8e60-ed89b6739878",
+ "target": "ea739197-9cd9-540d-a057-4c3417f10906",
+ "scenarios": [
+  "cdpConfig",
+  "cdpCache",
+  "entityLogical",
+  "interfaceStack",
+  "ipAddressTable",
+  "bgp4Peers",
+  "filesystems",
+  "storage",
+  "processList",
+  "softwareInstalled",
+  "lmTempSensors",
+  "lmVoltSensors",
+  "lmFanSensors"
+ ],
+ "entries": [
+  {
+   "table": "network_cdp_config",
+   "action": "create",
+   "key": "- no key -",
+   "keyProperties": [
+    0
+   ],
+   "checksum": "9894ab237a0a9b6dbfa66a2467eb5a7d4eef868d",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"cdp_global_run\":true,\"cdp_global_message_interval\":60,\"cdp_global_hold_time\":180,\"cdp_global_device_id\":\"host-01\",\"cdp_global_last_change\":\"12345\"}"
+  },
+  {
+   "table": "network_cdp_cache",
+   "action": "create",
+   "key": "//",
+   "keyProperties": [
+    0,
+    1,
+    2
+   ],
+   "checksum": "3f47ce67316372502cfa4aee027b9503813ee11b",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":2,\"cdp_cache_device_index\":1,\"cdp_cache_address_type\":1,\"cdp_cache_address\":\"0xc0000201\",\"cdp_cache_version\":\"Cisco IOS 15.2\",\"cdp_cache_device_id\":\"sw-core-01\",\"cdp_cache_device_port\":\"GigabitEthernet1/0/1\",\"cdp_cache_device_platform\":\"cisco WS-C3850\",\"cdp_cache_native_vlan\":\"10\",\"cdp_cache_duplex\":\"3\"}"
+  },
+  {
+   "table": "inventory_logical_entity",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "device_uuid",
+    "logical_index"
+   ],
+   "checksum": "5f5c45fbce9f28556a38e54402370fbff8ba3f02",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"logical_index\":1,\"description\":\"bridge instance 1\",\"logical_type\":\"1.3.6.1.2.1.17\",\"logical_community\":null,\"logical_context_engine_id\":\"0x800000090300aabbccddeeff\",\"logical_context_name\":\"vlan-1\"}"
+  },
+  {
+   "table": "network_interface_stack",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/5/2",
+   "keyProperties": [
+    "device_uuid",
+    "higher_if_index",
+    "lower_if_index"
+   ],
+   "checksum": "dfe8d8d7be1deabd6d7a50e9f7468b7590d4aae9",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"higher_if_index\":5,\"lower_if_index\":2,\"if_stack_status\":\"active\"}"
+  },
+  {
+   "table": "network_interface_stack",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2/0",
+   "keyProperties": [
+    "device_uuid",
+    "higher_if_index",
+    "lower_if_index"
+   ],
+   "checksum": "36547eaaffb1559d0fcfba17eae00691e0a63790",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"higher_if_index\":2,\"lower_if_index\":0,\"if_stack_status\":\"active\"}"
+  },
+  {
+   "table": "network_interface_stack",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/5/3",
+   "keyProperties": [
+    "device_uuid",
+    "higher_if_index",
+    "lower_if_index"
+   ],
+   "checksum": "229a9bc5bc5a73aea30321ee97275ed602df3048",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"higher_if_index\":5,\"lower_if_index\":3,\"if_stack_status\":\"active\"}"
+  },
+  {
+   "table": "network_interface_stack",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/0/5",
+   "keyProperties": [
+    "device_uuid",
+    "higher_if_index",
+    "lower_if_index"
+   ],
+   "checksum": "2e488ebb3076baf82bb1a4a49829480d7920ed4d",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"higher_if_index\":0,\"lower_if_index\":5,\"if_stack_status\":\"active\"}"
+  },
+  {
+   "table": "network_interface_stack",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/3/0",
+   "keyProperties": [
+    "device_uuid",
+    "higher_if_index",
+    "lower_if_index"
+   ],
+   "checksum": "45b094137fe8a91623873ddfea5f468b4e533e6d",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"higher_if_index\":3,\"lower_if_index\":0,\"if_stack_status\":\"active\"}"
+  },
+  {
+   "table": "device_filesystem",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "device_uuid",
+    "fs_index"
+   ],
+   "checksum": "4f20a0941f631d5aa4af3e33e0e2a974f9a08cf6",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"fs_index\":1,\"mount_point\":\"/\",\"fs_type\":\"1.3.6.1.2.1.25.3.9.23\",\"fs_access\":true,\"storage_index\":31}"
+  },
+  {
+   "table": "device_storage",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/31",
+   "keyProperties": [
+    "device_uuid",
+    "storage_index"
+   ],
+   "checksum": "8fdc31aa6795b3e7e12f02427e4fe3711d2b2cbc",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"storage_index\":31,\"storage_type\":\"1.3.6.1.2.1.25.2.1.4\",\"description\":\"/\",\"storage_allocation_units\":4096,\"storage_size\":2500000,\"storage_used\":1000000,\"storage_allocation_failures\":0}"
+  },
+  {
+   "table": "device_storage",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "device_uuid",
+    "storage_index"
+   ],
+   "checksum": "b209fba7a97b88a49c5540ea7358ded1da2b5bf8",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"storage_index\":1,\"storage_type\":\"1.3.6.1.2.1.25.2.1.2\",\"description\":\"Physical memory\",\"storage_allocation_units\":1024,\"storage_size\":8000000,\"storage_used\":3000000,\"storage_allocation_failures\":0}"
+  },
+  {
+   "table": "device_process_list",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/812",
+   "keyProperties": [
+    "device_uuid",
+    "ps_index"
+   ],
+   "checksum": "76e9b56781ddf362661764159c9b469d241f4ec4",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"ps_index\":812,\"name\":\"sshd\",\"path\":\"/usr/sbin/sshd\",\"parameters\":\"-D\",\"status\":1,\"perf_cpu\":56,\"perf_mem\":5120}"
+  },
+  {
+   "table": "device_process_list",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "device_uuid",
+    "ps_index"
+   ],
+   "checksum": "21d506adba121b41e7ca15fa46303582910454e5",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"ps_index\":1,\"name\":\"systemd\",\"path\":\"/sbin/init\",\"parameters\":\"\",\"status\":2,\"perf_cpu\":1234,\"perf_mem\":10240}"
+  },
+  {
+   "table": "device_software_installed",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "device_uuid",
+    "sw_index"
+   ],
+   "checksum": "671efecc1cac2f93c773c6e336a6264c335d3d70",
+   "value": "{\"device_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"sw_index\":1,\"name\":\"openssh-server-9.2\",\"software_type\":4}"
+  },
+  {
+   "table": "snmp_lm_temp_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2",
+   "keyProperties": [
+    "system_uuid",
+    "sensor_index"
+   ],
+   "checksum": "4718aaa99d66e50c00fc3eeef60d8bebdbcdde84",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"sensor_index\":2,\"device\":\"Core 0\",\"value\":\"51000\"}"
+  },
+  {
+   "table": "snmp_lm_temp_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "system_uuid",
+    "sensor_index"
+   ],
+   "checksum": "6a2831cdb8d38de6a70475a08544ab06de5fc662",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"sensor_index\":1,\"device\":\"temp1\",\"value\":\"48500\"}"
+  },
+  {
+   "table": "snmp_lm_volt_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "system_uuid",
+    "sensor_index"
+   ],
+   "checksum": "1defdd5d26831fd13dafc01c53705595106e8c6f",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"sensor_index\":1,\"device\":\"in0\",\"value\":\"1200\"}"
+  },
+  {
+   "table": "snmp_lm_fan_sensor",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "system_uuid",
+    "sensor_index"
+   ],
+   "checksum": "c6bcfcb151fca8ffc5e9a42501034e395b06cb45",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"sensor_index\":1,\"device\":\"fan1\",\"value\":\"2400\"}"
+  }
+ ]
+}

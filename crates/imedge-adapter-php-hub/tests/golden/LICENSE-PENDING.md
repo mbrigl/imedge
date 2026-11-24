@@ -4,7 +4,10 @@ LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — `*.entries.json` ho
 stream entries the PHP node wrote for one target from the recorded walks of
 `crates/imedge-domain/tests/golden/walks/`, captured by `bench/golden.py` with the commits and the
 node and target UUIDs each file names: table, action, key, key properties, checksum, and value.
-No upstream file is copied.
+`*.on-request.entries.json` hold those it wrote from the scenarios it ran on request
+(`snmp.scenario`, `bench/golden.py --on-request`), which the file names, and
+`on-request.translation.toml` states their tables, columns, and encodings in the form of the
+adapter's translation. No upstream file is copied.
 
 LICENSE-PENDING(im-edge/node@65f829b): interface — `php-ca.pem` is the CA certificate a PHP hub of
 `crates/imedge-contract-tests/php-mesh.py` gave through `ca.getCaCertificate` on 2026-11-22, and
