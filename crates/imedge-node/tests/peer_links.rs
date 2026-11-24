@@ -424,10 +424,51 @@ fn the_certificate_commands_make_the_key_and_store_the_certificates() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Runs `imedge rpc` with `args` and the configuration `config` off the test's runtime, which
+/// goes on answering for the peers it holds; the exit status and what it printed.
+async fn rpc(config: &std::path::Path, args: &[&str]) -> (bool, String) {
+    let config = config.to_owned();
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    tokio::task::spawn_blocking(move || {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("rpc")
+            .args(args)
+            .arg("--config")
+            .arg(config)
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        )
+    })
+    .await
+    .unwrap()
+}
+
+/// The command line calls the node over its local socket, and through it the peer B: the
+/// answers to `node.getName` of B, `node.getConnections`, and `node.listListeners`, the last by
+/// the socket alone, as a member of the socket's group calls without reading the configuration.
+async fn command_line(config: &std::path::Path, dir: &std::path::Path) -> [(bool, String); 3] {
+    let target = B.to_string();
+    let socket = dir.join("node.sock").display().to_string();
+    let away = dir.join("none.toml");
+    [
+        rpc(config, &["--command", "node.getName", "--target", &target]).await,
+        rpc(config, &["--command", "node.getConnections"]).await,
+        rpc(
+            &away,
+            &["--command", "node.listListeners", "--socket", &socket],
+        )
+        .await,
+    ]
+}
+
 // Criterion 1 of the mesh and PKI ticket for the program itself: `imedge run` with the section
 // [mesh] connects out to its peer and is connected to on its listener, and answers calls on both
-// links.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// links. The node methods ticket adds the command line, which calls the node over its local
+// socket and another node through it.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter, API-icinga-via-compat-adapter
 #[tokio::test]
 async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let dir = std::env::temp_dir().join(format!("imedge-run-mesh-{}", std::process::id()));
@@ -497,6 +538,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     } else {
         None
     };
+    let [through, connections, listening] = command_line(&config, &dir).await;
     // The ticket-24 guarantee at the composition root: a certificate of a foreign CA is refused
     // on the listener and on the link out.
     let stranger = node(
@@ -516,6 +558,11 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     assert!(connected_out, "the node connects out to B");
     connected_to.expect("C connects to the node's listener");
     assert_eq!(names, Some((json!("edge"), json!("edge"))));
+    assert_eq!(through, (true, format!("node-{B}")));
+    let connections: Value = serde_json::from_str(&connections.1).unwrap();
+    let linked = |peer: Uuid| connections[peer.to_string()]["state"] == "connected";
+    assert!(linked(B) && linked(C), "{connections}");
+    assert_eq!(listening, (true, format!("[\n  \"tcp://{at_node}\"\n]")));
     assert!(stopped.success(), "{stopped}");
     assert!(
         stranger_in.is_err(),

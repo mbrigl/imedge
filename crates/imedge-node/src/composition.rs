@@ -95,7 +95,7 @@ impl<S: EventSink> EventSink for CountingSink<S> {
 
 /// Wires the adapters of every role: the service manager and the stop request of systemd, the
 /// metric stores of the configuration with the compat RPC on the local socket, the peer links of
-/// the section [mesh], and on an edge
+/// the section [mesh], over which the compat RPC calls other nodes, and on an edge
 /// node the collectors of its scenarios, whose measurements go through the queue to the metric
 /// store, and the events to the journal. Runs the node until it is asked to stop. The
 /// configuration has passed `Config::load`, so this build carries its role.
@@ -104,9 +104,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
     let jobs = collector_jobs(config)?;
     let stores = Arc::new(open_metric_stores(config)?);
-    let info = Arc::new(node_info(config, Vec::new()));
-    let node = Arc::new(NodeManagement::new(info, stores.clone(), None));
-    let compat = Arc::new(CompatRpc::new(node));
+    let info = Arc::new(node_info(config, crate::peer_links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
     let written = WriterCounters::default();
     let events = CountingSink {
@@ -117,7 +115,12 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let stopping = AtomicBool::new(false);
     let writing = AtomicBool::new(false);
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
-    let peer_links = crate::peer_links::open(config).map_err(NodeError::PeerLinks)?;
+    let peer_links = crate::peer_links::open(config, info.clone()).map_err(NodeError::PeerLinks)?;
+    let links = peer_links
+        .as_ref()
+        .map(|links| links.port() as Arc<dyn imedge_app::node::PeerLinks>);
+    let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
+    let compat = Arc::new(CompatRpc::new(node));
 
     let interval = if config.has_bench() {
         BENCH_STATS_INTERVAL

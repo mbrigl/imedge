@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshSettings, Methods};
+use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::{CertificateReader, read_names};
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with};
@@ -23,19 +23,32 @@ use uuid::Uuid;
 
 use crate::config::{Config, MeshSection};
 
-/// The mesh of a node, with its listeners bound and the peers it connects to.
+/// The mesh of a node, with its listeners bound, the peers it connects to, and the runtime it
+/// runs on.
 pub struct PeerLinks {
     pub mesh: Mesh,
     listeners: Vec<std::net::TcpListener>,
     connections: Vec<(String, Uuid)>,
+    runtime: tokio::runtime::Runtime,
 }
 
-/// The node's peer links as the configuration holds them; none without the section [mesh].
+/// The addresses the node listens on for peer links: those of the configuration, where it has
+/// the section [mesh].
+pub fn listening(config: &Config) -> Vec<String> {
+    if config.mesh.is_some() {
+        config.node.listeners.clone()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The peer links of the node `node` as the configuration holds them; none without the section
+/// [mesh].
 ///
 /// # Errors
-/// When a file of the section cannot be read, the node's certificate names another node, or a
-/// listener cannot be bound.
-pub fn open(config: &Config) -> Result<Option<PeerLinks>, String> {
+/// When a file of the section cannot be read, the node's certificate names another node, a
+/// listener cannot be bound, or the runtime cannot be built.
+pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, String> {
     let Some(section) = &config.mesh else {
         if !config.node.listeners.is_empty() || !config.node.connections.is_empty() {
             eprintln!(
@@ -62,13 +75,7 @@ pub fn open(config: &Config) -> Result<Option<PeerLinks>, String> {
             certificates: Arc::new(CertificateReader),
         }),
         policy,
-        methods: Methods::for_node(Arc::new(NodeInfo {
-            identity: config.identity(),
-            host: String::new(),
-            role: config.node.role,
-            listeners: config.node.listeners.clone(),
-            connections: config.node.connections.clone(),
-        })),
+        methods: Methods::for_node(node),
     });
     let listeners = config
         .node
@@ -89,10 +96,15 @@ pub fn open(config: &Config) -> Result<Option<PeerLinks>, String> {
         .iter()
         .filter_map(|address| Some((address.clone(), *section.peers.get(address)?)))
         .collect();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("cannot run the peer links: {e}"))?;
     Ok(Some(PeerLinks {
         mesh,
         listeners,
         connections,
+        runtime,
     }))
 }
 
@@ -142,19 +154,18 @@ fn names_node(der: &[u8], node: Uuid) -> Result<(), String> {
 }
 
 impl PeerLinks {
+    /// The port of the management port that calls other nodes over these links; it answers once
+    /// [`PeerLinks::run`] runs.
+    pub fn port(&self) -> Arc<MeshPeerLinks> {
+        Arc::new(MeshPeerLinks::new(
+            self.mesh.clone(),
+            self.runtime.handle().clone(),
+        ))
+    }
+
     /// Accepts links on each listener and holds a link to each peer, until `stopping` is set.
     pub fn run(self, stopping: &AtomicBool) {
-        let runtime = match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(runtime) => runtime,
-            Err(e) => {
-                eprintln!("<3>imedge: cannot run the peer links: {e}");
-                return;
-            }
-        };
-        runtime.block_on(async {
+        self.runtime.block_on(async {
             for listener in self.listeners {
                 let mesh = self.mesh.clone();
                 match tokio::net::TcpListener::from_std(listener) {

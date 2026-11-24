@@ -1,5 +1,6 @@
-//! The program `imedge`: runs the node, creates a configuration, imports one of a PHP node, and
-//! keeps the PHP node's certificate commands for the node's own key and certificates.
+//! The program `imedge`: runs the node, creates a configuration, imports one of a PHP node,
+//! keeps the PHP node's certificate commands for the node's own key and certificates, and calls a
+//! method of a running node over its local socket, as the PHP node's `rpc` command does.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -64,6 +65,25 @@ enum Command {
         #[arg(long, allow_hyphen_values = true)]
         cert: String,
         /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Call a method of the running node, or through it of another node, over its local socket.
+    Rpc {
+        /// The method, e.g. node.getConnections.
+        #[arg(long)]
+        command: String,
+        /// The UUID of another node to call through this one.
+        #[arg(long)]
+        target: Option<uuid::Uuid>,
+        /// The parameters as JSON, e.g. '["a.rrd"]' or '{"file": "a.rrd"}'.
+        #[arg(long)]
+        params: Option<String>,
+        /// The local socket, which a member of its group may call without reading the
+        /// configuration; by default the socket the configuration names.
+        #[arg(long)]
+        socket: Option<PathBuf>,
+        /// The configuration file, which names the local socket.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
@@ -144,6 +164,19 @@ fn run(command: Command) -> Result<(), String> {
             eprintln!("imedge: the certificate has been stored");
             Ok(())
         }
+        Command::Rpc {
+            command,
+            target,
+            params,
+            socket,
+            config,
+        } => {
+            let socket = match socket {
+                Some(socket) => socket,
+                None => load(&config)?.node.socket,
+            };
+            rpc(&socket, &command, target, params.as_deref())
+        }
         Command::Trust { ca_cert, config } => {
             peer_links::trust(&load(&config)?, &ca_cert)?;
             eprintln!("imedge: the CA certificate is trusted");
@@ -164,6 +197,34 @@ fn run_node(path: &Path) -> Result<(), String> {
     );
     composition::run(&config).map_err(|e| e.to_string())?;
     eprintln!("imedge: stopped");
+    Ok(())
+}
+
+/// Calls `method` over the local socket and prints the result as the PHP node's `rpc` command
+/// does: a string as it is, true, false, and null in brackets, anything else as JSON.
+fn rpc(
+    socket: &Path,
+    method: &str,
+    target: Option<uuid::Uuid>,
+    params: Option<&str>,
+) -> Result<(), String> {
+    let params = match params {
+        Some(text) => serde_json::from_str(text).map_err(|e| format!("--params: {e}"))?,
+        None => serde_json::Value::Null,
+    };
+    let answer = imedge_adapter_compat::client::call(socket, method, params, target)
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{method}: {} ({})", e.message, e.code))?;
+    match answer {
+        serde_json::Value::String(text) => println!("{text}"),
+        serde_json::Value::Bool(true) => println!("(true)"),
+        serde_json::Value::Bool(false) => println!("(false)"),
+        serde_json::Value::Null => println!("(null)"),
+        other => println!(
+            "{}",
+            serde_json::to_string_pretty(&other).map_err(|e| e.to_string())?
+        ),
+    }
     Ok(())
 }
 
