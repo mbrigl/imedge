@@ -105,7 +105,11 @@ golden path and the test pattern an agent copies from are named here.
   keeps the values of one measured instance at one time in one batch, and
   `write_measurements`, which takes batches from it to the port `MetricWriter`; the management
   port of the metric stores, `MetricStoreManagement` (`management.rs`), in the words of
-  rrdcached and rrdtool; the port `SnmpPort` (`ports.rs`, its words in `snmp.rs`): a blocking
+  rrdcached and rrdtool; the management port of the node itself (`node.rs`): `NodeInfo`, what
+  the node is as it started, and `NodeManagement`, which answers its connections, the peer links
+  and the metric stores, and calls other nodes through the port `PeerLinks`, which passes
+  parameters and results on as JSON text unread; the port `SnmpPort` (`ports.rs`, its words in
+  `snmp.rs`): a blocking
   batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
   no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)); and
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
@@ -164,11 +168,20 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
   mode 0660, framed by `imedge-wire`, a thread per connection. It routes a request by its target
-  as the PHP node does: the node answers `metrics.getStores`, a metric store `rrd.*` and
-  `metricStore.*`, and any other target gets `-32004 I am not <target>`. It calls only
-  `MetricStoreManagement`, and answers with the PHP node's forms: errors of methods with the
-  code 32603, the graph info of `graphv` with its inline image (`graph.rs`), and the messages
-  of rrdcached and rrdtool. The `node.*` and `snmp.*` methods join with their tickets.
+  as the PHP node does: the node answers `node.*` and `metrics.getStores`, a metric store `rrd.*`
+  and `metricStore.*`, and a request for another node goes over `PeerLinks`; one that no link
+  reaches gets `-32004 I am not <target>`. It calls only the management port, `NodeManagement`
+  and `MetricStoreManagement`, and answers with the PHP node's forms (`node.rs`, `metrics.rs`):
+  the node's identity, settings, connections, and listeners, its role as the PHP features
+  inventory, metrics, and snmp, the description of each method it answers, the graph info of
+  `graphv` with its inline image (`graph.rs`), and the messages of rrdcached and rrdtool. Its
+  errors carry the PHP node's positive code 32603, a deliberate and temporary deviation from
+  JSON-RPC 2.0, since the PHP jsonrpc library rewrites the negative codes while PHP code reads
+  the answers. `node.enableFeature` loads nothing and answers -32601; `node.wait` exists in debug
+  builds only, and the release build of `check-build.sh` fails on a binary that names it.
+  `client.rs` is a client of the socket for the command
+  `imedge rpc`. Its tests run the contract cases of `node.*` against it with ports of tests. The
+  methods of the change stream and `snmp.*` join with their tickets.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and their error codes (`jsonrpc.rs`), and the framing as a codec of
@@ -211,7 +224,10 @@ golden path and the test pattern an agent copies from are named here.
   id of that link and comes back under its own id, or is answered with -32004; only a peer with the
   peer role has its requests passed on, and never back over the link they came from. Any other
   request reaches `Methods`, which check the role of its namespace first and refuse with -32003; the
-  adapter grants `node.getName` and `node.getAvailableMethods` to the peer role. `tests/links.rs`
+  adapter grants `node.getName` and `node.getAvailableMethods` to the peer role, and answers the
+  name from the node's `NodeInfo`. `MeshPeerLinks` serves the port `PeerLinks` over the mesh: a
+  call from a thread of the compat RPC runs on the mesh's runtime and waits for its answer.
+  `tests/links.rs`
   holds the routing and the role check to nodes joined in memory. `translation.toml` maps each
   record type to its table, each field to its column with its JSON encoding, and the key to the key
   properties; `Translation::create` writes the row as the PHP node's JSON and its SHA-1 checksum,
@@ -247,7 +263,11 @@ golden path and the test pattern an agent copies from are named here.
   refused at load, and the configured peers are reserved before the listeners start. The same module
   serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the
   key where it has none, `certificate`, which stores a certificate of this node alone, and `trust`,
-  which refuses a second CA while the transition mode is on and `transition-ca` is not set.
+  which refuses a second CA while the transition mode is on and `transition-ca` is not set. The
+  command `rpc`, as the PHP node's, calls a method of the running node, or through it of another
+  node, over the local socket, or over one `--socket` names without reading the configuration.
+  The composition root builds the node's `NodeInfo` once and hands it
+  to the compat RPC and to the PHP-hub adapter's methods.
   `tests/peer_links.rs` holds the links over TCP among Rust nodes of a CA of tests, the program's
   own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
@@ -295,7 +315,13 @@ golden path and the test pattern an agent copies from are named here.
   JSON pointer and a kind (`src/matcher.rs`), and variables stand for what belongs to the node under
   test. Stream positions bound the entries an answer may hold, and an error message is pinned up to
   what changes by nature. Where the node sends upstream content, such as the scenario definitions,
-  the case holds a structure written by hand instead of a recording. The program `imedge-contract`
+  the case holds a structure written by hand instead of a recording. Where the PHP node answers
+  with an upstream defect, the case holds the correct answer and a `deviation` with why, the
+  PHP node's response, and its own `vary`; a recording keeps both. A run against the PHP node
+  (`--php`) checks such a case against the PHP node's response, outcome, and rules, and reports
+  it as deviating. The PHP node's positive
+  error codes are no such defect while PHP code reads the answers; a test pins them.
+  The program `imedge-contract`
   runs the suite (`run`) or records the answers of a node (`record`). `php-node.py` starts a PHP
   node in the contract fixture with the services of the baseline benchmark, and prints the variables
   the suite needs. The suite's own tests replay the recorded responses on a socket of their own, so
@@ -373,7 +399,8 @@ program loads the file and refuses a role the build does not carry and an edge n
 settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
 handlers, starts the rrdcached of each metric store, binds the local socket of the compat RPC,
 starts the writer of the measurement queue, the peer links of `[mesh]` on a tokio runtime of
-their own, the scheduler of the `[[scenarios]]` an edge node holds, sends `READY=1` with a status
+their own, through which the compat RPC calls other nodes, the scheduler of the `[[scenarios]]` an
+edge node holds, sends `READY=1` with a status
 line to `NOTIFY_SOCKET`, and waits. Measurements go through
 the queue to the metric store; events go to the journal, and so does a stats line of polls,
 queued, dropped, and written measurements, every minute where it changed. On SIGTERM it sends
