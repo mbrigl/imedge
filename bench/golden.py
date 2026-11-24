@@ -14,6 +14,15 @@ reads, for that target:
 
 It prints how far apart the executions of each scenario were. It reads no scenario file of the
 PHP node: what it records is what the node did.
+
+With `--on-request NAME...` it records instead the scenarios the scheduler of the PHP node does
+not run (ticket 28-php-catalogue-scenarios-parity). The node runs each named scenario on request
+through `snmp.scenario`, and the script appends the answer to the stream `snmp:result` as the
+node's poller does with the answer of a scheduled scenario, so that the node's result handler
+writes its entries and measurements. Of these it keeps the entries of the tables and the
+measurements of the metrics the named scenarios' definitions name, into
+`<walk>.on-request.entries.json` and `<walk>.on-request.measurements.json`, with the names in
+the header.
 """
 
 # LICENSE-PENDING(im-edge/node@65f829b): interface — the node's Redis and its change stream db-stream-<node>
@@ -78,11 +87,60 @@ def capture(walk, workdir, port, wait):
         bench.processes.stop_all()
 
 
+def capture_on_request(walk, workdir, port, names, settle):
+    """Runs each named scenario on request and hands its answer to the node's result handler."""
+    args = types.SimpleNamespace(walk=walk, simulators=1)
+    baseline.prepare_workdir(workdir)
+    bench = baseline.Bench(args, workdir)
+    try:
+        bench.start_mariadb()
+        bench.start_simulators([f"127.0.0.1:{port}"])
+        bench.configure_node()
+        address = f"127.0.0.1:{port}"
+        target = str(uuid.uuid5(baseline.NAMESPACE, "golden-target"))
+        targets = {target: {"identifier": target, "address": address,
+                            "credentialUuid": bench.credentials["public"]}}
+        baseline.retry_while_no_credential(
+            lambda: bench.rpc("snmp.setKnownTargets", [targets]), "snmp.setKnownTargets")
+        node = bench.redis()
+        # The result handler knows the target once a result of a scheduled scenario of it
+        # reached the stream.
+        baseline.wait_for(lambda: any(fields(flat)["target"] == target for _id, flat in text(
+            node.command("XRANGE", "snmp:result", "-", "+"))), 120, "a scheduled result")
+        definitions = bench.rpc("snmp.getScenarioDefinitions").values()
+        by_name = {d["name"]: d for d in definitions}
+        tables, metrics = set(), set()
+        for name in names:
+            definition = by_name[name]
+            if definition.get("dbTable"):
+                tables.add(definition["dbTable"][0])
+            if definition.get("measurement"):
+                metrics.add(definition["measurement"][0])
+            response = bench.rpc("snmp.scenario", {
+                "credentialUuid": bench.credentials["public"], "address": address, "name": name})
+            node.command("XADD", "snmp:result", "*", "scenario", definition["uuid"],
+                         "target", target, "response", json.dumps(response))
+        time.sleep(settle)
+        stream = text(node.command("XRANGE", f"db-stream-{bench.node_uuid}", "-", "+"))
+        store = bench.store_redis()
+        files = text(store.command("HGETALL", "ci"))
+        updates = text(store.command("XRANGE", "metrics:stream", "-", "+"))
+        # The key of an entry of cdpConfig, cdpCache, and bgp4Peers does not start with the
+        # target, whose definitions name their key properties by position; the walk has one
+        # target, so the table alone selects.
+        entries = [e for e in entries_of(stream, None) if e["table"] in tables]
+        measurements = [m for m in measurements_of(stream, files, updates, target)
+                        if m["metric"] in metrics]
+        return bench.node_uuid, target, entries, measurements
+    finally:
+        bench.processes.stop_all()
+
+
 def entries_of(stream, target):
     out = []
     for _id, flat in stream:
         entry = fields(flat)
-        if entry["table"].startswith(RRD_PREFIX) or not entry["key"].startswith(target):
+        if entry["table"].startswith(RRD_PREFIX) or not entry["key"].startswith(target or ""):
             continue
         out.append({"table": entry["table"], "action": entry["action"], "key": entry["key"],
                     "keyProperties": json.loads(entry["keyProperties"]),
@@ -139,6 +197,10 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=27001)
     parser.add_argument("--wait", type=int, default=450,
                         help="seconds the node polls before the capture")
+    parser.add_argument("--on-request", nargs="+", metavar="NAME",
+                        help="scenarios the node runs on request instead of on its schedule")
+    parser.add_argument("--settle", type=int, default=20,
+                        help="seconds the result handler takes for the answers on request")
     parser.add_argument("walks", nargs="+")
     args = parser.parse_args(argv)
     baseline.CACHE = os.path.abspath(args.php)
@@ -146,6 +208,16 @@ def main(argv=None):
         commits = json.load(handle)["repositories"]
     for walk in args.walks:
         name = os.path.basename(walk).removesuffix(".snmprec")
+        if args.on_request:
+            print(f"{name}: running {len(args.on_request)} scenarios on request")
+            node, target, entries, measurements = capture_on_request(
+                os.path.abspath(walk), args.workdir, args.port, args.on_request, args.settle)
+            header = {"walk": f"{name}.snmprec", "php": commits, "node": node, "target": target,
+                      "scenarios": args.on_request}
+            write(ENTRIES, f"{name}.on-request.entries.json", header, "entries", entries)
+            write(MEASUREMENTS, f"{name}.on-request.measurements.json", header, "measurements",
+                  measurements)
+            continue
         print(f"{name}: polling for {args.wait} s")
         node, target, stream, results, files, updates = capture(
             os.path.abspath(walk), args.workdir, args.port, args.wait)
@@ -154,11 +226,14 @@ def main(argv=None):
         for directory, key, data in (
                 (ENTRIES, "entries", entries_of(stream, target)),
                 (MEASUREMENTS, "measurements", measurements_of(stream, files, updates, target))):
-            os.makedirs(directory, exist_ok=True)
-            with open(os.path.join(directory, f"{name}.{key}.json"), "w",
-                      encoding="utf-8") as handle:
-                json.dump({**header, key: data}, handle, indent=1, ensure_ascii=False)
-                handle.write("\n")
+            write(directory, f"{name}.{key}.json", header, key, data)
+
+
+def write(directory, filename, header, key, data):
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, filename), "w", encoding="utf-8") as handle:
+        json.dump({**header, key: data}, handle, indent=1, ensure_ascii=False)
+        handle.write("\n")
 
 
 if __name__ == "__main__":
