@@ -7,7 +7,10 @@ node and target UUIDs each file names: table, action, key, key properties, check
 `*.on-request.entries.json` hold those it wrote from the scenarios it ran on request
 (`snmp.scenario`, `bench/golden.py --on-request`), which the file names, and
 `on-request.translation.toml` states their tables, columns, and encodings in the form of the
-adapter's translation. No upstream file is copied.
+adapter's translation. `*.sequence.entries.json` hold the entries, with their positions, it wrote
+for the target's health, system, and interfaces' status while it polled the walks the file names
+in turn, and none for a while (`bench/golden.py --sequence`). An entry with a member `deviation`
+holds the adapter's form, and the PHP node's under `deviation`. No upstream file is copied.
 
 LICENSE-PENDING(im-edge/node@65f829b): interface — `php-ca.pem` is the CA certificate a PHP hub of
 `crates/imedge-contract-tests/php-mesh.py` gave through `ca.getCaCertificate` on 2026-11-22, and

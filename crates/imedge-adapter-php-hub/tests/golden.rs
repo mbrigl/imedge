@@ -100,7 +100,9 @@ fn every_recorded_walk_yields_the_entries_of_the_php_node() {
         }
         files += 1;
         let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        if file["scenarios"].is_array() {
+        // The scenarios run on request have a test of their own below, and a sequence of walks
+        // the composition root's (`crates/imedge-node/tests/golden_stream.rs`).
+        if file["scenarios"].is_array() || file["phases"].is_array() {
             continue;
         }
         let walk_path = Path::new(WALKS).join(file["walk"].as_str().unwrap());

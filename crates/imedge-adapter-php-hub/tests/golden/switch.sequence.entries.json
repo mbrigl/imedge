@@ -1,0 +1,177 @@
+{
+ "walks": [
+  "switch.snmprec",
+  "switch-changed.snmprec"
+ ],
+ "php": {
+  "node": "65f829b619116f7222462ac087e53e822fb4b3f8",
+  "snmp-feature": "e2647753a87211ed5b7c6851955d05b6f69ea66b",
+  "metrics-feature": "46e72805570fba3fac204d2de728b29a122b17a1",
+  "inventory-feature": "5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5"
+ },
+ "node": "4a659533-e642-4696-9d55-84a84ac5aa50",
+ "target": "ea739197-9cd9-540d-a057-4c3417f10906",
+ "phases": [
+  {
+   "walk": "switch.snmprec",
+   "seconds": 75,
+   "after": "0-0"
+  },
+  {
+   "walk": "switch-changed.snmprec",
+   "seconds": 75,
+   "after": "1795553067431-0"
+  },
+  {
+   "walk": null,
+   "seconds": 40,
+   "after": "1795553164034-3"
+  },
+  {
+   "walk": "switch-changed.snmprec",
+   "seconds": 75,
+   "after": "1795553186506-0"
+  }
+ ],
+ "entries": [
+  {
+   "position": "1795553027533-0",
+   "table": "snmp_target_health",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906",
+   "keyProperties": [
+    "uuid"
+   ],
+   "checksum": "d67c886d43661c2e42a891bde20689cfe7f0f71c",
+   "value": "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"state\":\"reachable\"}"
+  },
+  {
+   "position": "1795553027537-0",
+   "table": "snmp_system_info",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906",
+   "keyProperties": [
+    "uuid"
+   ],
+   "checksum": "9b6d7435135b0e69c08cd3ad7e2b503be7e0c34e",
+   "value": "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"datanode_uuid\":\"4a659533-e642-4696-9d55-84a84ac5aa50\",\"system_name\":\"sw-access-01\",\"system_description\":\"Example L2 switch, software 1.2.3\",\"system_location\":\"Zürich, Rack 4/2\",\"system_contact\":\"noc@example.net\",\"system_services\":2,\"system_oid\":\"1.3.6.1.4.1.8072.3.2.10\",\"system_engine_id\":\"0x800000090300aabbccddeeff\",\"system_engine_boot_count\":7,\"system_engine_max_message_size\":1472,\"dot1d_base_bridge_address\":\"0x00163eabcdef\"}"
+  },
+  {
+   "position": "1795553035032-0",
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/5",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "96ca9d20cebede955c8ab439c7950630dbad443d",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":5,\"status_operational\":\"lowerLayerDown\",\"status_stp\":null,\"stp_designated_bridge\":null,\"stp_designated_port\":null,\"promiscuous_mode\":false,\"connector_present\":false}"
+  },
+  {
+   "position": "1795553035032-1",
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/4",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "2b8efda57a6d5d765b6a0885152393dd42a61365",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":4,\"status_operational\":\"down\",\"status_stp\":\"disabled\",\"stp_designated_bridge\":\"0x8000001122334455\",\"stp_designated_port\":\"0x8004\",\"promiscuous_mode\":true,\"connector_present\":true}"
+  },
+  {
+   "position": "1795553035032-2",
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "af3185d935714bdb7fc69b63bb3873d25709659b",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":2,\"status_operational\":\"up\",\"status_stp\":\"forwarding\",\"stp_designated_bridge\":\"0x8000001122334455\",\"stp_designated_port\":\"0x8002\",\"promiscuous_mode\":false,\"connector_present\":true}"
+  },
+  {
+   "position": "1795553035032-3",
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/3",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "40468a5069552acb8697084a1203535050b889e6",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":3,\"status_operational\":\"down\",\"status_stp\":\"blocking\",\"stp_designated_bridge\":\"p\\u0000\\u0000\\u0011\\\"3Df\",\"stp_designated_port\":\"0x8003\",\"promiscuous_mode\":false,\"connector_present\":true}"
+  },
+  {
+   "position": "1795553035032-4",
+   "table": "snmp_interface_status",
+   "action": "create",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/1",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "01e9974035c6ea0f19255c8f88d60849fd75e16b",
+   "value": "{\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"if_index\":1,\"status_operational\":\"up\",\"status_stp\":null,\"stp_designated_bridge\":null,\"stp_designated_port\":null,\"promiscuous_mode\":false,\"connector_present\":false}"
+  },
+  {
+   "position": "1795553100522-0",
+   "table": "snmp_system_info",
+   "action": "update",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906",
+   "keyProperties": [
+    "uuid"
+   ],
+   "checksum": "6248ac8a17adfdbc7ce41d4250f333a4170f7805",
+   "value": "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"system_location\":\"Zürich, Rack 5\\/1\",\"system_engine_boot_count\":8}"
+  },
+  {
+   "position": "1795553155022-0",
+   "table": "snmp_interface_status",
+   "action": "update",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/2",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": "acb4b1ff383b07d67b48024642e1060993b682b3",
+   "value": "{\"if_index\":2,\"status_operational\":\"down\",\"system_uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\"}"
+  },
+  {
+   "position": "1795553155022-1",
+   "table": "snmp_interface_status",
+   "action": "delete",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906/4",
+   "keyProperties": [
+    "system_uuid",
+    "if_index"
+   ],
+   "checksum": null,
+   "value": null
+  },
+  {
+   "position": "1795553186506-0",
+   "table": "snmp_target_health",
+   "action": "update",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906",
+   "keyProperties": [
+    "uuid"
+   ],
+   "checksum": "2d00072bc711e19312e6e56c8181e8854a445bd7",
+   "value": "{\"state\":\"failing\",\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\"}"
+  },
+  {
+   "position": "1795553217512-0",
+   "table": "snmp_target_health",
+   "action": "update",
+   "key": "ea739197-9cd9-540d-a057-4c3417f10906",
+   "keyProperties": [
+    "uuid"
+   ],
+   "checksum": "d67c886d43661c2e42a891bde20689cfe7f0f71c",
+   "value": "{\"state\":\"reachable\",\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\"}"
+  }
+ ]
+}

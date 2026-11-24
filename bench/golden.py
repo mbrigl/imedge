@@ -12,6 +12,13 @@ reads, for that target:
 - the first measurement of each measured instance, with the name and type of each data source,
   into `crates/imedge-domain/tests/golden/<walk>.measurements.json`.
 
+With `--sequence` it records instead how the node's entries change (ticket 11-state-store-and-
+stream): the node polls the first walk, then each further walk in turn, then nothing while the
+simulator is stopped, then the last walk again. It keeps every entry of the tables of the target's
+health, its system, and its interfaces' status, whose scenarios poll within a minute, into
+`<first walk>.sequence.entries.json`, with the walks, the seconds of each phase, and the position
+at which each phase began in the header.
+
 It prints how far apart the executions of each scenario were. It reads no scenario file of the
 PHP node: what it records is what the node did.
 
@@ -33,6 +40,7 @@ import argparse
 import collections
 import json
 import os
+import shutil
 import sys
 import time
 import types
@@ -83,6 +91,66 @@ def capture(walk, workdir, port, wait):
         files = text(store.command("HGETALL", "ci"))
         updates = text(store.command("XRANGE", "metrics:stream", "-", "+"))
         return bench.node_uuid, target, stream, results, files, updates
+    finally:
+        bench.processes.stop_all()
+
+
+# The tables whose scenarios poll within a minute: sysInfo every 10 s, interfaceStatus every 60 s,
+# and the health the poller writes.
+SEQUENCE_TABLES = ("snmp_target_health", "snmp_system_info", "snmp_interface_status")
+
+
+def capture_sequence(walks, workdir, port, wait, outage):
+    """Polls each walk for `wait` seconds in turn, then none for `outage` seconds, then the last
+    walk again; returns the node, the target, the entries, and the phases."""
+    args = types.SimpleNamespace(walk=walks[0], simulators=1)
+    baseline.prepare_workdir(workdir)
+    bench = baseline.Bench(args, workdir)
+    endpoint = f"127.0.0.1:{port}"
+    try:
+        bench.start_mariadb()
+        bench.start_simulators([endpoint])
+        bench.configure_node()
+        target = str(uuid.uuid5(baseline.NAMESPACE, "golden-target"))
+        targets = {target: {"identifier": target, "address": endpoint,
+                            "credentialUuid": bench.credentials["public"]}}
+        baseline.retry_while_no_credential(
+            lambda: bench.rpc("snmp.setKnownTargets", [targets]), "snmp.setKnownTargets")
+        node = bench.redis()
+        stream_name = f"db-stream-{bench.node_uuid}"
+
+        def last():
+            entries = text(node.command("XREVRANGE", stream_name, "+", "-", "COUNT", "1"))
+            return entries[0][0] if entries else "0-0"
+
+        def serve(walk):
+            for process in bench.simulators:
+                bench.processes.stop(process)
+            bench.processes.started = [p for p in bench.processes.started
+                                       if p[0] not in bench.simulators]
+            bench.simulators = []
+            if walk is not None:
+                bench.args.walk = walk
+                shutil.rmtree(os.path.join(bench.work, "sim"), ignore_errors=True)
+                bench.start_simulators([endpoint])
+
+        phases = [{"walk": os.path.basename(walks[0]), "seconds": wait, "after": "0-0"}]
+        print(f"polling {os.path.basename(walks[0])} for {wait} s")
+        time.sleep(wait)
+        for walk in walks[1:] + [None, walks[-1]]:
+            name = os.path.basename(walk) if walk else None
+            seconds = wait if walk else outage
+            phases.append({"walk": name, "seconds": seconds, "after": last()})
+            serve(walk)
+            print(f"polling {name or 'no simulator'} for {seconds} s")
+            time.sleep(seconds)
+        stream = text(node.command("XRANGE", stream_name, "-", "+"))
+        positions = [position for position, flat in stream
+                     if fields(flat)["table"] in SEQUENCE_TABLES
+                     and fields(flat)["key"].startswith(target)]
+        entries = [{"position": position, **e} for position, e in zip(
+            positions, (e for e in entries_of(stream, target) if e["table"] in SEQUENCE_TABLES))]
+        return bench.node_uuid, target, entries, phases
     finally:
         bench.processes.stop_all()
 
@@ -201,11 +269,24 @@ def main(argv=None):
                         help="scenarios the node runs on request instead of on its schedule")
     parser.add_argument("--settle", type=int, default=20,
                         help="seconds the result handler takes for the answers on request")
+    parser.add_argument("--sequence", action="store_true",
+                        help="record the changes of the entries over the walks in turn")
+    parser.add_argument("--outage", type=int, default=40,
+                        help="seconds without a simulator in a sequence")
     parser.add_argument("walks", nargs="+")
     args = parser.parse_args(argv)
     baseline.CACHE = os.path.abspath(args.php)
     with open(os.path.join(HERE, "php-node.json"), encoding="utf-8") as handle:
         commits = json.load(handle)["repositories"]
+    if args.sequence:
+        walks = [os.path.abspath(w) for w in args.walks]
+        name = os.path.basename(walks[0]).removesuffix(".snmprec")
+        node, target, entries, phases = capture_sequence(
+            walks, args.workdir, args.port, args.wait, args.outage)
+        header = {"walks": [os.path.basename(w) for w in walks], "php": commits, "node": node,
+                  "target": target, "phases": phases}
+        write(ENTRIES, f"{name}.sequence.entries.json", header, "entries", entries)
+        return
     for walk in args.walks:
         name = os.path.basename(walk).removesuffix(".snmprec")
         if args.on_request:
