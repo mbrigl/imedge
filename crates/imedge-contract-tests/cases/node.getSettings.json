@@ -1,6 +1,7 @@
 {
   "cases": [
     {
+      "comment": "A node writes its listeners and the peers it connects to where it has any: one linked to a hub names the hub's address under connections.",
       "name": "the node as target",
       "outcome": "success",
       "request": {
@@ -17,6 +18,10 @@
           "name": "${name}",
           "uuid": "${node}"
         }
+      },
+      "vary": {
+        "/result/connections": "optional",
+        "/result/listeners": "optional"
       }
     },
     {
