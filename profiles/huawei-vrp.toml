@@ -17,6 +17,10 @@ variants = [
   ["huawei-bgp-peers", "bgp-peers"],
   ["mpls-l3vpn-vrfs"],
   ["mpls-l3vpn-vrf-interfaces"],
+  ["lldp-neighbours"],
+  ["ospf-neighbours"],
+  ["ospf-interfaces"],
+  ["bfd-sessions"],
 ]
 device_checks = [
   "The sysObjectID of a VRP device lies below 1.3.6.1.4.1.2011.2, as Datadog's profile lists it.",
@@ -24,6 +28,9 @@ device_checks = [
   "hwBgpPeerFsmEstablishedTime holds the seconds since the session came up; the MIB describes it in the words of a counter of sessions.",
   "hwBgpPeerVrfName of the public instance is empty, which the scenario writes default, as every BGP scenario names the default VRF.",
   "VRP serves mplsL3VpnVrfTable and mplsL3VpnIfConfTable of MPLS-L3VPN-STD-MIB for its VPN instances.",
+  "VRP answers lldpRemTable of LLDP-MIB, not only LLDP-V2-MIB.",
+  "VRP answers ospfNbrTable and ospfIfTable of OSPF-MIB.",
+  "VRP answers bfdSessTable and bfdSessPerfTable of BFD-STD-MIB rather than only a BFD MIB of Huawei's.",
 ]
 
 [[match]]

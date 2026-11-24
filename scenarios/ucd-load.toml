@@ -4,7 +4,6 @@
 # laIndex, one row for each of the 1, 5, and 15 minute averages, which laNames names. laLoadInt
 # is the load times 100 as an integer, as the MIB states, so the value is in hundredths.
 name = "ucd-load"
-probe = "1.3.6.1.4.1.2021.10.1.5" # laLoadInt
 index = [{ name = "la_index", kind = "integer" }]
 
 [source]

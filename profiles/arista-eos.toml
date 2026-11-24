@@ -17,11 +17,18 @@ variants = [
   ["interface-traffic", "interface-traffic-32"],
   ["arista-bgp-peers", "bgp-peers"],
   ["arista-bgp-address-families"],
+  ["lldp-neighbours"],
+  ["ospf-neighbours"],
+  ["ospf-interfaces"],
+  ["bfd-sessions"],
 ]
 device_checks = [
   "EOS answers hrProcessorLoad; Datadog's walk arista-switch.snmprec holds it, with synthetic values.",
   "EOS answers ENTITY-SENSOR-MIB for its temperatures and fans.",
   "EOS serves aristaBgp4V2PeerTable and aristaBgp4V2PrefixGaugesTable; aristaBgp4V2PeerInstance 1 is the default VRF, which the scenarios write default; how the other numbers map to a VRF's name is not documented in ARISTA-BGP4V2-MIB.",
+  "An EOS switch with LLDP enabled answers lldpRemTable of LLDP-MIB.",
+  "EOS answers the columns of ospfNbrTable besides ospfNbrState, the only one Datadog's walk arista-switch holds, and ospfIfTable.",
+  "EOS answers bfdSessTable and bfdSessPerfTable of BFD-STD-MIB.",
 ]
 
 [[match]]

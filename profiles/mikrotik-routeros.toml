@@ -17,11 +17,18 @@ scenarios = [
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
+  ["lldp-neighbours"],
+  ["ospf-neighbours"],
+  ["ospf-interfaces"],
+  ["bfd-sessions"],
 ]
 device_checks = [
   "RouterOS answers hrProcessorLoad and hrStorageTable; Datadog's walk mikrotik-router.snmprec holds hrProcessorLoad, with synthetic values.",
   "RouterOS 7.10 and later answer bgpPeerTable of BGP4-MIB for IPv4 peers, as MikroTik's forum says; earlier releases yield no BGP peers.",
   "RouterOS answers ENTITY-MIB at all; if not, the entity scenarios yield nothing.",
+  "RouterOS answers lldpRemTable of LLDP-MIB.",
+  "RouterOS answers ospfNbrTable and ospfIfTable of OSPF-MIB.",
+  "RouterOS answers bfdSessTable of BFD-STD-MIB.",
 ]
 
 [[match]]

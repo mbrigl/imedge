@@ -23,6 +23,10 @@ variants = [
   ["juniper-bgp-address-families"],
   ["mpls-l3vpn-vrfs"],
   ["mpls-l3vpn-vrf-interfaces"],
+  ["lldp-neighbours"],
+  ["ospf-neighbours"],
+  ["ospf-interfaces"],
+  ["bfd-sessions"],
 ]
 device_checks = [
   "Junos answers hrProcessorLoad and hrStorageTable of HOST-RESOURCES-MIB; Datadog's Juniper profiles read them, no Juniper document was read.",
@@ -32,6 +36,10 @@ device_checks = [
   "jnxBgpM2PeerRoutingInstance numbers the routing instance, and master is 0, which the scenarios write default; how to find an instance's name is not documented.",
   "The node asks no routing instance over SNMPv2c as instance@community; whether that reads an instance's tables, and where the names of the instances come from, is for the real device.",
   "Junos serves mplsL3VpnVrfTable for its routing instances of type vrf.",
+  "Junos answers lldpRemTable of LLDP-MIB, not only LLDP-V2-MIB.",
+  "Junos answers ospfNbrTable and ospfIfTable of OSPF-MIB for the default routing instance.",
+  "Junos answers bfdSessTable and bfdSessPerfTable of BFD-STD-MIB rather than only a BFD MIB of Juniper's.",
+  "Junos serves ospfNbrTable and ospfIfTable of the OSPF instance of a VRF in the SNMP context of that VRF.",
 ]
 
 [[match]]

@@ -16,11 +16,16 @@ scenarios = [
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
+  ["lldp-neighbours"],
+  ["ospf-neighbours"],
+  ["ospf-interfaces"],
 ]
 device_checks = [
   "AOS-CX answers hrProcessorLoad; Datadog's walk aruba-cx-switch.snmprec holds one row, with synthetic values.",
   "AOS-CX 10.06 and later answer ENTITY-MIB and ENTITY-SENSOR-MIB; whether older releases do is not known.",
   "A VSF stack or a VSX pair answers one physical entity per member.",
+  "An AOS-CX switch with LLDP enabled answers lldpRemTable of LLDP-MIB.",
+  "AOS-CX answers the columns of ospfNbrTable besides ospfNbrState, the only one Datadog's walk aruba-cx-switch holds, and ospfIfTable.",
 ]
 
 [[match]]

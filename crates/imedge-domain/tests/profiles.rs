@@ -6,7 +6,9 @@
 //! Each profile has a test walk of its name under `tests/profiles/`: a synthetic device, put
 //! together from the interface and entity objects of the golden walk `switch`, the objects of the
 //! golden walk `host`, and objects written from the MIBs of the scenarios the profile adds, under
-//! the system group of a device of the family. No walk of a real device stands behind them.
+//! the system group of a device of the family. No walk of a real device stands behind them. The
+//! walks under `tests/profiles/mibs/` hold a table of a MIB that no walk of Datadog holds, written
+//! from that MIB.
 
 use std::path::Path;
 use std::process::Command;
@@ -93,7 +95,8 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
         .unwrap()
         .probe
         .unwrap();
-    // The probes of the lists of traffic and CPU come first, those of BGP and VRF after them.
+    // The probes of the lists of traffic and CPU come first, those of BGP and VRF after them,
+    // then those of memory, LLDP, OSPF, and BFD.
     let probe = |name: &str| Scenario::defined(name).unwrap().probe.unwrap();
     let mut expected = vec![hc.clone(), low.clone(), process.clone(), old.clone()];
     expected.extend(
@@ -106,6 +109,12 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
             "mpls-l3vpn-vrf-interfaces",
             "cisco-vrf-interfaces",
             "cisco-context-mapping",
+            "cisco-enhanced-mempool",
+            "cisco-memory-pool",
+            "lldp-neighbours",
+            "ospf-neighbours",
+            "ospf-interfaces",
+            "bfd-sessions",
         ]
         .map(probe),
     );
@@ -308,8 +317,9 @@ fn yields(scenario: &Scenario, walk: &RecordedWalk) -> usize {
 }
 
 /// The variants some test walks pick, since they lack the table of the first: an old IOS image,
-/// UPS cards without ifXTable, and an APC card without UPS-MIB; and the BGP scenario of each
-/// router's vendor MIB, which the walk answers besides BGP4-MIB.
+/// UPS cards without ifXTable, and an APC card without UPS-MIB; the BGP scenario of each
+/// router's vendor MIB, which the walk answers besides BGP4-MIB; and the memory pools of an old IOS
+/// image without CISCO-ENHANCED-MEMPOOL-MIB.
 const VARIANTS_OF_THE_WALKS: &[(&str, &str)] = &[
     ("cisco-ios", "cisco-cpu"),
     ("cisco-ios", "cisco-bgp-peers"),
@@ -325,6 +335,9 @@ const VARIANTS_OF_THE_WALKS: &[(&str, &str)] = &[
     ("apc-ups", "interface-traffic-32"),
     ("apc-ups", "apc-ups-battery"),
     ("eaton-epdu", "interface-traffic-32"),
+    ("cisco-ios", "cisco-memory-pool"),
+    ("cisco-ios-xe", "cisco-enhanced-mempool"),
+    ("cisco-nx-os", "cisco-enhanced-mempool"),
 ];
 
 // Verifies: ARC-protocol-neutral-scenarios
@@ -579,4 +592,75 @@ fn the_synthetic_walks_of_bfd_and_the_cisco_memory_pool_yield_their_values_as_th
             "memory_pool[2] largestFree Gauge 4194304",
         ]
     );
+}
+
+/// The variants a profile picks on a walk: what its probes find there.
+fn selected_on(profile: &str, walk: &RecordedWalk) -> Vec<String> {
+    let profile = Profiles::embedded().get(profile).unwrap();
+    let answered: Vec<Vec<u32>> = profile
+        .probes()
+        .into_iter()
+        .filter(|probe| holds(walk, probe))
+        .collect();
+    profile.select(&answered)
+}
+
+/// A Cisco walk with cempMemPoolTable and one with only ciscoMemoryPoolTable: the probe gives
+/// each the variant whose table it answers, and the enhanced table yields its pools by the
+/// physical entity and the pool, the index of CISCO-ENHANCED-MEMPOOL-MIB. Ticket 12 pins the
+/// variant once chosen, as for every list of variants.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn each_cisco_target_gets_the_memory_pool_table_it_answers() {
+    let memory = |selected: &[String]| -> Vec<String> {
+        selected
+            .iter()
+            .filter(|s| s.contains("mempool") || s.contains("memory-pool"))
+            .cloned()
+            .collect()
+    };
+    let old = walk_at("cisco-ios.snmprec");
+    assert_eq!(
+        memory(&selected_on("cisco-ios", &old)),
+        ["cisco-memory-pool"]
+    );
+    let nexus = walk_at("cisco-nx-os.snmprec");
+    assert_eq!(
+        memory(&selected_on("cisco-nx-os", &nexus)),
+        ["cisco-enhanced-mempool"]
+    );
+    assert_eq!(
+        replay("cisco-enhanced-mempool", &nexus),
+        [
+            "memory_pool physical_index=1 pool_index=1 type=2 name=Processor valid=true source=CISCO-ENHANCED-MEMPOOL-MIB",
+            "memory_pool[1/1] used Gauge 536870912",
+            "memory_pool[1/1] free Gauge 1610612736",
+            "memory_pool[1/1] largestFree Gauge 1073741824",
+            "memory_pool[1/1] hcUsed Gauge 536870912",
+            "memory_pool[1/1] hcFree Gauge 1610612736",
+        ]
+    );
+}
+
+/// The profile generic stays the nine scenarios the scheduler of the PHP node runs, without a
+/// variant, so the shadow comparison of ticket 21 polls what the PHP node polls.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn the_profile_generic_selects_the_nine_scenarios_of_the_php_node_alone() {
+    let generic = Profiles::embedded().get("generic").unwrap();
+    assert_eq!(
+        generic.select(&generic.probes()),
+        [
+            "system-info",
+            "interface-config",
+            "interface-status",
+            "interface-traffic",
+            "interface-packets",
+            "interface-errors",
+            "physical-entities",
+            "entity-interfaces",
+            "entity-sensors",
+        ]
+    );
+    assert!(generic.variants.is_empty());
 }

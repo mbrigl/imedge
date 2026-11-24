@@ -21,6 +21,11 @@ variants = [
   ["cisco-bgp-vrf-peers", "cisco-bgp-peers", "bgp-peers"],
   ["cisco-bgp-address-families"],
   ["cisco-context-mapping"],
+  ["cisco-enhanced-mempool", "cisco-memory-pool"],
+  ["lldp-neighbours"],
+  ["ospf-neighbours"],
+  ["ospf-interfaces"],
+  ["bfd-sessions"],
 ]
 device_checks = [
   "The sysObjectID of a Nexus 9000 lies below 1.3.6.1.4.1.9.12.3.1.3, as Datadog's profile lists it.",
@@ -31,6 +36,11 @@ device_checks = [
   "NX-OS 9.3(5) and later serve cbgpPeer3Table with the peers of every VRF, the default VRF included as VRF default, and its columns cbgpPeer3VrfName to cbgpPeer3LocalAs, which Cisco's MIB support list of the Nexus 9000 does not name.",
   "No MIB of the Nexus 9000 support list maps an interface to its VRF; neither MPLS-L3VPN-STD-MIB nor CISCO-VRF-MIB is on it, so this profile reads its VRFs from cContextMappingTable alone and no VRF interfaces.",
   "cbgpPeer2AddrFamilyPrefixTable of NX-OS holds the address families of the peers of the default VRF; the support list marks cbgpPeer2DeniedPrefixes as not supported.",
+  "Datadog's walk cisco-nexus indexes cempMemPoolTable by one sub-identifier where CISCO-ENHANCED-MEMPOOL-MIB has two, entPhysicalIndex and cempMemPoolIndex; a Nexus answers with the index of the MIB.",
+  "A Nexus with LLDP enabled answers lldpRemTable of LLDP-MIB.",
+  "A Nexus with OSPF answers ospfNbrTable and ospfIfTable of OSPF-MIB.",
+  "A Nexus with BFD answers bfdSessTable and bfdSessPerfTable of BFD-STD-MIB.",
+  "A Nexus serves ospfNbrTable and ospfIfTable of the OSPF instance of a VRF in the SNMP context of that VRF.",
 ]
 
 [[match]]
