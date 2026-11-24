@@ -162,6 +162,8 @@ golden path and the test pattern an agent copies from are named here.
   its files; a file whose inventory line was lost is found again by its name, a UUID derived from
   the instance. `rrdtool.rs` runs `rrdtool -` per command for graphs, exports, and summaries, in
   the data directory with the configured locale and time zone, and only the verbs a call allows.
+  `confined` refuses a `graph` or `graphv` whose file is not `-` and any word that names a daemon,
+  so a command writes no file and reaches only the store's own rrdcached.
   Its tests run against rrdcached and rrdtool, which CI installs, and fail in CI without them;
   `tests/php_parity.rs` compares its files with those the PHP node wrote from the same
   measurements, recorded by `bench/rrd_golden.py`.
@@ -222,11 +224,20 @@ golden path and the test pattern an agent copies from are named here.
   replaced, or whose routing exchange fails or times out, ends: its tasks stop and its connection
   drops. A request whose `target` names another node goes on over its link or along a route under an
   id of that link and comes back under its own id, or is answered with -32004; only a peer with the
-  peer role has its requests passed on, and never back over the link they came from. Any other
-  request reaches `Methods`, which check the role of its namespace first and refuse with -32003; the
-  adapter grants `node.getName` and `node.getAvailableMethods` to the peer role, and answers the
-  name from the node's `NodeInfo`. `MeshPeerLinks` serves the port `PeerLinks` over the mesh: a
-  call from a thread of the compat RPC runs on the mesh's runtime and waits for its answer.
+  peer role has its requests passed on, and never back over the link they came from. A request
+  for the node itself, or for a node it answers for (`Mesh::answer_for`, its metric stores),
+  reaches `Methods` with its `target` unchanged, on a thread of the blocking pool, so that a slow
+  method holds up no other call. At most `HANDLERS_AT_MOST` (32) run at once; a call beyond them
+  is refused as busy. The reserved peers, the node's own hub, have `RESERVED_HANDLERS` (8) of
+  their own first. `Methods` check the role of the namespace first and refuse with
+  -32003. The routing answer names the nodes the mesh answers for beside its peers, as a PHP edge
+  node names its worker processes, so that the hub routes their requests here. On its own the
+  adapter grants `node.getName` and `node.getAvailableMethods` to the peer role and answers the
+  name from the node's `NodeInfo`; `Mesh::offer` takes the namespaces the composition root hands
+  in once the mesh is built, and returns the one it replaces. A namespace learns the calling peer
+  (`Namespace::call_from`). `node.getAvailableMethods` lists each namespace's methods with their
+  descriptions. `MeshPeerLinks` serves the port `PeerLinks` over the mesh: a call from a thread of
+  the compat RPC runs on the mesh's runtime and waits for its answer.
   `tests/links.rs`
   holds the routing and the role check to nodes joined in memory. `translation.toml` maps each
   record type to its table, each field to its column with its JSON encoding, and the key to the key
@@ -267,7 +278,14 @@ golden path and the test pattern an agent copies from are named here.
   command `rpc`, as the PHP node's, calls a method of the running node, or through it of another
   node, over the local socket, or over one `--socket` names without reading the configuration.
   The composition root builds the node's `NodeInfo` once and hands it
-  to the compat RPC and to the PHP-hub adapter's methods.
+  to the compat RPC and to the PHP-hub adapter's methods. `serve_compat` wraps the compat RPC's
+  handlers of the methods of `OVER_LINKS`, an allow-list over `node`, `metrics`, `rrd`, and
+  `metricStore`, as namespaces of the mesh under the peer role, the role the PHP hub holds. The
+  methods of `HUBS_ONLY`, which change a metric store, answer only the peers of `[mesh.peers]`.
+  It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
+  node and its graphs through the hub; neither adapter knows the other, and a namespace another
+  adapter holds already stops the start. `tests/compat_over_links.rs` holds that with a Rust node
+  in the hub's place.
   `tests/peer_links.rs` holds the links over TCP among Rust nodes of a CA of tests, the program's
   own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
@@ -322,13 +340,15 @@ golden path and the test pattern an agent copies from are named here.
   it as deviating. The PHP node's positive
   error codes are no such defect while PHP code reads the answers; a test pins them.
   The program `imedge-contract`
-  runs the suite (`run`) or records the answers of a node (`record`). `php-node.py` starts a PHP
-  node in the contract fixture with the services of the baseline benchmark, and prints the variables
-  the suite needs. The suite's own tests replay the recorded responses on a socket of their own, so
-  CI runs them without a node; the run against a node is an ignored test. A crate apart from the
-  hexagon: no crate depends on it, and it on none of the workspace. Its client keeps a netstring
-  framing of its own rather than `imedge-wire`'s, so that it stays an independent oracle of the
-  node's framing.
+  runs the suite (`run`) or records the answers of a node (`record`); with `--targeted` it sends
+  only the cases that name a target, to a socket that passes them on, such as a hub's.
+  `rust-node.py --mesh` joins the Rust node to the PHP hub of `php-mesh.py` for that run.
+  `php-node.py` starts a PHP node in the contract fixture with the services of the baseline
+  benchmark, and prints the variables the suite needs. The suite's own tests replay the recorded
+  responses on a socket of their own, so CI runs them without a node; the run against a node is an
+  ignored test. A crate apart from the hexagon: no crate depends on it but in its tests, and it on
+  none of the workspace. Its client keeps a netstring framing of its own rather than
+  `imedge-wire`'s, so that it stays an independent oracle of the node's framing.
   - `cases/peer-link.json` holds the messages of a peer link between a PHP hub and a PHP edge
     node: the routing message each side sends first, then the hub's calls to the node in their
     order, with the forms of the credentials and targets it sends. `php-mesh.py` starts that hub
@@ -399,7 +419,8 @@ program loads the file and refuses a role the build does not carry and an edge n
 settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
 handlers, starts the rrdcached of each metric store, binds the local socket of the compat RPC,
 starts the writer of the measurement queue, the peer links of `[mesh]` on a tokio runtime of
-their own, through which the compat RPC calls other nodes, the scheduler of the `[[scenarios]]` an
+their own, through which the compat RPC calls other nodes and answers the peers with the peer
+role, the scheduler of the `[[scenarios]]` an
 edge node holds, sends `READY=1` with a status
 line to `NOTIFY_SOCKET`, and waits. Measurements go through
 the queue to the metric store; events go to the journal, and so does a stats line of polls,
