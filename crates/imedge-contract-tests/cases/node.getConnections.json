@@ -1,6 +1,7 @@
 {
   "cases": [
     {
+      "comment": "A node lists its peer links beside its metric stores: one behind a hub lists the hub too, so each entry is held to the form of the store's.",
       "name": "the node as target",
       "outcome": "success",
       "request": {
@@ -20,7 +21,9 @@
         }
       },
       "vary": {
-        "/result/*/peerAddress": "string"
+        "/result": "entries:uuid",
+        "/result/*/peerAddress": "string",
+        "/result/*/state": "prefix:connected"
       }
     },
     {
