@@ -31,8 +31,11 @@ decided on 2026-11-22:
   pin stays stored and applies again once the switch is cleared.
 
 Upstream defects that the contract suite records as error cases for `snmp.*` are fixed and
-re-recorded as deliberate deviations, as the node methods ticket does, by the maintainer's decision
-of 2026-11-22. The maintainer confirmed on 2026-11-22 that the production PHP hubs send credentials
+re-recorded as deliberate deviations, by the maintainer's decision of 2026-11-22: a case marks
+its deviation with `deviation`, which says why and holds the PHP node's response. The positive
+error codes 32602 and 32603 are no such defect: the node keeps sending them while PHP code reads
+its answers (the maintainer, 2026-11-24). The maintainer
+confirmed on 2026-11-22 that the production PHP hubs send credentials
 to their edge nodes. The defect of the analysed commits with a schema-15 database
 (`docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md`) is therefore a property of those
 commits, and the test fixture keeps working around it.

@@ -21,6 +21,12 @@ adapter sends the column's default instead (0 for a number), so that the hub's d
 refuses an entry and stops the stream. This is a deliberate deviation from the PHP node, decided by
 the maintainer on 2026-11-22; the adapter's golden files mark it.
 
+The cases of `node.getDbStream` and `node.streamDbChanges` keep the PHP node's positive error
+code 32603: the node sends it as long as PHP code reads its answers, by the maintainer's decision
+of 2026-11-24 (`docs/backlog/php-error-codes-on-the-wire.md`). Another upstream defect that a case
+records is fixed, and the case marks it with `deviation`, which says why and holds the PHP node's
+response.
+
 When no entry follows the position, the PHP-hub adapter answers `node.streamDbChanges` with null,
 never with an empty array. A PHP node without Redis answers an empty array, and the PHP hub then
 polls again at once in a tight loop (`schema/php-hub/mesh-protocol.md`, *The change stream

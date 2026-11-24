@@ -27,6 +27,9 @@ baseline ticket sets them up.
       its data, and the PHP hub and its database are untouched.
 - [ ] Given web-grapher, when it shows a graph of a Rust node, then it renders; screenshots are
       attached.
+- [ ] Given the shadow operation, when Icinga Web 2 at the hub and on the edge node opens the node
+      views of the Rust node, then they show it; screenshots are attached. This criterion moved
+      here from the node methods ticket by the maintainer's decision of 2026-11-24.
 - [ ] Given the runbook, when it is followed in the Dev Container, then the shadow operation runs
       without a question back.
 
