@@ -47,6 +47,12 @@ pub const METHODS: &[Method] = &[
         description: "The peer links and the metric stores of the node",
     },
     Method {
+        name: "node.getDbStream",
+        parameters: &[("formerPos", "string", true)],
+        returns: "array",
+        description: "The entries of the change stream at or before formerPos, the last first",
+    },
+    Method {
         name: "node.getFeatures",
         parameters: &[],
         returns: "object",
@@ -95,7 +101,42 @@ pub const METHODS: &[Method] = &[
 pub const ENABLE_FEATURE: &str = "node.enableFeature";
 
 /// A method of the namespace `node`.
-pub fn method(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Failure> {
+pub fn method(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Reply, Failure> {
+    if method != DB_STREAM {
+        return value_of(rpc, method, params).map(Reply::Value);
+    }
+    if let Some(known) = METHODS.iter().find(|m| m.name == method) {
+        refuse_unknown_names(known, params)?;
+    }
+    let former = match params.get(0).or_else(|| params.get("formerPos")) {
+        None | Some(Value::Null) => "+".to_owned(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+    };
+    let shown = match &rpc.stream {
+        Some((stream, view)) => crate::stream::entries_before(stream, &**view, &former)?,
+        None => Vec::new(),
+    };
+    // The PHP node writes an empty answer as an empty array, and the entries in the order of
+    // the stream, the last first, as XREVRANGE gives them.
+    Ok(if shown.is_empty() {
+        Reply::Value(json!([]))
+    } else {
+        Reply::Ordered(shown)
+    })
+}
+
+/// The method that shows the change stream.
+const DB_STREAM: &str = "node.getDbStream";
+
+/// What a method answers: a value, or an object whose members keep their order on the wire.
+pub enum Reply {
+    Value(Value),
+    Ordered(Vec<(String, Value)>),
+}
+
+/// A method of the namespace `node` but `node.getDbStream`.
+fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Failure> {
     if method == ENABLE_FEATURE {
         return Err(Failure {
             code: METHOD_NOT_FOUND,

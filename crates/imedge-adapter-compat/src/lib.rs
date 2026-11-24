@@ -23,6 +23,7 @@ pub mod client;
 mod graph;
 mod metrics;
 mod node;
+pub mod stream;
 
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -33,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use imedge_app::management::ChangeStream;
 use imedge_app::node::{NodeManagement, RemoteError};
 use imedge_wire::jsonrpc::{self, Message, Request, Response};
 use imedge_wire::netstring;
@@ -47,6 +49,7 @@ pub const METHOD_FAILED: i64 = 32603;
 /// The compat RPC of one node.
 pub struct CompatRpc {
     node: Arc<NodeManagement>,
+    stream: Option<(Arc<ChangeStream>, Arc<dyn stream::StreamView>)>,
 }
 
 /// Why a method failed: the code and the message of the error response.
@@ -68,7 +71,19 @@ impl Failure {
 
 impl CompatRpc {
     pub fn new(node: Arc<NodeManagement>) -> Self {
-        CompatRpc { node }
+        CompatRpc { node, stream: None }
+    }
+
+    /// The compat RPC showing the node's change stream through `view`; without it,
+    /// `node.getDbStream` answers no entry, as a PHP node without Redis does.
+    #[must_use]
+    pub fn with_change_stream(
+        mut self,
+        stream: Arc<ChangeStream>,
+        view: Arc<dyn stream::StreamView>,
+    ) -> Self {
+        self.stream = Some((stream, view));
+        self
     }
 
     /// The methods the node answers itself, each with its description, as
@@ -81,12 +96,13 @@ impl CompatRpc {
     /// The response to a request.
     pub fn answer(&self, request: &Request) -> Response {
         match self.dispatch(request) {
-            Ok(result) => request.answer(result),
+            Ok(node::Reply::Value(result)) => request.answer(result),
+            Ok(node::Reply::Ordered(members)) => request.answer_ordered(members),
             Err(failure) => request.fail(failure.code, &failure.message),
         }
     }
 
-    fn dispatch(&self, request: &Request) -> Result<Value, Failure> {
+    fn dispatch(&self, request: &Request) -> Result<node::Reply, Failure> {
         let target = request
             .extra
             .get(jsonrpc::TARGET)
@@ -100,9 +116,11 @@ impl CompatRpc {
             None => node::method(self, method, &request.params),
             Some(Ok(uuid)) if uuid == myself => node::method(self, method, &request.params),
             Some(Ok(uuid)) if stores.stores().iter().any(|s| s.uuid == uuid) => {
-                metrics::store_method(self, uuid, method, &request.params)
+                metrics::store_method(self, uuid, method, &request.params).map(node::Reply::Value)
             }
-            Some(Ok(uuid)) => self.forward(uuid, method, &request.params),
+            Some(Ok(uuid)) => self
+                .forward(uuid, method, &request.params)
+                .map(node::Reply::Value),
             Some(Err(_)) => Err(not_me(target.as_deref().unwrap_or_default())),
         }
     }
@@ -171,6 +189,7 @@ impl CompatRpc {
                             data: None,
                         }),
                         extra: serde_json::Map::new(),
+                        order: None,
                     }),
                 };
                 if let Some(response) = response {

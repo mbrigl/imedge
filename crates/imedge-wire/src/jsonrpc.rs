@@ -65,6 +65,10 @@ pub struct Response {
     pub id: Value,
     pub outcome: Result<Value, Error>,
     pub extra: Map<String, Value>,
+    /// The order of the members of an object result, where the node answers one whose order
+    /// matters, as a PHP array keeps the order of its keys; an object of serde_json keeps its
+    /// keys sorted. Only [`Request::answer_ordered`] sets it, never the parse of a message.
+    pub order: Option<Vec<String>>,
 }
 
 /// One message of the wire.
@@ -164,6 +168,7 @@ impl Message {
                 id,
                 outcome,
                 extra: Map::new(),
+                order: None,
             })
         };
         if let Some(name) = WELL_KNOWN.iter().find(|n| object.contains_key(**n)) {
@@ -207,7 +212,9 @@ impl Message {
                 object.insert("params".into(), params.clone());
                 extra
             }
-            Self::Response(Response { id, outcome, extra }) => {
+            Self::Response(Response {
+                id, outcome, extra, ..
+            }) => {
                 match outcome {
                     Ok(result) => {
                         if !id.is_null() {
@@ -229,9 +236,35 @@ impl Message {
         Value::Object(object)
     }
 
-    /// The message as the payload of a frame.
+    /// The message as the payload of a frame, an object result of a response that names its
+    /// order with its members in that order.
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.to_value().to_string().into_bytes()
+        let value = self.to_value();
+        let order = match self {
+            Self::Response(Response {
+                order: Some(order),
+                outcome: Ok(Value::Object(_)),
+                ..
+            }) => order,
+            _ => return value.to_string().into_bytes(),
+        };
+        let Value::Object(object) = value else {
+            unreachable!("a message is an object")
+        };
+        let mut out = String::from("{");
+        for (i, (key, member)) in object.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&Value::from(key.as_str()).to_string());
+            out.push(':');
+            match member {
+                Value::Object(result) if key == "result" => write_ordered(result, order, &mut out),
+                other => out.push_str(&other.to_string()),
+            }
+        }
+        out.push('}');
+        out.into_bytes()
     }
 
     /// The target of a request or notification, if it names one.
@@ -244,6 +277,23 @@ impl Message {
             Self::Response(_) => None,
         }
     }
+}
+
+/// Writes `object` with the members `order` names first, in that order, then any other in the
+/// order of its keys.
+fn write_ordered(object: &Map<String, Value>, order: &[String], out: &mut String) {
+    let named = order.iter().filter(|key| object.contains_key(*key));
+    let rest = object.keys().filter(|key| !order.contains(key));
+    out.push('{');
+    for (i, key) in named.chain(rest).enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&Value::from(key.as_str()).to_string());
+        out.push(':');
+        out.push_str(&object[key].to_string());
+    }
+    out.push('}');
 }
 
 fn error_of(error: &Map<String, Value>) -> Result<Error, ProtocolError> {
@@ -293,6 +343,24 @@ impl Request {
             id: self.id.clone(),
             outcome: Ok(result),
             extra: Map::new(),
+            order: None,
+        }
+    }
+
+    /// The object of `members` answering this request, written with its members in their order;
+    /// of a key given twice the last value counts, at the place of the first.
+    pub fn answer_ordered(&self, members: Vec<(String, Value)>) -> Response {
+        let mut order: Vec<String> = Vec::with_capacity(members.len());
+        let mut result = Map::new();
+        for (key, value) in members {
+            if !result.contains_key(&key) {
+                order.push(key.clone());
+            }
+            result.insert(key, value);
+        }
+        Response {
+            order: Some(order),
+            ..self.answer(Value::Object(result))
         }
     }
 
@@ -306,6 +374,7 @@ impl Request {
                 data: None,
             }),
             extra: Map::new(),
+            order: None,
         }
     }
 }
@@ -395,6 +464,7 @@ mod tests {
             id: Value::Null,
             outcome: Ok(json!(1)),
             extra: Map::new(),
+            order: None,
         });
         assert_eq!(anonymous.to_value(), json!({"jsonrpc": "2.0", "result": 1}));
     }
@@ -421,5 +491,30 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn an_ordered_result_is_written_in_its_order() {
+        let response = Request::new(1, "node.getDbStream", Value::Null).answer_ordered(vec![
+            ("5-10".into(), json!({"b": 1, "a": [2]})),
+            ("5-2".into(), json!(null)),
+        ]);
+        let text = String::from_utf8(Message::Response(response).to_bytes()).unwrap();
+        assert_eq!(
+            text,
+            r#"{"id":1,"jsonrpc":"2.0","result":{"5-10":{"a":[2],"b":1},"5-2":null}}"#
+        );
+    }
+
+    #[test]
+    fn a_parsed_message_is_written_as_it_came_whatever_its_keys() {
+        // A relayed answer whose result, as that of an earlier marker of order, holds pairs.
+        let text = r#"{"id":1,"jsonrpc":"2.0","result":{"\u0000ordered":[["a",1],["a",2],"x"]},
+            "relayed":{"\u0000ordered":[["b",1]]}}"#;
+        let message = Message::parse(text.as_bytes()).unwrap();
+        let written = Message::parse(&message.to_bytes()).unwrap();
+        assert_eq!(written, message);
+        let value: Value = serde_json::from_slice(&message.to_bytes()).unwrap();
+        assert_eq!(value, serde_json::from_str::<Value>(text).unwrap());
     }
 }

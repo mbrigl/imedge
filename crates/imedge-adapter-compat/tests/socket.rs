@@ -450,3 +450,273 @@ fn the_settings_and_listeners_name_the_configured_addresses() {
         assert_eq!(listeners["result"], json!(["tcp://0.0.0.0:5661"]));
     });
 }
+
+/// A change stream of three changes, the second of which the view does not show; or, with a
+/// count, that many changes of one millisecond, all shown.
+struct ThreeChanges(Option<usize>);
+
+impl imedge_app::ports::StateStore for ThreeChanges {
+    fn apply(
+        &self,
+        _: &imedge_domain::RecordUpdate,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        unreachable!()
+    }
+    fn after(
+        &self,
+        position: imedge_domain::StreamPosition,
+        count: usize,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        Ok(changes(self.0)
+            .into_iter()
+            .filter(|c| c.position > position)
+            .take(count)
+            .collect())
+    }
+    fn before(
+        &self,
+        position: imedge_domain::StreamPosition,
+        count: usize,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        Ok(changes(self.0)
+            .into_iter()
+            .rev()
+            .filter(|c| c.position <= position)
+            .take(count)
+            .collect())
+    }
+    fn record(
+        &self,
+        _: Uuid,
+        _: &str,
+        _: Uuid,
+        _: &imedge_domain::Fields,
+    ) -> std::io::Result<Option<imedge_domain::InventoryRecord>> {
+        Ok(None)
+    }
+    fn start_above(&self, _: imedge_domain::StreamPosition) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn changes(count: Option<usize>) -> Vec<imedge_domain::Change> {
+    use imedge_domain::{Change, ChangeAction, FieldValue, InventoryRecord, StreamPosition};
+    let record = |kind: &str, i: i128| InventoryRecord {
+        kind: kind.into(),
+        key: vec![("index".into(), FieldValue::Integer(i))],
+        fields: vec![("name".into(), FieldValue::Text(format!("if{i}")))],
+    };
+    let kinds: Vec<(&str, i128)> = match count {
+        Some(n) => (0..n).map(|i| ("interface", i as i128)).collect(),
+        None => vec![("interface", 1), ("hidden", 2), ("interface", 3)],
+    };
+    kinds
+        .into_iter()
+        .enumerate()
+        .map(|(n, (kind, i))| Change {
+            position: StreamPosition {
+                ms: 1_795_293_387_319,
+                seq: n as u64,
+            },
+            target: STORE,
+            action: ChangeAction::Create,
+            previous: None,
+            record: Some(record(kind, i)),
+        })
+        .collect()
+}
+
+/// A view that shows a record of the type `interface` as an entry of the table `interfaces`.
+struct View;
+
+impl imedge_adapter_compat::stream::StreamView for View {
+    fn entry(
+        &self,
+        change: &imedge_domain::Change,
+    ) -> Option<imedge_adapter_compat::stream::StreamEntry> {
+        let record = change.record.as_ref()?;
+        (record.kind == "interface").then(|| imedge_adapter_compat::stream::StreamEntry {
+            action: change.action.as_str().into(),
+            table: "interfaces".into(),
+            key: record.key[0].1.to_string(),
+            key_properties: vec!["index".into()],
+            checksum: Some("0".repeat(40)),
+            value: Some(format!("{{\"index\":{}}}", record.key[0].1)),
+        })
+    }
+}
+
+// Criterion 2 of the state store ticket, without a running node: every case of
+// node.getDbStream, the first position as node.streamDbChanges would have captured it.
+// Verifies: API-icinga-via-compat-adapter, API-mixed-operation-compatible
+#[test]
+fn the_change_stream_is_shown_as_the_compatibility_contract_records() {
+    use imedge_app::management::ChangeStream;
+    let suite = Suite::load(&default_dir())
+        .unwrap()
+        .only(&["node.getDbStream".to_owned()]);
+    assert!(suite.cases.len() >= 5);
+    let stream = Arc::new(ChangeStream::new(Arc::new(ThreeChanges(None))));
+    let rpc = CompatRpc::new(node(None)).with_change_stream(stream, Arc::new(View));
+    let fixture = [
+        ("node".to_owned(), json!(NODE.to_string())),
+        ("position".to_owned(), json!("1795293387319-0")),
+    ]
+    .into_iter()
+    .collect();
+    serving(rpc, "stream", |socket| {
+        let outcomes = run::run(socket, &suite, &fixture);
+        let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
+        assert!(failed.is_empty(), "{failed:#?}");
+        let shown = call(socket, request("node.getDbStream", json!([]), None));
+        assert_eq!(
+            shown["result"],
+            json!({
+                "1795293387319-2": {"action": "create", "table": "interfaces", "key": "3",
+                    "keyProperties": ["index"], "checksum": "0".repeat(40), "value": {"index": 3}},
+                "1795293387319-0": {"action": "create", "table": "interfaces", "key": "1",
+                    "keyProperties": ["index"], "checksum": "0".repeat(40), "value": {"index": 1}},
+            }),
+            "the change the view does not show is left out"
+        );
+        let before = call(
+            socket,
+            request("node.getDbStream", json!(["1795293387319"]), None),
+        );
+        assert_eq!(before["result"].as_object().unwrap().len(), 2);
+    });
+    // Without a change stream, as a PHP node without Redis.
+    serving(CompatRpc::new(node(None)), "no-stream", |socket| {
+        let shown = call(socket, request("node.getDbStream", json!([]), None));
+        assert_eq!(shown["result"], json!([]));
+    });
+}
+
+// Ticket 11: the entries come in the order of the stream, the last first, as Redis's XREVRANGE
+// gives them to the PHP node, also where the text of their positions sorts otherwise.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn the_change_stream_is_shown_the_last_entry_first() {
+    use imedge_app::management::ChangeStream;
+    let stream = Arc::new(ChangeStream::new(Arc::new(ThreeChanges(Some(12)))));
+    let rpc = CompatRpc::new(node(None)).with_change_stream(stream, Arc::new(View));
+    serving(rpc, "order", |socket| {
+        let mut connection = UnixStream::connect(socket).unwrap();
+        let payload = request("node.getDbStream", json!([]), None).to_string();
+        write!(connection, "{}:{payload},", payload.len()).unwrap();
+        let mut text = Vec::new();
+        let mut byte = [0u8; 1];
+        while text.last() != Some(&b',') || !complete(&text) {
+            connection.read_exact(&mut byte).unwrap();
+            text.push(byte[0]);
+        }
+        let text = String::from_utf8(text).unwrap();
+        let keys: Vec<&str> = text
+            .match_indices("\"1795293387319-")
+            .map(|(at, _)| {
+                let rest = &text[at + 1..];
+                &rest[..rest.find('"').unwrap()]
+            })
+            .collect();
+        let expected: Vec<String> = (0..12)
+            .rev()
+            .map(|seq| format!("1795293387319-{seq}"))
+            .collect();
+        assert_eq!(keys, expected);
+    });
+}
+
+/// A stream of many changes that counts how many of them it returns.
+struct Counted {
+    changes: Vec<imedge_domain::Change>,
+    read: std::sync::atomic::AtomicUsize,
+}
+
+impl imedge_app::ports::StateStore for Counted {
+    fn apply(
+        &self,
+        _: &imedge_domain::RecordUpdate,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        unreachable!()
+    }
+    fn after(
+        &self,
+        _: imedge_domain::StreamPosition,
+        _: usize,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        unreachable!()
+    }
+    fn before(
+        &self,
+        position: imedge_domain::StreamPosition,
+        count: usize,
+    ) -> std::io::Result<Vec<imedge_domain::Change>> {
+        let found: Vec<_> = self
+            .changes
+            .iter()
+            .rev()
+            .filter(|c| c.position <= position)
+            .take(count)
+            .cloned()
+            .collect();
+        self.read
+            .fetch_add(found.len(), std::sync::atomic::Ordering::Relaxed);
+        Ok(found)
+    }
+    fn record(
+        &self,
+        _: Uuid,
+        _: &str,
+        _: Uuid,
+        _: &imedge_domain::Fields,
+    ) -> std::io::Result<Option<imedge_domain::InventoryRecord>> {
+        Ok(None)
+    }
+    fn start_above(&self, _: imedge_domain::StreamPosition) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A view that shows no change, and says so where `says` is set.
+struct Hidden {
+    says: bool,
+}
+
+impl imedge_adapter_compat::stream::StreamView for Hidden {
+    fn entry(
+        &self,
+        _: &imedge_domain::Change,
+    ) -> Option<imedge_adapter_compat::stream::StreamEntry> {
+        None
+    }
+    fn shows_any(&self) -> bool {
+        !self.says
+    }
+}
+
+// Ticket 11: a call reads at most the 1,000 changes XREVRANGE's COUNT reads for the PHP node,
+// however few it shows, and none where the view shows none at all.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_page_of_the_change_stream_reads_a_bounded_number_of_changes() {
+    use imedge_app::management::ChangeStream;
+    use std::sync::atomic::Ordering;
+    for says in [false, true] {
+        let store = Arc::new(Counted {
+            changes: changes(Some(5_000)),
+            read: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let stream = Arc::new(ChangeStream::new(store.clone()));
+        let rpc = CompatRpc::new(node(None)).with_change_stream(stream, Arc::new(Hidden { says }));
+        serving(rpc, "bounded", |socket| {
+            let shown = call(socket, request("node.getDbStream", json!([]), None));
+            assert_eq!(shown["result"], json!([]));
+        });
+        let read = store.read.load(Ordering::Relaxed);
+        if says {
+            assert_eq!(read, 0, "a view that shows nothing reads nothing");
+        } else {
+            assert_eq!(read, 1_000);
+        }
+    }
+}
