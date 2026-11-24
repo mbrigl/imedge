@@ -45,6 +45,7 @@ baseline ticket sets them up.
 
 - docs/plan/rust-migration/12-discovery-and-snmp-methods.md
 - docs/plan/rust-migration/13-metric-store.md
+- docs/plan/rust-migration/30-edge-visible-at-the-php-hub.md
 
 ## Mode
 
