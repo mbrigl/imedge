@@ -5,3 +5,4 @@ pub mod composition;
 pub mod config;
 pub mod import_php;
 pub mod peer_links;
+pub mod stream_view;

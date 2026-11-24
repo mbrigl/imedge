@@ -20,7 +20,8 @@ use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods};
 use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::management::{
-    ManagementError, MetricStoreInfo, MetricStoreManagement, RrdFileEntry, RrdtoolOutput, Summary,
+    ChangeStream, ManagementError, MetricStoreInfo, MetricStoreManagement, RrdFileEntry,
+    RrdtoolOutput, Summary,
 };
 use imedge_app::node::{NodeInfo, NodeManagement, PeerLinks, RemoteError};
 use imedge_app::peer::{PeerIdentity, Role, Roles};
@@ -28,6 +29,7 @@ use imedge_contract_tests::case::{Suite, default_dir};
 use imedge_contract_tests::run;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::peer_links::serve_compat;
+use imedge_node::stream_view::HubEntries;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -179,11 +181,12 @@ impl Drop for Linked {
 }
 
 fn linked(roles: &[Role]) -> Linked {
-    linked_as(roles, &[HUB])
+    linked_as(roles, &[HUB], None)
 }
 
-/// As [`linked`], with `hubs` as the peers of the edge node's `[mesh.peers]`.
-fn linked_as(roles: &[Role], hubs: &[Uuid]) -> Linked {
+/// As [`linked`], with `hubs` as the peers of the edge node's `[mesh.peers]`, and the edge node's
+/// change stream `changes` where given, wired as the composition root wires it.
+fn linked_as(roles: &[Role], hubs: &[Uuid], changes: Option<Arc<ChangeStream>>) -> Linked {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -191,11 +194,17 @@ fn linked_as(roles: &[Role], hubs: &[Uuid]) -> Linked {
     let (edge, hub) = (mesh(EDGE, "edge"), mesh(HUB, "hub"));
     let edge_links: Arc<dyn PeerLinks> =
         Arc::new(MeshPeerLinks::new(edge.clone(), runtime.handle().clone()));
-    let edge_rpc = Arc::new(CompatRpc::new(Arc::new(NodeManagement::new(
+    let mut edge_rpc = CompatRpc::new(Arc::new(NodeManagement::new(
         info(EDGE, "edge"),
         Arc::new(OneStore),
         Some(edge_links),
-    ))));
+    )));
+    if let Some(changes) = changes {
+        edge.serve_change_stream(changes.clone(), hubs.to_vec());
+        let view = Arc::new(HubEntries::new(EDGE, changes.clone()));
+        edge_rpc = edge_rpc.with_change_stream(changes, view);
+    }
+    let edge_rpc = Arc::new(edge_rpc);
     serve_compat(&edge, &edge_rpc, &OneStore.stores(), hubs);
     let port = Arc::new(MeshPeerLinks::new(hub.clone(), runtime.handle().clone()));
     let hub_rpc = Arc::new(CompatRpc::new(Arc::new(NodeManagement::new(
@@ -400,14 +409,14 @@ fn only_the_nodes_own_hub_changes_a_metric_store_over_a_link() {
         ("rrd.delete", r#"{"file": "a.rrd"}"#),
         ("metricStore.scheduleForDeletion", r#"{"rrdFiles": []}"#),
     ];
-    let configured = linked_as(&[Role::Peer], &[HUB]);
+    let configured = linked_as(&[Role::Peer], &[HUB], None);
     for (method, params) in CHANGES {
         assert!(
             configured.port.call(STORE, method, params).is_ok(),
             "{method} of the configured hub"
         );
     }
-    let other = linked_as(&[Role::Peer], &[Uuid::from_u128(0x0bad)]);
+    let other = linked_as(&[Role::Peer], &[Uuid::from_u128(0x0bad)], None);
     for (method, params) in CHANGES {
         match other.port.call(STORE, method, params) {
             Err(RemoteError::Failed { code, .. }) => assert_eq!(code, CALL_REFUSED, "{method}"),
@@ -418,4 +427,116 @@ fn only_the_nodes_own_hub_changes_a_metric_store_over_a_link() {
         other.port.call(STORE, "rrd.last", r#"{"file": "a.rrd"}"#),
         Ok("9".into())
     );
+}
+
+/// The edge node's change stream in a state store of `dir`, with the records three scenarios of
+/// the PHP scheduler yield on the recorded walk `switch`, and those the storage scenario, whose
+/// records the PHP hub's schema has no table for, yields on the walk `host`.
+fn switch_changes(dir: &std::path::Path) -> Arc<ChangeStream> {
+    use imedge_adapter_store::RedbStateStore;
+    use imedge_app::ports::StateStore;
+    use imedge_domain::recorded_walk::RecordedWalk;
+    use imedge_domain::{RecordUpdate, Request, Scenario};
+
+    let walk = |name: &str| {
+        let path = format!(
+            "{}/../imedge-domain/tests/golden/walks/{name}.snmprec",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        RecordedWalk::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    let target = Uuid::from_u128(0x7a);
+    for name in [
+        "storage",
+        "system-info",
+        "interface-status",
+        "interface-config",
+    ] {
+        let scenario = Scenario::defined(name).unwrap();
+        let Request::Snmp(request) = &scenario.source.request else {
+            unreachable!()
+        };
+        let walked = walk(if name == "storage" { "host" } else { "switch" });
+        let records = scenario.records(&walked.answer(request));
+        let update = RecordUpdate {
+            target,
+            scenario: scenario.uuid,
+            complete: scenario.complete(&records),
+            records,
+        };
+        assert!(!store.apply(&update).unwrap().is_empty(), "{name}");
+    }
+    let store: Arc<dyn StateStore> = Arc::new(store);
+    Arc::new(ChangeStream::new(store).identifying([target]))
+}
+
+// Criterion 2 of the state store ticket, without the PHP hub: every case of the change stream's
+// methods, sent to the hub's local socket with the edge node as the target, answers as the case
+// records. The PHP node answered node.streamDbChanges on its local socket too; the Rust node
+// answers it over the peer link alone, from the PHP-hub adapter, so each case is sent to the
+// edge node.
+// Verifies: API-mixed-operation-compatible, API-icinga-via-compat-adapter, ARC-php-hub-rows-in-adapter
+#[test]
+fn the_change_stream_answers_through_the_hub_as_the_contract_records() {
+    let methods = [
+        "node.streamDbChanges".to_owned(),
+        "node.getDbStream".to_owned(),
+    ];
+    let mut suite = Suite::load(&default_dir()).unwrap().only(&methods);
+    assert!(suite.cases.len() >= 12, "{}", suite.cases.len());
+    for case in &mut suite.cases {
+        if case.request.get("target").is_none() {
+            case.request["target"] = json!("${node}");
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("imedge-state-over-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pair = linked_as(&[Role::Peer], &[HUB], Some(switch_changes(&dir)));
+    // The recorded entries name a metric store and a device, in fields the cases do not compare.
+    let vars: BTreeMap<String, Value> = [
+        ("node", json!(EDGE.to_string())),
+        ("store", json!(STORE.to_string())),
+        ("device", json!(Uuid::from_u128(0x7a).to_string())),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value))
+    .collect();
+    serving(&pair.hub, "stream", |socket| {
+        let outcomes = run::run(socket, &suite, &vars);
+        let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
+        assert!(failed.is_empty(), "{failed:#?}");
+        assert_eq!(outcomes.len(), suite.cases.len());
+    });
+    // The storage records, which the hub's schema has no table for, are neither read by the hub
+    // nor shown to Icinga Web 2.
+    let read = pair
+        .port
+        .call(EDGE, "node.streamDbChanges", r#"["0-0"]"#)
+        .unwrap();
+    let read: Value = serde_json::from_str(&read).unwrap();
+    let tables: std::collections::BTreeSet<&str> = read[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry[1][3].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tables.into_iter().collect::<Vec<_>>(),
+        [
+            "snmp_interface_config",
+            "snmp_interface_status",
+            "snmp_system_info",
+            "snmp_target_health"
+        ]
+    );
+    let shown = pair.port.call(EDGE, "node.getDbStream", "[]").unwrap();
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(
+        shown.as_object().unwrap().len(),
+        read[1].as_array().unwrap().len()
+    );
+    drop(pair);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -12,7 +12,7 @@ use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
 use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
-use imedge_app::management::{MetricStoreInfo, MetricStoreManagement};
+use imedge_app::management::{ChangeStream, MetricStoreInfo, MetricStoreManagement};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
 use imedge_app::ports::StateStore;
@@ -131,7 +131,14 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         .as_ref()
         .map(|links| links.port() as Arc<dyn imedge_app::node::PeerLinks>);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
-    let compat = Arc::new(CompatRpc::new(node));
+    // The hub takes the changes of the targets it named alone; a target the node named by a
+    // derived UUID stays in the state store.
+    let changes = Arc::new(ChangeStream::new(state.clone()).identifying(identities.into_values()));
+    let view = Arc::new(crate::stream_view::HubEntries::new(
+        config.node.uuid,
+        changes.clone(),
+    ));
+    let compat = Arc::new(CompatRpc::new(node).with_change_stream(changes.clone(), view));
     if let Some(links) = &peer_links {
         // The node's own hubs are the peers it connects to itself.
         let hubs: Vec<uuid::Uuid> = config
@@ -139,6 +146,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             .iter()
             .flat_map(|mesh| mesh.peers.values().copied())
             .collect();
+        links.mesh.serve_change_stream(changes, hubs.clone());
         crate::peer_links::serve_compat(
             &links.mesh,
             &compat,

@@ -156,6 +156,7 @@ pub const OVER_LINKS: &[&str] = &[
     "node.getAvailableMethods",
     "node.getFeatures",
     "node.getConnections",
+    "node.getDbStream",
     "node.getSettings",
     "node.listListeners",
     "metrics.getStores",
