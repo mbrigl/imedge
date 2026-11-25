@@ -1,7 +1,7 @@
 # LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, home, and socket path of
 # the PHP node's package, kept for the switch of a site. No file of it is copied.
-# The RPM of the Rust node. packaging/build-rpm.sh builds it from a release binary; it defines
-# version, imedge_binary, and the directory of the files beside this spec.
+# The RPM of the Rust node. packaging/build-rpm.sh builds it from release binaries; it defines
+# version, imedge_binary, compare_binary, and the directory of the files beside this spec.
 %define service_user imedge
 %define service_group imedge
 %define service_home /var/lib/%{service_user}
@@ -16,8 +16,8 @@ License:        MIT
 URL:            https://github.com/im-edge
 # The PHP node's package installs the same program and service.
 Conflicts:      imedge-node
-# The binary is static: it requires no shared library. It runs rrdcached and rrdtool as programs
-# for its metric stores.
+# The binaries are static: they require no shared library. The node runs rrdcached and rrdtool as
+# programs for its metric stores.
 AutoReq:        no
 Requires:       rrdtool
 
@@ -32,6 +32,7 @@ The IMEdge node as one statically linked program: the service imedge with the lo
 %install
 install -D -m 0755 %{imedge_binary} %{buildroot}%{_bindir}/imedge
 install -D -m 0755 %{packaging_dir}/imedge-rollback-php.sh %{buildroot}%{_sbindir}/imedge-rollback-php
+install -D -m 0755 %{compare_binary} %{buildroot}%{_bindir}/imedge-shadow-compare
 install -D -m 0644 %{packaging_dir}/imedge.service %{buildroot}%{_unitdir}/imedge.service
 install -D -m 0644 %{packaging_dir}/imedge.tmpfiles %{buildroot}%{_tmpfilesdir}/imedge.conf
 install -d -m 0755 %{buildroot}%{_sysconfdir}/imedge
@@ -67,6 +68,7 @@ fi
 %files
 %{_bindir}/imedge
 %{_sbindir}/imedge-rollback-php
+%{_bindir}/imedge-shadow-compare
 %{_unitdir}/imedge.service
 %{_tmpfilesdir}/imedge.conf
 %dir %{_sysconfdir}/imedge

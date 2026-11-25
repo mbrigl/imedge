@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Builds the RPM of the node for one architecture, x86_64 or aarch64, from the static release
-# binary of its musl target, into target/rpm/. Needs rpmbuild, the toolchain of
-# rust-toolchain.toml, and clang for the C code of ring on aarch64 (.cargo/config.toml).
+# binaries of its musl target, the node and the comparison of the shadow operation, into
+# target/rpm/. Needs rpmbuild, the toolchain of rust-toolchain.toml, and clang for the C code of
+# ring on aarch64 (.cargo/config.toml).
 #
 # Usage:
 #     packaging/build-rpm.sh [x86_64|aarch64]
@@ -25,6 +26,8 @@ cd "$root"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
 cargo build --release --locked --target "$arch-unknown-linux-musl" -p imedge-node
+cargo build --release --locked --target "$arch-unknown-linux-musl" -p imedge-adapter-php-hub \
+  --bin imedge-shadow-compare
 version="$(cargo metadata --format-version 1 --no-deps --locked \
   | sed -n 's/.*"name":"imedge-node","version":"\([^"]*\)".*/\1/p')"
 rpmbuild -bb \
@@ -34,5 +37,6 @@ rpmbuild -bb \
   --define "_tmpfilesdir /usr/lib/tmpfiles.d" \
   --define "version $version" \
   --define "imedge_binary $target_dir/$arch-unknown-linux-musl/release/imedge" \
+  --define "compare_binary $target_dir/$arch-unknown-linux-musl/release/imedge-shadow-compare" \
   --define "packaging_dir $root/packaging" \
   packaging/imedge-node-rust.spec
