@@ -148,6 +148,12 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
     }
     if let Some(known) = crate::snmp::METHODS.iter().find(|m| m.name == method) {
         refuse_unknown_names(known, params)?;
+        if crate::snmp::DISCOVERY.contains(&method) {
+            return match &rpc.discovery {
+                Some(discovery) => crate::snmp::discovery_method(discovery, method, params),
+                None => Err(Failure::method("The node discovers no SNMP targets")),
+            };
+        }
         return match &rpc.snmp {
             Some(snmp) => crate::snmp::method(snmp, method, params),
             None => Err(Failure::method("The node polls no SNMP targets")),

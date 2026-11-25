@@ -16,11 +16,13 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
+use imedge_app::discovery::{Discovery, From, JobStatus};
 use imedge_app::inventory::Health;
+use imedge_app::ports::SweepState;
 use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
 use imedge_domain::scenario::Conversion;
-use imedge_domain::{Request, Scenario};
+use imedge_domain::{Request, Scenario, StreamPosition};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -43,6 +45,24 @@ const PHP_NAMES: &[(&str, &str)] = &[
 /// result, and a description.
 pub const METHODS: &[crate::node::Method] = &[
     crate::node::Method {
+        name: "snmp.deleteDiscoveryJobResults",
+        parameters: &[("jobId", "int", false)],
+        returns: "bool",
+        description: "Stops a discovery job and drops it with its candidates",
+    },
+    crate::node::Method {
+        name: "snmp.getDiscoveryJobResults",
+        parameters: &[("jobId", "int", false)],
+        returns: "object",
+        description: "The candidates of a discovery job, by address",
+    },
+    crate::node::Method {
+        name: "snmp.getDiscoveryJobs",
+        parameters: &[],
+        returns: "object",
+        description: "The discovery jobs, by number",
+    },
+    crate::node::Method {
         name: "snmp.getKnownTargetsHealth",
         parameters: &[],
         returns: "object",
@@ -53,6 +73,16 @@ pub const METHODS: &[crate::node::Method] = &[
         parameters: &[],
         returns: "object",
         description: "The SNMP scenarios the node can poll, by UUID",
+    },
+    crate::node::Method {
+        name: "snmp.scanRanges",
+        parameters: &[
+            ("credentialUuid", "string", false),
+            ("generatorClass", "string", false),
+            ("settings", "object", false),
+        ],
+        returns: "int",
+        description: "Starts a discovery job over the addresses of a seed; answers its number",
     },
     crate::node::Method {
         name: "snmp.scenario",
@@ -77,6 +107,22 @@ pub const METHODS: &[crate::node::Method] = &[
         description: "Deprecated: answers with an error, as the PHP node does",
     },
     crate::node::Method {
+        name: "snmp.stopDiscoveryJob",
+        parameters: &[("jobId", "int", false)],
+        returns: "bool",
+        description: "Stops a running discovery job; false where it no longer ran",
+    },
+    crate::node::Method {
+        name: "snmp.streamDiscoveryJobResults",
+        parameters: &[
+            ("jobId", "int", false),
+            ("blockMs", "int", false),
+            ("offset", "string", true),
+        ],
+        returns: "object",
+        description: "The candidates of a discovery job after offset, waiting up to blockMs",
+    },
+    crate::node::Method {
         name: "snmp.triggerScenario",
         parameters: &[
             ("name", "string", false),
@@ -99,6 +145,136 @@ pub const METHODS: &[crate::node::Method] = &[
         description: "A page of the subtree below oid on a target, after nextOid where given",
     },
 ];
+
+/// The methods of discovery among [`METHODS`].
+pub const DISCOVERY: &[&str] = &[
+    "snmp.scanRanges",
+    "snmp.getDiscoveryJobs",
+    "snmp.getDiscoveryJobResults",
+    "snmp.streamDiscoveryJobResults",
+    "snmp.stopDiscoveryJob",
+    "snmp.deleteDiscoveryJobResults",
+];
+
+/// Redis's error for a position it cannot read, which the PHP node passes on.
+const INVALID_POSITION: &str = "ERR Invalid stream ID specified as stream command argument";
+
+/// A method of discovery.
+pub fn discovery_method(
+    discovery: &Discovery,
+    method: &str,
+    params: &Value,
+) -> Result<Value, Failure> {
+    let p = Params(params);
+    let job = || -> Result<u32, Failure> {
+        p.get(0, "jobId")
+            .and_then(Value::as_u64)
+            .and_then(|j| u32::try_from(j).ok())
+            .ok_or_else(|| Failure::method("the parameter jobId must be an integer"))
+    };
+    match method {
+        "snmp.scanRanges" => {
+            let credential = p.uuid(0, "credentialUuid")?;
+            let generator = p.text(1, "generatorClass")?;
+            let seed = match p.get(2, "settings").and_then(|s| s.get("seed")) {
+                Some(Value::String(seed)) => seed.clone(),
+                Some(_) => return Err(Failure::method("Seed must be a string")),
+                None => return Err(Failure::method("Setting 'seed' is required")),
+            };
+            let id = discovery
+                .scan(credential, &generator, &seed)
+                .map_err(|e| Failure::method(e.to_string()))?;
+            Ok(json!(id))
+        }
+        "snmp.getDiscoveryJobs" => Ok(Value::Object(
+            discovery
+                .jobs()
+                .into_iter()
+                .map(|(id, status)| (id.to_string(), job_status(&status)))
+                .collect(),
+        )),
+        "snmp.getDiscoveryJobResults" => Ok(Value::Object(
+            discovery
+                .results(job()?)
+                .into_iter()
+                .map(|c| {
+                    let candidate = json!({
+                        "label": c.label,
+                        "peer": c.peer,
+                        "credential": c.credential.to_string(),
+                    });
+                    (c.peer, candidate)
+                })
+                .collect(),
+        )),
+        "snmp.streamDiscoveryJobResults" => {
+            let id = job()?;
+            let block = p.get(1, "blockMs").and_then(Value::as_u64).unwrap_or(0);
+            let offset = p.text(2, "offset").unwrap_or_else(|_| "0-0".into());
+            let from = match offset.as_str() {
+                "+" => From::Last,
+                "-" => return Err(Failure::method(INVALID_POSITION)),
+                text => {
+                    From::After(position(text).ok_or_else(|| Failure::method(INVALID_POSITION))?)
+                }
+            };
+            let streamed = discovery.stream(id, from, Duration::from_millis(block));
+            let last = streamed
+                .entries
+                .last()
+                .map_or(offset, |(position, _)| position.to_string());
+            let results: Vec<Value> = streamed
+                .entries
+                .into_iter()
+                .map(|(position, c)| {
+                    json!({
+                        "peer": c.peer,
+                        "label": c.label,
+                        "credential": c.credential.to_string(),
+                        "timestampMs": position.ms.to_string(),
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "job": streamed.job.as_ref().map_or(Value::Null, job_status),
+                "offset": last,
+                "results": results,
+            }))
+        }
+        "snmp.stopDiscoveryJob" => Ok(json!(discovery.stop(job()?))),
+        "snmp.deleteDiscoveryJobResults" => {
+            discovery.delete(job()?);
+            Ok(json!(true))
+        }
+        _ => Err(crate::metrics::no_such_method(method)),
+    }
+}
+
+/// A position as Redis's `XREAD` takes it: `<ms>-<n>`, or `<ms>` for its first sequence number.
+fn position(text: &str) -> Option<StreamPosition> {
+    text.parse().ok()
+}
+
+/// A discovery job as the PHP node lists it.
+fn job_status(status: &JobStatus) -> Value {
+    let p = &status.progress;
+    let state = match p.state {
+        SweepState::Pending => "pending",
+        SweepState::Running => "running",
+        SweepState::Finished => "finished",
+        SweepState::Aborted => "aborted",
+        SweepState::Failed => "failed",
+    };
+    json!({
+        "status": state,
+        "tsSendStartMs": p.started_ms,
+        "tsSendEndMs": p.ended_ms,
+        "durationSendMs": p.duration_ms,
+        "sentPackets": p.sent,
+        "sentPayloadBytes": p.bytes,
+        "results": status.results,
+    })
+}
 
 /// A method of the namespace `snmp`.
 pub fn method(snmp: &SnmpManagement, method: &str, params: &Value) -> Result<Value, Failure> {

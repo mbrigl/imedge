@@ -205,8 +205,7 @@
       "caller": "icingaweb2",
       "callSites": [
         "icingaweb2-module-imedge@30a3efb library/Imedge/NodeControl/RemoteSnmpClient.php (for the MIBs module, address as object)"
-      ],
-      "noSuccess": "the PHP node answers every call with an error: 'Temporarily disabled', or a type error for the address as object that RemoteSnmpClient sends"
+      ]
     },
     {
       "method": "snmp.scanRanges",

@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use imedge_app::discovery::Discovery;
 use imedge_app::management::ChangeStream;
 use imedge_app::node::{NodeManagement, RemoteError};
 use imedge_app::snmp_management::SnmpManagement;
@@ -53,6 +54,7 @@ pub struct CompatRpc {
     node: Arc<NodeManagement>,
     stream: Option<(Arc<ChangeStream>, Arc<dyn stream::StreamView>)>,
     snmp: Option<Arc<SnmpManagement>>,
+    discovery: Option<Arc<Discovery>>,
 }
 
 /// Why a method failed: the code and the message of the error response.
@@ -78,7 +80,16 @@ impl CompatRpc {
             node,
             stream: None,
             snmp: None,
+            discovery: None,
         }
+    }
+
+    /// The compat RPC answering the methods of discovery from `discovery`; without it, each
+    /// answers that the node discovers nothing.
+    #[must_use]
+    pub fn with_discovery(mut self, discovery: Arc<Discovery>) -> Self {
+        self.discovery = Some(discovery);
+        self
     }
 
     /// The compat RPC answering the methods of the namespace `snmp` from `snmp`; without it,
