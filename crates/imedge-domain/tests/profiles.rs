@@ -858,3 +858,25 @@ fn the_mempool_rows_of_datadogs_nexus_have_one_index_part_where_the_mib_has_two(
     );
     assert!(instances("cisco-enhanced-mempool", &walk).is_empty());
 }
+
+// Ticket 12, the maintainer's decision of 2026-11-22: the variant chosen for a target is pinned,
+// so a later plan keeps it even where the probe now answers otherwise.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_pinned_variant_is_kept_whatever_the_probe_answers_now() {
+    let profile = Profiles::embedded().get("cisco-ios").unwrap();
+    let probe = |name: &str| Scenario::defined(name).unwrap().probe.unwrap();
+    // First plan: the 64-bit counters answer, and their variant is pinned.
+    let (selected, pins) = profile.select_pinned(&[probe("interface-traffic")], &[]);
+    assert!(selected.contains(&"interface-traffic".to_owned()));
+    assert_eq!(pins, ["interface-traffic"]);
+    // Later only the 32-bit counters answer: the pinned 64-bit variant stays.
+    let (selected, again) = profile.select_pinned(&[probe("interface-traffic-32")], &pins);
+    assert!(selected.contains(&"interface-traffic".to_owned()));
+    assert!(!selected.contains(&"interface-traffic-32".to_owned()));
+    assert_eq!(again, pins);
+    // A list whose variant was never answered gains its pin once its probe answers.
+    let (_, gained) =
+        profile.select_pinned(&[probe("interface-traffic-32"), probe("cisco-cpu")], &pins);
+    assert_eq!(gained, ["interface-traffic", "cisco-cpu"]);
+}

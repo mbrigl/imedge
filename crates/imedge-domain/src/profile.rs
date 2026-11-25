@@ -184,6 +184,28 @@ impl Profile {
         }
         selected
     }
+
+    /// As [`Profile::select`], with the variants of `pinned` kept: of each list, the variant
+    /// pinned to the target, whatever its probe answers now, else the first one whose probe it
+    /// answers. Returns the scenarios and the variants to pin, one per list that has a variant,
+    /// so that no later plan switches a target between variants.
+    pub fn select_pinned(
+        &self,
+        answered: &[Vec<u32>],
+        pinned: &[String],
+    ) -> (Vec<String>, Vec<String>) {
+        let mut selected = self.scenarios.clone();
+        let mut pins = Vec::new();
+        for list in &self.variants {
+            let kept = list.iter().find(|v| pinned.contains(&v.scenario));
+            let chosen = kept.or_else(|| list.iter().find(|v| answered.contains(&v.probe)));
+            if let Some(variant) = chosen {
+                selected.push(variant.scenario.clone());
+                pins.push(variant.scenario.clone());
+            }
+        }
+        (selected, pins)
+    }
 }
 
 /// The profiles under `profiles/`, as the build embedded them.
