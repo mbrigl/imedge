@@ -5,10 +5,13 @@
 //! change stream with these entries (§5); `mesh` holds the routing messages and the peer types of
 //! the PHP mesh (§3); `link` holds the node's peer links in that mesh and routes over them (§3);
 //! `trust` holds the trust in the hub's CA and the transition mode for its certificates (§4);
-//! `php_node` reads what the migration of a PHP edge node takes over from it.
+//! `php_node` reads what the migration of a PHP edge node takes over from it; `compare` holds
+//! the rows the hub wrote and the RRD files of a PHP and a Rust edge node against each other in
+//! the shadow operation, for the program `imedge-shadow-compare`.
 
 use std::fmt::Write as _;
 
+pub mod compare;
 pub mod link;
 pub mod mesh;
 pub mod php_node;
@@ -146,7 +149,37 @@ enum Json {
     Text(String),
 }
 
+/// A table of the PHP hub whose rows belong to a target, as the translation writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetTable {
+    pub table: String,
+    /// The column that holds the target's UUID.
+    pub target: String,
+    /// The columns of the row's key.
+    pub key: Vec<String>,
+}
+
 impl Translation {
+    /// The tables whose rows belong to a target, in the order of the translation, each table
+    /// once.
+    pub fn target_tables(&self) -> Vec<TargetTable> {
+        let mut tables: Vec<TargetTable> = Vec::new();
+        for table in &self.tables {
+            let Some(target) = table.columns.iter().find(|c| c.from == Some(From::Target)) else {
+                continue;
+            };
+            if tables.iter().any(|t| t.table == table.table) {
+                continue;
+            }
+            tables.push(TargetTable {
+                table: table.table.clone(),
+                target: target.column.clone(),
+                key: table.key.clone(),
+            });
+        }
+        tables
+    }
+
     /// The translation of `translation.toml`; a test holds it to the central schema.
     pub fn php_hub() -> Self {
         let mut translation: Translation =
