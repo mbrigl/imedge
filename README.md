@@ -257,6 +257,53 @@ how it works around two quirks of this setup. Discovery asks UDP port 161 alone:
 `bash bench/icingaweb2.sh responders .scratch/icingaweb2 <hub>/sim/data/public.snmprec 127.0.0.2
 127.0.0.3` serves the walk of `php-mesh.py` there, for a discovery rule such as `127.0.0.1-6`.
 
+### Capturing the walk of a device
+
+A walk of a real device enters the tests only anonymised. `tools/walks/walks.py` takes it in one
+command and writes a report to review; the maintainer runs it where the device is reachable. The
+credentials stand in a file only its owner reads, in the syntax of net-snmp's `snmp.conf`, never
+on a command line:
+
+```console
+$ install -m 600 /dev/null ~/cat9300.conf
+$ $EDITOR ~/cat9300.conf      # defVersion 3, defSecurityName, defSecurityLevel authPriv,
+                              # defAuthType SHA, defAuthPassphrase, defPrivType AES, defPrivPassphrase
+$ python3 tools/walks/walks.py capture --profile cisco-ios-xe --name cat9300-access \
+    --credentials ~/cat9300.conf -- 192.0.2.10
+```
+
+- `--profile` names the device's file under `profiles/`. The capture walks each SNMP context the
+  profile's context scenarios find (Cisco's context mapping, MPLS-L3VPN-STD-MIB's VRFs on Junos, a
+  FortiGate's VDOMs), over SNMPv3 by context name or, over SNMPv2c, by the profile's community
+  rule. `--context` adds one by hand.
+- Without `--credentials`, the variables `WALKS_COMMUNITY`, or `WALKS_USER`, `WALKS_LEVEL`,
+  `WALKS_AUTH_TYPE`, `WALKS_AUTH`, `WALKS_PRIV_TYPE`, and `WALKS_PRIV`, give them. The tool runs
+  net-snmp with a temporary `snmp.conf` of mode 0600 and refuses `-c`, `-u`, `-A`, and `-X` after
+  `--`. It removes every credential and each `--secret` from the walks and never writes them to
+  its map.
+- It leaves out the route and NLRI tables of `tools/walks/checklist.toml`, writes the raw walks to
+  `.scratch/walks/raw/` (they hold everything; they never leave the machine), and the anonymised
+  ones, `NAME.snmprec` and `NAME@CONTEXT.snmprec`, to `.scratch/walks/out/`, all with mode 0600.
+- The anonymisation drops what the checklist names (communities, users, command lines, the
+  extend and logging tables of net-snmp), maps addresses, AS numbers, and MAC addresses to the
+  documentation ranges, and replaces names, serial numbers, user names and paths below a home
+  directory, and descriptions, the same way across devices through `.scratch/walks/map.json`. It
+  then searches the result for every original and writes nothing when one remains.
+- For a walk that is to enter the repository, `--keep-processes`, `--drop-mounts`,
+  `--keep-installed`, `--neutral-kernel`, and `--replace-text` trim what a host tells of itself
+  beyond what the scenarios need; `--help` says how.
+
+Review before anything enters the repository: the report says what was dropped, curated, and
+replaced, which text of vendor subtrees no rule covers, and which objects' index the tool could
+not place; read those in the walk, and then the whole walk. Copy it to
+`crates/imedge-domain/tests/captured/`, run `IMEDGE_WRITE_GOLDEN=1 cargo test -p imedge-domain
+--test captured` to write its golden file, and review that too. `python3 tools/walks/walks.py
+anonymise` runs the second half on walks taken otherwise.
+
+`bash tools/walks/lab.sh install` and `start` run a lab of two net-snmp agents with an FRR bgpd
+each, in a BGP session, inside the Dev Container, with its credentials in
+`.scratch/walks/lab/credentials.conf`; `stop` stops it.
+
 ## Template
 
 - **Template release:** v0.12.0 — the release of [NUC](https://github.com/hivevm/nuc) this
