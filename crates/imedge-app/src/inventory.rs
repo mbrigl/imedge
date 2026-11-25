@@ -307,6 +307,20 @@ pub(crate) mod tests {
             Ok(())
         }
 
+        fn adopt(&self, update: &RecordUpdate) -> io::Result<()> {
+            let mut records = self.records.lock().unwrap();
+            for record in &update.records {
+                let id = (
+                    update.target,
+                    record.kind.clone(),
+                    update.scenario,
+                    format!("{:?}", record.key),
+                );
+                records.insert(id, record.clone());
+            }
+            Ok(())
+        }
+
         fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
             let mut records = self.records.lock().unwrap();
             let mut stream = self.stream.lock().unwrap();

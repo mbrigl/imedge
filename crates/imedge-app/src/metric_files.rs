@@ -32,9 +32,13 @@ impl MetricFileRecords {
         }
     }
 
-    /// The UUID of the measured target of that text: its own, or the one the inventory derives
-    /// for it.
+    /// The UUID of the measured target of that text: the UUID the text is, as a file adopted
+    /// from a PHP node names its target until the target's address is known; else its own, or
+    /// the one the inventory derives for it.
     pub fn target(&self, device: &str) -> Uuid {
+        if let Ok(uuid) = device.parse::<Uuid>() {
+            return uuid;
+        }
         match device.parse::<Target>() {
             Ok(target) => self.identities.uuid(&target),
             Err(_) => imedge_domain::uuid_v5(&Identities::DERIVED_NAMESPACE, device.as_bytes()),
@@ -56,6 +60,30 @@ impl MetricFileRecords {
     /// When the state store failed; the files of the failed transaction and after it are then
     /// not reported.
     pub fn created(&self, files: &[MetricFile]) -> io::Result<Vec<Change>> {
+        let mut changes = Vec::new();
+        for update in self.updates(files) {
+            changes.extend(self.store.apply(&update)?);
+        }
+        Ok(changes)
+    }
+
+    /// Takes the records of files a reader of the change stream holds already, such as the RRD
+    /// files of a PHP node that this node replaces, whose rows the PHP hub holds: the records of
+    /// [`Self::created`], adopted without entries in the change stream
+    /// ([`StateStore::adopt`]), so that the node reports none of these files a second time.
+    ///
+    /// # Errors
+    /// When the state store failed.
+    pub fn adopted(&self, files: &[MetricFile]) -> io::Result<()> {
+        for update in self.updates(files) {
+            self.store.adopt(&update)?;
+        }
+        Ok(())
+    }
+
+    /// The updates of the records of `files`: the definitions first, then the files by target
+    /// and store.
+    fn updates(&self, files: &[MetricFile]) -> Vec<RecordUpdate> {
         let mut definitions = Vec::new();
         // By target and store, in the order of the files.
         let mut own: Vec<((Uuid, Uuid), Vec<InventoryRecord>)> = Vec::new();
@@ -78,20 +106,17 @@ impl MetricFileRecords {
             own.into_iter()
                 .map(|((target, store), records)| (target, store, records)),
         );
-        let mut changes = Vec::new();
-        for (target, scenario, records) in updates {
-            if records.is_empty() {
-                continue;
-            }
-            changes.extend(self.store.apply(&RecordUpdate {
+        updates
+            .into_iter()
+            .filter(|(_, _, records)| !records.is_empty())
+            .map(|(target, scenario, records)| RecordUpdate {
                 target,
                 scenario,
                 records,
                 complete: Vec::new(),
                 removed: Vec::new(),
-            })?);
-        }
-        Ok(changes)
+            })
+            .collect()
     }
 
     /// Reports that the store `store` deleted the file `uuid` of the target `device`: its record
@@ -316,6 +341,39 @@ mod tests {
             .created(&[layout(5, "192.0.2.2:161", "first")])
             .unwrap();
         assert_eq!(kinds(&again), [(ChangeAction::Create, metric_file::FILE)]);
+    }
+
+    // Ticket 21: the files of a PHP node, named by their target's UUID, are adopted without
+    // an entry, held as reported, and a later report of the same file writes nothing.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn adopted_files_are_held_as_reported_and_write_no_entry() {
+        let store = Arc::new(MemoryStore::default());
+        let records = records(&store);
+        let device = TARGET.to_string();
+        records
+            .adopted(&[
+                file(1, &device, "ifInOctets"),
+                file(2, &device, "ifInOctets"),
+            ])
+            .unwrap();
+        assert!(store.stream.lock().unwrap().is_empty());
+        assert_eq!(records.target(&device), TARGET);
+        assert!(
+            records
+                .reported(STORE, &device, Uuid::from_u128(1))
+                .unwrap()
+        );
+        assert!(
+            records
+                .reported(STORE, "192.0.2.1:161", Uuid::from_u128(2))
+                .unwrap(),
+            "the address of the target names the same records once its identity is known"
+        );
+        let again = records
+            .created(&[file(2, "192.0.2.1:161", "ifInOctets")])
+            .unwrap();
+        assert!(again.is_empty(), "{again:?}");
     }
 
     #[test]
