@@ -101,7 +101,7 @@ constants = { source = "HUAWEI-BGP-VPN-MIB" }
 name = "bgp_peer"
 instance = ["routing_instance", "remote_address"]
 values = [
-  { name = "establishedTransitions", field = "established_transitions", type = "derive" },
+  { name = "establishedTransitions", field = "established_transitions", type = "counter" },
   { name = "establishedTime", field = "established_time", type = "gauge" },
 ]
 

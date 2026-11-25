@@ -4,6 +4,8 @@
 
 use std::process::Command;
 
+use imedge_domain::MetricKind;
+
 // Verifies: ARC-protocol-neutral-scenarios
 #[test]
 fn a_definition_with_an_error_fails_the_build_naming_the_scenario() {
@@ -181,5 +183,66 @@ fn a_join_a_label_a_flag_and_a_constant_are_checked() {
             imedge_domain::scenario::check_definition("t", &text).is_err(),
             "{change} passed"
         );
+    }
+}
+
+/// The value types of the PHP node's scenarios that a Rust definition measures, from the
+/// `MetricDatatype` of `data/scenarios.json` of the snmp feature: a `COUNTER` is a counter, whose
+/// file holds `DERIVE` with a minimum of 0, so that a wrap or a reset reads as unknown.
+///
+/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the metric types of the scenarios
+/// interfaceTraffic, interfacePacket, interfaceError, bgp4Peers, and sensors
+const PHP_TYPES: &[(&str, MetricKind)] = &[
+    ("interface-traffic", MetricKind::Counter),
+    ("interface-packets", MetricKind::Counter),
+    ("interface-errors", MetricKind::Counter),
+    ("entity-sensors", MetricKind::Gauge),
+];
+
+// Ticket 31: the files of a Rust node hold the data sources a PHP node's hold, and the hub the
+// same rows of their data source lists.
+// Verifies: API-mixed-operation-compatible
+#[test]
+fn metric_values_take_the_types_of_the_php_scenarios() {
+    use imedge_domain::{Destination, Scenario, scenario};
+
+    let values = |name: &str| -> Vec<(String, MetricKind)> {
+        Scenario::defined(name)
+            .unwrap()
+            .destinations
+            .into_iter()
+            .filter_map(|d| match d {
+                Destination::Metric { values, .. } => Some(values),
+                _ => None,
+            })
+            .flatten()
+            .map(|v| (v.name, v.kind))
+            .collect()
+    };
+    for (name, kind) in PHP_TYPES {
+        let found = values(name);
+        assert!(!found.is_empty(), "{name}");
+        assert!(found.iter().all(|(_, k)| k == kind), "{name}: {found:?}");
+    }
+    // bgp4Peers: its updates and established transitions are counters, the established time a
+    // gauge; every definition of BGP peers measures them so.
+    let mut bgp = 0;
+    for name in scenario::defined() {
+        for (value, kind) in values(name) {
+            let expected = match value.as_str() {
+                "inUpdates" | "outUpdates" | "establishedTransitions" => MetricKind::Counter,
+                "establishedTime" => MetricKind::Gauge,
+                _ => continue,
+            };
+            bgp += 1;
+            assert_eq!(kind, expected, "{name}: {value}");
+        }
+    }
+    assert!(bgp >= 20, "{bgp} values of BGP peers");
+    // No PHP scenario measures a derive.
+    for name in scenario::defined() {
+        for (value, kind) in values(name) {
+            assert_ne!(kind, MetricKind::Derive, "{name}: {value}");
+        }
     }
 }

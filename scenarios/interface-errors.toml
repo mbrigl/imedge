@@ -38,9 +38,9 @@ conversion = "integer"
 name = "if_error"
 instance = "if_index"
 values = [
-  { name = "ifInDiscards", field = "in_discards", type = "derive" },
-  { name = "ifInErrors", field = "in_errors", type = "derive" },
-  { name = "ifOutDiscards", field = "out_discards", type = "derive" },
-  { name = "ifOutErrors", field = "out_errors", type = "derive" },
-  { name = "ifInUnknownProtos", field = "in_unknown_protocols", type = "derive" },
+  { name = "ifInDiscards", field = "in_discards", type = "counter" },
+  { name = "ifInErrors", field = "in_errors", type = "counter" },
+  { name = "ifOutDiscards", field = "out_discards", type = "counter" },
+  { name = "ifOutErrors", field = "out_errors", type = "counter" },
+  { name = "ifInUnknownProtos", field = "in_unknown_protocols", type = "counter" },
 ]

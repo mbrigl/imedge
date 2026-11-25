@@ -25,6 +25,6 @@ conversion = "integer"
 name = "if_traffic"
 instance = "if_index"
 values = [
-  { name = "ifInOctets", field = "in_octets", type = "derive" },
-  { name = "ifOutOctets", field = "out_octets", type = "derive" },
+  { name = "ifInOctets", field = "in_octets", type = "counter" },
+  { name = "ifOutOctets", field = "out_octets", type = "counter" },
 ]

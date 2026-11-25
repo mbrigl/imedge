@@ -33,8 +33,8 @@ conversion = "integer"
 name = "if_packets"
 instance = "if_index"
 values = [
-  { name = "ifInUcastPkts", field = "in_unicast", type = "derive" },
-  { name = "ifOutUcastPkts", field = "out_unicast", type = "derive" },
-  { name = "ifInNUcastPkts", field = "in_non_unicast", type = "derive" },
-  { name = "ifOutNUcastPkts", field = "out_non_unicast", type = "derive" },
+  { name = "ifInUcastPkts", field = "in_unicast", type = "counter" },
+  { name = "ifOutUcastPkts", field = "out_unicast", type = "counter" },
+  { name = "ifInNUcastPkts", field = "in_non_unicast", type = "counter" },
+  { name = "ifOutNUcastPkts", field = "out_non_unicast", type = "counter" },
 ]

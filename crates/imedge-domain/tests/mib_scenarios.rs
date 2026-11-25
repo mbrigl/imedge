@@ -52,9 +52,9 @@ const EXPECTED: &[(&str, &[&str])] = &[
         "bgp-peers",
         &[
             "bgp_peer routing_instance=default remote_address=198.51.100.1 identifier=198.51.100.1 state=established admin_status=running negotiated_version=4 local_address=198.51.100.2 local_port=179 remote_port=51234 remote_as=64512 as_trans=false source=BGP4-MIB",
-            "bgp_peer[default/198.51.100.1] inUpdates Derive 120",
-            "bgp_peer[default/198.51.100.1] outUpdates Derive 80",
-            "bgp_peer[default/198.51.100.1] establishedTransitions Derive 3",
+            "bgp_peer[default/198.51.100.1] inUpdates Counter 120",
+            "bgp_peer[default/198.51.100.1] outUpdates Counter 80",
+            "bgp_peer[default/198.51.100.1] establishedTransitions Counter 3",
             "bgp_peer[default/198.51.100.1] establishedTime Gauge 86400",
         ],
     ),

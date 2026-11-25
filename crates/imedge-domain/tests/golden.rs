@@ -95,11 +95,14 @@ fn profile_scenarios(walk: &RecordedWalk) -> (String, Vec<Scenario>) {
     (profile.name.clone(), scenarios)
 }
 
+/// The data source type of the file a measurement of that kind goes to, which the golden files
+/// record: the PHP node's metric store writes a counter as `DERIVE` with a minimum of 0, so the
+/// golden files cannot tell a counter from a derive; `tests/definitions.rs` holds the counters
+/// to the PHP scenarios' `COUNTER` (ticket 31).
 fn kind(kind: MetricKind) -> &'static str {
     match kind {
         MetricKind::Gauge => "GAUGE",
-        MetricKind::Derive => "DERIVE",
-        MetricKind::Counter => "COUNTER",
+        MetricKind::Derive | MetricKind::Counter => "DERIVE",
     }
 }
 

@@ -106,8 +106,8 @@ constants = { source = "CISCO-BGP4-MIB" }
 name = "bgp_peer"
 instance = ["routing_instance", "remote_address"]
 values = [
-  { name = "inUpdates", field = "in_updates", type = "derive" },
-  { name = "outUpdates", field = "out_updates", type = "derive" },
-  { name = "establishedTransitions", field = "established_transitions", type = "derive" },
+  { name = "inUpdates", field = "in_updates", type = "counter" },
+  { name = "outUpdates", field = "out_updates", type = "counter" },
+  { name = "establishedTransitions", field = "established_transitions", type = "counter" },
   { name = "establishedTime", field = "established_time", type = "gauge" },
 ]
