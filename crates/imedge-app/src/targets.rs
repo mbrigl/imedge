@@ -592,4 +592,131 @@ mod tests {
             [("vrf-red", "RED")]
         );
     }
+
+    // Ticket 12, criterion 5: targets of different device families each run the scenarios their
+    // plans select, with the quirks of their profiles.
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn targets_of_different_families_run_their_plans_with_the_quirks_of_their_profiles() {
+        let agents = router(true).device(
+            "192.0.2.2:161",
+            &[
+                ("1.3.6.1.2.1.1.1.0", text("APC Web/SNMP Management Card")),
+                ("1.3.6.1.2.1.1.2.0", object_id("1.3.6.1.4.1.318.1.3.27")),
+                ("1.3.6.1.2.1.2.2.1.10.1", SnmpValue::Counter32(7)),
+                ("1.3.6.1.4.1.318.1.1.1.2.2.1.0", SnmpValue::Gauge32(100)),
+            ],
+        );
+        let port = Arc::new(Swapped(Mutex::new(agents)));
+        let store = Arc::new(MemoryStore::default());
+        let known = vec![
+            known(ROUTER, "192.0.2.1:161"),
+            known(Uuid::from_u128(2), "192.0.2.2:161"),
+        ];
+        let plans = plans(&port, &store, ScenarioChoice::Profiles);
+        assert_eq!(plans.plan(&known).unwrap(), 0);
+        let polled = plans.polled(&known).unwrap();
+        let (router, ups) = (known[0].0.target, known[1].0.target);
+        for (target, profile) in [(router, "cisco-ios"), (ups, "apc-ups")] {
+            let plan = plans.plan_of(&target).unwrap();
+            assert_eq!(plan.profile, profile);
+            let quirks = &Profiles::embedded().get(profile).unwrap().quirks;
+            assert_eq!(&polled.quirks[&target], quirks, "{profile}");
+            for scenario in &polled.scenarios {
+                assert_eq!(
+                    scenario.source.targets.contains(&target),
+                    plan.scenarios.contains(&scenario.name),
+                    "{profile}: {}",
+                    scenario.name
+                );
+            }
+        }
+        assert_eq!(polled.quirks[&ups].max_repetitions, Some(10));
+        let only = |name: &str| {
+            polled
+                .scenarios
+                .iter()
+                .find(|s| s.name == name)
+                .map(|s| s.source.targets.clone())
+        };
+        assert_eq!(only("cdp-config"), Some(vec![router]));
+        assert_eq!(only("interface-traffic-32"), Some(vec![ups]));
+    }
+
+    /// A state store that keeps records but cannot forget a target.
+    struct NoForgetting;
+
+    impl StateStore for NoForgetting {
+        fn apply(&self, _: &RecordUpdate) -> io::Result<Vec<imedge_domain::Change>> {
+            Ok(Vec::new())
+        }
+        fn after(
+            &self,
+            _: imedge_domain::StreamPosition,
+            _: usize,
+        ) -> io::Result<Vec<imedge_domain::Change>> {
+            Ok(Vec::new())
+        }
+        fn before(
+            &self,
+            _: imedge_domain::StreamPosition,
+            _: usize,
+        ) -> io::Result<Vec<imedge_domain::Change>> {
+            Ok(Vec::new())
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &imedge_domain::Fields,
+        ) -> io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, _: imedge_domain::StreamPosition) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // The review of ticket 12: a target keeps its former name until its former records are
+    // gone, so a failed state store leaves none to ship under the new one.
+    #[test]
+    fn the_targets_take_their_names_only_once_the_former_records_are_gone() {
+        let identities = Identities::default();
+        let targets = KnownTargets::new(Arc::new(NoForgetting), identities.clone());
+        let (target, _) = known(ROUTER, "192.0.2.1:161");
+        assert!(targets.set_targets(vec![target.clone()]).is_err());
+        assert_eq!(identities.own(&target.target), None);
+        assert!(targets.targets().is_empty());
+    }
+
+    // The re-review of ticket 12, the dispatcher's decision: of several targets of one address,
+    // which the hub's table allows, the node keeps the lowest UUID, tells the others once, and
+    // applies the rest of the list.
+    #[test]
+    fn of_targets_of_one_address_the_lowest_uuid_is_kept_and_the_rest_applied() {
+        let identities = Identities::default();
+        let targets = KnownTargets::new(Arc::new(MemoryStore::default()), identities.clone());
+        let list = vec![
+            known(Uuid::from_u128(9), "192.0.2.1:161").0,
+            known(ROUTER, "192.0.2.1:161").0,
+            known(Uuid::from_u128(5), "192.0.2.2:161").0,
+        ];
+        let told = targets.set_targets(list.clone()).unwrap();
+        assert_eq!(
+            told,
+            [Duplicate {
+                address: "192.0.2.1:161".parse().unwrap(),
+                kept: ROUTER,
+                left_out: vec![Uuid::from_u128(9)],
+            }]
+        );
+        let held: Vec<Uuid> = targets.targets().iter().map(|t| t.uuid).collect();
+        assert_eq!(held, [ROUTER, Uuid::from_u128(5)]);
+        assert_eq!(
+            identities.own(&"192.0.2.2:161".parse().unwrap()),
+            Some(Uuid::from_u128(5))
+        );
+        assert!(targets.set_targets(list).unwrap().is_empty(), "told once");
+    }
 }
