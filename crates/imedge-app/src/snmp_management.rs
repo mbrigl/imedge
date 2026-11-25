@@ -1,0 +1,440 @@
+//! The management port of the SNMP targets: what anything outside the node may ask of them, such
+//! as the compat RPC for Icinga Web 2 (API-icinga-via-compat-adapter §3). It reads the targets
+//! and their health, runs the request of a scenario once on an address, walks a subtree, and has
+//! a scenario poll a target soon. It only reads (SEC-device-access-read-only).
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use imedge_domain::{Quirks, Request, Scenario, SnmpRequest, Target};
+use uuid::Uuid;
+
+use crate::inventory::{Health, Inventory};
+use crate::ports::SnmpPort;
+use crate::snmp::{Oid, SnmpCredential, SnmpError, SnmpOperation, SnmpTarget, SnmpValue, VarBind};
+use crate::targets::{KnownTarget, KnownTargets, NamedCredential};
+
+/// The bindings a page of a walk holds where the caller names no limit.
+pub const WALK_PAGE: usize = 1_000;
+
+/// The most bindings a page of a walk holds.
+pub const WALK_MOST: usize = 10_000;
+
+/// Has a scenario poll a target after a delay, as the composition root wires it.
+pub type Trigger = Box<dyn Fn(Scenario, KnownTarget, Duration) + Send + Sync>;
+
+/// Why a call of the management port failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SnmpManagementError {
+    #[error("Got no credential for {0}")]
+    NoCredential(Uuid),
+    #[error("SNMP target '{0}' not found")]
+    NoTarget(Uuid),
+    #[error("Poller has no target for: {0}")]
+    NoTargetAt(SocketAddr),
+    #[error("{0}")]
+    Snmp(SnmpError),
+}
+
+/// The management port of the SNMP targets.
+pub struct SnmpManagement {
+    known: Arc<KnownTargets>,
+    inventory: Arc<Inventory>,
+    port: Arc<dyn SnmpPort>,
+    trigger: Trigger,
+    quirks: QuirksOf,
+}
+
+/// The quirks of a target's device profile, as its plan names them.
+pub type QuirksOf = Box<dyn Fn(&Target) -> Quirks + Send + Sync>;
+
+/// The most rows one getBulk request of a walk asks for, where the target's profile does not
+/// cap them lower.
+const ROWS_PER_REQUEST: usize = 50;
+
+impl SnmpManagement {
+    /// The port of the targets `known`, whose health `inventory` tracks, asked through `port`;
+    /// a triggered scenario goes to `trigger`.
+    pub fn new(
+        known: Arc<KnownTargets>,
+        inventory: Arc<Inventory>,
+        port: Arc<dyn SnmpPort>,
+        trigger: Trigger,
+    ) -> Self {
+        SnmpManagement {
+            known,
+            inventory,
+            port,
+            trigger,
+            quirks: Box::new(|_| Quirks::default()),
+        }
+    }
+
+    /// The port asking each target with the quirks `quirks` gives for it: its timeout and its
+    /// cap of rows per getBulk request, as the schedule asks it.
+    #[must_use]
+    pub fn with_quirks(mut self, quirks: QuirksOf) -> Self {
+        self.quirks = quirks;
+        self
+    }
+
+    /// The health of each target: as its health scenario last found, or as it was handed.
+    pub fn health(&self) -> Vec<(Uuid, Health)> {
+        self.known
+            .targets()
+            .into_iter()
+            .map(|t| {
+                let found = self.inventory.health(&t.target).unwrap_or(t.health);
+                (t.uuid, found)
+            })
+            .collect()
+    }
+
+    /// The credential of that UUID.
+    pub fn credential(&self, uuid: Uuid) -> Option<NamedCredential> {
+        self.known.credential(uuid)
+    }
+
+    /// Asks `address` once for the objects of the scenario's request with the credential
+    /// `credential`: a get of its objects, or a walk of each column of its table. Returns the
+    /// variable bindings and how long it took.
+    ///
+    /// # Errors
+    /// When the credential is unknown, or the target gave no answer.
+    pub fn run(
+        &self,
+        credential: Uuid,
+        address: SocketAddr,
+        scenario: &Scenario,
+    ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
+        let Request::Snmp(request) = &scenario.source.request else {
+            return Ok((Vec::new(), Duration::ZERO));
+        };
+        let (target, rows) = self.target(credential, address)?;
+        let started = Instant::now();
+        let mut bindings = Vec::new();
+        let mut ask = |request: &SnmpRequest| -> Result<(), SnmpManagementError> {
+            match request {
+                SnmpRequest::Get(oids) => {
+                    let get =
+                        SnmpOperation::Get(oids.iter().map(|o| Oid::new(o.clone())).collect());
+                    bindings.extend(self.ask(&get, &target)?);
+                }
+                SnmpRequest::Table(columns) => {
+                    for column in columns {
+                        let root = Oid::new(column.clone());
+                        bindings.extend(self.page(&target, rows, &root, None, WALK_MOST)?);
+                    }
+                }
+                SnmpRequest::InContexts(_) => {}
+            }
+            Ok(())
+        };
+        match request {
+            SnmpRequest::InContexts(inner) => ask(inner)?,
+            other => ask(other)?,
+        }
+        Ok((bindings, started.elapsed()))
+    }
+
+    /// Walks the subtree below `root` on the target at `address`, after `after` where given,
+    /// as a page of at most `limit` bindings, [`WALK_PAGE`] by default and [`WALK_MOST`] at
+    /// most, so that no walk holds a handler without bound. The next page starts after the
+    /// last binding of this one.
+    ///
+    /// # Errors
+    /// When no target is at the address, or it gave no answer.
+    pub fn walk(
+        &self,
+        credential: Uuid,
+        address: SocketAddr,
+        root: Oid,
+        after: Option<Oid>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
+        let (target, rows) = self.target(credential, address)?;
+        let limit = limit.unwrap_or(WALK_PAGE).clamp(1, WALK_MOST);
+        let started = Instant::now();
+        let bindings = self.page(&target, rows, &root, after, limit)?;
+        Ok((bindings, started.elapsed()))
+    }
+
+    /// One answer of the target to the operation.
+    fn ask(
+        &self,
+        operation: &SnmpOperation,
+        target: &SnmpTarget,
+    ) -> Result<Vec<VarBind>, SnmpManagementError> {
+        self.port
+            .query(operation, std::slice::from_ref(target))
+            .pop()
+            .unwrap_or(Err(SnmpError::Timeout {
+                target: target.address,
+            }))
+            .map_err(SnmpManagementError::Snmp)
+    }
+
+    /// At most `limit` bindings of the subtree below `root`, after `after` where given, asked
+    /// with getBulk requests of at most `rows` rows, or getNext of SNMPv1.
+    fn page(
+        &self,
+        target: &SnmpTarget,
+        rows: usize,
+        root: &Oid,
+        after: Option<Oid>,
+        limit: usize,
+    ) -> Result<Vec<VarBind>, SnmpManagementError> {
+        let v1 = matches!(target.credential.as_ref(), SnmpCredential::V1 { .. });
+        let mut next = after
+            .filter(|a| a.starts_with(root))
+            .unwrap_or(root.clone());
+        let mut bindings: Vec<VarBind> = Vec::new();
+        while bindings.len() < limit {
+            let operation = if v1 {
+                SnmpOperation::GetNext(vec![next.clone()])
+            } else {
+                let wanted = (limit - bindings.len()).min(rows).max(1);
+                SnmpOperation::GetBulk {
+                    non_repeaters: 0,
+                    max_repetitions: u32::try_from(wanted).unwrap_or(1),
+                    oids: vec![next.clone()],
+                }
+            };
+            let answer = self.ask(&operation, target)?;
+            let before = bindings.len();
+            let mut ended = false;
+            for binding in answer {
+                ended = !binding.oid.starts_with(root)
+                    || binding.oid <= next
+                    || matches!(
+                        binding.value,
+                        SnmpValue::EndOfMibView
+                            | SnmpValue::NoSuchObject
+                            | SnmpValue::NoSuchInstance
+                    );
+                if ended {
+                    break;
+                }
+                next = binding.oid.clone();
+                bindings.push(binding);
+            }
+            if ended || bindings.len() == before {
+                break;
+            }
+        }
+        bindings.truncate(limit);
+        Ok(bindings)
+    }
+
+    /// Has the scenario poll the target `device` after `delay`, besides its schedule.
+    ///
+    /// # Errors
+    /// When the node holds no target of that UUID.
+    pub fn trigger(
+        &self,
+        scenario: Scenario,
+        device: Uuid,
+        delay: Duration,
+    ) -> Result<(), SnmpManagementError> {
+        let target = self
+            .known
+            .target(device)
+            .ok_or(SnmpManagementError::NoTarget(device))?;
+        (self.trigger)(scenario, target, delay);
+        Ok(())
+    }
+
+    /// The target at `address`, asked with its own credential, as the PHP node's poller finds
+    /// it by its address; the credential the caller names is not sent to any other address, so
+    /// no caller can have the node send a credential to an address of its choice.
+    fn target(
+        &self,
+        credential: Uuid,
+        address: SocketAddr,
+    ) -> Result<(SnmpTarget, usize), SnmpManagementError> {
+        let _ = credential;
+        let (known, own) = self
+            .known
+            .with_credentials()
+            .into_iter()
+            .find(|(t, _)| {
+                t.target
+                    .socket_addr()
+                    .unwrap_or_else(|| SocketAddr::new(t.target.address, 161))
+                    == address
+            })
+            .ok_or(SnmpManagementError::NoTargetAt(address))?;
+        let quirks = (self.quirks)(&known.target);
+        let rows = quirks
+            .max_repetitions
+            .and_then(|cap| usize::try_from(cap).ok())
+            .map_or(ROWS_PER_REQUEST, |cap| cap.min(ROWS_PER_REQUEST))
+            .max(1);
+        let target = SnmpTarget {
+            address,
+            credential: own,
+            timeout: quirks.timeout,
+        };
+        Ok((target, rows))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::Identities;
+    use crate::inventory::tests::MemoryStore;
+    use crate::snmp::{Secret, SnmpResult};
+    use crate::targets::{KnownTarget, NamedCredential};
+
+    const OWN: Uuid = Uuid::from_u128(1);
+    const FOREIGN: Uuid = Uuid::from_u128(2);
+
+    /// A device whose objects are 1.3.6.1.2.1.1.1.0 to .1.9.0, which records each credential it
+    /// was asked with.
+    #[derive(Default)]
+    struct Device(
+        Mutex<Vec<(SocketAddr, SnmpCredential)>>,
+        Mutex<Vec<(u32, Option<Duration>)>>,
+    );
+
+    fn arcs(n: u32) -> Oid {
+        Oid::new(vec![1, 3, 6, 1, 2, 1, 1, n, 0])
+    }
+
+    impl SnmpPort for Device {
+        fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+            let objects: Vec<Oid> = (1..=9).map(arcs).collect();
+            targets
+                .iter()
+                .map(|t| {
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push((t.address, t.credential.as_ref().clone()));
+                    let SnmpOperation::GetBulk {
+                        max_repetitions,
+                        oids,
+                        ..
+                    } = operation
+                    else {
+                        return Ok(Vec::new());
+                    };
+                    self.1.lock().unwrap().push((*max_repetitions, t.timeout));
+                    Ok(objects
+                        .iter()
+                        .filter(|o| **o > oids[0])
+                        .take(*max_repetitions as usize)
+                        .map(|o| VarBind {
+                            oid: o.clone(),
+                            value: SnmpValue::Integer(1),
+                        })
+                        .collect())
+                })
+                .collect()
+        }
+        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
+            Vec::new()
+        }
+        fn stop(&self) {}
+    }
+
+    fn management(device: Arc<Device>) -> SnmpManagement {
+        let store = Arc::new(MemoryStore::default());
+        let identities = Identities::default();
+        let known = Arc::new(KnownTargets::new(store.clone(), identities.clone()));
+        let community = |uuid, text: &str| NamedCredential {
+            uuid,
+            name: "a credential".into(),
+            credential: Arc::new(SnmpCredential::V2c {
+                community: Secret::new(text),
+            }),
+        };
+        known.set_credentials(vec![community(OWN, "own"), community(FOREIGN, "foreign")]);
+        known
+            .set_targets(vec![KnownTarget {
+                uuid: Uuid::from_u128(7),
+                target: "192.0.2.1:161".parse().unwrap(),
+                credential: OWN,
+                health: Health::Pending,
+            }])
+            .unwrap();
+        let inventory = Arc::new(Inventory::new(store, identities));
+        SnmpManagement::new(known, inventory, device, Box::new(|_, _, _| {}))
+    }
+
+    // The review of ticket 12: no caller has the node send a stored credential to an address of
+    // its choice; an address that is no target is refused as the PHP node refuses it, and a
+    // target is asked with its own credential whatever the caller names.
+    // Verifies: Q-4, SEC-device-access-read-only
+    #[test]
+    fn a_device_is_asked_only_at_a_known_target_with_its_own_credential() {
+        let device = Arc::new(Device::default());
+        let snmp = management(device.clone());
+        let elsewhere: SocketAddr = "198.51.100.9:161".parse().unwrap();
+        let refused = snmp.walk(OWN, elsewhere, arcs(1), None, None).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "Poller has no target for: 198.51.100.9:161"
+        );
+        let scenario = Scenario::defined("system-info").unwrap();
+        assert!(snmp.run(FOREIGN, elsewhere, &scenario).is_err());
+        assert!(device.0.lock().unwrap().is_empty(), "nothing was sent");
+        let known: SocketAddr = "192.0.2.1:161".parse().unwrap();
+        snmp.run(FOREIGN, known, &scenario).unwrap();
+        let asked = device.0.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        let SnmpCredential::V2c { community } = &asked[0].1 else {
+            panic!()
+        };
+        assert_eq!(community.expose(), "own");
+    }
+
+    // The review of ticket 12: a walk is a page of a bounded size, and the next page starts after
+    // the last binding of the one before.
+    #[test]
+    fn a_walk_returns_a_page_and_goes_on_after_its_last_binding() {
+        let snmp = management(Arc::new(Device::default()));
+        let known: SocketAddr = "192.0.2.1:161".parse().unwrap();
+        let root = Oid::new(vec![1, 3, 6, 1, 2, 1, 1]);
+        let (first, _) = snmp.walk(OWN, known, root.clone(), None, Some(4)).unwrap();
+        assert_eq!(first.len(), 4);
+        let last = first[3].oid.clone();
+        let (rest, _) = snmp
+            .walk(OWN, known, root.clone(), Some(last), None)
+            .unwrap();
+        assert_eq!(
+            rest.iter().map(|b| b.oid.clone()).collect::<Vec<_>>(),
+            (5..=9).map(arcs).collect::<Vec<_>>()
+        );
+        let (all, _) = snmp.walk(OWN, known, root, None, None).unwrap();
+        assert_eq!(all.len(), 9);
+    }
+
+    // The re-review of ticket 12: a walk asks a target with the quirks of its profile, its rows
+    // per getBulk request and its timeout, as the schedule asks it.
+    #[test]
+    fn a_walk_asks_with_the_quirks_of_the_targets_profile() {
+        let device = Arc::new(Device::default());
+        let snmp = management(device.clone()).with_quirks(Box::new(|_| Quirks {
+            max_repetitions: Some(3),
+            timeout: Some(Duration::from_secs(10)),
+            ..Quirks::default()
+        }));
+        let known: SocketAddr = "192.0.2.1:161".parse().unwrap();
+        let root = Oid::new(vec![1, 3, 6, 1, 2, 1, 1]);
+        let (all, _) = snmp.walk(OWN, known, root, None, None).unwrap();
+        assert_eq!(all.len(), 9);
+        let asked = device.1.lock().unwrap().clone();
+        assert!(asked.len() >= 3, "{asked:?}");
+        assert!(
+            asked
+                .iter()
+                .all(|(rows, timeout)| *rows <= 3 && *timeout == Some(Duration::from_secs(10))),
+            "{asked:?}"
+        );
+    }
+}

@@ -14,6 +14,7 @@ pub mod ports;
 mod run;
 pub mod snmp;
 mod snmp_collect;
+pub mod snmp_management;
 pub mod targets;
 
 pub use collect::{EventStates, Job, poll_targets, run_scenarios, run_scenarios_keeping};
