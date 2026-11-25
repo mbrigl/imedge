@@ -6,6 +6,7 @@
 //! (API-mixed-operation-compatible §8), so a Rust node writes into them in place.
 
 mod daemon;
+mod info;
 mod inventory;
 mod layout;
 mod rrdcached;
@@ -16,6 +17,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use imedge_app::MetricFileRecords;
 use imedge_app::management::{
     ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
 };
@@ -77,6 +79,42 @@ impl RrdMetricStores {
 
     pub fn stores(&self) -> &[Arc<RrdStore>] {
         &self.stores
+    }
+
+    /// Makes every store report the files it creates and deletes to `records`, then reports
+    /// the files each holds that `records` has no record of (`RrdStore::report_unreported`).
+    /// Returns how many files the stores reported.
+    ///
+    /// # Errors
+    /// When rrdcached or the state store fails for a store, naming each store that failed; the
+    /// other stores report their files all the same, and every store reports the files it
+    /// creates from here on.
+    pub fn report_to(&self, records: &Arc<MetricFileRecords>) -> io::Result<usize> {
+        for store in &self.stores {
+            store.report_to(Arc::clone(records));
+        }
+        self.report_unreported()
+    }
+
+    /// Reports the files each store holds that the state store has no record of, such as those
+    /// whose report failed; see [`Self::report_to`].
+    ///
+    /// # Errors
+    /// When rrdcached or the state store fails for a store, naming each store that failed.
+    pub fn report_unreported(&self) -> io::Result<usize> {
+        let mut reported = 0;
+        let mut failed = Vec::new();
+        for store in &self.stores {
+            match store.report_unreported() {
+                Ok(n) => reported += n,
+                Err(e) => failed.push(format!("{}: {e}", store.info().name)),
+            }
+        }
+        if failed.is_empty() {
+            Ok(reported)
+        } else {
+            Err(io::Error::other(failed.join("; ")))
+        }
     }
 
     fn store(&self, uuid: Uuid) -> Result<&RrdStore, ManagementError> {

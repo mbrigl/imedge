@@ -5,17 +5,20 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
 
+use imedge_app::MetricFileRecords;
 use imedge_app::management::{
     ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
 };
+use imedge_domain::metric_file::MetricFile;
 use imedge_domain::{Measurement, MetricKind};
 use sha1::{Digest, Sha1};
 use uuid::Uuid;
 
 use crate::daemon::{Daemon, Layout};
+use crate::info;
 use crate::inventory::{Entry, Instance, Inventory};
 use crate::layout;
 use crate::rrdcached::{Answer, RrdCached, escape};
@@ -50,6 +53,12 @@ pub struct StoreCounters {
     /// Files the store created.
     pub created: AtomicU64,
 }
+
+/// How many files a report of the files not reported yet hands the state store at once. A report
+/// holds the store's `reporting` lock across one `INFO` per file of a chunk and the transactions
+/// of the chunk, so a deletion, or the report of a file the writer just created, waits for at most
+/// one chunk.
+const REPORTED_AT_ONCE: usize = 100;
 
 /// How many files whose deletion failed a store keeps scheduled at most.
 pub const SCHEDULED_AT_MOST: usize = 10_000;
@@ -109,6 +118,12 @@ pub struct RrdStore {
     scheduled: Mutex<Vec<RrdFileEntry>>,
     pub counters: StoreCounters,
     daemon: Option<Daemon>,
+    /// Where the store reports the files it creates and deletes, once the composition root
+    /// gave it.
+    records: OnceLock<Arc<MetricFileRecords>>,
+    /// Held while the store reports files or deletes one, so that a deletion never falls between
+    /// the check that a file exists and its report.
+    reporting: Mutex<()>,
 }
 
 /// The values of one measured instance at one time, in the order they came.
@@ -141,6 +156,8 @@ impl RrdStore {
             scheduled: Mutex::new(Vec::new()),
             counters: StoreCounters::default(),
             daemon,
+            records: OnceLock::new(),
+            reporting: Mutex::new(()),
         })
     }
 
@@ -167,23 +184,56 @@ impl RrdStore {
             *connection = Some(RrdCached::connect(&self.layout.socket())?);
         }
         let client = connection.as_mut().expect("connected above");
-        let result = self.write_updates(client, &updates);
-        if result.is_err() {
-            *connection = None;
+        match self.write_updates(client, &updates) {
+            Ok((created, lost)) => {
+                // The measurements are written: a file whose report fails is reported by the
+                // next report of the unreported files, so the failure is logged and does not
+                // fail the batch.
+                if let Err(e) = self.report_lost(&lost) {
+                    eprintln!(
+                        "<4>imedge: the metric store {}: the records of {} files removed behind \
+                         its back stay in the state store: {e}",
+                        self.info.name,
+                        lost.len()
+                    );
+                }
+                if let Err(e) = self.report_created(client, &created) {
+                    eprintln!(
+                        "<4>imedge: the metric store {}: {} new files are not reported to the \
+                         state store yet: {e}",
+                        self.info.name,
+                        created.len()
+                    );
+                    *connection = None;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                *connection = None;
+                Err(e)
+            }
         }
-        result
     }
 
-    fn write_updates(&self, client: &mut RrdCached, updates: &[Update<'_>]) -> io::Result<()> {
+    /// Writes the updates; returns the files it created, and those it found removed behind its
+    /// back and dropped from the inventory.
+    fn write_updates(
+        &self,
+        client: &mut RrdCached,
+        updates: &[Update<'_>],
+    ) -> io::Result<(Vec<Entry>, Vec<Entry>)> {
         let mut inventory = lock(&self.inventory);
         let mut lines = Vec::with_capacity(updates.len());
         let mut files = Vec::with_capacity(updates.len());
+        let mut created = Vec::new();
+        let mut lost = Vec::new();
         for update in updates {
             let entry = match inventory.get(&update.instance) {
                 Some(entry) => entry.clone(),
                 None => match self.create(client, update)? {
                     Some(entry) => {
                         inventory.insert(entry.clone())?;
+                        created.push(entry.clone());
                         entry
                     }
                     None => {
@@ -221,16 +271,146 @@ impl RrdStore {
             // A file removed behind the store's back is created again with the next update.
             if message.contains("No such file")
                 && let Some(filename) = files.get(index)
+                && let Some(entry) = inventory.by_filename(filename).cloned()
             {
                 inventory.remove(filename)?;
+                lost.push(entry);
+            }
+        }
+        Ok((created, lost))
+    }
+
+    /// Removes the records of files removed behind the store's back, so that the state store
+    /// holds a record for each file of the inventory and no other; a file created again is
+    /// reported again.
+    fn report_lost(&self, lost: &[Entry]) -> io::Result<()> {
+        let Some(records) = self.records.get() else {
+            return Ok(());
+        };
+        let _reporting = lock(&self.reporting);
+        for entry in lost {
+            if lock(&self.inventory).by_filename(&entry.filename).is_none() {
+                records.deleted(self.info.uuid, &entry.instance.device, entry.uuid)?;
             }
         }
         Ok(())
     }
 
+    /// Reports the files the store created to the state store, where the composition root gave
+    /// it one.
+    fn report_created(&self, client: &mut RrdCached, created: &[Entry]) -> io::Result<()> {
+        let Some(records) = self.records.get() else {
+            return Ok(());
+        };
+        if created.is_empty() {
+            return Ok(());
+        }
+        self.report(records, client, created).map(|_| ())
+    }
+
+    /// Reports the files of `entries` that the inventory still holds, and returns how many. A
+    /// deletion waits until the report is done, so that it removes every record the report
+    /// writes, and the report leaves out a file deleted before it.
+    fn report(
+        &self,
+        records: &MetricFileRecords,
+        client: &mut RrdCached,
+        entries: &[Entry],
+    ) -> io::Result<usize> {
+        let _reporting = lock(&self.reporting);
+        let mut files = Vec::with_capacity(entries.len());
+        for entry in entries {
+            files.extend(self.describe(client, entry)?);
+        }
+        {
+            let inventory = lock(&self.inventory);
+            files.retain(|f| {
+                inventory
+                    .by_filename(&f.filename)
+                    .is_some_and(|e| e.uuid == f.uuid)
+            });
+        }
+        records.created(&files)?;
+        Ok(files.len())
+    }
+
+    /// The file of an inventory entry as its records describe it, with the facts `INFO` gives
+    /// of it; none where rrdcached knows no such file.
+    fn describe(&self, client: &mut RrdCached, entry: &Entry) -> io::Result<Option<MetricFile>> {
+        let Answer::Ok { lines, .. } =
+            client.command(&format!("INFO {}", escape(&entry.filename)))?
+        else {
+            return Ok(None);
+        };
+        let Some(mut info) = info::parse(&lines) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "INFO {}: an answer without the file's layout",
+                    entry.filename
+                ),
+            ));
+        };
+        for ds in &mut info.data_sources {
+            if let Some((_, alias)) = entry.data_sources.iter().find(|(n, _)| *n == ds.name) {
+                ds.alias.clone_from(alias);
+            }
+        }
+        Ok(Some(MetricFile {
+            uuid: entry.uuid,
+            store: self.info.uuid,
+            device: entry.instance.device.clone(),
+            metric: entry.instance.metric.clone(),
+            instance: entry.instance.instance.clone(),
+            tags: entry.tags.clone(),
+            filename: entry.filename.clone(),
+            step: info.step,
+            format_version: info.format_version,
+            header_size: info.header_size,
+            data_sources: info.data_sources,
+            archives: info.archives,
+        }))
+    }
+
+    /// Makes the store report the files it creates and deletes to `records`; the first records
+    /// given stay.
+    pub fn report_to(&self, records: Arc<MetricFileRecords>) {
+        let _ = self.records.set(records);
+    }
+
+    /// Reports the files of the inventory that the state store holds no record of, such as
+    /// those created before the store reported its files, or whose report failed. Returns how
+    /// many files it reported; once every file is reported, none. A store not reporting yet
+    /// reports nothing.
+    ///
+    /// # Errors
+    /// When rrdcached or the state store fails; the files not reported yet are reported by the
+    /// next call.
+    pub fn report_unreported(&self) -> io::Result<usize> {
+        let Some(records) = self.records.get() else {
+            return Ok(0);
+        };
+        let entries: Vec<Entry> = lock(&self.inventory).entries().cloned().collect();
+        let mut unreported = Vec::new();
+        for entry in entries {
+            if !records.reported(self.info.uuid, &entry.instance.device, entry.uuid)? {
+                unreported.push(entry);
+            }
+        }
+        if unreported.is_empty() {
+            return Ok(0);
+        }
+        let mut client = RrdCached::connect(&self.layout.socket())?;
+        let mut reported = 0;
+        for chunk in unreported.chunks(REPORTED_AT_ONCE) {
+            reported += self.report(records, &mut client, chunk)?;
+        }
+        Ok(reported)
+    }
+
     /// Creates the file of a new instance. `None` where rrdcached refused it.
     fn create(&self, client: &mut RrdCached, update: &Update<'_>) -> io::Result<Option<Entry>> {
-        let uuid = file_uuid(&update.instance);
+        let uuid = file_uuid(self.info.uuid, &update.instance);
         let filename = layout::filename(uuid);
         let mut data_sources: Vec<(String, String)> = Vec::new();
         let mut definitions = Vec::new();
@@ -342,6 +522,8 @@ impl RrdStore {
         ))
     }
 
+    /// Deletes the file and its record in the state store; a file whose record cannot be
+    /// deleted stays in the inventory, so that its deletion can be tried again.
     pub fn delete(&self, file: &str) -> Result<(), ManagementError> {
         let path = self.path_of(file)?;
         let _ = self.forget(file);
@@ -349,6 +531,13 @@ impl RrdStore {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(ManagementError::Refused(format!("{}: {e}", path.display()))),
+        }
+        let _reporting = lock(&self.reporting);
+        let entry = lock(&self.inventory).by_filename(file).cloned();
+        if let (Some(records), Some(entry)) = (self.records.get(), entry) {
+            records
+                .deleted(self.info.uuid, &entry.instance.device, entry.uuid)
+                .map_err(|e| ManagementError::Refused(format!("the state store: {e}")))?;
         }
         lock(&self.inventory)
             .remove(file)
@@ -490,11 +679,15 @@ fn number(verb: &str, lines: &[String]) -> Result<i64, ManagementError> {
         .ok_or_else(|| ManagementError::Refused(format!("{verb}: rrdcached answered {lines:?}")))
 }
 
-/// The UUID of the file of an instance: the same for the same instance, so that a file created
-/// before its instance reached the inventory is found again.
-fn file_uuid(instance: &Instance) -> Uuid {
+/// The UUID of the file of an instance in the store `store`: the same for the same instance, so
+/// that a file created before its instance reached the inventory is found again, and another in
+/// another store, so that two nodes that measure the same address, each with its own store, name
+/// their files apart where a hub keeps the files of all nodes. A file the inventory holds keeps
+/// the UUID it records.
+fn file_uuid(store: Uuid, instance: &Instance) -> Uuid {
     let mut hash = Sha1::new();
     hash.update(FILE_NAMESPACE.as_bytes());
+    hash.update(store.as_bytes());
     hash.update(instance.device.as_bytes());
     hash.update([0]);
     hash.update(instance.metric.as_bytes());
@@ -574,5 +767,26 @@ mod confinement {
         ] {
             assert!(confined(refused).is_err(), "{refused}");
         }
+    }
+}
+
+#[cfg(test)]
+mod naming {
+    use super::*;
+
+    // The review of ticket 31: the PHP hub keys every node's files by their UUID, so two nodes
+    // that measure one address must not derive the same.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn two_stores_name_the_file_of_one_instance_apart() {
+        let instance = Instance {
+            device: "10.0.0.1:161".into(),
+            metric: "if_traffic".into(),
+            instance: Some("1".into()),
+        };
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        assert_eq!(file_uuid(a, &instance), file_uuid(a, &instance));
+        assert_ne!(file_uuid(a, &instance), file_uuid(b, &instance));
     }
 }

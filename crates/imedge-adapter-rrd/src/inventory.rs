@@ -109,6 +109,16 @@ impl Inventory {
         self.entries.get(instance)
     }
 
+    /// The file of that name.
+    pub fn by_filename(&self, filename: &str) -> Option<&Entry> {
+        self.entries.values().find(|e| e.filename == filename)
+    }
+
+    /// Every file the inventory holds.
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.values()
+    }
+
     /// Records a file, replacing the one of its instance.
     pub fn insert(&mut self, entry: Entry) -> io::Result<()> {
         self.file
