@@ -2,6 +2,7 @@
 //! pure utility crates (ARC-hexagonal-ports-adapters §3); adapter crates implement its ports.
 
 mod collect;
+pub mod discovery;
 pub mod identities;
 pub mod inventory;
 pub mod management;

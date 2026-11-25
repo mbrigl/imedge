@@ -3,7 +3,9 @@
 
 use std::io;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
 
 use imedge_domain::{
     Change, Event, Fields, InventoryRecord, Measurement, RawValues, RecordUpdate, Request,
@@ -11,7 +13,7 @@ use imedge_domain::{
 };
 use uuid::Uuid;
 
-use crate::snmp::{SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget};
+use crate::snmp::{Secret, SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget, VarBind};
 
 pub use crate::management::MetricStoreManagement;
 
@@ -85,6 +87,73 @@ pub trait SnmpPort: Send + Sync {
     /// Tells the port that the node stops: a query in flight ends at once, and every target it
     /// did not finish returns `SnmpError::Stopped`.
     fn stop(&self);
+}
+
+/// How a sweep of discovery sends: `burst` requests at once, then a pause, and after the last a
+/// wait for late answers; each to the port `port`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pacing {
+    pub burst: usize,
+    pub pause: Duration,
+    pub tail: Duration,
+    pub port: u16,
+}
+
+/// Where a sweep stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SweepState {
+    Pending,
+    Running,
+    Finished,
+    Aborted,
+    Failed,
+}
+
+/// What a sweep has done: its state, when it started and ended sending on the wall clock, in
+/// milliseconds since the epoch, how long it sent, and how many requests and bytes it sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SweepProgress {
+    pub state: SweepState,
+    pub started_ms: Option<u64>,
+    pub ended_ms: Option<u64>,
+    pub duration_ms: u64,
+    pub sent: u64,
+    pub bytes: u64,
+}
+
+/// A sweep of discovery that runs.
+pub trait Sweep: Send + Sync {
+    /// Its number: the UDP port it sends from and hears the answers on.
+    fn id(&self) -> u32;
+
+    fn progress(&self) -> SweepProgress;
+
+    /// Stops the sweep; false where it no longer ran.
+    fn stop(&self) -> bool;
+}
+
+/// The address a sweep cannot ask, such as a line of a seed that is no address.
+pub type SweepAddress = Result<IpAddr, String>;
+
+/// Where a sweep hands the answer of an address: its address and its variable bindings.
+pub type Answered = Box<dyn Fn(SocketAddr, Vec<VarBind>) + Send + Sync>;
+
+/// The sweep of discovery: one SNMP get of the objects of discovery to each address, sent without
+/// waiting for answers, at the pace given, from one UDP socket that hears every answer. It only
+/// reads (SEC-device-access-read-only).
+pub trait DiscoveryPort: Send + Sync {
+    /// Starts a sweep of `addresses` with the community `community`, which hands each answer to
+    /// `answered`. An address that is an error fails the sweep where it comes.
+    ///
+    /// # Errors
+    /// When no socket can be opened.
+    fn sweep(
+        &self,
+        community: &Secret,
+        addresses: Box<dyn Iterator<Item = SweepAddress> + Send>,
+        pacing: Pacing,
+        answered: Answered,
+    ) -> io::Result<Arc<dyn Sweep>>;
 }
 
 /// The state store (DAT-embedded-store-replaces-redis): the inventory records of each target and
