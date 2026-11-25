@@ -16,7 +16,7 @@ use imedge_app::management::{ChangeStream, MetricStoreInfo, MetricStoreManagemen
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
 use imedge_app::ports::StateStore;
-use imedge_app::{Inventory, Job, MetricQueue, RunError, WriterCounters};
+use imedge_app::{Inventory, Job, MetricFileRecords, MetricQueue, RunError, WriterCounters};
 use imedge_domain::{NodeRole, Schedule};
 
 use crate::config::Config;
@@ -64,6 +64,10 @@ pub enum NodeError {
     Run(#[from] RunError),
 }
 
+/// How often the metric stores report again the RRD files whose report failed: the files the
+/// state store holds a record of cost a read each.
+const REPORT_RETRY: Duration = Duration::from_secs(300);
+
 /// How many measurements the queue to the metric store holds before it drops further ones.
 const QUEUED_MEASUREMENTS: usize = 100_000;
 
@@ -101,8 +105,9 @@ impl<S: EventSink> EventSink for CountingSink<S> {
 /// metric stores of the configuration with the compat RPC on the local socket, the peer links of
 /// the section [mesh], over which the compat RPC calls other nodes, the state store, and on an
 /// edge node the collectors of its scenarios, whose measurements go through the queue to the
-/// metric store, their inventory records to the state store, and the events to the journal. Runs the node until it is asked to stop. The
-/// configuration has passed `Config::load`, so this build carries its role.
+/// metric store, their inventory records to the state store, and the events to the journal; the
+/// metric stores report their RRD files to the state store. Runs the node until it is asked to
+/// stop. The configuration has passed `Config::load`, so this build carries its role.
 pub fn run(config: &Config) -> Result<(), NodeError> {
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
@@ -115,6 +120,9 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         .checking_health(&scenarios)
         .map_err(NodeError::StateStore)?;
     let stores = Arc::new(open_metric_stores(config)?);
+    // The metric stores report their RRD files to the state store, so that the change stream
+    // carries them.
+    let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
     let info = Arc::new(node_info(config, crate::peer_links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
     let written = WriterCounters::default();
@@ -175,6 +183,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         });
         let stats =
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
+        s.spawn(|| report_files(&stores, &files, &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let scheduler = s.spawn(|| {
             imedge_app::run_scenarios(
@@ -204,6 +213,42 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         result
     })?;
     Ok(())
+}
+
+/// Makes the metric stores report their RRD files to the state store, those not reported yet
+/// at once, beside the writer, and again every [`REPORT_RETRY`] until the node stops.
+fn report_files(stores: &RrdMetricStores, files: &Arc<MetricFileRecords>, stopping: &AtomicBool) {
+    stores
+        .report_to(files)
+        .map_or_else(log_unreported, log_reported);
+    every(REPORT_RETRY, stopping, || {
+        stores
+            .report_unreported()
+            .map_or_else(log_unreported, log_reported);
+    });
+}
+
+fn log_reported(reported: usize) {
+    if reported > 0 {
+        eprintln!("<6>imedge: {reported} RRD files reported to the state store");
+    }
+}
+
+fn log_unreported(e: std::io::Error) {
+    eprintln!("<4>imedge: the RRD files are not all reported to the state store: {e}");
+}
+
+/// Runs `task` every `interval` until the node stops.
+fn every(interval: Duration, stopping: &AtomicBool, mut task: impl FnMut()) {
+    let mut next = Instant::now() + interval;
+    while !stopping.load(Ordering::Acquire) {
+        if Instant::now() < next {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        next += interval;
+        task();
+    }
 }
 
 /// What the node is as it starts: its identity and role, the host it runs on, the addresses it
@@ -391,6 +436,26 @@ fn collector_jobs(_: &Config) -> Result<Vec<Job>, NodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The review of ticket 31: a failed report of RRD files is tried again while the node runs.
+    #[test]
+    fn a_task_runs_every_interval_until_the_node_stops() {
+        let interval = Duration::from_millis(50);
+        let stopping = AtomicBool::new(false);
+        let mut runs = Vec::new();
+        let start = Instant::now();
+        // The task asks the node to stop at its third run; no run comes after.
+        every(interval, &stopping, || {
+            runs.push(start.elapsed());
+            if runs.len() == 3 {
+                stopping.store(true, Ordering::Release);
+            }
+        });
+        assert_eq!(runs.len(), 3);
+        for (n, at) in runs.iter().enumerate() {
+            assert!(*at >= interval * (n as u32 + 1), "run {n} at {at:?}");
+        }
+    }
 
     // Verifies: ARC-roles-by-composition
     #[test]
