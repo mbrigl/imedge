@@ -108,6 +108,54 @@ pub fn confined(command: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Drops each `--daemon` whose address is empty from an rrdtool command: `--daemon ''`,
+/// `--daemon ""`, `--daemon=''`, `--daemon=""`, and `--daemon=`. rrdtool reads the files of such
+/// a command without any rrdcached; Icinga Web 2 asks so for the previews of a file's data
+/// sources. The store's own rrdcached serves the command instead, so it still reaches no daemon
+/// but the store's own. Every other word keeps its place and its blanks. Words split at blanks
+/// without regard to quotes, as [`confined`] reads them, so a quoted text such as a `--title` that
+/// holds the words `--daemon ''` loses them too.
+fn without_empty_daemon(command: &str) -> String {
+    const EMPTY: [&str; 2] = ["''", "\"\""];
+    let mut words = Vec::new();
+    let mut start = None;
+    for (at, c) in command.char_indices().chain([(command.len(), ' ')]) {
+        match (c.is_whitespace(), start) {
+            (true, Some(from)) => {
+                words.push((from, at));
+                start = None;
+            }
+            (false, None) => start = Some(at),
+            _ => {}
+        }
+    }
+    let word = |i: usize| words.get(i).map(|&(from, to)| &command[from..to]);
+    let mut kept = String::with_capacity(command.len());
+    let (mut copied, mut i) = (0, 0);
+    while let Some(current) = word(i) {
+        let dropped = if current == "--daemon" && word(i + 1).is_some_and(|w| EMPTY.contains(&w)) {
+            2
+        } else if current
+            .strip_prefix("--daemon=")
+            .is_some_and(|value| value.is_empty() || EMPTY.contains(&value))
+        {
+            1
+        } else {
+            0
+        };
+        if dropped > 0 {
+            let before = if i == 0 { 0 } else { words[i - 1].1 };
+            kept.push_str(&command[copied..before]);
+            copied = words[i + dropped - 1].1;
+            i += dropped;
+        } else {
+            i += 1;
+        }
+    }
+    kept.push_str(&command[copied..]);
+    kept
+}
+
 /// One metric store.
 pub struct RrdStore {
     info: MetricStoreInfo,
@@ -632,9 +680,10 @@ impl RrdStore {
                 verbs.join(" or ")
             )));
         }
-        confined(command).map_err(ManagementError::Refused)?;
+        let command = without_empty_daemon(command);
+        confined(&command).map_err(ManagementError::Refused)?;
         self.rrdtool
-            .run(command, &self.layout.data(), &self.layout.socket())
+            .run(&command, &self.layout.data(), &self.layout.socket())
             .map_err(|f| ManagementError::Refused(f.0))
     }
 
@@ -824,6 +873,44 @@ mod confinement {
             "xport DEF:a=a.rrd:ds:AVERAGE:daemon=unix\\:/x XPORT:a",
         ] {
             assert!(confined(refused).is_err(), "{refused}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod empty_daemon {
+    use super::{confined, without_empty_daemon};
+
+    // Ticket 32: the data sources view of Icinga Web 2 asks for its previews with
+    // `--daemon ''`, which the confinement refused; it asks for no daemon at all, so the store's
+    // own rrdcached serves it instead.
+    // Verifies: API-icinga-via-compat-adapter, SEC-mtls-node-identity-roles
+    #[test]
+    fn an_empty_daemon_is_dropped_and_any_other_kept() {
+        for (asked, run) in [
+            (
+                "graph - --only-graph --daemon '' --start 1 DEF:a=a.rrd:ds:AVERAGE",
+                "graph - --only-graph --start 1 DEF:a=a.rrd:ds:AVERAGE",
+            ),
+            ("graph - --daemon \"\" --start 1", "graph - --start 1"),
+            ("graph - --daemon='' --start 1", "graph - --start 1"),
+            ("graph - --daemon= --start 1", "graph - --start 1"),
+            (
+                "graphv - --title 'a  b' --daemon ''",
+                "graphv - --title 'a  b'",
+            ),
+            ("graph - --start 1 --daemon ''", "graph - --start 1"),
+        ] {
+            assert_eq!(without_empty_daemon(asked), run, "{asked}");
+            assert_eq!(confined(&without_empty_daemon(asked)), Ok(()), "{asked}");
+        }
+        for kept in [
+            "graphv - --daemon unix:/run/other.sock",
+            "graphv - --daemon '' unix:/run/other.sock --daemon=unix:/x",
+            "graphv - --daemon",
+            "graphv - '--daemon' x",
+        ] {
+            assert!(confined(&without_empty_daemon(kept)).is_err(), "{kept}");
         }
     }
 }

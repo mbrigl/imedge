@@ -297,6 +297,24 @@ fn rrdtool_commands(stores: &imedge_adapter_rrd::RrdMetricStores, file: &str, mi
     let image = String::from_utf8_lossy(&graph.output);
     assert!(image.starts_with("graph_left = "), "{image}");
     assert!(image.contains("image = BLOB_SIZE:") && image.contains("<svg"));
+    // Ticket 32: the data sources view of Icinga Web 2 asks for its previews without rrdcached;
+    // the store serves them from its own.
+    let preview = stores
+        .graph(
+            STORE,
+            &format!("graphv - --only-graph --daemon '' --start {start} --end {end} --imgformat SVG --width 200 --height 80 DEF:a={file}:load:AVERAGE LINE1:a#1f77b4"),
+        )
+        .unwrap();
+    assert!(String::from_utf8_lossy(&preview.output).contains("<svg"));
+    assert!(
+        refused(stores.graph(
+            STORE,
+            &format!(
+                "graphv - --daemon unix:/x --start {start} DEF:a={file}:load:AVERAGE LINE1:a#1f77b4"
+            )
+        ))
+        .contains("names a daemon")
+    );
     assert_eq!(
         refused(stores.graph(STORE, "graphv - --start")),
         "ERROR: option requires argument -- 'start'"
