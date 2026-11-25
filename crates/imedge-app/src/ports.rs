@@ -189,6 +189,16 @@ pub trait StateStore: Send + Sync {
     /// already holds of this node, but no further than a minute ahead of the clock.
     fn start_above(&self, position: StreamPosition) -> io::Result<()>;
 
+    /// Stores the records of the update as a reader of the change stream already holds them: each
+    /// record is written in one transaction, without an entry in the change stream, such as the
+    /// records of the RRD files of a PHP node that this node replaces, which the hub holds
+    /// already (OPS-edges-switch-one-by-one §2). A later update compares with them as with any
+    /// record. A store that keeps no records refuses it.
+    fn adopt(&self, update: &RecordUpdate) -> io::Result<()> {
+        let _ = update;
+        Err(unsupported("adopt records"))
+    }
+
     /// Deletes every record of the target in one transaction, each with its entry in the change
     /// stream, such as those of a target named by a derived UUID once it is named by its own.
     /// Returns the changes once they are durable. A store that keeps no targets refuses it.

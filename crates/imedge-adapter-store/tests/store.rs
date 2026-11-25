@@ -382,6 +382,35 @@ fn an_update_removes_single_records_by_type_and_key() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// Ticket 21: the records of a PHP node's RRD files, which the hub holds already, are adopted
+// without an entry in the change stream, and a later update compares with them.
+// Verifies: DAT-embedded-store-replaces-redis, OPS-edges-switch-one-by-one
+#[test]
+fn adopted_records_write_no_entry_and_a_later_update_compares_with_them() {
+    let dir = dir("adopt");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    let target = Uuid::from_u128(1);
+    let mut adopted = walk(target, vec![interface(1, "up"), interface(2, "up")]);
+    adopted.complete.clear();
+    store.adopt(&adopted).unwrap();
+    assert!(store.after(StreamPosition::ZERO, 10).unwrap().is_empty());
+    assert_eq!(
+        store
+            .record(target, "interface_status", STATUS, &interface(2, "up").key)
+            .unwrap(),
+        Some(interface(2, "up"))
+    );
+    let same = walk(target, vec![interface(1, "up"), interface(2, "up")]);
+    assert!(store.apply(&same).unwrap().is_empty(), "nothing changed");
+    let changed = walk(target, vec![interface(1, "down")]);
+    let changes = store.apply(&changed).unwrap();
+    assert_eq!(
+        actions(&changes),
+        [(ChangeAction::Update, 1), (ChangeAction::Delete, 2)]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // The re-review of ticket 31: a writer orders what a reader finds by the order of its records,
 // such as a definition before the file that names it.
 // Verifies: DAT-embedded-store-replaces-redis

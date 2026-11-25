@@ -248,6 +248,23 @@ impl StateStore for RedbStateStore {
         Ok(changes)
     }
 
+    fn adopt(&self, update: &RecordUpdate) -> io::Result<()> {
+        let txn = self.db.begin_write().map_err(io_error)?;
+        {
+            let mut records = txn.open_table(RECORDS).map_err(io_error)?;
+            for record in &update.records {
+                let key = record_key(update.target, &record.kind, update.scenario, &record.key);
+                let (sum, encoded) = encode_record(record);
+                let mut value = sum.to_vec();
+                value.extend_from_slice(&encoded);
+                records
+                    .insert(key.as_str(), value.as_slice())
+                    .map_err(io_error)?;
+            }
+        }
+        txn.commit().map_err(io_error)
+    }
+
     fn records(&self, target: Uuid, kind: &str) -> io::Result<Vec<InventoryRecord>> {
         let txn = self.read()?;
         let records = txn.open_table(RECORDS).map_err(io_error)?;
