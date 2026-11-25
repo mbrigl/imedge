@@ -203,8 +203,8 @@ impl StateStore for RedbStateStore {
 type Plan = Vec<(Option<InventoryRecord>, Option<InventoryRecord>)>;
 
 /// The changes `update` makes to the stored records, in the order of its records, then the
-/// deletions in the order of their keys. A record whose checksum equals the stored one is
-/// unchanged and decoded no further.
+/// deletions of its complete types in the order of their keys, then those of its removed
+/// records. A record whose checksum equals the stored one is unchanged and decoded no further.
 fn plan(
     records: &impl ReadableTable<&'static str, &'static [u8]>,
     update: &RecordUpdate,
@@ -232,9 +232,17 @@ fn plan(
             .map_err(io_error)?
         {
             let (key, value) = entry.map_err(io_error)?;
-            if yielded.contains(key.value()) {
+            if !yielded.insert(key.value().to_owned()) {
                 continue;
             }
+            plan.push((Some(decode_stored(value.value())?), None));
+        }
+    }
+    for (kind, key) in &update.removed {
+        let key = record_key(update.target, kind, update.scenario, key);
+        if yielded.insert(key.clone())
+            && let Some(value) = records.get(key.as_str()).map_err(io_error)?
+        {
             plan.push((Some(decode_stored(value.value())?), None));
         }
     }

@@ -92,10 +92,13 @@ pub trait SnmpPort: Send + Sync {
 pub trait StateStore: Send + Sync {
     /// Applies the records of one poll in one transaction: a record that is new is created, one
     /// whose fields changed is updated, and one of a type the poll yielded in full that it did not
-    /// yield again is deleted, each with its entry in the change stream. A record belongs to the
+    /// yield again is deleted, and so is a record the update removes by its type and key, each
+    /// with its entry in the change stream. A record belongs to the
     /// scenario that yielded it: two scenarios that yield records of one type and key keep one
     /// each, and neither updates nor deletes the other's. Returns the changes once they are
-    /// durable; an unchanged record writes nothing.
+    /// durable; an unchanged record writes nothing. The changes of the update's records take
+    /// positions in the order of its records, before those of its deletions, so that a writer
+    /// orders what a reader finds, such as a definition before the file that names it.
     fn apply(&self, update: &RecordUpdate) -> io::Result<Vec<Change>>;
 
     /// At most `count` entries after `position`, in the order of the stream.

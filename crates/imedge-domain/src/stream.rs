@@ -146,6 +146,9 @@ pub struct RecordUpdate {
     /// deleted. A type the poll yielded no record of is never among them, so that a poll that
     /// found an empty table deletes nothing, as the PHP node does.
     pub complete: Vec<String>,
+    /// The records of the target and scenario the update removes, by type and key, such as the
+    /// record of a file its store deleted; a key that holds no record removes nothing.
+    pub removed: Vec<(String, Fields)>,
 }
 
 #[cfg(test)]

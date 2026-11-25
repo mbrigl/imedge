@@ -46,6 +46,7 @@ fn walk(target: Uuid, records: Vec<InventoryRecord>) -> RecordUpdate {
             vec!["interface_status".into()]
         },
         records,
+        removed: Vec::new(),
     }
 }
 
@@ -348,4 +349,63 @@ fn no_acknowledged_change_is_lost_when_the_process_is_killed() {
     }
     assert!(acked.len() > 100);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Ticket 31: a metric store removes the record of one deleted file and leaves its others.
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn an_update_removes_single_records_by_type_and_key() {
+    let dir = dir("removed");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    let target = Uuid::from_u128(1);
+    let mut created = walk(target, vec![interface(1, "up"), interface(2, "up")]);
+    created.complete.clear();
+    store.apply(&created).unwrap();
+    let removed = RecordUpdate {
+        target,
+        scenario: STATUS,
+        records: Vec::new(),
+        complete: Vec::new(),
+        removed: vec![
+            ("interface_status".into(), interface(1, "up").key),
+            ("interface_status".into(), interface(7, "up").key),
+        ],
+    };
+    let changes = store.apply(&removed).unwrap();
+    assert_eq!(actions(&changes), [(ChangeAction::Delete, 1)]);
+    assert_eq!(changes[0].previous, Some(interface(1, "up")));
+    assert!(store.apply(&removed).unwrap().is_empty(), "removed once");
+    let kept = store
+        .record(target, "interface_status", STATUS, &interface(2, "up").key)
+        .unwrap();
+    assert_eq!(kept, Some(interface(2, "up")));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The re-review of ticket 31: a writer orders what a reader finds by the order of its records,
+// such as a definition before the file that names it.
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn the_changes_of_an_update_take_positions_in_the_order_of_its_records() {
+    let dir = dir("order");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    let target = Uuid::from_u128(1);
+    let mut update = walk(
+        target,
+        vec![interface(3, "up"), interface(1, "up"), interface(2, "up")],
+    );
+    update.complete.clear();
+    let changes = store.apply(&update).unwrap();
+    assert_eq!(
+        actions(&changes),
+        [
+            (ChangeAction::Create, 3),
+            (ChangeAction::Create, 1),
+            (ChangeAction::Create, 2)
+        ]
+    );
+    assert!(changes.windows(2).all(|w| w[0].position < w[1].position));
+    let read: Vec<_> = store.after(StreamPosition::ZERO, 10).unwrap();
+    assert_eq!(actions(&read), actions(&changes));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

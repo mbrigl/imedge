@@ -464,6 +464,7 @@ fn switch_changes(dir: &std::path::Path) -> Arc<ChangeStream> {
             scenario: scenario.uuid,
             complete: scenario.complete(&records),
             records,
+            removed: Vec::new(),
         };
         assert!(!store.apply(&update).unwrap().is_empty(), "{name}");
     }

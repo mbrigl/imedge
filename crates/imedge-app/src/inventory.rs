@@ -142,6 +142,7 @@ impl Inventory {
             scenario: scenario.uuid,
             complete: scenario.complete(&records),
             records,
+            removed: Vec::new(),
         };
         self.store.apply(&update)
     }
@@ -223,6 +224,17 @@ pub(crate) mod tests {
             for key in gone {
                 let old = records.remove(&key).unwrap();
                 change(ChangeAction::Delete, Some(old), None);
+            }
+            for (kind, key) in &update.removed {
+                let id = (
+                    update.target,
+                    kind.clone(),
+                    update.scenario,
+                    format!("{key:?}"),
+                );
+                if let Some(old) = records.remove(&id) {
+                    change(ChangeAction::Delete, Some(old), None);
+                }
             }
             Ok(changes)
         }
