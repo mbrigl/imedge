@@ -1,6 +1,7 @@
 //! The program `imedge`: runs the node, creates a configuration, imports one of a PHP node,
-//! keeps the PHP node's certificate commands for the node's own key and certificates, and calls a
-//! method of a running node over its local socket, as the PHP node's `rpc` command does.
+//! switches a PHP edge node to this node, keeps the PHP node's certificate commands for the
+//! node's own key and certificates, and calls a method of a running node over its local socket,
+//! as the PHP node's `rpc` command does.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -10,7 +11,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::{composition, import_php, peer_links};
+use imedge_node::{composition, import_php, migrate_php, peer_links};
 
 #[derive(Parser)]
 #[command(name = "imedge", version, about = "The IMEdge node")]
@@ -50,6 +51,34 @@ enum Command {
         /// The node role; derived from the features by default.
         #[arg(long)]
         role: Option<NodeRole>,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Switch a stopped PHP edge node to this node: import its configuration and certificate,
+    /// take over the RRD files of its metric stores, and start the change stream above the
+    /// PHP node's last position. The PHP node's files stay as they are.
+    MigratePhp {
+        /// The home directory of the PHP node's user.
+        #[arg(long, default_value = import_php::DEFAULT_HOME)]
+        home: PathBuf,
+        /// An environment file of the PHP node's unit, read for IMEDGE_SOCKET; repeatable. By
+        /// default /etc/default/imedge and /etc/sysconfig/imedge.
+        #[arg(long = "env-file")]
+        env_files: Vec<PathBuf>,
+        /// The node role; derived from the features by default.
+        #[arg(long)]
+        role: Option<NodeRole>,
+        /// The node UUID of the hub at an address the PHP node connects to, as ADDRESS=UUID;
+        /// one for each address.
+        #[arg(long = "peer", value_parser = parse_peer)]
+        peers: Vec<(String, uuid::Uuid)>,
+        /// Where the node's key, certificate, and the hub's CA certificate go; `pki` in the
+        /// home directory by default, the node's default with the PHP node's home.
+        #[arg(long)]
+        pki: Option<PathBuf>,
+        /// The program that loads the PHP node's Redis dumps.
+        #[arg(long = "redis-server", default_value = "redis-server")]
+        redis_server: PathBuf,
         #[command(flatten)]
         output: Output,
     },
@@ -142,17 +171,32 @@ fn run(command: Command) -> Result<(), String> {
             role,
             output,
         } => {
-            let env_files = if env_files.is_empty() {
-                import_php::DEFAULT_ENV_FILES
-                    .iter()
-                    .map(PathBuf::from)
-                    .collect()
-            } else {
-                env_files
+            let options = import_php::ImportOptions {
+                env_files: env_files_or_default(env_files),
+                role,
             };
-            let options = import_php::ImportOptions { env_files, role };
             let config = import_php::import(&home, &options).map_err(|e| e.to_string())?;
             write_output(&output, &config.to_toml())
+        }
+        Command::MigratePhp {
+            home,
+            env_files,
+            role,
+            peers,
+            pki,
+            redis_server,
+            output,
+        } => {
+            let options = migrate_php::MigrateOptions {
+                import: import_php::ImportOptions {
+                    env_files: env_files_or_default(env_files),
+                    role,
+                },
+                peers: peers.into_iter().collect(),
+                pki: pki.unwrap_or_else(|| home.join("pki")),
+                redis_server,
+            };
+            migrate(&home, &options, &output)
         }
         Command::Csr { config } => {
             let request = peer_links::csr(&load(&config)?)?;
@@ -183,6 +227,63 @@ fn run(command: Command) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+fn env_files_or_default(env_files: Vec<PathBuf>) -> Vec<PathBuf> {
+    if env_files.is_empty() {
+        import_php::DEFAULT_ENV_FILES
+            .iter()
+            .map(PathBuf::from)
+            .collect()
+    } else {
+        env_files
+    }
+}
+
+/// An address and the node UUID of the hub there, from ADDRESS=UUID.
+fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
+    let (address, uuid) = text
+        .rsplit_once('=')
+        .ok_or_else(|| format!("'{text}' is not ADDRESS=UUID"))?;
+    let uuid = uuid
+        .parse()
+        .map_err(|e| format!("'{uuid}' is no UUID: {e}"))?;
+    Ok((address.to_owned(), uuid))
+}
+
+/// Migrates the PHP node under `home`, checking the configuration before anything is written
+/// and writing it last, once its key, certificate, CA, state store, and RRD files are in place.
+fn migrate(
+    home: &Path,
+    options: &migrate_php::MigrateOptions,
+    output: &Output,
+) -> Result<(), String> {
+    let config = migrate_php::configuration(home, options)?;
+    let text = config.to_toml();
+    let named = output
+        .output
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("<standard output>"));
+    if output.output.as_ref().is_some_and(|p| p.exists()) {
+        return Err(format!("{} exists; it is never replaced", named.display()));
+    }
+    Config::parse(&text, &named).map_err(|e| e.to_string())?;
+    let migrated = migrate_php::migrate(home, &config, options)?;
+    write_output(output, &text)?;
+    for warning in &migrated.warnings {
+        eprintln!("<4>imedge: {warning}");
+    }
+    match migrated.stream_above {
+        Some(position) => eprintln!("imedge: the change stream starts above {position}"),
+        None => eprintln!("imedge: the PHP node had no change stream"),
+    }
+    for (store, files) in &migrated.files {
+        eprintln!(
+            "imedge: the metric store {} keeps {files} RRD files of the PHP node",
+            store.display()
+        );
+    }
+    Ok(())
 }
 
 fn load(path: &Path) -> Result<Config, String> {

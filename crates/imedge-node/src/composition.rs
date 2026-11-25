@@ -435,7 +435,7 @@ fn node_info(config: &Config, listening: Vec<String>) -> NodeInfo {
 }
 
 /// The metric stores of the configuration, each with its rrdcached started.
-fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, NodeError> {
+pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, NodeError> {
     let entries = config
         .metric_store_entries()
         .map_err(NodeError::MetricStores)?;
