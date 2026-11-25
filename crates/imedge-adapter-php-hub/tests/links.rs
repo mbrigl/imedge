@@ -603,3 +603,78 @@ async fn the_change_stream_is_served_beside_another_namespace_node() {
         .unwrap();
     assert_eq!(refused.unwrap_err().code, CALL_REFUSED);
 }
+
+// Ticket 12: the hub hands the node its credentials and targets over the link, beside another
+// adapter's namespace `snmp`; a peer that is not one of the node's own hubs is refused them.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn the_nodes_own_hub_alone_hands_it_credentials_and_targets() {
+    use imedge_app::Identities;
+    use imedge_app::ports::StateStore;
+    use imedge_app::targets::KnownTargets;
+    use imedge_domain::{Change, Fields, InventoryRecord, RecordUpdate, StreamPosition};
+
+    struct Empty;
+    impl StateStore for Empty {
+        fn apply(&self, _: &RecordUpdate) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn after(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn before(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &Fields,
+        ) -> std::io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, _: StreamPosition) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn forget_target(&self, _: Uuid) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+    }
+
+    let known = Arc::new(KnownTargets::new(Arc::new(Empty), Identities::default()));
+    let (a, b, c) = (node(A), node(B), node(C));
+    a.serve_snmp_targets(known.clone(), vec![B]);
+    a.offer("snmp", Role::Peer, Arc::new(OtherNode));
+    join(&a, &b, &[Role::Peer]).await;
+    join(&a, &c, &[Role::Peer]).await;
+    let credentials = json!({"credentials": [{
+        "credential_name": "public", "credential_uuid": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a01",
+        "security_level": "noAuthNoPriv", "security_name": "public", "snmp_version": "2c"
+    }]});
+    let targets = json!({"targets": {"7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03": {
+        "address": "127.0.0.1:26301", "capabilities": [],
+        "credentialUuid": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a01",
+        "identifier": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03", "state": "pending"
+    }}});
+    let refused = c
+        .call(A, "snmp.setCredentials", credentials.clone())
+        .await
+        .unwrap();
+    assert_eq!(refused.unwrap_err().code, CALL_REFUSED);
+    for (method, params) in [
+        ("snmp.setCredentials", credentials),
+        ("snmp.setKnownTargets", targets),
+    ] {
+        let answer = b.call(A, method, params).await.unwrap();
+        assert_eq!(answer.unwrap(), json!(true), "{method}");
+    }
+    assert_eq!(known.with_credentials().len(), 1);
+    assert_eq!(known.targets()[0].target.to_string(), "127.0.0.1:26301");
+    // The other adapter's namespace `snmp` keeps its other methods.
+    let other = b
+        .call(A, "snmp.getScenarioDefinitions", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(other.unwrap(), json!("other"));
+}

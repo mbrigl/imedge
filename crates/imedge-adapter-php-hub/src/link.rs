@@ -435,6 +435,22 @@ impl Mesh {
             .offer_by_name(Role::Peer, Arc::new(methods));
     }
 
+    /// Serves the PHP hub's `snmp.setCredentials` and `snmp.setKnownTargets` into `known` to
+    /// the node's own hubs `hubs` alone (ARC-php-hub-rows-in-adapter §5). The methods go before
+    /// any namespace `snmp` offered, the compat RPC's included.
+    pub fn serve_snmp_targets(
+        &self,
+        known: Arc<imedge_app::targets::KnownTargets>,
+        hubs: Vec<Uuid>,
+    ) {
+        let methods = crate::targets::TargetMethods::new(known, hubs);
+        self.shared
+            .methods
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .offer_by_name(Role::Peer, Arc::new(methods));
+    }
+
     /// Answers for the node `node` at `address` besides the node itself, as a PHP node does for
     /// a worker process such as a metric store: the routing answer names it, so that a peer
     /// routes its requests here, and a request for it reaches the node's methods with its

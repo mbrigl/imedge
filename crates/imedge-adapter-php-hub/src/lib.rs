@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 pub mod link;
 pub mod mesh;
 pub mod stream;
+pub mod targets;
 pub mod trust;
 
 use imedge_domain::{Change, ChangeAction, FieldValue, InventoryRecord};
