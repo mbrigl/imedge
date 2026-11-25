@@ -31,6 +31,10 @@ MariaDB, as the baseline ticket sets them up.
 - [ ] Given the shadow operation, when Icinga Web 2 at the hub and on the edge node opens the node
       views of the Rust node, then they show it; screenshots are attached. This criterion moved
       here from the node methods ticket by the maintainer's decision of 2026-11-24.
+- [ ] Given Icinga Web 2 beside the PHP hub, when its discovery views are used on a Rust node,
+      then they start, list, follow, stop, and delete a discovery job; screenshots are attached.
+      This criterion moved here from the ticket of discovery and the snmp methods, whose Dev
+      Container holds no Icinga Web 2 (the dispatcher's decision of 2026-11-25).
 - [ ] Given the runbook, when it is followed in the Dev Container, then the shadow operation runs
       without a question back.
 
