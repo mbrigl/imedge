@@ -43,8 +43,12 @@ golden path and the test pattern an agent copies from are named here.
   `tests/scheduler.rs` holds the slots to those `bench/scheduler_golden.php` took from the PHP
   classes. `stream.rs` holds the change stream's words: the `StreamPosition` in the form of a
   Redis stream ID, a `Change` with the record before and after it, and the `RecordUpdate` of one
-  poll with the record types it yielded in full
-  ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)). It performs no
+  poll with the record types it yielded in full and the records it removes by type and key
+  ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)).
+  `metric_file.rs` describes an RRD file of a metric store, `MetricFile`, and yields its records:
+  the archive set and each archive, the data source list and each data source, keyed by their
+  definitions in rrdtool's syntax so that files of one layout share them, and the file itself,
+  in that order. It performs no
   I/O
   and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
@@ -118,8 +122,13 @@ golden path and the test pattern an agent copies from are named here.
   forwards and backwards; the port `StateStore` and the use case `Inventory` (`inventory.rs`),
   which hands the records of each poll to the state store, records a target as reachable or
   failing by its health scenario, and lets the other scenarios poll a target with a health
-  scenario only while it is reachable, as the PHP poller does; the management port of the node
-  itself (`node.rs`): `NodeInfo`, what
+  scenario only while it is reachable, as the PHP poller does; the use case `MetricFileRecords`
+  (`metric_files.rs`), which hands the state store the records of the files a metric store
+  created and removes the record of a file it deleted, the store standing where a scenario stands
+  and the target named as `Inventory` names it; the definitions of archives and data sources, which
+  files share, belong to the node (`metric_file::DEFINITIONS`, which `ChangeStream` admits like a
+  known target) and are written once, before the files that name them; the
+  management port of the node itself (`node.rs`): `NodeInfo`, what
   the node is as it started, and `NodeManagement`, which answers its connections, the peer links
   and the metric stores, and calls other nodes through the port `PeerLinks`, which passes
   parameters and results on as JSON text unread; the port `SnmpPort` (`ports.rs`, its words in
@@ -177,7 +186,12 @@ golden path and the test pattern an agent copies from are named here.
   the instance. `rrdtool.rs` runs `rrdtool -` per command for graphs, exports, and summaries, in
   the data directory with the configured locale and time zone, and only the verbs a call allows.
   `confined` refuses a `graph` or `graphv` whose file is not `-` and any word that names a daemon,
-  so a command writes no file and reaches only the store's own rrdcached.
+  so a command writes no file and reaches only the store's own rrdcached. Once the composition
+  root gives it `MetricFileRecords`, a store reports each file it creates with the facts
+  rrdcached's `INFO` gives of it (`info.rs`), deletes the record of a file before its inventory
+  line, and `report_unreported` reports the files of the inventory that have no record yet; a
+  deletion waits for a report in progress. A new file's UUID derives from the store's UUID and the
+  instance, so two nodes measuring one address name their files apart.
   Its tests run against rrdcached and rrdtool, which CI installs, and fail in CI without them;
   `tests/php_parity.rs` compares its files with those the PHP node wrote from the same
   measurements, recorded by `bench/rrd_golden.py`.
@@ -188,7 +202,8 @@ golden path and the test pattern an agent copies from are named here.
   version of the format, which it refuses another of. A poll that changes nothing is found by a read
   and writes nothing; otherwise its changes and their entries are written in one transaction,
   durable when `apply` returns. A record of a type the poll yielded in full that it did not yield
-  again is deleted. Positions come from the wall clock, never below the last one or the floor a
+  again is deleted, and so is a record the update removes by type and key. Positions come from
+  the wall clock, never below the last one or the floor a
   reader set (`start_above`), which lies at most a minute ahead of the clock, and the stream keeps
   about 500,000 entries, as the PHP node's Redis stream. `tests/store.rs` kills a writing process
   and finds every acknowledged change.
@@ -237,7 +252,9 @@ golden path and the test pattern an agent copies from are named here.
   `tests/peer_tls.rs` runs handshakes in memory with it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
-  inventory records into the change stream entries the hub writes, `node.streamDbChanges`
+  inventory records into the change stream entries the hub writes, the records of RRD files into
+  its five tables of RRD files with the UUIDv5 of the PHP node's namespace over the definitions of
+  an archive set or a data source list, `node.streamDbChanges`
   (`stream.rs`), the routing messages and peer
   types of the PHP mesh (`mesh.rs`), the trust in the hub's CA and the transition mode (`trust.rs`),
   and the node's peer links in the PHP mesh (`link.rs`). `HubTrust` holds the trusted CAs and, among
@@ -416,7 +433,11 @@ golden path and the test pattern an agent copies from are named here.
   outage of the target before the last, and `crates/imedge-node/tests/golden_stream.rs` holds the
   creates, updates, and deletes of the state store read through the PHP-hub adapter to them.
   `crates/imedge-contract-tests/hub-rows.py` has the PHP hub of `php-mesh.py` read a Rust and a
-  PHP edge node that poll one walk and compares the rows in its database. `bench/rrd_golden.py`
+  PHP edge node that poll one walk and compares the rows in its database, those of their RRD
+  files included, and requests a graph of a Rust node's file through the hub.
+  `bench/rrd_definitions_golden.php` runs the PHP node's classes and rrdtool on a few
+  measurements and records the UUIDs of their archive sets and data source lists under
+  `crates/imedge-adapter-php-hub/tests/golden/`. `bench/rrd_golden.py`
   hands a fixed sequence of
   measurements to the PHP node's metric store through its Lua script and writes what
   `rrdtool info` and `rrdtool fetch` read from each file under
@@ -461,8 +482,9 @@ golden path and the test pattern an agent copies from are named here.
 systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user `imedge`. The
 program loads the file and refuses a role the build does not carry and an edge node with the
 settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
-handlers, opens the state store, starts the rrdcached of each metric store, binds the local
-socket of the compat RPC,
+handlers, opens the state store, starts the rrdcached of each metric store, which report their
+RRD files to the state store, those not reported yet at the start and every five minutes, binds
+the local socket of the compat RPC,
 starts the writer of the measurement queue, the peer links of `[mesh]` on a tokio runtime of
 their own, through which the compat RPC calls other nodes and answers the peers with the peer
 role, the scheduler of the `[[scenarios]]` an
