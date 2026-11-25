@@ -2,6 +2,7 @@
 //! crates only (ARC-hexagonal-ports-adapters §1, §2).
 
 mod context;
+pub mod metric_file;
 mod name;
 mod node;
 pub mod profile;
