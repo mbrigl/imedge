@@ -36,5 +36,7 @@ fails becomes a ticket of its own, or a fix of this one with a test at the seam 
 
 ## Mode
 
-with the human: the maintainer runs Icinga Web 2 with the IMEdge module and takes the
-screenshots; an agent fixes what the views show to be wrong.
+unattended, handed to an agent by the maintainer (2026-11-25): the agent stands up Icinga Web 2
+with the IMEdge module inside the Dev Container, under `.scratch/`, takes the screenshots with a
+headless browser, and fixes what the views show to be wrong. It stops after about three hours
+without a running Icinga Web 2 and writes what blocks into this file.
