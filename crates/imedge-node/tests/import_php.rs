@@ -10,9 +10,9 @@
 //! feature.
 //!
 //! The fixture follows the format the PHP node writes at the commit that docs/reference/README.md
-//! names: `.imedge/node.json`, the links under `features-enabled/`, the settings under `feature/`,
-//! the metric store's `.icinga-metrics/metric-store.json`, and `IMEDGE_SOCKET` in an environment
-//! file of the unit. Its values are made up for this test.
+//! names: `.imedge/node.json`, the links under `.imedge/features-enabled/`, the settings under
+//! `.imedge/feature/`, the metric store's `.icinga-metrics/metric-store.json`, and `IMEDGE_SOCKET`
+//! in an environment file of the unit. Its values are made up for this test.
 
 mod common;
 
@@ -99,13 +99,13 @@ fn php_node(name: &str) -> Fixture {
     });
 
     write_json(&home.join(".imedge/node.json"), &node);
-    std::fs::create_dir_all(home.join("features-enabled")).unwrap();
+    std::fs::create_dir_all(home.join(".imedge/features-enabled")).unwrap();
     for (name, enabled, settings) in &features {
-        write_json(&home.join(format!("feature/{name}.json")), settings);
+        write_json(&home.join(format!(".imedge/feature/{name}.json")), settings);
         if *enabled {
             std::os::unix::fs::symlink(
                 format!("/usr/share/imedge-{name}-feature"),
-                home.join(format!("features-enabled/{name}")),
+                home.join(format!(".imedge/features-enabled/{name}")),
             )
             .unwrap();
         }
@@ -323,8 +323,8 @@ fn assert_starts(dir: &Path, config: &Path) {
 #[test]
 fn without_the_inventory_feature_the_node_is_an_edge_node() {
     let fixture = php_node("edge");
-    std::fs::remove_file(fixture.dir.join("home/features-enabled/inventory")).unwrap();
-    std::fs::remove_file(fixture.dir.join("home/feature/inventory.json")).unwrap();
+    std::fs::remove_file(fixture.dir.join("home/.imedge/features-enabled/inventory")).unwrap();
+    std::fs::remove_file(fixture.dir.join("home/.imedge/feature/inventory.json")).unwrap();
     let output = import(&fixture, &[]);
     assert!(
         output.status.success(),
@@ -340,7 +340,7 @@ fn without_the_inventory_feature_the_node_is_an_edge_node() {
 #[test]
 fn database_credentials_of_a_disabled_inventory_feature_keep_the_node_off_the_edge() {
     let fixture = php_node("disabled");
-    std::fs::remove_file(fixture.dir.join("home/features-enabled/inventory")).unwrap();
+    std::fs::remove_file(fixture.dir.join("home/.imedge/features-enabled/inventory")).unwrap();
     let output = import(&fixture, &[]);
     assert!(
         output.status.success(),
@@ -372,7 +372,7 @@ fn an_edge_node_with_database_credentials_is_refused() {
 #[test]
 fn an_entry_that_enables_no_feature_is_refused() {
     let fixture = php_node("plain-file");
-    std::fs::write(fixture.dir.join("home/features-enabled/notes"), "x").unwrap();
+    std::fs::write(fixture.dir.join("home/.imedge/features-enabled/notes"), "x").unwrap();
     let output = import(&fixture, &[]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("features-enabled/notes"));
@@ -380,7 +380,7 @@ fn an_entry_that_enables_no_feature_is_refused() {
     let fixture = php_node("bad-name");
     std::os::unix::fs::symlink(
         "/usr/share/x",
-        fixture.dir.join("home/features-enabled/snmp-old"),
+        fixture.dir.join("home/.imedge/features-enabled/snmp-old"),
     )
     .unwrap();
     let output = import(&fixture, &[]);
@@ -392,14 +392,14 @@ fn an_entry_that_enables_no_feature_is_refused() {
 fn a_relative_metric_store_directory_is_refused() {
     let fixture = php_node("relative-store");
     write_json(
-        &fixture.dir.join("home/feature/metrics.json"),
+        &fixture.dir.join("home/.imedge/feature/metrics.json"),
         &json!({ "registered-metric-stores": ["metrics/store-01"] }),
     );
     let output = import(&fixture, &[]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("home/feature/metrics.json") && stderr.contains("relative"),
+        stderr.contains("home/.imedge/feature/metrics.json") && stderr.contains("relative"),
         "{stderr}"
     );
 }

@@ -532,8 +532,8 @@ collector leaves the adapter running for the next one; the node stops the adapte
 
 The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links
-under `features-enabled/`, the settings under `feature/`, each registered metric store, and
-`IMEDGE_SOCKET` of the unit's environment files. The settings of the PHP features and metric
-stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`, until the
-ticket of each reads them. Both commands write a new file of mode 0640 owned by the group
+under `.imedge/features-enabled/`, the settings under `.imedge/feature/`, each registered metric
+store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the PHP features and
+metric stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`,
+until the ticket of each reads them. Both commands write a new file of mode 0640 owned by the group
 `imedge`, which the service runs as.

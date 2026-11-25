@@ -10,8 +10,8 @@
 //! A PHP node keeps its configuration in the home directory of its user, `/var/lib/imedge`:
 //!
 //! - `.imedge/node.json`: the node's UUID, name, persisted peer connections, and listeners;
-//! - `features-enabled/<name>`: a symbolic link for each enabled feature;
-//! - `feature/<name>.json`: the settings of each feature;
+//! - `.imedge/features-enabled/<name>`: a symbolic link for each enabled feature;
+//! - `.imedge/feature/<name>.json`: the settings of each feature;
 //! - `<store>/.icinga-metrics/metric-store.json`: each metric store the metrics feature lists under
 //!   `registered-metric-stores`;
 //!
@@ -119,7 +119,7 @@ fn derive_role(features: &BTreeMap<String, Feature>) -> NodeRole {
 
 fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> {
     let mut features = BTreeMap::new();
-    let enabled_dir = home.join("features-enabled");
+    let enabled_dir = home.join(".imedge/features-enabled");
     for name in list_dir(&enabled_dir)? {
         let path = enabled_dir.join(&name);
         let is_link = path
@@ -141,7 +141,7 @@ fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> 
             },
         );
     }
-    let settings_dir = home.join("feature");
+    let settings_dir = home.join(".imedge/feature");
     for file in list_dir(&settings_dir)? {
         let Some(name) = file.strip_suffix(".json") else {
             continue;
@@ -163,7 +163,7 @@ fn read_metric_stores(
     home: &Path,
     features: &BTreeMap<String, Feature>,
 ) -> Result<BTreeMap<String, toml::Table>, ImportError> {
-    let settings = home.join("feature/metrics.json");
+    let settings = home.join(".imedge/feature/metrics.json");
     let mut stores = BTreeMap::new();
     let Some(metrics) = features.get("metrics") else {
         return Ok(stores);
