@@ -30,3 +30,26 @@ sys_object_id = ["1.3.6.1.4.1.318.1"]
 [quirks]
 max_repetitions = 10
 timeout = 10.0
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: no public source gives a getBulk limit for APC NMCs. APC states the NMC supports GetBulk (v2c/v3); field reports describe slow walks and timeouts on NMC2/rack PDUs and advise lowering max-repetitions and raising the timeout, but name no number. Datadog's apc profiles set no batch size. 10 rows / 10 s stays a guess; a capture must time getBulk at 5/10/25 on NMC2 and NMC3."
+source = "Schneider Electric FAQ FA156193 (NMC GetBulk support; seen only as a search-result excerpt, se.com answered 403 to fetches); Prometheus users thread 'Error 500 when scrapping a slow APC UPS' (groups.google.com, search excerpt only, not opened); https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/apc_ups.yaml (no oid_batch_size)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: partly yes. Schneider's FAQ FA156148 says RFC1628 (UPS-MIB, 1.3.6.1.2.1.33) is supported only on NMC2 AP9630/AP9631(/AP9635) with sumx/sy application firmware v5.1.7 or later; older cards (e.g. AP9619 as in the Datadog walk) do not serve it. Whether it is off by default and where it is switched on was not found. PowerNet-MIB does carry upsAdvOutput (318.1.1.1.4.2), so ups-output could later read it."
+source = "Schneider Electric FAQ FA156148 'RFC1628 MIB Compatibility with UPS Network Management Card 2' (search-result excerpt; se.com/apc.com pages returned 403/404 to fetches); netdisco-mibs apc/powernet.mib (https://raw.githubusercontent.com/netdisco/netdisco-mibs/master/apc/powernet.mib, no RFC1628 mention); DataDog apc_ups.snmprec (sysDescr AP9619, no 1.3.6.1.2.1.33 rows)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: no public source answers it. APC only says the NMC family is RFC1213 (MIB-II) compliant, which predates ifXTable; no document or BSD walk lists ifXTable or ifHC counters for NMC2/NMC3. Datadog's APC profiles poll no interface metrics at all, and its apc_ups walk has no IF-MIB rows. A capture must walk 1.3.6.1.2.1.31.1.1 on an NMC2 and an NMC3 (NMC3 may differ)."
+source = "Schneider Electric FAQ on NMC SNMP support stating RFC1213 compliance (search-result excerpt only, page blocked); https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/apc.yaml (extends only _apc-metadata, _generic-tcp, _generic-udp); DataDog apc_ups.snmprec (no 1.3.6.1.2.1.2/31 rows)"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: yes, the prefix is broad. PowerNet-MIB puts all APC hardware below 318.1: hardware.ups 318.1.1.1, masterswitch 318.1.1.4, environmentalMonitor 318.1.1.10, rPDU 318.1.1.12, rPDU2 318.1.1.26, ATS, cooling etc., and product ids under 318.1.3 (e.g. masterSwitch 318.1.3.4). Datadog also matches apc_ups on 318.1.*. A PDU answers neither battery probe, so only the generic scenarios would run. Capture an APC rPDU sysObjectID."
+source = "https://raw.githubusercontent.com/netdisco/netdisco-mibs/master/apc/powernet.mib (OBJECT IDENTIFIER tree lines 396-520); https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/apc_ups.yaml (sysobjectid 1.3.6.1.4.1.318.1.*) and apc.yaml (318.*)"

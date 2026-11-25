@@ -56,3 +56,81 @@ sys_descr = ["*IOS-XE*", "*IOS XE*", "*IOSXE*", "*X86_64_LINUX_IOSD*"]
 [quirks]
 max_repetitions = 25
 context = "{community}@{context}"
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: partly contradicted. Cat9k 17.x sysDescr: 'Cisco IOS Software [Dublin], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.12.1...' (IOSXE only in the image name). An ASR1001-X on 17.6.4 says 'Cisco IOS Software [Bengaluru], ASR1000 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M)': no IOS-XE/IOS XE/IOSXE. Only 3.x images say 'IOS-XE Software'. The X86_64_LINUX_IOSD pattern is needed on 17.x too."
+source = "https://raw.githubusercontent.com/DataDog/integrations-core/c6cac33b42ac12ef5f0e84008a7f008068e3bbbb/snmp/tests/compose/data/cisco-asr-1001x.snmpwalk (sysDescr 17.6.4); DataDog integrations-core cisco_catalyst_center/tests/fixtures/captured/intent_network_device.json (CAT9K_IOSXE 17.12.1, API not SNMP); DataDog _cisco-metadata.yaml (3.x 'IOS-XE Software' example)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: partly. The image token X86_64_LINUX_IOSD appears in sysDescr, but the product word follows the platform: an ASR1001-X says 'ASR1000 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M)', and it does so on 17.6.4, not only 16.x. 'ISR Software' for ISR 4000 is not seen in any public walk opened. ARM platforms (e.g. ISR 1000) may use another image token; unverified. Capture: ISR 4000 on 16.x/17.x."
+source = "https://raw.githubusercontent.com/DataDog/integrations-core/c6cac33b42ac12ef5f0e84008a7f008068e3bbbb/snmp/tests/compose/data/cisco-asr-1001x.snmpwalk (line 1 sysDescr); DataDog snmp/tests/test_e2e_core_metadata.py also holds that string (found by code search)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: no public source answers it. No Cisco document gives walk times or getBulk limits for Catalyst 9000. Cisco notes slow GetNext logs as %SNMP-3-RESPONSE_DELAYED and high CPU in SNMP ENGINE, and CoPP polices punted traffic; nothing quantifies entity/interface walks. Searched Cisco docs and community for Catalyst 9000 SNMP slow walk. Capture: time ifXTable and entPhysicalTable walks at 25 repetitions."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/217632-troubleshoot-snmp-basic-functionality.html (search result: RESPONSE_DELAYED, SNMP ENGINE; not opened); no Catalyst 9000 timing source found"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: likely, unconfirmed. Only a Cisco Community reply says each stack member has its own chassis index in entPhysicalTable; no Cisco document found. CISCO-STACKWISE-MIB is on the Cat9300 list and in the 17.12.1 MIB YANG. RFC 4133/6933 leave stack modelling to the agent. Capture: entPhysicalTable and entAliasMappingTable of a 2+ member Cat9300 stack, ports of member 2 mapped."
+source = "SL cat9300/CAT9300.html (CISCO-STACKWISE-MIB, ENTITY-MIB); https://github.com/YangModels/yang/tree/main/vendor/cisco/xe/17121/MIBS (CISCO-STACKWISE-MIB.yang); community.cisco.com/t5/switching/catalyst-9300-stack-snmp/td-p/5521461 (search result only)"
+
+[[provisional_answer]]
+check = 5
+answer = "Provisional: partly. Doc 40367 documents community@N for VLAN instances of BRIDGE-MIB (Catalyst IOS/CatOS). For other contexts Cisco documents snmp mib community-map <community> context <ctx> (doc 111869 v2c to an OSPF context; 15.2MT VPN context guide). No source shows community@<vrf-context> working for a VRF on IOS-XE. Capture: v2c walk with community@<vrf-ctx> and with a community-map."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/40367-camsnmp40367.html; https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/111869-ospf-with-snmp.html; https://www.cisco.com/en/US/docs/ios-xml/ios/snmp/configuration/15-2mt/nm-snmp-vpn-context.html"
+
+[[provisional_answer]]
+check = 6
+answer = "Provisional: source leans against cbgpPeer3 on IOS-XE. CISCO-BGP4-MIB added cbgpPeer3Table in revision 202004140000Z, but the CISCO-BGP4-MIB.yang that IOS-XE ships (YangModels xe 16.9.1, 17.3.1, 17.6.1, 17.9.1, 17.12.1, 17.18.1) stops at revision 2010-09-30 and has no cbgpPeer3 object. No Cisco doc names cbgpPeer3 on IOS-XE. The fallback via VRF context is documented for BGP4-MIB (doc 216031). Capture: walk 1.3.6.1.4.1.9.9.187.1.2.9."
+source = "cisco/cisco-mibs v2/CISCO-BGP4-MIB.my (REVISION 202004140000Z added cbgpPeer3Table); https://raw.githubusercontent.com/YangModels/yang/main/vendor/cisco/xe/17181/MIBS/CISCO-BGP4-MIB.yang (no cbgpPeer3); https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/216031-how-to-poll-bgp-neighbours-under-vrf-on.html"
+
+[[provisional_answer]]
+check = 7
+answer = "Provisional: partly. Doc 216031 (ISR/ASR): BGP4-MIB is context-aware, VRF peers come from the VRF's SNMPv3 context. cbgpPeer2Table per context is not stated. CISCO-CONTEXT-MAPPING-MIB is on the ASR1000/ISR4000 lists and in the XE MIB YANG, but not on the Cat9300 list (nor any BGP MIB there). A Cat9300 user reports identical peer IPs in two VRFs show once (not opened). Capture: both tables per context."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/216031-how-to-poll-bgp-neighbours-under-vrf-on.html; SL asr1000, isr4000, cat9300 lists; https://github.com/YangModels/yang/tree/main/vendor/cisco/xe/17121/MIBS (CISCO-CONTEXT-MAPPING-MIB.yang); community.cisco.com monitor-bgp-peers-under-vrf-using-snmp-cat9300-ios-xe (search result only)"
+
+[[provisional_answer]]
+check = 8
+answer = "Provisional: community-map yes, community@context unknown. Cisco doc 111869 polls a non-default OSPF context with SNMPv2c through snmp mib community-map cx1 context context1 security-name u2; the VPN context guide uses the same for v1/v2c. Doc 216031 for BGP in a VRF uses SNMPv3 only. No source for the community@<context> form on a VRF context. Capture: v2c in a VRF context both ways."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/111869-ospf-with-snmp.html; https://www.cisco.com/en/US/docs/ios-xml/ios/snmp/configuration/15-2mt/nm-snmp-vpn-context.html; https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/216031-how-to-poll-bgp-neighbours-under-vrf-on.html"
+
+[[provisional_answer]]
+check = 9
+answer = "Provisional: likely text, unconfirmed on Cisco. MplsL3VpnRouteDistinguisher is OCTET STRING (SIZE 0..256); RFC 4382's example sets mplsL3VpnVrfRD = '100:1'. OpenL2M's VRF doc shows STRING '64000:100' (vendor not named). MPLS-L3VPN-STD-MIB is on ASR1000, ISR4000, Cat9200, Cat9300 lists and in the XE MIB YANG. Capture: mplsL3VpnVrfRD of a VRF with rd 65000:1."
+source = "https://www.rfc-editor.org/rfc/rfc4382.txt (example, TC); https://raw.githubusercontent.com/openl2m/openl2m/main/docs/code/drivers/snmp/snmp-discover-vrf.rst; SL asr1000, isr4000, cat9300 lists"
+
+[[provisional_answer]]
+check = 10
+answer = "Provisional: no public source on rd-less VRFs in mplsL3VpnVrfTable. CISCO-VRF-MIB is on none of the IOS-XE support lists checked (asr1000, isr4000, cat9200, cat9300, cat9400) and not in the XE MIB YANG of 16.9.1 or 17.12.1, so the cisco-vrfs fallback likely finds nothing on IOS-XE. Capture: VRF-lite without rd on Cat9300 and ISR."
+source = "SL cat9300/CAT9300.html, asr1000, isr4000, cat9200, cat9400 lists (no CISCO-VRF-MIB); https://github.com/YangModels/yang/tree/main/vendor/cisco/xe/17121/MIBS (no CISCO-VRF-MIB.yang)"
+
+[[provisional_answer]]
+check = 11
+answer = "Provisional: mostly yes. CISCO-ENHANCED-MEMPOOL-MIB indexes cempMemPoolEntry by entPhysicalIndex, cempMemPoolIndex; it is on the ASR1000, ISR4000, Cat9300, Cat9400 lists and in XE MIB YANG 16.9.1/17.12.1. Contradiction: the Cat9200 list names only CISCO-MEMORY-POOL-MIB (Cat3650 too), so cisco-memory-pool must cover those. Capture: index values on a Cat9300 and a Cat9200."
+source = "cisco/cisco-mibs v2/CISCO-ENHANCED-MEMPOOL-MIB.my (INDEX); SL cat9300/CAT9300.html, cat9400/CAT9400.html, cat9200/CAT9200.html (no ENHANCED-MEMPOOL), cat3650 list; https://github.com/YangModels/yang/tree/main/vendor/cisco/xe/17121/MIBS"
+
+[[provisional_answer]]
+check = 12
+answer = "Provisional: yes for switches, unlisted for routers. LLDP-MIB is on the Cat9200, Cat9300, Cat9400 lists and in the XE MIB YANG (16.9.1, 17.12.1); the older ASR1000 and ISR4000 lists do not name it. Capture: lldpRemTable on a Cat9300 and on an ISR 4000/ASR 1000 with LLDP on."
+source = "SL cat9300/CAT9300.html, cat9200, cat9400 (LLDP-MIB); SL asr1000, isr4000 (absent); https://github.com/YangModels/yang/tree/main/vendor/cisco/xe/17121/MIBS (LLDP-MIB.yang)"
+
+[[provisional_answer]]
+check = 13
+answer = "Provisional: yes for routers. OSPF-MIB is on the ASR1000 and ISR4000 lists and in the XE MIB YANG; its 16.9.1/17.12.1 OSPF-MIB.yang contains ospfIfDesignatedRouterId and ospfNbrRestartHelperStatus (RFC 4750 columns). The Cat9300 list names only CISCO-OSPF-MIB, not OSPF-MIB. Capture: columns 23/24 of ospfIfTable on a router and on a Cat9300."
+source = "SL asr1000, isr4000 lists; https://raw.githubusercontent.com/YangModels/yang/main/vendor/cisco/xe/17121/MIBS/OSPF-MIB.yang; SL cat9300/CAT9300.html (CISCO-OSPF-MIB only)"
+
+[[provisional_answer]]
+check = 14
+answer = "Provisional: contradicted by the sources. No IOS-XE support list names BFD-STD-MIB; Cat9200/9300/9400 name CISCO-IETF-BFD-MIB, and the XE MIB YANG of 16.9.1 and 17.12.1 has CISCO-IETF-BFD-MIB.yang but no BFD-STD-MIB. Cisco's BFD MIB feature implements CISCO-IETF-BFD-MIB (ciscoBfdSessTable). bfd-sessions likely yields nothing on IOS-XE. Capture: walk 1.3.6.1.2.1.222."
+source = "SL cat9300/CAT9300.html (CISCO-IETF-BFD-MIB); https://github.com/YangModels/yang/tree/main/vendor/cisco/xe/17121/MIBS (no BFD-STD-MIB); https://www.cisco.com/en/US/docs/ios-xml/ios/iproute_bfd/configuration/15-1sg/irb-bfd-mib.html"
+
+[[provisional_answer]]
+check = 15
+answer = "Provisional: yes with explicit config. Cisco doc 111869: snmp context <name> under router ospf <pid> binds that OSPF instance to the context, and OSPF-MIB in that context answers for it (v3 -n or v2c community-map). The doc does not say VRF, and the binding is per OSPF process, not inherited from the VRF's context. Capture: ospfNbrTable in a VRF OSPF process's context."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/111869-ospf-with-snmp.html"

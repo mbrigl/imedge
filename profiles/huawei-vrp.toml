@@ -35,3 +35,46 @@ device_checks = [
 
 [[match]]
 sys_object_id = ["1.3.6.1.4.1.2011.2"]
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: yes, but the branch is broader than VRP. HUAWEI-MIB places products at 1.3.6.1.4.1.2011.2; Datadog's huawei.yaml matches 1.3.6.1.4.1.2011.2.*, and its walks show 2011.2.224.279 (router) and 2011.2.23.x (switch). Datadog also maps 2011.2.240.6 to access points/controllers, so non-VRP or WLAN gear under 2011.2 will match too. Capture must record real sysObjectIDs."
+source = "DataDog/integrations-core@c6cac33 default_profiles/huawei.yaml, huawei-routers.yaml, huawei-switches.yaml, huawei-access-controllers.yaml (downloaded; sysobjectid lists); huawei-routers.snmprec (sysObjectID 1.3.6.1.4.1.2011.2.224.279)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: yes. HUAWEI-BGP-VPN-MIB (rev 201411201115Z) defines hwBgpPeerAddrFamilyTable INDEX InstanceId, Afi, Safi, PeerType, PeerIPAddr, with hwBgpPeerTable and hwBgpPeerRouteTable AUGMENTS it; Huawei S-series MIB references document it, and the Datadog walk holds all three (synthetic). LibreNMS PR 20023: on NE05E VRP V800R022 RouteTable has extra vpls rows without RemoteAs/VrfName. Capture should check that."
+source = "HUAWEI-BGP-VPN-MIB copy https://raw.githubusercontent.com/pgmillon/observium/master/mibs/huawei/HUAWEI-BGP-VPN-MIB (downloaded; INDEX/AUGMENTS); https://github.com/librenms/librenms/pull/20023 (opened); huawei-routers.snmprec full walk; Huawei S1700-S6700 V200R020C00 MIB Reference HUAWEI-BGP-VPN-MIB (search snippet only)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: likely seconds, unconfirmed. The MIB gives column 7 hwBgpPeerFsmEstablishedTime as Gauge32 with the counter wording, but column 6 hwBgpPeerFsmEstablishedCounter (Unsigned32, read-write) already is the counter of established transitions, so column 7's text looks copy-pasted and the name points to a duration. Huawei docs give INTEGER (0..4294967295), implemented as defined. No source states the unit; capture against display bgp peer uptime."
+source = "HUAWEI-BGP-VPN-MIB (downloaded copy, objects hwBgpPeerEntry 6 and 7); Huawei S1700/S2720/S5700/S6700 V200R020C00 MIB Reference HUAWEI-BGP-VPN-MIB (search snippet only; INTEGER syntax)"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: no public source answers it. The MIB describes hwBgpPeerVrfName only as The name of the VPN instance (OCTET STRING). Searches found no statement or walk of the value for the public instance (empty, Public, or _public_). LibreNMS PR 20023 shows the column can be absent on some rows. Capture of a device with public-network and VPN peers needed; also map hwBgpPeerInstanceId values."
+source = "HUAWEI-BGP-VPN-MIB (downloaded copy, hwBgpPeerAddrFamilyEntry 6); https://github.com/librenms/librenms/pull/20023 (opened); web searches for hwBgpPeerVrfName public instance returned no value statement"
+
+[[provisional_answer]]
+check = 5
+answer = "Provisional: likely yes for switches, router unverified. Huawei MIB References for S5300 V200R003 and S2750/S5700/S6720 V200R008C00 contain MPLS-L3VPN-STD-MIB sections; no NE40E/NetEngine reference was readable (support.huawei.com renders by script). Which tables and whether mplsL3VpnIfConfTable is complete is not known. Capture of a VRP router with VPN instances needed."
+source = "Huawei S5300 V200R003 MIB Reference, MPLS-L3VPN-STD-MIB https://support.huawei.com/enterprise/en/doc/EDOC1000027254?section=j00l and S2750/S5700/S6720 V200R008C00 https://support.huawei.com/enterprise/en/doc/EDOC1000088761?section=j01d (search snippets only)"
+
+[[provisional_answer]]
+check = 6
+answer = "Provisional: likely yes. Huawei's MIB Reference for S1720/S2700/S5700/S6720 V200R011C10 has an LLDP-MIB chapter, most objects implemented as defined; S5300 and S5700 V200R008 references list LLDP-MIB too. No source mentions LLDP-V2-MIB on VRP. Router (NE) support not read. Capture must confirm lldpRemTable rows and lldpRemLocalPortNum numbering."
+source = "Huawei LLDP-MIB, S1720/S2700/S5700/S6720 V200R011C10 MIB Reference https://support.huawei.com/enterprise/en/doc/EDOC1000178181/546de90a/lldp-mib (search snippet only; page needs script); S5300/S5700 MIB references (search snippets)"
+
+[[provisional_answer]]
+check = 7
+answer = "Provisional: likely yes, with a caveat. Huawei S-series MIB references (S5300 V200R003, S5700 V200R008C00) list OSPF-MIB. Datadog's huawei.yaml reads HUAWEI-OSPFV2-MIB instead of OSPF-MIB, which hints the standard MIB may cover only one process or the public instance. Capture must confirm ospfNbrTable and ospfIfTable and which OSPF process answers."
+source = "Huawei S5300/S5700 MIB References (search snippets only); DataDog/integrations-core@c6cac33 default_profiles/huawei.yaml (downloaded; MIB HUAWEI-OSPFV2-MIB)"
+
+[[provisional_answer]]
+check = 8
+answer = "Provisional: no source for BFD-STD-MIB; Huawei documents its own MIB. Huawei S-series MIB Reference V200R011C10 has a HUAWEI-BFD-MIB chapter (hwBfdSessionTable, base 1.3.6.1.4.1.2011.5.25.38); no Huawei reference found lists BFD-STD-MIB (mib-2 222). The guess that VRP answers bfdSessTable is unsupported by any source. Capture must walk 1.3.6.1.2.1.222 and 2011.5.25.38."
+source = "Huawei HUAWEI-BFD-MIB, S1720/S2700/S5700/S6720 V200R011C10 MIB Reference https://support.huawei.com/enterprise/en/doc/EDOC1000178181/b7ff9551/huawei-bfd-mib (search snippet only); mibs.observium.org/mib/HUAWEI-BFD-MIB/ (search snippet only)"

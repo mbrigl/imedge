@@ -52,3 +52,71 @@ sys_descr = ["*NX-OS*"]
 
 [quirks]
 context = "{community}@{context}"
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: yes, but Nexus 9000 product OIDs below ciscoProducts also exist. A cisco-nsp post shows a walk returning sysObjectID 1.3.6.1.4.1.9.12.3.1.3.1508 (cevChassisN9KC9396PX) with N9K-C9396PX in the entity table. CISCO-PRODUCTS-MIB also defines ciscoN9KC9396PX = ciscoProducts 1925 etc., and Datadog's cisco-nexus.yaml lists 9.1.1915/1923/1924/1925 too. Capture: sysObjectID of current N9K on 9.3/10.x."
+source = "https://puck.nether.net/pipermail/cisco-nsp/2017-February/104634.html (sysObjectID .9.12.3.1.3.1508, N9K-C9396PX); cisco/cisco-mibs v2/CISCO-ENTITY-VENDORTYPE-OID-MIB.my (cevChassisN9KC9396PX = cevChassis 1508), v2/CISCO-PRODUCTS-MIB.my; DataDog default_profiles/cisco-nexus.yaml"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: yes. NX-OS sysDescr starts 'Cisco NX-OS(tm) ...', e.g. 'Cisco NX-OS(tm) m9100, Software (m9100-s2ek9-mz), Version 4.1(1c)' and 'Cisco NX-OS(tm) Nexus9000 C9364C, Software (NXOS 32-bit), Version 9.3(9)', as Datadog's metadata comments quote. Datadog's cisco-nexus.yaml lists N7K ciscoProducts 1216/1217. Capture: sysDescr of an N7K/N5K."
+source = "https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/_cisco-metadata.yaml (sysDescr examples, match 'Cisco NX-OS'); DataDog default_profiles/cisco-nexus.yaml"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: yes. The Nexus 9000 MIB support list (to 10.6(3)F) names CISCO-PROCESS-MIB cpmCPUTotalPhysicalIndex, cpmCPUTotal5secRev/1minRev/5minRev from 6.1(2) and has no OLD-CISCO-CPU-MIB. Datadog's cisco-nexus walk has cpmCPUTotalTable rows and nothing below 1.3.6.1.4.1.9.2.1. Capture: confirm on a device."
+source = "https://raw.githubusercontent.com/cisco/cisco-mibs/main/supportlists/nexus9000/Nexus9000MIBSupportList.html (CISCO-PROCESS-MIB rows, no OLD-CISCO-CPU-MIB); DataDog compose/data/cisco-nexus.snmprec at c6cac33b"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: no public source answers it for N9K. Cisco Community/Observium posts report very slow walks on Nexus 5K/6K with several FEXes (ifTable 10-20 s; polls near 5 min), one reply blaming default CoPP policing of SNMP. CISCO-ETHERNET-FABRIC-EXTENDER-MIB is on the N9K list. No Cisco figure for entity walk time. Capture: time entPhysicalTable on a switch with FEXes."
+source = "community.cisco.com/t5/switching/snmp-polling-nexus-5596-slow/m-p/3707888 (search result only, not opened); SL nexus9000/Nexus9000MIBSupportList.html (CISCO-ETHERNET-FABRIC-EXTENDER-MIB 6.1(2)I3(4))"
+
+[[provisional_answer]]
+check = 5
+answer = "Provisional: community-map yes, community@context undocumented. NX-OS documents snmp-server context <ctx> vrf <vrf> and snmp-server mib community-map <community> context <ctx>; the N7K guide says a v2c community maps to a context via snmpCommunityContextName (RFC 3584). Users report one context per VRF. No source for the community@context form on NX-OS. Capture: v2c with community-map and with @ form."
+source = "Cisco Nexus 7000/9000 System Management Configuration Guide, Configuring SNMP (not opened; quoted in search results); community.cisco.com nx-os-n9k-uses-snmp-to-monitor-routing-sessions-in-multiple-vrfs/m-p/5197262 (search result only); SL nexus9000 list (CISCO-CONTEXT-MAPPING-MIB, SNMP-COMMUNITY-MIB)"
+
+[[provisional_answer]]
+check = 6
+answer = "Provisional: partly. The N9K list names cbgpPeer3 columns from cbgpPeer3LocalIdentifier (11) to cbgpPeer3PrevState with version 9.3(5), incl. cbgpPeer3RemoteAs; it does not name cbgpPeer3VrfName, State, AdminStatus, NegotiatedVersion, LocalAddr, LocalPort, LocalAs (4-10). The MIB makes VrfId/Type/RemoteAddr/VrfName read-only since 202005060000Z. No source on the default VRF's name. Capture needed."
+source = "https://raw.githubusercontent.com/cisco/cisco-mibs/main/supportlists/nexus9000/Nexus9000MIBSupportList.html (CISCO-BGP4-MIB rows, 9.3(5)); cisco/cisco-mibs v2/CISCO-BGP4-MIB.my (cbgpPeer3Entry, revisions)"
+
+[[provisional_answer]]
+check = 7
+answer = "Provisional: confirmed by the list. The N9K support list (to 10.6(3)F, 100+ MIBs) names neither MPLS-L3VPN-STD-MIB nor CISCO-VRF-MIB nor MPLS-VPN-MIB; CISCO-CONTEXT-MAPPING-MIB with cContextMappingVrfName, TopologyName, ProtoInstName from 6.1(2) is the only VRF-related MIB. Capture: confirm the walks of 1.3.6.1.2.1.10.166.11 and 1.3.6.1.4.1.9.9.711 are empty."
+source = "https://raw.githubusercontent.com/cisco/cisco-mibs/main/supportlists/nexus9000/Nexus9000MIBSupportList.html"
+
+[[provisional_answer]]
+check = 8
+answer = "Provisional: second half confirmed, first half unsourced. The N9K list marks cbgpPeer2DeniedPrefixes, SuppressedPrefixes, WithdrawnPrefixes NS and names cbgpPeer2AcceptedPrefixes, AdvertisedPrefixes, PrefixAdminLimit RO (6.1(2)). Nothing says whether the table holds the default VRF only or answers per VRF context. Capture: walk it in the default and a VRF context."
+source = "https://raw.githubusercontent.com/cisco/cisco-mibs/main/supportlists/nexus9000/Nexus9000MIBSupportList.html (CISCO-BGP4-MIB rows)"
+
+[[provisional_answer]]
+check = 9
+answer = "Provisional: open. The Datadog cisco-nexus walk indexes cempMemPoolTable by .1 only (rows .1/.7/.8/.18/.20), and its values (12345678) look synthetic; the MIB indexes by entPhysicalIndex, cempMemPoolIndex. The N9K list names cempMemPool columns from 6.1(2) but not the index shape. No public real-device capture found. Capture: walk 1.3.6.1.4.1.9.9.221.1.1.1.1.7 on a Nexus."
+source = "crates/imedge-domain/tests/profiles/datadog/cisco-nexus.snmprec lines 118-122; cisco/cisco-mibs v2/CISCO-ENHANCED-MEMPOOL-MIB.my (INDEX); SL nexus9000 list (CISCO-ENHANCED-MEMPOOL-MIB rows)"
+
+[[provisional_answer]]
+check = 10
+answer = "Provisional: yes. The N9K list names LLDP-MIB lldpRemChassisIdSubtype, ChassisId, PortIdSubtype, PortId, PortDesc, SysName, SysDesc, SysCapSupported/Enabled from 6.1(2) (oddly marks PortId/PortDesc RW). Capture: confirm rows with LLDP on."
+source = "https://raw.githubusercontent.com/cisco/cisco-mibs/main/supportlists/nexus9000/Nexus9000MIBSupportList.html (LLDP-MIB rows)"
+
+[[provisional_answer]]
+check = 11
+answer = "Provisional: yes. The N9K list names OSPF-MIB ospfNbrRtrId, Options, Priority, State, Events, LsRetransQLen and ospfIfAreaId, Type, AdminStat, State, DesignatedRouter, BackupDesignatedRouter, Events, plus RFC 4750 columns ospfIfDesignatedRouterId/BackupDesignatedRouterId and ospfNbrRestartHelper*, all from 6.1(2). Capture: confirm rows."
+source = "https://raw.githubusercontent.com/cisco/cisco-mibs/main/supportlists/nexus9000/Nexus9000MIBSupportList.html (OSPF-MIB rows)"
+
+[[provisional_answer]]
+check = 12
+answer = "Provisional: contradicted. The N9K support list (to 10.6(3)F) has no BFD-STD-MIB; it names CISCO-IETF-BFD-MIB (ciscoBfdSessTable, ciscoBfdSessPerfTable, ciscoBfdSessMapTable) from 6.1(2). bfd-sessions likely yields nothing on NX-OS; a cisco-ietf-bfd scenario would be needed. Capture: walk 1.3.6.1.2.1.222 and 1.3.6.1.4.1.9.10.137."
+source = "https://raw.githubusercontent.com/cisco/cisco-mibs/main/supportlists/nexus9000/Nexus9000MIBSupportList.html (CISCO-IETF-BFD-MIB rows, no BFD-STD-MIB)"
+
+[[provisional_answer]]
+check = 13
+answer = "Provisional: partly. NX-OS maps a context to a VRF and/or protocol instance (snmp-server context <ctx> instance <inst> vrf <vrf>); the N9K list names cContextMappingVrfName and cContextMappingProtoInstName. Whether a context mapped to a VRF alone returns that VRF's OSPF instance is not stated; a user reports walks returning one VRF only. Capture: ospfNbrTable in a VRF context."
+source = "SL nexus9000/Nexus9000MIBSupportList.html (CISCO-CONTEXT-MAPPING-MIB rows); BlueCat 'Using Network Discovery with Cisco Nexus 9000' (snmp-server context syntax, search result only); community.cisco.com .../5197262 (search result only)"

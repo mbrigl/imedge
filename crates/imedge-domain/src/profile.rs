@@ -11,6 +11,7 @@ mod definition;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+pub use definition::ProvisionalAnswer;
 use definition::{GENERIC, ProfileDef};
 pub use definition::{ProfileError, glob};
 
@@ -43,6 +44,8 @@ pub struct Profile {
     pub device_checks: Vec<String>,
     /// The recorded walks of real devices that confirm the profile.
     pub confirmed_by: Vec<String>,
+    /// What public sources say to the device checks, each by its number from 1.
+    pub provisional_answers: Vec<ProvisionalAnswer>,
 }
 
 /// A vendor variant of a scenario and its probe.
@@ -152,6 +155,7 @@ impl Profile {
             },
             device_checks: d.device_checks,
             confirmed_by: d.confirmed_by,
+            provisional_answers: d.provisional_answers,
         }
     }
 

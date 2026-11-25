@@ -34,11 +34,27 @@ pub struct ProfileDef {
     /// The recorded walks of real devices that confirm the profile.
     #[serde(default)]
     pub confirmed_by: Vec<String>,
+    /// What public sources say to the device checks until a walk of a real device answers them.
+    #[serde(default, rename = "provisional_answer")]
+    pub provisional_answers: Vec<ProvisionalAnswer>,
     /// The rules that match a target; the profile matches when one of them does.
     #[serde(default, rename = "match")]
     pub rules: Vec<RuleDef>,
     #[serde(default)]
     pub quirks: QuirksDef,
+}
+
+/// The provisional answer to one device check, from a public source: a vendor's MIB or
+/// documentation, or a public walk. A walk of a real device confirms or corrects it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvisionalAnswer {
+    /// The device check it answers, by its number in `device_checks`, from 1.
+    pub check: usize,
+    /// What the source says, or that no public source answers the check.
+    pub answer: String,
+    /// The source: a URL or a document and its section; for no answer, what was searched.
+    pub source: String,
 }
 
 /// A rule that matches a target by its sysObjectID and its sysDescr.
@@ -203,12 +219,40 @@ impl ProfileDef {
             return Err("a list of variants names no scenario".into());
         }
         self.check_quirks()?;
+        self.check_answers()?;
         if self.name != GENERIC && self.device_checks.is_empty() && self.confirmed_by.is_empty() {
             return Err(
                 "a profile that no recorded walk of a real device confirms names the device \
                  checks it still needs"
                     .into(),
             );
+        }
+        Ok(())
+    }
+
+    fn check_answers(&self) -> Result<(), String> {
+        let mut answered = Vec::new();
+        for answer in &self.provisional_answers {
+            if answer.check == 0 || answer.check > self.device_checks.len() {
+                return Err(format!(
+                    "a provisional answer names the device check {}, of {}",
+                    answer.check,
+                    self.device_checks.len()
+                ));
+            }
+            if answered.contains(&answer.check) {
+                return Err(format!(
+                    "the device check {} has two provisional answers",
+                    answer.check
+                ));
+            }
+            if answer.answer.trim().is_empty() || answer.source.trim().is_empty() {
+                return Err(format!(
+                    "the provisional answer to the device check {} needs its answer and source",
+                    answer.check
+                ));
+            }
+            answered.push(answer.check);
         }
         Ok(())
     }

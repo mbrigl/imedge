@@ -33,3 +33,36 @@ device_checks = [
 
 [[match]]
 sys_object_id = ["1.3.6.1.4.1.14988.1"]
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: yes. MikroTik's SNMP page lists HOST-RESOURCES-MIB among the MIBs RouterOS uses; Datadog's mikrotik-router profile reads hrProcessorLoad.1 and hrStorageTable, and the walk holds hrProcessorLoad.1 and .24 and two hrStorage rows (all synthetic). Capture must confirm one hrProcessorLoad row per core and the hrStorage rows (memory and disk) with their units."
+source = "https://help.mikrotik.com/docs/spaces/ROS/pages/8978519/SNMP (opened; Used MIBs in RouterOS); DataDog/integrations-core@c6cac33 default_profiles/mikrotik-router.yaml (downloaded); mikrotik-router.snmprec full walk"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: confirmed with detail. The 7.10 changelog: snmp - added BGP peer table support IPv4 only (1.3.6.1.2.1.15.3.1). 7.14 added bgpLocalAs and bgpIdentifier and fixed bgpPeerFsmEstablishedTime, so 7.10-7.13 report a wrong session uptime. No IPv6 peers and no prefix counters as of 7.23/7.24 per a LibreNMS forum post. Before 7.10 (and in v6) no BGP4-MIB."
+source = "https://download.mikrotik.com/routeros/7.10/CHANGELOG and https://download.mikrotik.com/routeros/7.14/CHANGELOG (downloaded); https://forum.mikrotik.com/t/routeros-v7-bgp4-mib-snmp/170094 (opened); LibreNMS community post on RouterOS v7 BGP prefix counts (search snippet only)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: ENTITY-MIB yes, content unknown. MikroTik's SNMP page lists ENTITY-MIB; no public walk or document shows which entPhysicalTable rows RouterOS returns (the Datadog walk has none), and no source lists ENTITY-SENSOR-MIB (health is in MIKROTIK-MIB mtxrHealth), so entity-sensors likely yields nothing. No 7.x changelog mentions ENTITY-MIB. Capture needed."
+source = "https://help.mikrotik.com/docs/spaces/ROS/pages/8978519/SNMP (opened; ENTITY-MIB listed, no ENTITY-SENSOR-MIB); mikrotik-router.snmprec full walk (no 1.3.6.1.2.1.47 rows); RouterOS 7.1-7.25 CHANGELOGs (downloaded, grepped)"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: yes, release-dependent. Changelogs: 7.7 added lldpRemLocalPortNum OIDs, 7.21 lldpLocChassisId, 7.23 switched lldpRemTable/lldpRemManAddrTable to /ip/neighbor/lldp (before, rows included MNDP and CDP neighbours) and fixed lldpRemManAddrTable compliance, 7.25 fixed capability flags. Releases before 7.23 may show non-LLDP neighbours. Capture must confirm on the deployed release."
+source = "https://download.mikrotik.com/routeros/7.7/CHANGELOG, .../7.21/CHANGELOG, .../7.23/CHANGELOG, .../7.25/CHANGELOG (downloaded, snmp lines)"
+
+[[provisional_answer]]
+check = 5
+answer = "Provisional: only from 7.25 (released 2026-10-22). The 7.25 changelog: snmp - add OSPF MIB tables, and add ospfAdminStat and ospfRouterId; no earlier 7.x changelog mentions OSPF-MIB, and MikroTik's SNMP page does not list it. A 7.25beta5 forum report says ospfNbrTable was populated but ospfGeneralGroup missing. Releases before 7.25 yield no OSPF rows. Capture on 7.25+ needed for ospfIfTable."
+source = "https://download.mikrotik.com/routeros/7.25/CHANGELOG (downloaded); RouterOS 7.1-7.24 CHANGELOGs (downloaded, grepped); forum thread 7.25beta [development] is released (search snippet only)"
+
+[[provisional_answer]]
+check = 6
+answer = "Provisional: most likely no. No RouterOS 7.1-7.25 changelog mentions a BFD MIB (BFD entries there concern the routing feature only), MikroTik's SNMP page does not list BFD-STD-MIB, and no forum or walk shows bfdSessTable. Contradicts the guess unless a capture shows rows under 1.3.6.1.2.1.222."
+source = "RouterOS CHANGELOGs https://download.mikrotik.com/routeros/7.{1..25}/CHANGELOG (downloaded, grepped for bfd and snmp); https://help.mikrotik.com/docs/spaces/ROS/pages/8978519/SNMP (opened; MIB list)"

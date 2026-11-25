@@ -190,6 +190,60 @@ fn a_profile_that_rests_on_a_guess_without_a_device_check_is_refused() {
     check_profile("acme", &checked).unwrap();
 }
 
+/// Each device check of each profile has a provisional answer from a public source, or one that
+/// says no public source answers it, until a walk of a real device confirms or corrects it.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn every_device_check_has_a_provisional_answer_with_its_source() {
+    for profile in Profiles::embedded().all() {
+        let mut answered: Vec<usize> = profile
+            .provisional_answers
+            .iter()
+            .map(|a| a.check)
+            .collect();
+        answered.sort_unstable();
+        let checks: Vec<usize> = (1..=profile.device_checks.len()).collect();
+        assert_eq!(answered, checks, "{}", profile.name);
+        for answer in &profile.provisional_answers {
+            assert!(
+                !answer.source.trim().is_empty(),
+                "{} {}",
+                profile.name,
+                answer.check
+            );
+        }
+    }
+}
+
+#[test]
+fn a_provisional_answer_to_no_device_check_or_without_its_source_is_refused() {
+    let text = |extra: &str| {
+        format!(
+            "name = \"acme\"\nscenarios = [\"system-info\"]\n\
+             device_checks = [\"Acme answers IF-MIB.\"]\n\
+             [[match]]\nsys_object_id = [\"1.3.6.1.4.1.99999\"]\n{extra}"
+        )
+    };
+    let answer = |check: usize, source: &str| {
+        format!(
+            "[[provisional_answer]]\ncheck = {check}\nanswer = \"Yes.\"\nsource = \"{source}\"\n"
+        )
+    };
+    check_profile("acme", &text(&answer(1, "the Acme MIB"))).unwrap();
+    for (bad, message) in [
+        (answer(2, "the Acme MIB"), "names the device check 2, of 1"),
+        (answer(0, "the Acme MIB"), "names the device check 0, of 1"),
+        (answer(1, " "), "needs its answer and source"),
+        (
+            format!("{}{}", answer(1, "a"), answer(1, "b")),
+            "has two provisional answers",
+        ),
+    ] {
+        let error = check_profile("acme", &text(&bad)).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+    }
+}
+
 /// Builds and runs the test `recognised` of this file against a copy of `profiles/` with one
 /// file added, through cargo, in a target directory of its own, and returns what cargo printed.
 fn run_with_profile(dir: &Path, file: &str, text: &str, target: &str) -> (bool, String) {

@@ -26,3 +26,16 @@ device_checks = [
 
 [[match]]
 sys_object_id = ["1.3.6.1.4.1.534.6.6.7"]
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: yes per the MIB. EATON-EPDU-MIB defines inputTotalPowerEntry (1.3.6.1.4.1.534.6.6.7.3.5.1) with INDEX { strappingIndex, inputIndex }; inputPowerTable adds inputPowerIndex as a third part. The Datadog eaton-epdu walk has two-part indexes on 3.5.1 (e.g. .11.1), but its values are synthetic. A capture must confirm a real ePDU answers 3.5.1 and the strapping index value (likely 0 or 1 for a single unit)."
+source = "https://mibs.observium.org/mib/EATON-EPDU-MIB/ (inputTotalPowerTable/Entry index objects; last revised 2023-03-31); DataDog eaton-epdu.snmprec (https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/tests/compose/data/eaton-epdu.snmprec)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: the check likely mixes up products. Eaton's Network-M2 (and Network-M3, Network-MS) is the Gigabit Network Card for UPS systems, serving MIB-II, RFC1628 and XUPS-MIB (534.1), not EATON-EPDU-MIB; ePDUs (G3, G4) carry their own built-in management module. Whether G4 modules keep the G3 EATON-EPDU-MIB tables and sysObjectID 534.6.6.7 was not found (Eaton PDFs blocked). Capture a G3 and a G4."
+source = "https://tripplite.eaton.com/eaton-secure-gigabit-network-card-for-ups-systems~NETWORK-M2 and https://www.eaton.com/Network-M3 (search excerpts: card for UPS systems, M2 replaced by M3); Eaton Rack PDU G4 GNM firmware user guide PDF (eaton.com, 403 on fetch); https://mibs.observium.org/mib/EATON-EPDU-MIB/ (no G3/G4 mention)"

@@ -24,3 +24,16 @@ device_checks = [
 
 [[match]]
 sys_object_id = ["1.3.6.1.2.1.33"]
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: still unanswered by vendors. RFC 1628 defines upsMIB 1.3.6.1.2.1.33 but says nothing about sysObjectID. Besides Datadog's generic-ups profile, the NUT snmp-ups driver also maps sysOID .1.3.6.1.2.1.33 to its generic IETF mapping, without naming devices. No vendor document naming a card that reports it was found (searched netsnmp-style sysObjectID strings). The Datadog walk is synthetic."
+source = "https://www.rfc-editor.org/rfc/rfc1628.txt (upsMIB ::= { mib-2 33 }); https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/generic-ups.yaml; NUT drivers/ietf-mib.c IETF_SYSOID (https://raw.githubusercontent.com/networkupstools/nut/master/drivers/ietf-mib.c, GPL, cited not copied)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: no public source answers it in general. Network cards vary: APC claims RFC1213 only; Eaton Network-M2 lists 'MIB II' plus RFC1628; neither says ifXTable. Datadog's generic-ups profile reads no interface metrics and its walk has no IF-MIB rows. Choosing interface-traffic-32 is a safe default; capture must walk 1.3.6.1.2.1.31.1.1 on each card family met."
+source = "https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/generic-ups.yaml (extends _base, _generic-ups only); Eaton Gigabit Network Card datasheet listing 'MIB II - Standard IETF UPS MIB (RFC 1628)' (eaton.com, search excerpt only); APC RFC1213 FAQ (search excerpt only)"
