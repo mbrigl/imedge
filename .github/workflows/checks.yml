@@ -193,10 +193,12 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       # The tests of the metric store run against rrdcached and rrdtool, and fail in CI without
-      # them (crates/imedge-adapter-rrd/tests/common/mod.rs).
+      # them (crates/imedge-adapter-rrd/tests/common/mod.rs). The tests of what the migration
+      # reads of a PHP node load Redis dumps with redis-server, and fail in CI without it
+      # (crates/imedge-adapter-php-hub/tests/php_node.rs).
       # clang cross-compiles the C code of ring for the aarch64 release binary.
-      - name: Install rrdtool, rrdcached, and clang
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached clang
+      - name: Install rrdtool, rrdcached, redis-server, and clang
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
