@@ -138,10 +138,25 @@ golden path and the test pattern an agent copies from are named here.
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
   table with one getBulk per round for all its columns, with the rows per request and the timeout
   of each target's profile (`with_quirks`), and asks a request in contexts of each further SNMP
-  context of an SNMPv3 target as well (`with_contexts`), which nothing feeds yet; `plan_targets`
+  context of an SNMPv3 target as well (`with_contexts`); `plan_targets`
   (`plan.rs`), which asks each target for its sysObjectID and sysDescr and the probes of its
-  profile and selects its scenarios, and
-  `planned_scenarios`, which gives each selected scenario its targets. A credential hides its
+  profile and selects its scenarios, `plan_targets_pinned` keeping the variants pinned to it, and
+  `planned_scenarios`, which gives each selected scenario its targets. `identities.rs` holds the
+  UUIDs of the targets, which the inventory, the RRD file records, and the change stream share as
+  they change while the node runs; a target without one is named by a UUID derived from its
+  address, whose records reach no hub. `targets.rs` holds `KnownTargets`, the targets and
+  credentials a node is handed, the credentials in memory alone (Q-4); a target handed its own
+  UUID loses the records of its derived one (`StateStore::forget_target`). `Plans` plans each
+  target once, again after a minute where it did not answer, pins its variants in the state store
+  (`pin_variants`), polls the health scenario on every target, and reads its SNMP contexts from its
+  `snmp_context` records; `ScenarioChoice::PhpNode` plans every target on `generic` alone.
+  `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
+  request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
+  It asks only an address that is one of the node's targets, with that target's own credential,
+  so that no caller has a stored credential sent elsewhere. `discovery.rs` holds the
+  discovery jobs over the port `DiscoveryPort`: a sweep of the addresses of a seed at the PHP
+  node's pace (`PHP_PACING`), its candidates by address and as a stream of positions in the form of
+  Redis stream IDs, in memory. A credential hides its
   secrets from Debug and hands them out only through `Secret::expose`; `in_context` names an SNMP
   context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an answer
   into the raw values a scenario's mapping reads. `peer.rs` holds what a peer link knows of its
@@ -172,6 +187,10 @@ golden path and the test pattern an agent copies from are named here.
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process; `tests/routing.rs` has that agent serve the routing walks per community and reads BGP
   peers and the VRFs of SNMP contexts through the adapter and `SnmpPollCollector`.
+  `discovery.rs` implements `DiscoveryPort`: a sweep sends one SNMPv2c get of the objects of
+  discovery to each address from a UDP socket of its own on two threads, in bursts with pauses as
+  the PHP node's `ScanJob` does, and hands on every answer the socket hears; its number is the
+  socket's port.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
   ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
@@ -225,8 +244,11 @@ golden path and the test pattern an agent copies from are named here.
   `imedge rpc`. `node.getDbStream` (`stream.rs`) shows the change stream, the last entries first,
   through the `StreamView` the composition root hands in, in the order of the stream: a
   response's `order` of `imedge-wire` (`Request::answer_ordered`), which the wire writes the
-  members of the result by; a parsed message has none. Its tests run the contract cases of
-  `node.*` against it with ports of tests. `snmp.*` joins with its ticket.
+  members of the result by; a parsed message has none. `snmp.rs` answers the namespace `snmp`
+  from `SnmpManagement` and `Discovery`, the PHP node's scenarios by their names there; it takes an
+  address as `ip:port` or as the object `{ip, port}` and walks, two defects of the PHP node it
+  fixes as deviations of the contract. Its tests run the contract cases of `node.*` and `snmp.*`
+  against it with ports of tests.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and their error codes (`jsonrpc.rs`), and the framing as a codec of
@@ -315,8 +337,14 @@ golden path and the test pattern an agent copies from are named here.
   `metricStore` of the snmp feature names, or to the only one. `[rrd]` names rrdcached, rrdtool, and
   rrdtool's locale and time zone. The Cargo feature `bench`, which no package carries, lets a
   configuration hold `[bench]`: SNMP targets with a community in plain text, polled through
-  `SnmpPollCollector` and the SNMP adapter for the benchmark until the node receives its targets
-  from the hub (Q-4 forbids that credential on a node). `peer_links.rs` joins the PKI adapter to the
+  `SnmpPollCollector` and the SNMP adapter for the benchmark (Q-4 forbids that credential on a
+  node); where it names `credential`, its targets with a UUID go to the node's targets as a hub
+  would hand them, which the contract fixture `rust-node.py` uses. `snmp_targets.rs` serves the
+  targets an edge node is handed: it plans them, runs their scenarios on a schedule it starts anew
+  only where what it polls changes, keeping each scenario's event state (`EventStates`), polls a
+  triggered scenario besides it with the target's quirks and contexts, and
+  has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios` limits
+  the node to the scenarios of `generic`. `peer_links.rs` joins the PKI adapter to the
   PHP-hub adapter's mesh from `[mesh]`: the trusted CAs, the PHP hub's CA among them
   (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
   at load while the transition mode is on), the node's certificate and key under
@@ -332,9 +360,12 @@ golden path and the test pattern an agent copies from are named here.
   node, over the local socket, or over one `--socket` names without reading the configuration.
   The composition root builds the node's `NodeInfo` once and hands it
   to the compat RPC and to the PHP-hub adapter's methods. `serve_compat` wraps the compat RPC's
-  handlers of the methods of `OVER_LINKS`, an allow-list over `node`, `metrics`, `rrd`, and
-  `metricStore`, as namespaces of the mesh under the peer role, the role the PHP hub holds. The
-  methods of `HUBS_ONLY`, which change a metric store, answer only the peers of `[mesh.peers]`.
+  handlers of the methods of `OVER_LINKS`, an allow-list over `node`, `metrics`, `rrd`,
+  `metricStore`, and `snmp`, as namespaces of the mesh under the peer role, the role the PHP hub
+  holds. The methods of `HUBS_ONLY`, which change a metric store or the node's SNMP state, answer
+  only the peers of `[mesh.peers]`; so do the hub's `snmp.setCredentials` and
+  `snmp.setKnownTargets`, which the PHP-hub adapter serves by name beside the namespace `snmp`
+  (`Mesh::serve_snmp_targets`).
   It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
   node and its graphs through the hub. It opens the state store at `[node] state` and hands its
   change stream to the PHP-hub adapter and to the compat RPC, which shows it through
@@ -494,11 +525,10 @@ the queue to the metric store; events go to the journal, and so does a stats lin
 queued, dropped, and written measurements, every minute where it changed. On SIGTERM it sends
 `STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
 rrdcached, and exits with 0. Between runs it keeps the RRD files and their inventory, and the
-state store with the inventory records and the change stream. The
-SNMP adapter is wired only for `[bench]`, which polls the scenarios it names on every target
-without device profiles; the snmp.* methods and the targets of the hub will wire it for the edge,
-planned by `plan_targets`, and its `stop` joins the node's stop path through
-`SnmpPollCollector`.
+state store with the inventory records and the change stream. On an
+edge node the SNMP adapter polls the targets its hub hands it by their plans; `[bench]` without
+`credential` polls the scenarios it names on every target without device profiles. A schedule's
+collector leaves the adapter running for the next one; the node stops the adapter as it stops.
 
 The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links
