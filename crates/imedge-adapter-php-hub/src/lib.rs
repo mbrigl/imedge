@@ -24,6 +24,9 @@ const TRANSLATION: &str = include_str!("translation.toml");
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Translation {
+    /// The namespaces of the encoding `uuid-v5`, by name.
+    #[serde(default)]
+    namespaces: std::collections::BTreeMap<String, Uuid>,
     tables: Vec<Table>,
 }
 
@@ -52,6 +55,12 @@ struct Column {
     /// central schema declares NOT NULL, so that the hub's database never refuses the row.
     #[serde(default)]
     default: Option<toml::Value>,
+    /// The name of the namespace of the encoding `uuid-v5`.
+    #[serde(default)]
+    namespace: Option<String>,
+    /// That namespace, as the translation names it.
+    #[serde(skip)]
+    uuid_namespace: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -67,6 +76,10 @@ enum Encoding {
     DecimalText,
     Position,
     PositionText,
+    /// A text as the UUIDv5 of its bytes in the column's `namespace`.
+    UuidV5,
+    /// A position counted from 0 as one counted from 1.
+    FromOne,
 }
 
 /// The actions of a change stream entry.
@@ -133,8 +146,16 @@ enum Json {
 impl Translation {
     /// The translation of `translation.toml`; a test holds it to the central schema.
     pub fn php_hub() -> Self {
-        let translation: Translation =
+        let mut translation: Translation =
             toml::from_str(TRANSLATION).expect("translation.toml reads; a test holds it");
+        for column in translation.tables.iter_mut().flat_map(|t| &mut t.columns) {
+            column.uuid_namespace = column.namespace.as_ref().map(|name| {
+                *translation
+                    .namespaces
+                    .get(name)
+                    .expect("translation.toml names its namespaces; a test holds it")
+            });
+        }
         translation
     }
 
@@ -280,6 +301,16 @@ impl Column {
             Some(Encoding::PositionText) => {
                 position().map_or(Json::Null, |p| Json::Text(p.to_string()))
             }
+            Some(Encoding::UuidV5) => match (value, &self.uuid_namespace) {
+                (FieldValue::Text(text), Some(namespace)) => {
+                    Json::Text(imedge_domain::uuid_v5(namespace, text.as_bytes()).to_string())
+                }
+                _ => Json::Null,
+            },
+            Some(Encoding::FromOne) => match value {
+                FieldValue::Integer(i) => Json::Number((i + 1).to_string()),
+                _ => Json::Null,
+            },
         }
     }
 }

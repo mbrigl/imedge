@@ -1,0 +1,401 @@
+{
+    "counters": {
+        "data_sources": [
+            {
+                "name": "ifInOctets",
+                "alias": "ifInOctets",
+                "type": "DERIVE",
+                "heartbeat": 8640,
+                "min": 0,
+                "max": null
+            },
+            {
+                "name": "ifOutOctets",
+                "alias": "ifOutOctets",
+                "type": "DERIVE",
+                "heartbeat": 8640,
+                "min": 0,
+                "max": null
+            }
+        ],
+        "archives": [
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:AVERAGE:0.5:1:7200"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:MIN:0.5:1:7200"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:MAX:0.5:1:7200"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:AVERAGE:0.5:15:11520"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:MIN:0.5:15:11520"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:MAX:0.5:15:11520"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:AVERAGE:0.5:300:4320"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:MIN:0.5:300:4320"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:MAX:0.5:300:4320"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:AVERAGE:0.5:1800:4800"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:MIN:0.5:1800:4800"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:MAX:0.5:1800:4800"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:AVERAGE:0.5:21600:7300"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:MIN:0.5:21600:7300"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:MAX:0.5:21600:7300"
+            }
+        ],
+        "data_source_list": "DS:ifInOctets:DERIVE:8640:0:U DS:ifOutOctets:DERIVE:8640:0:U",
+        "data_source_list_uuid": "7bd743eb-1e1e-54e7-86a9-cca5303f3748",
+        "archive_set": "RRA:AVERAGE:0.5:1:7200 RRA:MIN:0.5:1:7200 RRA:MAX:0.5:1:7200 RRA:AVERAGE:0.5:15:11520 RRA:MIN:0.5:15:11520 RRA:MAX:0.5:15:11520 RRA:AVERAGE:0.5:300:4320 RRA:MIN:0.5:300:4320 RRA:MAX:0.5:300:4320 RRA:AVERAGE:0.5:1800:4800 RRA:MIN:0.5:1800:4800 RRA:MAX:0.5:1800:4800 RRA:AVERAGE:0.5:21600:7300 RRA:MIN:0.5:21600:7300 RRA:MAX:0.5:21600:7300",
+        "archive_set_uuid": "92b28ffa-4c86-572d-927b-0675a94c66b4",
+        "step": 1,
+        "rrd_version": "0003"
+    },
+    "gauge": {
+        "data_sources": [
+            {
+                "name": "sensorValue",
+                "alias": "sensorValue",
+                "type": "GAUGE",
+                "heartbeat": 8640,
+                "min": null,
+                "max": null
+            }
+        ],
+        "archives": [
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:AVERAGE:0.5:1:7200"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:MIN:0.5:1:7200"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:MAX:0.5:1:7200"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:AVERAGE:0.5:15:11520"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:MIN:0.5:15:11520"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:MAX:0.5:15:11520"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:AVERAGE:0.5:300:4320"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:MIN:0.5:300:4320"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:MAX:0.5:300:4320"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:AVERAGE:0.5:1800:4800"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:MIN:0.5:1800:4800"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:MAX:0.5:1800:4800"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:AVERAGE:0.5:21600:7300"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:MIN:0.5:21600:7300"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:MAX:0.5:21600:7300"
+            }
+        ],
+        "data_source_list": "DS:sensorValue:GAUGE:8640:U:U",
+        "data_source_list_uuid": "1f680c90-f11a-5ce7-8e14-e4b3910a8038",
+        "archive_set": "RRA:AVERAGE:0.5:1:7200 RRA:MIN:0.5:1:7200 RRA:MAX:0.5:1:7200 RRA:AVERAGE:0.5:15:11520 RRA:MIN:0.5:15:11520 RRA:MAX:0.5:15:11520 RRA:AVERAGE:0.5:300:4320 RRA:MIN:0.5:300:4320 RRA:MAX:0.5:300:4320 RRA:AVERAGE:0.5:1800:4800 RRA:MIN:0.5:1800:4800 RRA:MAX:0.5:1800:4800 RRA:AVERAGE:0.5:21600:7300 RRA:MIN:0.5:21600:7300 RRA:MAX:0.5:21600:7300",
+        "archive_set_uuid": "92b28ffa-4c86-572d-927b-0675a94c66b4",
+        "step": 1,
+        "rrd_version": "0003"
+    },
+    "names": {
+        "data_sources": [
+            {
+                "name": "in_octets_s",
+                "alias": "in-octets/s",
+                "type": "DERIVE",
+                "heartbeat": 8640,
+                "min": null,
+                "max": null
+            },
+            {
+                "name": "ifHCInUcastPktsTooL",
+                "alias": "ifHCInUcastPktsTooLong",
+                "type": "DERIVE",
+                "heartbeat": 8640,
+                "min": 0,
+                "max": null
+            },
+            {
+                "name": "ifHCInUcastPktsTo_2",
+                "alias": "ifHCInUcastPktsTooLongToo",
+                "type": "DERIVE",
+                "heartbeat": 8640,
+                "min": 0,
+                "max": null
+            }
+        ],
+        "archives": [
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:AVERAGE:0.5:1:7200"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:MIN:0.5:1:7200"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 1,
+                "rows": 7200,
+                "definition": "RRA:MAX:0.5:1:7200"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:AVERAGE:0.5:15:11520"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:MIN:0.5:15:11520"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 15,
+                "rows": 11520,
+                "definition": "RRA:MAX:0.5:15:11520"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:AVERAGE:0.5:300:4320"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:MIN:0.5:300:4320"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 300,
+                "rows": 4320,
+                "definition": "RRA:MAX:0.5:300:4320"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:AVERAGE:0.5:1800:4800"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:MIN:0.5:1800:4800"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 1800,
+                "rows": 4800,
+                "definition": "RRA:MAX:0.5:1800:4800"
+            },
+            {
+                "function": "AVERAGE",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:AVERAGE:0.5:21600:7300"
+            },
+            {
+                "function": "MIN",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:MIN:0.5:21600:7300"
+            },
+            {
+                "function": "MAX",
+                "xff": 0.5,
+                "steps": 21600,
+                "rows": 7300,
+                "definition": "RRA:MAX:0.5:21600:7300"
+            }
+        ],
+        "data_source_list": "DS:in_octets_s:DERIVE:8640:U:U DS:ifHCInUcastPktsTooL:DERIVE:8640:0:U DS:ifHCInUcastPktsTo_2:DERIVE:8640:0:U",
+        "data_source_list_uuid": "09c64218-08b0-56ea-b0f7-eb2ffcf21bf0",
+        "archive_set": "RRA:AVERAGE:0.5:1:7200 RRA:MIN:0.5:1:7200 RRA:MAX:0.5:1:7200 RRA:AVERAGE:0.5:15:11520 RRA:MIN:0.5:15:11520 RRA:MAX:0.5:15:11520 RRA:AVERAGE:0.5:300:4320 RRA:MIN:0.5:300:4320 RRA:MAX:0.5:300:4320 RRA:AVERAGE:0.5:1800:4800 RRA:MIN:0.5:1800:4800 RRA:MAX:0.5:1800:4800 RRA:AVERAGE:0.5:21600:7300 RRA:MIN:0.5:21600:7300 RRA:MAX:0.5:21600:7300",
+        "archive_set_uuid": "92b28ffa-4c86-572d-927b-0675a94c66b4",
+        "step": 1,
+        "rrd_version": "0003"
+    }
+}

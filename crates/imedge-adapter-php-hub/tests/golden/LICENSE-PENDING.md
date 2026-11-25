@@ -17,3 +17,9 @@ LICENSE-PENDING(im-edge/node@65f829b): interface — `php-ca.pem` is the CA cert
 `php-hub.pem` the certificate that CA signed for the hub's listener, of the hub
 `f1fee063-8fce-48bb-9490-30251b0f5fdb`. Both are public certificates of a test run; no key and no
 upstream file is copied.
+
+LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — `rrd-definitions.json` holds, for
+three measurements, the data sources and archives of the file the PHP node's metric store creates
+for it, its archive set's and data source list's text, and their UUIDv5, as
+`bench/rrd_definitions_golden.php` computed them with the metrics feature's own classes and
+rrdtool. No upstream file is copied.

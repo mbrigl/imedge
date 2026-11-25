@@ -7,7 +7,9 @@
 #
 # Encodings: none writes the value as it is; `decimal-text` writes a number as a string;
 # `position` and `position-text` write a label as its position in `labels`, the enumeration of
-# the column, as the hub's database reads a number for an enumeration.
+# the column, as the hub's database reads a number for an enumeration; `uuid-v5` writes a text as
+# the UUIDv5 of its bytes in the namespace that the column's `namespace` names under
+# `[namespaces]`; `from-one` writes a position counted from 0 as one counted from 1.
 #
 # `default` is the value a column the central schema declares NOT NULL takes where the record
 # lacks the field, in the column's encoding: the default the schema gives it. The PHP node writes
@@ -18,6 +20,12 @@
 # columns of the central schema the change stream entries write
 # LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the order and the JSON types of the
 # columns the PHP node's entries carry, taken from its entries on the recorded walks
+
+# The namespaces of the encoding `uuid-v5`, by the name a column gives: `rrd-definition` is the
+# PHP node's namespace of the UUIDs of archive sets and data source lists
+# (DeferredRedisTables::NS_RRD_DEFINITION of the metrics feature).
+[namespaces]
+rrd-definition = "2e012390-58f9-4e84-8d15-ac61fec61ff1"
 
 [[tables]]
 record = "target_health"
@@ -132,4 +140,76 @@ columns = [
     "ok", "unavailable", "nonoperational",
   ] },
   { column = "sensor_units_display", field = "units_display" },
+]
+
+# The RRD files of a metric store, as the PHP node's metric store writes them for each file it
+# creates: the archive set and each archive, the data source list and each data source, then the
+# file. The UUIDs of the set and the list are UUIDv5 over their definitions' text in the PHP
+# node's namespace, so that they equal a PHP node's for the same definitions and nodes share
+# these rows. The PHP node counts the data sources from 1.
+#
+# LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the five tables of RRD files, the
+# order of their columns, the namespace of the UUIDs, and the counting of data sources, as the
+# metrics feature's DeferredRedisTables writes them
+
+[[tables]]
+record = "archive_set"
+table = "rrd_archive_set"
+key = ["uuid"]
+columns = [
+  { column = "uuid", field = "archives", encoding = "uuid-v5", namespace = "rrd-definition" },
+]
+
+[[tables]]
+record = "archive"
+table = "rrd_archive"
+key = ["rrd_archive_set_uuid", "rra_index"]
+columns = [
+  { column = "rrd_archive_set_uuid", field = "archives", encoding = "uuid-v5", namespace = "rrd-definition" },
+  { column = "rra_index", field = "index" },
+  { column = "consolidation_function", field = "function" },
+  { column = "row_count", field = "rows" },
+  { column = "definition", field = "syntax" },
+]
+
+[[tables]]
+record = "data_source_list"
+table = "rrd_datasource_list"
+key = ["uuid"]
+columns = [
+  { column = "uuid", field = "data_sources", encoding = "uuid-v5", namespace = "rrd-definition" },
+]
+
+[[tables]]
+record = "data_source"
+table = "rrd_datasource"
+key = ["datasource_list_uuid", "datasource_index"]
+columns = [
+  { column = "datasource_list_uuid", field = "data_sources", encoding = "uuid-v5", namespace = "rrd-definition" },
+  { column = "datasource_index", field = "index", encoding = "from-one" },
+  { column = "datasource_name", field = "alias" },
+  { column = "datasource_name_rrd", field = "name" },
+  { column = "datasource_type", field = "type" },
+  { column = "minimal_heartbeat", field = "heartbeat" },
+  { column = "min_value", field = "min" },
+  { column = "max_value", field = "max" },
+]
+
+[[tables]]
+record = "metric_file"
+table = "rrd_file"
+key = ["uuid"]
+columns = [
+  { column = "uuid", field = "file" },
+  { column = "metric_store_uuid", field = "store" },
+  { column = "device_uuid", from = "target" },
+  { column = "measurement_name", field = "metric" },
+  { column = "instance", field = "instance" },
+  { column = "tags", field = "tags" },
+  { column = "filename", field = "filename" },
+  { column = "rrd_step", field = "step" },
+  { column = "rrd_version", field = "format_version" },
+  { column = "rrd_header_size", field = "header_size" },
+  { column = "rrd_datasource_list_checksum", field = "data_sources", encoding = "uuid-v5", namespace = "rrd-definition" },
+  { column = "rrd_archive_set_checksum", field = "archives", encoding = "uuid-v5", namespace = "rrd-definition" },
 ]
