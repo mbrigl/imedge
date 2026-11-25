@@ -3,9 +3,12 @@
     python3 crates/imedge-contract-tests/rust-node.py [--workdir DIR] [--binary PATH]
 
 The counterpart of `php-node.py` for the methods the Rust node offers so far: `metrics.*`,
-`rrd.*`, `metricStore.*`, and those of `node.*` but the change stream's. The node polls the device `DEVICE` at 127.0.0.1:26101, which
-snmpsim answers with the sample data of `bench/sampledata.py`, through its section [bench], so
-a build with the Cargo feature `bench` runs it; without --binary the script builds one. Its
+`rrd.*`, `metricStore.*`, `snmp.*`, and those of `node.*` but the change stream's. The node holds
+the device `DEVICE` at 127.0.0.1:26101, which snmpsim answers with the sample data of
+`bench/sampledata.py`, and the silent device `SILENT`, as targets of the credential `CREDENTIAL`
+through its section [bench], which hands them to the node as a hub would, so a build with the
+Cargo feature `bench` runs it; without --binary the script builds one. The discovery responders
+of `php-node.py` answer at 127.203.0.1-3:161, through a relay that needs sudo. Its
 metric store `snmp` holds the RRD files of the device. When an RRD file holds a few updates, the
 script prints the socket, the fixture variables, and the method prefixes as arguments of
 `cargo run -p imedge-contract-tests --bin imedge-contract -- run`, and waits for Ctrl-C or
@@ -39,14 +42,24 @@ sys.path.insert(0, os.path.join(REPO, "bench"))
 
 import baseline  # noqa: E402
 
+
+def php_node():
+    """The module of `php-node.py`, whose discovery responders this fixture shares."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("php_node", os.path.join(HERE, "php-node.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 NODE = "4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f41"
 STORE = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0b"
 DEVICE = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e02"
 SILENT = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e03"
 CREDENTIAL = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e01"
 DEVICE_ADDRESS = "127.0.0.1:26101"
+SILENT_ADDRESS = "127.0.0.1:26199"
 METHODS = ",".join([
-    "metrics.", "rrd.", "metricStore.", "node.getIdentifier", "node.getName",
+    "metrics.", "rrd.", "metricStore.", "snmp.", "node.getIdentifier", "node.getName",
     "node.getAvailableMethods", "node.getFeatures", "node.getConnections", "node.getSettings",
     "node.listListeners",
 ])
@@ -77,7 +90,12 @@ uuid = "{STORE}"
 
 [bench]
 community = "public"
-targets = ["{DEVICE_ADDRESS}"]
+targets = ["{DEVICE_ADDRESS}", "{SILENT_ADDRESS}"]
+credential = "{CREDENTIAL}"
+
+[bench.uuids]
+"{DEVICE_ADDRESS}" = "{DEVICE}"
+"{SILENT_ADDRESS}" = "{SILENT}"
 """
 
 
@@ -148,6 +166,7 @@ def main():
         os.makedirs(data, exist_ok=True)
         baseline.sampledata.write(os.path.join(data, "public.snmprec"), clock=False)
         bench.start_simulator("device", [DEVICE_ADDRESS])
+        php_node().start_responders(bench)
         store = os.path.join(args.workdir, "metrics")
         path = os.path.join(args.workdir, "node.toml")
         with open(path, "w", encoding="utf-8") as handle:
