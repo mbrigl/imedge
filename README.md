@@ -100,6 +100,143 @@ would hold the inventory's database credentials is refused. `--output` writes a 
 by the group `imedge` of the service; `--group` names another. `imedge run` reports readiness to
 systemd and stops on SIGTERM.
 
+### Switching an edge node from PHP to Rust
+
+Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each
+with its own rollback ([OPS-edges-switch-one-by-one](docs/adr/OPS-edges-switch-one-by-one.md)).
+The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
+
+**Known limits of step 1** that an operator meets:
+
+- After a switch the hub keeps the rows the PHP node wrote until they change: the Rust node's
+  first create of a row the hub holds is logged by the hub as a duplicate and ignored, and a row
+  the Rust node never yields, such as one of a device the PHP node polled with other scenarios,
+  is never deleted ([backlog](docs/backlog/switched-node-leaves-php-rows-until-they-change.md)).
+- A hub that reads a node's change stream again from its start can stop on an RRD file whose
+  definitions a trimmed stream lost
+  ([backlog](docs/backlog/trimmed-stream-loses-referenced-definitions.md)).
+- A call the hub relays for another node is checked against the hub's certificate, not the
+  caller's ([backlog](docs/backlog/forwarded-call-checked-against-the-relay.md)); only the node's
+  own hub, the peers of `[mesh.peers]`, changes a metric store over a link
+  ([backlog](docs/backlog/store-changes-by-the-own-hub.md)).
+- The PHP hub of the analysed commits ships no credential once its database has migration 15
+  ([backlog](docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md)), for PHP and Rust
+  nodes alike.
+- A target that does not answer logs a busy slot at every poll
+  ([backlog](docs/backlog/silent-target-reports-a-busy-slot-every-poll.md)).
+- The node keeps the hub's credentials in memory only; it polls nothing after a restart until the
+  hub has connected and handed them over again.
+- After a rollback the PHP node does not know the RRD files the Rust node created for instances
+  that were new after the switch; it creates files of its own for them.
+
+**1. Shadow operation.** A Rust edge node polls the devices of a PHP edge node beside it, into a
+metric store of its own, and a daily comparison holds both against each other:
+
+1. Install the RPM on a host of its own beside the PHP edge node; the package conflicts with the
+   PHP node's. Write a configuration with `imedge init --output /etc/imedge/node.toml`, and add a
+   metric store, `[metric-stores."/var/lib/imedge/metrics"]` with a `name` and a new `uuid`, and
+   `[snmp] php-scenarios = true`, so that the node polls the scenarios the PHP node polls.
+2. Have the hub's CA sign the node's certificate: `imedge csr` on the node, `imedge sign` with
+   that request on the hub, `imedge certificate --cert '<signed>'` and
+   `imedge trust --ca-cert '<the hub CA>'` on the node. Name the hub under `connections` of
+   `[node]` and its node UUID under `[mesh.peers]`; `imedge rpc --command node.getUuid` on the
+   hub prints it. Start the node with `systemctl enable --now imedge`.
+3. In Icinga Web 2 beside the hub, add the Rust node as a data node and give it a target of its
+   own for each target of the PHP node, at the same address and with the same credential. The
+   comparison pairs the targets of the two nodes by address.
+4. Run the comparison daily on a host that reaches the hub's database and both nodes' data
+   directories, for example from a systemd timer:
+
+   ```console
+   $ imedge-shadow-compare --php-node <PHP node UUID> --rust-node <Rust node UUID> \
+       --mysql-option --defaults-file=/etc/imedge/compare.cnf \
+       --rrd <PHP store UUID>=<PHP store>/rrdcached/data \
+       --rrd <Rust store UUID>=<Rust store>/rrdcached/data \
+       --markdown report.md --json report.json
+   ```
+
+   The client takes the database's user and password from the `--defaults-file`, a file of the
+   section `[client]` with `user`, `password`, and `socket` or `host`, readable by the
+   comparison's user alone; the program passes no password on the command line. It reads the
+   rows of every table the hub writes for each pair of targets, and the series of their RRD files
+   over the last day (`--period`, `--end`, `--resolution`), within a tolerance of 1 %
+   (`--tolerance`, `--absolute-tolerance`). The Markdown groups each difference by target,
+   table, and column; the JSON lists them flat, each with its target, table, and column. A file
+   that cannot be read, or two files of one instance, is a difference too. It exits 1 when there
+   is one, and 2 when the database cannot be read.
+5. A node switches once the comparisons show no difference that its scenarios do not explain.
+   Remove the Rust node's targets and data node at the hub before the switch.
+
+**2. Switch one edge node.** On the PHP edge node, as root:
+
+1. Note the hub's node UUID: `imedge rpc --command node.getUuid` on the hub.
+2. Keep Redis installed: the migration loads the PHP node's Redis dumps with `redis-server`, and
+   the Rust node's package does not require it, so `dnf mark install redis` before the swap
+   keeps it when the PHP node's package goes. `imedge migrate-php` checks for `redis-server`
+   before it writes anything.
+3. Let the hub catch up: the Rust node's change stream starts above the PHP node's last
+   position, so an entry the hub has not read by then never reaches it. Compare the PHP node's
+   last position, `last-generated-id` of
+   `redis-cli -s /var/lib/imedge/redis/redis.sock XINFO STREAM db-stream-<node UUID>`, with the
+   hub's, `SELECT db_stream_position FROM datanode WHERE uuid = UNHEX(REPLACE('<node UUID>',
+   '-', ''))` in the hub's database. The hub reads every 2 s; once both are equal, go on at once.
+4. Have each Redis of the PHP node save its data, the node's and each metric store's:
+   `redis-cli -s /var/lib/imedge/redis/redis.sock SAVE` and
+   `redis-cli -s <store>/redis/redis.sock SAVE`. Redis also saves as it shuts down, but only
+   where the stop of the PHP node reaches it as a clean shutdown; SAVE makes the dumps current
+   either way. The migration refuses a store that holds RRD files but no dump. Stop the PHP
+   node: `systemctl stop imedge`.
+5. Replace the package: `dnf swap imedge-node imedge-node-rust`. The PHP node's files under
+   `/var/lib/imedge` and its metric stores stay.
+6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID> --output /etc/imedge/node.toml`,
+   one `--peer` for each address the PHP node connects to. It first reads everything and writes
+   nothing: it refuses a field it has no place for, a file of an earlier migration (`pki`, the
+   state store, a store's inventory), and a missing `redis-server` or dump. Then it imports the
+   configuration, copies the PHP node's certificate, key, and the hub's CA into
+   `/var/lib/imedge/pki`, takes over the RRD files of each metric store with the PHP node's UUIDs,
+   and starts the change stream above the PHP node's last position, warning where that lies more
+   than a minute ahead of the clock. It runs as root and starts each store's rrdcached, so then
+   `chown -R imedge:imedge /var/lib/imedge/pki /var/lib/imedge/state.redb`, and for each store
+   its `imedge-rrd-inventory.jsonl` and `rrdcached/journal`.
+7. Start the node: `systemctl enable --now imedge`.
+
+**3. Check the switch.** At the hub, `datanode.db_stream_position` of the node moves on and
+`db_stream_error` stays NULL; `imedge rpc --command node.getConnections` on the hub lists the node
+as connected. The rows of the node's targets are still there, `rrd_file` holds one file per
+measured instance, and the hub's log shows no `Ignoring duplicate key` of `rrd_file`. On the node,
+`rrdtool last` of an RRD file the PHP node created moves on. The other edge nodes keep running
+PHP. Then check Icinga Web 2 by hand, at the hub and on the edge node:
+
+- web-grapher: open a graph of a target of the node; it renders and goes on past the switch.
+- Node views: the node's page lists its connections, metric stores, features, and its change
+  stream (`node.getDbStream`).
+- Discovery views: start a discovery job of a small range, see it in the list, follow its
+  results as they come, stop it, and delete it.
+
+**4. Roll back.** `imedge-rollback-php` on the edge node stops the Rust node, moves its own files
+aside to `/var/lib/imedge/rolled-back-<date>` (the configuration, state store, `pki`, and the
+stores' inventories), runs `dnf -y swap imedge-node-rust imedge-node`, and starts the PHP node
+with `systemctl enable --now imedge`. It touches neither the hub nor its database. Check as in
+step 3 that the hub reads the PHP node's stream again.
+
+**In the Dev Container.** The whole procedure runs against a PHP hub with MariaDB and two PHP
+edge nodes, after `bench/setup.sh` once:
+
+```console
+$ python3 crates/imedge-contract-tests/php-mesh.py --php .scratch/bench-02/php
+$ export <the IMEDGE_MESH_* variables it prints>
+$ cargo build -p imedge-node -p imedge-adapter-php-hub --bins
+$ python3 crates/imedge-contract-tests/switch-edge.py --binary target/debug/imedge \
+    --compare target/debug/imedge-shadow-compare
+```
+
+`switch-edge.py` starts a second PHP edge node whose target shares the address of the first
+node's, switches it to Rust by the steps of **2.** but the package's, runs the comparison of the
+first, PHP node against the Rust node, which is the shadow operation of the two, checks what
+**3.** names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and
+`systemctl`, which the Dev Container lacks. `crates/imedge-contract-tests/hub-rows.py` holds the
+rows a Rust and a PHP node write for one walk against each other in the same mesh.
+
 ## Template
 
 - **Template release:** v0.12.0 — the release of [NUC](https://github.com/hivevm/nuc) this

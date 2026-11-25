@@ -326,7 +326,10 @@ golden path and the test pattern an agent copies from are named here.
   message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code in
   `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
   through the framing, the forms, and the routing messages, and, against a PHP node of
-  `php-mesh.py`, runs a test client built from the protocol description.
+  `php-mesh.py`, runs a test client built from the protocol description. `php_node.rs` reads what
+  the migration takes over from a PHP edge node, and `compare.rs` with the program
+  `imedge-shadow-compare` compares a PHP and a Rust edge node in the shadow operation (*How it
+  runs*).
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings, wires
   the adapters of the node role in `composition::run`, and translates the configuration of a PHP
@@ -378,7 +381,8 @@ golden path and the test pattern an agent copies from are named here.
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
   build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
 - **`packaging/`** — the RPM `imedge-node-rust`: the static binary as `/usr/bin/imedge`, the
-  service `imedge` of type notify, and the socket directory `/run/imedge`.
+  service `imedge` of type notify, the socket directory `/run/imedge`, the comparison
+  `/usr/bin/imedge-shadow-compare`, and the rollback script `/usr/sbin/imedge-rollback-php`.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
@@ -537,3 +541,25 @@ store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the 
 metric stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`,
 until the ticket of each reads them. Both commands write a new file of mode 0640 owned by the group
 `imedge`, which the service runs as.
+
+`imedge migrate-php` switches a stopped PHP edge node to this node
+([OPS-edges-switch-one-by-one](adr/OPS-edges-switch-one-by-one.md)): the import above, plus
+`[mesh]` with the PHP node's certificate, key, and the hub's CA copied into `<home>/pki` and the
+hub's UUID for each connection (`--peer`). `php_node` of the PHP-hub adapter reads the PHP node's
+Redis dumps, each loaded by a Redis server of its own on a copy: the last position of the node's
+change stream, which becomes the state store's floor, and each metric store's map from measured
+instance to file. `RrdStore::adopt` records those files with the PHP node's UUIDs, and the state
+store adopts their records without entries in the change stream (`StateStore::adopt`,
+`MetricFileRecords::adopted`), so that no start report sends them again. An adopted file names its
+target by the hub's UUID until the hub hands the target; `RrdStore::readdress` then names it by the
+address, before the target's first poll. The migration reads and checks everything first and
+writes only then, so a failed run leaves nothing a rerun trips over; it writes none of the PHP
+node's files, so `packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a
+node back by stopping the Rust node, moving its own files aside, and starting the PHP node again.
+
+`imedge-shadow-compare`, a program of the PHP-hub adapter because it names the hub's tables, holds
+the rows the hub wrote for the targets of a PHP and a Rust edge node, paired by address, and the
+series of their RRD files against each other within a tolerance (`compare.rs`), through the `mysql`
+client and `rrdtool fetch`. The runbook of the shadow operation, the switch, and the rollback is in
+the README; `crates/imedge-contract-tests/switch-edge.py` runs it against the PHP hub of
+`php-mesh.py`.
