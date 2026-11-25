@@ -172,16 +172,35 @@ pub const OVER_LINKS: &[&str] = &[
     "rrd.delete",
     "metricStore.getFilesScheduledForDeletion",
     "metricStore.scheduleForDeletion",
+    "snmp.getKnownTargetsHealth",
+    "snmp.getScenarioDefinitions",
+    "snmp.scenario",
+    "snmp.scenarioObject",
+    "snmp.walk",
+    "snmp.getDiscoveryJobs",
+    "snmp.getDiscoveryJobResults",
+    "snmp.streamDiscoveryJobResults",
+    "snmp.triggerScenario",
+    "snmp.scanRanges",
+    "snmp.stopDiscoveryJob",
+    "snmp.deleteDiscoveryJobResults",
 ];
 
-/// The methods of [`OVER_LINKS`] that change a metric store: over a link, only the node's own
-/// hubs, the peers of `[mesh.peers]`, may call them (the maintainer, 2026-11-24).
+/// The methods of [`OVER_LINKS`] that change a metric store or the node's state: over a link,
+/// only the node's own hubs, the peers of `[mesh.peers]`, may call them (the maintainer,
+/// 2026-11-24, for the metric stores; the dispatcher of ticket 12 for the snmp methods, beside
+/// which the PHP-hub adapter serves the hub's own calls for credentials and targets alike). Icinga
+/// Web 2 reaches them through its hub.
 pub const HUBS_ONLY: &[&str] = &[
     "rrd.flush",
     "rrd.forget",
     "rrd.flushAndForget",
     "rrd.delete",
     "metricStore.scheduleForDeletion",
+    "snmp.triggerScenario",
+    "snmp.scanRanges",
+    "snmp.stopDiscoveryJob",
+    "snmp.deleteDiscoveryJobResults",
 ];
 
 /// The handlers of one namespace of the compat RPC, as a namespace of the mesh: the methods of

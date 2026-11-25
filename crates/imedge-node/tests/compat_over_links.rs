@@ -205,6 +205,9 @@ fn linked_as(roles: &[Role], hubs: &[Uuid], changes: Option<Arc<ChangeStream>>) 
         edge_rpc = edge_rpc.with_change_stream(changes, view);
     }
     let edge_rpc = Arc::new(edge_rpc);
+    // The hub's targets beside the compat RPC's namespace snmp, as the composition root wires
+    // them on an edge node.
+    edge.serve_snmp_targets(known_targets(), hubs.to_vec());
     serve_compat(&edge, &edge_rpc, &OneStore.stores(), hubs);
     let port = Arc::new(MeshPeerLinks::new(hub.clone(), runtime.handle().clone()));
     let hub_rpc = Arc::new(CompatRpc::new(Arc::new(NodeManagement::new(
@@ -427,6 +430,66 @@ fn only_the_nodes_own_hub_changes_a_metric_store_over_a_link() {
         other.port.call(STORE, "rrd.last", r#"{"file": "a.rrd"}"#),
         Ok("9".into())
     );
+}
+
+/// The targets of an edge node, in a state store of their own.
+fn known_targets() -> Arc<imedge_app::targets::KnownTargets> {
+    use imedge_adapter_store::RedbStateStore;
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("imedge-known-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    Arc::new(imedge_app::targets::KnownTargets::new(
+        Arc::new(store),
+        imedge_app::Identities::default(),
+    ))
+}
+
+// Ticket 12, the dispatcher's decision: over a link, the snmp methods that change the node's
+// state are the node's own hub's alone, the hub's targets among them; the others reach any peer
+// of the peer role.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[test]
+fn only_the_nodes_own_hub_changes_the_snmp_state_over_a_link() {
+    const CHANGES: [(&str, &str); 6] = [
+        (
+            "snmp.triggerScenario",
+            r#"{"name": "sysInfo", "deviceUuid": "00000000-0000-4000-8000-000000000001"}"#,
+        ),
+        (
+            "snmp.scanRanges",
+            r#"["00000000-0000-4000-8000-000000000001", "x", {"seed": "192.0.2.1"}]"#,
+        ),
+        ("snmp.stopDiscoveryJob", "[1]"),
+        ("snmp.deleteDiscoveryJobResults", "[1]"),
+        ("snmp.setCredentials", r#"{"credentials": []}"#),
+        ("snmp.setKnownTargets", r#"{"targets": []}"#),
+    ];
+    let configured = linked_as(&[Role::Peer], &[HUB], None);
+    for (method, params) in CHANGES {
+        if let Err(RemoteError::Failed { code, .. }) = configured.port.call(EDGE, method, params) {
+            assert_ne!(code, CALL_REFUSED, "{method} of the configured hub");
+        }
+    }
+    assert_eq!(
+        configured
+            .port
+            .call(EDGE, "snmp.setKnownTargets", r#"{"targets": []}"#),
+        Ok("true".into())
+    );
+    let other = linked_as(&[Role::Peer], &[Uuid::from_u128(0x0bad)], None);
+    for (method, params) in CHANGES {
+        match other.port.call(EDGE, method, params) {
+            Err(RemoteError::Failed { code, .. }) => assert_eq!(code, CALL_REFUSED, "{method}"),
+            refused => panic!("{method} of another peer: {refused:?}"),
+        }
+    }
+    for method in ["snmp.getKnownTargetsHealth", "snmp.getDiscoveryJobs"] {
+        if let Err(RemoteError::Failed { code, .. }) = other.port.call(EDGE, method, "[]") {
+            assert_ne!(code, CALL_REFUSED, "{method} of another peer");
+        }
+    }
 }
 
 /// The edge node's change stream in a state store of `dir`, with the records three scenarios of

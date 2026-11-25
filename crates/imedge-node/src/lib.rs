@@ -5,4 +5,6 @@ pub mod composition;
 pub mod config;
 pub mod import_php;
 pub mod peer_links;
+#[cfg(feature = "edge")]
+pub mod snmp_targets;
 pub mod stream_view;

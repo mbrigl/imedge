@@ -16,7 +16,10 @@ use imedge_app::management::{ChangeStream, MetricStoreInfo, MetricStoreManagemen
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
 use imedge_app::ports::StateStore;
-use imedge_app::{Inventory, Job, MetricFileRecords, MetricQueue, RunError, WriterCounters};
+use imedge_app::targets::KnownTargets;
+use imedge_app::{
+    Identities, Inventory, Job, MetricFileRecords, MetricQueue, RunError, WriterCounters,
+};
 use imedge_domain::{NodeRole, Schedule};
 
 use crate::config::Config;
@@ -115,14 +118,16 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let state: Arc<dyn StateStore> =
         Arc::new(RedbStateStore::open(&config.node.state).map_err(NodeError::StateStore)?);
     let scenarios: Vec<_> = jobs.iter().map(|job| job.scenario.clone()).collect();
-    let identities = config.target_identities();
-    let inventory = Inventory::new(state.clone(), identities.clone())
-        .checking_health(&scenarios)
-        .map_err(NodeError::StateStore)?;
+    // The UUIDs of the targets, which the hub's targets change while the node runs.
+    let identities = Identities::new(config.target_identities());
+    let inventory = Inventory::new(state.clone(), identities.clone()).checking_health(&scenarios);
+    let inventory = Arc::new(inventory.map_err(NodeError::StateStore)?);
     let stores = Arc::new(open_metric_stores(config)?);
     // The metric stores report their RRD files to the state store, so that the change stream
     // carries them.
     let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
+    let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()));
+    let snmp = snmp_targets(config, &state, &known, &inventory)?;
     let info = Arc::new(node_info(config, crate::peer_links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
     let written = WriterCounters::default();
@@ -131,8 +136,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         polls: AtomicU64::new(0),
         failures: AtomicU64::new(0),
     };
-    let stopping = AtomicBool::new(false);
-    let writing = AtomicBool::new(false);
+    let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = crate::peer_links::open(config, info.clone()).map_err(NodeError::PeerLinks)?;
     let links = peer_links
@@ -141,26 +145,17 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     // The hub takes the changes of the targets it named alone; a target the node named by a
     // derived UUID stays in the state store.
-    let changes = Arc::new(ChangeStream::new(state.clone()).identifying(identities.into_values()));
+    let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities));
     let view = Arc::new(crate::stream_view::HubEntries::new(
         config.node.uuid,
         changes.clone(),
     ));
-    let compat = Arc::new(CompatRpc::new(node).with_change_stream(changes.clone(), view));
+    let compat = Arc::new(compat_rpc(
+        CompatRpc::new(node).with_change_stream(changes.clone(), view),
+        snmp.as_ref(),
+    ));
     if let Some(links) = &peer_links {
-        // The node's own hubs are the peers it connects to itself.
-        let hubs: Vec<uuid::Uuid> = config
-            .mesh
-            .iter()
-            .flat_map(|mesh| mesh.peers.values().copied())
-            .collect();
-        links.mesh.serve_change_stream(changes, hubs.clone());
-        crate::peer_links::serve_compat(
-            &links.mesh,
-            &compat,
-            &MetricStoreManagement::stores(&*stores),
-            &hubs,
-        );
+        serve_links(config, links, changes, &known, &compat, &stores);
     }
 
     let interval = if config.has_bench() {
@@ -185,6 +180,17 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         s.spawn(|| report_files(&stores, &files, &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
+        let hub_targets = snmp.as_ref().map(|snmp| {
+            let (queue, events, inventory) = (&queue, &events, &*inventory);
+            let (stores, stopping) = (&stores, &stopping);
+            s.spawn(move || {
+                // A target named anew has its RRD files reported under its new UUID at once.
+                let changed = || {
+                    let _ = stores.report_unreported();
+                };
+                poll_hub_targets(snmp, queue, events, inventory, &changed, stopping);
+            })
+        });
         let scheduler = s.spawn(|| {
             imedge_app::run_scenarios(
                 &jobs,
@@ -199,6 +205,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             imedge_app::run_node(&config.identity(), config.node.role, &manager, &mut stop);
         stopping.store(true, Ordering::Release);
         let _ = scheduler.join();
+        hub_targets.map(thread::ScopedJoinHandle::join);
         writing.store(true, Ordering::Release);
         if let Some(writer) = writer {
             let _ = writer.join();
@@ -213,6 +220,154 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         result
     })?;
     Ok(())
+}
+
+/// Serves the change stream, the hub's targets, and the compat RPC over the node's peer links,
+/// the methods only the node's own hubs may call to the peers it connects to itself.
+fn serve_links(
+    config: &Config,
+    links: &crate::peer_links::PeerLinks,
+    changes: Arc<ChangeStream>,
+    known: &Arc<KnownTargets>,
+    compat: &Arc<CompatRpc>,
+    stores: &RrdMetricStores,
+) {
+    let hubs: Vec<uuid::Uuid> = config
+        .mesh
+        .iter()
+        .flat_map(|mesh| mesh.peers.values().copied())
+        .collect();
+    links.mesh.serve_change_stream(changes, hubs.clone());
+    if config.node.role.includes_edge() {
+        links.mesh.serve_snmp_targets(known.clone(), hubs.clone());
+    }
+    crate::peer_links::serve_compat(
+        &links.mesh,
+        compat,
+        &MetricStoreManagement::stores(stores),
+        &hubs,
+    );
+}
+
+/// The SNMP targets of an edge node, which its hub hands it, and on a build with the Cargo
+/// feature `bench` those of the section [bench] where it names their credential; none on a node
+/// of another role.
+#[cfg(feature = "edge")]
+fn snmp_targets(
+    config: &Config,
+    state: &Arc<dyn StateStore>,
+    known: &Arc<KnownTargets>,
+    inventory: &Arc<Inventory>,
+) -> Result<Option<HubTargets>, NodeError> {
+    use imedge_app::targets::ScenarioChoice;
+    if !config.node.role.includes_edge() {
+        return Ok(None);
+    }
+    let choice = if config.snmp.php_scenarios {
+        ScenarioChoice::PhpNode
+    } else {
+        ScenarioChoice::Profiles
+    };
+    // SNMPv2c keeps no state; the directory holds the boots epoch of DES privacy.
+    let dir = config
+        .node
+        .state
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(std::env::temp_dir, std::path::Path::to_path_buf);
+    let snmp = crate::snmp_targets::SnmpTargets::open(
+        dir,
+        state.clone(),
+        known.clone(),
+        inventory.clone(),
+        choice,
+    )
+    .map_err(NodeError::Snmp)?;
+    #[cfg(feature = "bench")]
+    if let Some(bench) = &config.bench
+        && let Some(credential) = bench.credential
+    {
+        bench_targets(bench, credential, known).map_err(NodeError::StateStore)?;
+    }
+    Ok(Some(snmp))
+}
+
+#[cfg(not(feature = "edge"))]
+fn snmp_targets(
+    _: &Config,
+    _: &Arc<dyn StateStore>,
+    _: &Arc<KnownTargets>,
+    _: &Arc<Inventory>,
+) -> Result<Option<HubTargets>, NodeError> {
+    Ok(None)
+}
+
+/// The SNMP targets of an edge node; a build without the edge role has none.
+#[cfg(feature = "edge")]
+type HubTargets = crate::snmp_targets::SnmpTargets;
+#[cfg(not(feature = "edge"))]
+type HubTargets = std::convert::Infallible;
+
+/// The compat RPC answering the snmp methods from the SNMP targets, where the node has them.
+fn compat_rpc(rpc: CompatRpc, snmp: Option<&HubTargets>) -> CompatRpc {
+    #[cfg(feature = "edge")]
+    if let Some(snmp) = snmp {
+        return rpc
+            .with_snmp(snmp.management.clone())
+            .with_discovery(snmp.discovery.clone());
+    }
+    #[cfg(not(feature = "edge"))]
+    let _ = snmp;
+    rpc
+}
+
+/// Polls the SNMP targets of an edge node until it stops.
+fn poll_hub_targets(
+    snmp: &HubTargets,
+    queue: &MetricQueue,
+    events: &dyn EventSink,
+    inventory: &Inventory,
+    changed: &(dyn Fn() + Sync),
+    stopping: &AtomicBool,
+) {
+    #[cfg(feature = "edge")]
+    snmp.run(queue, events, inventory, changed, stopping);
+    #[cfg(not(feature = "edge"))]
+    let _ = (snmp, queue, events, inventory, changed, stopping);
+}
+
+/// Hands the targets of the section [bench] that have a UUID to the node's targets, with the
+/// section's community as the credential `credential`, as a hub would hand them.
+#[cfg(feature = "bench")]
+fn bench_targets(
+    bench: &crate::config::BenchSection,
+    credential: uuid::Uuid,
+    known: &KnownTargets,
+) -> std::io::Result<()> {
+    use imedge_app::inventory::Health;
+    use imedge_app::snmp::{Secret, SnmpCredential};
+    use imedge_app::targets::{KnownTarget, NamedCredential};
+    known.set_credentials(vec![NamedCredential {
+        uuid: credential,
+        name: "bench".into(),
+        credential: Arc::new(SnmpCredential::V2c {
+            community: Secret::new(bench.community.clone()),
+        }),
+    }]);
+    let targets = bench
+        .uuids
+        .iter()
+        .filter_map(|(target, uuid)| {
+            Some(KnownTarget {
+                uuid: *uuid,
+                target: target.parse().ok()?,
+                credential,
+                health: Health::Pending,
+            })
+        })
+        .collect();
+    // The section's targets are keyed by address, so none is left out.
+    known.set_targets(targets).map(drop)
 }
 
 /// Makes the metric stores report their RRD files to the state store, those not reported yet
@@ -378,8 +533,9 @@ fn collector_jobs(config: &Config) -> Result<Vec<Job>, NodeError> {
             collector,
         });
     }
+    // Where the section names its credential, its targets are the node's targets instead.
     #[cfg(feature = "bench")]
-    if let Some(bench) = &config.bench {
+    if let Some(bench) = config.bench.as_ref().filter(|b| b.credential.is_none()) {
         jobs.extend(bench_jobs(bench)?);
     }
     Ok(jobs)

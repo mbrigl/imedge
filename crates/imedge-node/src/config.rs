@@ -54,6 +54,9 @@ pub struct Config {
     /// opens and accepts no peer link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshSection>,
+    /// How an edge node polls the SNMP targets its hub hands it.
+    #[serde(default, skip_serializing_if = "SnmpSection::is_default")]
+    pub snmp: SnmpSection,
     /// SNMP targets for the benchmark; only a build with the Cargo feature `bench` has the
     /// section, any other refuses it as an unknown key.
     #[cfg(feature = "bench")]
@@ -175,6 +178,23 @@ fn default_transition_mode() -> bool {
     true
 }
 
+/// How an edge node polls the SNMP targets its hub hands it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnmpSection {
+    /// Whether the node polls only the scenarios the PHP node runs, those of the device profile
+    /// `generic`, instead of the scenarios of each target's profile; for a node that has to match
+    /// a PHP node, such as in a shadow comparison (the maintainer, 2026-11-22).
+    #[serde(default, rename = "php-scenarios")]
+    pub php_scenarios: bool,
+}
+
+impl SnmpSection {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Where the programs of rrdtool are, and the locale and time zone rrdtool runs in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -242,6 +262,11 @@ pub struct BenchSection {
     /// named by a UUID the node derives, whose records the node keeps from the PHP hub.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub uuids: BTreeMap<String, Uuid>,
+    /// The UUID of the community as a credential: where it is given, the targets with a UUID go
+    /// to the node's targets, as a hub would hand them, and are polled by their plans instead of
+    /// the scenarios of the section, so that the snmp methods know them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<Uuid>,
 }
 
 /// The scenarios the scheduler of the PHP node runs.
@@ -445,6 +470,7 @@ impl Config {
             metric_stores: BTreeMap::new(),
             scenarios: Vec::new(),
             rrd: RrdSection::default(),
+            snmp: SnmpSection::default(),
             mesh: None,
             #[cfg(feature = "bench")]
             bench: None,
