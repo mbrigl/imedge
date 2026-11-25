@@ -233,6 +233,8 @@ pub struct IndexPart {
     pub kind: IndexKind,
     /// For an integer: the label of each number; a number without one becomes its decimal text.
     pub labels: BTreeMap<u32, String>,
+    /// A second field that takes the same value.
+    pub also: Option<String>,
 }
 
 /// A further table whose rows add fields to a row: the joined row whose field `with` equals the
@@ -542,6 +544,9 @@ impl Mapping {
                     FieldValue::Text(String::from_utf8(text).ok()?)
                 }
             };
+            if let Some(also) = &part.also {
+                fields.push((also.clone(), value.clone()));
+            }
             fields.push((part.field.clone(), value));
         }
         arcs.is_empty().then_some(fields)
@@ -834,6 +839,7 @@ fn mapping(d: &Definition) -> Mapping {
                     .iter()
                     .filter_map(|(k, v)| Some((k.parse().ok()?, v.clone())))
                     .collect(),
+                also: p.also.clone(),
             })
             .collect()
     };

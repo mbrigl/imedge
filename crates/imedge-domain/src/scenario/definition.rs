@@ -96,6 +96,10 @@ pub struct IndexPart {
     /// without a label becomes its decimal text.
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
+    /// A second field that takes the same value, such as the VRF of a table indexed by the
+    /// name of a routing instance that also names its SNMP context.
+    #[serde(default)]
+    pub also: Option<String>,
 }
 
 /// How a part of the instance identifier is encoded.
@@ -416,7 +420,7 @@ impl Definition {
         });
         self.index
             .iter()
-            .map(|p| p.name.as_str())
+            .flat_map(|p| std::iter::once(p.name.as_str()).chain(p.also.as_deref()))
             .chain(self.fields.iter().map(|f| f.name.as_str()))
             .chain(joined)
     }
