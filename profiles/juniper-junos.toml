@@ -22,6 +22,7 @@ variants = [
   ["juniper-bgp-peers", "bgp-peers"],
   ["juniper-bgp-address-families"],
   ["mpls-l3vpn-vrfs"],
+  ["junos-routing-instances"],
   ["mpls-l3vpn-vrf-interfaces"],
   ["lldp-neighbours"],
   ["ospf-neighbours"],
@@ -40,6 +41,7 @@ device_checks = [
   "Junos answers ospfNbrTable and ospfIfTable of OSPF-MIB for the default routing instance.",
   "Junos answers bfdSessTable and bfdSessPerfTable of BFD-STD-MIB rather than only a BFD MIB of Juniper's.",
   "Junos serves ospfNbrTable and ospfIfTable of the OSPF instance of a VRF in the SNMP context of that VRF.",
+  "The names of mplsL3VpnVrfTable are the names of the routing instances, which Junos takes as SNMPv3 context names and in instance@community; a walk of a real device has to confirm it (ticket 27).",
 ]
 
 [[match]]

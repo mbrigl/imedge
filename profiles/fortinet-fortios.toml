@@ -17,11 +17,13 @@ scenarios = [
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
+  ["fortigate-vdoms"],
 ]
 device_checks = [
   "FortiOS answers fgSysCpuUsage, fgSysMemUsage, and fgSysSesCount of FORTINET-FORTIGATE-MIB; the object identifiers come from Datadog's profile.",
   "FortiOS 7.2 and later append an index extension to some tables of the standard MIBs; whether one the profile reads is among them is not known.",
   "A FortiGate with several VDOMs answers without random noSuchInstance.",
+  "fgVdTable lists each VDOM by fgVdEntName, the object identifier of Fortinet's MIB file; that a VDOM's name is its SNMPv3 context name and the suffix of community-vdom is the Fortinet KB's word alone (ticket 27).",
 ]
 
 [[match]]

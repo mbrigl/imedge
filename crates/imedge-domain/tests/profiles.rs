@@ -880,3 +880,45 @@ fn a_pinned_variant_is_kept_whatever_the_probe_answers_now() {
         profile.select_pinned(&[probe("interface-traffic-32"), probe("cisco-cpu")], &pins);
     assert_eq!(gained, ["interface-traffic", "cisco-cpu"]);
 }
+
+// Ticket 12, criterion 11: a Junos target learns the names of its routing instances from
+// mplsL3VpnVrfTable, a FortiGate the names of its VDOMs from fgVdTable, and each name becomes an
+// SNMP context of the target with the VRF of that name.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn junos_and_fortigate_name_their_instances_and_vdoms_as_contexts() {
+    use imedge_domain::SnmpContext;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/profiles");
+    for (profile, scenario, expected) in [
+        (
+            "juniper-junos",
+            "junos-routing-instances",
+            [("BLUE", "BLUE"), ("RED", "RED")],
+        ),
+        (
+            "fortinet-fortios",
+            "fortigate-vdoms",
+            [("dmz", "dmz"), ("root", "root")],
+        ),
+    ] {
+        let text = std::fs::read_to_string(dir.join(format!("{profile}.snmprec"))).unwrap();
+        let walk = RecordedWalk::parse(&text).unwrap();
+        let found = Profiles::embedded().get(profile).unwrap();
+        let probe = Scenario::defined(scenario).unwrap().probe.unwrap();
+        assert!(
+            holds(&walk, &probe),
+            "{profile} answers the probe of {scenario}"
+        );
+        assert!(found.select(&[probe]).contains(&scenario.to_owned()));
+        let scenario = Scenario::defined(scenario).unwrap();
+        let Request::Snmp(request) = &scenario.source.request else {
+            unreachable!()
+        };
+        let contexts = SnmpContext::named_by(&scenario.records(&walk.answer(request)));
+        let named: Vec<(&str, &str)> = contexts
+            .iter()
+            .map(|c| (c.name.as_str(), c.vrf.as_str()))
+            .collect();
+        assert_eq!(named, expected, "{profile}");
+    }
+}

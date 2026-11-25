@@ -1,0 +1,28 @@
+# The virtual domains of a FortiGate, by name, from fgVdTable of FORTINET-FORTIGATE-MIB, as
+# Fortinet's MIB file names it. FortiOS names the SNMP context of a VDOM by its name: an SNMPv2c
+# request asks `<community>-<vdom>` (Fortinet KB 192879). Each VDOM becomes an SNMP context of the
+# target that serves the tables of its VDOM of that name.
+name = "fortigate-vdoms"
+probe = "1.3.6.1.4.1.12356.101.3.2.1.1.2" # fgVdEntName
+index = [{ name = "vdom_index", kind = "integer" }] # fgVdEntIndex
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "snmp_context"
+raw = "1.3.6.1.4.1.12356.101.3.2.1.1.2" # fgVdEntName
+conversion = "text"
+
+[[fields]]
+name = "vrf"
+raw = "1.3.6.1.4.1.12356.101.3.2.1.1.2" # fgVdEntName
+conversion = "text"
+
+[[records]]
+type = "snmp_context"
+key = ["snmp_context"]
+fields = ["vrf"]
+constants = { source = "FORTINET-FORTIGATE-MIB" }
