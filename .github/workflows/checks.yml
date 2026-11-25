@@ -212,6 +212,10 @@ jobs:
       # self-test needs the python3 of the runner image.
       - name: Self-test the baseline benchmark
         run: bash scripts/test-bench-baseline.sh
+      # The capture of device walks needs an agent and runs on a maintainer's instruction; its
+      # anonymisation is tested here with the python3 of the runner image.
+      - name: Self-test the capture and anonymisation of walks
+        run: bash scripts/test-walks.sh
       # The RPM of each architecture, from the release binaries the step above built; rpmbuild
       # ships with the runner image. The package is built, not installed: nothing here runs systemd.
       - name: Build the RPM for x86_64

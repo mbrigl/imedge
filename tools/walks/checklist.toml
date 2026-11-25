@@ -1,0 +1,416 @@
+# The checklist of tools/walks/walks.py: what a capture leaves out, what the anonymisation drops,
+# and what it replaces. The scenarios under scenarios/ add to it when the tool runs: the index of
+# each table a scenario reads, its columns of addresses (conversion ipv4 and inet-address), of AS
+# numbers (fields local_as and remote_as), of MAC addresses (conversion mac-address), and the
+# tables that name SNMP contexts (records of type snmp_context). This file holds what no
+# scenario reads. Each entry names its object as the MIB does; the OIDs are those of the MIB files
+# named.
+
+# Large tables a capture leaves out: routes and NLRI, which hold a full table on a router and no
+# scenario reads. A capture walks around them; the report names each.
+[[large]]
+oid = "1.3.6.1.2.1.4.21"
+name = "ipRouteTable (RFC1213-MIB)"
+[[large]]
+oid = "1.3.6.1.2.1.4.24"
+name = "ipForward: ipCidrRouteTable and inetCidrRouteTable (IP-FORWARD-MIB)"
+[[large]]
+oid = "1.3.6.1.2.1.15.6"
+name = "bgp4PathAttrTable (BGP4-MIB)"
+[[large]]
+oid = "1.3.6.1.3.5.1.1.9"
+name = "bgp4V2NlriTable (BGP4V2-MIB draft, as FRR serves it)"
+[[large]]
+oid = "1.3.6.1.4.1.30065.4.1.1.9"
+name = "aristaBgp4V2NlriTable (ARISTA-BGP4V2-MIB)"
+[[large]]
+oid = "1.3.6.1.4.1.9.9.187.1.1"
+name = "cbgpRouteTable (CISCO-BGP4-MIB)"
+[[large]]
+oid = "1.3.6.1.4.1.2636.5.1.1.2.4"
+name = "jnxBgpM2Rib: NLRI and path attributes (BGP4-V2-MIB-JUNIPER)"
+[[large]]
+oid = "1.3.6.1.2.1.10.166.11.1.4"
+name = "mplsL3VpnVrfRteTable and its routes (MPLS-L3VPN-STD-MIB)"
+[[large]]
+oid = "1.3.6.1.2.1.14.4"
+name = "ospfLsdbTable (OSPF-MIB)"
+
+# Subtrees the anonymisation drops whole, since they hold secrets or personal data. The report
+# names each with the number of objects dropped.
+[[drop]]
+oid = "1.3.6.1.2.1.47.1.2.1.1.4"
+name = "entLogicalCommunity (ENTITY-MIB): the community of each logical entity"
+[[drop]]
+oid = "1.3.6.1.2.1.25.4.2.1.5"
+name = "hrSWRunParameters (HOST-RESOURCES-MIB): command lines, which may hold passwords"
+[[drop]]
+oid = "1.3.6.1.4.1.8072.1.3"
+name = "nsExtendObjects (NET-SNMP-EXTEND-MIB): commands, arguments, and their output"
+[[drop]]
+oid = "1.3.6.1.4.1.2021.8"
+name = "extTable (UCD-SNMP-MIB): exec commands and their output"
+[[drop]]
+oid = "1.3.6.1.4.1.2021.16"
+name = "logMatch (UCD-SNMP-MIB): file names, patterns, and matched log lines"
+[[drop]]
+oid = "1.3.6.1.2.1.25.1.4"
+name = "hrSystemInitialLoadParameters (HOST-RESOURCES-MIB): the kernel's command line"
+[[drop]]
+oid = "1.3.6.1.4.1.8072.1.9"
+name = "NET-SNMP-VACM-MIB: access groups, named after communities"
+[[drop]]
+oid = "1.3.6.1.4.1.8072.1.7"
+name = "nsLoggingTable (NET-SNMP-AGENT-MIB): log destinations, file paths in the index"
+[[drop]]
+oid = "1.3.6.1.6.3.12"
+name = "SNMP-TARGET-MIB: addresses of managers and their security names"
+[[drop]]
+oid = "1.3.6.1.6.3.13"
+name = "SNMP-NOTIFICATION-MIB: notification targets and filters"
+[[drop]]
+oid = "1.3.6.1.6.3.15"
+name = "SNMP-USER-BASED-SM-MIB: users, keys changes, and engine IDs"
+[[drop]]
+oid = "1.3.6.1.6.3.16"
+name = "SNMP-VIEW-BASED-ACM-MIB: security names, groups, and views"
+[[drop]]
+oid = "1.3.6.1.6.3.18"
+name = "SNMP-COMMUNITY-MIB: the communities"
+[[drop]]
+oid = "1.3.6.1.4.1.9.9.96"
+name = "CISCO-CONFIG-COPY-MIB: copy jobs with server names, user names, and passwords"
+[[drop]]
+oid = "1.3.6.1.4.1.9.9.43"
+name = "CISCO-CONFIG-MAN-MIB: configuration history with terminal users and addresses"
+[[drop]]
+oid = "1.3.6.1.4.1.9.2.9"
+name = "OLD-CISCO-TS-MIB: terminal lines with their users"
+
+# Values the anonymisation replaces, by category:
+#   name         a host, system, or VRF name: replaced where it stands, inside text, and in an
+#                index; names of four characters or more also as part of other text, such as the
+#                host name in sysDescr;
+#   description  free text a person wrote, such as a port description or a contact: replaced
+#                in its own column only, since it is often a common word;
+#   serial       a serial number, service tag, or asset id;
+#   address      an IPv4 or IPv6 address held as octets (an IpAddress is always one);
+#   as           an AS number;
+#   mac          a MAC address, of six octets;
+#   lldp-id      an LLDP chassis or port id: six octets that are not text are a MAC address, a
+#                network address (an address family and the address) is an address, text is a
+#                name;
+#   engine-id    an SNMP engine id (RFC 3411): its enterprise and format stay, the data after
+#                them gets a counter of the same length, whatever the format.
+# A replacement has the length of the original, so an index that holds it keeps its shape.
+[[replace]]
+oid = "1.3.6.1.2.1.1.5"
+name = "sysName (SNMPv2-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.2.1.1.4"
+name = "sysContact (SNMPv2-MIB): personal data"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.1.6"
+name = "sysLocation (SNMPv2-MIB)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.31.1.1.1.18"
+name = "ifAlias (IF-MIB)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.47.1.1.1.1.11"
+name = "entPhysicalSerialNum (ENTITY-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.2.1.47.1.1.1.1.14"
+name = "entPhysicalAlias (ENTITY-MIB)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.47.1.1.1.1.15"
+name = "entPhysicalAssetID (ENTITY-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.2.1.47.1.2.1.1.2"
+name = "entLogicalDescr (ENTITY-MIB)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.25.3.8.1.4"
+name = "hrFSRemoteMountPoint (HOST-RESOURCES-MIB): the server of a remote file system"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.33.1.1.5"
+name = "upsIdentName (UPS-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.2.1.33.1.1.6"
+name = "upsIdentAttachedDevices (UPS-MIB)"
+category = "description"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.3.3"
+name = "lldpLocSysName (LLDP-MIB)"
+category = "name"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.3.4"
+name = "lldpLocSysDesc (LLDP-MIB)"
+category = "description"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.3.7.1.4"
+name = "lldpLocPortDesc (LLDP-MIB)"
+category = "description"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.4.1.1.8"
+name = "lldpRemPortDesc (LLDP-MIB)"
+category = "description"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.4.1.1.9"
+name = "lldpRemSysName (LLDP-MIB)"
+category = "name"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.4.1.1.10"
+name = "lldpRemSysDesc (LLDP-MIB)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.10.166.11.1.2.2.1.3"
+name = "mplsL3VpnVrfDescription (MPLS-L3VPN-STD-MIB)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.2.1.10.166.11.1.2.2.1.4"
+name = "mplsL3VpnVrfRD (MPLS-L3VPN-STD-MIB): holds an AS number or an address"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.3.5.1.1.2.1.14"
+name = "bgp4V2PeerDescription (BGP4V2-MIB draft, as FRR serves it)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.4.1.30065.4.1.1.2.1.14"
+name = "aristaBgp4V2PeerDescription (ARISTA-BGP4V2-MIB)"
+category = "description"
+[[replace]]
+oid = "1.3.6.1.4.1.9.9.23.1.2.1.1.6"
+name = "cdpCacheDeviceId (CISCO-CDP-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.4.1.9.9.23.1.3.4"
+name = "cdpGlobalDeviceId (CISCO-CDP-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.4.1.9.9.468.1.1.1.2"
+name = "cContextMappingVrfName (CISCO-CONTEXT-MAPPING-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.4.1.9.9.711.1.1.1.1.2"
+name = "cvVrfName (CISCO-VRF-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.4.1.9.3.6.3"
+name = "chassisId (OLD-CISCO-CHASSIS-MIB): the chassis serial number"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.2636.3.1.3"
+name = "jnxBoxSerialNo (JUNIPER-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.2636.3.1.8.1.7"
+name = "jnxContentsSerialNo (JUNIPER-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.12356.101.3.2.1.1.2"
+name = "fgVdEntName (FORTINET-FORTIGATE-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.4.1.12356.100.1.1.1"
+name = "fnSysSerial (FORTINET-CORE-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.232.2.2.2.1"
+name = "cpqSiSysSerialNum (CPQSINFO-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.674.10892.5.1.3.2"
+name = "systemServiceTag (IDRAC-MIB-SMIv2)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.674.10892.5.4.300.10.1.11"
+name = "chassisServiceTagName (IDRAC-MIB-SMIv2)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.318.1.1.1.1.2.3"
+name = "upsAdvIdentSerialNumber (PowerNet-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.4.1.14988.1.1.7.3"
+name = "mtxrSerialNumber (MIKROTIK-MIB)"
+category = "serial"
+[[replace]]
+oid = "1.3.6.1.2.1.15.2"
+name = "bgpLocalAs (BGP4-MIB)"
+category = "as"
+[[replace]]
+oid = "1.3.6.1.2.1.15.3.1.9"
+name = "bgpPeerRemoteAs (BGP4-MIB)"
+category = "as"
+[[replace]]
+oid = "1.3.6.1.4.1.9.9.187.1.2.4"
+name = "cbgpLocalAs (CISCO-BGP4-MIB)"
+category = "as"
+[[replace]]
+oid = "1.3.6.1.4.1.2011.5.25.177.1.1.2.1.3"
+name = "hwBgpPeerVrfName (HUAWEI-BGP-VPN-MIB)"
+category = "name"
+[[replace]]
+oid = "1.3.6.1.2.1.17.1.1"
+name = "dot1dBaseBridgeAddress (BRIDGE-MIB)"
+category = "mac"
+[[replace]]
+oid = "1.3.6.1.2.1.4.22.1.2"
+name = "ipNetToMediaPhysAddress (IP-MIB)"
+category = "mac"
+[[replace]]
+oid = "1.3.6.1.2.1.4.35.1.4"
+name = "ipNetToPhysicalPhysAddress (IP-MIB)"
+category = "mac"
+[[replace]]
+oid = "1.3.6.1.2.1.3.1.1.2"
+name = "atPhysAddress (RFC1213-MIB)"
+category = "mac"
+[[replace]]
+oid = "1.3.6.1.2.1.55.1.5.1.8"
+name = "ipv6IfPhysicalAddress (IPV6-MIB)"
+category = "mac"
+[[replace]]
+oid = "1.3.6.1.2.1.17.4.3.1.1"
+name = "dot1dTpFdbAddress (BRIDGE-MIB)"
+category = "mac"
+[[replace]]
+oid = "1.3.6.1.2.1.17.5.1.1.1"
+name = "dot1dStaticAddress (BRIDGE-MIB)"
+category = "mac"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.3.2"
+name = "lldpLocChassisId (LLDP-MIB)"
+category = "lldp-id"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.3.7.1.3"
+name = "lldpLocPortId (LLDP-MIB)"
+category = "lldp-id"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.4.1.1.5"
+name = "lldpRemChassisId (LLDP-MIB)"
+category = "lldp-id"
+[[replace]]
+oid = "1.0.8802.1.1.2.1.4.1.1.7"
+name = "lldpRemPortId (LLDP-MIB)"
+category = "lldp-id"
+[[replace]]
+oid = "1.3.6.1.6.3.10.2.1.1"
+name = "snmpEngineID (SNMP-FRAMEWORK-MIB)"
+category = "engine-id"
+[[replace]]
+oid = "1.3.6.1.2.1.47.1.2.1.1.7"
+name = "entLogicalContextEngineID (ENTITY-MIB)"
+category = "engine-id"
+[[replace]]
+oid = "1.3.6.1.6.3.14.1.2.1.3"
+name = "snmpProxyContextEngineID (SNMP-PROXY-MIB)"
+category = "engine-id"
+
+# The index of tables that hold an address or a name in it and that no scenario reads. Kinds:
+# integer (one sub-identifier), ipv4 (four), mac (six), string (a length and the octets),
+# inet-address (an address type, a length, and the octets), inet-address-by-type (an address type
+# and 4 or 16 octets, as FRR writes it), engine-id (a length and an engine id), and implied (the
+# octets to the end). A string or an implied part is a name. A row whose index does not read so is
+# named in the report.
+[[index]]
+oid = "1.3.6.1.2.1.4.32.1"
+name = "ipAddressPrefixTable (IP-MIB)"
+kinds = ["integer", "inet-address", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.4.35.1"
+name = "ipNetToPhysicalTable (IP-MIB)"
+kinds = ["integer", "inet-address"]
+[[index]]
+oid = "1.3.6.1.2.1.4.37.1"
+name = "ipDefaultRouterTable (IP-MIB)"
+kinds = ["inet-address", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.4.22.1"
+name = "ipNetToMediaTable (IP-MIB)"
+kinds = ["integer", "ipv4"]
+[[index]]
+oid = "1.3.6.1.2.1.3.1.1"
+name = "atTable (RFC1213-MIB)"
+kinds = ["integer", "integer", "ipv4"]
+[[index]]
+oid = "1.3.6.1.2.1.4.20.1"
+name = "ipAddrTable (IP-MIB)"
+kinds = ["ipv4"]
+[[index]]
+oid = "1.3.6.1.2.1.6.13.1"
+name = "tcpConnTable (TCP-MIB)"
+kinds = ["ipv4", "integer", "ipv4", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.6.19.1"
+name = "tcpConnectionTable (TCP-MIB)"
+kinds = ["inet-address", "integer", "inet-address", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.6.20.1"
+name = "tcpListenerTable (TCP-MIB)"
+kinds = ["inet-address", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.7.5.1"
+name = "udpTable (UDP-MIB)"
+kinds = ["ipv4", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.7.7.1"
+name = "udpEndpointTable (UDP-MIB)"
+kinds = ["inet-address", "integer", "inet-address", "integer", "integer"]
+[[index]]
+oid = "1.0.8802.1.1.2.1.3.8.1"
+name = "lldpLocManAddrTable (LLDP-MIB)"
+kinds = ["inet-address"]
+[[index]]
+oid = "1.0.8802.1.1.2.1.4.2.1"
+name = "lldpRemManAddrTable (LLDP-MIB)"
+kinds = ["integer", "integer", "integer", "inet-address"]
+[[index]]
+oid = "1.3.6.1.3.5.1.1.3.1"
+name = "bgp4V2PeerErrorsTable (BGP4V2-MIB draft, as FRR serves it)"
+kinds = ["integer", "inet-address-by-type"]
+[[index]]
+oid = "1.3.6.1.3.5.1.1.4.1"
+name = "bgp4V2PeerEventTimesTable (BGP4V2-MIB draft, as FRR serves it)"
+kinds = ["integer", "inet-address-by-type"]
+[[index]]
+oid = "1.3.6.1.2.1.15.5.1"
+name = "bgpRcvdPathAttrTable (BGP4-MIB)"
+kinds = ["ipv4", "ipv4"]
+[[index]]
+oid = "1.3.6.1.6.3.15.1.2.2.1"
+name = "usmUserTable (SNMP-USER-BASED-SM-MIB), should it not be dropped"
+kinds = ["engine-id", "string"]
+[[index]]
+oid = "1.3.6.1.2.1.17.4.3.1"
+name = "dot1dTpFdbTable (BRIDGE-MIB)"
+kinds = ["mac"]
+[[index]]
+oid = "1.3.6.1.2.1.17.5.1.1"
+name = "dot1dStaticTable (BRIDGE-MIB)"
+kinds = ["mac", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.17.7.1.2.2.1"
+name = "dot1qTpFdbTable (Q-BRIDGE-MIB)"
+kinds = ["integer", "mac"]
+[[index]]
+oid = "1.3.6.1.2.1.17.7.1.3.1.1"
+name = "dot1qStaticUnicastTable (Q-BRIDGE-MIB)"
+kinds = ["integer", "mac", "integer"]
+[[index]]
+oid = "1.3.6.1.2.1.10.166.11.1.2.2.1"
+name = "mplsL3VpnVrfTable (MPLS-L3VPN-STD-MIB): the VRF's name"
+kinds = ["string"]
+[[index]]
+oid = "1.3.6.1.4.1.9.9.468.1.1.1"
+name = "cContextMappingTable (CISCO-CONTEXT-MAPPING-MIB): the context's name"
+kinds = ["string"]

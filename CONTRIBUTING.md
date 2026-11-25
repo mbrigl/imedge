@@ -83,6 +83,8 @@ profiles/             # the device profiles, checked against the scenarios when 
 packaging/            # the RPM: spec file, systemd unit, tmpfiles entry, and its build script
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it
+tools/walks/          # the capture and anonymisation of SNMP walks of devices (walks.py), its
+                      # checklist, and a lab of snmpd and FRR in the Dev Container (lab.sh)
 schema/php-hub/       # the description of the PHP hub's central schema (check-php-hub-schema.sh)
 scripts/check-build.sh # the build script: build, test, lint, and the dependency gates
 .githooks/            # git hooks, the pinned shims of nuc: nothing lands on main locally; checks

@@ -217,6 +217,7 @@ run "Build script self-test" scripts/test-check-build.sh
 # The baseline benchmark runs for minutes against the PHP node, on a human's instruction only.
 # On instruction: scripts/bench-baseline.sh
 run "Benchmark self-test" scripts/test-bench-baseline.sh
+run "Walks self-test" scripts/test-walks.sh
 run "Build, test, and lint" scripts/check-build.sh
 run "Shell lint self-test" scripts/test-check-shell.sh
 run "Shell lint" scripts/check-shell.sh
