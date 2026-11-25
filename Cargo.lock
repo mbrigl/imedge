@@ -546,6 +546,7 @@ name = "imedge-adapter-snmp"
 version = "0.1.0"
 dependencies = [
  "async-snmp",
+ "bytes",
  "imedge-app",
  "imedge-domain",
  "serde_json",

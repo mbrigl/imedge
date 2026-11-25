@@ -9,12 +9,13 @@ publish.workspace = true
 
 [dependencies]
 imedge-app.workspace = true
+imedge-domain.workspace = true
+bytes.workspace = true
 # OPS-crates-chosen-per-port §1: the RustCrypto backend, without the mib and crypto-fips features.
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 [dev-dependencies]
-imedge-domain.workspace = true
 serde_json.workspace = true
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto", "agent"] }
 tracing.workspace = true

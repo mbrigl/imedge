@@ -1,0 +1,291 @@
+//! The sweep of discovery: one SNMPv2c get of the objects of discovery to each address, sent from
+//! one UDP socket without waiting for answers, in bursts with a pause between them, as the PHP
+//! node's `ScanJob` sends; the socket hears every answer, which a thread of its own decodes and
+//! hands on. A sweep runs on threads of its own, apart from the runtime of the polled targets, so
+//! that it crowds none of them out. It only reads (SEC-device-access-read-only).
+
+use std::io;
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use async_snmp::message::CommunityMessage;
+use async_snmp::pdu::RequestPdu;
+use async_snmp::{DecodeConfig, Version};
+use imedge_app::ports::{
+    Answered, DiscoveryPort, Pacing, Sweep, SweepAddress, SweepProgress, SweepState,
+};
+use imedge_app::snmp::Secret;
+use imedge_domain::discovery::DISCOVERY_OIDS;
+
+use crate::convert;
+
+/// The largest answer a socket takes.
+const MAX_UDP_PAYLOAD: usize = 65_507;
+
+/// How many requests in a row may fail to be sent before the sweep fails.
+const FAILED_IN_A_ROW: u32 = 100;
+
+/// How often the receiver looks whether its sweep has ended.
+const LISTEN: Duration = Duration::from_millis(100);
+
+/// The sweeps of discovery on UDP sockets of their own.
+#[derive(Debug, Default)]
+pub struct SnmpDiscovery;
+
+impl DiscoveryPort for SnmpDiscovery {
+    fn sweep(
+        &self,
+        community: &Secret,
+        addresses: Box<dyn Iterator<Item = SweepAddress> + Send>,
+        pacing: Pacing,
+        answered: Answered,
+    ) -> io::Result<Arc<dyn Sweep>> {
+        let socket = UdpSocket::bind("0.0.0.0:0")?;
+        socket.set_read_timeout(Some(LISTEN))?;
+        let id = u32::from(socket.local_addr()?.port());
+        let shared = Arc::new(Shared {
+            id,
+            state: AtomicU8::new(PENDING),
+            sent: AtomicU64::new(0),
+            bytes: AtomicU64::new(0),
+            times: Mutex::new(Times::default()),
+        });
+        let listener = socket.try_clone()?;
+        let heard = Arc::clone(&shared);
+        thread::Builder::new()
+            .name("imedge-discovery-receiver".into())
+            .spawn(move || receive(&listener, &heard, &answered))?;
+        let sending = Arc::clone(&shared);
+        let community = community.expose().as_bytes().to_vec();
+        thread::Builder::new()
+            .name("imedge-discovery-sender".into())
+            .spawn(move || send(&socket, &sending, &community, addresses, pacing))?;
+        Ok(shared)
+    }
+}
+
+const PENDING: u8 = 0;
+const RUNNING: u8 = 1;
+const FINISHED: u8 = 2;
+const ABORTED: u8 = 3;
+const FAILED: u8 = 4;
+
+#[derive(Default)]
+struct Times {
+    started_ms: Option<u64>,
+    started: Option<Instant>,
+    stopped: Option<Instant>,
+}
+
+struct Shared {
+    id: u32,
+    state: AtomicU8,
+    sent: AtomicU64,
+    bytes: AtomicU64,
+    times: Mutex<Times>,
+}
+
+impl Shared {
+    fn state(&self) -> u8 {
+        self.state.load(Ordering::Acquire)
+    }
+
+    fn times(&self) -> std::sync::MutexGuard<'_, Times> {
+        self.times.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ends the sweep in `state` where it still runs or waits; false where it had ended.
+    fn end(&self, state: u8) -> bool {
+        let ended = [PENDING, RUNNING].into_iter().any(|from| {
+            self.state
+                .compare_exchange(from, state, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        });
+        if ended {
+            self.times().stopped = Some(Instant::now());
+        }
+        ended
+    }
+}
+
+impl Sweep for Shared {
+    fn id(&self) -> u32 {
+        self.id
+    }
+
+    fn progress(&self) -> SweepProgress {
+        let times = self.times();
+        let duration = times
+            .started
+            .map(|started| times.stopped.unwrap_or_else(Instant::now) - started)
+            .unwrap_or_default();
+        let duration_ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        SweepProgress {
+            state: match self.state() {
+                PENDING => SweepState::Pending,
+                RUNNING => SweepState::Running,
+                FINISHED => SweepState::Finished,
+                ABORTED => SweepState::Aborted,
+                _ => SweepState::Failed,
+            },
+            started_ms: times.started_ms,
+            ended_ms: times
+                .stopped
+                .and(times.started_ms)
+                .map(|start| start + duration_ms),
+            duration_ms,
+            sent: self.sent.load(Ordering::Relaxed),
+            bytes: self.bytes.load(Ordering::Relaxed),
+        }
+    }
+
+    fn stop(&self) -> bool {
+        self.end(ABORTED)
+    }
+}
+
+/// Sends a get to each address, `pacing.burst` at a time, then waits `pacing.tail` for late
+/// answers, unless the sweep is stopped first.
+fn send(
+    socket: &UdpSocket,
+    shared: &Shared,
+    community: &[u8],
+    addresses: Box<dyn Iterator<Item = SweepAddress> + Send>,
+    pacing: Pacing,
+) {
+    {
+        let mut times = shared.times();
+        times.started_ms = Some(now_ms());
+        times.started = Some(Instant::now());
+    }
+    if shared
+        .state
+        .compare_exchange(PENDING, RUNNING, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let oids: Vec<async_snmp::Oid> = DISCOVERY_OIDS
+        .iter()
+        .map(|arcs| async_snmp::Oid::from_slice(arcs))
+        .collect();
+    let mut request_id: i32 = 0;
+    let mut skipped_ipv6 = false;
+    let (mut failed_in_a_row, mut told) = (0, false);
+    for (count, address) in addresses.enumerate() {
+        if shared.state() != RUNNING {
+            return;
+        }
+        let Ok(address) = address else {
+            shared.end(FAILED);
+            return;
+        };
+        // The socket is one of IPv4, as the PHP node's; an IPv6 address is skipped, and said so
+        // once per sweep.
+        if address.is_ipv6() {
+            if !skipped_ipv6 {
+                eprintln!(
+                    "<4>imedge: discovery job {}: skips IPv6 addresses such as {address}",
+                    shared.id
+                );
+                skipped_ipv6 = true;
+            }
+            continue;
+        }
+        request_id = request_id.wrapping_add(1) & i32::MAX;
+        let Some(packet) = packet(community, request_id, &oids) else {
+            shared.end(FAILED);
+            return;
+        };
+        match socket.send_to(&packet, SocketAddr::new(address, pacing.port)) {
+            Ok(bytes) => {
+                shared.sent.fetch_add(1, Ordering::Relaxed);
+                shared.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+                failed_in_a_row = 0;
+            }
+            // A request that cannot be sent is not counted. The first error is told once; the
+            // job fails after FAILED_IN_A_ROW of them in a row, as the PHP node fails it on one.
+            Err(e) => {
+                if failed_in_a_row == 0 && !told {
+                    eprintln!(
+                        "<4>imedge: discovery job {}: cannot send to {address}: {e}",
+                        shared.id
+                    );
+                    told = true;
+                }
+                failed_in_a_row += 1;
+                if failed_in_a_row >= FAILED_IN_A_ROW {
+                    shared.end(FAILED);
+                    return;
+                }
+            }
+        }
+        if (count + 1) % pacing.burst.max(1) == 0 {
+            thread::sleep(pacing.pause);
+        }
+    }
+    let tail = Instant::now() + pacing.tail;
+    while Instant::now() < tail {
+        if shared.state() != RUNNING {
+            return;
+        }
+        thread::sleep(LISTEN.min(tail - Instant::now()));
+    }
+    shared.end(FINISHED);
+}
+
+/// The encoded SNMPv2c get of the objects of discovery.
+fn packet(community: &[u8], request_id: i32, oids: &[async_snmp::Oid]) -> Option<Vec<u8>> {
+    let pdu = RequestPdu::get(Version::V2c, request_id, oids).ok()?;
+    let message = CommunityMessage::v2c(community.to_vec(), pdu).ok()?;
+    message.encode().ok().map(|bytes| bytes.to_vec())
+}
+
+/// Hands each answer the socket hears to `answered` until the sweep has ended.
+fn receive(socket: &UdpSocket, shared: &Shared, answered: &Answered) {
+    let mut buffer = vec![0u8; MAX_UDP_PAYLOAD];
+    loop {
+        match socket.recv_from(&mut buffer) {
+            Ok((length, peer)) => {
+                let data = bytes::Bytes::copy_from_slice(&buffer[..length]);
+                let Ok(decoded) = CommunityMessage::decode(data, DecodeConfig::default()) else {
+                    continue;
+                };
+                let Some(pdu) = decoded.value.into_pdu() else {
+                    continue;
+                };
+                let bindings = pdu
+                    .into_varbinds()
+                    .into_iter()
+                    .map(convert::varbind)
+                    .collect();
+                answered(peer, bindings);
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if shared.state() > RUNNING {
+                    return;
+                }
+            }
+            Err(_) => {
+                if shared.state() > RUNNING {
+                    return;
+                }
+                thread::sleep(LISTEN);
+            }
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}

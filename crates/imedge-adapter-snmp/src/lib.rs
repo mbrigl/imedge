@@ -17,6 +17,7 @@
 mod clients;
 mod convert;
 mod des;
+pub mod discovery;
 mod keys;
 
 use std::collections::hash_map::DefaultHasher;
@@ -42,6 +43,8 @@ use tokio::sync::{Semaphore, watch};
 use crate::clients::{ClientCache, ClientKey, Entry};
 use crate::des::DesEpoch;
 use crate::keys::KeyCache;
+
+pub use crate::discovery::SnmpDiscovery;
 
 /// How the adapter queries.
 #[derive(Debug, Clone)]
