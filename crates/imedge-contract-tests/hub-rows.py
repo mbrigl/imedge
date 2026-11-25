@@ -22,6 +22,17 @@ database must hold the same rows for both. The script needs `php-mesh.py` runnin
   in which an interface goes down and another disappears) for `--then-wait` seconds, and the rows
   are compared again, so that the hub has applied the updates and deletes of both nodes.
 
+Ticket 31: the RRD files of both nodes' metric stores are compared too. The rows of `rrd_file`
+of each target are compared without the file's UUID and filename, which the PHP node draws at
+random and the Rust node derives, and without the metric store, which is each node's own;
+the rows of `rrd_archive_set`, `rrd_archive`, `rrd_datasource_list`, and `rrd_datasource` that
+those files name are compared whole, as nodes share them. The Rust node also polls a second
+target of its own at another address of the same walk, so that it reports the files of two
+targets in one batch: the hub must hold the same files for it as for the first, and must have
+stopped no node's change stream. After the comparison a graph of the Rust node's first file is
+requested through the hub's control socket, targeted at the Rust node's metric store, as Icinga
+Web 2 beside the hub requests one, and it must come back as an SVG.
+
 It prints each table with the rows of both and exits 0 when they are equal. The working
 directory, ports, and node of the script differ from those of `rust-node.py`, so both may run.
 
@@ -55,6 +66,10 @@ CREDENTIAL = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e11"
 PHP_TARGET = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e12"
 RUST_TARGET = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e13"
 DEVICE_ADDRESS = "127.0.0.1:26201"
+# A second target of the Rust node alone, at a second address of the same walk, so that the
+# node reports the files of two targets in one batch (the re-review of ticket 31).
+SECOND_TARGET = "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e14"
+SECOND_ADDRESS = "127.0.0.1:26202"
 WALKS = os.path.join(REPO, "crates", "imedge-domain", "tests", "golden", "walks")
 # The tables the PHP-hub adapter writes, each with the column that names the target.
 TABLES = {
@@ -68,6 +83,17 @@ TABLES = {
 }
 # Columns that differ by nature: the node that polled, and the database's own timestamp.
 LEFT_OUT = ("datanode_uuid", "last_update")
+# The columns of an RRD file that the PHP node draws at random and the Rust node derives, and
+# the metric store, which is each node's own.
+FILE_LEFT_OUT = ("uuid", "filename", "metric_store_uuid")
+# The tables of the definitions a file names, each with its column that holds the UUID of the
+# set or list, and the column of `rrd_file` that names it.
+DEFINITIONS = {
+    "rrd_archive_set": ("uuid", "rrd_archive_set_checksum"),
+    "rrd_archive": ("rrd_archive_set_uuid", "rrd_archive_set_checksum"),
+    "rrd_datasource_list": ("uuid", "rrd_datasource_list_checksum"),
+    "rrd_datasource": ("datasource_list_uuid", "rrd_datasource_list_checksum"),
+}
 
 
 def rust_node():
@@ -103,8 +129,8 @@ uuid = "{STORE}"
 
 [bench]
 community = "public"
-targets = ["{DEVICE_ADDRESS}"]
-uuids = {{ "{DEVICE_ADDRESS}" = "{RUST_TARGET}" }}
+targets = ["{DEVICE_ADDRESS}", "{SECOND_ADDRESS}"]
+uuids = {{ "{DEVICE_ADDRESS}" = "{RUST_TARGET}", "{SECOND_ADDRESS}" = "{SECOND_TARGET}" }}
 """
 
 
@@ -134,18 +160,58 @@ def mariadb(socket, statement):
     return [line.split("\t") for line in result.stdout.splitlines()]
 
 
-def rows(socket, table, column, target):
-    """The rows of `table` for `target`, each column by name, binary columns in hexadecimal."""
+def rows(socket, table, column, target, left_out=(), where=None):
+    """The rows of `table` for `target`, each column by name, binary columns in hexadecimal,
+    without `column` and the columns `left_out`; `where` replaces the condition on `column`."""
     columns = mariadb(socket, "SELECT column_name, data_type FROM information_schema.columns "
                       f"WHERE table_schema = 'imedge' AND table_name = '{table}' "
                       "ORDER BY ordinal_position")
-    names = [n for n, _ in columns if n not in LEFT_OUT and n != column]
+    names = [n for n, _ in columns
+             if n not in LEFT_OUT and n not in left_out and (where or n != column)]
     binary = {n for n, kind in columns if "binary" in kind or "blob" in kind}
     selected = ", ".join(f"HEX(`{n}`)" if n in binary else f"`{n}`" for n in names)
-    found = mariadb(socket, f"SELECT {selected} FROM `{table}` WHERE `{column}` = "
-                    f"UNHEX('{target.replace('-', '')}')")
+    condition = where or f"`{column}` = UNHEX('{target.replace('-', '')}')"
+    found = mariadb(socket, f"SELECT {selected} FROM `{table}` WHERE {condition}")
     return sorted((dict(zip(names, row)) for row in found),
                   key=lambda row: json.dumps(row, sort_keys=True))
+
+
+def rrd_rows(socket, target):
+    """The rows of the five tables of RRD files for `target`: its files without their UUID and
+    filename, and the sets and lists they name, with their archives and data sources."""
+    tables = {"rrd_file": rows(socket, "rrd_file", "device_uuid", target, FILE_LEFT_OUT)}
+    files = rows(socket, "rrd_file", "device_uuid", target)
+    for table, (column, named_by) in DEFINITIONS.items():
+        named = sorted({f[named_by] for f in files})
+        where = (f"HEX(`{column}`) IN ({', '.join(repr(n) for n in named)})" if named
+                 else "FALSE")
+        tables[table] = rows(socket, table, column, target, where=where)
+    return tables
+
+
+def graph_through_the_hub(socket, binary):
+    """Requests a graph of the Rust node's first RRD file through the hub, as Icinga Web 2
+    beside the hub does: `rrd.graph` on the hub's control socket, targeted at the Rust node's
+    metric store. Returns the answer's format, or the error."""
+    found = mariadb(socket, "SELECT f.filename, d.datasource_name_rrd FROM rrd_file f "
+                    "JOIN rrd_datasource d ON d.datasource_list_uuid = "
+                    "f.rrd_datasource_list_checksum AND d.datasource_index = 1 "
+                    f"WHERE f.device_uuid = UNHEX('{RUST_TARGET.replace('-', '')}') "
+                    "ORDER BY f.measurement_name, f.instance LIMIT 1")
+    if not found:
+        return "no file of the Rust node at the hub"
+    filename, ds = found[0]
+    now = int(time.time())
+    params = {"command": f"graphv - --start {now - 600} --end {now} --imgformat SVG "
+                         f"--width 200 --height 80 DEF:a={filename}:{ds}:AVERAGE "
+                         "LINE1:a#1f77b4", "format": "SVG"}
+    answer = subprocess.run([binary, "rpc", "--socket", os.environ["IMEDGE_MESH_HUB_SOCKET"],
+                             "--target", STORE, "--command", "rrd.graph",
+                             "--params", json.dumps(params)],
+                            capture_output=True, text=True, check=False)
+    if answer.returncode != 0:
+        return answer.stderr.strip() or answer.stdout.strip()
+    return json.loads(answer.stdout).get("format")
 
 
 def serve(bench, walk):
@@ -157,7 +223,7 @@ def serve(bench, walk):
     bench.simulators = []
     bench.args.walk = walk
     shutil.rmtree(os.path.join(bench.work, "sim"), ignore_errors=True)
-    bench.start_simulators([DEVICE_ADDRESS])
+    bench.start_simulators([DEVICE_ADDRESS, SECOND_ADDRESS])
 
 
 def main():
@@ -192,7 +258,7 @@ def main():
     bench = baseline.Bench(argparse.Namespace(walk=args.walk, simulators=1), args.workdir)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
-        bench.start_simulators([DEVICE_ADDRESS])
+        bench.start_simulators([DEVICE_ADDRESS, SECOND_ADDRESS])
         feed_the_php_edge()
         path = os.path.join(args.workdir, "node.toml")
         with open(path, "w", encoding="utf-8") as handle:
@@ -216,9 +282,13 @@ def main():
                     sys.exit("the Rust node stopped")
                 time.sleep(5)
             tables = {}
-            for table, column in TABLES.items():
-                php = rows(args.db_socket, table, column, PHP_TARGET)
-                rust = rows(args.db_socket, table, column, rust_target)
+            compared = [(table, rows(args.db_socket, table, column, PHP_TARGET),
+                         rows(args.db_socket, table, column, rust_target))
+                        for table, column in TABLES.items()]
+            php_files = rrd_rows(args.db_socket, PHP_TARGET)
+            rust_files = rrd_rows(args.db_socket, rust_target)
+            compared += [(table, php_files[table], rust_files[table]) for table in php_files]
+            for table, php, rust in compared:
                 tables[table] = {"php": php, "rust": rust, "equal": php == rust}
                 equal = equal and php == rust and bool(php)
                 print(f"{walk}: {table}: {len(php)} rows of the PHP node, {len(rust)} of the "
@@ -230,6 +300,20 @@ def main():
                 equal = equal and changed
             before = tables
             report[walk] = tables
+        second = rows(args.db_socket, "rrd_file", "device_uuid", SECOND_TARGET, FILE_LEFT_OUT)
+        rust = report[os.path.basename(args.then if args.then != "none" else args.walk)]
+        same = second == rust["rrd_file"]["rust"]
+        print(f"the Rust node's second target: {len(second)} files at the hub, "
+              f"{'as its first' if same else 'NOT AS ITS FIRST'}", flush=True)
+        stopped = mariadb(args.db_socket, "SELECT COUNT(*) FROM datanode "
+                          "WHERE db_stream_error IS NOT NULL")[0][0]
+        print(f"nodes whose change stream the hub stopped: {stopped}", flush=True)
+        report["second"] = {"files": len(second), "same": same, "stopped": stopped}
+        equal = equal and same and bool(second) and stopped == "0"
+        graph = graph_through_the_hub(args.db_socket, binary)
+        print(f"a graph of the Rust node's file through the hub: {graph}", flush=True)
+        report["graph"] = graph
+        equal = equal and graph == "svg"
         with open(os.path.join(args.workdir, "report.json"), "w", encoding="utf-8") as handle:
             json.dump(report, handle, indent=1, ensure_ascii=False)
         print(f"report: {os.path.join(args.workdir, 'report.json')}")
