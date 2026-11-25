@@ -4,12 +4,14 @@
 //! checksum is the hub's, the SHA-1 of the row's JSON. `stream` answers the hub's reading of the
 //! change stream with these entries (§5); `mesh` holds the routing messages and the peer types of
 //! the PHP mesh (§3); `link` holds the node's peer links in that mesh and routes over them (§3);
-//! `trust` holds the trust in the hub's CA and the transition mode for its certificates (§4).
+//! `trust` holds the trust in the hub's CA and the transition mode for its certificates (§4);
+//! `php_node` reads what the migration of a PHP edge node takes over from it.
 
 use std::fmt::Write as _;
 
 pub mod link;
 pub mod mesh;
+pub mod php_node;
 pub mod stream;
 pub mod targets;
 pub mod trust;
