@@ -4,6 +4,7 @@
 mod collect;
 pub mod inventory;
 pub mod management;
+mod metric_files;
 mod metric_store;
 pub mod node;
 pub mod peer;
@@ -15,6 +16,7 @@ mod snmp_collect;
 
 pub use collect::{Job, poll_targets, run_scenarios};
 pub use inventory::{Health, Inventory};
+pub use metric_files::MetricFileRecords;
 pub use metric_store::{MetricQueue, WriterCounters, write_measurements};
 pub use plan::{TargetPlan, plan_targets, planned_scenarios};
 pub use run::{RunError, run_node};

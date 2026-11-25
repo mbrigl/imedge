@@ -1,0 +1,320 @@
+//! The use case of the RRD files in the state store (DAT-embedded-store-replaces-redis): a metric
+//! store reports each file it creates as the records of `imedge_domain::metric_file`, and each
+//! file it deletes, so that a reader of the change stream learns which file holds the
+//! measurements of a target. A file's records belong to the target it measures, named as the
+//! inventory names it, and to its store, which stands where a scenario stands for the records a
+//! poll yields; the definitions of archives and data sources, which files share, belong to the
+//! node and are written once, before the files that name them.
+
+use std::collections::HashMap;
+use std::io;
+use std::sync::Arc;
+
+use imedge_domain::metric_file::{self, MetricFile};
+use imedge_domain::{Change, InventoryRecord, RecordUpdate, Target};
+use uuid::Uuid;
+
+use crate::Inventory;
+use crate::ports::StateStore;
+
+/// The records of the RRD files of the node's metric stores in the state store.
+pub struct MetricFileRecords {
+    store: Arc<dyn StateStore>,
+    identities: HashMap<Target, Uuid>,
+}
+
+impl MetricFileRecords {
+    /// The records in `store`, each target named by its UUID in `identities`, as
+    /// [`Inventory::new`] names it.
+    pub fn new(store: Arc<dyn StateStore>, identities: HashMap<Target, Uuid>) -> Self {
+        MetricFileRecords { store, identities }
+    }
+
+    /// The UUID of the measured target of that text: its own, or the one the inventory derives
+    /// for it.
+    pub fn target(&self, device: &str) -> Uuid {
+        match device.parse::<Target>() {
+            Ok(target) => self.identities.get(&target).copied().unwrap_or_else(|| {
+                imedge_domain::uuid_v5(&Inventory::TARGET_NAMESPACE, target.to_string().as_bytes())
+            }),
+            Err(_) => imedge_domain::uuid_v5(&Inventory::TARGET_NAMESPACE, device.as_bytes()),
+        }
+    }
+
+    /// Reports files a store created or found, in two transactions: first the definitions of
+    /// archives and data sources of all the files, then the records of the files, those of one
+    /// target and store together. A reader of the change stream thus finds every definition a
+    /// file names before the file. A record that the state store holds already writes nothing.
+    ///
+    /// The definitions are shared: they belong to the node, under the owner
+    /// [`metric_file::DEFINITIONS`] as target and producer, whatever the target and store of the
+    /// files that name them, so that the change stream carries each once per node, and a reader
+    /// that admits the targets it knows admits them too ([`crate::management::ChangeStream`]).
+    /// No file deletes them.
+    ///
+    /// # Errors
+    /// When the state store failed; the files of the failed transaction and after it are then
+    /// not reported.
+    pub fn created(&self, files: &[MetricFile]) -> io::Result<Vec<Change>> {
+        let mut definitions = Vec::new();
+        // By target and store, in the order of the files.
+        let mut own: Vec<((Uuid, Uuid), Vec<InventoryRecord>)> = Vec::new();
+        for file in files {
+            let target = self.target(&file.device);
+            for record in file.records() {
+                if metric_file::SHARED_TYPES.contains(&record.kind.as_str()) {
+                    push(&mut definitions, record);
+                } else {
+                    push(entry(&mut own, (target, file.store)), record);
+                }
+            }
+        }
+        let mut updates = vec![(
+            metric_file::DEFINITIONS,
+            metric_file::DEFINITIONS,
+            definitions,
+        )];
+        updates.extend(
+            own.into_iter()
+                .map(|((target, store), records)| (target, store, records)),
+        );
+        let mut changes = Vec::new();
+        for (target, scenario, records) in updates {
+            if records.is_empty() {
+                continue;
+            }
+            changes.extend(self.store.apply(&RecordUpdate {
+                target,
+                scenario,
+                records,
+                complete: Vec::new(),
+                removed: Vec::new(),
+            })?);
+        }
+        Ok(changes)
+    }
+
+    /// Reports that the store `store` deleted the file `uuid` of the target `device`: its record
+    /// goes, while the archive set and the data source list stay for the files that share them.
+    ///
+    /// # Errors
+    /// When the state store failed.
+    pub fn deleted(&self, store: Uuid, device: &str, uuid: Uuid) -> io::Result<Vec<Change>> {
+        self.store.apply(&RecordUpdate {
+            target: self.target(device),
+            scenario: store,
+            records: Vec::new(),
+            complete: Vec::new(),
+            removed: vec![(metric_file::FILE.to_owned(), MetricFile::key(uuid))],
+        })
+    }
+
+    /// Whether the state store holds the record of the file `uuid` of the target `device` in
+    /// the store `store`.
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    pub fn reported(&self, store: Uuid, device: &str, uuid: Uuid) -> io::Result<bool> {
+        Ok(self
+            .store
+            .record(
+                self.target(device),
+                metric_file::FILE,
+                store,
+                &MetricFile::key(uuid),
+            )?
+            .is_some())
+    }
+}
+
+/// The records of `key` in `groups`, a new group where there is none.
+fn entry<K: PartialEq>(
+    groups: &mut Vec<(K, Vec<InventoryRecord>)>,
+    key: K,
+) -> &mut Vec<InventoryRecord> {
+    let at = match groups.iter().position(|(k, _)| *k == key) {
+        Some(at) => at,
+        None => {
+            groups.push((key, Vec::new()));
+            groups.len() - 1
+        }
+    };
+    &mut groups[at].1
+}
+
+/// Adds a record that `records` does not hold yet.
+fn push(records: &mut Vec<InventoryRecord>, record: InventoryRecord) {
+    if !records
+        .iter()
+        .any(|r| r.kind == record.kind && r.key == record.key)
+    {
+        records.push(record);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use imedge_domain::metric_file::{Archive, DataSource};
+    use imedge_domain::{ChangeAction, FieldValue};
+
+    use super::*;
+    use crate::inventory::tests::MemoryStore;
+
+    const STORE: Uuid = Uuid::from_u128(0x5707e);
+    const TARGET: Uuid = Uuid::from_u128(0x7a);
+
+    fn file(n: u128, device: &str, alias: &str) -> MetricFile {
+        MetricFile {
+            uuid: Uuid::from_u128(n),
+            store: STORE,
+            device: device.into(),
+            metric: "if_traffic".into(),
+            instance: Some(n.to_string()),
+            tags: "[]".into(),
+            filename: format!("{n:02x}/{n:032x}.rrd"),
+            step: 1,
+            format_version: "0003".into(),
+            header_size: 1184,
+            data_sources: vec![DataSource {
+                name: "ifInOctets".into(),
+                alias: alias.into(),
+                kind: "DERIVE".into(),
+                heartbeat: 8640,
+                min: Some(0.0),
+                max: None,
+            }],
+            archives: vec![Archive {
+                function: "AVERAGE".into(),
+                xff: 0.5,
+                steps: 1,
+                rows: 7200,
+            }],
+        }
+    }
+
+    fn records(store: &Arc<MemoryStore>) -> MetricFileRecords {
+        let identities = HashMap::from([("192.0.2.1:161".parse().unwrap(), TARGET)]);
+        MetricFileRecords::new(store.clone(), identities)
+    }
+
+    fn kinds(changes: &[Change]) -> Vec<(ChangeAction, &str)> {
+        changes.iter().map(|c| (c.action, c.kind())).collect()
+    }
+
+    // Verifies: DAT-embedded-store-replaces-redis
+    #[test]
+    fn files_of_one_layout_share_their_set_and_list_and_a_deleted_file_leaves_them() {
+        let store = Arc::new(MemoryStore::default());
+        let records = records(&store);
+        let changes = records
+            .created(&[
+                file(1, "192.0.2.1:161", "ifInOctets"),
+                file(2, "192.0.2.1:161", "ifInOctets"),
+            ])
+            .unwrap();
+        assert_eq!(
+            kinds(&changes),
+            [
+                (ChangeAction::Create, metric_file::ARCHIVE_SET),
+                (ChangeAction::Create, metric_file::ARCHIVE),
+                (ChangeAction::Create, metric_file::DATA_SOURCE_LIST),
+                (ChangeAction::Create, metric_file::DATA_SOURCE),
+                (ChangeAction::Create, metric_file::FILE),
+                (ChangeAction::Create, metric_file::FILE),
+            ]
+        );
+        assert!(
+            changes
+                .iter()
+                .all(|c| c.target == TARGET || c.target == metric_file::DEFINITIONS)
+        );
+        assert!(
+            records
+                .reported(STORE, "192.0.2.1:161", Uuid::from_u128(1))
+                .unwrap()
+        );
+        let again = records
+            .created(&[file(3, "192.0.2.1:161", "ifInOctets")])
+            .unwrap();
+        assert_eq!(kinds(&again), [(ChangeAction::Create, metric_file::FILE)]);
+        let deleted = records
+            .deleted(STORE, "192.0.2.1:161", Uuid::from_u128(1))
+            .unwrap();
+        assert_eq!(kinds(&deleted), [(ChangeAction::Delete, metric_file::FILE)]);
+        assert_eq!(
+            deleted[0].key(),
+            &vec![(
+                "file".to_owned(),
+                FieldValue::Text(Uuid::from_u128(1).to_string())
+            )]
+        );
+        assert!(
+            !records
+                .reported(STORE, "192.0.2.1:161", Uuid::from_u128(1))
+                .unwrap()
+        );
+        assert!(
+            records
+                .reported(STORE, "192.0.2.1:161", Uuid::from_u128(2))
+                .unwrap()
+        );
+    }
+
+    // The re-review of ticket 31: a reader such as the PHP hub refuses a file whose definitions
+    // it does not hold yet, and logs every create of a row it holds; so the definitions come
+    // once per node, before every file that names them, whatever the order of the files.
+    // Verifies: DAT-embedded-store-replaces-redis
+    #[test]
+    fn the_definitions_belong_to_the_node_and_come_before_the_files_that_name_them() {
+        let store = Arc::new(MemoryStore::default());
+        let identities = HashMap::from([
+            ("192.0.2.1:161".parse().unwrap(), TARGET),
+            ("192.0.2.2:161".parse().unwrap(), Uuid::from_u128(0x7b)),
+        ]);
+        let layout = |n, device, name: &str| {
+            let mut f = file(n, device, name);
+            f.data_sources[0].name = name.into();
+            f
+        };
+        let records = MetricFileRecords::new(store.clone(), identities.clone());
+        let changes = records
+            .created(&[
+                layout(1, "192.0.2.1:161", "first"),
+                layout(2, "192.0.2.2:161", "second"),
+                layout(3, "192.0.2.1:161", "second"),
+                layout(4, "192.0.2.9:161", "first"),
+            ])
+            .unwrap();
+        let first_file = changes
+            .iter()
+            .position(|c| c.kind() == metric_file::FILE)
+            .unwrap();
+        assert!(
+            changes[..first_file]
+                .iter()
+                .all(|c| c.target == metric_file::DEFINITIONS)
+        );
+        assert!(
+            changes[first_file..]
+                .iter()
+                .all(|c| c.kind() == metric_file::FILE)
+        );
+        // One set, one archive, two lists with a data source each; four files.
+        assert_eq!((first_file, changes.len() - first_file), (6, 4));
+        // Started again, the node holds them already.
+        let again = MetricFileRecords::new(store.clone(), identities)
+            .created(&[layout(5, "192.0.2.2:161", "first")])
+            .unwrap();
+        assert_eq!(kinds(&again), [(ChangeAction::Create, metric_file::FILE)]);
+    }
+
+    #[test]
+    fn a_target_without_an_identity_of_its_own_is_named_as_the_inventory_names_it() {
+        let store = Arc::new(MemoryStore::default());
+        let records = records(&store);
+        let target: Target = "192.0.2.9:161".parse().unwrap();
+        let inventory = Inventory::new(store.clone(), HashMap::new());
+        assert_eq!(records.target("192.0.2.9:161"), inventory.uuid(&target));
+        assert_eq!(records.target("192.0.2.1:161"), TARGET);
+    }
+}

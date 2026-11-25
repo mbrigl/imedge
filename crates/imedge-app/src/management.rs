@@ -132,10 +132,12 @@ impl ChangeStream {
         self
     }
 
-    /// Whether `target` has an identity of its own. A reader that keeps the records of the
-    /// targets it knows, such as the PHP hub, takes the changes of such targets alone.
+    /// Whether `target` has an identity of its own, or is the node itself, which owns the
+    /// definitions of its RRD files ([`imedge_domain::metric_file::DEFINITIONS`]). A reader that
+    /// keeps the records of the targets it knows, such as the PHP hub, takes the changes of such
+    /// targets alone, and the node's, which name no device.
     pub fn identified(&self, target: Uuid) -> bool {
-        self.identified.contains(&target)
+        target == imedge_domain::metric_file::DEFINITIONS || self.identified.contains(&target)
     }
 
     /// Whether any target has an identity of its own.
