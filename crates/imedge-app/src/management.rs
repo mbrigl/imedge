@@ -114,6 +114,7 @@ pub trait MetricStoreManagement: Send + Sync {
 pub struct ChangeStream {
     store: std::sync::Arc<dyn crate::ports::StateStore>,
     identified: std::collections::HashSet<Uuid>,
+    identities: crate::identities::Identities,
 }
 
 impl ChangeStream {
@@ -121,7 +122,16 @@ impl ChangeStream {
         ChangeStream {
             store,
             identified: std::collections::HashSet::new(),
+            identities: crate::identities::Identities::default(),
         }
+    }
+
+    /// The change stream where the targets `identities` names, as they change while the node
+    /// runs, have an identity of their own; the others are named by a UUID the node derived.
+    #[must_use]
+    pub fn identified_by(mut self, identities: crate::identities::Identities) -> Self {
+        self.identities = identities;
+        self
     }
 
     /// The change stream where `targets` are the targets with an identity of their own, given by
@@ -137,12 +147,14 @@ impl ChangeStream {
     /// keeps the records of the targets it knows, such as the PHP hub, takes the changes of such
     /// targets alone, and the node's, which name no device.
     pub fn identified(&self, target: Uuid) -> bool {
-        target == imedge_domain::metric_file::DEFINITIONS || self.identified.contains(&target)
+        target == imedge_domain::metric_file::DEFINITIONS
+            || self.identified.contains(&target)
+            || self.identities.names(target)
     }
 
     /// Whether any target has an identity of its own.
     pub fn identifies_any(&self) -> bool {
-        !self.identified.is_empty()
+        !self.identified.is_empty() || self.identities.any()
     }
 
     /// At most `count` changes after `position`, in the order of the stream.

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use imedge_domain::{Change, InventoryRecord, RawValues, RecordUpdate, Scenario, Target};
 use uuid::Uuid;
 
+use crate::identities::Identities;
 use crate::ports::StateStore;
 
 /// Whether a target answers, as its health scenario last found.
@@ -33,21 +34,17 @@ impl Health {
 /// The inventory of the node's targets in the state store.
 pub struct Inventory {
     store: Arc<dyn StateStore>,
-    identities: HashMap<Target, Uuid>,
+    identities: Identities,
     /// The health of each target a health scenario polls.
     health: Mutex<HashMap<Target, Health>>,
 }
 
 impl Inventory {
-    /// The namespace of the UUID of a target that has none of its own: the UUIDv5 of its text,
-    /// such as `192.0.2.1:161`.
-    pub const TARGET_NAMESPACE: Uuid = Uuid::from_u128(0x0b7d_6a52_7c1e_4f3a_9d0e_61c4_5a83_2f90);
-
     /// The inventory in `store`, each target named by its UUID in `identities`.
-    pub fn new(store: Arc<dyn StateStore>, identities: HashMap<Target, Uuid>) -> Self {
+    pub fn new(store: Arc<dyn StateStore>, identities: impl Into<Identities>) -> Self {
         Inventory {
             store,
-            identities,
+            identities: identities.into(),
             health: Mutex::new(HashMap::new()),
         }
     }
@@ -58,13 +55,39 @@ impl Inventory {
     ///
     /// # Errors
     /// When the state store cannot be read.
-    pub fn checking_health(mut self, scenarios: &[Scenario]) -> io::Result<Self> {
+    pub fn checking_health(self, scenarios: &[Scenario]) -> io::Result<Self> {
+        self.check_health(scenarios)?;
+        Ok(self)
+    }
+
+    /// Checks the health of each target a health scenario of `scenarios` polls and whose health
+    /// the inventory does not know yet: it starts as the state store holds it, or as `seeds`
+    /// gives it, or pending. The health of the other targets stays.
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    pub fn check_health(&self, scenarios: &[Scenario]) -> io::Result<()> {
+        self.check_health_seeded(scenarios, &HashMap::new())
+    }
+
+    /// As [`Inventory::check_health`], a target the state store holds no health of starting
+    /// with its health in `seeds`, such as the state the hub sent with it.
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    pub fn check_health_seeded(
+        &self,
+        scenarios: &[Scenario],
+        seeds: &HashMap<Target, Health>,
+    ) -> io::Result<()> {
+        let known: HashSet<Target> = self.lock().keys().copied().collect();
         let checked: HashSet<(Target, Uuid)> = scenarios
             .iter()
             .filter(|s| s.is_health())
             .flat_map(|s| s.source.targets.iter().map(|t| (*t, s.uuid)))
+            .filter(|(t, _)| !known.contains(t))
             .collect();
-        let mut health = HashMap::new();
+        let mut health: HashMap<Target, Health> = HashMap::new();
         for (target, scenario) in checked {
             let stored = self.store.record(
                 self.uuid(&target),
@@ -72,7 +95,10 @@ impl Inventory {
                 scenario,
                 &Vec::new(),
             )?;
-            let found = stored.as_ref().map_or(Health::Pending, Health::of);
+            let found = match stored.as_ref() {
+                Some(record) => Health::of(record),
+                None => seeds.get(&target).copied().unwrap_or(Health::Pending),
+            };
             health
                 .entry(target)
                 .and_modify(|h: &mut Health| {
@@ -82,15 +108,18 @@ impl Inventory {
                 })
                 .or_insert(found);
         }
-        self.health = Mutex::new(health);
-        Ok(self)
+        self.lock().extend(health);
+        Ok(())
     }
 
-    /// The UUID of a target: its own, or the UUIDv5 of its text in [`Self::TARGET_NAMESPACE`].
+    /// Forgets the health of the targets that are not in `kept`.
+    pub fn keep_health_of(&self, kept: &HashSet<Target>) {
+        self.lock().retain(|target, _| kept.contains(target));
+    }
+
+    /// The UUID of a target: its own, or the UUIDv5 of its text in [`Identities::DERIVED_NAMESPACE`].
     pub fn uuid(&self, target: &Target) -> Uuid {
-        self.identities.get(target).copied().unwrap_or_else(|| {
-            imedge_domain::uuid_v5(&Self::TARGET_NAMESPACE, target.to_string().as_bytes())
-        })
+        self.identities.uuid(target)
     }
 
     /// The health of a target; `None` where no health scenario polls it.
@@ -171,6 +200,7 @@ pub(crate) mod tests {
     pub(crate) struct MemoryStore {
         records: Mutex<Stored>,
         pub(crate) stream: Mutex<Vec<Change>>,
+        pub(crate) pins: Mutex<BTreeMap<Uuid, Vec<String>>>,
     }
 
     impl StateStore for MemoryStore {
@@ -274,6 +304,61 @@ pub(crate) mod tests {
         }
 
         fn start_above(&self, _: StreamPosition) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
+            let mut records = self.records.lock().unwrap();
+            let mut stream = self.stream.lock().unwrap();
+            let gone: Vec<_> = records
+                .keys()
+                .filter(|(t, ..)| *t == target)
+                .cloned()
+                .collect();
+            let mut changes = Vec::new();
+            for key in gone {
+                let change = Change {
+                    position: StreamPosition {
+                        ms: 1,
+                        seq: stream.len() as u64 + 1,
+                    },
+                    target,
+                    action: ChangeAction::Delete,
+                    previous: records.remove(&key),
+                    record: None,
+                };
+                stream.push(change.clone());
+                changes.push(change);
+            }
+            Ok(changes)
+        }
+
+        fn records(&self, target: Uuid, kind: &str) -> io::Result<Vec<InventoryRecord>> {
+            let records = self.records.lock().unwrap();
+            Ok(records
+                .iter()
+                .filter(|((t, k, ..), _)| *t == target && k == kind)
+                .map(|(_, r)| r.clone())
+                .collect())
+        }
+
+        fn pinned_variants(&self, target: Uuid) -> io::Result<Vec<String>> {
+            Ok(self
+                .pins
+                .lock()
+                .unwrap()
+                .get(&target)
+                .cloned()
+                .unwrap_or_default())
+        }
+
+        fn pin_variants(&self, target: Uuid, scenarios: &[String]) -> io::Result<()> {
+            let mut pins = self.pins.lock().unwrap();
+            if scenarios.is_empty() {
+                pins.remove(&target);
+            } else {
+                pins.insert(target, scenarios.to_vec());
+            }
             Ok(())
         }
     }
@@ -402,7 +487,7 @@ pub(crate) mod tests {
         let other: Target = "192.0.2.2:161".parse().unwrap();
         assert_eq!(
             inventory.uuid(&other),
-            imedge_domain::uuid_v5(&Inventory::TARGET_NAMESPACE, b"192.0.2.2:161")
+            imedge_domain::uuid_v5(&Identities::DERIVED_NAMESPACE, b"192.0.2.2:161")
         );
     }
 

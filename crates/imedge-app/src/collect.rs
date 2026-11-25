@@ -2,6 +2,7 @@
 //! slot, the scenario maps the raw values, and the measurements, the inventory records, and the
 //! events go to their ports (ARC-protocol-neutral-scenarios).
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -100,9 +101,37 @@ pub fn run_scenarios(
     slot_length: Duration,
     stop: &AtomicBool,
 ) {
+    let states = EventStates::default();
+    run_scenarios_keeping(jobs, store, sink, inventory, slot_length, stop, &states);
+}
+
+/// The event state of each scenario, by its UUID, kept across the schedules a node starts
+/// anew, so that a value that changes between two schedules raises its event.
+#[derive(Default)]
+pub struct EventStates(Mutex<HashMap<uuid::Uuid, Arc<Mutex<EventState>>>>);
+
+impl EventStates {
+    /// The event state of the scenario, new where it has none yet.
+    pub fn of(&self, scenario: &Scenario) -> Arc<Mutex<EventState>> {
+        let mut states = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(states.entry(scenario.uuid).or_default())
+    }
+}
+
+/// As [`run_scenarios`], with the event state of each scenario kept in `states`.
+pub fn run_scenarios_keeping(
+    jobs: &[Job],
+    store: &dyn MetricStore,
+    sink: &dyn EventSink,
+    inventory: &Inventory,
+    slot_length: Duration,
+    stop: &AtomicBool,
+    states: &EventStates,
+) {
     thread::scope(|s| {
         for job in jobs {
-            s.spawn(move || run_job(job, store, sink, inventory, slot_length, stop));
+            let state = states.of(&job.scenario);
+            s.spawn(move || run_job(job, store, sink, inventory, slot_length, stop, &state));
         }
     });
 }
@@ -147,12 +176,12 @@ fn run_job(
     inventory: &Inventory,
     slot_length: Duration,
     stop: &AtomicBool,
+    state: &Mutex<EventState>,
 ) {
     let scenario = &job.scenario;
     let targets = &scenario.source.targets;
     let slots = Slots::of(scenario, inventory, slot_length);
     let busy: Vec<AtomicBool> = (0..slots.count()).map(|_| AtomicBool::new(false)).collect();
-    let state = Mutex::new(EventState::default());
     let start = Instant::now();
     // The slot to poll next and when it starts, on the wall clock for the slots of the PHP node.
     let mut next = match &slots {
@@ -201,7 +230,7 @@ fn run_job(
                 sink.poll_failed(&scenario.name, &error);
                 continue;
             }
-            let (busy, state) = (&busy[slot], &state);
+            let (busy, state) = (&busy[slot], state);
             let collector = job.collector.as_ref();
             s.spawn(move || {
                 let result = poll_targets(
@@ -390,6 +419,56 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(store.measurements().is_empty());
+    }
+
+    // The review of ticket 12: a node that starts its schedule anew, as when a target is
+    // planned, keeps each scenario's event state, so a change between the two schedules raises
+    // its event; a schedule with a state of its own would take the new value as its first.
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn a_change_between_two_schedules_raises_its_event() {
+        let slot = Duration::from_millis(20);
+        let targets = targets(1);
+        let mut scenario =
+            Scenario::configured("tcp", "ssh", targets.clone(), Duration::from_secs(60)).unwrap();
+        scenario.source.interval = slot * 2;
+        let run = |down: Vec<Target>, states: &EventStates, sink: &Sink| {
+            let collector = Arc::new(Fake {
+                down,
+                ..Fake::default()
+            });
+            let jobs = [Job {
+                scenario: scenario.clone(),
+                collector: collector.clone(),
+            }];
+            let store = MetricQueue::new(100);
+            let stop = AtomicBool::new(false);
+            let inventory = inventory();
+            thread::scope(|s| {
+                s.spawn(|| {
+                    run_scenarios_keeping(&jobs, &store, sink, &inventory, slot, &stop, states);
+                });
+                while collector.asked.lock().unwrap().values().sum::<usize>() < 1 {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                stop.store(true, Ordering::Release);
+            });
+        };
+        let (kept, sink) = (EventStates::default(), Sink::default());
+        run(Vec::new(), &kept, &sink);
+        assert!(
+            sink.events.lock().unwrap().is_empty(),
+            "a first value raises none"
+        );
+        run(targets.clone(), &kept, &sink);
+        assert_eq!(
+            sink.events.lock().unwrap().len(),
+            1,
+            "the change straddling the restart"
+        );
+        let (fresh, missed) = (EventStates::default(), Sink::default());
+        run(targets, &fresh, &missed);
+        assert!(missed.events.lock().unwrap().is_empty());
     }
 
     // Verifies: ARC-protocol-neutral-scenarios

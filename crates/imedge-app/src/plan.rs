@@ -29,6 +29,9 @@ pub struct TargetPlan {
     /// The names of the scenarios that run on it.
     pub scenarios: Vec<String>,
     pub quirks: Quirks,
+    /// The variants chosen for it, one per list of the profile that has one, which later plans
+    /// keep.
+    pub variants: Vec<String>,
 }
 
 /// The plan of each target, in the order of the targets; none for a target that did not answer
@@ -37,6 +40,17 @@ pub fn plan_targets(
     port: &dyn SnmpPort,
     profiles: &Profiles,
     targets: &[(Target, Arc<SnmpCredential>)],
+) -> Vec<Option<TargetPlan>> {
+    plan_targets_pinned(port, profiles, targets, &vec![Vec::new(); targets.len()])
+}
+
+/// As [`plan_targets`], each target keeping the variants `pinned` holds for it, in the order of
+/// the targets, whatever its probes answer now (the maintainer, 2026-11-22).
+pub fn plan_targets_pinned(
+    port: &dyn SnmpPort,
+    profiles: &Profiles,
+    targets: &[(Target, Arc<SnmpCredential>)],
+    pinned: &[Vec<String>],
 ) -> Vec<Option<TargetPlan>> {
     let snmp: Vec<SnmpTarget> = targets
         .iter()
@@ -89,15 +103,20 @@ pub fn plan_targets(
         .zip(targets)
         .zip(answered)
         .zip(unanswered)
-        .map(|(((profile, (target, _)), answered), unanswered)| {
-            let profile = profile.filter(|_| !unanswered)?;
-            Some(TargetPlan {
-                target: *target,
-                profile: profile.name.clone(),
-                scenarios: profile.select(&answered),
-                quirks: profile.quirks.clone(),
-            })
-        })
+        .zip(pinned)
+        .map(
+            |((((profile, (target, _)), answered), unanswered), pinned)| {
+                let profile = profile.filter(|_| !unanswered)?;
+                let (scenarios, variants) = profile.select_pinned(&answered, pinned);
+                Some(TargetPlan {
+                    target: *target,
+                    profile: profile.name.clone(),
+                    scenarios,
+                    quirks: profile.quirks.clone(),
+                    variants,
+                })
+            },
+        )
         .collect()
 }
 
@@ -157,7 +176,7 @@ fn holds(bindings: &[VarBind], probe: &[u32]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
@@ -167,7 +186,7 @@ mod tests {
     /// so is an address of `silent_getnext` to a getNext. An address of `refusing_getnext`
     /// answers a getNext with its error status.
     #[derive(Default)]
-    struct Agents {
+    pub(crate) struct Agents {
         objects: BTreeMap<SocketAddr, Vec<(Vec<u32>, SnmpValue)>>,
         silent_getnext: Vec<SocketAddr>,
         refusing_getnext: Vec<(SocketAddr, &'static str, i32)>,
@@ -179,7 +198,7 @@ mod tests {
     }
 
     impl Agents {
-        fn device(mut self, address: &str, objects: &[(&str, SnmpValue)]) -> Self {
+        pub(crate) fn device(mut self, address: &str, objects: &[(&str, SnmpValue)]) -> Self {
             let mut objects: Vec<_> = objects.iter().map(|(o, v)| (oid(o), v.clone())).collect();
             objects.sort_by(|a, b| a.0.cmp(&b.0));
             self.objects.insert(address.parse().unwrap(), objects);
@@ -255,11 +274,11 @@ mod tests {
         fn stop(&self) {}
     }
 
-    fn text(t: &str) -> SnmpValue {
+    pub(crate) fn text(t: &str) -> SnmpValue {
         SnmpValue::OctetString(t.as_bytes().to_vec())
     }
 
-    fn object_id(t: &str) -> SnmpValue {
+    pub(crate) fn object_id(t: &str) -> SnmpValue {
         SnmpValue::ObjectIdentifier(Oid::new(oid(t)))
     }
 

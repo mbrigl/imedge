@@ -119,4 +119,40 @@ pub trait StateStore: Send + Sync {
     /// Makes every later entry take a position above `position`, such as the last one a reader
     /// already holds of this node, but no further than a minute ahead of the clock.
     fn start_above(&self, position: StreamPosition) -> io::Result<()>;
+
+    /// Deletes every record of the target in one transaction, each with its entry in the change
+    /// stream, such as those of a target named by a derived UUID once it is named by its own.
+    /// Returns the changes once they are durable. A store that keeps no targets refuses it.
+    fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
+        let _ = target;
+        Err(unsupported("forget a target"))
+    }
+
+    /// Every stored record of the target of one type, whichever scenario yielded it. A store
+    /// that keeps no records refuses it.
+    fn records(&self, target: Uuid, kind: &str) -> io::Result<Vec<InventoryRecord>> {
+        let _ = (target, kind);
+        Err(unsupported("list records"))
+    }
+
+    /// The variants pinned to the target: the names of the scenarios its plans keep. A store
+    /// that keeps no pins refuses it.
+    fn pinned_variants(&self, target: Uuid) -> io::Result<Vec<String>> {
+        let _ = target;
+        Err(unsupported("keep pinned variants"))
+    }
+
+    /// Pins the variants to the target, replacing those pinned before; none clears its pin. A
+    /// store that keeps no pins refuses it.
+    fn pin_variants(&self, target: Uuid, scenarios: &[String]) -> io::Result<()> {
+        let _ = (target, scenarios);
+        Err(unsupported("keep pinned variants"))
+    }
+}
+
+fn unsupported(what: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("this state store cannot {what}"),
+    )
 }

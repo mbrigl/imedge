@@ -6,7 +6,6 @@
 //! poll yields; the definitions of archives and data sources, which files share, belong to the
 //! node and are written once, before the files that name them.
 
-use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 
@@ -14,30 +13,31 @@ use imedge_domain::metric_file::{self, MetricFile};
 use imedge_domain::{Change, InventoryRecord, RecordUpdate, Target};
 use uuid::Uuid;
 
-use crate::Inventory;
+use crate::identities::Identities;
 use crate::ports::StateStore;
 
 /// The records of the RRD files of the node's metric stores in the state store.
 pub struct MetricFileRecords {
     store: Arc<dyn StateStore>,
-    identities: HashMap<Target, Uuid>,
+    identities: Identities,
 }
 
 impl MetricFileRecords {
     /// The records in `store`, each target named by its UUID in `identities`, as
     /// [`Inventory::new`] names it.
-    pub fn new(store: Arc<dyn StateStore>, identities: HashMap<Target, Uuid>) -> Self {
-        MetricFileRecords { store, identities }
+    pub fn new(store: Arc<dyn StateStore>, identities: impl Into<Identities>) -> Self {
+        MetricFileRecords {
+            store,
+            identities: identities.into(),
+        }
     }
 
     /// The UUID of the measured target of that text: its own, or the one the inventory derives
     /// for it.
     pub fn target(&self, device: &str) -> Uuid {
         match device.parse::<Target>() {
-            Ok(target) => self.identities.get(&target).copied().unwrap_or_else(|| {
-                imedge_domain::uuid_v5(&Inventory::TARGET_NAMESPACE, target.to_string().as_bytes())
-            }),
-            Err(_) => imedge_domain::uuid_v5(&Inventory::TARGET_NAMESPACE, device.as_bytes()),
+            Ok(target) => self.identities.uuid(&target),
+            Err(_) => imedge_domain::uuid_v5(&Identities::DERIVED_NAMESPACE, device.as_bytes()),
         }
     }
 
@@ -95,13 +95,19 @@ impl MetricFileRecords {
     }
 
     /// Reports that the store `store` deleted the file `uuid` of the target `device`: its record
-    /// goes, while the archive set and the data source list stay for the files that share them.
+    /// goes, under the UUID it was reported under, while the archive set and the data source list stay for the files that share them.
     ///
     /// # Errors
     /// When the state store failed.
     pub fn deleted(&self, store: Uuid, device: &str, uuid: Uuid) -> io::Result<Vec<Change>> {
+        // A file of a target no longer named was reported under its own UUID then.
+        let target = device
+            .parse::<Target>()
+            .ok()
+            .and_then(|t| self.identities.last_own(&t))
+            .unwrap_or_else(|| self.target(device));
         self.store.apply(&RecordUpdate {
-            target: self.target(device),
+            target,
             scenario: store,
             records: Vec::new(),
             complete: Vec::new(),
@@ -154,6 +160,10 @@ fn push(records: &mut Vec<InventoryRecord>, record: InventoryRecord) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use crate::Inventory;
+
     use imedge_domain::metric_file::{Archive, DataSource};
     use imedge_domain::{ChangeAction, FieldValue};
 
@@ -316,5 +326,22 @@ mod tests {
         let inventory = Inventory::new(store.clone(), HashMap::new());
         assert_eq!(records.target("192.0.2.9:161"), inventory.uuid(&target));
         assert_eq!(records.target("192.0.2.1:161"), TARGET);
+    }
+
+    // The review of ticket 12: a file of a target the hub no longer names is deleted under the
+    // UUID it was reported under, so the hub's row of it goes too.
+    #[test]
+    fn a_file_of_a_target_no_longer_named_is_deleted_under_its_former_uuid() {
+        let store = Arc::new(MemoryStore::default());
+        let identities =
+            crate::Identities::new(HashMap::from([("192.0.2.1:161".parse().unwrap(), TARGET)]));
+        let records = MetricFileRecords::new(store.clone(), identities.clone());
+        records.created(&[file(1, "192.0.2.1:161", "a")]).unwrap();
+        identities.replace(HashMap::new());
+        let deleted = records
+            .deleted(STORE, "192.0.2.1:161", Uuid::from_u128(1))
+            .unwrap();
+        assert_eq!(kinds(&deleted), [(ChangeAction::Delete, metric_file::FILE)]);
+        assert_eq!(deleted[0].target, TARGET);
     }
 }
