@@ -146,6 +146,13 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
             ),
         });
     }
+    if let Some(known) = crate::snmp::METHODS.iter().find(|m| m.name == method) {
+        refuse_unknown_names(known, params)?;
+        return match &rpc.snmp {
+            Some(snmp) => crate::snmp::method(snmp, method, params),
+            None => Err(Failure::method("The node polls no SNMP targets")),
+        };
+    }
     let Some(known) = METHODS.iter().find(|m| m.name == method) else {
         return Err(crate::metrics::no_such_method(method));
     };
@@ -219,6 +226,7 @@ fn refuse_unknown_names(method: &Method, params: &Value) -> Result<(), Failure> 
 pub fn available_methods() -> Map<String, Value> {
     METHODS
         .iter()
+        .chain(crate::snmp::METHODS)
         .map(|m| {
             let short = m.name.split_once('.').map_or(m.name, |(_, name)| name);
             let parameters: Vec<Value> = m

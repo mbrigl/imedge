@@ -23,6 +23,7 @@ pub mod client;
 mod graph;
 mod metrics;
 mod node;
+mod snmp;
 pub mod stream;
 
 use std::io::{self, Read, Write};
@@ -36,6 +37,7 @@ use std::time::Duration;
 
 use imedge_app::management::ChangeStream;
 use imedge_app::node::{NodeManagement, RemoteError};
+use imedge_app::snmp_management::SnmpManagement;
 use imedge_wire::jsonrpc::{self, Message, Request, Response};
 use imedge_wire::netstring;
 use serde_json::Value;
@@ -50,6 +52,7 @@ pub const METHOD_FAILED: i64 = 32603;
 pub struct CompatRpc {
     node: Arc<NodeManagement>,
     stream: Option<(Arc<ChangeStream>, Arc<dyn stream::StreamView>)>,
+    snmp: Option<Arc<SnmpManagement>>,
 }
 
 /// Why a method failed: the code and the message of the error response.
@@ -71,7 +74,19 @@ impl Failure {
 
 impl CompatRpc {
     pub fn new(node: Arc<NodeManagement>) -> Self {
-        CompatRpc { node, stream: None }
+        CompatRpc {
+            node,
+            stream: None,
+            snmp: None,
+        }
+    }
+
+    /// The compat RPC answering the methods of the namespace `snmp` from `snmp`; without it,
+    /// each answers that the node polls no SNMP targets.
+    #[must_use]
+    pub fn with_snmp(mut self, snmp: Arc<SnmpManagement>) -> Self {
+        self.snmp = Some(snmp);
+        self
     }
 
     /// The compat RPC showing the node's change stream through `view`; without it,
