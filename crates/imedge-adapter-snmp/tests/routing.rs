@@ -228,6 +228,91 @@ fn two_frr_routers_report_their_peers_with_the_vrf_of_each() {
     );
 }
 
+/// Two FRR bgpd of the Dev Container, each attached over AgentX to a net-snmp agent and in session
+/// with the other in the default VRF (`tools/walks/lab.sh`), captured and anonymised by
+/// `tools/walks/walks.py` into the walks `frr-captured-a` and `frr-captured-b`: the node plans
+/// both targets, polls each over SNMP, and reports each end of the session as the other's peer.
+/// With `IMEDGE_FRR_AGENTS=<community>@<address>,<community>@<address>` it polls running agents,
+/// such as those of the lab, instead of the captures. A VRF other than the default needs
+/// `NET_ADMIN`, which the Dev Container lacks; the test of the synthetic walks above stands in
+/// for it.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn two_frr_routers_of_the_dev_container_report_each_other_as_peers() {
+    let runtime = runtime();
+    let targets: Vec<(Target, Arc<SnmpCredential>)> = match std::env::var("IMEDGE_FRR_AGENTS") {
+        Ok(agents) => agents
+            .split(',')
+            .map(|agent| {
+                let (community, address) = agent.rsplit_once('@').expect("community@address");
+                let credential = SnmpCredential::V2c {
+                    community: Secret::new(community),
+                };
+                (address.parse().unwrap(), Arc::new(credential))
+            })
+            .collect(),
+        Err(_) => ["frr-captured-a", "frr-captured-b"]
+            .iter()
+            .map(|walk| {
+                let address = start(&runtime, vec![("public", walk_file(walk))]);
+                (address.to_string().parse().unwrap(), public())
+            })
+            .collect(),
+    };
+    let dir = scratch("routing-frr-captured");
+    let port = Arc::new(collector(&dir, |_| {}));
+    for plan in plans(port.as_ref(), &targets) {
+        assert_eq!(plan.profile, "linux-net-snmp");
+        assert!(
+            plan.scenarios.contains(&"bgp4v2-draft-peers".to_owned()),
+            "{:?}",
+            plan.scenarios
+        );
+    }
+    let collector = SnmpPollCollector::new(
+        Arc::clone(&port) as Arc<dyn SnmpPort>,
+        targets.iter().cloned().collect(),
+        10,
+    );
+    let scenario = Scenario::defined("bgp4v2-draft-peers").unwrap();
+    let field = |r: &imedge_domain::InventoryRecord, name: &str| r.get(name).unwrap().to_string();
+    let ends: Vec<_> = targets
+        .iter()
+        .map(|(target, _)| {
+            let raw = collector
+                .poll(&scenario.source.request, &[*target])
+                .unwrap();
+            let records: Vec<_> = scenario
+                .records(&raw[0])
+                .into_iter()
+                .filter(|r| r.kind == "bgp_peer")
+                .collect();
+            assert_eq!(records.len(), 1, "{target}: {records:?}");
+            let r = &records[0];
+            assert_eq!(field(r, "routing_instance"), "default");
+            assert_eq!(field(r, "state"), "established");
+            [
+                field(r, "local_address"),
+                field(r, "remote_address"),
+                field(r, "local_as"),
+                field(r, "remote_as"),
+            ]
+        })
+        .collect();
+    let [a, b] = [&ends[0], &ends[1]];
+    assert_eq!(
+        (&a[0], &a[1]),
+        (&b[1], &b[0]),
+        "the addresses of the two ends"
+    );
+    assert_eq!(
+        (&a[2], &a[3]),
+        (&b[3], &b[2]),
+        "the AS numbers of the two ends"
+    );
+    assert_ne!(a[2], a[3], "a session between two AS");
+}
+
 /// A peer of BGP4-MIB at 198.51.100.1, as the context of a VRF serves it.
 fn vrf_peer(asn: u32) -> String {
     let b = "1.3.6.1.2.1.15.3.1";

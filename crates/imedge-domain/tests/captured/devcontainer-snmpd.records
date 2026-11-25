@@ -1,0 +1,154 @@
+# profile linux-net-snmp
+# scenarios system-info interface-config interface-status interface-packets interface-errors physical-entities entity-interfaces entity-sensors interface-stack ip-addresses processor-load storage filesystems processes installed-software ucd-memory ucd-load ucd-cpu interface-traffic bgp4v2-draft-peers
+
+## system-info
+target_health state=reachable
+system name=n1xxxxxxxxxx description=Linux n1xxxxxxxxxx 6.1.0 #1 SMP x86_64 location=d2xxxxx contact=d1xx object_id=1.3.6.1.4.1.8072.3.2.10 engine_id=80001f8880000000000000000000000001 engine_boots=1 engine_max_message_size=1500
+
+## interface-config
+interface_config if_index=1 admin_status=up type=24 name=lo alias= description=lo mtu=65536 speed_kbit=10000 promiscuous=false
+interface_config if_index=2 admin_status=up type=6 name=enp0s13f0u3u2 alias= description=enp0s13f0u3u2 mtu=65520 speed_kbit=10000000 physical_address=00005e005300 promiscuous=false
+
+## interface-status
+interface_status if_index=1 oper_status=up promiscuous=false connector_present=false
+interface_status if_index=2 oper_status=up promiscuous=false connector_present=true
+
+## interface-packets
+if_packets[1] ifInUcastPkts Counter 3927214
+if_packets[1] ifOutUcastPkts Counter 3927214
+if_packets[1] ifInNUcastPkts Counter 0
+if_packets[1] ifOutNUcastPkts Counter 0
+if_packets[2] ifInUcastPkts Counter 860612
+if_packets[2] ifOutUcastPkts Counter 518094
+if_packets[2] ifInNUcastPkts Counter 0
+if_packets[2] ifOutNUcastPkts Counter 0
+
+## interface-errors
+if_error[1] ifInDiscards Counter 0
+if_error[1] ifInErrors Counter 0
+if_error[1] ifOutDiscards Counter 0
+if_error[1] ifOutErrors Counter 0
+if_error[1] ifInUnknownProtos Counter 0
+if_error[2] ifInDiscards Counter 0
+if_error[2] ifInErrors Counter 0
+if_error[2] ifOutDiscards Counter 0
+if_error[2] ifOutErrors Counter 0
+if_error[2] ifInUnknownProtos Counter 0
+
+## physical-entities
+
+## entity-interfaces
+
+## entity-sensors
+
+## interface-stack
+
+## ip-addresses
+ip_address address=127.0.0.1 if_index=1 type=unicast prefix=1.3.6.1.2.1.4.32.1.5.1.1.4.127.0.0.0.8 origin=manual status=preferred
+ip_address address=192.0.2.1 if_index=2 type=broadcast prefix=1.3.6.1.2.1.4.32.1.5.2.1.4.192.0.2.5.22 origin=manual status=preferred
+ip_address address=192.0.2.8 if_index=2 type=unicast prefix=1.3.6.1.2.1.4.32.1.5.2.1.4.192.0.2.5.22 origin=manual status=preferred
+ip_address address=::1 if_index=1 type=unicast prefix=1.3.6.1.2.1.4.32.1.5.1.2.16.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.128 origin=manual status=preferred
+ip_address address=fe80::2 if_index=2 type=unicast prefix=1.3.6.1.2.1.4.32.1.5.2.2.16.254.128.0.0.0.0.0.0.0.0.0.0.0.0.0.0.64 origin=linklayer status=preferred
+
+## processor-load
+processor_load[196608] load Gauge 3
+processor_load[196609] load Gauge 5
+processor_load[196610] load Gauge 3
+processor_load[196611] load Gauge 3
+processor_load[196612] load Gauge 3
+processor_load[196613] load Gauge 2
+processor_load[196614] load Gauge 4
+processor_load[196615] load Gauge 4
+processor_load[196616] load Gauge 4
+processor_load[196617] load Gauge 4
+processor_load[196618] load Gauge 4
+processor_load[196619] load Gauge 4
+processor_load[196620] load Gauge 4
+processor_load[196621] load Gauge 4
+processor_load[196622] load Gauge 3
+processor_load[196623] load Gauge 3
+
+## storage
+storage storage_index=1 type=1.3.6.1.2.1.25.2.1.2 description=Physical memory allocation_units=1024
+storage storage_index=3 type=1.3.6.1.2.1.25.2.1.3 description=Virtual memory allocation_units=1024
+storage storage_index=6 type=1.3.6.1.2.1.25.2.1.1 description=Memory buffers allocation_units=1024
+storage storage_index=7 type=1.3.6.1.2.1.25.2.1.1 description=Cached memory allocation_units=1024
+storage storage_index=8 type=1.3.6.1.2.1.25.2.1.1 description=Shared memory allocation_units=1024
+storage storage_index=10 type=1.3.6.1.2.1.25.2.1.3 description=Swap space allocation_units=1024
+storage storage_index=11 type=1.3.6.1.2.1.25.2.1.1 description=Available memory allocation_units=1024
+storage storage_index=37 type=1.3.6.1.2.1.25.2.1.4 description=/dev/shm allocation_units=4096
+storage storage_index=50 type=1.3.6.1.2.1.25.2.1.4 description=/dev allocation_units=4096
+storage[1] size Gauge 65265332
+storage[1] used Gauge 46891104
+storage[3] size Gauge 73653936
+storage[3] used Gauge 55279128
+storage[6] size Gauge 65265332
+storage[6] used Gauge 928
+storage[7] size Gauge 27023352
+storage[7] used Gauge 27023352
+storage[8] size Gauge 12183608
+storage[8] used Gauge 12183608
+storage[10] size Gauge 8388604
+storage[10] used Gauge 8388024
+storage[11] size Gauge 32485916
+storage[11] used Gauge 0
+storage[37] size Gauge 16000
+storage[37] used Gauge 0
+storage[50] size Gauge 16384
+storage[50] used Gauge 0
+
+## filesystems
+filesystem filesystem_index=7 mount_point=/dev/shm remote_mount_point= type=1.3.6.1.2.1.25.3.9.1 access=readWrite bootable=false storage_index=37
+filesystem filesystem_index=20 mount_point=/dev remote_mount_point= type=1.3.6.1.2.1.25.3.9.1 access=readWrite bootable=false storage_index=50
+
+## processes
+process process_index=2276920 name=snmpd path=snmpd type=application status=running cpu_centiseconds=44 memory_kbytes=7456
+process process_index=2276921 name=bgpd path=/usr/lib/frr/bgpd type=application status=runnable cpu_centiseconds=19 memory_kbytes=25392
+process process_index=2276927 name=snmpd path=snmpd type=application status=runnable cpu_centiseconds=4 memory_kbytes=7164
+process process_index=2276928 name=bgpd path=/usr/lib/frr/bgpd type=application status=runnable cpu_centiseconds=12 memory_kbytes=24644
+
+## installed-software
+installed_software software_index=1 name=adduser_3.152_all type=application installed=07ea0b05072612002b0000
+installed_software software_index=2 name=adwaita-icon-theme_48.1-1_all type=application installed=07ea0b19111f37002b0000
+installed_software software_index=3 name=apt_3.0.4_amd64 type=application installed=07ea0b04151727002b0000
+installed_software software_index=4 name=apt-transport-https_3.0.4_all type=application installed=07ea0b140f2b04002b0000
+installed_software software_index=5 name=apt-utils_3.0.4_amd64 type=application installed=07ea0b140f2b03002b0000
+
+## ucd-memory
+ucd_memory[] totalSwap Gauge 8589930496
+ucd_memory[] availableSwap Gauge 593920
+ucd_memory[] totalReal Gauge 66831699968
+ucd_memory[] availableReal Gauge 18815209472
+ucd_memory[] totalFree Gauge 18815803392
+ucd_memory[] shared Gauge 12476014592
+ucd_memory[] buffered Gauge 950272
+ucd_memory[] cached Gauge 27671912448
+
+## ucd-load
+ucd_load[1] loadHundredths Gauge 50
+ucd_load[2] loadHundredths Gauge 103
+ucd_load[3] loadHundredths Gauge 289
+
+## ucd-cpu
+ucd_cpu[] user Counter 10846687
+ucd_cpu[] nice Counter 10731
+ucd_cpu[] system Counter 4708806
+ucd_cpu[] idle Counter 138858660
+ucd_cpu[] wait Counter 140447
+ucd_cpu[] kernel Counter 0
+ucd_cpu[] interrupt Counter 559790
+ucd_cpu[] softIrq Counter 217613
+ucd_cpu[] steal Counter 0
+ucd_cpu[] guest Counter 0
+ucd_cpu[] guestNice Counter 0
+ucd_cpu[] processors Gauge 16
+
+## interface-traffic
+if_traffic[1] ifInOctets Counter 1123405577
+if_traffic[1] ifOutOctets Counter 1123405577
+if_traffic[2] ifInOctets Counter 909858694
+if_traffic[2] ifOutOctets Counter 297942577
+
+## bgp4v2-draft-peers
+bgp_peer routing_instance=default remote_address=127.0.0.3 identifier=127.0.0.3 state=established admin_status=running local_address=127.0.0.2 local_port=42727 local_as=64496 remote_port=11179 remote_as=64497 as_trans=false source=BGP4V2-MIB
+bgp_peer[default/127.0.0.3] establishedTime Gauge 107
