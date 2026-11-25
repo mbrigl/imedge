@@ -1,0 +1,109 @@
+# Architecture Decision Records
+
+This directory contains all Architecture Decision Records (ADRs) for this project. Accepted ADRs are
+**binding** for humans and coding agents alike (see [`AGENTS.md`](../../AGENTS.md) in the repository
+root). ADRs derive from the specification in [`docs/SPECIFICATION.md`](../SPECIFICATION.md).
+
+## Mechanics
+
+The rules live in three `NUC-` ADRs.
+[NUC-decisions-are-proposed-then-accepted](NUC-decisions-are-proposed-then-accepted.md) decides
+when an ADR is written, how it is developed, who flips its status, and that an accepted one is
+immutable. [NUC-adrs-are-named-by-category](NUC-adrs-are-named-by-category.md) decides how it is
+named, cited, superseded, and indexed. [NUC-base-is-fixed](NUC-base-is-fixed.md) decides the fixed
+base. This section carries only the mechanics of the record;
+[`scripts/check-docs.sh`](../../scripts/check-docs.sh) names in its header which of them it
+verifies.
+
+- **File.** Copy [`template.md`](template.md) to `<CAT>-<slug>.md` and head it
+  `# <CAT>-<slug>: <title>`, the category from the [list](#categories). The author picks the
+  identifier when creating the file, and it never changes or returns
+  ([NUC-adrs-are-named-by-category §1](NUC-adrs-are-named-by-category.md)).
+- **Wording.** The *Decision* and the *Enforcement* follow the writing rule of
+  [`AGENTS.md` §4](../../AGENTS.md#4-working-style).
+- **Index.** The tables below list the project's ADRs, grouped by category, and no `NUC-` ADR
+  ([NUC-adrs-are-named-by-category §5](NUC-adrs-are-named-by-category.md)). They change in the same
+  commit as the ADR they describe, for additions, supersessions, and status flips alike. The status
+  is shown via the legend's bullet and the ADR's `Applies to` header is mirrored verbatim in its own
+  column. The index routes a reader from a change to the decisions that bind it, so a row says what
+  its ADR governs without the file being opened. Two tables keep what a session reads apart from
+  what it looks up: an accepted or proposed ADR sits under **Binding**, a superseded or rejected one
+  under **Superseded and rejected**, and a status flip moves the row.
+- **Identifiers are permanent once on `main`.** A normalization keeps them, and only a merged or
+  split ADR takes a new one
+  ([NUC-decisions-are-proposed-then-accepted §8](NUC-decisions-are-proposed-then-accepted.md)).
+  Between two normalizations, never rename, delete, or merge an ADR there: other ADRs, commits
+  (`Implements <CAT>-<slug>`), and code cite it. A superseded ADR keeps its file and its body. The
+  superseding ADR's `Supersedes` field names it from the proposal on; its `Status` line flips to
+  `⚪ superseded by <CAT>-<slug>` in the change where a human accepts the successor
+  ([NUC-adrs-are-named-by-category §4](NUC-adrs-are-named-by-category.md)), its index row moving
+  with it.
+- **Between normalizations, sprawl is curbed by supersession, never by editing.** One ADR may
+  supersede several whose decisions have grown into one. Its `Supersedes` field names each, and
+  each flips its status when the superseding ADR is accepted, so the set an agent reads shrinks
+  while every identifier and every body stays.
+- **A normalization restates the record**
+  ([NUC-decisions-are-proposed-then-accepted §8](NUC-decisions-are-proposed-then-accepted.md)).
+  - **Start.** The tree has no proposed ADR, no feature spec or ticket under `docs/plan/`, and
+    green checks.
+  - **Steps.** Three, in this order on one branch, each handed to the human and confirmed
+    before the next begins: the restated specification, whose `G-n` and `Q-n` run from 1; the
+    supersessions it calls for; and the restated record. The record begins once the human has
+    decided each supersession. One pull request lands them, merged by a human.
+  - **Identifiers.** An ADR restated alone keeps its identifier; a merged or split one takes a
+    new one. The `NUC-` files stay as the release brought them.
+  - **Clauses.** Every clause of an old ADR lives on in one new ADR. The hand-off of the
+    record lists each clause with the new ADR that carries it.
+  - **Header.** A new ADR keeps the status of the ADRs it restates. Its `Deciders` name all of
+    theirs, its `Date` is the latest of theirs, and it has no `Supersedes` field. In an
+    adoption, an ADR the project had accepted stays accepted. A decision found outside any
+    record enters as proposed.
+  - **Dead ADRs.** Superseded and rejected ADRs are deleted. What one of them chose, and why it
+    did not stand, becomes an entry under *Alternatives considered* in the new ADR that governs
+    its topic.
+  - **References.** Each step moves its references with a map, old to new, applied by the map
+    script of the `normalize` skill. The map stands in the hand-off, and in the commit body under a
+    line that reads `ADR map:` alone, and in no document. A commit older than the normalization
+    cites the identifiers it had then.
+- **Cite only what exists.** Every citation, `<CAT>-<slug>` or a clause `<CAT>-<slug> §n`, names a
+  file already in this directory. An anticipated follow-up is described by topic ("a follow-up ADR
+  on session storage"). What counts as a citation, and its form in Markdown, is
+  [NUC-adrs-are-named-by-category §6](NUC-adrs-are-named-by-category.md).
+
+## Index
+
+**The base:** the template's `NUC-` ADRs in this directory, each named with its blob in
+[`NUC.blobs`](NUC.blobs), as `AGENTS.md` is. They bind like any ADR in force, and a project
+extends or narrows a clause in an ADR of its own, never edits one
+([NUC-base-is-fixed §1](NUC-base-is-fixed.md)).
+
+### Categories
+
+The category of an identifier says what its decision is about
+([NUC-adrs-are-named-by-category §2](NUC-adrs-are-named-by-category.md)). The fixed ones:
+
+- **NUC** — the template's own ADRs, reserved to the template repository.
+- **SEC** — security.
+- **OPS** — build, release, deployment, and operation.
+- **API** — interfaces the system offers and consumes, adapters among them.
+
+The project's own follow here, each in the same form with one line on what it holds:
+
+None yet.
+
+**Status legend:** 🟢 accepted · 🟡 proposed · 🔴 rejected · ⚪ superseded
+
+### Binding
+
+The decisions in force: accepted, and proposed ones that bind the work implementing them. This
+is the table a session reads.
+
+None yet.
+
+### Superseded and rejected
+
+The record of what was decided against or replaced: read one when a change touches what it
+governed, to learn why the current decision stands. A row moves here in the change that
+flips its status.
+
+None yet.

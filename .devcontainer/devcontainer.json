@@ -1,0 +1,78 @@
+{
+  "name": "NUC DevContainer",
+
+  "image": "mcr.microsoft.com/devcontainers/base:debian",
+  // No workspaceFolder or workspaceMount: the default, /workspaces/<directory name>, keeps each
+  // project under a path of its own, and an agent keys its memory by the path
+  // (NUC-container-hides-host-daemon §5).
+
+  "remoteUser": "vscode",
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+  // The host's agent config directory. HOME is set on Linux and macOS, USERPROFILE on Windows;
+  // exactly one of the two is non-empty, so concatenating both yields the home directory on every
+  // host (the pattern the Dev Containers documentation recommends).
+  "mounts": [
+    "source=${localEnv:HOME}${localEnv:USERPROFILE}/.claude,target=/home/vscode/.claude,type=bind"
+  ],
+
+  "shutdownAction": "stopContainer",
+
+  // Runs on the host before the container is created. Ensures the bind-mount source for the agent
+  // config exists, so Docker does not auto-create it as a root-owned directory (which breaks
+  // credential writes inside the container). Written to work in both a POSIX shell and cmd.exe:
+  // plain `mkdir` (cmd.exe knows no `-p`; the parent is the home directory and always exists) and
+  // `|| exit 0` so an already existing directory — an error for both shells — does not abort the
+  // container build.
+  "initializeCommand": "mkdir \"${localEnv:HOME}${localEnv:USERPROFILE}/.claude\" || exit 0",
+
+  // Runs inside the container on every start, so the settings are set again should a session
+  // have changed them: the repository's git hooks under .githooks/ and the merge settings they
+  // rely on. What each refuses, and the same commands for a clone outside the container,
+  // are under "Git hooks" in CONTRIBUTING.md.
+  "postStartCommand": {
+    "hooks": "git config core.hooksPath .githooks",
+    "merge": "git config merge.ff false && git config pull.ff only",
+    "index": "git config merge.adr-index.driver '.githooks/merge-adr-index %O %A %B %S %X %Y'"
+  },
+
+  // Runs inside the container once it is created. ShellCheck comes from the base image's signed
+  // Debian archive, so the pre-push hook runs the shell lint CI runs; without it the lint skips
+  // itself locally.
+  "postCreateCommand": {
+    "shellcheck": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck"
+  },
+
+  // DevContainer Features layered on top of the base image. The container intentionally has NO
+  // access to the host Docker daemon (no socket mount) — see NUC-container-hides-host-daemon §2.
+  // Manage the host's containers from a host-side VS Code extension instead (CONTRIBUTING.md →
+  // "Host container management").
+  "features": {
+    // GitHub CLI (`gh`) — used by the coding agent for GitHub operations and as the git
+    // credential helper. A push and every gh action wait for a human instruction
+    // (NUC-main-only-via-pr §2).
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    // nuc — the binary the git hooks under .githooks/ hand their work to; a hook without it
+    // refuses (NUC-hooks-run-nuc §4, §5). The Feature verifies the binary against the checksums
+    // of its release.
+    "ghcr.io/hivevm/features/nuc:0": {}
+  },
+
+  "customizations": {
+    // VS Code extensions installed inside the container
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code"
+      ]
+    }
+  },
+
+  "forwardPorts": [],
+
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb",
+    "storage": "32gb"
+  }
+}

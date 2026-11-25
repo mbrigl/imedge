@@ -1,0 +1,628 @@
+#!/usr/bin/env bash
+#
+# Self-test of the template setup (TEMPLATE-SETUP.md) against this repository's own files.
+#
+# The setup promises two things the fixture tests of the single checks cannot see, because they
+# hold only on the real scaffold: that the rule docs/template-identity of scripts/check-docs.sh
+# names every placeholder the setup leaves behind once its file is gone, and that a project
+# which has done every step is green. Each case copies the repository's files into a throwaway
+# git repository and runs the checks against the copy:
+#
+#   1. Setup file deleted, nothing else done: check-docs.sh names each placeholder of steps 1,
+#      2, 3, and 5 that is still in the tree, and the README's notes that point at the setup
+#      file while they are there, and the setup skill left behind. Every file that carries a
+#      token of a placeholder (TOKENS) is named in its output, so a placeholder added to a file
+#      no row knows of fails here.
+#   2. The remaining steps done, as an agent would do them from the steps' wording: no token is
+#      left, and check-docs.sh, check-traceability.sh, and check-devcontainer.sh pass.
+#   3. The same, on the path 'No Dev Container?' of 'A small project': .devcontainer/ deleted and
+#      the rest of what the container brings removed as the path lists it, nothing superseded.
+#      check-docs.sh, check-traceability.sh, and check-devcontainer.sh pass. It runs while the
+#      path is open, before a project has begun it.
+#   4. --close, run by a copy's own script: it refuses on a copy that carries the template's title
+#      (the template's own README, or that title put back where step 1 removed it), and after step
+#      1, also once the setup file was deleted by hand, removes what close_setup lists and keeps a
+#      NOTE block of the project's own. Of the files under docs/plan/ and docs/backlog/ it removes
+#      the template's and keeps a ticket the project wrote, after a 'Use this template' commit
+#      and in an adoption, and names each file it removed and kept. It refuses a copy no commit
+#      holds and removes nothing. The setup file's opening paragraph names the two directories.
+#   5. The form of a finding about the template: the close deletes the issue template
+#      .github/ISSUE_TEMPLATE/template-finding.md, so the design-revision skill carries its fields
+#      in the code block of its section on what the work cost and what slowed it: each field of
+#      the form, and no field the form lacks.
+#
+# A project partway through the setup has replaced some placeholders already. Case 1 asks only
+# for those still present, and an edit of case 2 that finds nothing to change does nothing, so
+# the test holds at every point of the setup. A placeholder the scaffold rewords so that an edit
+# no longer applies stays in the copy, and case 2 fails on it.
+#
+# The setup file goes together with this script, its 'run' line in scripts/check-all.sh, and its
+# step in the docs job, which --close removes. Should the script outlive the file, it says there
+# is nothing left to test and passes.
+#
+# With --open it tests nothing and lists what the setup still leaves open, for a session that
+# resumes it: what check-docs.sh names on the copy of case 1, its findings about the setup file
+# aside, each section of the specification still reading '…', step 6 while checks.yml has no
+# job beside the template's and the README names a command, and step 7 while the Building
+# blocks of docs/ARCHITECTURE.md name no golden path. Case 1 holds the listing to what
+# check-docs.sh names, to the sections that carry a '…', and to the two steps, which close also
+# where what they read is longer than a pipe holds.
+#
+# Case 1 expects each finding of check-docs.sh by its key and subjects, never by its wording. --open
+# reads more of the output's form: it lists the lines of check-docs.sh that start with '  - ', one
+# finding each. A port of the check must keep that form for --open to list its findings.
+#
+# With --close it tests nothing and closes the setup in this repository: it removes the setup
+# file and what exists only for it, as close_setup lists, this script included. Case 2 makes the
+# same edits on its copy, and case 4 runs --close on a copy. It refuses while the README carries
+# the template's title, so the template's own tree stays, and while no commit holds the setup
+# file, since only that commit tells the template's plan and backlog from the project's.
+#
+# No '# Inputs:' line: it reads the whole tree, so scripts/check-all.sh runs it in its
+# --changed mode too.
+#
+# Pure bash + coreutils/sed/awk/grep/tar, plus git to enumerate the files and build the copy. Usage:
+#     scripts/test-template-setup.sh [--open|--close]
+# Exit code 0 when every case passes, with --open, or once --close has closed the setup; 1 when
+# a case fails; 2 on an unknown argument, or on a --close refused for the template's title or for
+# a copy no commit holds.
+
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
+
+# Once the setup file is gone there is nothing to test or list. --close still runs: a setup file
+# deleted by hand leaves the rest of what the close removes behind.
+if [[ ! -f "$ROOT/TEMPLATE-SETUP.md" ]]; then
+  case "${1:-}" in
+    "" | --open)
+      echo "Template setup self-test: TEMPLATE-SETUP.md is gone, the setup is done — nothing to test."
+      exit 0 ;;
+    --close) ;;
+    *) echo "test-template-setup: unknown argument '$1' — usage: scripts/test-template-setup.sh [--open|--close]" >&2; exit 2 ;;
+  esac
+fi
+
+# copy <name> — the repository's files (tracked, and new ones git does not ignore) in a fresh git
+# repository, printed as its path. Symlinks stay symlinks.
+copy() {
+  local dir="$work/$1"
+  mkdir -p "$dir"
+  git -C "$ROOT" ls-files --cached --others --exclude-standard -z \
+    | (cd "$ROOT" && tar --null -T - -cf - 2>/dev/null) | tar -xf - -C "$dir"
+  git -C "${dir:?}" init -q -b setup
+  echo "$dir"
+}
+
+# stage <dir> — let the checks see the copy's files the way they see a working tree.
+stage() { fixture "$1"; git -C "${1:?}" add -A; }
+
+# edit <dir> <file> <sed script> — apply one edit of the setup to the copy, where the file exists.
+# The file is written in place, so it keeps its mode, a script its executable bit.
+edit() {
+  [[ ! -f "$1/$2" ]] || { sed "$3" "$1/$2" > "$1/$2.tmp" && cat "$1/$2.tmp" > "$1/$2" && rm "$1/$2.tmp"; }
+}
+
+# run_check <dir> <script> — run one check against the copy; prints its output and exit code.
+run_check() { fixture "$1"; bash "$ROOT/scripts/$2" --root "$1" 2>&1; }
+
+# expect_pass <name> <dir> <script> — the check must pass on the copy.
+expect_pass() {
+  local name="$1" dir="$2" script="$3" out rc
+  out="$(run_check "$dir" "$script")"; rc=$?
+  if ((rc == 0)); then
+    passed=$((passed + 1))
+    return
+  fi
+  failed=$((failed + 1))
+  echo "FAIL: $name ($script exited $rc)" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
+}
+
+# open_steps — what the setup still leaves open, for a session that resumes it: what
+# check-docs.sh names on a copy without the setup file, its findings about that file aside, and
+# each section of the specification still reading '…'. One line each.
+open_steps() {
+  local d
+  d="$(copy open)"
+  rm "$d/TEMPLATE-SETUP.md"
+  stage "$d"
+  run_check "$d" check-docs.sh | grep '^  - ' | grep -v 'TEMPLATE-SETUP\.md'
+  awk -v q="'" '/^## / { section = substr($0, 4); next }
+       /(^|[ *])…$/ && !(section in seen) {
+         seen[section]; print "  - docs/SPECIFICATION.md: the section " q section q " still reads " q "…" q
+       }' "$ROOT/docs/SPECIFICATION.md"
+  open_toolchain "$ROOT"
+  open_golden_path "$ROOT"
+}
+
+# open_toolchain <dir> — step 6: no job of checks.yml beside the template's own, while the README
+# names a command to run.
+open_toolchain() {
+  local wf="$1/.github/workflows/checks.yml" none
+  [[ -f "$wf" ]] || return 0
+  none="$(grep -cE '^- \*\*(Build|Test|Lint|Run):\*\* none$' "$1/README.md" 2>/dev/null)"
+  ((none == 4)) && return 0
+  (($(awk '/^jobs:/ { j = 1; next } j && /^  [a-z][a-z0-9_-]*:$/ { print substr($0, 3, length($0) - 3) }' "$wf" \
+    | grep -cvxE 'docs|traceability|devcontainer|sensors|shell'))) \
+    || echo "  - step 6: .github/workflows/checks.yml has no job of the project's toolchain"
+}
+
+# open_golden_path <dir> — step 7: no entry of the Building blocks of the overview names a golden
+# path. An entry is a list item, so the scaffold's sentence that says where it goes never counts.
+open_golden_path() {
+  local doc="$1/docs/ARCHITECTURE.md"
+  [[ -f "$doc" ]] || return 0
+  grep -qiE '^- .*golden path' <<< "$(sed -n '/^## Building blocks/,/^## [^B]/p' "$doc")" \
+    || echo "  - step 7: docs/ARCHITECTURE.md names no golden path under Building blocks"
+}
+
+# close_setup <dir> — the close of the setup in the tree: the setup file, the README's notes
+# that point at it and its row in the Project Layout block, the setup skill and its pointer,
+# this script with its 'run' line and its step in the docs job, the issue template for findings
+# about the template, and the template's own plan and backlog. The same edits make case 2.
+close_setup() {
+  local d="$1"
+  rm -f "$d/TEMPLATE-SETUP.md"
+  rm -rf "$d/.agents/skills/setup-project" "$d/.claude/skills/setup-project"
+  # A finding goes to the template's repository, not to the project's
+  # (NUC-template-learns-from-projects §6).
+  rm -f "$d/.github/ISSUE_TEMPLATE/template-finding.md"
+  # The setup's note only, not another NOTE block of the project: the note and the blank line
+  # after it, when its first line says the project still carries its setup.
+  if [[ -f "$d/README.md" ]]; then
+    awk 'held != "" { if ($0 ~ /still carries its template setup/) { skip = 1 } else { print held }
+                      held = "" }
+         skip { if ($0 == "") skip = 0; next }
+         /^> \[!NOTE\]$/ { held = $0; next }
+         { print }
+         END { if (held != "") print held }' "$d/README.md" > "$d/README.md.tmp" \
+      && cat "$d/README.md.tmp" > "$d/README.md" && rm "$d/README.md.tmp"
+  fi
+  edit "$d" README.md '/^> Setting the project up/,/^$/d'
+  edit "$d" CONTRIBUTING.md '/^TEMPLATE-SETUP\.md /d'
+  edit "$d" scripts/check-all.sh '/ scripts\/test-template-setup\.sh$/d'
+  # The step and its comment line by line, so an edited step never widens what goes.
+  edit "$d" .github/workflows/checks.yml '/^# - Template setup/d
+/^      # The setup promises a green project once every step is done/d
+/^      # every placeholder left behind; this holds only on the real scaffold/d
+/^      - name: Self-test the template setup against the scaffold$/d
+/^        run: bash scripts\/test-template-setup\.sh$/d'
+  rm -f "$d/scripts/test-template-setup.sh"
+  close_template_work "$d"
+}
+
+# close_template_work <dir> — the template's own plan and backlog: the files under docs/plan/ and
+# docs/backlog/ that the commit which added the setup file added, the copy of the template. A file
+# the project wrote there stays, and a directory left empty goes. Each file removed there and each
+# kept is printed. Where no commit holds the setup file, nothing there tells the template's files
+# from the project's, so none is removed; close refuses such a copy before it gets here.
+close_template_work() {
+  local d="$1" first f
+  local -a brought kept
+  first="$(git -C "$d" log --diff-filter=A --format=%H -- TEMPLATE-SETUP.md 2>/dev/null | tail -n 1)"
+  [[ -n "$first" ]] || return 0
+  mapfile -d '' -t brought < <(git -C "$d" diff-tree --root -r -z --no-commit-id --name-only \
+    --diff-filter=A "$first" -- docs/plan docs/backlog)
+  echo "The template's plan and backlog, under docs/plan/ and docs/backlog/:"
+  for f in "${brought[@]}"; do
+    [[ -e "$d/$f" ]] || continue
+    rm -f "${d:?}/$f"
+    echo "  removed: $f"
+  done
+  for f in docs/plan docs/backlog; do
+    [[ -d "$d/$f" ]] && find "$d/$f" -depth -type d -empty -delete
+  done
+  mapfile -t kept < <(cd "$d" && find docs/plan docs/backlog -type f 2>/dev/null | sort)
+  for f in "${kept[@]}"; do echo "  kept: $f"; done
+  return 0
+}
+
+# close — close the setup in this repository, once step 1 has given it its own name and a commit
+# holds the copy of the template: the template's own tree is never closed, and only that commit
+# tells the template's plan and backlog from the project's.
+close() {
+  if grep -q '^# NUC — an Agentic' "$ROOT/README.md" 2>/dev/null; then
+    echo "test-template-setup: the README still carries the template's title — close the setup after step 1." >&2
+    exit 2
+  fi
+  if [[ -z "$(git -C "$ROOT" log -n 1 --diff-filter=A --format=%H -- TEMPLATE-SETUP.md 2>/dev/null)" ]]; then
+    echo "test-template-setup: no commit holds the copy of the template — commit it first, so the close can tell the template's plan and backlog from the project's." >&2
+    exit 2
+  fi
+  close_setup "$ROOT"
+  echo "Template setup closed. Run scripts/check-all.sh: check-docs.sh names what the setup left open."
+  exit 0
+}
+
+case "${1:-}" in
+  "") ;;
+  --open) open_steps; exit 0 ;;
+  --close) close ;;
+  *) echo "test-template-setup: unknown argument '$1' — usage: scripts/test-template-setup.sh [--open|--close]" >&2; exit 2 ;;
+esac
+
+# --- case 1: the setup file deleted, nothing else done ----------------------------------------
+
+# TOKENS — what marks a placeholder of the scaffold; SCAFFOLD — the files that may carry one.
+# Both are the template's own: a project's files, and a TODO or an owner of its own, are not
+# read, so the scan holds while a project is partway through the setup.
+TOKENS='<Project Name>|TODO: add a |^- \*\*<[A-Z][a-z]+>\*\*|@owner$|\*\*NUC\*\*|NUC DevContainer|^## Why NUC$|^Describe what this project|^TODO — show'
+SCAFFOLD='^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT|AGENTS)\.md$|^LICENSE$|^docs/[A-Z]+\.md$|^\.github/CODEOWNERS$|^\.devcontainer/devcontainer\.json$'
+
+# scaffold_tokens <dir> — every file of the tree that still carries a token, one per line.
+scaffold_tokens() {
+  local f
+  while IFS= read -r f; do
+    [[ -f "$1/$f" ]] && grep -qE "$TOKENS" "$1/$f" && echo "$f"
+  done < <(git -C "${1:?}" ls-files --cached --others --exclude-standard | grep -E "$SCAFFOLD")
+}
+
+# Each row: the file, a pattern that finds the placeholder in it, and the finding check-docs.sh
+# reports while the placeholder is there, as a field of a fixture table: its key and its subjects
+# (table_holds of scripts/lib/selftest.sh), never its wording. The pattern may hold a '|'; the
+# field holds none.
+PLACEHOLDERS=(
+  "README.md|^# NUC — |docs/template-identity:title @ README.md"
+  "README.md|^\*\*NUC\*\* is named after|docs/template-identity:intro @ README.md"
+  "README.md|^## Why NUC$|docs/template-identity:why @ README.md"
+  "README.md|^Describe what this project does|docs/template-identity:overview @ README.md"
+  "README.md|^TODO — show a minimal example|docs/template-identity:usage @ README.md"
+  "README.md|^\[!\[[^]]*\]\([^)]*hivevm/nuc([/)?#&]|\.svg|$)|docs/template-identity:badge @ README.md"
+  ".devcontainer/devcontainer.json|\"name\": \"NUC DevContainer\"|docs/template-identity:container @ .devcontainer/devcontainer.json"
+  "LICENSE|^Copyright .* Maintainer$|docs/template-identity:copyright @ LICENSE"
+  "SECURITY.md|TODO: add a security contact|docs/template-identity:security @ SECURITY.md"
+  "CODE_OF_CONDUCT.md|TODO: add a contact address|docs/template-identity:conduct @ CODE_OF_CONDUCT.md"
+  ".github/CODEOWNERS|^# /docs/|docs/template-identity:codeowners @ .github/CODEOWNERS"
+  ".github/CODEOWNERS|^# TODO: add a code owner|docs/template-identity:instruction @ .github/CODEOWNERS"
+  "docs/SPECIFICATION.md|^# .*<Project Name>|docs/template-identity:projectname @ docs/SPECIFICATION.md"
+  "docs/ARCHITECTURE.md|^# .*<Project Name>|docs/template-identity:projectname @ docs/ARCHITECTURE.md"
+  "docs/GLOSSARY.md|^# .*<Project Name>|docs/template-identity:projectname @ docs/GLOSSARY.md"
+  "docs/CONVENTIONS.md|^# .*<Project Name>|docs/template-identity:projectname @ docs/CONVENTIONS.md"
+  "docs/SPECIFICATION.md|\*\*[GQ]-[0-9]+\*\* — (…|<Quality)|docs/template-identity:criterion @ docs/SPECIFICATION.md"
+  "docs/ARCHITECTURE.md|^- \*\*<Part>\*\*|docs/template-identity:part @ docs/ARCHITECTURE.md"
+  "docs/GLOSSARY.md|^- \*\*<Term>\*\*|docs/template-identity:term @ docs/GLOSSARY.md"
+  "docs/CONVENTIONS.md|^- \*\*<Convention>\*\*|docs/template-identity:convention @ docs/CONVENTIONS.md"
+  "README.md|^- \*\*(Build|Test|Lint|Run):\*\* TODO|docs/template-identity:command @ README.md"
+  ".github/ISSUE_TEMPLATE/template-finding.md|^name: Template finding$|docs/template-identity:finding @ .github/ISSUE_TEMPLATE/template-finding.md"
+  "README.md|\(TEMPLATE-SETUP\.md\)|docs/links:broken @ README.md @ TEMPLATE-SETUP.md"
+  "CONTRIBUTING.md|^TEMPLATE-SETUP\.md |docs/project-layout:missing @ CONTRIBUTING.md @ TEMPLATE-SETUP.md"
+  ".agents/skills/setup-project/SKILL.md|\(\.\./\.\./\.\./TEMPLATE-SETUP\.md\)|docs/links:broken @ .agents/skills/setup-project/SKILL.md @ ../../../TEMPLATE-SETUP.md"
+)
+
+d="$(copy pending)"
+rm "$d/TEMPLATE-SETUP.md"
+stage "$d"
+out="$(run_check "$d" check-docs.sh)"
+for row in "${PLACEHOLDERS[@]}"; do
+  file="${row%%|*}"
+  rest="${row#*|}"
+  field="${rest##*|}"
+  pattern="${rest%|*}"
+  if [[ ! -f "$ROOT/$file" ]] || ! grep -qE "$pattern" "$ROOT/$file"; then continue; fi
+  if table_holds "$out" "$field"; then
+    passed=$((passed + 1))
+  else
+    failed=$((failed + 1))
+    echo "FAIL: once the setup file is gone, check-docs.sh does not report: $field" >&2
+  fi
+done
+# Every file that carries a token must be named by the rule docs/template-identity: a placeholder
+# in a file no row above knows of is one the rule docs/template-identity does not hold either. A
+# finding of the rule docs/template-identity names it as a datum before its key.
+identity_names() {
+  local l
+  while IFS= read -r l; do
+    [[ "$l" =~ ^(.*)\[docs/template-identity:[a-z]+\]$ ]] && table_datum "${BASH_REMATCH[1]}" "$1" && return 0
+  done <<< "$out"
+  return 1
+}
+while IFS= read -r file; do
+  if identity_names "$file"; then
+    passed=$((passed + 1))
+  else
+    failed=$((failed + 1))
+    echo "FAIL: $file carries a placeholder of the scaffold, and check-docs.sh names no placeholder in it" >&2
+  fi
+done < <(scaffold_tokens "$ROOT")
+
+# --- case 1, read by --open: what is open, without the findings about the setup file -----------
+
+# pass; fail <message> — count a case as passed, or as failed with the message.
+pass() { passed=$((passed + 1)); }
+fail() { failed=$((failed + 1)); echo "FAIL: $1" >&2; }
+
+open="$(open_steps)"
+# What check-docs.sh names on the copy: each finding about the setup file is a link to it
+# (docs/links:broken) or its row in the Project Layout (docs/project-layout:missing), left out;
+# every other one is listed.
+while IFS= read -r l; do
+  [[ "$l" == "  - "* ]] || continue
+  if [[ "$l" != *"TEMPLATE-SETUP.md"* ]]; then
+    if [[ "$open" == *"$l"* ]]; then pass; else fail "--open does not list what check-docs.sh names:$l"; fi
+    continue
+  fi
+  if table_holds "$l" "docs/links:broken @ TEMPLATE-SETUP.md" \
+    || table_holds "$l" "docs/project-layout:missing @ CONTRIBUTING.md @ TEMPLATE-SETUP.md"; then pass
+  else fail "a finding about the setup file that is neither a link nor its layout row:$l"; fi
+  if [[ "$open" != *"$l"* ]]; then pass; else fail "--open lists a finding about the setup file:$l"; fi
+done <<< "$out"
+# The sections of the specification with a line still ending in '…', read here line by line:
+# each is listed once, and no other.
+declare -A unwritten=()
+section=""
+while IFS= read -r l; do
+  if [[ "$l" == "## "* ]]; then section="${l#\#\# }"; continue; fi
+  if [[ -n "$section" && ( "$l" == "…" || "$l" == *" …" || "$l" == *"*…" ) ]]; then
+    unwritten["$section"]=1
+  fi
+done < "$ROOT/docs/SPECIFICATION.md"
+for section in "${!unwritten[@]}"; do
+  if [[ "$open" == *"  - docs/SPECIFICATION.md: the section '$section' still reads '…'"* ]]; then pass
+  else fail "--open does not list the section '$section', which still reads '…'"; fi
+done
+listed="$(grep -c "still reads '…'" <<< "$open")"
+if ((listed == ${#unwritten[@]})); then pass
+else fail "--open lists $listed sections of the specification, and ${#unwritten[@]} still read '…'"; fi
+# Steps 6 and 7: open on the scaffold, closed by a job of the project's own, by commands that
+# are all "none", and by a golden path named under Building blocks.
+for l in "step 6: .github/workflows/checks.yml has no job" "step 7: docs/ARCHITECTURE.md names no golden path"; do
+  if [[ "$open" == *"$l"* ]]; then pass; else fail "--open on the scaffold does not list: $l"; fi
+done
+d="$(copy steps-6-7)"
+awk '/^  shell:$/ { print "  build:"; print "    runs-on: ubuntu-latest" } { print }' \
+  "$d/.github/workflows/checks.yml" > "$d/checks.tmp" && mv "$d/checks.tmp" "$d/.github/workflows/checks.yml"
+if [[ -z "$(open_toolchain "$d")" ]]; then pass; else fail "--open lists step 6 beside a job of the project's own"; fi
+d="$(copy steps-6-none)"
+for field in Build Test Lint Run; do edit "$d" README.md "s/^- \*\*$field:\*\* TODO.*/- **$field:** none/"; done
+if [[ -z "$(open_toolchain "$d")" ]]; then pass; else fail "--open lists step 6 where the README runs nothing"; fi
+edit "$d" docs/ARCHITECTURE.md 's/^- \*\*<Part>\*\*.*/- **Greeter** — the golden path: one request answered end to end./'
+if [[ -z "$(open_golden_path "$d")" ]]; then pass; else fail "--open lists step 7 beside a golden path named under Building blocks"; fi
+# Steps 6 and 7 again, where what the listing reads is longer than a pipe holds and the entry
+# that closes the step comes first: a grep that exits at that entry before the rest is written
+# cuts the writer off, and the step reads as open.
+d="$work/steps-6-7-long"
+mkdir -p "$d/.github/workflows" "$d/docs"
+pad="$(printf '%*s' 200000 '' | tr ' ' z)"
+printf '%s\n' '- **Build:** make' > "$d/README.md"
+printf 'jobs:\n  build:\n    runs-on: ubuntu-latest\n  z%s:\n    runs-on: ubuntu-latest\n' "$pad" \
+  > "$d/.github/workflows/checks.yml"
+printf '## Building blocks\n\n- **Greeter** — the golden path.\n- **Padding** — %s\n' "$pad" \
+  > "$d/docs/ARCHITECTURE.md"
+if [[ -z "$(open_toolchain "$d")" ]]; then pass
+else fail "--open lists step 6 beside a job of the project's own, before a long list of jobs"; fi
+if [[ -z "$(open_golden_path "$d")" ]]; then pass
+else fail "--open lists step 7 beside a golden path, before a long section"; fi
+# The argument: --open prints the listing and exits 0, an unknown one exits 2.
+if by_arg="$(bash "$ROOT/scripts/test-template-setup.sh" --open)"; then pass; else fail "--open does not exit 0"; fi
+if [[ "$by_arg" == "$open" ]]; then pass; else fail "--open prints something else than the listing"; fi
+bash "$ROOT/scripts/test-template-setup.sh" --unknown >/dev/null 2>&1
+rc=$?
+if ((rc == 2)); then pass; else fail "an unknown argument exits $rc, not 2"; fi
+
+# --- case 2: every step done ------------------------------------------------------------------
+
+# setup_steps <dir> — the steps of the setup, done in the copy as an agent would do them.
+setup_steps() {
+  local d="$1" doc
+  close_setup "$d" >/dev/null
+  # Step 1: the project's identity.
+  edit "$d" README.md 's/^# NUC — .*/# Fixture/'
+  edit "$d" README.md 's/^\*\*NUC\*\* is named after.*/**Fixture** answers questions./'
+  edit "$d" README.md '/^## Why NUC$/,/^## Overview$/{/^## Overview$/!d;}'
+  edit "$d" .devcontainer/devcontainer.json 's/"name": "NUC DevContainer"/"name": "Fixture"/'
+  edit "$d" README.md '/^\[!\[.*hivevm\/nuc/d'
+  edit "$d" LICENSE 's/^\(Copyright .*\) Maintainer$/\1 Fixture Owner/'
+  edit "$d" .github/CODEOWNERS 's|^# \(/docs/[^ ]*\) @owner$|\1 @fixture|'
+  edit "$d" .github/CODEOWNERS '/^# TODO: add a code owner/,/^# would enforce nothing/d'
+  edit "$d" SECURITY.md 's/<!-- TODO: add a security contact address -->/security@example.invalid/'
+  edit "$d" CODE_OF_CONDUCT.md 's/<!-- TODO: add a contact address[^>]*-->/conduct@example.invalid/'
+  # Step 4: an accepted ADR for each required role, with its row in the index.
+  local role cat=OPS roles
+  read -r -a roles <<< "$(bash -c 'source "$1" && echo "${ADR_ROLES[*]}"' _ "$ROOT/scripts/lib/adr.sh")"
+  for role in "${roles[@]}"; do
+    printf '# %s: The %s\n\n- **Status:** 🟢 accepted\n- **Role:** %s\n- **Applies to:** the %s\n\n## Enforcement\n\n**Not mechanically decidable:** the fixture.\n' \
+      "$cat-fixture-$role" "$role" "$role" "$role" > "$d/docs/adr/$cat-fixture-$role.md"
+    awk -v row="| [$cat-fixture-$role]($cat-fixture-$role.md) | The $role | the $role | 🟢 accepted |" '
+      /^### Binding/ { binding = 1 }
+      binding && !done && $0 == "None yet." {
+        print "| ADR | Title | Applies to | Status |"; print "|-----|-------|------------|--------|"
+        print row; done = 1; next }
+      { print } /^\|-----/ && !done { print row; done = 1 }' "$d/docs/adr/README.md" > "$d/adr.tmp" \
+      && mv "$d/adr.tmp" "$d/docs/adr/README.md"
+  done
+  # Step 3: the project idea, and the documents of docs/ named and without scaffold entries.
+  for doc in SPECIFICATION ARCHITECTURE GLOSSARY CONVENTIONS; do
+    edit "$d" "docs/$doc.md" '1s/<Project Name>/Fixture/'
+  done
+  edit "$d" docs/SPECIFICATION.md \
+    's/\*\*\(G-[0-9]*\)\*\* — …$/**\1** — When asked, the system shall answer./'
+  edit "$d" docs/SPECIFICATION.md 's/<Quality, e\.g\. [^>]*>/Simplicity/'
+  edit "$d" docs/ARCHITECTURE.md '/^- \*\*<Part>\*\*/,/^$/d'
+  # shellcheck disable=SC2016  # "$" is sed's last line, not a shell expansion
+  edit "$d" docs/GLOSSARY.md '/^- \*\*<Term>\*\*/,$d'
+  edit "$d" docs/CONVENTIONS.md '/^- \*\*<Convention>\*\*/d'
+  # Step 5: the README's Overview and Usage, and its commands; "none" where there is nothing to
+  # run.
+  edit "$d" README.md 's/^Describe what this project does.*/Fixture answers questions./'
+  edit "$d" README.md 's/^TODO — show a minimal example.*/Run fixture ask./'
+  for field in Build Test Lint Run; do
+    edit "$d" README.md "s/^- \*\*$field:\*\* TODO.*/- **$field:** none/"
+  done
+  # The project's first part at the top level, named in the Project Layout as the setup says.
+  mkdir -p "$d/src" && echo "echo fixture" > "$d/src/fixture.sh"
+  awk '{ print } /^README\.md / && !done { print "src/                  # the fixture'"'"'s code"; done = 1 }' \
+    "$d/CONTRIBUTING.md" > "$d/CONTRIBUTING.md.tmp" && mv "$d/CONTRIBUTING.md.tmp" "$d/CONTRIBUTING.md"
+}
+
+d="$(copy complete)"
+setup_steps "$d"
+stage "$d"
+# A token left after every step is a placeholder no step names.
+left="$(scaffold_tokens "$d")"
+if [[ -z "$left" ]]; then
+  passed=$((passed + 1))
+else
+  failed=$((failed + 1))
+  echo "FAIL: placeholders no step of the setup replaces, in: $(tr '\n' ' ' <<< "$left")" >&2
+fi
+expect_pass "every step done passes the documentation checks" "$d" check-docs.sh
+expect_pass "every step done passes the traceability check" "$d" check-traceability.sh
+if [[ -f "$ROOT/scripts/check-devcontainer.sh" ]]; then
+  expect_pass "every step done passes the Dev Container check" "$d" check-devcontainer.sh
+fi
+
+# --- case 3: every step done, on the small-project path without a Dev Container ----------------
+
+# Only while the path is still open: a project that has walked it, or begun to, has no container
+# left to remove, and case 2 covers what it has.
+if [[ -d "$ROOT/.devcontainer" && -f "$ROOT/scripts/check-devcontainer.sh" ]]; then
+  d="$(copy no-container)"
+  setup_steps "$d"
+  # What the container brings, removed as the small-project path lists it. The Dev Container
+  # check, its self-test, and its job stay: without .devcontainer/ the check passes.
+  rm -r "$d/.devcontainer"
+  edit "$d" .vscode/settings.json '/^  \/\/ Manage the \*host/,/^  }$/d'
+  edit "$d" .gitignore '/^# Dev Container:/,/(NUC-container-hides-host-daemon §3)\.$/d'
+  edit "$d" CONTRIBUTING.md '/^## Dev Container$/,/^## Coding Agents$/{/^## Coding Agents$/!d;}'
+  edit "$d" CONTRIBUTING.md '/^\.devcontainer\/ /d'
+  edit "$d" CONTRIBUTING.md '/^This Dev Container preinstalls/,/^$/d'
+  edit "$d" SECURITY.md '/^- \*\*The Dev Container has no access/,/^- \*\*Nothing leaves/{/^- \*\*Nothing leaves/!d;}'
+  stage "$d"
+  if ! grep -q '^# Dev Container:' "$d/.gitignore"; then pass
+  else fail "the small-project path leaves the lock comment of .gitignore"; fi
+  expect_pass "the small-project path passes the documentation checks" "$d" check-docs.sh
+  expect_pass "the small-project path passes the traceability check" "$d" check-traceability.sh
+  expect_pass "the small-project path passes the Dev Container check" "$d" check-devcontainer.sh
+fi
+
+# --- case 4: --close, run by the copy's own script ---------------------------------------------
+
+# On the template's tree it refuses and removes nothing. On the template the copy keeps its own
+# README, so the refusal is tested against the title it ships. A derived project has replaced the
+# title at step 1, which also removed the template's badges, so its copy is given the title back.
+# commit_copy <dir> <message> — commit everything in the copy, as 'Use this template' or an
+# adoption's copy commit does before the close.
+commit_copy() {
+  fixture "$1"
+  git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -qm "$2"
+}
+d="$(copy close-refused)"
+grep -q '^\[!\[.*hivevm/nuc/' "$d/README.md" \
+  || edit "$d" README.md '1i\
+# NUC — an Agentic, Specification-Oriented Starter Template'
+bash "$d/scripts/test-template-setup.sh" --close >/dev/null 2>&1
+rc=$?
+if ((rc == 2)) && [[ -f "$d/TEMPLATE-SETUP.md" ]]; then pass
+else fail "--close on the template's own tree exits $rc or removes the setup file"; fi
+# Once step 1 has named the project it removes what close_setup lists, and nothing names the
+# setup file or this script any more.
+d="$(copy close)"
+edit "$d" README.md 's/^# NUC — .*/# Fixture/'
+printf '\n> [!NOTE]\n> **Fixture keeps this note.**\n' >> "$d/README.md"
+commit_copy "$d" template
+if bash "$d/scripts/test-template-setup.sh" --close >/dev/null 2>&1; then pass
+else fail "--close after step 1 does not exit 0"; fi
+for f in TEMPLATE-SETUP.md scripts/test-template-setup.sh .agents/skills/setup-project/SKILL.md \
+  .github/ISSUE_TEMPLATE/template-finding.md; do
+  if [[ ! -e "$d/$f" ]]; then pass; else fail "--close leaves $f"; fi
+done
+if [[ ! -L "$d/.claude/skills/setup-project" ]]; then pass; else fail "--close leaves the skill's pointer"; fi
+left="$(grep -l -e 'TEMPLATE-SETUP\.md' -e 'test-template-setup\.sh' \
+  "$d/README.md" "$d/scripts/check-all.sh" "$d/.github/workflows/checks.yml")"
+if [[ -z "$left" ]]; then pass; else fail "--close leaves a mention of the setup in: $left"; fi
+if grep -q 'Fixture keeps this note' "$d/README.md"; then pass
+else fail "--close removes a NOTE block of the project's own"; fi
+if [[ -x "$d/scripts/check-all.sh" ]]; then pass
+else fail "--close drops the executable bit of scripts/check-all.sh"; fi
+# A setup file deleted by hand: --close still removes the rest.
+d="$(copy close-after-hand)"
+edit "$d" README.md 's/^# NUC — .*/# Fixture/'
+commit_copy "$d" template
+rm "$d/TEMPLATE-SETUP.md"
+bash "$d/scripts/test-template-setup.sh" --close >/dev/null 2>&1
+if [[ ! -e "$d/scripts/test-template-setup.sh" && ! -e "$d/.agents/skills/setup-project" ]]; then pass
+else fail "--close after the setup file was deleted by hand leaves the script or the skill"; fi
+# The template's plan and backlog go, the project's own stay. A repository created with 'Use this
+# template' starts with one commit of the template's tree; the copy is given a ticket and a
+# backlog entry of the template's, so the case holds while the template's own plan is empty.
+d="$(copy close-plan)"
+edit "$d" README.md 's/^# NUC — .*/# Fixture/'
+mkdir -p "$d/docs/plan/template-work" "$d/docs/backlog"
+printf '# Ticket: the template'"'"'s\n' > "$d/docs/plan/template-work/01-the-templates.md"
+printf '# The template'"'"'s entry\n' > "$d/docs/backlog/the-templates-entry.md"
+commit_copy "$d" template
+mkdir -p "$d/docs/plan/own"
+printf '# Ticket: the project'"'"'s\n' > "$d/docs/plan/own/01-the-projects.md"
+out="$(bash "$d/scripts/test-template-setup.sh" --close 2>&1)"
+left="$(cd "$d" && find docs/plan docs/backlog -type f 2>/dev/null | grep -vxF docs/plan/own/01-the-projects.md)"
+if [[ -z "$left" ]]; then pass; else fail "--close leaves the template's plan or backlog: $left"; fi
+if [[ -f "$d/docs/plan/own/01-the-projects.md" ]]; then pass
+else fail "--close removes a ticket the project added after the template's commit"; fi
+# It names each file it removed there and each it kept, for the human to see before committing.
+if grep -qxF -- "  removed: docs/plan/template-work/01-the-templates.md" <<< "$out" \
+  && grep -qxF -- "  removed: docs/backlog/the-templates-entry.md" <<< "$out" \
+  && grep -qxF -- "  kept: docs/plan/own/01-the-projects.md" <<< "$out"; then pass
+else fail "--close does not name each plan and backlog file it removed and kept: $out"; fi
+# An adoption commits the copy of the template into a project with a plan of its own: the
+# project's ticket is in an earlier commit, the template's arrives with the setup file.
+d="$(copy close-adoption)"
+edit "$d" README.md 's/^# NUC — .*/# Fixture/'
+mkdir -p "$d/docs/plan/template-work" "$d/docs/plan/own"
+printf '# Ticket: the template'"'"'s\n' > "$d/docs/plan/template-work/01-the-templates.md"
+printf '# Ticket: the project'"'"'s\n' > "$d/docs/plan/own/01-the-projects.md"
+git -C "$d" add docs/plan/own && git -C "$d" -c user.name=t -c user.email=t@t commit -qm project
+commit_copy "$d" template
+bash "$d/scripts/test-template-setup.sh" --close >/dev/null 2>&1
+if [[ ! -e "$d/docs/plan/template-work" && -f "$d/docs/plan/own/01-the-projects.md" ]]; then pass
+else fail "--close in an adoption does not remove the template's ticket alone"; fi
+# A copy no commit holds: nothing under docs/plan/ or docs/backlog/ tells the template's files from
+# the project's, and once the close ran, no later commit holds the setup file. So --close refuses
+# and removes nothing.
+d="$(copy close-uncommitted)"
+edit "$d" README.md 's/^# NUC — .*/# Fixture/'
+mkdir -p "$d/docs/plan/template-work"
+printf '# Ticket: the template'"'"'s\n' > "$d/docs/plan/template-work/01-the-templates.md"
+out="$(bash "$d/scripts/test-template-setup.sh" --close 2>&1)"
+rc=$?
+if ((rc == 2)) && [[ -f "$d/TEMPLATE-SETUP.md" && -f "$d/scripts/test-template-setup.sh" \
+  && -f "$d/docs/plan/template-work/01-the-templates.md" ]]; then pass
+else fail "--close on an uncommitted copy exits $rc or removes a file"; fi
+if [[ "$out" == "test-template-setup: no commit holds the copy of the template — commit it first, so the close can tell the template's plan and backlog from the project's." ]]; then pass
+else fail "--close on an uncommitted copy does not ask to commit it first: $out"; fi
+# The setup file says so where it lists what the close removes: its opening paragraph.
+opening="$(awk 'NR > 2 && /^$/ { exit } NR > 2' "$ROOT/TEMPLATE-SETUP.md")"
+if [[ "$opening" == *docs/plan/* && "$opening" == *docs/backlog/* ]]; then pass
+else fail "TEMPLATE-SETUP.md's opening paragraph does not name the template's plan and backlog"; fi
+
+# --- case 5: the form of a finding stands in the skill too -------------------------------------
+
+# Verifies: NUC-template-learns-from-projects
+# Each field is a '## ' heading of the issue template. The code block of the skill's section on
+# cost carries the same headings, no more and no fewer.
+form="$ROOT/.github/ISSUE_TEMPLATE/template-finding.md"
+skill="$ROOT/.agents/skills/design-revision/SKILL.md"
+if [[ -f "$form" ]] && grep -q '^## ' "$form"; then pass
+else fail "the issue template .github/ISSUE_TEMPLATE/template-finding.md is missing or has no field"; fi
+if grep -qE '^## [0-9]+\. What the work cost and what slowed it$' "$skill"; then pass
+else fail "the design-revision skill has no section on what the work cost and what slowed it"; fi
+form_fields="$(grep '^## ' "$form" 2>/dev/null)"
+skill_fields="$(awk '/^## [0-9]+\. What the work cost and what slowed it$/ { s = 1; next }
+                     s && /^## [0-9]+\. / { exit }
+                     s && /^```/ { b = !b; next }
+                     s && b && /^## / { print }' "$skill")"
+while IFS= read -r field; do
+  [[ -n "$field" ]] || continue
+  if grep -qxF -- "$field" <<< "$skill_fields"; then pass
+  else fail "the design-revision skill does not carry the field of the issue template: $field"; fi
+done <<< "$form_fields"
+while IFS= read -r field; do
+  [[ -n "$field" ]] || continue
+  if grep -qxF -- "$field" <<< "$form_fields"; then pass
+  else fail "the design-revision skill carries a field the issue template lacks: $field"; fi
+done <<< "$skill_fields"
+
+# --- summary ---------------------------------------------------------------------------------
+
+summary "Template setup self-test"
