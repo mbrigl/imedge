@@ -11,7 +11,8 @@ so its destructor never runs.
 `crates/imedge-adapter-rrd/src/daemon.rs`. Seen twice in the live run of ticket 32 (2026-11-25),
 outside systemd.
 
-**Why it matters.** Under systemd, the default `KillMode=control-group` of `imedge.service`
-stops the leftover rrdcached with the node, so a host is not affected. A node started by hand, by
+**Why it matters.** Under systemd, `imedge.service` sets `KillMode=control-group`, the default,
+explicitly with a comment that names this entry, so the leftover rrdcached stops with the node
+and a host is not affected. A node started by hand, by
 the harness scripts of the Dev Container, or by another supervisor cannot be restarted until the
 leftover rrdcached is stopped.

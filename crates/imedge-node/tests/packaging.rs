@@ -36,6 +36,8 @@ fn the_service_is_imedge_of_type_notify_and_runs_this_program() {
         )
     );
     assert_eq!(unit_value(&unit, "User"), Some("imedge"));
+    // The review of ticket 32: the rrdcached of a metric store outlives the node's process.
+    assert_eq!(unit_value(&unit, "KillMode"), Some("control-group"));
     let spec = packaging("imedge-node-rust.spec");
     assert!(spec.contains("%{buildroot}%{_unitdir}/imedge.service"));
     assert!(spec.contains("%{buildroot}%{_bindir}/imedge\n"));
