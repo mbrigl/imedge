@@ -284,9 +284,15 @@ fn connections(rpc: &CompatRpc) -> Value {
     }
 }
 
-/// The PHP features whose work the node does in its role.
+/// The PHP features whose work the node does in its role: `inventory`, which holds the central
+/// database, on a hub alone (ARC-roles-by-composition §4), `metrics` on every node, and `snmp`
+/// on an edge.
 fn features(role: NodeRole) -> Value {
-    let mut names = vec!["inventory", "metrics"];
+    let mut names = Vec::new();
+    if role.includes_hub() {
+        names.push("inventory");
+    }
+    names.push("metrics");
     if role.includes_edge() {
         names.push("snmp");
     }
@@ -303,4 +309,26 @@ fn features(role: NodeRole) -> Value {
         })
         .collect();
     Value::Object(features)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The review of ticket 32: an edge node listed the hub's inventory feature.
+    // Verifies: ARC-roles-by-composition
+    #[test]
+    fn each_role_lists_the_features_of_its_work() {
+        let names = |role| {
+            features(role)
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(NodeRole::Edge), ["metrics", "snmp"]);
+        assert_eq!(names(NodeRole::Hub), ["inventory", "metrics"]);
+        assert_eq!(names(NodeRole::AllInOne), ["inventory", "metrics", "snmp"]);
+    }
 }

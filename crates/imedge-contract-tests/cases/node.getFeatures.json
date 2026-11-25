@@ -1,6 +1,7 @@
 {
   "cases": [
     {
+      "comment": "Recorded at a PHP node that holds the inventory feature. A Rust node lists it only in the hub role, which holds the central database (ARC-roles-by-composition §4); the suite's Rust node is an edge.",
       "name": "the node as target",
       "outcome": "success",
       "request": {
@@ -33,7 +34,8 @@
         }
       },
       "vary": {
-        "/result/*/directory": "string"
+        "/result/*/directory": "string",
+        "/result/inventory": "optional"
       }
     },
     {
