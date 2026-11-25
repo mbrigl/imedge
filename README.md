@@ -171,15 +171,20 @@ metric store of its own, and a daily comparison holds both against each other:
 
 1. Note the hub's node UUID: `imedge rpc --command node.getUuid` on the hub.
 2. Keep Redis installed: the migration loads the PHP node's Redis dumps with `redis-server`, and
-   the Rust node's package does not require it, so `dnf mark install redis` before the swap
-   keeps it when the PHP node's package goes. `imedge migrate-php` checks for `redis-server`
-   before it writes anything.
+   the Rust node's package does not require it, so `dnf mark install redis` (dnf 4) or
+   `dnf mark user redis` (dnf 5) before the swap keeps it when the PHP node's package goes. Newer
+   Fedora and RHEL 10 ship `valkey` instead of `redis`; mark the package that provides the
+   server there, and pass `--redis-server /usr/bin/valkey-server` to the migration where no
+   `redis-server` is on the `PATH`. `imedge migrate-php` checks for `redis-server`, or for the
+   program `--redis-server` names, before it writes anything.
 3. Let the hub catch up: the Rust node's change stream starts above the PHP node's last
    position, so an entry the hub has not read by then never reaches it. Compare the PHP node's
    last position, `last-generated-id` of
    `redis-cli -s /var/lib/imedge/redis/redis.sock XINFO STREAM db-stream-<node UUID>`, with the
    hub's, `SELECT db_stream_position FROM datanode WHERE uuid = UNHEX(REPLACE('<node UUID>',
    '-', ''))` in the hub's database. The hub reads every 2 s; once both are equal, go on at once.
+   An entry the PHP node writes after this check and before `systemctl stop` of step 4 never
+   reaches the hub either: the row it changes stays stale at the hub until it changes again.
 4. Have each Redis of the PHP node save its data, the node's and each metric store's:
    `redis-cli -s /var/lib/imedge/redis/redis.sock SAVE` and
    `redis-cli -s <store>/redis/redis.sock SAVE`. Redis also saves as it shuts down, but only
