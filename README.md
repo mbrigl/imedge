@@ -141,9 +141,10 @@ metric store of its own, and a daily comparison holds both against each other:
    `imedge trust --ca-cert '<the hub CA>'` on the node. Name the hub under `connections` of
    `[node]` and its node UUID under `[mesh.peers]`; `imedge rpc --command node.getUuid` on the
    hub prints it. Start the node with `systemctl enable --now imedge`.
-3. In Icinga Web 2 beside the hub, add the Rust node as a data node and give it a target of its
-   own for each target of the PHP node, at the same address and with the same credential. The
-   comparison pairs the targets of the two nodes by address.
+3. In Icinga Web 2 beside the hub, the Rust node appears as a data node under *IMEdge* once it
+   is connected. Give it a target of its own for each target of the PHP node, at the same
+   address and with the same credential (*Inventory*, *Devices*, *Add*, with the Rust node as
+   the data node). The comparison pairs the targets of the two nodes by address.
 4. Run the comparison daily on a host that reaches the hub's database and both nodes' data
    directories, for example from a systemd timer:
 
@@ -241,6 +242,20 @@ first, PHP node against the Rust node, which is the shadow operation of the two,
 **3.** names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and
 `systemctl`, which the Dev Container lacks. `crates/imedge-contract-tests/hub-rows.py` holds the
 rows a Rust and a PHP node write for one walk against each other in the same mesh.
+
+The checks of Icinga Web 2 run in the Dev Container too. `bash bench/icingaweb2.sh install`
+fetches releases of Icinga Web 2, its libraries, and the IMEdge module into
+`.scratch/icingaweb2`, each pinned by its SHA-256, and the incubator's Composer dependencies,
+pinned by the commit references of its lock file. It installs chromium as the headless browser.
+Then
+`bash bench/icingaweb2.sh serve .scratch/icingaweb2 hub 8081 <hub socket> <hub mysql.sock>`
+serves Icinga Web 2 beside the hub of `php-mesh.py`, with `IMEDGE_MESH_HUB_SOCKET` and the
+`mysql.sock` beside the hub's home. With a Rust node's socket in place of the hub's, an instance
+of another name stands for Icinga Web 2 on that edge node. The module reaches its node at the
+fixed `/run/imedge/node.sock`, so one instance runs at a time; the script's header says why and
+how it works around two quirks of this setup. Discovery asks UDP port 161 alone:
+`bash bench/icingaweb2.sh responders .scratch/icingaweb2 <hub>/sim/data/public.snmprec 127.0.0.2
+127.0.0.3` serves the walk of `php-mesh.py` there, for a discovery rule such as `127.0.0.1-6`.
 
 ## Template
 
