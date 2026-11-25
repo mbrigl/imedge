@@ -26,8 +26,9 @@ use imedge_domain::Measurement;
 use uuid::Uuid;
 
 pub use daemon::Layout;
+pub use inventory::{Entry, Instance};
 pub use rrdtool::Rrdtool;
-pub use store::{RrdStore, StoreCounters};
+pub use store::{INVENTORY_FILE, RrdStore, StoreCounters};
 
 /// Where the programs of rrdtool are, and how rrdtool runs: configuration of the node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +116,19 @@ impl RrdMetricStores {
         } else {
             Err(io::Error::other(failed.join("; ")))
         }
+    }
+
+    /// Names the device of each file named by the UUID of a target of `targets` by the target's
+    /// address, in every store (`RrdStore::readdress`); returns how many files it renamed.
+    ///
+    /// # Errors
+    /// When the inventory of a store cannot be written.
+    pub fn readdress(&self, targets: &[(Uuid, String)]) -> io::Result<usize> {
+        let mut renamed = 0;
+        for store in &self.stores {
+            renamed += store.readdress(targets)?;
+        }
+        Ok(renamed)
     }
 
     fn store(&self, uuid: Uuid) -> Result<&RrdStore, ManagementError> {

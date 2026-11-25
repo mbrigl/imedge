@@ -25,7 +25,7 @@ use crate::rrdcached::{Answer, RrdCached, escape};
 use crate::rrdtool::{Rrdtool, quote};
 
 /// The file of the inventory, in the directory of the store.
-const INVENTORY_FILE: &str = "imedge-rrd-inventory.jsonl";
+pub const INVENTORY_FILE: &str = "imedge-rrd-inventory.jsonl";
 
 /// The namespace of the UUIDs that name the files the node creates.
 const FILE_NAMESPACE: Uuid = Uuid::from_u128(0x5c1f_6a2e_8b3d_4e70_9a41_d2c8_0b7e_6f13);
@@ -370,6 +370,64 @@ impl RrdStore {
             data_sources: info.data_sources,
             archives: info.archives,
         }))
+    }
+
+    /// Takes the files of another program's inventory as files of the store, such as those of
+    /// the PHP node this node replaces (OPS-edges-switch-one-by-one §2): each entry whose file
+    /// exists, and whose instance and filename the inventory holds neither of, is recorded with
+    /// its UUID, and its records are adopted by the state store as a reader holds them already
+    /// (`MetricFileRecords::adopted`), so that the node reports it to no reader a second time.
+    /// Returns how many files it took.
+    ///
+    /// # Errors
+    /// When the store reports to no state store yet, or rrdcached, the inventory, or the state
+    /// store fails.
+    pub fn adopt(&self, entries: Vec<Entry>) -> io::Result<usize> {
+        let Some(records) = self.records.get() else {
+            return Err(io::Error::other(
+                "the store reports its files to no state store",
+            ));
+        };
+        let _reporting = lock(&self.reporting);
+        let mut taken = Vec::new();
+        {
+            let mut inventory = lock(&self.inventory);
+            for entry in entries {
+                let held = inventory.get(&entry.instance).is_some()
+                    || inventory.by_filename(&entry.filename).is_some();
+                if held || !self.layout.data().join(&entry.filename).is_file() {
+                    continue;
+                }
+                inventory.insert(entry.clone())?;
+                taken.push(entry);
+            }
+        }
+        if taken.is_empty() {
+            return Ok(0);
+        }
+        let mut client = RrdCached::connect(&self.layout.socket())?;
+        let mut files = Vec::with_capacity(taken.len());
+        for entry in &taken {
+            files.extend(self.describe(&mut client, entry)?);
+        }
+        records.adopted(&files)?;
+        Ok(taken.len())
+    }
+
+    /// Names the device of each file named by the UUID of a target of `targets` by that
+    /// target's address, as the store names the devices of the files it creates, so that the
+    /// measurements of a target whose files were adopted under its UUID go to those files.
+    /// Returns how many files it renamed.
+    ///
+    /// # Errors
+    /// When the inventory cannot be written.
+    pub fn readdress(&self, targets: &[(Uuid, String)]) -> io::Result<usize> {
+        let mut inventory = lock(&self.inventory);
+        let mut renamed = 0;
+        for (uuid, address) in targets {
+            renamed += inventory.readdress(*uuid, address)?;
+        }
+        Ok(renamed)
     }
 
     /// Makes the store report the files it creates and deletes to `records`; the first records

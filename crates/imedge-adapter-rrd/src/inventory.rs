@@ -141,6 +141,37 @@ impl Inventory {
         Ok(true)
     }
 
+    /// Names the device that is the UUID `from` of every file by `to` instead, such as a target
+    /// named by its UUID once its address is known; returns how many files it renamed. Each file
+    /// is written as deleted and then written anew, so that a restart finds it under `to` alone.
+    /// A file whose instance under `to` holds another file already keeps its name, so that
+    /// neither file loses its entry, and the inventory logs both.
+    pub fn readdress(&mut self, from: Uuid, to: &str) -> io::Result<usize> {
+        let named: Vec<Entry> = self
+            .entries
+            .values()
+            .filter(|e| e.instance.device.parse::<Uuid>().is_ok_and(|u| u == from))
+            .cloned()
+            .collect();
+        let mut renamed = 0;
+        for entry in named {
+            let mut moved = entry.clone();
+            moved.instance.device = to.to_owned();
+            if let Some(held) = self.entries.get(&moved.instance) {
+                eprintln!(
+                    "<4>imedge: the RRD file {} of {} is not named by {to}: {} measures that \
+                     instance already",
+                    entry.filename, entry.instance.device, held.filename
+                );
+                continue;
+            }
+            self.remove(&entry.filename)?;
+            self.insert(moved)?;
+            renamed += 1;
+        }
+        Ok(renamed)
+    }
+
     /// How many files the inventory holds.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -196,6 +227,49 @@ mod tests {
         assert_eq!(Inventory::open(&path).unwrap().len(), 1);
         fs::write(&path, "{broken\n{}\n").unwrap();
         assert!(Inventory::open(&path).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_device_named_anew_keeps_its_files_across_a_restart() {
+        let dir = std::env::temp_dir().join(format!("imedge-readdress-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("inventory.jsonl");
+        // A device text of another case still names the UUID.
+        let uuid = "6B1C0000-0000-4000-8000-000000000011";
+        {
+            let mut inventory = Inventory::open(&path).unwrap();
+            for n in 1..=2 {
+                let mut e = entry(n);
+                e.instance.device = uuid.into();
+                inventory.insert(e).unwrap();
+            }
+            inventory.insert(entry(3)).unwrap();
+            let upper: Uuid = uuid.parse().unwrap();
+            assert_eq!(inventory.readdress(upper, "192.0.2.1:161").unwrap(), 2);
+            assert_eq!(inventory.readdress(upper, "192.0.2.1:161").unwrap(), 0);
+        }
+        let mut inventory = Inventory::open(&path).unwrap();
+        assert_eq!(inventory.len(), 3);
+        for n in 1..=3 {
+            assert_eq!(inventory.get(&entry(n).instance), Some(&entry(n)));
+        }
+        // The review of ticket 21: a file whose instance holds another file under the address
+        // keeps its name rather than replace that file's entry.
+        let mut clash = entry(3);
+        clash.uuid = Uuid::from_bytes([9; 16]);
+        clash.filename = "09/9.rrd".into();
+        clash.instance.device = uuid.into();
+        inventory.insert(clash.clone()).unwrap();
+        assert_eq!(
+            inventory
+                .readdress(uuid.parse().unwrap(), "192.0.2.1:161")
+                .unwrap(),
+            0
+        );
+        assert_eq!(inventory.len(), 4);
+        assert_eq!(inventory.get(&clash.instance), Some(&clash));
+        assert_eq!(inventory.get(&entry(3).instance), Some(&entry(3)));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
