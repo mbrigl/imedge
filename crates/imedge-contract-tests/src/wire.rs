@@ -76,7 +76,11 @@ pub fn request(socket: &Path, message: &Value, timeout: Duration) -> io::Result<
                 return Ok(answer);
             }
         }
-        let read = stream.read(&mut chunk)?;
+        // A signal interrupts a read with a timeout, which Linux does not restart.
+        let read = match stream.read(&mut chunk) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            read => read?,
+        };
         if read == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
