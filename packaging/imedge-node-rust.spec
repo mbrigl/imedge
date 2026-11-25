@@ -31,6 +31,7 @@ The IMEdge node as one statically linked program: the service imedge with the lo
 
 %install
 install -D -m 0755 %{imedge_binary} %{buildroot}%{_bindir}/imedge
+install -D -m 0755 %{packaging_dir}/imedge-rollback-php.sh %{buildroot}%{_sbindir}/imedge-rollback-php
 install -D -m 0644 %{packaging_dir}/imedge.service %{buildroot}%{_unitdir}/imedge.service
 install -D -m 0644 %{packaging_dir}/imedge.tmpfiles %{buildroot}%{_tmpfilesdir}/imedge.conf
 install -d -m 0755 %{buildroot}%{_sysconfdir}/imedge
@@ -45,7 +46,7 @@ install -d -o %{service_user} -g %{service_group} -m 0750 %{service_home}
 systemd-tmpfiles --create %{_tmpfilesdir}/imedge.conf >/dev/null 2>&1 || :
 if [ ! -e %{config_file} ]; then
   if [ -e %{service_home}/.imedge/node.json ]; then
-    echo "imedge: import the PHP node's configuration: imedge import-php --output %{config_file}"
+    echo "imedge: switch the PHP edge node with imedge migrate-php, as the README's runbook says"
   else
     %{_bindir}/imedge init --group %{service_group} --output %{config_file}
   fi
@@ -65,6 +66,7 @@ fi
 
 %files
 %{_bindir}/imedge
+%{_sbindir}/imedge-rollback-php
 %{_unitdir}/imedge.service
 %{_tmpfilesdir}/imedge.conf
 %dir %{_sysconfdir}/imedge

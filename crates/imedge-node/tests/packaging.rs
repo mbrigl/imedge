@@ -1,10 +1,12 @@
-//! The package: the service `imedge` of type notify runs this program, and the socket directory of
-//! today exists for it (the constraints of docs/SPECIFICATION.md).
+//! The package: the service `imedge` of type notify runs this program, the socket directory of
+//! today exists for it (the constraints of docs/SPECIFICATION.md), and the rollback script takes
+//! a switched edge node back to its PHP node (OPS-edges-switch-one-by-one §3).
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, and socket directory of the
 //! PHP node's package.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn packaging(file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -37,6 +39,170 @@ fn the_service_is_imedge_of_type_notify_and_runs_this_program() {
     let spec = packaging("imedge-node-rust.spec");
     assert!(spec.contains("%{buildroot}%{_unitdir}/imedge.service"));
     assert!(spec.contains("%{buildroot}%{_bindir}/imedge\n"));
+}
+
+// Ticket 21: the rollback stops the Rust node, moves its own files aside, and puts back and
+// starts the PHP node, whose files it leaves as they are; the switch against a live PHP hub is
+// crates/imedge-contract-tests/switch-edge.py.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn the_rollback_moves_the_rust_nodes_files_aside_and_starts_the_php_node() {
+    let spec = packaging("imedge-node-rust.spec");
+    assert!(spec.contains("%{buildroot}%{_sbindir}/imedge-rollback-php"));
+    let dir = std::env::temp_dir().join(format!("imedge-rollback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, store) = (dir.join("home"), dir.join("metrics"));
+    let config = format!(
+        "[node]\nuuid = \"x\"\n\n[metric-stores.\"{}\"]\nname = \"snmp\"\n",
+        store.display()
+    );
+    let php: Vec<(PathBuf, &str)> = vec![
+        (home.join(".imedge/node.json"), "{}"),
+        (home.join("redis/dump.rdb"), "dump"),
+        (store.join("rrdcached/data/9a/9a.rrd"), "rrd"),
+        (store.join("redis/dump.rdb"), "store dump"),
+    ];
+    let rust: Vec<(PathBuf, &str)> = vec![
+        (dir.join("node.toml"), &config),
+        (home.join("state.redb"), "state"),
+        (home.join("pki/node.key"), "key"),
+        (store.join("imedge-rrd-inventory.jsonl"), "inventory"),
+    ];
+    for (path, text) in php.iter().chain(&rust) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let log = dir.join("steps");
+    let step = |name: &str| format!("echo {name} >> {}", log.display());
+    let aside = dir.join("aside");
+    let status = Command::new(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/imedge-rollback-php.sh"),
+    )
+    .arg("--config")
+    .arg(dir.join("node.toml"))
+    .arg("--home")
+    .arg(&home)
+    .arg("--aside")
+    .arg(&aside)
+    .args(["--stop", &step("stop"), "--swap", &step("swap")])
+    .args(["--start", &step("start")])
+    .status()
+    .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "stop\nswap\nstart\n"
+    );
+    for (path, text) in &php {
+        assert_eq!(&std::fs::read_to_string(path).unwrap(), text, "{path:?}");
+    }
+    for (path, _) in &rust {
+        assert!(!path.exists(), "{path:?} is moved aside");
+    }
+    assert_eq!(
+        std::fs::read_to_string(aside.join("stores/0/imedge-rrd-inventory.jsonl")).unwrap(),
+        "inventory"
+    );
+    assert_eq!(
+        std::fs::read_to_string(aside.join("stores/0/directory")).unwrap(),
+        format!("{}\n", store.display())
+    );
+    assert!(aside.join("pki/node.key").is_file() && aside.join("state.redb").is_file());
+
+    // A step that fails stops the rollback there.
+    std::fs::remove_file(&log).unwrap();
+    let status = Command::new(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/imedge-rollback-php.sh"),
+    )
+    .arg("--home")
+    .arg(&home)
+    .arg("--config")
+    .arg(dir.join("node.toml"))
+    .args([
+        "--stop",
+        "false",
+        "--swap",
+        &step("swap"),
+        "--start",
+        &step("start"),
+    ])
+    .status()
+    .unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert!(!log.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn rollback(dir: &Path, home: &Path, aside: &Path) -> std::process::Output {
+    Command::new(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/imedge-rollback-php.sh"),
+    )
+    .arg("--config")
+    .arg(dir.join("node.toml"))
+    .arg("--home")
+    .arg(home)
+    .arg("--aside")
+    .arg(aside)
+    .args(["--stop", "true", "--swap", "true", "--start", "true"])
+    .output()
+    .unwrap()
+}
+
+// The review of ticket 21, S6: a failed step says so by name, and a rerun after a partial run
+// still finds and moves the stores' inventories, from the configuration or, once that has gone
+// aside, from the list the first run kept; a key of the configuration may be quoted either way
+// and carry a comment.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_rerun_after_a_partial_rollback_still_moves_the_stores_inventories() {
+    let dir = std::env::temp_dir().join(format!("imedge-rerun-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, first, second) = (dir.join("home"), dir.join("first"), dir.join("second"));
+    std::fs::create_dir_all(&home).unwrap();
+    for store in [&first, &second] {
+        std::fs::create_dir_all(store).unwrap();
+        std::fs::write(store.join("imedge-rrd-inventory.jsonl"), "inventory").unwrap();
+    }
+    std::fs::write(
+        dir.join("node.toml"),
+        format!(
+            "[node]\nuuid = \"x\"\n\n[metric-stores.\"{}\"]\nname = \"a\"\n\n \
+             [ metric-stores.'{}' ]   # the second store\nname = \"b\"\n",
+            first.display(),
+            second.display()
+        ),
+    )
+    .unwrap();
+    // The first run cannot move the inventories: a file stands where their directory goes.
+    let blocked = dir.join("blocked");
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::write(blocked.join("stores"), "").unwrap();
+    let failed = rollback(&dir, &home, &blocked);
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("failed: move"), "{stderr}");
+    assert!(first.join("imedge-rrd-inventory.jsonl").exists());
+    // The operator moved the configuration aside by hand; the rerun reads the kept list.
+    std::fs::remove_file(dir.join("node.toml")).unwrap();
+    let aside = dir.join("aside");
+    let rerun = rollback(&dir, &home, &aside);
+    assert!(
+        rerun.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rerun.stderr)
+    );
+    for (index, store) in [&first, &second].into_iter().enumerate() {
+        assert!(!store.join("imedge-rrd-inventory.jsonl").exists());
+        assert_eq!(
+            std::fs::read_to_string(aside.join(format!("stores/{index}/directory"))).unwrap(),
+            format!("{}\n", store.display())
+        );
+    }
+    assert!(
+        !home.join(".imedge-rollback-stores").exists(),
+        "the list goes once done"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
