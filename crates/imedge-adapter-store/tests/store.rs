@@ -409,3 +409,59 @@ fn the_changes_of_an_update_take_positions_in_the_order_of_its_records() {
     assert_eq!(actions(&read), actions(&changes));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// Ticket 12: the records a target held under a derived UUID go once the hub names it, each with
+// its entry, and no other target's records go with them.
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn a_forgotten_target_loses_every_record_with_an_entry_each() {
+    let dir = dir("forget");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    let (derived, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    store
+        .apply(&walk(derived, vec![interface(1, "up"), interface(2, "up")]))
+        .unwrap();
+    store.apply(&walk(other, vec![interface(1, "up")])).unwrap();
+    let forgotten = store.forget_target(derived).unwrap();
+    assert_eq!(
+        actions(&forgotten),
+        [(ChangeAction::Delete, 1), (ChangeAction::Delete, 2)]
+    );
+    assert!(forgotten.iter().all(|c| c.target == derived));
+    let key = vec![("if_index".to_owned(), FieldValue::Integer(1))];
+    let held = |t| store.record(t, "interface_status", STATUS, &key).unwrap();
+    assert!(held(derived).is_none());
+    assert!(held(other).is_some());
+    assert!(
+        store
+            .records(derived, "interface_status")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.records(other, "interface_status").unwrap().len(), 1);
+    let last = store.before(StreamPosition::MAX, 1).unwrap();
+    assert_eq!(last[0].position, forgotten[1].position);
+    assert!(store.forget_target(derived).unwrap().is_empty());
+}
+
+// Ticket 12: a pinned variant stays across a restart until a reset clears it.
+#[test]
+fn the_pinned_variants_of_a_target_stay_until_they_are_cleared() {
+    let dir = dir("pins");
+    let path = dir.join("state.redb");
+    let target = Uuid::from_u128(3);
+    {
+        let store = RedbStateStore::open(&path).unwrap();
+        assert!(store.pinned_variants(target).unwrap().is_empty());
+        store
+            .pin_variants(target, &["interface-traffic-32".to_owned()])
+            .unwrap();
+    }
+    let store = RedbStateStore::open(&path).unwrap();
+    assert_eq!(
+        store.pinned_variants(target).unwrap(),
+        ["interface-traffic-32"]
+    );
+    store.pin_variants(target, &[]).unwrap();
+    assert!(store.pinned_variants(target).unwrap().is_empty());
+}

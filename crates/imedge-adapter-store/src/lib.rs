@@ -10,7 +10,8 @@
 //!   one type, such as the vendor variants of `bgp_peer`, keep a record each and never replace or
 //!   delete each other's;
 //! - `stream`: by stream position, the change;
-//! - `meta`: the version of the format, and the position every later entry must lie above.
+//! - `meta`: the version of the format, and the position every later entry must lie above;
+//! - `pins`: by target, the names of the scenarios of the variants pinned to it, as JSON.
 
 use std::io;
 use std::path::Path;
@@ -31,6 +32,7 @@ use uuid::Uuid;
 const RECORDS: TableDefinition<&str, &[u8]> = TableDefinition::new("records");
 const STREAM: TableDefinition<(u64, u64), &[u8]> = TableDefinition::new("stream");
 const META: TableDefinition<&str, (u64, u64)> = TableDefinition::new("meta");
+const PINS: TableDefinition<&str, &str> = TableDefinition::new("pins");
 const FLOOR: &str = "floor";
 const VERSION: &str = "version";
 
@@ -72,6 +74,7 @@ impl RedbStateStore {
         {
             txn.open_table(RECORDS).map_err(io_error)?;
             txn.open_table(STREAM).map_err(io_error)?;
+            txn.open_table(PINS).map_err(io_error)?;
             let mut meta = txn.open_table(META).map_err(io_error)?;
             let version = meta.get(VERSION).map_err(io_error)?.map(|v| v.value());
             match version {
@@ -194,6 +197,93 @@ impl StateStore for RedbStateStore {
             }
             meta.insert(FLOOR, (position.ms, position.seq))
                 .map_err(io_error)?;
+        }
+        txn.commit().map_err(io_error)
+    }
+
+    fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
+        let txn = self.db.begin_write().map_err(io_error)?;
+        let changes = {
+            let mut records = txn.open_table(RECORDS).map_err(io_error)?;
+            let mut stream = txn.open_table(STREAM).map_err(io_error)?;
+            let meta = txn.open_table(META).map_err(io_error)?;
+            let (start, end) = (format!("{target}\0"), format!("{target}\u{1}"));
+            let held: Vec<(String, InventoryRecord)> = records
+                .range(start.as_str()..end.as_str())
+                .map_err(io_error)?
+                .map(|entry| {
+                    let (key, value) = entry.map_err(io_error)?;
+                    Ok((key.value().to_owned(), decode_stored(value.value())?))
+                })
+                .collect::<io::Result<_>>()?;
+            let last = stream.last().map_err(io_error)?.map(|(k, _)| k.value());
+            let floor = meta.get(FLOOR).map_err(io_error)?.map(|v| v.value());
+            let (ms, seq) = last.max(floor).unwrap_or((0, 0));
+            let mut position = StreamPosition { ms, seq };
+            let now = now_ms();
+            let mut changes = Vec::with_capacity(held.len());
+            for (key, record) in held {
+                records.remove(key.as_str()).map_err(io_error)?;
+                position = position
+                    .next(now)
+                    .ok_or_else(|| io::Error::other("the change stream has no position left"))?;
+                let change = Change {
+                    position,
+                    target,
+                    action: ChangeAction::Delete,
+                    previous: Some(record),
+                    record: None,
+                };
+                stream
+                    .insert(
+                        (position.ms, position.seq),
+                        encode_change(&change).as_slice(),
+                    )
+                    .map_err(io_error)?;
+                changes.push(change);
+            }
+            changes
+        };
+        txn.commit().map_err(io_error)?;
+        Ok(changes)
+    }
+
+    fn records(&self, target: Uuid, kind: &str) -> io::Result<Vec<InventoryRecord>> {
+        let txn = self.read()?;
+        let records = txn.open_table(RECORDS).map_err(io_error)?;
+        let (start, end) = (
+            format!("{target}\0{kind}\0"),
+            format!("{target}\0{kind}\u{1}"),
+        );
+        records
+            .range(start.as_str()..end.as_str())
+            .map_err(io_error)?
+            .map(|entry| decode_stored(entry.map_err(io_error)?.1.value()))
+            .collect()
+    }
+
+    fn pinned_variants(&self, target: Uuid) -> io::Result<Vec<String>> {
+        let txn = self.read()?;
+        let pins = txn.open_table(PINS).map_err(io_error)?;
+        let pinned = pins.get(target.to_string().as_str()).map_err(io_error)?;
+        pinned
+            .map(|v| serde_json::from_str(v.value()).map_err(corrupt))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
+    fn pin_variants(&self, target: Uuid, scenarios: &[String]) -> io::Result<()> {
+        let txn = self.db.begin_write().map_err(io_error)?;
+        {
+            let mut pins = txn.open_table(PINS).map_err(io_error)?;
+            let key = target.to_string();
+            if scenarios.is_empty() {
+                pins.remove(key.as_str()).map_err(io_error)?;
+            } else {
+                let value = serde_json::to_string(scenarios).map_err(io::Error::other)?;
+                pins.insert(key.as_str(), value.as_str())
+                    .map_err(io_error)?;
+            }
         }
         txn.commit().map_err(io_error)
     }
