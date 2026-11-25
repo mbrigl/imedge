@@ -182,12 +182,9 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let hub_targets = snmp.as_ref().map(|snmp| {
             let (queue, events, inventory) = (&queue, &events, &*inventory);
-            let (stores, stopping) = (&stores, &stopping);
+            let (stores, stopping, known) = (&stores, &stopping, &known);
             s.spawn(move || {
-                // A target named anew has its RRD files reported under its new UUID at once.
-                let changed = || {
-                    let _ = stores.report_unreported();
-                };
+                let changed = || targets_changed(stores, known);
                 poll_hub_targets(snmp, queue, events, inventory, &changed, stopping);
             })
         });
@@ -247,6 +244,22 @@ fn serve_links(
         &MetricStoreManagement::stores(stores),
         &hubs,
     );
+}
+
+/// What follows a change of the hub's targets, the first targets included, before they are
+/// polled: the RRD files adopted from a PHP node under a target's UUID take the target's
+/// address, and the files the state store holds no record of, such as those of a target named
+/// anew, are reported under the target's UUID at once.
+fn targets_changed(stores: &RrdMetricStores, known: &KnownTargets) {
+    let targets: Vec<_> = known
+        .targets()
+        .into_iter()
+        .map(|t| (t.uuid, t.target.to_string()))
+        .collect();
+    if let Err(e) = stores.readdress(&targets) {
+        eprintln!("<3>imedge: the RRD files of the targets: {e}");
+    }
+    let _ = stores.report_unreported();
 }
 
 /// The SNMP targets of an edge node, which its hub hands it, and on a build with the Cargo
@@ -611,6 +624,146 @@ mod tests {
         for (n, at) in runs.iter().enumerate() {
             assert!(*at >= interval * (n as u32 + 1), "run {n} at {at:?}");
         }
+    }
+
+    /// A metric store `store` in `dir` with its rrdcached, and rrdtool; none where rrdcached or
+    /// rrdtool is not installed, which CI must have.
+    fn test_store(
+        dir: &std::path::Path,
+        store: uuid::Uuid,
+    ) -> Option<(RrdMetricStores, std::path::PathBuf)> {
+        let program = |name: &str| {
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .map(|d| d.join(name))
+                .find(|p| p.is_file())
+        };
+        let (Some(rrdcached), Some(rrdtool)) = (program("rrdcached"), program("rrdtool")) else {
+            assert!(std::env::var_os("CI").is_none(), "CI must run this test");
+            return None;
+        };
+        let info = MetricStoreInfo {
+            uuid: store,
+            name: "snmp".into(),
+            path: dir.join("store"),
+        };
+        let settings = imedge_adapter_rrd::Settings {
+            rrdcached: Some(rrdcached),
+            rrdtool: Rrdtool {
+                program: rrdtool.clone(),
+                locale: "C".into(),
+                timezone: Some("UTC".into()),
+            },
+        };
+        let stores = RrdMetricStores::open(vec![info], Some(store), &settings).unwrap();
+        Some((stores, rrdtool))
+    }
+
+    // The review of ticket 21, S5: once the hub names a target, its RRD files adopted under its
+    // UUID take its address, so its measurements go into them, and a file the state store holds
+    // no record of is reported, both before the target's first poll.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn a_change_of_the_targets_readdresses_adopted_files_and_reports_unreported_ones() {
+        use imedge_adapter_rrd::{Entry, Instance, Layout};
+        use imedge_adapter_store::RedbStateStore;
+        use imedge_app::ports::MetricWriter;
+        use imedge_app::targets::KnownTarget;
+        use imedge_domain::{Measurement, MetricKind, StreamPosition, metric_file};
+        use uuid::Uuid;
+        let dir =
+            std::env::temp_dir().join(format!("imedge-targets-changed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Uuid::from_u128(0x5707e);
+        let target = Uuid::from_u128(0x7a);
+        let address = "192.0.2.1:161";
+        let Some((stores, rrdtool)) = test_store(&dir, store) else {
+            return;
+        };
+        let measurement = |instance: &str, at: u64| Measurement {
+            metric: "if_traffic".into(),
+            target: address.parse().unwrap(),
+            instance: Some(instance.into()),
+            field: "ifInOctets".into(),
+            kind: MetricKind::Counter,
+            timestamp: std::time::UNIX_EPOCH + Duration::from_secs(at),
+            value: 1.0,
+        };
+        // A file written before the store reports, which the state store holds no record of.
+        stores.write(&[measurement("2", 1_795_290_001)]).unwrap();
+        // A file of the PHP node, named by the target's UUID.
+        let filename = "9a/9a3e51f077c24d8eb1a05c6d7e8f9012.rrd";
+        let data = Layout::of_store(&dir.join("store")).data();
+        std::fs::create_dir_all(data.join("9a")).unwrap();
+        let created = std::process::Command::new(&rrdtool)
+            .arg("create")
+            .arg(data.join(filename))
+            .args([
+                "-s",
+                "1",
+                "-b",
+                "1795287600",
+                "DS:ifInOctets:DERIVE:8640:0:U",
+            ])
+            .arg("RRA:AVERAGE:0.5:1:10")
+            .status()
+            .unwrap();
+        assert!(created.success());
+        let state: Arc<dyn StateStore> =
+            Arc::new(RedbStateStore::open(&dir.join("state.redb")).unwrap());
+        let identities = Identities::new(std::collections::HashMap::new());
+        let records = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
+        for s in stores.stores() {
+            s.report_to(records.clone());
+        }
+        let adopted = Entry {
+            uuid: Uuid::parse_str("9a3e51f0-77c2-4d8e-b1a0-5c6d7e8f9012").unwrap(),
+            filename: filename.into(),
+            instance: Instance {
+                device: target.to_string(),
+                metric: "if_traffic".into(),
+                instance: Some("1".into()),
+            },
+            tags: "[]".into(),
+            data_sources: vec![("ifInOctets".into(), "ifInOctets".into())],
+        };
+        assert_eq!(stores.stores()[0].adopt(vec![adopted]).unwrap(), 1);
+        let known = KnownTargets::new(state.clone(), identities);
+        known
+            .set_targets(vec![KnownTarget {
+                uuid: target,
+                target: address.parse().unwrap(),
+                credential: Uuid::from_u128(0xc),
+                health: imedge_app::Health::Pending,
+            }])
+            .unwrap();
+
+        targets_changed(&stores, &known);
+
+        assert_eq!(
+            stores.readdress(&[(target, address.into())]).unwrap(),
+            0,
+            "renamed"
+        );
+        let files = stores.stores()[0].files();
+        stores.write(&[measurement("1", 1_795_290_002)]).unwrap();
+        assert_eq!(
+            stores.stores()[0].files(),
+            files,
+            "written into the adopted file"
+        );
+        let reported: Vec<_> = state
+            .after(StreamPosition::ZERO, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.kind() == metric_file::FILE && c.target == target)
+            .collect();
+        assert_eq!(
+            reported.len(),
+            1,
+            "the unreported file, under the hub's UUID"
+        );
+        drop(stores);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // Verifies: ARC-roles-by-composition

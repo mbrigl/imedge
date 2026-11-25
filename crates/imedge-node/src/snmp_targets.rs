@@ -102,8 +102,9 @@ impl SnmpTargets {
     }
 
     /// Polls the targets by their plans until `stop` is set, measurements to `store`, events to
-    /// `sink`, and records to `inventory`; `changed` runs after the targets changed, such as to
-    /// report the RRD files of a target under its new UUID.
+    /// `sink`, and records to `inventory`; `changed` runs whenever the targets changed, the
+    /// first targets included, before they are polled, such as to report the RRD files of a
+    /// target under its new UUID.
     pub fn run(
         &self,
         store: &dyn MetricStore,
@@ -120,11 +121,11 @@ impl SnmpTargets {
             let mut unplanned = 0;
             while !stop.load(Ordering::Acquire) {
                 let generation = self.known.generation();
-                let due = seen != Some(generation)
+                let due = targets_new(seen, generation)
                     || (unplanned > 0 && planned_at.elapsed() >= REPLAN)
                     || contexts_at.elapsed() >= CONTEXTS;
                 if due {
-                    if seen.is_some_and(|g| g != generation) {
+                    if targets_new(seen, generation) {
                         changed();
                     }
                     seen = Some(generation);
@@ -277,6 +278,28 @@ impl PollCollector for Epoch {
     }
 }
 
+/// Whether the targets of `generation` are new to a schedule that saw `seen`: the first
+/// targets are, so that what follows a change of the targets, such as naming the RRD files
+/// adopted from a PHP node by the targets' addresses, also precedes their first poll.
+fn targets_new(seen: Option<u64>, generation: u64) -> bool {
+    seen != Some(generation)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The review of ticket 21, S5: the first targets count as changed, not only later ones.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn the_first_targets_are_new_and_so_is_each_later_generation() {
+        assert!(targets_new(None, 0));
+        assert!(targets_new(None, 3));
+        assert!(!targets_new(Some(3), 3));
+        assert!(targets_new(Some(3), 4));
+    }
 }
