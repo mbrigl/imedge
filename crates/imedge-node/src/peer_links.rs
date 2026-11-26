@@ -24,7 +24,7 @@ use imedge_adapter_pki::{
 };
 use imedge_app::management::MetricStoreInfo;
 use imedge_app::node::NodeInfo;
-use imedge_app::peer::{PeerIdentity, Role, Strict};
+use imedge_app::peer::{Access, PeerIdentity, Role, Strict};
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Request, Response};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::Value;
@@ -221,11 +221,19 @@ impl CompatNamespace {
 }
 
 impl Namespace for CompatNamespace {
-    fn methods(&self) -> Vec<String> {
+    fn methods(&self) -> Vec<(String, Access)> {
         CompatRpc::available_methods()
             .into_iter()
             .map(|(name, _)| name)
             .filter(|name| self.serves(name))
+            .map(|name| {
+                let access = if HUBS_ONLY.contains(&name.as_str()) {
+                    Access::OwnHubs
+                } else {
+                    Access::PeerRole
+                };
+                (name, access)
+            })
             .collect()
     }
 

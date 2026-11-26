@@ -9,17 +9,21 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use imedge_app::management::ChangeStream;
-use imedge_app::peer::PeerIdentity;
+use imedge_app::peer::{Access, PeerIdentity};
 use imedge_domain::{Change, StreamId, StreamPosition};
 use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::Translation;
-use crate::link::Namespace;
+use crate::link::{Namespace, listed};
 
 /// The method the hub calls.
 pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
+
+/// The method of the change stream with its access class: every peer of the peer role reads the
+/// stream, and only the node's own hubs move its floor (`StreamMethods::call_from`).
+pub const METHODS: &[(&str, Access)] = &[(STREAM_DB_CHANGES, Access::PeerRole)];
 
 /// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`.
 pub const ENTRIES_AT_MOST: usize = 10_000;
@@ -209,8 +213,8 @@ fn preceding(position: StreamPosition) -> Option<StreamPosition> {
 }
 
 impl Namespace for StreamMethods {
-    fn methods(&self) -> Vec<String> {
-        vec![STREAM_DB_CHANGES.to_owned()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        listed(METHODS)
     }
 
     /// A call of an unknown peer: its position moves no floor.

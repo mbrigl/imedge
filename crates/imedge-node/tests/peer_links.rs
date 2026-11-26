@@ -17,7 +17,7 @@ use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
 use imedge_adapter_pki::tls::{PeerVerifier, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::node::NodeInfo;
-use imedge_app::peer::{IdentityPolicy, Role, Roles};
+use imedge_app::peer::{Access, IdentityPolicy, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{Request, Response};
@@ -37,8 +37,8 @@ const D: Uuid = Uuid::from_u128(0xd4d4_d4d4_d4d4_4d4d_8d4d_d4d4_d4d4_d4d4);
 struct Admin;
 
 impl Namespace for Admin {
-    fn methods(&self) -> Vec<String> {
-        vec!["admin.echo".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("admin.echo".into(), Access::PeerRole)]
     }
 
     fn call(&self, request: &Request) -> Response {

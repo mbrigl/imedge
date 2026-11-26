@@ -31,7 +31,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{
-    CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity, Role,
+    Access, CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity,
+    Role,
 };
 use imedge_wire::codec::{BoundedNetstringCodec, NetstringCodec};
 use imedge_wire::jsonrpc::{
@@ -119,8 +120,11 @@ pub enum LinkError {
 
 /// The methods of a namespace, behind the role check.
 pub trait Namespace: Send + Sync {
-    /// The names of its methods, for `node.getAvailableMethods`.
-    fn methods(&self) -> Vec<String>;
+    /// The names of its methods, for `node.getAvailableMethods`, each with the access class its
+    /// adapter declares for it. A method of the class [`Access::OwnHubs`] is the namespace's to
+    /// refuse in [`Namespace::call_from`]; one of the class [`Access::Local`] is neither listed
+    /// nor offered by name.
+    fn methods(&self) -> Vec<(String, Access)>;
 
     /// The description of one of its methods for `node.getAvailableMethods`, in the PHP node's
     /// form; by default one that names the method alone.
@@ -189,8 +193,16 @@ impl Methods {
 
     /// Offers each method of `methods` by its name to the peers that hold `role`, before the
     /// namespace the method belongs to, whichever namespace is offered under that name.
+    ///
+    /// # Panics
+    /// When one of the methods is of the class [`Access::Local`], which no link may reach, or
+    /// belongs to a namespace granted to another role.
     pub fn offer_by_name(&mut self, role: Role, methods: Arc<dyn Namespace>) {
-        for method in methods.methods() {
+        for (method, access) in methods.methods() {
+            assert!(
+                access != Access::Local,
+                "{method}: a method of the local socket alone is offered over a link"
+            );
             match self.grants.required(&method) {
                 // The role is granted by namespace: a method offered by name keeps its
                 // namespace's role, so that offering it widens access to no other method.
@@ -217,7 +229,8 @@ impl Methods {
                 namespace
                     .methods()
                     .into_iter()
-                    .map(|name| {
+                    .filter(|(_, access)| *access != Access::Local)
+                    .map(|(name, _)| {
                         let description = namespace.describe(&name);
                         (name, description)
                     })
@@ -262,12 +275,39 @@ impl Methods {
 
 const AVAILABLE_METHODS: &str = "node.getAvailableMethods";
 
+/// The methods of [`NodeNamespace`], which the PHP hub calls first, each with its access class.
+const NODE_METHODS: &[(&str, Access)] = &[
+    ("node.getName", Access::PeerRole),
+    (AVAILABLE_METHODS, Access::PeerRole),
+];
+
+/// Every method the adapter offers over a link itself, each with its access class, as the
+/// adapter declares it beside the method (SEC-mtls-node-identity-roles §4). The routing message
+/// `node.getDirectlyConnectedNodes` is not among them: the link answers it to any peer, before the
+/// role check, as part of the mesh protocol.
+pub fn classes() -> Vec<(&'static str, Access)> {
+    NODE_METHODS
+        .iter()
+        .chain(crate::stream::METHODS)
+        .chain(crate::targets::METHODS)
+        .copied()
+        .collect()
+}
+
+/// The methods of a table of access classes, as [`Namespace::methods`] answers them.
+pub(crate) fn listed(classes: &[(&str, Access)]) -> Vec<(String, Access)> {
+    classes
+        .iter()
+        .map(|(name, access)| ((*name).to_owned(), *access))
+        .collect()
+}
+
 /// `node.getName` and `node.getAvailableMethods`; the latter the dispatcher answers.
 struct NodeNamespace(Arc<NodeInfo>);
 
 impl Namespace for NodeNamespace {
-    fn methods(&self) -> Vec<String> {
-        vec!["node.getName".into(), AVAILABLE_METHODS.into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        listed(NODE_METHODS)
     }
 
     fn call(&self, request: &Request) -> Response {

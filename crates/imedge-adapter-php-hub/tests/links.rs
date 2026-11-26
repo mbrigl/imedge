@@ -12,7 +12,7 @@ use imedge_adapter_php_hub::link::{
 use imedge_adapter_php_hub::mesh::DIRECTLY_CONNECTED_NODES;
 use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
-use imedge_app::peer::{PeerIdentity, Role, Roles};
+use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_wire::codec::NetstringCodec;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET};
@@ -28,8 +28,8 @@ const C: Uuid = Uuid::from_u128(0xc);
 struct Admin;
 
 impl Namespace for Admin {
-    fn methods(&self) -> Vec<String> {
-        vec!["admin.echo".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("admin.echo".into(), Access::PeerRole)]
     }
 
     fn call(&self, request: &Request) -> Response {
@@ -379,8 +379,8 @@ fn the_port_of_the_peer_links_calls_other_nodes_from_another_thread() {
 struct Store;
 
 impl Namespace for Store {
-    fn methods(&self) -> Vec<String> {
-        vec!["store.target".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("store.target".into(), Access::PeerRole)]
     }
 
     fn describe(&self, method: &str) -> Value {
@@ -535,8 +535,8 @@ async fn a_peer_that_takes_every_handler_does_not_starve_the_nodes_own_hub() {
 struct OtherNode;
 
 impl Namespace for OtherNode {
-    fn methods(&self) -> Vec<String> {
-        vec!["node.getName".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("node.getName".into(), Access::PeerRole)]
     }
 
     fn call(&self, request: &Request) -> Response {
@@ -696,8 +696,8 @@ async fn answer_routing(framed: &mut Framed<tokio::io::DuplexStream, NetstringCo
 struct Bulk(std::sync::Mutex<usize>, tokio::sync::Notify);
 
 impl Namespace for Bulk {
-    fn methods(&self) -> Vec<String> {
-        vec!["bulk.get".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("bulk.get".into(), Access::PeerRole)]
     }
 
     fn call(&self, request: &Request) -> Response {
@@ -787,4 +787,40 @@ async fn a_frame_beyond_the_bound_ends_the_link_before_its_payload() {
     let read = tokio::io::AsyncReadExt::read_to_end(peer.get_mut(), &mut rest);
     let read = tokio::time::timeout(std::time::Duration::from_secs(30), read).await;
     assert!(matches!(read, Ok(Ok(_))), "{read:?}");
+}
+
+/// A namespace that wrongly lists a method of the local socket alone.
+struct LocalOnly;
+
+impl Namespace for LocalOnly {
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![
+            ("local.read".into(), Access::PeerRole),
+            ("local.restart".into(), Access::Local),
+        ]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        request.answer(json!(true))
+    }
+}
+
+// Ticket 03 of the design revision of 2026-11-26: a method of the class `Local` reaches no link,
+// neither listed by `node.getAvailableMethods` nor offered by name.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn a_local_method_is_neither_listed_nor_offered_by_name() {
+    let (a, b) = (node(A), node(B));
+    a.offer("local", Role::Peer, Arc::new(LocalOnly));
+    join(&a, &b, &[Role::Peer]).await;
+    let available = b.call(A, "node.getAvailableMethods", Value::Null).await;
+    let available = available.unwrap().unwrap();
+    assert!(available.get("local.read").is_some(), "{available}");
+    assert!(available.get("local.restart").is_none(), "{available}");
+    let offered = std::panic::catch_unwind(|| {
+        Methods::default().offer_by_name(Role::Peer, Arc::new(LocalOnly));
+    });
+    let why = offered.unwrap_err();
+    let why = why.downcast_ref::<String>().unwrap();
+    assert!(why.contains("local.restart"), "{why}");
 }

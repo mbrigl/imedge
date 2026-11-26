@@ -24,7 +24,7 @@ use imedge_adapter_php_hub::mesh::{self, DIRECTLY_CONNECTED_NODES};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::CertificateReader;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, new_key};
-use imedge_app::peer::Role;
+use imedge_app::peer::{Access, Role};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, Request, Response, TARGET};
 use imedge_wire::netstring::{frame, unframe};
@@ -61,8 +61,11 @@ fn signed_by_the_hub(request: &str) -> String {
 struct Noted(Arc<Mutex<Vec<String>>>);
 
 impl Namespace for Noted {
-    fn methods(&self) -> Vec<String> {
-        vec!["node.getName".into(), "node.getAvailableMethods".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![
+            ("node.getName".into(), Access::PeerRole),
+            ("node.getAvailableMethods".into(), Access::PeerRole),
+        ]
     }
 
     fn call(&self, request: &Request) -> Response {

@@ -12,17 +12,23 @@
 use std::sync::Arc;
 
 use imedge_app::inventory::Health;
-use imedge_app::peer::PeerIdentity;
+use imedge_app::peer::{Access, PeerIdentity};
 use imedge_app::snmp::{AuthProtocol, PrivProtocol, Secret, Security, SnmpCredential};
 use imedge_app::targets::{KnownTarget, KnownTargets, NamedCredential};
 use imedge_wire::jsonrpc::{METHOD_FAILED, Request, Response};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::link::{CALL_REFUSED, Namespace};
+use crate::link::{CALL_REFUSED, Namespace, listed};
 
 pub const SET_CREDENTIALS: &str = "snmp.setCredentials";
 pub const SET_KNOWN_TARGETS: &str = "snmp.setKnownTargets";
+
+/// The two methods with their access class: the node's own hubs' alone.
+pub const METHODS: &[(&str, Access)] = &[
+    (SET_CREDENTIALS, Access::OwnHubs),
+    (SET_KNOWN_TARGETS, Access::OwnHubs),
+];
 
 /// The handlers of the two methods, for the node's own hubs `hubs`.
 pub struct TargetMethods {
@@ -83,8 +89,8 @@ impl TargetMethods {
 }
 
 impl Namespace for TargetMethods {
-    fn methods(&self) -> Vec<String> {
-        vec![SET_CREDENTIALS.to_owned(), SET_KNOWN_TARGETS.to_owned()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        listed(METHODS)
     }
 
     /// A call of an unknown peer, which is not one of the node's own hubs.
@@ -93,7 +99,11 @@ impl Namespace for TargetMethods {
     }
 
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        if !self.hubs.contains(&peer.node) {
+        let admitted = METHODS
+            .iter()
+            .find(|(name, _)| *name == request.method)
+            .is_some_and(|(_, access)| access.admits(peer, &self.hubs));
+        if !admitted {
             return refused(request, &peer.node.to_string());
         }
         match self.answer(request) {
