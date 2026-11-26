@@ -20,6 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use imedge_app::ports::StateStore;
 use imedge_domain::{
     Change, ChangeAction, FieldValue, Fields, InventoryRecord, RecordUpdate, StreamPosition,
+    metric_file,
 };
 use redb::{
     Database, ReadTransaction, ReadableDatabase, ReadableTable, ReadableTableMetadata,
@@ -44,7 +45,7 @@ pub const FORMAT: (u64, u64) = (1, 0);
 pub const FLOOR_AHEAD_MS: u64 = 60_000;
 
 /// The most entries the stream keeps, as the PHP node's Redis stream does (`MAXLEN ~ 500000`);
-/// the oldest go first.
+/// the oldest go first, but those of the definitions of RRD files, which stay.
 pub const MAX_ENTRIES: u64 = 500_000;
 
 /// How far the stream may grow beyond [`MAX_ENTRIES`] before it is trimmed, so that a trim
@@ -412,11 +413,36 @@ fn write(txn: &WriteTransaction, update: &RecordUpdate, keep: u64) -> io::Result
     }
     let length = stream.len().map_err(io_error)?;
     if length > keep + (keep / 50).min(TRIM_SLACK) {
-        for _ in keep..length {
-            stream.pop_first().map_err(io_error)?;
-        }
+        trim(&mut stream, length - keep)?;
     }
     Ok(changes)
+}
+
+/// Removes the `count` oldest entries of the stream but those of the node's own records
+/// ([`metric_file::DEFINITIONS`]): the definitions of RRD files, which are written once, never
+/// change, and are named by the files after them, so that a reader of the stream from its start
+/// finds each definition before the files that name it.
+fn trim(stream: &mut redb::Table<(u64, u64), &[u8]>, count: u64) -> io::Result<()> {
+    /// The owner of a stored change, read without the rest of it.
+    #[derive(Deserialize)]
+    struct Owner {
+        target: Uuid,
+    }
+    let mut trimmed = Vec::new();
+    for entry in stream.iter().map_err(io_error)? {
+        if trimmed.len() as u64 >= count {
+            break;
+        }
+        let (key, value) = entry.map_err(io_error)?;
+        let owner: Owner = serde_json::from_slice(value.value()).map_err(corrupt)?;
+        if owner.target != metric_file::DEFINITIONS {
+            trimmed.push(key.value());
+        }
+    }
+    for key in trimmed {
+        stream.remove(key).map_err(io_error)?;
+    }
+    Ok(())
 }
 
 fn now_ms() -> u64 {

@@ -276,6 +276,49 @@ fn the_oldest_entries_go_beyond_the_limit() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// Ticket 37: a trim keeps the entries of the node's own records, the definitions of RRD files,
+// which are written once and named by every later file, so that a reader of the stream from its
+// start finds them before those files; every other old entry goes.
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn a_trim_keeps_the_entries_of_the_definitions() {
+    let dir = dir("trim-definitions");
+    let store = RedbStateStore::open(&dir.join("state.redb"))
+        .unwrap()
+        .keeping(50);
+    let definition = InventoryRecord {
+        kind: "data_source_list".into(),
+        key: vec![("definition".into(), FieldValue::Text("ds".into()))],
+        fields: vec![],
+    };
+    let definitions = RecordUpdate {
+        target: imedge_domain::metric_file::DEFINITIONS,
+        scenario: imedge_domain::metric_file::DEFINITIONS,
+        records: vec![definition],
+        complete: Vec::new(),
+        removed: Vec::new(),
+    };
+    let first = store.apply(&definitions).unwrap()[0].position;
+    let target = Uuid::from_u128(1);
+    for i in 0..200 {
+        let state = if i % 2 == 0 { "up" } else { "down" };
+        store
+            .apply(&walk(target, vec![interface(1, state)]))
+            .unwrap();
+    }
+    let kept = store.after(StreamPosition::ZERO, 1_000).unwrap();
+    assert!(kept.len() <= 52, "{}", kept.len());
+    assert_eq!(kept[0].position, first, "the definition stays first");
+    assert_eq!(kept[0].target, imedge_domain::metric_file::DEFINITIONS);
+    assert!(kept[1..].iter().all(|c| c.target == target));
+    assert_eq!(
+        kept.last(),
+        store.before(StreamPosition::MAX, 1).unwrap().first(),
+        "the newest entries stay"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The writer of `no_acknowledged_change_is_lost_when_the_process_is_killed`: run as a process of
 /// its own, it applies polls with a new record each and prints the position of each change once
 /// `apply` returned it.
