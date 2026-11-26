@@ -1,8 +1,12 @@
 # Cisco devices running IOS-XE: Catalyst 9000, ISR 4000, ASR 1000, and Catalyst 8000. Their
 # product object identifiers lie below ciscoProducts like those of IOS, so the sysDescr tells
-# them apart. The patterns are a recollection of how IOS-XE names itself, not read from a device:
-# IOS-XE, IOS XE, or IOSXE, and the image name X86_64_LINUX_IOSD of ISR 4000 and ASR 1000 on
-# 16.x, whose sysDescr may not name IOS-XE at all.
+# them apart. The patterns are IOS-XE, IOS XE, or IOSXE, and the image name X86_64_LINUX_IOSD,
+# since the sysDescr of 16.x and 17.x need not name IOS-XE at all: Datadog's public walk of an
+# ASR 1001-X says 'ASR1000 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.6.4', a Catalyst
+# 9000 on 17.12.1 names its image CAT9K_IOSXE, and only 3.x images say IOS-XE Software
+# (provisional answers 1 and 2). A device of another image whose sysDescr matches none falls to
+# cisco-ios, which offers the same scenarios and variants, though not the limit of 25 rows
+# (ticket 34; the image names of ARM platforms such as the ISR 1000 wait for ticket 27).
 # Ticket 34, on a public source only until ticket 27: Cisco's support lists of IOS-XE name
 # CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer 14), so cisco-bfd-sessions runs where
 # bfd-sessions finds nothing.

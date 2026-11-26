@@ -5,6 +5,9 @@
 # community names a VLAN context as community@vlan, as Cisco's document 40367 on SNMP community
 # string indexing shows (https://www.cisco.com/c/en/us/support/docs/ip/
 # simple-network-management-protocol-snmp/40367-camsnmp40367.html).
+# Ticket 34: an IOS-XE 17 device whose sysDescr matches none of the patterns of cisco-ios-xe
+# lands here, so the list of BGP variants starts with cisco-bgp-vrf-peers as that profile's does,
+# and every scenario of cisco-ios-xe runs where its probe answers.
 # Ticket 34, on a public source only until ticket 27: Cisco's support lists and its BFD MIB
 # feature name CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer 10), so cisco-bfd-sessions
 # runs where bfd-sessions finds nothing.
@@ -25,7 +28,7 @@ scenarios = [
 variants = [
   ["interface-traffic", "interface-traffic-32"],
   ["cisco-process-cpu", "cisco-cpu"],
-  ["cisco-bgp-peers", "bgp-peers"],
+  ["cisco-bgp-vrf-peers", "cisco-bgp-peers", "bgp-peers"],
   ["cisco-bgp-address-families"],
   ["mpls-l3vpn-vrfs", "cisco-vrfs"],
   ["mpls-l3vpn-vrf-interfaces", "cisco-vrf-interfaces"],

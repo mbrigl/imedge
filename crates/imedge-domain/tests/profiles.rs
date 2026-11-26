@@ -78,6 +78,49 @@ fn each_target_gets_its_most_specific_profile_and_one_without_a_match_the_generi
     );
 }
 
+/// IOS-XE 17 need not name IOS-XE in its sysDescr: the image name selects cisco-ios-xe, an IOS
+/// image keeps cisco-ios, and an IOS-XE device whose image name no pattern knows lands on
+/// cisco-ios, which offers every scenario of cisco-ios-xe (ticket 34). The sysDescr of the
+/// ASR 1001-X is that of Datadog's public walk; the IOS one is made up.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn an_ios_xe_17_router_that_does_not_name_ios_xe_runs_the_ios_xe_scenarios() {
+    assert_eq!(
+        classify(
+            "1.3.6.1.4.1.9.1.1861",
+            "Cisco IOS Software [Bengaluru], ASR1000 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), \
+             Version 17.6.4, RELEASE SOFTWARE (fc1)"
+        ),
+        "cisco-ios-xe"
+    );
+    assert_eq!(
+        classify(
+            "1.3.6.1.4.1.9.1.2494",
+            "Cisco IOS Software [Dublin], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.12.1"
+        ),
+        "cisco-ios-xe"
+    );
+    assert_eq!(
+        classify(
+            "1.3.6.1.4.1.9.1.1208",
+            "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E8"
+        ),
+        "cisco-ios"
+    );
+    let offered = |name: &str| {
+        let profile = Profiles::embedded().get(name).unwrap();
+        let mut all = profile.select(&profile.probes());
+        all.extend(profile.variants.iter().flatten().map(|v| v.scenario.clone()));
+        all.sort();
+        all.dedup();
+        all
+    };
+    let ios = offered("cisco-ios");
+    for scenario in offered("cisco-ios-xe") {
+        assert!(ios.contains(&scenario), "cisco-ios lacks {scenario}");
+    }
+}
+
 // Verifies: ARC-protocol-neutral-scenarios
 #[test]
 fn a_probe_picks_the_variant_whose_table_the_target_answers() {
@@ -101,6 +144,7 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
     let mut expected = vec![hc.clone(), low.clone(), process.clone(), old.clone()];
     expected.extend(
         [
+            "cisco-bgp-vrf-peers",
             "cisco-bgp-peers",
             "bgp-peers",
             "cisco-bgp-address-families",
