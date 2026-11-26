@@ -206,9 +206,12 @@ impl Inventory {
                 .is_none_or(|health| health == Health::Reachable)
     }
 
-    /// Applies what one poll of `scenario` found on `target`: its records go to the state store,
-    /// and a health scenario that got no answer records the target as failing. Returns the
-    /// changes the state store wrote.
+    /// Applies what one poll of `scenario` found on `target`, whose answer was `answer`: its
+    /// records go to the state store, and a health scenario that got no answer records the
+    /// target as failing. Only a whole answer deletes the records of a table the poll did not
+    /// yield ([`Scenario::complete`]); a partial answer, such as one with a context that timed
+    /// out or a walk cut short, creates and updates the records it yields and deletes none, since
+    /// absence is no answer. Returns the changes the state store wrote.
     ///
     /// # Errors
     /// When the state store failed; the poll's records are then not stored.
@@ -217,6 +220,7 @@ impl Inventory {
         scenario: &Scenario,
         target: Target,
         raw: &RawValues,
+        answer: Answer,
     ) -> io::Result<Vec<Change>> {
         let mut records = scenario.records(raw);
         if scenario.is_health() {
@@ -239,7 +243,11 @@ impl Inventory {
         let update = RecordUpdate {
             target: self.uuid(&target),
             scenario: scenario.uuid,
-            complete: scenario.complete(&records),
+            complete: if answer.is_whole() {
+                scenario.complete(&records)
+            } else {
+                Vec::new()
+            },
             records,
             removed: Vec::new(),
         };
@@ -536,7 +544,11 @@ pub(crate) mod tests {
         let store = Arc::new(MemoryStore::default());
         let inventory = Inventory::new(store.clone(), HashMap::new());
         let status = with_target("interface-status");
-        let apply = |raw: &RawValues| inventory.apply(&status, target(), raw).unwrap();
+        let apply = |raw: &RawValues| {
+            inventory
+                .apply(&status, target(), raw, Answer::Whole)
+                .unwrap()
+        };
         let created = apply(&interfaces(&[(1, 1), (2, 1)]));
         assert_eq!(created.len(), 2);
         assert!(created.iter().all(|c| c.action == ChangeAction::Create));
@@ -602,7 +614,12 @@ pub(crate) mod tests {
         // Interface 1 went down, interface 2 stays, interface 3 is gone: the poll updates the
         // first, confirms the second, and deletes nothing, though the table is complete.
         let polled = inventory
-            .apply(&status, target(), &interfaces(&[(1, 2), (2, 1)]))
+            .apply(
+                &status,
+                target(),
+                &interfaces(&[(1, 2), (2, 1)]),
+                Answer::Whole,
+            )
             .unwrap();
         assert_eq!(
             actions(&polled),
@@ -664,7 +681,7 @@ pub(crate) mod tests {
         );
         // The confirmed interface goes as any record does.
         let gone = inventory
-            .apply(&status, target(), &interfaces(&[(1, 2)]))
+            .apply(&status, target(), &interfaces(&[(1, 2)]), Answer::Whole)
             .unwrap();
         assert_eq!(
             actions(&gone),
@@ -685,7 +702,9 @@ pub(crate) mod tests {
         assert_eq!(inventory.health(&target()), Some(Health::Pending));
         assert!(inventory.polls(&system, &target()));
         assert!(!inventory.polls(&status, &target()), "pending");
-        let reached = inventory.apply(&system, target(), &system_raw()).unwrap();
+        let reached = inventory
+            .apply(&system, target(), &system_raw(), Answer::Whole)
+            .unwrap();
         assert_eq!(
             actions(&reached),
             [
@@ -695,7 +714,9 @@ pub(crate) mod tests {
         );
         assert!(inventory.polls(&status, &target()));
         // No answer: the target fails, its records stay, and only the health scenario polls it.
-        let failed = inventory.apply(&system, target(), &Vec::new()).unwrap();
+        let failed = inventory
+            .apply(&system, target(), &Vec::new(), Answer::None)
+            .unwrap();
         assert_eq!(
             actions(&failed),
             [(ChangeAction::Update, "target_health".into())]
@@ -703,7 +724,7 @@ pub(crate) mod tests {
         assert!(!inventory.polls(&status, &target()));
         assert!(
             inventory
-                .apply(&system, target(), &Vec::new())
+                .apply(&system, target(), &Vec::new(), Answer::None)
                 .unwrap()
                 .is_empty()
         );

@@ -77,7 +77,7 @@ pub fn poll_targets(
     store.store(measurements);
     if let Some(inventory) = inventory {
         for ((target, raw), answer) in targets.iter().zip(&raw).zip(answers) {
-            let mut applied = inventory.apply(scenario, *target, raw).map(|_| ());
+            let mut applied = inventory.apply(scenario, *target, raw, answer).map(|_| ());
             if applied.is_ok() {
                 applied = inventory.answered(scenario, *target, answer).map(|_| ());
             }

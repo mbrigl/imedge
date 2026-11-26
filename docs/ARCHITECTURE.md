@@ -129,7 +129,8 @@ golden path and the test pattern an agent copies from are named here.
   delete a target's unconfirmed records once every scenario of the target's plan got its whole
   answer (`expect_polls`, `answered`, and the collectors' `poll_answered`), typed as `Answer`
   (`answer.rs`): whole, partial, or none, the answers of a target's parts joined by one rule,
-  whole only where every part is; the use case
+  whole only where every part is; only a whole answer deletes the records of a table that a poll
+  did not yield, and a partial one creates and updates what it yields; the use case
   `MetricFileRecords`
   (`metric_files.rs`), which hands the state store the records of the files a metric store
   created and removes the record of a file it deleted, the store standing where a scenario stands

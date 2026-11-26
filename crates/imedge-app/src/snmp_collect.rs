@@ -694,6 +694,10 @@ mod tests {
         named: Mutex<Vec<String>>,
         /// The context that does not answer, if any.
         silent: Mutex<Option<String>>,
+        /// Whether the default context holds a second peer of the global table.
+        second: bool,
+        /// Whether a walk does not advance past the first row of a column, so that it is cut.
+        stuck: Mutex<bool>,
     }
 
     const STATE: &str = "1.3.6.1.2.1.15.3.1.2";
@@ -764,8 +768,26 @@ mod tests {
                     if self.silent.lock().unwrap().as_deref() == Some(context.as_str()) {
                         return Err(SnmpError::Timeout { target: t.address });
                     }
-                    let objects = Router::objects(&context);
+                    let mut objects = Router::objects(&context);
+                    if self.second && context.is_empty() {
+                        objects.extend([
+                            (oid(&format!("{STATE}.198.51.100.2")), SnmpValue::Integer(6)),
+                            (
+                                oid(&format!("{REMOTE_AS}.198.51.100.2")),
+                                SnmpValue::Integer(64502),
+                            ),
+                        ]);
+                        objects.sort_by(|a, b| a.0.cmp(&b.0));
+                    }
+                    let stuck = *self.stuck.lock().unwrap();
                     let after = |from: &Oid| {
+                        if stuck && objects.iter().any(|(o, _)| o == from) {
+                            // The row asked after comes again: the walk does not advance.
+                            return VarBind {
+                                oid: from.clone(),
+                                value: SnmpValue::Integer(6),
+                            };
+                        }
                         objects.iter().find(|(o, _)| o > from).map_or_else(
                             || VarBind {
                                 oid: from.clone(),
@@ -812,6 +834,8 @@ mod tests {
         let port = Arc::new(Router {
             named: Mutex::new(Vec::new()),
             silent: Mutex::new(None),
+            second: false,
+            stuck: Mutex::new(false),
         });
         let credentials = HashMap::from([(router, Arc::new(credential))]);
         let quirks = HashMap::from([(router, quirks)]);
@@ -880,6 +904,8 @@ mod tests {
         let port = Arc::new(Router {
             named: Mutex::new(Vec::new()),
             silent: Mutex::new(None),
+            second: false,
+            stuck: Mutex::new(false),
         });
         let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
         let credentials = HashMap::from([(router, Arc::new(v3))]);
@@ -958,6 +984,104 @@ mod tests {
                 .all(|c| c.action != imedge_domain::ChangeAction::Delete),
             "{stream:?}"
         );
+    }
+
+    /// The router's BGP peers polled once through `poll_targets` into `inventory`, as the node
+    /// polls them; returns the changes the poll wrote to the change stream.
+    fn poll_peers(
+        collector: &SnmpPollCollector,
+        router: Target,
+        inventory: &crate::Inventory,
+        store: &crate::inventory::tests::MemoryStore,
+    ) -> Vec<imedge_domain::Change> {
+        let mut peers = imedge_domain::Scenario::defined("bgp-peers").unwrap();
+        peers.source.targets = vec![router];
+        let before = store.stream.lock().unwrap().len();
+        crate::collect::poll_targets(
+            &peers,
+            &[router],
+            collector,
+            &crate::MetricQueue::new(10),
+            &NoEvents,
+            &Mutex::new(imedge_domain::EventState::default()),
+            Some(inventory),
+        )
+        .unwrap();
+        store.stream.lock().unwrap()[before..].to_vec()
+    }
+
+    // The review of ticket 01 of the design revision of 2026-11-26: a partial answer deletes
+    // no record a whole poll confirmed. The RED peer, created by a whole poll, stays when the
+    // context vrf-red times out, and the change stream carries nothing of it, so the hub keeps
+    // its row rather than deleting it and creating it again at the next whole poll.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn a_confirmed_record_of_a_context_that_times_out_is_kept() {
+        use imedge_domain::Scenario;
+        let router: Target = "192.0.2.10:161".parse().unwrap();
+        let port = Arc::new(Router {
+            named: Mutex::new(Vec::new()),
+            silent: Mutex::new(None),
+            second: false,
+            stuck: Mutex::new(false),
+        });
+        let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
+        let credentials = HashMap::from([(router, Arc::new(v3))]);
+        let mapping = Scenario::defined("cisco-context-mapping").unwrap();
+        let raw = SnmpPollCollector::new(
+            Arc::clone(&port) as Arc<dyn SnmpPort>,
+            credentials.clone(),
+            10,
+        )
+        .poll(&mapping.source.request, &[router])
+        .unwrap();
+        let contexts = SnmpContext::named_by(&mapping.records(&raw[0]));
+        let collector =
+            SnmpPollCollector::new(Arc::clone(&port) as Arc<dyn SnmpPort>, credentials, 10)
+                .with_contexts(HashMap::from([(router, contexts)]));
+        let store = Arc::new(crate::inventory::tests::MemoryStore::default());
+        let inventory = crate::Inventory::new(store.clone(), HashMap::new());
+
+        let created = poll_peers(&collector, router, &inventory, &store);
+        assert_eq!(created.len(), 3, "the global, BLUE, and RED peers");
+        *port.silent.lock().unwrap() = Some("vrf-red".into());
+        let partial = poll_peers(&collector, router, &inventory, &store);
+        assert!(partial.is_empty(), "{partial:?}");
+        *port.silent.lock().unwrap() = None;
+        let whole = poll_peers(&collector, router, &inventory, &store);
+        assert!(whole.is_empty(), "no create again: {whole:?}");
+    }
+
+    // The review of ticket 01 of the design revision of 2026-11-26: a walk cut short keeps the
+    // records a whole poll confirmed behind the cut, and the change stream carries nothing of
+    // them.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn a_confirmed_record_behind_a_cut_walk_is_kept() {
+        let router: Target = "192.0.2.10:161".parse().unwrap();
+        let port = Arc::new(Router {
+            named: Mutex::new(Vec::new()),
+            silent: Mutex::new(None),
+            second: true,
+            stuck: Mutex::new(false),
+        });
+        let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
+        let collector = SnmpPollCollector::new(
+            Arc::clone(&port) as Arc<dyn SnmpPort>,
+            HashMap::from([(router, Arc::new(v3))]),
+            1,
+        );
+        let store = Arc::new(crate::inventory::tests::MemoryStore::default());
+        let inventory = crate::Inventory::new(store.clone(), HashMap::new());
+
+        let created = poll_peers(&collector, router, &inventory, &store);
+        assert_eq!(created.len(), 2, "two peers of the global table");
+        *port.stuck.lock().unwrap() = true;
+        let cut = poll_peers(&collector, router, &inventory, &store);
+        assert!(cut.is_empty(), "{cut:?}");
+        *port.stuck.lock().unwrap() = false;
+        let whole = poll_peers(&collector, router, &inventory, &store);
+        assert!(whole.is_empty(), "no create again: {whole:?}");
     }
 
     /// An event sink that drops what it gets.

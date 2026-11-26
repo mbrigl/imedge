@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use imedge_adapter_php_hub::stream::StreamMethods;
 use imedge_adapter_store::RedbStateStore;
-use imedge_app::Inventory;
 use imedge_app::management::ChangeStream;
 use imedge_app::ports::StateStore;
+use imedge_app::{Answer, Inventory};
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{Request, Scenario, Target};
 use serde_json::Value;
@@ -138,11 +138,10 @@ fn a_sequence_of_walks_yields_the_entries_of_the_php_node() {
                     unreachable!()
                 };
                 // A target that does not answer yields no raw value.
-                let raw = walked
-                    .as_ref()
-                    .map(|w| w.answer(request))
-                    .unwrap_or_default();
-                inventory.apply(scenario, target, &raw).unwrap();
+                let (raw, answer) = walked.as_ref().map_or((Vec::new(), Answer::None), |w| {
+                    (w.answer(request), Answer::Whole)
+                });
+                inventory.apply(scenario, target, &raw, answer).unwrap();
             }
         }
         let changes = ChangeStream::new(store).identifying([target_uuid]);

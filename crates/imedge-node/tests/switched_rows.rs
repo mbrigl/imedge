@@ -256,7 +256,7 @@ fn a_switched_node_brings_the_hub_to_the_device_and_a_silent_target_keeps_its_ro
             if !inventory.polls(scenario, &target) {
                 continue;
             }
-            inventory.apply(scenario, target, &raw).unwrap();
+            inventory.apply(scenario, target, &raw, answer).unwrap();
             inventory.answered(scenario, target, answer).unwrap();
         }
     };
