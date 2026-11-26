@@ -99,6 +99,17 @@ impl<S: EventSink> EventSink for CountingSink<S> {
         self.inner.poll_failed(scenario, error);
     }
 
+    /// A skip counts as a failed poll, as each did before it was reported once, so that the
+    /// stats line still tells a saturated node.
+    fn poll_skipped(&self, scenario: &str) {
+        self.failures.fetch_add(1, Ordering::Relaxed);
+        self.inner.poll_skipped(scenario);
+    }
+
+    fn slot_caught_up(&self, scenario: &str, slot: usize, skipped: u64) {
+        self.inner.slot_caught_up(scenario, slot, skipped);
+    }
+
     fn polled(&self, _scenario: &str, targets: usize) {
         self.polls.fetch_add(targets as u64, Ordering::Relaxed);
     }
@@ -607,6 +618,27 @@ mod tests {
     use super::*;
 
     // The review of ticket 31: a failed report of RRD files is tried again while the node runs.
+    // The benchmark judges a saturated node by poll_failures, which counted every skipped poll
+    // before a slot that falls behind was reported once.
+    #[test]
+    fn every_skipped_poll_counts_as_a_failure_in_the_stats() {
+        let sink = CountingSink {
+            inner: JournalEvents::new(Vec::new()),
+            polls: AtomicU64::new(0),
+            failures: AtomicU64::new(0),
+        };
+        sink.poll_failed(
+            "system-info",
+            &std::io::Error::other("the poll of slot 3 still runs"),
+        );
+        for _ in 0..359 {
+            sink.poll_skipped("system-info");
+        }
+        assert_eq!(sink.failures.load(Ordering::Relaxed), 360);
+        let journal = String::from_utf8(sink.inner.into_inner()).unwrap();
+        assert_eq!(journal.lines().count(), 1, "{journal}");
+    }
+
     #[test]
     fn a_task_runs_every_interval_until_the_node_stops() {
         let interval = Duration::from_millis(50);

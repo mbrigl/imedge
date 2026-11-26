@@ -122,8 +122,6 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
 - The PHP hub of the analysed commits ships no credential once its database has migration 15
   ([backlog](docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md)), for PHP and Rust
   nodes alike.
-- A target that does not answer logs a busy slot at every poll
-  ([backlog](docs/backlog/silent-target-reports-a-busy-slot-every-poll.md)).
 - The node keeps the hub's credentials in memory only; it polls nothing after a restart until the
   hub has connected and handed them over again.
 - After a rollback the PHP node does not know the RRD files the Rust node created for instances

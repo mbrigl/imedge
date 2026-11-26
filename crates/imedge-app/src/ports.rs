@@ -70,6 +70,14 @@ pub trait EventSink: Send + Sync {
 
     /// Reports that a poll of the scenario completed for `targets` targets.
     fn polled(&self, _scenario: &str, _targets: usize) {}
+
+    /// Reports a poll of the scenario skipped because the slot's poll still ran, beyond the one
+    /// reported by [`EventSink::poll_failed`] as the slot fell behind: each skip, once.
+    fn poll_skipped(&self, _scenario: &str) {}
+
+    /// Reports that the polls of a slot of the scenario end within its interval again, after
+    /// `skipped` of them were skipped because the slot's poll still ran.
+    fn slot_caught_up(&self, _scenario: &str, _slot: usize, _skipped: u64) {}
 }
 
 /// The SNMP port: the read operations of SNMP on many targets at once, and the probe of
