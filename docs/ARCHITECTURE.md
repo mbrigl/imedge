@@ -389,15 +389,22 @@ golden path and the test pattern an agent copies from are named here.
   command `rpc`, as the PHP node's, calls a method of the running node, or through it of another
   node, over the local socket, or over one `--socket` names without reading the configuration.
   The composition root builds the node's `NodeInfo` once and hands it
-  to the compat RPC and to the PHP-hub adapter's methods. `serve_compat` wraps the compat RPC's
-  handlers of the methods of `OVER_LINKS`, an allow-list over `node`, `metrics`, `rrd`,
-  `metricStore`, and `snmp`, as namespaces of the mesh under the peer role, the role the PHP hub
-  holds. The methods of `HUBS_ONLY`, which change a metric store or the node's SNMP state, answer
-  only the peers of `[mesh.peers]`; so do the hub's `snmp.setCredentials` and
-  `snmp.setKnownTargets`, which the PHP-hub adapter serves by name beside the namespace `snmp`
-  (`Mesh::serve_snmp_targets`). Of the hub's credentials it takes each row it can use and answers
-  `true`; it logs each other row by its credential's UUID and the reason, and polls no target that
-  names it, so that the hub goes on to send the targets.
+  to the compat RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries
+  its access class (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone;
+  `PeerRole`, over a link to every peer of the peer role; or `OwnHubs`, over a link to the peers
+  of `[mesh.peers]` alone. The compat RPC declares the classes of its methods in their tables
+  (`CompatRpc::classes`), the PHP-hub adapter those of its own (`link::classes`), and the
+  composition root keeps no list. `serve_compat` wraps the compat RPC's handlers of the methods
+  that are not `Local`, over `node`, `metrics`, `rrd`, `metricStore`, and `snmp`, as namespaces of
+  the mesh under the peer role, the role the PHP hub holds. Its methods of the class `OwnHubs`,
+  which change a metric store or the node's SNMP state, answer only the peers of `[mesh.peers]`;
+  so do the hub's `snmp.setCredentials` and `snmp.setKnownTargets`, which the PHP-hub adapter
+  serves by name beside the namespace `snmp` (`Mesh::serve_snmp_targets`). Of the hub's
+  credentials it takes each row it can use and answers `true`; it logs each other row by its
+  credential's UUID and the reason, and polls no target that names it, so that the hub goes on to
+  send the targets. The structural test `crates/imedge-node/tests/access_classes.rs` fails on a
+  method the adapters answer without a class, and on a method whose class differs from its frozen
+  table.
   It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
   node and its graphs through the hub. It opens the state store at `[node] state` and hands its
   change stream to the PHP-hub adapter and to the compat RPC, which shows it through

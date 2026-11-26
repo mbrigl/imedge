@@ -146,65 +146,10 @@ pub fn link_tls(
     peer_tls_with(crypto_provider(), &domains, chain, key).map_err(|e| e.to_string())
 }
 
-/// The methods of the compat RPC that the peer links serve, those Icinga Web 2 calls through the
-/// hub. A method the compat RPC gains later, such as an administrative one, reaches the links only
-/// once it is named here.
-pub const OVER_LINKS: &[&str] = &[
-    "node.getIdentifier",
-    "node.getName",
-    "node.getUuid",
-    "node.getAvailableMethods",
-    "node.getFeatures",
-    "node.getConnections",
-    "node.getDbStream",
-    "node.getSettings",
-    "node.listListeners",
-    "metrics.getStores",
-    "rrd.pending",
-    "rrd.first",
-    "rrd.last",
-    "rrd.graph",
-    "rrd.data",
-    "rrd.calculate",
-    "rrd.flush",
-    "rrd.forget",
-    "rrd.flushAndForget",
-    "rrd.delete",
-    "metricStore.getFilesScheduledForDeletion",
-    "metricStore.scheduleForDeletion",
-    "snmp.getKnownTargetsHealth",
-    "snmp.getScenarioDefinitions",
-    "snmp.scenario",
-    "snmp.scenarioObject",
-    "snmp.walk",
-    "snmp.getDiscoveryJobs",
-    "snmp.getDiscoveryJobResults",
-    "snmp.streamDiscoveryJobResults",
-    "snmp.triggerScenario",
-    "snmp.scanRanges",
-    "snmp.stopDiscoveryJob",
-    "snmp.deleteDiscoveryJobResults",
-];
-
-/// The methods of [`OVER_LINKS`] that change a metric store or the node's state: over a link,
-/// only the node's own hubs, the peers of `[mesh.peers]`, may call them (the maintainer,
-/// 2026-11-24, for the metric stores; the dispatcher of ticket 12 for the snmp methods, beside
-/// which the PHP-hub adapter serves the hub's own calls for credentials and targets alike). Icinga
-/// Web 2 reaches them through its hub.
-pub const HUBS_ONLY: &[&str] = &[
-    "rrd.flush",
-    "rrd.forget",
-    "rrd.flushAndForget",
-    "rrd.delete",
-    "metricStore.scheduleForDeletion",
-    "snmp.triggerScenario",
-    "snmp.scanRanges",
-    "snmp.stopDiscoveryJob",
-    "snmp.deleteDiscoveryJobResults",
-];
-
-/// The handlers of one namespace of the compat RPC, as a namespace of the mesh: the methods of
-/// [`OVER_LINKS`] in it, those of [`HUBS_ONLY`] to `hubs` alone.
+/// The handlers of one namespace of the compat RPC, as a namespace of the mesh: its methods of
+/// the class [`Access::PeerRole`] to every peer of the peer role, those of [`Access::OwnHubs`] to
+/// `hubs` alone, and none of [`Access::Local`]. The compat RPC declares each method's class; a
+/// method it gains later, such as an administrative one, reaches the links only by its class.
 struct CompatNamespace {
     rpc: Arc<CompatRpc>,
     namespace: &'static str,
@@ -212,11 +157,29 @@ struct CompatNamespace {
 }
 
 impl CompatNamespace {
-    fn serves(&self, method: &str) -> bool {
-        OVER_LINKS.contains(&method)
-            && method
-                .split_once('.')
-                .is_some_and(|(namespace, _)| namespace == self.namespace)
+    /// The class of `method` where it is one of this namespace's and offered over a link.
+    fn access(&self, method: &str) -> Option<Access> {
+        let mine = method
+            .split_once('.')
+            .is_some_and(|(namespace, _)| namespace == self.namespace);
+        CompatRpc::access(method).filter(|access| mine && *access != Access::Local)
+    }
+
+    /// Answers `request` of `peer`; without a peer, a method of the own hubs is refused.
+    fn answer(&self, peer: Option<&PeerIdentity>, request: &Request) -> Response {
+        let Some(access) = self.access(&request.method) else {
+            let message = format!("Method not found: {}", request.method);
+            return request.fail(METHOD_NOT_FOUND, &message);
+        };
+        if !peer.is_some_and(|peer| access.admits(peer, &self.hubs)) {
+            let caller = peer.map_or_else(|| "an unknown peer".to_owned(), |p| p.node.to_string());
+            let refused = format!(
+                "{} is the node's own hub's alone, which {caller} is not",
+                request.method
+            );
+            return request.fail(CALL_REFUSED, &refused);
+        }
+        self.rpc.answer(request)
     }
 }
 
@@ -224,16 +187,7 @@ impl Namespace for CompatNamespace {
     fn methods(&self) -> Vec<(String, Access)> {
         CompatRpc::available_methods()
             .into_iter()
-            .map(|(name, _)| name)
-            .filter(|name| self.serves(name))
-            .map(|name| {
-                let access = if HUBS_ONLY.contains(&name.as_str()) {
-                    Access::OwnHubs
-                } else {
-                    Access::PeerRole
-                };
-                (name, access)
-            })
+            .filter_map(|(name, _)| Some((name.clone(), self.access(&name)?)))
             .collect()
     }
 
@@ -243,39 +197,31 @@ impl Namespace for CompatNamespace {
             .unwrap_or(Value::Null)
     }
 
+    /// A call of an unknown peer, which no method of the own hubs answers.
     fn call(&self, request: &Request) -> Response {
-        if !self.serves(&request.method) {
-            let message = format!("Method not found: {}", request.method);
-            return request.fail(METHOD_NOT_FOUND, &message);
-        }
-        self.rpc.answer(request)
+        self.answer(None, request)
     }
 
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        if HUBS_ONLY.contains(&request.method.as_str()) && !self.hubs.contains(&peer.node) {
-            let refused = format!(
-                "{} is the node's own hub's alone, which {} is not",
-                request.method, peer.node
-            );
-            return request.fail(CALL_REFUSED, &refused);
-        }
-        self.call(request)
+        self.answer(Some(peer), request)
     }
 }
 
-/// Serves the compat RPC over the peer links of `mesh`: the methods of [`OVER_LINKS`] to the peers
-/// that hold the peer role, as the PHP hub does, those of [`HUBS_ONLY`] to `hubs` alone, and the
-/// metric stores `stores` as nodes the mesh answers for, so that the hub routes their requests to
-/// this node. The mesh answers a request itself only where it is for the node or one of these
-/// stores, so the compat RPC passes nothing on for a peer.
+/// Serves the compat RPC over the peer links of `mesh`: each namespace that holds a method of the
+/// class [`Access::PeerRole`] or [`Access::OwnHubs`] under the peer role, as the PHP hub holds
+/// it, its methods of [`Access::OwnHubs`] to `hubs` alone, and the metric stores `stores` as
+/// nodes the mesh answers for, so that the hub routes their requests to this node. The mesh
+/// answers a request itself only where it is for the node or one of these stores, so the compat
+/// RPC passes nothing on for a peer.
 ///
 /// # Panics
 /// When a namespace other than the PHP-hub adapter's own `node` stood under one of these names
 /// already: two adapters would then share a namespace, and one would silently lose its methods.
 pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo], hubs: &[Uuid]) {
-    let namespaces: std::collections::BTreeSet<&'static str> = OVER_LINKS
-        .iter()
-        .filter_map(|method| method.split_once('.').map(|(namespace, _)| namespace))
+    let namespaces: std::collections::BTreeSet<&'static str> = CompatRpc::classes()
+        .into_iter()
+        .filter(|(_, access)| *access != Access::Local)
+        .filter_map(|(method, _)| method.split_once('.').map(|(namespace, _)| namespace))
         .collect();
     for namespace in namespaces {
         let handlers = CompatNamespace {

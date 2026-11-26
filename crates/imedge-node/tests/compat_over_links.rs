@@ -492,6 +492,54 @@ fn only_the_nodes_own_hub_changes_the_snmp_state_over_a_link() {
     }
 }
 
+// Criterion 3 of ticket 03 of the design revision of 2026-11-26: every method an adapter declares
+// the node's own hubs' alone is refused to a peer of the peer role outside `[mesh.peers]`, and
+// reaches the configured hub; a method of the local socket alone reaches neither. The methods come
+// from the adapters' classes, so a method that joins a class is checked without a list here.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn every_method_of_the_own_hubs_is_refused_to_another_peer() {
+    use imedge_app::peer::Access;
+    let classes: Vec<(&str, Access)> = CompatRpc::classes()
+        .into_iter()
+        .chain(imedge_adapter_php_hub::link::classes())
+        .collect();
+    let target = |method: &str| {
+        if method.starts_with("rrd.") || method.starts_with("metricStore.") {
+            STORE
+        } else {
+            EDGE
+        }
+    };
+    let own_hubs: Vec<&str> = classes
+        .iter()
+        .filter(|(_, access)| *access == Access::OwnHubs)
+        .map(|(method, _)| *method)
+        .collect();
+    assert_eq!(own_hubs.len(), 11, "{own_hubs:?}");
+    let other = linked_as(&[Role::Peer], &[Uuid::from_u128(0x0bad)], None);
+    let configured = linked_as(&[Role::Peer], &[HUB], None);
+    for method in own_hubs {
+        match other.port.call(target(method), method, "null") {
+            Err(RemoteError::Failed { code, .. }) => assert_eq!(code, CALL_REFUSED, "{method}"),
+            refused => panic!("{method} of another peer: {refused:?}"),
+        }
+        if let Err(RemoteError::Failed { code, .. }) =
+            configured.port.call(target(method), method, "null")
+        {
+            assert_ne!(code, CALL_REFUSED, "{method} of the configured hub");
+        }
+    }
+    for (method, _) in classes.iter().filter(|(_, a)| *a == Access::Local) {
+        match configured.port.call(target(method), method, "null") {
+            Err(RemoteError::Failed { code, .. }) => {
+                assert_eq!(code, imedge_wire::jsonrpc::METHOD_NOT_FOUND, "{method}");
+            }
+            reached => panic!("{method} of the configured hub: {reached:?}"),
+        }
+    }
+}
+
 /// The edge node's change stream in a state store of `dir`, with the records three scenarios of
 /// the PHP scheduler yield on the recorded walk `switch`, and those the storage scenario, whose
 /// records the PHP hub's schema has no table for, yields on the walk `host`.
