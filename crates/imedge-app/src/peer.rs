@@ -5,7 +5,8 @@
 //! [`NodeCertificates`]. An [`IdentityPolicy`] turns those names into the [`PeerIdentity`] a peer
 //! link works with: [`Strict`] requires the node UUID of §2, and the adapter of a mesh may bring a
 //! policy of its own for certificates that predate it (§5). [`Grants`] holds the role each RPC
-//! namespace requires, and refuses a call whose peer lacks it (§4).
+//! namespace requires, and refuses a call whose peer lacks it (§4); the [`Access`] class each
+//! adapter declares for a method decides among the peers that hold the role.
 
 use std::fmt;
 
@@ -88,6 +89,37 @@ impl fmt::Display for Roles {
         }
         let names: Vec<&str> = self.iter().map(Role::name).collect();
         f.write_str(&names.join(", "))
+    }
+}
+
+/// Who may call a method an adapter offers: its access class. The adapter that offers the method
+/// declares it beside the method; the composition root and the peer link read it and keep no list
+/// of their own (SEC-mtls-node-identity-roles §4).
+///
+/// Over a link the class narrows the role check, it does not replace it: the dispatcher first
+/// checks the role the method's namespace requires, and the class then decides among the peers
+/// that hold it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Access {
+    /// On the local socket alone; over a link the method is not found.
+    Local,
+    /// Over a link, to every peer that holds the role of the method's namespace, which is the
+    /// peer role for every method the node offers today.
+    PeerRole,
+    /// Over a link, to the node's own hubs alone, the peers of `[mesh.peers]`; every other peer
+    /// is refused. Such a method changes a metric store or the node's state.
+    OwnHubs,
+}
+
+impl Access {
+    /// Whether `peer`, which holds the role of the method's namespace, may call a method of this
+    /// class over a link of a node whose own hubs are `hubs`.
+    pub fn admits(self, peer: &PeerIdentity, hubs: &[Uuid]) -> bool {
+        match self {
+            Access::Local => false,
+            Access::PeerRole => true,
+            Access::OwnHubs => hubs.contains(&peer.node),
+        }
     }
 }
 
@@ -248,6 +280,19 @@ mod tests {
         names.node = Some(NODE);
         names.roles = Roles::of(&[Role::Control]);
         assert_eq!(Strict.identify(&names), Ok(peer(&[Role::Control])));
+    }
+
+    // Ticket 03 of the design revision of 2026-11-26: a class decides among the peers that hold
+    // the role; only the node's own hubs pass the class of the own hubs, and no peer the local one.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn an_access_class_decides_among_the_peers_of_the_role() {
+        let hub = Uuid::from_u128(0xa0);
+        let caller = peer(&[Role::Peer]);
+        assert!(Access::PeerRole.admits(&caller, &[]));
+        assert!(!Access::OwnHubs.admits(&caller, &[hub]));
+        assert!(Access::OwnHubs.admits(&caller, &[hub, NODE]));
+        assert!(!Access::Local.admits(&caller, &[NODE]));
     }
 
     // Criterion 4 of the mesh and PKI ticket.
