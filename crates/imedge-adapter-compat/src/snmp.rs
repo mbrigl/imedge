@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use imedge_app::discovery::{Discovery, From, JobStatus};
 use imedge_app::inventory::Health;
+use imedge_app::peer::Access;
 use imedge_app::ports::SweepState;
 use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
@@ -47,36 +48,42 @@ const PHP_NAMES: &[(&str, &str)] = &[
 pub const METHODS: &[crate::node::Method] = &[
     crate::node::Method {
         name: "snmp.deleteDiscoveryJobResults",
+        access: Access::OwnHubs,
         parameters: &[("jobId", "int", false)],
         returns: "bool",
         description: "Stops a discovery job and drops it with its candidates",
     },
     crate::node::Method {
         name: "snmp.getDiscoveryJobResults",
+        access: Access::PeerRole,
         parameters: &[("jobId", "int", false)],
         returns: "object",
         description: "The candidates of a discovery job, by address",
     },
     crate::node::Method {
         name: "snmp.getDiscoveryJobs",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "object",
         description: "The discovery jobs, by number",
     },
     crate::node::Method {
         name: "snmp.getKnownTargetsHealth",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "object",
         description: "The health of each target, by UUID: pending, reachable, or failing",
     },
     crate::node::Method {
         name: "snmp.getScenarioDefinitions",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "object",
         description: "The SNMP scenarios the node can poll, by UUID",
     },
     crate::node::Method {
         name: "snmp.scanRanges",
+        access: Access::OwnHubs,
         parameters: &[
             ("credentialUuid", "string", false),
             ("generatorClass", "string", false),
@@ -87,6 +94,7 @@ pub const METHODS: &[crate::node::Method] = &[
     },
     crate::node::Method {
         name: "snmp.scenario",
+        access: Access::PeerRole,
         parameters: &[
             ("credentialUuid", "string", false),
             ("address", "string", false),
@@ -98,6 +106,7 @@ pub const METHODS: &[crate::node::Method] = &[
     },
     crate::node::Method {
         name: "snmp.scenarioObject",
+        access: Access::PeerRole,
         parameters: &[
             ("credentialUuid", "string", false),
             ("address", "string", false),
@@ -109,12 +118,14 @@ pub const METHODS: &[crate::node::Method] = &[
     },
     crate::node::Method {
         name: "snmp.stopDiscoveryJob",
+        access: Access::OwnHubs,
         parameters: &[("jobId", "int", false)],
         returns: "bool",
         description: "Stops a running discovery job; false where it no longer ran",
     },
     crate::node::Method {
         name: "snmp.streamDiscoveryJobResults",
+        access: Access::PeerRole,
         parameters: &[
             ("jobId", "int", false),
             ("blockMs", "int", false),
@@ -125,6 +136,7 @@ pub const METHODS: &[crate::node::Method] = &[
     },
     crate::node::Method {
         name: "snmp.triggerScenario",
+        access: Access::OwnHubs,
         parameters: &[
             ("name", "string", false),
             ("deviceUuid", "string", false),
@@ -135,6 +147,7 @@ pub const METHODS: &[crate::node::Method] = &[
     },
     crate::node::Method {
         name: "snmp.walk",
+        access: Access::PeerRole,
         parameters: &[
             ("credentialUuid", "string", false),
             ("address", "string", false),

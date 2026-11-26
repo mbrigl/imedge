@@ -38,6 +38,7 @@ use std::time::Duration;
 use imedge_app::discovery::Discovery;
 use imedge_app::management::ChangeStream;
 use imedge_app::node::{NodeManagement, RemoteError};
+use imedge_app::peer::Access;
 use imedge_app::snmp_management::SnmpManagement;
 use imedge_wire::jsonrpc::{self, METHOD_FAILED, Message, Request, Response};
 use imedge_wire::netstring;
@@ -112,6 +113,28 @@ impl CompatRpc {
     /// the PHP node does not list them either.
     pub fn available_methods() -> serde_json::Map<String, Value> {
         node::available_methods()
+    }
+
+    /// Every method the adapter answers, of the node and of its metric stores, each with its
+    /// access class, as the adapter declares it beside the method (SEC-mtls-node-identity-roles
+    /// §4). The composition root offers over the peer links the methods of the classes
+    /// [`Access::PeerRole`] and [`Access::OwnHubs`], and no other.
+    pub fn classes() -> Vec<(&'static str, Access)> {
+        node::METHODS
+            .iter()
+            .chain(snmp::METHODS)
+            .map(|m| (m.name, m.access))
+            .chain([(node::ENABLE_FEATURE, node::ENABLE_FEATURE_ACCESS)])
+            .chain(metrics::STORE_METHODS.iter().copied())
+            .collect()
+    }
+
+    /// The access class of `method`; `None` for a method the adapter does not answer.
+    pub fn access(method: &str) -> Option<Access> {
+        Self::classes()
+            .into_iter()
+            .find(|(name, _)| *name == method)
+            .map(|(_, access)| access)
     }
 
     /// The response to a request.

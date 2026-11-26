@@ -7,6 +7,7 @@
 //! answers, the form of a method's description, and the message of an unknown named parameter, as
 //! the compatibility contract recorded them.
 
+use imedge_app::peer::Access;
 use imedge_domain::NodeRole;
 use imedge_wire::jsonrpc::METHOD_NOT_FOUND;
 use serde_json::{Map, Value, json};
@@ -20,6 +21,9 @@ const CONFIG_VERSION: &str = "v1";
 /// A method of the node this adapter answers, as `node.getAvailableMethods` describes it.
 pub struct Method {
     pub name: &'static str,
+    /// Who may call it: on the local socket alone, or over a link to the peer role or to the
+    /// node's own hubs.
+    pub access: Access,
     /// The parameters by name, with their type, and whether each is optional.
     pub parameters: &'static [(&'static str, &'static str, bool)],
     pub returns: &'static str,
@@ -30,60 +34,70 @@ pub struct Method {
 pub const METHODS: &[Method] = &[
     Method {
         name: "metrics.getStores",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "object",
         description: "The metric stores of the node, by UUID",
     },
     Method {
         name: "node.getAvailableMethods",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "array",
         description: "The methods the node answers on this socket, by name",
     },
     Method {
         name: "node.getConnections",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "array",
         description: "The peer links and the metric stores of the node",
     },
     Method {
         name: "node.getDbStream",
+        access: Access::PeerRole,
         parameters: &[("formerPos", "string", true)],
         returns: "array",
         description: "The entries of the change stream at or before formerPos, the last first",
     },
     Method {
         name: "node.getFeatures",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "object",
         description: "What the node does, under the names of the PHP features",
     },
     Method {
         name: "node.getIdentifier",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "object",
         description: "The UUID, the name, and the host name of the node",
     },
     Method {
         name: "node.getName",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "string",
         description: "The name of the node",
     },
     Method {
         name: "node.getSettings",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "object",
         description: "The identity, the listeners, and the peer connections the node is configured with",
     },
     Method {
         name: "node.getUuid",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "string",
         description: "The UUID of the node",
     },
     Method {
         name: "node.listListeners",
+        access: Access::PeerRole,
         parameters: &[],
         returns: "array",
         description: "The addresses the node listens on for peer links",
@@ -91,6 +105,7 @@ pub const METHODS: &[Method] = &[
     #[cfg(debug_assertions)]
     Method {
         name: "node.wait",
+        access: Access::Local,
         parameters: &[("delay", "int", true)],
         returns: "bool",
         description: "Waits delay seconds, 10 by default, and answers true; debug builds only",
@@ -99,6 +114,9 @@ pub const METHODS: &[Method] = &[
 
 /// The method that would load a feature at run time, which the node does not offer.
 pub const ENABLE_FEATURE: &str = "node.enableFeature";
+
+/// The access class of [`ENABLE_FEATURE`], which answers with an error on the local socket alone.
+pub const ENABLE_FEATURE_ACCESS: Access = Access::Local;
 
 /// A method of the namespace `node`.
 pub fn method(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Reply, Failure> {
