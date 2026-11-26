@@ -181,6 +181,9 @@ impl SnmpTargets {
         let seeds: HashMap<_, _> = known.iter().map(|(t, _)| (t.target, t.health)).collect();
         inventory.check_health_seeded(&polled.scenarios, &seeds)?;
         inventory.keep_health_of(&known.iter().map(|(t, _)| t.target).collect());
+        inventory.expect_polls(expected_polls(&polled.scenarios, |t| {
+            self.plans.plan_of(t).is_some()
+        }));
         let mut current = lock(&self.current);
         if current.as_ref() == Some(&polled) {
             return Ok(None);
@@ -276,6 +279,30 @@ impl PollCollector for Epoch {
     ) -> io::Result<Vec<imedge_domain::RawValues>> {
         self.0.poll(request, targets)
     }
+
+    fn poll_answered(
+        &self,
+        request: &imedge_domain::Request,
+        targets: &[imedge_domain::Target],
+    ) -> io::Result<Vec<(imedge_domain::RawValues, bool)>> {
+        self.0.poll_answered(request, targets)
+    }
+}
+
+/// The scenarios that poll each planned target, by UUID: those of `scenarios` that name it. A
+/// target without a plan is polled by the health scenario alone until it has one, so it is left
+/// out.
+fn expected_polls(
+    scenarios: &[Scenario],
+    planned: impl Fn(&imedge_domain::Target) -> bool,
+) -> HashMap<imedge_domain::Target, std::collections::HashSet<uuid::Uuid>> {
+    let mut expected: HashMap<_, std::collections::HashSet<_>> = HashMap::new();
+    for scenario in scenarios {
+        for target in scenario.source.targets.iter().filter(|t| planned(t)) {
+            expected.entry(*target).or_default().insert(scenario.uuid);
+        }
+    }
+    expected
 }
 
 /// Whether the targets of `generation` are new to a schedule that saw `seen`: the first
@@ -292,6 +319,26 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Ticket 37: a planned target is polled completely once each scenario that names it has
+    // answered; a target without a plan, polled by the health scenario alone, is never.
+    #[test]
+    fn the_scenarios_of_a_planned_target_are_expected_and_an_unplanned_one_has_none() {
+        let planned: imedge_domain::Target = "192.0.2.1:161".parse().unwrap();
+        let unplanned: imedge_domain::Target = "192.0.2.2:161".parse().unwrap();
+        let mut health = Scenario::defined("system-info").unwrap();
+        health.source.targets = vec![planned, unplanned];
+        let mut status = Scenario::defined("interface-status").unwrap();
+        status.source.targets = vec![planned];
+        let expected = expected_polls(&[health.clone(), status.clone()], |t| *t == planned);
+        assert_eq!(
+            expected,
+            HashMap::from([(
+                planned,
+                std::collections::HashSet::from([health.uuid, status.uuid])
+            )])
+        );
+    }
 
     // The review of ticket 21, S5: the first targets count as changed, not only later ones.
     // Verifies: OPS-edges-switch-one-by-one
