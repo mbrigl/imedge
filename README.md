@@ -112,9 +112,9 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
   first create of a row the hub holds is logged by the hub as a duplicate and ignored, and a row
   the Rust node never yields, such as one of a device the PHP node polled with other scenarios,
   is never deleted ([backlog](docs/backlog/switched-node-leaves-php-rows-until-they-change.md)).
-- A hub that reads a node's change stream again from its start can stop on an RRD file whose
-  definitions a trimmed stream lost
-  ([backlog](docs/backlog/trimmed-stream-loses-referenced-definitions.md)).
+- A hub that reads a node's change stream again from its start, such as one with a fresh
+  database, gets the definitions of every RRD file, which the stream keeps, but no row whose
+  create fell out of the stream's last 500,000 entries, as from a PHP node.
 - A call the hub relays for another node is checked against the hub's certificate, not the
   caller's ([backlog](docs/backlog/forwarded-call-checked-against-the-relay.md)); only the node's
   own hub, the peers of `[mesh.peers]`, changes a metric store over a link

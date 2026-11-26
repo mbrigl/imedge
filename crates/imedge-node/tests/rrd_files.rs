@@ -431,3 +431,75 @@ fn every_definition_a_file_names_reaches_the_hub_before_the_file() {
     assert_eq!(count("rrd_file"), 4);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// Ticket 37, criterion 3: a hub that reads a trimmed stream from its start, such as one with a
+// fresh database, gets every definition a file names before that file: the trim keeps the
+// definitions. The definitions of the files adopted from a PHP node take their entries too, so
+// a later file of the same layout does not come without them.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[test]
+fn a_hub_reading_a_trimmed_stream_from_its_start_gets_every_definition_before_the_files() {
+    let dir = directory("trimmed");
+    let state: Arc<dyn StateStore> = Arc::new(
+        RedbStateStore::open(&dir.join("state.redb"))
+            .unwrap()
+            .keeping(40),
+    );
+    let device = "192.0.2.1:161";
+    let files = records(&state);
+    files
+        .created(&[layout(1, device, "first"), layout(2, device, "second")])
+        .unwrap();
+    let health = |state: &str| imedge_domain::RecordUpdate {
+        target: TARGET,
+        scenario: Uuid::from_u128(0x4ea1),
+        records: vec![imedge_domain::InventoryRecord::target_health(state)],
+        complete: Vec::new(),
+        removed: Vec::new(),
+    };
+    for i in 0..100 {
+        state
+            .apply(&health(if i % 2 == 0 { "reachable" } else { "failing" }))
+            .unwrap();
+    }
+    files.created(&[layout(3, device, "second")]).unwrap();
+    let entries = hub_entries(&state);
+    let named_files: Vec<&String> = entries
+        .iter()
+        .filter(|(table, _, _, _)| table == "rrd_file")
+        .map(|(_, _, key, _)| key)
+        .collect();
+    assert_eq!(
+        named_files.len(),
+        1,
+        "the first files fell out of the stream: {named_files:?}"
+    );
+    definitions_come_first(&entries);
+    assert!(
+        entries
+            .iter()
+            .any(|(table, _, _, _)| table == "rrd_datasource_list"),
+        "the definitions stay"
+    );
+
+    // A PHP node's files, adopted, and a later file of the same layout.
+    let state: Arc<dyn StateStore> =
+        Arc::new(RedbStateStore::open(&dir.join("adopted.redb")).unwrap());
+    let files = records(&state);
+    let named = TARGET.to_string();
+    files
+        .adopted(&[layout(4, &named, "first"), layout(5, &named, "second")])
+        .unwrap();
+    files.created(&[layout(6, device, "first")]).unwrap();
+    let entries = hub_entries(&state);
+    definitions_come_first(&entries);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|(table, _, _, _)| table == "rrd_file")
+            .count(),
+        1,
+        "the adopted files take no entry"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
