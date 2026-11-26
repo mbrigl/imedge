@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 use imedge_domain::{DeviceIdentity, Profiles, Quirks, Scenario, ScenarioError, Target};
 
+use crate::Answer;
 use crate::ports::SnmpPort;
 use crate::snmp::{
-    NO_SUCH_NAME, Oid, SnmpCredential, SnmpError, SnmpOperation, SnmpTarget, SnmpValue, VarBind,
+    NO_SUCH_NAME, Oid, SnmpCredential, SnmpError, SnmpOperation, SnmpResult, SnmpTarget, SnmpValue,
+    VarBind,
 };
 
 /// The port of a target that names none.
@@ -34,8 +36,9 @@ pub struct TargetPlan {
     pub variants: Vec<String>,
 }
 
-/// The plan of each target, in the order of the targets; none for a target that did not answer
-/// its sysObjectID and sysDescr or one of its probes, which a later attempt plans again.
+/// The plan of each target, in the order of the targets; none for a target whose answer to its
+/// sysObjectID and sysDescr and to the probes of its profile, joined, is not whole
+/// ([`Answer::join`]), which a later attempt plans again.
 pub fn plan_targets(
     port: &dyn SnmpPort,
     profiles: &Profiles,
@@ -80,43 +83,43 @@ pub fn plan_targets_pinned(
     let mut answered: Vec<Vec<Vec<u32>>> = vec![Vec::new(); targets.len()];
     // A target whose probe got no answer is not planned, so that a later attempt plans it
     // again, rather than planned without the variant it may well answer.
-    let mut unanswered = vec![false; targets.len()];
+    let mut answers: Vec<Answer> = classified
+        .iter()
+        .map(|profile| {
+            if profile.is_some() {
+                Answer::Whole
+            } else {
+                Answer::None
+            }
+        })
+        .collect();
     for (probe, members) in askers {
         let operation = SnmpOperation::GetNext(vec![Oid::new(probe.clone())]);
         let asked: Vec<SnmpTarget> = members.iter().map(|&i| snmp[i].clone()).collect();
-        for (&i, answer) in members.iter().zip(port.query(&operation, &asked)) {
-            match answer {
-                Ok(bindings) if holds(&bindings, &probe) => answered[i].push(probe.clone()),
-                // noSuchName is an answer without the object: an SNMPv1 agent answers a getNext
-                // past its last object with it. Any other error status leaves the target
-                // unplanned, as a timeout does.
-                Ok(_)
-                | Err(SnmpError::Agent {
-                    code: NO_SUCH_NAME, ..
-                }) => {}
-                Err(_) => unanswered[i] = true,
+        for (&i, result) in members.iter().zip(port.query(&operation, &asked)) {
+            if matches!(&result, Ok(bindings) if holds(bindings, &probe)) {
+                answered[i].push(probe.clone());
             }
+            answers[i] = answers[i].join(probe_answer(&result));
         }
     }
     classified
         .into_iter()
         .zip(targets)
         .zip(answered)
-        .zip(unanswered)
+        .zip(answers)
         .zip(pinned)
-        .map(
-            |((((profile, (target, _)), answered), unanswered), pinned)| {
-                let profile = profile.filter(|_| !unanswered)?;
-                let (scenarios, variants) = profile.select_pinned(&answered, pinned);
-                Some(TargetPlan {
-                    target: *target,
-                    profile: profile.name.clone(),
-                    scenarios,
-                    quirks: profile.quirks.clone(),
-                    variants,
-                })
-            },
-        )
+        .map(|((((profile, (target, _)), answered), answer), pinned)| {
+            let profile = profile.filter(|_| answer.is_whole())?;
+            let (scenarios, variants) = profile.select_pinned(&answered, pinned);
+            Some(TargetPlan {
+                target: *target,
+                profile: profile.name.clone(),
+                scenarios,
+                quirks: profile.quirks.clone(),
+                variants,
+            })
+        })
         .collect()
 }
 
@@ -161,6 +164,20 @@ fn identity(bindings: &[VarBind]) -> DeviceIdentity {
         }
     }
     identity
+}
+
+/// What a target answered to the getNext of a probe: whole where it answered, with the object or
+/// without it, and none otherwise. noSuchName is an answer without the object: an SNMPv1 agent
+/// answers a getNext past its last object with it. A timeout, or any other error status, which
+/// says nothing of the object, is no answer.
+fn probe_answer(result: &SnmpResult) -> Answer {
+    match result {
+        Ok(_)
+        | Err(SnmpError::Agent {
+            code: NO_SUCH_NAME, ..
+        }) => Answer::Whole,
+        Err(_) => Answer::None,
+    }
 }
 
 /// Whether the answer to a getNext of the probe holds an object below it.
@@ -411,6 +428,31 @@ pub(crate) mod tests {
         );
         assert!(plans[0].is_some());
         assert_eq!(plans[1], None);
+    }
+
+    // The design revision of 2026-11-26, ticket 01: a probe that timed out counts as no
+    // answer, and so does an error status other than noSuchName; any answer is whole.
+    #[test]
+    fn a_probe_that_timed_out_counts_as_no_answer() {
+        let target: SocketAddr = "192.0.2.1:161".parse().unwrap();
+        let agent = |status: &str, code| {
+            Err(SnmpError::Agent {
+                target,
+                status: status.to_owned(),
+                code,
+                index: 1,
+            })
+        };
+        assert_eq!(
+            probe_answer(&Err(SnmpError::Timeout { target })),
+            Answer::None
+        );
+        assert_eq!(probe_answer(&agent("genErr", 5)), Answer::None);
+        assert_eq!(
+            probe_answer(&agent("noSuchName", NO_SUCH_NAME)),
+            Answer::Whole
+        );
+        assert_eq!(probe_answer(&Ok(Vec::new())), Answer::Whole);
     }
 
     #[test]
