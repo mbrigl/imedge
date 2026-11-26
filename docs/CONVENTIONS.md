@@ -57,9 +57,10 @@ skimmed. The design revision drops what prevented nothing
   a peer, a device, a client, or a file fills has a named limit, and a test passes it, so that no
   caller makes the node buffer or wait without end. Ten tickets of step 1 had a missing bound
   sent back by their review (06, 08, 09, 11, 12, 13, 24, 30, 34, 36).
-- **Absence is no answer** — a timeout, a cut walk, a failed SNMP context, or a failed report
-  counts as no answer, never as an empty one, and a target's answer is whole only where every
-  part of it is, so that nothing is deleted or decided on what a device did not say. Tickets 26,
+- **Absence is no answer** — a timeout or a failed report counts as no answer, and a cut walk
+  or a failed SNMP context as a partial one; neither counts as an empty answer. A partial answer
+  is no whole answer: a target's answer is whole only where every part of it is (`Answer` of
+  `imedge-app`), so that nothing is deleted or decided on what a device did not say. Tickets 26,
   31, and 37 each had a review send back such a case.
 - **A test orders by events, not by the clock** — a test waits for the event it asserts on, such
   as a message, a state, or a barrier, and never for a sleep or a time that passed, so that it
