@@ -149,10 +149,11 @@ impl StreamMethods {
     fn last(&self) -> std::io::Result<Option<(StreamPosition, Vec<String>)>> {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut known, mut kept) = seen.clone().unwrap_or((StreamPosition::ZERO, None));
-        // A trim of the stream past the newest change the last search saw drops what it knew.
-        if known > StreamPosition::ZERO {
-            let oldest = self.stream.forwards(StreamPosition::ZERO, 1)?;
-            if oldest.first().is_none_or(|c| c.position > known) {
+        // A trim of the stream that removed the entry the last search found drops what it knew.
+        // The oldest entry tells nothing, since the trim keeps the definitions of RRD files.
+        if let Some((position, _)) = &kept {
+            let at = self.stream.backwards(*position, 1)?;
+            if at.first().is_none_or(|c| c.position != *position) {
                 (known, kept) = (StreamPosition::ZERO, None);
             }
         }
@@ -600,6 +601,34 @@ mod tests {
         );
         // Trimmed past what the search knew, the stream is searched anew.
         stream.changes.lock().unwrap().clear();
+        assert_eq!(call(&methods, json!(["+"]))["result"], Value::Null);
+    }
+
+    // The review of ticket 37: the trim keeps the oldest entries where they are definitions of
+    // RRD files, so a trim is found by the entry the last search found, not by the oldest one.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn the_last_entry_is_searched_anew_once_a_trim_removed_it_behind_a_kept_entry() {
+        let derived = Uuid::from_u128(0xde);
+        let mut changes = vec![
+            Change {
+                target: derived,
+                ..change(0, ChangeAction::Create, None, Some(health("reachable")))
+            },
+            change(1, ChangeAction::Create, None, Some(health("reachable"))),
+        ];
+        changes.extend((2..30).map(|i| Change {
+            target: derived,
+            ..change(i, ChangeAction::Create, None, Some(storage(i.into())))
+        }));
+        let (methods, stream) = methods(changes);
+        assert_eq!(call(&methods, json!(["+"]))["result"][1][0][0], "1000-1");
+        // Trimmed past the entry found; the oldest entry stays, as a definition would.
+        stream
+            .changes
+            .lock()
+            .unwrap()
+            .retain(|c| c.position.seq != 1);
         assert_eq!(call(&methods, json!(["+"]))["result"], Value::Null);
     }
 
