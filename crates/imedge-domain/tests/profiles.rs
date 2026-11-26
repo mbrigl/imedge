@@ -110,7 +110,13 @@ fn an_ios_xe_17_router_that_does_not_name_ios_xe_runs_the_ios_xe_scenarios() {
     let offered = |name: &str| {
         let profile = Profiles::embedded().get(name).unwrap();
         let mut all = profile.select(&profile.probes());
-        all.extend(profile.variants.iter().flatten().map(|v| v.scenario.clone()));
+        all.extend(
+            profile
+                .variants
+                .iter()
+                .flatten()
+                .map(|v| v.scenario.clone()),
+        );
         all.sort();
         all.dedup();
         all
@@ -735,11 +741,17 @@ fn a_router_that_serves_only_its_vendors_bfd_mib_reports_its_sessions() {
     let cisco = walk_at("mibs/cisco-ietf-bfd-mib.snmprec");
     for profile in ["cisco-ios", "cisco-ios-xe", "cisco-nx-os"] {
         let selected = selected_on(profile, &cisco);
-        assert!(selected.contains(&"cisco-bfd-sessions".to_owned()), "{profile}");
+        assert!(
+            selected.contains(&"cisco-bfd-sessions".to_owned()),
+            "{profile}"
+        );
         assert!(!selected.contains(&"bfd-sessions".to_owned()), "{profile}");
         let standard = selected_on(profile, &walk_at("mibs/bfd-std-mib.snmprec"));
         assert!(standard.contains(&"bfd-sessions".to_owned()), "{profile}");
-        assert!(!standard.contains(&"cisco-bfd-sessions".to_owned()), "{profile}");
+        assert!(
+            !standard.contains(&"cisco-bfd-sessions".to_owned()),
+            "{profile}"
+        );
     }
     assert_eq!(
         replay("cisco-bfd-sessions", &cisco),
@@ -769,6 +781,42 @@ fn a_router_that_serves_only_its_vendors_bfd_mib_reports_its_sessions() {
             "bfd_session session_index=2 discriminator=12 state=down destination=2001:db8::9 desired_min_tx_interval=1000000 required_min_rx_interval=1000000 detect_multiplier=3",
             "bfd_session[1] state Gauge 4",
             "bfd_session[2] state Gauge 2",
+        ]
+    );
+}
+
+/// A Junos device without ENTITY-MIB, as Juniper's SNMP FAQ describes it: the entity scenarios
+/// do not run, and the components of jnxOperatingTable, in a walk written from Juniper's Chassis
+/// MIB, report their state, temperature, and load (ticket 34). The profile's own test walk answers
+/// both.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_junos_device_without_entity_mib_reports_the_components_of_its_chassis() {
+    let chassis = walk_at("mibs/juniper-chassis-mib.snmprec");
+    let selected = selected_on("juniper-junos", &chassis);
+    assert!(selected.contains(&"juniper-operating".to_owned()));
+    for entity in ["physical-entities", "entity-interfaces", "entity-sensors"] {
+        assert!(!selected.contains(&entity.to_owned()), "{entity}");
+        assert!(
+            selected_on("juniper-junos", &walk_at("juniper-junos.snmprec"))
+                .contains(&entity.to_owned())
+        );
+    }
+    assert_eq!(
+        replay("juniper-operating", &chassis),
+        [
+            "chassis_component contents_index=2 l1_index=1 l2_index=0 l3_index=0 description=PEM 0 state=running source=JUNIPER-MIB",
+            "chassis_component contents_index=4 l1_index=1 l2_index=1 l3_index=0 description=Fan Tray 0 Fan 1 state=running source=JUNIPER-MIB",
+            "chassis_component contents_index=9 l1_index=1 l2_index=0 l3_index=0 description=Routing Engine 0 state=running source=JUNIPER-MIB",
+            "chassis_component[2/1/0/0] temperature Gauge 31",
+            "chassis_component[2/1/0/0] cpu Gauge 0",
+            "chassis_component[2/1/0/0] buffer Gauge 0",
+            "chassis_component[4/1/1/0] temperature Gauge 0",
+            "chassis_component[4/1/1/0] cpu Gauge 0",
+            "chassis_component[4/1/1/0] buffer Gauge 0",
+            "chassis_component[9/1/0/0] temperature Gauge 42",
+            "chassis_component[9/1/0/0] cpu Gauge 7",
+            "chassis_component[9/1/0/0] buffer Gauge 0",
         ]
     );
 }

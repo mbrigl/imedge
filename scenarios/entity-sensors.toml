@@ -2,6 +2,7 @@
 # (RFC 3433), by the entPhysicalIndex of ENTITY-MIB. The value counts units of the scale, with as
 # many digits after the decimal point as the precision says.
 name = "entity-sensors"
+probe = "1.3.6.1.2.1.99.1.1.1.4" # entPhySensorValue
 # The UUID of the PHP node's scenario sensors: the scheduler spreads the targets by it.
 uuid = "79836fc5-7a43-531e-acb8-41c28847242b"
 index = [{ name = "entity_index", kind = "integer" }]
