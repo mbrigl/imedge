@@ -56,6 +56,28 @@ impl TcpCollector {
         }
     }
 
+    /// Runs `check` on each address, up to `parallel` at once, until the node stops; an address
+    /// left when it stops stays without raw values: not polled.
+    fn check_each(
+        &self,
+        addrs: &[SocketAddr],
+        check: impl Fn(SocketAddr) -> RawValues + Sync,
+    ) -> Vec<RawValues> {
+        let results = Mutex::new(vec![RawValues::new(); addrs.len()]);
+        thread::scope(|s| {
+            for (i, addr) in addrs.iter().enumerate() {
+                let Some(permit) = self.acquire() else { break };
+                let (results, check) = (&results, &check);
+                s.spawn(move || {
+                    let raw = check(*addr);
+                    drop(permit);
+                    results.lock().unwrap_or_else(PoisonError::into_inner)[i] = raw;
+                });
+            }
+        });
+        results.into_inner().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// How many targets are being checked now, for a test.
     #[cfg(test)]
     fn running(&self) -> usize {
@@ -102,20 +124,7 @@ impl PollCollector for TcpCollector {
                 })
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let results = Mutex::new(vec![RawValues::new(); addrs.len()]);
-        thread::scope(|s| {
-            for (i, addr) in addrs.iter().enumerate() {
-                // A target left when the node stops stays without raw values: not polled.
-                let Some(permit) = self.acquire() else { break };
-                let results = &results;
-                s.spawn(move || {
-                    let raw = check(*addr, connect);
-                    drop(permit);
-                    results.lock().unwrap_or_else(PoisonError::into_inner)[i] = raw;
-                });
-            }
-        });
-        Ok(results.into_inner().unwrap_or_else(PoisonError::into_inner))
+        Ok(self.check_each(&addrs, |addr| check(addr, connect)))
     }
 
     fn stop(&self) {
@@ -199,34 +208,37 @@ mod tests {
 
     #[test]
     fn a_stop_ends_a_saturated_poll_after_the_checks_in_flight() {
-        // 2 at a time, 10 targets of about 1 s each: the whole poll takes 5 s.
+        // 2 at a time, 10 targets, each check held until the test lets it end: the stop comes
+        // while exactly the first two are in flight, ordered by their start, not by a clock.
         let collector = TcpCollector::new(2);
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let request = Request::Tcp(TcpConnect {
-            connect_timeout: Duration::from_secs(1),
-            retry_delays: vec![Duration::from_secs(1)],
-        });
-        let targets: Vec<Target> = (0..10)
-            .map(|_| Target {
-                address: [127, 0, 0, 1].into(),
-                port: Some(port),
-            })
-            .collect();
-        let start = std::time::Instant::now();
+        let addrs = vec![SocketAddr::from(([127, 0, 0, 1], 22)); 10];
+        let started = (Mutex::new(0usize), Condvar::new());
+        let released = (Mutex::new(false), Condvar::new());
+        let check = |_| {
+            *started.0.lock().unwrap() += 1;
+            started.1.notify_all();
+            let mut free = released.0.lock().unwrap();
+            while !*free {
+                free = released.1.wait(free).unwrap();
+            }
+            vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(true))]
+        };
         let raw = thread::scope(|s| {
-            let poll = s.spawn(|| collector.poll(&request, &targets).unwrap());
-            thread::sleep(Duration::from_millis(200));
+            let poll = s.spawn(|| collector.check_each(&addrs, check));
+            let mut count = started.0.lock().unwrap();
+            while *count < 2 {
+                count = started.1.wait(count).unwrap();
+            }
+            drop(count);
             collector.stop();
+            *released.0.lock().unwrap() = true;
+            released.1.notify_all();
             poll.join().unwrap()
         });
-        let elapsed = start.elapsed();
-        assert!(
-            elapsed < Duration::from_secs(2),
-            "the poll took {elapsed:?}"
+        assert_eq!(
+            *started.0.lock().unwrap(),
+            2,
+            "no check starts after the stop"
         );
         let polled = raw.iter().filter(|r| !r.is_empty()).count();
         assert_eq!(
