@@ -454,6 +454,57 @@ fn adopted_records_write_no_entry_and_a_later_update_compares_with_them() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// Ticket 37: records adopted unconfirmed, the rows of a PHP node the hub holds, write no entry;
+// a poll that yields one confirms it, even unchanged, and updates it where it changed; a
+// complete type deletes none that stays unconfirmed; delete_unconfirmed deletes those of the
+// target alone, each with its entry, also after the store is opened again.
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn unconfirmed_records_stay_until_they_are_confirmed_or_deleted() {
+    let dir = dir("unconfirmed");
+    let path = dir.join("state.redb");
+    let (target, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    {
+        let store = RedbStateStore::open(&path).unwrap();
+        for t in [target, other] {
+            let mut adopted = walk(
+                t,
+                vec![interface(1, "up"), interface(2, "up"), interface(3, "up")],
+            );
+            adopted.complete.clear();
+            store.adopt_unconfirmed(&adopted).unwrap();
+        }
+        assert!(store.after(StreamPosition::ZERO, 10).unwrap().is_empty());
+        let changes = store
+            .apply(&walk(
+                target,
+                vec![interface(1, "down"), interface(2, "up")],
+            ))
+            .unwrap();
+        assert_eq!(actions(&changes), [(ChangeAction::Update, 1)]);
+    }
+    let store = RedbStateStore::open(&path).unwrap();
+    let deleted = store.delete_unconfirmed(target).unwrap();
+    assert_eq!(actions(&deleted), [(ChangeAction::Delete, 3)]);
+    assert!(deleted.iter().all(|c| c.target == target));
+    assert!(store.delete_unconfirmed(target).unwrap().is_empty());
+    // Confirmed, interface 2 goes as any record of a complete type does.
+    let changes = store
+        .apply(&walk(target, vec![interface(1, "down")]))
+        .unwrap();
+    assert_eq!(actions(&changes), [(ChangeAction::Delete, 2)]);
+    // The other target's records stay unconfirmed until its own deletion.
+    let key = interface(3, "up").key;
+    assert!(
+        store
+            .record(other, "interface_status", STATUS, &key)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(store.delete_unconfirmed(other).unwrap().len(), 3);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // The re-review of ticket 31: a writer orders what a reader finds by the order of its records,
 // such as a definition before the file that names it.
 // Verifies: DAT-embedded-store-replaces-redis

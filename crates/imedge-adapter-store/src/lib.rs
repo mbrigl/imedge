@@ -3,7 +3,7 @@
 //! change stream. A poll's changes and their stream entries are written in one transaction, which
 //! is durable once [`StateStore::apply`] returns.
 //!
-//! Three tables hold it:
+//! Five tables hold it:
 //!
 //! - `records`: by target, record type, scenario's UUID, and key, the SHA-1 of the record's encoding and
 //!   the encoding. The scenario is part of the key, so that two scenarios that write records of
@@ -11,7 +11,8 @@
 //!   delete each other's;
 //! - `stream`: by stream position, the change;
 //! - `meta`: the version of the format, and the position every later entry must lie above;
-//! - `pins`: by target, the names of the scenarios of the variants pinned to it, as JSON.
+//! - `pins`: by target, the names of the scenarios of the variants pinned to it, as JSON;
+//! - `unconfirmed`: the keys of the records adopted unconfirmed that no poll has yielded yet.
 
 use std::io;
 use std::path::Path;
@@ -34,6 +35,7 @@ const RECORDS: TableDefinition<&str, &[u8]> = TableDefinition::new("records");
 const STREAM: TableDefinition<(u64, u64), &[u8]> = TableDefinition::new("stream");
 const META: TableDefinition<&str, (u64, u64)> = TableDefinition::new("meta");
 const PINS: TableDefinition<&str, &str> = TableDefinition::new("pins");
+const UNCONFIRMED: TableDefinition<&str, ()> = TableDefinition::new("unconfirmed");
 const FLOOR: &str = "floor";
 const VERSION: &str = "version";
 
@@ -76,6 +78,7 @@ impl RedbStateStore {
             txn.open_table(RECORDS).map_err(io_error)?;
             txn.open_table(STREAM).map_err(io_error)?;
             txn.open_table(PINS).map_err(io_error)?;
+            txn.open_table(UNCONFIRMED).map_err(io_error)?;
             let mut meta = txn.open_table(META).map_err(io_error)?;
             let version = meta.get(VERSION).map_err(io_error)?.map(|v| v.value());
             match version {
@@ -123,9 +126,10 @@ impl StateStore for RedbStateStore {
         let planned = {
             let txn = self.read()?;
             let records = txn.open_table(RECORDS).map_err(io_error)?;
-            plan(&records, update)?
+            let unconfirmed = txn.open_table(UNCONFIRMED).map_err(io_error)?;
+            plan(&records, &unconfirmed, update)?
         };
-        if planned.is_empty() {
+        if planned.changes.is_empty() && planned.confirmed.is_empty() {
             return Ok(Vec::new());
         }
         let txn = self.db.begin_write().map_err(io_error)?;
@@ -205,65 +209,56 @@ impl StateStore for RedbStateStore {
     fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
         let txn = self.db.begin_write().map_err(io_error)?;
         let changes = {
-            let mut records = txn.open_table(RECORDS).map_err(io_error)?;
-            let mut stream = txn.open_table(STREAM).map_err(io_error)?;
-            let meta = txn.open_table(META).map_err(io_error)?;
+            let records = txn.open_table(RECORDS).map_err(io_error)?;
             let (start, end) = (format!("{target}\0"), format!("{target}\u{1}"));
-            let held: Vec<(String, InventoryRecord)> = records
+            let held: Vec<String> = records
                 .range(start.as_str()..end.as_str())
                 .map_err(io_error)?
-                .map(|entry| {
-                    let (key, value) = entry.map_err(io_error)?;
-                    Ok((key.value().to_owned(), decode_stored(value.value())?))
-                })
+                .map(|entry| Ok(entry.map_err(io_error)?.0.value().to_owned()))
                 .collect::<io::Result<_>>()?;
-            let last = stream.last().map_err(io_error)?.map(|(k, _)| k.value());
-            let floor = meta.get(FLOOR).map_err(io_error)?.map(|v| v.value());
-            let (ms, seq) = last.max(floor).unwrap_or((0, 0));
-            let mut position = StreamPosition { ms, seq };
-            let now = now_ms();
-            let mut changes = Vec::with_capacity(held.len());
-            for (key, record) in held {
-                records.remove(key.as_str()).map_err(io_error)?;
-                position = position
-                    .next(now)
-                    .ok_or_else(|| io::Error::other("the change stream has no position left"))?;
-                let change = Change {
-                    position,
-                    target,
-                    action: ChangeAction::Delete,
-                    previous: Some(record),
-                    record: None,
-                };
-                stream
-                    .insert(
-                        (position.ms, position.seq),
-                        encode_change(&change).as_slice(),
-                    )
-                    .map_err(io_error)?;
-                changes.push(change);
-            }
-            changes
+            drop(records);
+            delete(&txn, target, held)?
         };
         txn.commit().map_err(io_error)?;
         Ok(changes)
     }
 
     fn adopt(&self, update: &RecordUpdate) -> io::Result<()> {
-        let txn = self.db.begin_write().map_err(io_error)?;
-        {
-            let mut records = txn.open_table(RECORDS).map_err(io_error)?;
-            for record in &update.records {
-                let key = record_key(update.target, &record.kind, update.scenario, &record.key);
-                let (sum, encoded) = encode_record(record);
-                let mut value = sum.to_vec();
-                value.extend_from_slice(&encoded);
-                records
-                    .insert(key.as_str(), value.as_slice())
-                    .map_err(io_error)?;
-            }
+        adopt(&self.db, update, false)
+    }
+
+    fn adopt_unconfirmed(&self, update: &RecordUpdate) -> io::Result<()> {
+        adopt(&self.db, update, true)
+    }
+
+    fn delete_unconfirmed(&self, target: Uuid) -> io::Result<Vec<Change>> {
+        let (start, end) = (format!("{target}\0"), format!("{target}\u{1}"));
+        // Most calls find none: a read finds that without a write and its sync.
+        let any = {
+            let txn = self.read()?;
+            let unconfirmed = txn.open_table(UNCONFIRMED).map_err(io_error)?;
+            let mut range = unconfirmed
+                .range(start.as_str()..end.as_str())
+                .map_err(io_error)?;
+            range.next().is_some()
+        };
+        if !any {
+            return Ok(Vec::new());
         }
-        txn.commit().map_err(io_error)
+        // The keys are read again in the write transaction, which no poll's transaction can
+        // come between, so that a record a poll confirmed meanwhile stays.
+        let txn = self.db.begin_write().map_err(io_error)?;
+        let held: Vec<String> = {
+            let unconfirmed = txn.open_table(UNCONFIRMED).map_err(io_error)?;
+            unconfirmed
+                .range(start.as_str()..end.as_str())
+                .map_err(io_error)?
+                .map(|entry| Ok(entry.map_err(io_error)?.0.value().to_owned()))
+                .collect::<io::Result<_>>()?
+        };
+        let changes = delete(&txn, target, held)?;
+        txn.commit().map_err(io_error)?;
+        Ok(changes)
     }
 
     fn records(&self, target: Uuid, kind: &str) -> io::Result<Vec<InventoryRecord>> {
@@ -307,28 +302,47 @@ impl StateStore for RedbStateStore {
     }
 }
 
-/// What a poll changes: for each record, the record before it, if any, and after it, if any.
-type Plan = Vec<(Option<InventoryRecord>, Option<InventoryRecord>)>;
+/// What a poll changes.
+struct Plan {
+    /// For each changed record, the record before it, if any, and after it, if any.
+    changes: Vec<(Option<InventoryRecord>, Option<InventoryRecord>)>,
+    /// The keys of the unconfirmed records the poll yielded, which it confirms.
+    confirmed: Vec<String>,
+}
 
 /// The changes `update` makes to the stored records, in the order of its records, then the
 /// deletions of its complete types in the order of their keys, then those of its removed
-/// records. A record whose checksum equals the stored one is unchanged and decoded no further.
+/// records; and the unconfirmed records it confirms. A record whose checksum equals the stored
+/// one is unchanged and decoded no further. An unconfirmed record that the update does not
+/// yield is not deleted for a complete type.
 fn plan(
     records: &impl ReadableTable<&'static str, &'static [u8]>,
+    unconfirmed: &impl ReadableTable<&'static str, ()>,
     update: &RecordUpdate,
 ) -> io::Result<Plan> {
-    let mut plan = Plan::new();
+    let mut plan = Plan {
+        changes: Vec::new(),
+        confirmed: Vec::new(),
+    };
+    let any_unconfirmed = !unconfirmed.is_empty().map_err(io_error)?;
+    let is_unconfirmed = |key: &str| -> io::Result<bool> {
+        Ok(any_unconfirmed && unconfirmed.get(key).map_err(io_error)?.is_some())
+    };
     let mut yielded = std::collections::HashSet::new();
     for record in &update.records {
         let key = record_key(update.target, &record.kind, update.scenario, &record.key);
         let (sum, _) = encode_record(record);
         let stored = records.get(key.as_str()).map_err(io_error)?;
         match stored {
-            None => plan.push((None, Some(record.clone()))),
+            None => plan.changes.push((None, Some(record.clone()))),
             Some(value) if value.value()[..CHECKSUM] != sum => {
-                plan.push((Some(decode_stored(value.value())?), Some(record.clone())));
+                plan.changes
+                    .push((Some(decode_stored(value.value())?), Some(record.clone())));
             }
             Some(_) => {}
+        }
+        if is_unconfirmed(&key)? {
+            plan.confirmed.push(key.clone());
         }
         yielded.insert(key);
     }
@@ -340,10 +354,11 @@ fn plan(
             .map_err(io_error)?
         {
             let (key, value) = entry.map_err(io_error)?;
-            if !yielded.insert(key.value().to_owned()) {
+            if !yielded.insert(key.value().to_owned()) || is_unconfirmed(key.value())? {
                 continue;
             }
-            plan.push((Some(decode_stored(value.value())?), None));
+            plan.changes
+                .push((Some(decode_stored(value.value())?), None));
         }
     }
     for (kind, key) in &update.removed {
@@ -351,18 +366,95 @@ fn plan(
         if yielded.insert(key.clone())
             && let Some(value) = records.get(key.as_str()).map_err(io_error)?
         {
-            plan.push((Some(decode_stored(value.value())?), None));
+            plan.changes
+                .push((Some(decode_stored(value.value())?), None));
         }
     }
     Ok(plan)
+}
+
+/// Writes the records of `update` without entries in the change stream, each unconfirmed where
+/// `unconfirmed`, in one transaction.
+fn adopt(db: &Database, update: &RecordUpdate, unconfirmed: bool) -> io::Result<()> {
+    let txn = db.begin_write().map_err(io_error)?;
+    {
+        let mut records = txn.open_table(RECORDS).map_err(io_error)?;
+        let mut marks = txn.open_table(UNCONFIRMED).map_err(io_error)?;
+        for record in &update.records {
+            let key = record_key(update.target, &record.kind, update.scenario, &record.key);
+            let (sum, encoded) = encode_record(record);
+            let mut value = sum.to_vec();
+            value.extend_from_slice(&encoded);
+            records
+                .insert(key.as_str(), value.as_slice())
+                .map_err(io_error)?;
+            if unconfirmed {
+                marks.insert(key.as_str(), ()).map_err(io_error)?;
+            } else {
+                marks.remove(key.as_str()).map_err(io_error)?;
+            }
+        }
+    }
+    txn.commit().map_err(io_error)
+}
+
+/// Deletes the records of `target` under `keys` in `txn`, each with its entry in the change
+/// stream and its mark of an unconfirmed record, and returns the changes.
+fn delete(txn: &WriteTransaction, target: Uuid, keys: Vec<String>) -> io::Result<Vec<Change>> {
+    let mut records = txn.open_table(RECORDS).map_err(io_error)?;
+    let mut stream = txn.open_table(STREAM).map_err(io_error)?;
+    let mut marks = txn.open_table(UNCONFIRMED).map_err(io_error)?;
+    let meta = txn.open_table(META).map_err(io_error)?;
+    let last = stream.last().map_err(io_error)?.map(|(k, _)| k.value());
+    let floor = meta.get(FLOOR).map_err(io_error)?.map(|v| v.value());
+    let (ms, seq) = last.max(floor).unwrap_or((0, 0));
+    let mut position = StreamPosition { ms, seq };
+    let now = now_ms();
+    let mut changes = Vec::with_capacity(keys.len());
+    for key in keys {
+        marks.remove(key.as_str()).map_err(io_error)?;
+        let Some(record) = records
+            .remove(key.as_str())
+            .map_err(io_error)?
+            .map(|v| decode_stored(v.value()))
+            .transpose()?
+        else {
+            continue;
+        };
+        position = position
+            .next(now)
+            .ok_or_else(|| io::Error::other("the change stream has no position left"))?;
+        let change = Change {
+            position,
+            target,
+            action: ChangeAction::Delete,
+            previous: Some(record),
+            record: None,
+        };
+        stream
+            .insert(
+                (position.ms, position.seq),
+                encode_change(&change).as_slice(),
+            )
+            .map_err(io_error)?;
+        changes.push(change);
+    }
+    Ok(changes)
 }
 
 /// Writes the changes of `update` and their entries in `txn`, and trims the stream.
 fn write(txn: &WriteTransaction, update: &RecordUpdate, keep: u64) -> io::Result<Vec<Change>> {
     let mut records = txn.open_table(RECORDS).map_err(io_error)?;
     let mut stream = txn.open_table(STREAM).map_err(io_error)?;
+    let mut marks = txn.open_table(UNCONFIRMED).map_err(io_error)?;
     let meta = txn.open_table(META).map_err(io_error)?;
-    let planned = plan(&records, update)?;
+    let Plan {
+        changes: planned,
+        confirmed,
+    } = plan(&records, &marks, update)?;
+    for key in confirmed {
+        marks.remove(key.as_str()).map_err(io_error)?;
+    }
     let last = stream.last().map_err(io_error)?.map(|(k, _)| k.value());
     let floor = meta.get(FLOOR).map_err(io_error)?.map(|v| v.value());
     let (ms, seq) = last.max(floor).unwrap_or((0, 0));
