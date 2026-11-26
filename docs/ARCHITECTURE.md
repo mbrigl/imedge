@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-11-13, due after 50 changes. The revision that took the count
+> **Last design revision:** 2026-11-26, due after 50 changes. The revision that took the count
 > moves the date; the number is this project's to set; a sensor counts the changes outside
 > `docs/` since the commit that set the date and says when the next is due
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
@@ -16,8 +16,11 @@
 What sits outside the system and what crosses its boundary. A diagram earns its place here more
 than anywhere else, and none beats one that has stopped being true.
 
-The code is the Cargo workspace under `crates/`: a node that starts, reports readiness to systemd,
-and stops, and the import of a PHP node's configuration. The PHP node that this project replaces,
+The code is the Cargo workspace under `crates/`: the edge node of step 1, which polls the SNMP,
+TCP, and ICMP targets its PHP hub hands it, keeps their measurements in RRD files and their
+inventory records in a state store, joins the PHP mesh as a PHP edge node does, serves Icinga Web 2
+through the compat RPC, and takes over a PHP edge node in place (`imedge migrate-php`). The hub of
+step 2 is not built yet. The PHP node that this project replaces,
 and the interfaces it keeps, are described in [`reference/README.md`](reference/README.md). The
 structure follows [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
@@ -421,7 +424,9 @@ golden path and the test pattern an agent copies from are named here.
   (polls, drops, the queue), and it measures no discovery, ingest, scenario latency, or
   end-to-end latency, which the Rust node does not offer yet. `baseline.py versus <php> <rust>`
   sets a PHP run and a Rust run of one quiet window side by side and decides the figures a ticket
-  holds the Rust node to; so far stored measurements per second.
+  holds the Rust node to; so far stored measurements per second. `bench/icingaweb2.sh` stands up
+  Icinga Web 2 with the IMEdge module in the Dev Container beside the PHP hub of `php-mesh.py`,
+  with third-party code under `.scratch/` only, for the manual checks of the runbook's step 3.
   It measures at the boundaries the Rust node shares (rrdcached, the central database, the
   simulator, the processes) except for the scenario durations, which only the PHP node's Redis
   holds. Two rules of the comparison, by the maintainer's decision of 2026-11-21, apply equally
@@ -470,6 +475,12 @@ golden path and the test pattern an agent copies from are named here.
     as its deviation the PHP node's two exchanges, written by hand. Holding a target of that
     credential, the PHP node fails `snmp.setCredentials`, and the hub sends no targets. Holding
     none, as after a start, it takes the credentials and fails `snmp.setKnownTargets`.
+- **Walk capture** — `tools/walks/walks.py` captures the SNMP walks of a device, the default
+  context and each SNMP context its profile's context scenarios name, and anonymises them into
+  snmprec files by the list of `tools/walks/checklist.toml`; raw walks stay under `.scratch/`.
+  `tools/walks/lab.sh` runs two net-snmp agents with FRR's bgpd in the Dev Container, and
+  `crates/imedge-domain/tests/captured.rs` replays their anonymised captures. The README says how
+  a maintainer captures and reviews a walk.
 - **Wire protocol description** —
   [`schema/php-hub/mesh-protocol.md`](../schema/php-hub/mesh-protocol.md) describes the protocol
   of the PHP nodes: the framing, the JSON-RPC forms, the connection set-up, the routing messages,
