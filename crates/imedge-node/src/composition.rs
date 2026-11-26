@@ -134,6 +134,9 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let inventory = Inventory::new(state.clone(), identities.clone()).checking_health(&scenarios);
     let inventory = Arc::new(inventory.map_err(NodeError::StateStore)?);
     let stores = Arc::new(open_metric_stores(config)?);
+    // The peer links' methods hold the stores beyond this function, so their rrdcached is
+    // stopped here, on every way out, not when the last of them is dropped.
+    let _rrdcached = StopsRrdcached(&stores);
     // The metric stores report their RRD files to the state store, so that the change stream
     // carries them.
     let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
@@ -228,6 +231,15 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         result
     })?;
     Ok(())
+}
+
+/// Stops the rrdcached of the metric stores when it is dropped.
+struct StopsRrdcached<'a>(&'a RrdMetricStores);
+
+impl Drop for StopsRrdcached<'_> {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
 }
 
 /// Serves the change stream, the hub's targets, and the compat RPC over the node's peer links,

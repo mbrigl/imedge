@@ -165,7 +165,8 @@ pub struct RrdStore {
     inventory: Mutex<Inventory>,
     scheduled: Mutex<Vec<RrdFileEntry>>,
     pub counters: StoreCounters,
-    daemon: Option<Daemon>,
+    /// The store's own rrdcached, until the store stops it.
+    daemon: Mutex<Option<Daemon>>,
     /// Where the store reports the files it creates and deletes, once the composition root
     /// gave it.
     records: OnceLock<Arc<MetricFileRecords>>,
@@ -203,7 +204,7 @@ impl RrdStore {
             inventory: Mutex::new(inventory),
             scheduled: Mutex::new(Vec::new()),
             counters: StoreCounters::default(),
-            daemon,
+            daemon: Mutex::new(daemon),
             records: OnceLock::new(),
             reporting: Mutex::new(()),
         })
@@ -215,7 +216,15 @@ impl RrdStore {
 
     /// The process of the store's rrdcached, where the store started it.
     pub fn rrdcached_pid(&self) -> Option<u32> {
-        self.daemon.as_ref().map(Daemon::id)
+        lock(&self.daemon).as_ref().map(Daemon::id)
+    }
+
+    /// Stops the rrdcached the store started, and waits until it has ended; the store reaches no
+    /// rrdcached from then on. The node stops its stores so as it stops, since a store may still
+    /// be held, such as by a peer link's methods, when the node's threads have ended.
+    pub fn stop(&self) {
+        let daemon = lock(&self.daemon).take();
+        drop(daemon);
     }
 
     /// How many files the inventory holds.

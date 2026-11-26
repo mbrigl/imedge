@@ -536,8 +536,8 @@ role, the scheduler of the `[[scenarios]]` an
 edge node holds, sends `READY=1` with a status
 line to `NOTIFY_SOCKET`, and waits. Measurements go through
 the queue to the metric store; events go to the journal, and so does a stats line of polls,
-queued, dropped, and written measurements, every minute where it changed. On SIGTERM it sends
-`STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
+queued, dropped, and written measurements, every minute where it changed. On SIGTERM or SIGINT it
+sends `STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
 rrdcached, and exits with 0. Between runs it keeps the RRD files and their inventory, and the
 state store with the inventory records and the change stream. On an
 edge node the SNMP adapter polls the targets its hub hands it by their plans; `[bench]` without

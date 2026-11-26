@@ -82,6 +82,13 @@ impl RrdMetricStores {
         &self.stores
     }
 
+    /// Stops the rrdcached of each store ([`RrdStore::stop`]).
+    pub fn stop(&self) {
+        for store in &self.stores {
+            store.stop();
+        }
+    }
+
     /// Makes every store report the files it creates and deletes to `records`, then reports
     /// the files each holds that `records` has no record of (`RrdStore::report_unreported`).
     /// Returns how many files the stores reported.
