@@ -643,6 +643,91 @@ mod tests {
         assert_eq!(only("interface-traffic-32"), Some(vec![ups]));
     }
 
+    // Ticket 34: the families whose profiles follow the provisional answers, each answering the
+    // tables of its vendor's variants, are polled on the scenarios of the PHP node alone, with
+    // no quirk and no context, while the switch is set.
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn the_switch_polls_the_families_of_ticket_34_on_the_scenarios_of_the_php_node() {
+        let devices: [(&str, &str, &str, &str); 7] = [
+            (
+                "192.0.2.1:161",
+                "1.3.6.1.4.1.9.1.1861",
+                "Cisco IOS Software [Bengaluru], ASR1000 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M)",
+                "1.3.6.1.4.1.9.10.137.1.2.1.6.1",
+            ),
+            (
+                "192.0.2.2:161",
+                "1.3.6.1.4.1.2636.1.1.1.2.25",
+                "Juniper Networks, Inc. mx480 internet router",
+                "1.3.6.1.4.1.2636.5.3.1.1.2.1.6.1",
+            ),
+            (
+                "192.0.2.3:161",
+                "1.3.6.1.4.1.12356.101.1.1000",
+                "FortiGate",
+                "1.3.6.1.4.1.12356.101.3.2.1.1.2.1",
+            ),
+            (
+                "192.0.2.4:161",
+                "1.3.6.1.4.1.232.9.4.11",
+                "Integrated Lights-Out 5",
+                "1.3.6.1.4.1.232.6.2.6.1.0",
+            ),
+            (
+                "192.0.2.5:161",
+                "1.3.6.1.4.1.14988.1",
+                "RouterOS",
+                "1.3.6.1.2.1.14.10.1.6.192.0.2.9.0",
+            ),
+            (
+                "192.0.2.6:161",
+                "1.3.6.1.4.1.534.6.6.7",
+                "Eaton ePDU",
+                "1.3.6.1.2.1.2.2.1.10.1",
+            ),
+            (
+                "192.0.2.7:161",
+                "1.3.6.1.4.1.2356.16.8.4530",
+                "GS-4530X",
+                "1.3.6.1.2.1.2.2.1.10.1",
+            ),
+        ];
+        let mut agents = Agents::default();
+        let mut known_targets = Vec::new();
+        for (i, (address, oid, descr, vendor)) in devices.iter().enumerate() {
+            agents = agents.device(
+                address,
+                &[
+                    ("1.3.6.1.2.1.1.1.0", text(descr)),
+                    ("1.3.6.1.2.1.1.2.0", object_id(oid)),
+                    ("1.3.6.1.2.1.2.2.1.10.1", SnmpValue::Counter32(7)),
+                    (vendor, SnmpValue::Integer(1)),
+                ],
+            );
+            known_targets.push(known(Uuid::from_u128(0x100 + i as u128), address));
+        }
+        let port = Arc::new(Swapped(Mutex::new(agents)));
+        let store = Arc::new(MemoryStore::default());
+        let plans = plans(&port, &store, ScenarioChoice::PhpNode);
+        assert_eq!(plans.plan(&known_targets).unwrap(), 0);
+        let generic = Profiles::embedded().get("generic").unwrap();
+        let polled = plans.polled(&known_targets).unwrap();
+        let mut names: Vec<String> = polled.scenarios.iter().map(|s| s.name.clone()).collect();
+        names.sort();
+        let mut expected = generic.scenarios.clone();
+        expected.sort();
+        assert_eq!(names, expected);
+        for (target, _) in &known_targets {
+            assert_eq!(
+                scenarios_of(&plans, &target.target.to_string()),
+                generic.scenarios
+            );
+            assert_eq!(polled.quirks[&target.target], Quirks::default());
+            assert!(!polled.contexts.contains_key(&target.target));
+        }
+    }
+
     /// A state store that keeps records but cannot forget a target.
     struct NoForgetting;
 
