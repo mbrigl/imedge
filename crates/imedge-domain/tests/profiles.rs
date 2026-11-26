@@ -115,6 +115,7 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
             "ospf-neighbours",
             "ospf-interfaces",
             "bfd-sessions",
+            "cisco-bfd-sessions",
         ]
         .map(probe),
     );
@@ -676,6 +677,54 @@ fn the_synthetic_walks_of_bfd_and_the_cisco_memory_pool_yield_their_values_as_th
             "memory_pool[2] used Gauge 8388608",
             "memory_pool[2] free Gauge 8388608",
             "memory_pool[2] largestFree Gauge 4194304",
+        ]
+    );
+}
+
+/// A Cisco or Junos router that serves only its vendor's copy of the BFD draft, each in a walk
+/// written from that MIB under `tests/profiles/mibs/` with documentation addresses: the profile
+/// picks the vendor's scenario, which yields the sessions as the draft states them, and a router
+/// that serves BFD-STD-MIB keeps bfd-sessions (ticket 34).
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_router_that_serves_only_its_vendors_bfd_mib_reports_its_sessions() {
+    let cisco = walk_at("mibs/cisco-ietf-bfd-mib.snmprec");
+    for profile in ["cisco-ios", "cisco-ios-xe", "cisco-nx-os"] {
+        let selected = selected_on(profile, &cisco);
+        assert!(selected.contains(&"cisco-bfd-sessions".to_owned()), "{profile}");
+        assert!(!selected.contains(&"bfd-sessions".to_owned()), "{profile}");
+        let standard = selected_on(profile, &walk_at("mibs/bfd-std-mib.snmprec"));
+        assert!(standard.contains(&"bfd-sessions".to_owned()), "{profile}");
+        assert!(!standard.contains(&"cisco-bfd-sessions".to_owned()), "{profile}");
+    }
+    assert_eq!(
+        replay("cisco-bfd-sessions", &cisco),
+        [
+            "bfd_session session_index=1 type=1 discriminator=101 state=up diagnostic=noDiagnostic interface=3 destination=192.0.2.1 desired_min_tx_interval=300000 required_min_rx_interval=300000 detect_multiplier=3",
+            "bfd_session session_index=2 type=2 discriminator=102 state=down diagnostic=controlDetectionTimeExpired interface=7 destination=2001:db8::1 desired_min_tx_interval=1000000 required_min_rx_interval=1000000 detect_multiplier=5",
+            "bfd_session[1] state Gauge 4",
+            "bfd_session[1] diagnostic Gauge 0",
+            "bfd_session[1] ctrlPktIn Counter 86400",
+            "bfd_session[1] ctrlPktOut Counter 86410",
+            "bfd_session[1] upCount Counter 1",
+            "bfd_session[2] state Gauge 2",
+            "bfd_session[2] diagnostic Gauge 1",
+            "bfd_session[2] ctrlPktIn Counter 12",
+            "bfd_session[2] ctrlPktOut Counter 3600",
+            "bfd_session[2] upCount Counter 4",
+        ]
+    );
+    let junos = walk_at("mibs/juniper-bfd-mib.snmprec");
+    let selected = selected_on("juniper-junos", &junos);
+    assert!(selected.contains(&"juniper-bfd-sessions".to_owned()));
+    assert!(!selected.contains(&"bfd-sessions".to_owned()));
+    assert_eq!(
+        replay("juniper-bfd-sessions", &junos),
+        [
+            "bfd_session session_index=1 discriminator=11 state=up destination=192.0.2.9 desired_min_tx_interval=100000 required_min_rx_interval=100000 detect_multiplier=3",
+            "bfd_session session_index=2 discriminator=12 state=down destination=2001:db8::9 desired_min_tx_interval=1000000 required_min_rx_interval=1000000 detect_multiplier=3",
+            "bfd_session[1] state Gauge 4",
+            "bfd_session[2] state Gauge 2",
         ]
     );
 }

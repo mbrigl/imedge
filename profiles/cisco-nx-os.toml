@@ -1,6 +1,9 @@
 # Cisco Nexus switches running NX-OS. Their product object identifiers lie below
 # cevChassisN... (1.3.6.1.4.1.9.12.3.1.3), as Datadog's BSD-licensed profile cisco-nexus.yaml
 # lists them, and for some older models below ciscoProducts, where the sysDescr tells NX-OS apart.
+# Ticket 34, on a public source only until ticket 27: the Nexus 9000 support list names
+# CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer to the BFD check), so cisco-bfd-sessions
+# runs where bfd-sessions finds nothing.
 name = "cisco-nx-os"
 scenarios = [
   "system-info",
@@ -25,7 +28,7 @@ variants = [
   ["lldp-neighbours"],
   ["ospf-neighbours"],
   ["ospf-interfaces"],
-  ["bfd-sessions"],
+  ["bfd-sessions", "cisco-bfd-sessions"],
 ]
 device_checks = [
   "The sysObjectID of a Nexus 9000 lies below 1.3.6.1.4.1.9.12.3.1.3, as Datadog's profile lists it.",

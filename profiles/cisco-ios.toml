@@ -5,6 +5,9 @@
 # community names a VLAN context as community@vlan, as Cisco's document 40367 on SNMP community
 # string indexing shows (https://www.cisco.com/c/en/us/support/docs/ip/
 # simple-network-management-protocol-snmp/40367-camsnmp40367.html).
+# Ticket 34, on a public source only until ticket 27: Cisco's support lists and its BFD MIB
+# feature name CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer 10), so cisco-bfd-sessions
+# runs where bfd-sessions finds nothing.
 name = "cisco-ios"
 scenarios = [
   "system-info",
@@ -31,7 +34,7 @@ variants = [
   ["lldp-neighbours"],
   ["ospf-neighbours"],
   ["ospf-interfaces"],
-  ["bfd-sessions"],
+  ["bfd-sessions", "cisco-bfd-sessions"],
 ]
 device_checks = [
   "An IOS device answers cpmCPUTotalTable of CISCO-PROCESS-MIB, or only the lcpu scalars of OLD-CISCO-CPU-MIB on old images.",

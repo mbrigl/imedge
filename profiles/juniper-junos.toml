@@ -4,6 +4,9 @@
 # instance@community, as Juniper's documentation of SNMP for routing instances says
 # (https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/
 # topic-map/configuring-snmp-for-routing-instances.html).
+# Ticket 34, on a public source only until ticket 27: Junos serves draft-ietf-bfd-mib-02 under
+# jnxBfdExperiment (1.3.6.1.4.1.2636.5.3.1), not RFC 7331 (provisional answer 10), so
+# juniper-bfd-sessions runs where bfd-sessions finds nothing.
 name = "juniper-junos"
 scenarios = [
   "system-info",
@@ -27,7 +30,7 @@ variants = [
   ["lldp-neighbours"],
   ["ospf-neighbours"],
   ["ospf-interfaces"],
-  ["bfd-sessions"],
+  ["bfd-sessions", "juniper-bfd-sessions"],
 ]
 device_checks = [
   "Junos answers hrProcessorLoad and hrStorageTable of HOST-RESOURCES-MIB; Datadog's Juniper profiles read them, no Juniper document was read.",

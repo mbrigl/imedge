@@ -3,6 +3,9 @@
 # them apart. The patterns are a recollection of how IOS-XE names itself, not read from a device:
 # IOS-XE, IOS XE, or IOSXE, and the image name X86_64_LINUX_IOSD of ISR 4000 and ASR 1000 on
 # 16.x, whose sysDescr may not name IOS-XE at all.
+# Ticket 34, on a public source only until ticket 27: Cisco's support lists of IOS-XE name
+# CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer 14), so cisco-bfd-sessions runs where
+# bfd-sessions finds nothing.
 name = "cisco-ios-xe"
 scenarios = [
   "system-info",
@@ -29,7 +32,7 @@ variants = [
   ["lldp-neighbours"],
   ["ospf-neighbours"],
   ["ospf-interfaces"],
-  ["bfd-sessions"],
+  ["bfd-sessions", "cisco-bfd-sessions"],
 ]
 device_checks = [
   "The sysDescr of IOS-XE 16 and 17 contains IOS-XE, IOS XE, or IOSXE (such as the image CAT9K_IOSXE).",

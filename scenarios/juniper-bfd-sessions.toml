@@ -1,0 +1,65 @@
+# The BFD sessions of a Junos router, from bfdSessTable of Juniper's copy of
+# draft-ietf-bfd-mib-02 under Juniper's experimental branch. The object identifiers are read from
+# Juniper's published MIB files mib-jnx-bfd-exp.txt and mib-jnx-exp.txt (Juniper's techlibrary,
+# copyright Juniper Networks, not in the repository): the module, which names itself BFD-STD-MIB,
+# roots bfdMIB at jnxBfdExperiment 1, and jnxBfdExperiment is jnxExperiment 3, so the session
+# table is 1.3.6.1.4.1.2636.5.3.1.1.2, indexed by bfdSessIndex alone. Juniper's lists of supported
+# standard MIBs name this draft, not RFC 7331 at mib-2 222, and say that Junos does not serve
+# bfdSessPerfTable, so the scenario reads no counters (ticket 33's provisional answer to the
+# profile's BFD check). The draft knows one address, the neighbour's; its bfdSessDiag is
+# accessible-for-notify, so no request reads it, and its states end at up(4). The intervals are
+# in microseconds.
+name = "juniper-bfd-sessions"
+probe = "1.3.6.1.4.1.2636.5.3.1.1.2.1.6" # bfdSessState
+index = [{ name = "session_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "discriminator"
+raw = "1.3.6.1.4.1.2636.5.3.1.1.2.1.3" # bfdSessDiscriminator
+conversion = "integer"
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.4.1.2636.5.3.1.1.2.1.6" # bfdSessState
+conversion = "decimal"
+labels = { 1 = "adminDown", 2 = "down", 3 = "init", 4 = "up" }
+
+[[fields]]
+name = "state_number"
+raw = "1.3.6.1.4.1.2636.5.3.1.1.2.1.6" # bfdSessState
+conversion = "integer"
+
+[[fields]]
+name = "destination"
+raw = "1.3.6.1.4.1.2636.5.3.1.1.2.1.14" # bfdSessAddr, an InetAddress read by its length
+conversion = "inet-address"
+
+[[fields]]
+name = "desired_min_tx_interval"
+raw = "1.3.6.1.4.1.2636.5.3.1.1.2.1.15" # bfdSessDesiredMinTxInterval, microseconds
+conversion = "integer"
+
+[[fields]]
+name = "required_min_rx_interval"
+raw = "1.3.6.1.4.1.2636.5.3.1.1.2.1.16" # bfdSessDesiredMinRxInterval, microseconds
+conversion = "integer"
+
+[[fields]]
+name = "detect_multiplier"
+raw = "1.3.6.1.4.1.2636.5.3.1.1.2.1.18" # bfdSessDetectMult
+conversion = "integer"
+
+[[records]]
+type = "bfd_session"
+key = ["session_index"]
+fields = ["discriminator", "state", "destination", "desired_min_tx_interval", "required_min_rx_interval", "detect_multiplier"]
+
+[[metrics]]
+name = "bfd_session"
+instance = "session_index"
+values = [{ name = "state", field = "state_number", type = "gauge" }]
