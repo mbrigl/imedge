@@ -5,7 +5,7 @@
 use bytes::{Buf, BytesMut};
 use tokio_util::codec::{Decoder, Encoder};
 
-use crate::netstring::locate;
+use crate::netstring::{locate, locate_at_most};
 
 /// Splits a byte stream into the payloads of its netstrings, and frames payloads as netstrings.
 #[derive(Debug, Default, Clone, Copy)]
@@ -17,6 +17,29 @@ impl Decoder for NetstringCodec {
 
     fn decode(&mut self, buffer: &mut BytesMut) -> Result<Option<Vec<u8>>, std::io::Error> {
         let Some((payload, end)) = locate(buffer)? else {
+            return Ok(None);
+        };
+        let payload = buffer[payload].to_vec();
+        buffer.advance(end);
+        Ok(Some(payload))
+    }
+}
+
+/// Splits a byte stream into the payloads of its netstrings, as [`NetstringCodec`] does, and
+/// refuses a frame whose payload exceeds `at_most` bytes as soon as its length arrives, before
+/// any of the payload is buffered. A connection read so ends instead of holding what a peer
+/// claims, up to the nine digits of a length.
+#[derive(Debug, Clone, Copy)]
+pub struct BoundedNetstringCodec {
+    pub at_most: usize,
+}
+
+impl Decoder for BoundedNetstringCodec {
+    type Item = Vec<u8>;
+    type Error = std::io::Error;
+
+    fn decode(&mut self, buffer: &mut BytesMut) -> Result<Option<Vec<u8>>, std::io::Error> {
+        let Some((payload, end)) = locate_at_most(buffer, self.at_most)? else {
             return Ok(None);
         };
         let payload = buffer[payload].to_vec();
@@ -63,6 +86,22 @@ mod tests {
         assert_eq!(
             &buffer[..],
             crate::netstring::frame(b"{\"a\":1}").as_slice()
+        );
+    }
+
+    #[test]
+    fn a_bounded_codec_refuses_a_longer_frame_before_its_payload() {
+        let mut codec = BoundedNetstringCodec { at_most: 7 };
+        let mut buffer = BytesMut::from(&b"7:{\"a\":1},8:"[..]);
+        assert_eq!(
+            codec.decode(&mut buffer).unwrap(),
+            Some(b"{\"a\":1}".to_vec())
+        );
+        let error = codec.decode(&mut buffer).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
+        assert_eq!(
+            error.to_string(),
+            "a netstring of 8 bytes, beyond the 7 bytes a payload may take"
         );
     }
 

@@ -14,14 +14,20 @@ pub enum FrameError {
     Length,
     /// The payload is not followed by a comma.
     Comma,
+    /// The length exceeds the most bytes the reader takes for a payload.
+    TooLong { length: usize, at_most: usize },
 }
 
 impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Length => "a netstring without a valid length",
-            Self::Comma => "a netstring not ended by a comma",
-        })
+        match self {
+            Self::Length => f.write_str("a netstring without a valid length"),
+            Self::Comma => f.write_str("a netstring not ended by a comma"),
+            Self::TooLong { length, at_most } => write!(
+                f,
+                "a netstring of {length} bytes, beyond the {at_most} bytes a payload may take"
+            ),
+        }
     }
 }
 
@@ -62,21 +68,38 @@ pub fn unframe(buffer: &mut Vec<u8>) -> Result<Option<Vec<u8>>, FrameError> {
 /// # Errors
 /// As [`unframe`].
 pub fn locate(buffer: &[u8]) -> Result<Option<(std::ops::Range<usize>, usize)>, FrameError> {
+    locate_at_most(buffer, usize::MAX)
+}
+
+/// As [`locate`], refusing a frame whose payload exceeds `at_most` bytes as soon as its length
+/// says so, before any of the payload has to be held.
+///
+/// # Errors
+/// As [`unframe`], and [`FrameError::TooLong`] for such a frame.
+pub fn locate_at_most(
+    buffer: &[u8],
+    at_most: usize,
+) -> Result<Option<(std::ops::Range<usize>, usize)>, FrameError> {
     let window = &buffer[..buffer.len().min(MAX_LENGTH_DIGITS + 1)];
-    let Some(colon) = window.iter().position(|&b| b == b':') else {
-        if buffer.len() > MAX_LENGTH_DIGITS || !buffer.iter().all(u8::is_ascii_digit) {
-            return Err(FrameError::Length);
-        }
-        return Ok(None);
-    };
-    let digits = &buffer[..colon];
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+    let colon = window.iter().position(|&b| b == b':');
+    let digits = &buffer[..colon.unwrap_or(buffer.len())];
+    if digits.len() > MAX_LENGTH_DIGITS || !digits.iter().all(u8::is_ascii_digit) {
         return Err(FrameError::Length);
     }
+    // Nine digits at most fit a usize; the digits so far are a lower bound of the length.
     let length: usize = std::str::from_utf8(digits)
         .ok()
         .and_then(|d| d.parse().ok())
-        .ok_or(FrameError::Length)?;
+        .unwrap_or(0);
+    if length > at_most {
+        return Err(FrameError::TooLong { length, at_most });
+    }
+    let Some(colon) = colon else {
+        return Ok(None);
+    };
+    if digits.is_empty() {
+        return Err(FrameError::Length);
+    }
     let end = colon + 1 + length;
     if buffer.len() <= end {
         return Ok(None);
@@ -122,6 +145,27 @@ mod tests {
         assert_eq!(unframe(&mut b":{},".to_vec()), Err(FrameError::Length));
         assert_eq!(unframe(&mut b"2:{}.".to_vec()), Err(FrameError::Comma));
         assert_eq!(unframe(&mut b"x".to_vec()), Err(FrameError::Length));
+    }
+
+    #[test]
+    fn refuses_a_length_beyond_the_most_once_its_digits_say_so() {
+        let too_long = |length, at_most| Err(FrameError::TooLong { length, at_most });
+        assert_eq!(locate_at_most(b"101:", 100), too_long(101, 100));
+        assert_eq!(
+            locate_at_most(b"1000", 100),
+            too_long(1000, 100),
+            "before the colon"
+        );
+        assert_eq!(locate_at_most(b"100", 100), Ok(None));
+        let mut frame = frame(&[b'x'; 100]);
+        assert_eq!(locate_at_most(&frame, 100), Ok(Some((4..104, 105))));
+        frame.pop();
+        assert_eq!(
+            locate_at_most(&frame, 100),
+            Ok(None),
+            "the comma is missing"
+        );
+        assert_eq!(locate_at_most(b"x", 100), Err(FrameError::Length));
     }
 
     #[test]
