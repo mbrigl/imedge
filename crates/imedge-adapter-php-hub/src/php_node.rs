@@ -1,8 +1,8 @@
 //! What the migration of a PHP edge node reads of the PHP node it replaces
 //! (OPS-edges-switch-one-by-one §2), beyond the configuration that `imedge import-php` reads: its
-//! certificate, its key, and the CA it trusts, the last position of its change stream, and the
-//! map of each metric store from measured instance to RRD file. The PHP node keeps the last two
-//! in Redis, whose dump each reader here loads into a Redis server of its own, started on a copy
+//! certificate, its key, and the CA it trusts, the last position of its change stream, the rows
+//! it wrote to the hub, and the map of each metric store from measured instance to RRD file. The
+//! PHP node keeps the last three in Redis, whose dump each reader here loads into a Redis server of its own, started on a copy
 //! of the dump, so that the PHP node and its data stay untouched.
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the directories `ssl/` and `trust/` of the
@@ -122,6 +122,55 @@ pub fn last_stream_position(
     last.parse()
         .map(Some)
         .map_err(|_| io::Error::other(format!("{stream}: the position '{last}' is no stream ID")))
+}
+
+/// A row the PHP node wrote to the hub, as its Redis keeps it beside the change stream: the
+/// table, the row's key, its values joined by `/`, and the row as JSON text, whose SHA-1 is the
+/// row's checksum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubRow {
+    pub table: String,
+    pub key: String,
+    pub row: String,
+}
+
+/// The rows of `tables` that the PHP node with the home directory `home` wrote to the hub, as
+/// its Redis dumped them: each table a hash of the same name from key to row, as the MIT-licensed
+/// `redis-tables` of the PHP node writes it beside the change stream. None where the node has no
+/// dump.
+///
+/// # Errors
+/// When `redis_server` cannot load the dump or answer, or a table is no hash of strings.
+pub fn hub_rows(home: &Path, tables: &[&str], redis_server: &Path) -> io::Result<Vec<HubRow>> {
+    let dump = home.join(REDIS_DIR).join(DUMP);
+    if !dump.is_file() {
+        return Ok(Vec::new());
+    }
+    let mut redis = DumpReader::start(redis_server, &dump)?;
+    let mut rows = Vec::new();
+    for table in tables {
+        let items = match redis.command(&["HGETALL", table])? {
+            Reply::Array(items) => items,
+            Reply::Error(e) => return Err(io::Error::other(format!("HGETALL {table}: {e}"))),
+            _ => return Err(io::Error::other(format!("HGETALL {table}: no array"))),
+        };
+        let mut found = Vec::with_capacity(items.len() / 2);
+        for pair in items.chunks(2) {
+            let (Reply::Text(key), Some(Reply::Text(row))) = (&pair[0], pair.get(1)) else {
+                return Err(io::Error::other(format!(
+                    "HGETALL {table}: no pair of strings"
+                )));
+            };
+            found.push(HubRow {
+                table: (*table).to_owned(),
+                key: key.clone(),
+                row: row.clone(),
+            });
+        }
+        found.sort_by(|a, b| a.key.cmp(&b.key));
+        rows.extend(found);
+    }
+    Ok(rows)
 }
 
 /// An RRD file of a PHP node's metric store, as its map from measured instance to file holds it.

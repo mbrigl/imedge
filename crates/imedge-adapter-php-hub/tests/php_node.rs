@@ -186,3 +186,50 @@ fn the_certificate_key_and_trusted_cas_are_found_in_the_configuration_directory(
     assert_eq!(found.key, config.join(format!("ssl/private/{NODE}.pem")));
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+// Ticket 37: the rows the PHP node wrote to the hub are read from the hashes of their tables in
+// its Redis dump, each with its key and JSON; a table the node never wrote holds none, and a
+// node without a dump has none.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn the_rows_the_php_node_wrote_to_the_hub_are_read_from_the_dump() {
+    let Some(program) = redis_server() else {
+        return;
+    };
+    let home = directory("rows");
+    let tables = ["snmp_interface_status", "snmp_system_info"];
+    assert!(
+        php_node::hub_rows(&home, &tables, &program)
+            .unwrap()
+            .is_empty()
+    );
+    let status = r#"{"system_uuid":"7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03","if_index":2}"#;
+    dump(
+        &program,
+        &home,
+        &[
+            &[
+                "HSET",
+                "snmp_interface_status",
+                "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03/2",
+                status,
+            ],
+            &[
+                "HSET",
+                "snmp_interface_status-checksum",
+                "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03/2",
+                "edca1b9fd38f222713e65cdb27a6fa7076c164bb",
+            ],
+        ],
+    );
+    let rows = php_node::hub_rows(&home, &tables, &program).unwrap();
+    assert_eq!(
+        rows,
+        [php_node::HubRow {
+            table: "snmp_interface_status".into(),
+            key: "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a03/2".into(),
+            row: status.into(),
+        }]
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
