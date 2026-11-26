@@ -311,14 +311,9 @@ fn snmp_targets(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(std::env::temp_dir, std::path::Path::to_path_buf);
-    let snmp = crate::snmp_targets::SnmpTargets::open(
-        dir,
-        state.clone(),
-        known.clone(),
-        inventory.clone(),
-        choice,
-    )
-    .map_err(NodeError::Snmp)?;
+    let snmp =
+        crate::snmp_targets::open(dir, state.clone(), known.clone(), inventory.clone(), choice)
+            .map_err(NodeError::Snmp)?;
     #[cfg(feature = "bench")]
     if let Some(bench) = &config.bench
         && let Some(credential) = bench.credential
@@ -340,7 +335,7 @@ fn snmp_targets(
 
 /// The SNMP targets of an edge node; a build without the edge role has none.
 #[cfg(feature = "edge")]
-type HubTargets = crate::snmp_targets::SnmpTargets;
+type HubTargets = crate::snmp_targets::HubTargets;
 #[cfg(not(feature = "edge"))]
 type HubTargets = std::convert::Infallible;
 
@@ -349,7 +344,7 @@ fn compat_rpc(rpc: CompatRpc, snmp: Option<&HubTargets>) -> CompatRpc {
     #[cfg(feature = "edge")]
     if let Some(snmp) = snmp {
         return rpc
-            .with_snmp(snmp.management.clone())
+            .with_snmp(snmp.targets.management.clone())
             .with_discovery(snmp.discovery.clone());
     }
     #[cfg(not(feature = "edge"))]
@@ -367,7 +362,11 @@ fn poll_hub_targets(
     stopping: &AtomicBool,
 ) {
     #[cfg(feature = "edge")]
-    snmp.run(queue, events, inventory, changed, stopping);
+    {
+        let report = |e: &std::io::Error| eprintln!("<4>imedge: the SNMP targets: {e}");
+        snmp.targets
+            .run(queue, events, inventory, changed, &report, stopping);
+    }
     #[cfg(not(feature = "edge"))]
     let _ = (snmp, queue, events, inventory, changed, stopping);
 }

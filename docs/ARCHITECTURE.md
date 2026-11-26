@@ -165,14 +165,18 @@ golden path and the test pattern an agent copies from are named here.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
-  so that no caller has a stored credential sent elsewhere. `discovery.rs` holds the
-  discovery jobs over the port `DiscoveryPort`: a sweep of the addresses of a seed at the PHP
-  node's pace (`PHP_PACING`), its candidates by address and as a stream of positions in the form of
-  Redis stream IDs, in memory. A credential hides its
-  secrets from Debug and hands them out only through `Secret::expose`; `in_context` names an SNMP
-  context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an answer
-  into the raw values a scenario's mapping reads. `peer.rs` holds what a peer link knows of its
-  peer ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate
+  so that no caller has a stored credential sent elsewhere. `snmp_targets.rs` holds
+  `SnmpTargets`, the schedule of the targets a node is handed over an `SnmpPort`: it plans them,
+  runs their scenarios on a schedule it starts anew only where what it polls changes, keeping each
+  scenario's event state (`EventStates`), polls a triggered scenario besides it with the target's
+  quirks and contexts, runs a callback of the composition root whenever the targets change, and
+  stops the port as it stops. `discovery.rs` holds the discovery jobs over the port `DiscoveryPort`:
+  a sweep of the addresses of a seed at the PHP node's pace (`PHP_PACING`), its candidates by
+  address and as a stream of positions in the form of Redis stream IDs, in memory. A credential
+  hides its secrets from Debug and hands them out only through `Secret::expose`; `in_context` names
+  an SNMP context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an
+  answer into the raw values a scenario's mapping reads. `peer.rs` holds what a peer link knows of
+  its peer ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate
   roles, the port `NodeCertificates`, which reads a node certificate into `CertificateNames`, an
   `IdentityPolicy` that turns those into a `PeerIdentity` (`Strict` requires the node UUID as a
   URI), and `Grants`, the role each RPC namespace requires, checked before a call. A role grants
@@ -365,9 +369,8 @@ golden path and the test pattern an agent copies from are named here.
   would hand them, which the contract fixture `rust-node.py` uses. They do not survive a hub that
   owns the node: its `snmp.setCredentials` and `snmp.setKnownTargets` replace them with the rows
   its database assigns to the node, so `rust-node.py --mesh` writes those rows first.
-  `snmp_targets.rs` serves the targets an edge node is handed: it plans them, runs their scenarios
-  on a schedule it starts anew only where what it polls changes, keeping each scenario's event state
-  (`EventStates`), polls a triggered scenario besides it with the target's quirks and contexts, and
+  `snmp_targets.rs` wires the SNMP adapter's port to the application's `SnmpTargets`, which serves
+  the targets an edge node is handed, and its sweep to discovery; when the targets change, the root
   has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios` limits
   the node to the scenarios of `generic`. `peer_links.rs` joins the PKI adapter to the
   PHP-hub adapter's mesh from `[mesh]`: the trusted CAs, the PHP hub's CA among them

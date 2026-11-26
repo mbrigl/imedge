@@ -17,6 +17,7 @@ mod run;
 pub mod snmp;
 mod snmp_collect;
 pub mod snmp_management;
+pub mod snmp_targets;
 pub mod targets;
 
 pub use answer::Answer;
