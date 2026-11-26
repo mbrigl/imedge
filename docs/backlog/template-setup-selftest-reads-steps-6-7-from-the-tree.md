@@ -12,3 +12,5 @@ repository itself. Once a project lays down its toolchain job and golden path wh
 state instead.
 
 **Where.** `scripts/test-template-setup.sh`, the cases "--open on the scaffold does not list".
+
+Drafted: 2026-11-26
