@@ -348,10 +348,12 @@ golden path and the test pattern an agent copies from are named here.
   configuration hold `[bench]`: SNMP targets with a community in plain text, polled through
   `SnmpPollCollector` and the SNMP adapter for the benchmark (Q-4 forbids that credential on a
   node); where it names `credential`, its targets with a UUID go to the node's targets as a hub
-  would hand them, which the contract fixture `rust-node.py` uses. `snmp_targets.rs` serves the
-  targets an edge node is handed: it plans them, runs their scenarios on a schedule it starts anew
-  only where what it polls changes, keeping each scenario's event state (`EventStates`), polls a
-  triggered scenario besides it with the target's quirks and contexts, and
+  would hand them, which the contract fixture `rust-node.py` uses. They do not survive a hub that
+  owns the node: its `snmp.setCredentials` and `snmp.setKnownTargets` replace them with the rows
+  its database assigns to the node, so `rust-node.py --mesh` writes those rows first.
+  `snmp_targets.rs` serves the targets an edge node is handed: it plans them, runs their scenarios
+  on a schedule it starts anew only where what it polls changes, keeping each scenario's event state
+  (`EventStates`), polls a triggered scenario besides it with the target's quirks and contexts, and
   has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios` limits
   the node to the scenarios of `generic`. `peer_links.rs` joins the PKI adapter to the
   PHP-hub adapter's mesh from `[mesh]`: the trusted CAs, the PHP hub's CA among them
