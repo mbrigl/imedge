@@ -293,8 +293,11 @@ golden path and the test pattern an agent copies from are named here.
   refused. Each link reads and writes at once, so calls overlap both ways; each side sends the
   routing message first and learns a route to each node one hop beyond the peer. A link that is
   replaced, or whose routing exchange fails or times out, ends: its tasks stop and its connection
-  drops. A request whose `target` names another node goes on over its link or along a route under an
-  id of that link and comes back under its own id, or is answered with -32004; only a peer with the
+  drops. So does a link whose peer sends a frame of more than `FRAME_AT_MOST` (256 MiB), refused
+  once its length arrives (`BoundedNetstringCodec` of `imedge-wire`), or reads so slowly that
+  more than `QUEUED_AT_MOST` (256 MiB) would wait for it; the log names the peer. A request
+  whose `target` names another node goes on over its link or along a route under an id of that
+  link and comes back under its own id, or is answered with -32004; only a peer with the
   peer role has its requests passed on, and never back over the link they came from. A request
   for the node itself, or for a node it answers for (`Mesh::answer_for`, its metric stores),
   reaches `Methods` with its `target` unchanged, on a thread of the blocking pool, so that a slow

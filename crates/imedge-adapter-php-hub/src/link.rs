@@ -24,7 +24,7 @@
 //! `schema/php-hub/mesh-protocol.md`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -33,7 +33,7 @@ use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{
     CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity, Role,
 };
-use imedge_wire::codec::NetstringCodec;
+use imedge_wire::codec::{BoundedNetstringCodec, NetstringCodec};
 use imedge_wire::jsonrpc::{
     Error, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request, Response, TARGET,
 };
@@ -42,7 +42,7 @@ use rustls::{ClientConfig, ServerConfig};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tokio_util::codec::{FramedRead, FramedWrite};
@@ -80,6 +80,19 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a new link waits for the answer to its routing message.
 pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The most bytes the payload of a frame a peer sends may take; a longer frame ends the link
+/// before its payload is buffered. The largest message of the mesh is an answer of the change
+/// stream, which a node in the middle passes on: 10,000 entries of the widest row take 25 MB
+/// with every text of printable ASCII at its full size, and 138 MB with every character one
+/// that JSON escapes twice, the most a node can send. The PHP hub's own messages take a few
+/// kilobytes and its targets about 250 bytes each.
+pub const FRAME_AT_MOST: usize = 256 * 1024 * 1024;
+
+/// The most bytes a link holds that wait to be sent to its peer. One more message ends the
+/// link, so that a peer that stops reading costs the node this much at most, beside a frame it
+/// reads. It holds the largest answer of the change stream, see [`FRAME_AT_MOST`].
+pub const QUEUED_AT_MOST: usize = 256 * 1024 * 1024;
 
 /// How long the listener rests after a failed accept, such as one for want of file descriptors.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
@@ -316,6 +329,10 @@ struct Shared {
 pub struct Link {
     peer: PeerIdentity,
     outgoing: mpsc::UnboundedSender<Vec<u8>>,
+    /// The bytes of the messages that wait to be sent, at most [`QUEUED_AT_MOST`].
+    queued: Arc<AtomicUsize>,
+    /// Told when a message would take the queue beyond its bound, which ends the link.
+    overflowed: Notify,
     pending: Mutex<HashMap<u64, oneshot::Sender<Response>>>,
     next_id: AtomicU64,
     closed: watch::Sender<bool>,
@@ -338,6 +355,16 @@ impl Link {
         self.peer
     }
 
+    /// The bytes of the messages that wait to be sent to the peer.
+    pub fn queued(&self) -> usize {
+        self.queued.load(Ordering::Acquire)
+    }
+
+    /// Whether the link has closed.
+    pub fn is_closed(&self) -> bool {
+        *self.closed.borrow()
+    }
+
     /// Waits until the link closes.
     pub async fn closed(&self) {
         let mut closed = self.closed.subscribe();
@@ -351,11 +378,7 @@ impl Link {
         request.id = Value::from(id);
         let (answer, response) = oneshot::channel();
         lock(&self.pending).insert(id, answer);
-        if self
-            .outgoing
-            .send(Message::Request(request).to_bytes())
-            .is_err()
-        {
+        if !self.enqueue(Message::Request(request).to_bytes()) {
             lock(&self.pending).remove(&id);
             return Err(LinkError::Closed);
         }
@@ -371,7 +394,33 @@ impl Link {
 
     fn send(&self, message: &Message) {
         // A closed link drops what it cannot send; its reader ends the link.
-        let _ = self.outgoing.send(message.to_bytes());
+        self.enqueue(message.to_bytes());
+    }
+
+    /// Queues `frame` for the writer; false where the link is closed, or where the frame would
+    /// take the queue beyond [`QUEUED_AT_MOST`], which ends the link.
+    fn enqueue(&self, frame: Vec<u8>) -> bool {
+        // A link that ended keeps the count of what waited; a late answer finds it closed.
+        if self.outgoing.is_closed() {
+            return false;
+        }
+        let size = frame.len();
+        let before = self.queued.fetch_add(size, Ordering::AcqRel);
+        if before.saturating_add(size) > QUEUED_AT_MOST {
+            self.queued.fetch_sub(size, Ordering::AcqRel);
+            eprintln!(
+                "<4>imedge: the peer {} reads too slowly: a message of {size} bytes would take \
+                 the {before} bytes that wait for it beyond {QUEUED_AT_MOST}; the link ends",
+                self.peer.node
+            );
+            self.overflowed.notify_one();
+            return false;
+        }
+        if self.outgoing.send(frame).is_err() {
+            self.queued.fetch_sub(size, Ordering::AcqRel);
+            return false;
+        }
+        true
     }
 }
 
@@ -611,12 +660,20 @@ impl Mesh {
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let (read, write) = tokio::io::split(stream);
-        let mut frames = FramedRead::new(read, NetstringCodec);
+        let frames = FramedRead::new(
+            read,
+            BoundedNetstringCodec {
+                at_most: FRAME_AT_MOST,
+            },
+        );
         let mut sink = FramedWrite::new(write, NetstringCodec);
         let (outgoing, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
+        let queued = Arc::new(AtomicUsize::new(0));
         let link = Arc::new(Link {
             peer,
             outgoing,
+            queued: queued.clone(),
+            overflowed: Notify::new(),
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(0),
             closed: watch::channel(false).0,
@@ -624,7 +681,10 @@ impl Mesh {
         });
         let writer = tokio::spawn(async move {
             while let Some(frame) = queue.recv().await {
-                if sink.send(frame).await.is_err() {
+                let size = frame.len();
+                let sent = sink.send(frame).await;
+                queued.fetch_sub(size, Ordering::AcqRel);
+                if sent.is_err() {
                     break;
                 }
             }
@@ -633,13 +693,27 @@ impl Mesh {
         let mesh = self.clone();
         let reading = link.clone();
         let reader = tokio::spawn(async move {
-            while let Some(Ok(payload)) = frames.next().await {
+            // The link ends where the peer closes it, sends a frame it cannot read, or reads
+            // too slowly for what waits for it.
+            let mut frames = std::pin::pin!(frames.take_until(reading.overflowed.notified()));
+            while let Some(frame) = frames.next().await {
+                let payload = match frame {
+                    Ok(payload) => payload,
+                    Err(e) => {
+                        eprintln!(
+                            "<4>imedge: the peer {} sent no frame to read: {e}; the link ends",
+                            reading.peer.node
+                        );
+                        break;
+                    }
+                };
                 match Message::parse(&payload) {
                     Ok(message) => mesh.receive(&reading, message),
                     Err(e) => eprintln!("<4>imedge: the peer {}: {e}", reading.peer.node),
                 }
             }
             mesh.drop_link(&reading);
+            reading.shutdown();
         });
         lock(&link.tasks).extend([writer.abort_handle(), reader.abort_handle()]);
         if let Some(replaced) = lock(&self.shared.links).insert(peer.node, link.clone()) {

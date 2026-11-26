@@ -678,3 +678,112 @@ async fn the_nodes_own_hub_alone_hands_it_credentials_and_targets() {
         .unwrap();
     assert_eq!(other.unwrap(), json!("other"));
 }
+
+/// Answers the node's routing message on `framed` with no node.
+async fn answer_routing(framed: &mut Framed<tokio::io::DuplexStream, NetstringCodec>) {
+    let payload = framed.next().await.unwrap().unwrap();
+    let Message::Request(asked) = Message::parse(&payload).unwrap() else {
+        panic!("the routing message first");
+    };
+    framed
+        .send(Message::Response(asked.answer(json!([]))).to_bytes())
+        .await
+        .unwrap();
+}
+
+/// A namespace of tests whose `bulk.get` answers 16 MiB, counting its calls.
+struct Bulk(std::sync::Mutex<usize>, tokio::sync::Notify);
+
+impl Namespace for Bulk {
+    fn methods(&self) -> Vec<String> {
+        vec!["bulk.get".into()]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        let answer = request.answer(Value::String("x".repeat(16 << 20)));
+        *self.0.lock().unwrap() += 1;
+        self.1.notify_one();
+        answer
+    }
+}
+
+// A peer that sends calls but reads none of the answers: what waits for it stays under the
+// bound of the queue, and the link ends once one more answer would take it beyond.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
+    use imedge_adapter_php_hub::link::QUEUED_AT_MOST;
+    let bulk = Arc::new(Bulk(std::sync::Mutex::new(0), tokio::sync::Notify::new()));
+    let mut methods = Methods::for_node(info(A, "node-10"));
+    methods.offer("bulk", Role::Peer, bulk.clone());
+    let a = Mesh::new(MeshSettings {
+        myself: A,
+        tls: None,
+        policy: TransitionMode::new(false),
+        methods,
+    });
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let mut peer = Framed::new(other, NetstringCodec);
+    let identity = PeerIdentity {
+        node: B,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let (link, ()) = tokio::join!(a.join(one, identity), answer_routing(&mut peer));
+    let link = link.unwrap();
+    // One call at a time, so that no more than one answer is built beside what waits.
+    let mut called = 0;
+    while !link.is_closed() && called <= QUEUED_AT_MOST / (16 << 20) + 1 {
+        called += 1;
+        let request = Request::new(called as u64, "bulk.get", Value::Null);
+        if peer
+            .send(Message::Request(request).to_bytes())
+            .await
+            .is_err()
+        {
+            break;
+        }
+        while *bulk.0.lock().unwrap() < called {
+            bulk.1.notified().await;
+        }
+        assert!(link.queued() <= QUEUED_AT_MOST, "{} bytes", link.queued());
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(30), link.closed())
+        .await
+        .expect("the link ends");
+    assert!(link.queued() <= QUEUED_AT_MOST, "{} bytes", link.queued());
+    assert!(
+        link.queued() + (16 << 20) > QUEUED_AT_MOST,
+        "the queue was full: {} bytes",
+        link.queued()
+    );
+    assert!(a.peers().is_empty(), "{:?}", a.peers());
+}
+
+// A frame whose length exceeds the bound ends the link once its length has arrived, without the
+// payload, so the node never buffers it.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_frame_beyond_the_bound_ends_the_link_before_its_payload() {
+    use imedge_adapter_php_hub::link::FRAME_AT_MOST;
+    use tokio::io::AsyncWriteExt;
+    let a = node(A);
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let mut peer = Framed::new(other, NetstringCodec);
+    let identity = PeerIdentity {
+        node: B,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let (link, ()) = tokio::join!(a.join(one, identity), answer_routing(&mut peer));
+    let link = link.unwrap();
+    let length = format!("{}:", FRAME_AT_MOST + 1);
+    peer.get_mut().write_all(length.as_bytes()).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), link.closed())
+        .await
+        .expect("the link ends");
+    assert!(a.peers().is_empty(), "{:?}", a.peers());
+    // The node dropped the connection: the peer reads to its end.
+    let mut rest = Vec::new();
+    let read = tokio::io::AsyncReadExt::read_to_end(peer.get_mut(), &mut rest);
+    let read = tokio::time::timeout(std::time::Duration::from_secs(30), read).await;
+    assert!(matches!(read, Ok(Ok(_))), "{read:?}");
+}

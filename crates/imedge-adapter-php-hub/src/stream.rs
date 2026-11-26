@@ -467,6 +467,83 @@ mod tests {
         assert_eq!(call(&methods, json!(["$"]))["result"], Value::Null);
     }
 
+    /// A physical entity whose every text the ENTITY-MIB allows fills its whole size with `c`:
+    /// the widest row of the PHP hub's tables a target sends.
+    fn widest(index: i128, c: char) -> InventoryRecord {
+        let text = |size: usize| FieldValue::Text(std::iter::repeat_n(c, size).collect());
+        let mut fields: Vec<(String, FieldValue)> = [
+            "description",
+            "name",
+            "hardware_revision",
+            "firmware_revision",
+            "software_revision",
+            "manufacturer",
+            "model_name",
+        ]
+        .into_iter()
+        .map(|field| (field.to_owned(), text(255)))
+        .collect();
+        fields.extend(
+            ["serial_number", "alias", "asset_id"]
+                .into_iter()
+                .map(|field| (field.to_owned(), text(32))),
+        );
+        fields.extend([
+            (
+                "parent_index".to_owned(),
+                FieldValue::Integer(i128::from(i32::MAX)),
+            ),
+            ("class".to_owned(), FieldValue::Integer(10)),
+            (
+                "relative_position".to_owned(),
+                FieldValue::Integer(i128::from(i32::MAX)),
+            ),
+            ("field_replaceable".to_owned(), FieldValue::Boolean(true)),
+        ]);
+        InventoryRecord {
+            kind: "physical_entity".into(),
+            key: vec![("entity_index".into(), FieldValue::Integer(index))],
+            fields,
+        }
+    }
+
+    // The largest answer of the change stream with text: 10,000 entries of the widest row, each
+    // text of printable ASCII at its full size, 25 MB as the peer link sends it, passes the
+    // bound of a peer link's frames, with a margin of two at least.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn the_largest_answer_passes_the_bound_of_a_frame() {
+        use imedge_wire::jsonrpc::Message;
+        use imedge_wire::netstring::{frame, locate_at_most};
+
+        let changes: Vec<Change> = (0..ENTRIES_AT_MOST as u64)
+            .map(|i| change(i, ChangeAction::Create, None, Some(widest(i.into(), 'x'))))
+            .collect();
+        let (answering, _) = methods(changes);
+        let request = Request::new(1, STREAM_DB_CHANGES, json!(["0-0"]));
+        let peer = PeerIdentity {
+            node: HUB,
+            roles: imedge_app::peer::Roles::of(&[imedge_app::peer::Role::Peer]),
+        };
+        let response = answering.call_from(&peer, &request);
+        let entries = response.outcome.as_ref().unwrap()[1]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(entries, ENTRIES_AT_MOST);
+        let payload = Message::Response(response).to_bytes();
+        assert!(
+            payload.len() * 2 <= crate::link::FRAME_AT_MOST,
+            "{} bytes",
+            payload.len()
+        );
+        let framed = frame(&payload);
+        let (range, end) = locate_at_most(&framed, crate::link::FRAME_AT_MOST)
+            .unwrap()
+            .unwrap();
+        assert_eq!((&framed[range], end), (&payload[..], framed.len()));
+    }
+
     // Verifies: API-mixed-operation-compatible
     #[test]
     fn an_empty_stream_and_one_of_withheld_records_answer_null() {
