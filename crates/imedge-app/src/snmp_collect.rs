@@ -860,7 +860,7 @@ mod tests {
     // The review of ticket 37: a target answered a request in contexts only where every context
     // answered; a context that times out keeps the records the node adopted unconfirmed for it,
     // such as the PHP node's BGP peers of that VRF.
-    // Verifies: DAT-embedded-store-replaces-redis
+    // Verifies: DAT-embedded-store-replaces-redis, OPS-edges-switch-one-by-one
     #[test]
     fn a_context_that_does_not_answer_keeps_the_unconfirmed_records_of_the_target() {
         use crate::ports::StateStore;

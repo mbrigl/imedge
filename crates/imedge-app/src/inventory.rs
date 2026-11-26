@@ -569,7 +569,7 @@ pub(crate) mod tests {
     // entry, only once every scenario of the target has polled it completely; a target that
     // was not polled completely, or that the node does not know the scenarios of, deletes
     // nothing.
-    // Verifies: DAT-embedded-store-replaces-redis
+    // Verifies: DAT-embedded-store-replaces-redis, OPS-edges-switch-one-by-one
     #[test]
     fn unconfirmed_records_go_only_after_every_scenario_polled_the_target_completely() {
         let store = Arc::new(MemoryStore::default());
