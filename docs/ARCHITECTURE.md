@@ -122,7 +122,10 @@ golden path and the test pattern an agent copies from are named here.
   forwards and backwards; the port `StateStore` and the use case `Inventory` (`inventory.rs`),
   which hands the records of each poll to the state store, records a target as reachable or
   failing by its health scenario, and lets the other scenarios poll a target with a health
-  scenario only while it is reachable, as the PHP poller does; the use case `MetricFileRecords`
+  scenario only while it is reachable, as the PHP poller does, and which has the state store
+  delete a target's unconfirmed records once every scenario of the target's plan got its whole
+  answer (`expect_polls`, `answered`, and the collectors' `poll_answered`); the use case
+  `MetricFileRecords`
   (`metric_files.rs`), which hands the state store the records of the files a metric store
   created and removes the record of a file it deleted, the store standing where a scenario stands
   and the target named as `Inventory` names it; the definitions of archives and data sources, which
@@ -224,11 +227,15 @@ golden path and the test pattern an agent copies from are named here.
   version of the format, which it refuses another of. A poll that changes nothing is found by a read
   and writes nothing; otherwise its changes and their entries are written in one transaction,
   durable when `apply` returns. A record of a type the poll yielded in full that it did not yield
-  again is deleted, and so is a record the update removes by type and key. Positions come from
-  the wall clock, never below the last one or the floor a
-  reader set (`start_above`), which lies at most a minute ahead of the clock, and the stream keeps
-  about 500,000 entries, as the PHP node's Redis stream. `tests/store.rs` kills a writing process
-  and finds every acknowledged change.
+  again is deleted, and so is a record the update removes by type and key. A record adopted
+  unconfirmed, such as a row of the PHP node it replaced, is marked in a table of its own: a poll
+  that yields it confirms it, a complete type deletes none that stays unconfirmed, and
+  `delete_unconfirmed` deletes the rest of a target. Positions come from the wall clock, never
+  below the last one or the floor a reader set (`start_above`), which lies at most a minute ahead
+  of the clock, and the stream keeps about 500,000 entries, as the PHP node's Redis stream, and
+  every entry of the definitions of RRD files besides, so that a reader from the start finds each
+  before the files that name it. `tests/store.rs` kills a writing process and finds every
+  acknowledged change.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
   mode 0660, framed by `imedge-wire`, a thread per connection. It routes a request by its target
@@ -333,7 +340,8 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
   through the framing, the forms, and the routing messages, and, against a PHP node of
   `php-mesh.py`, runs a test client built from the protocol description. `php_node.rs` reads what
-  the migration takes over from a PHP edge node, and `compare.rs` with the program
+  the migration takes over from a PHP edge node, `rows.rs` takes the rows that node wrote to the
+  hub back into records, and `compare.rs` with the program
   `imedge-shadow-compare` compares a PHP and a Rust edge node in the shadow operation (*How it
   runs*).
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
@@ -562,10 +570,16 @@ until the ticket of each reads them. Both commands write a new file of mode 0640
 `[mesh]` with the PHP node's certificate, key, and the hub's CA copied into `<home>/pki` and the
 hub's UUID for each connection (`--peer`). `php_node` of the PHP-hub adapter reads the PHP node's
 Redis dumps, each loaded by a Redis server of its own on a copy: the last position of the node's
-change stream, which becomes the state store's floor, and each metric store's map from measured
-instance to file. `RrdStore::adopt` records those files with the PHP node's UUIDs, and the state
-store adopts their records without entries in the change stream (`StateStore::adopt`,
-`MetricFileRecords::adopted`), so that no start report sends them again. An adopted file names its
+change stream, which becomes the state store's floor, the rows the node wrote to the hub, a hash
+per table beside the stream, and each metric store's map from measured instance to file.
+`Translation::adopted` (`rows.rs`) takes each row back into the record of the scenario that
+yields its type, with its values where the translation writes it again byte for byte and with its
+key alone otherwise, and the state store adopts them unconfirmed (`StateStore::adopt_unconfirmed`):
+the node's first poll of a target updates a row that changed, and the rows no scenario yields go
+once every scenario of the target got its whole answer. `RrdStore::adopt` records the files with
+the PHP node's UUIDs, and the state store adopts their records without entries in the change
+stream (`StateStore::adopt`, `MetricFileRecords::adopted`), so that no start report sends them
+again; their definitions take their entries. An adopted file names its
 target by the hub's UUID until the hub hands the target; `RrdStore::readdress` then names it by the
 address, before the target's first poll. The migration reads and checks everything first and
 writes only then, so a failed run leaves nothing a rerun trips over; it writes none of the PHP
