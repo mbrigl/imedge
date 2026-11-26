@@ -7,7 +7,8 @@
 //! Redis's `XREVRANGE <formerPos> - COUNT 1000`, and its errors.
 
 use imedge_app::management::ChangeStream;
-use imedge_domain::{Change, StreamPosition};
+use imedge_domain::{Change, StreamId, StreamPosition};
+use imedge_wire::jsonrpc::INVALID_POSITION;
 use serde_json::{Map, Value};
 
 use crate::Failure;
@@ -15,9 +16,6 @@ use crate::Failure;
 /// The most changes one answer reads, and so the most entries it holds, as the PHP node's
 /// `COUNT 1000`.
 pub const ENTRIES_AT_MOST: usize = 1_000;
-
-/// Redis's error for a position it cannot read, which the PHP node passes on.
-const INVALID_POSITION: &str = "ERR Invalid stream ID specified as stream command argument";
 
 /// A change as one entry of the change stream shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,10 +48,16 @@ pub fn entries_before(
     view: &dyn StreamView,
     former: &str,
 ) -> Result<Vec<(String, Value)>, Failure> {
-    let start = match former {
-        "+" => Some(StreamPosition::MAX),
-        "-" => None,
-        text => Some(parse(text).ok_or_else(|| Failure::method(INVALID_POSITION))?),
+    // As the end of Redis's XREVRANGE, an ID without a sequence number takes the last of its
+    // millisecond.
+    let start = match former.parse() {
+        Ok(StreamId::Last) => Some(StreamPosition::MAX),
+        Ok(StreamId::First) => None,
+        Ok(StreamId::At { ms, seq }) => Some(StreamPosition {
+            ms,
+            seq: seq.unwrap_or(u64::MAX),
+        }),
+        Ok(StreamId::New) | Err(_) => return Err(Failure::method(INVALID_POSITION)),
     };
     // As the PHP node's XREVRANGE … COUNT 1000: the 1,000 changes at or before the position, of
     // which those the view shows; a call reads no more, however few it shows.
@@ -67,19 +71,6 @@ pub fn entries_before(
         .filter_map(|change| Some((change.position.to_string(), hash(view.entry(change)?))))
         .collect();
     Ok(shown)
-}
-
-/// A position as the end of Redis's `XREVRANGE`: `<ms>-<n>`, or `<ms>` for its last sequence
-/// number.
-fn parse(text: &str) -> Option<StreamPosition> {
-    if text.contains('-') {
-        return text.parse().ok();
-    }
-    let position: StreamPosition = text.parse().ok()?;
-    Some(StreamPosition {
-        seq: u64::MAX,
-        ..position
-    })
 }
 
 /// An entry as the PHP node answers it: its fields, the key properties and the value decoded.
@@ -107,4 +98,67 @@ fn hash(entry: StreamEntry) -> Value {
         .unwrap_or(Value::Null);
     hash.insert("value".into(), value);
     Value::Object(hash)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::io;
+    use std::sync::Arc;
+
+    use imedge_app::ports::StateStore;
+    use imedge_domain::{Fields, InventoryRecord, RecordUpdate};
+    use imedge_wire::jsonrpc::METHOD_FAILED;
+    use uuid::Uuid;
+
+    use super::*;
+
+    /// A state store that holds nothing.
+    pub(crate) struct Empty;
+
+    impl StateStore for Empty {
+        fn apply(&self, _: &RecordUpdate) -> io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn after(&self, _: StreamPosition, _: usize) -> io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn before(&self, _: StreamPosition, _: usize) -> io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &Fields,
+        ) -> io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, _: StreamPosition) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct ShowsAll;
+
+    impl StreamView for ShowsAll {
+        fn entry(&self, _: &Change) -> Option<StreamEntry> {
+            None
+        }
+    }
+
+    // As Redis's XREVRANGE, `node.getDbStream` takes no `$`: the PHP node answers Redis's error.
+    // Verifies: API-icinga-via-compat-adapter
+    #[test]
+    fn get_db_stream_refuses_the_position_of_new_entries() {
+        let stream = ChangeStream::new(Arc::new(Empty));
+        let refused = entries_before(&stream, &ShowsAll, "$").unwrap_err();
+        assert_eq!(
+            refused,
+            Failure {
+                code: METHOD_FAILED,
+                message: INVALID_POSITION.to_owned(),
+            }
+        );
+    }
 }

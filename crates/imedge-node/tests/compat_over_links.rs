@@ -17,7 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use imedge_adapter_compat::CompatRpc;
-use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods};
+use imedge_adapter_php_hub::link::{Mesh, MeshPeerLinks, MeshSettings, Methods};
 use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::management::{
     ChangeStream, ManagementError, MetricStoreInfo, MetricStoreManagement, RrdFileEntry,
@@ -30,6 +30,7 @@ use imedge_contract_tests::run;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::peer_links::serve_compat;
 use imedge_node::stream_view::HubEntries;
+use imedge_wire::jsonrpc::CALL_REFUSED;
 use serde_json::{Value, json};
 use uuid::Uuid;
 

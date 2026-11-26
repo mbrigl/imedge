@@ -22,7 +22,8 @@ use imedge_app::ports::SweepState;
 use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
 use imedge_domain::scenario::Conversion;
-use imedge_domain::{Request, Scenario, StreamPosition};
+use imedge_domain::{Request, Scenario, StreamId, StreamPosition};
+use imedge_wire::jsonrpc::INVALID_POSITION;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -156,9 +157,6 @@ pub const DISCOVERY: &[&str] = &[
     "snmp.deleteDiscoveryJobResults",
 ];
 
-/// Redis's error for a position it cannot read, which the PHP node passes on.
-const INVALID_POSITION: &str = "ERR Invalid stream ID specified as stream command argument";
-
 /// A method of discovery.
 pub fn discovery_method(
     discovery: &Discovery,
@@ -211,11 +209,15 @@ pub fn discovery_method(
             let id = job()?;
             let block = p.get(1, "blockMs").and_then(Value::as_u64).unwrap_or(0);
             let offset = p.text(2, "offset").unwrap_or_else(|_| "0-0".into());
-            let from = match offset.as_str() {
-                "+" => From::Last,
-                "-" => return Err(Failure::method(INVALID_POSITION)),
-                text => {
-                    From::After(position(text).ok_or_else(|| Failure::method(INVALID_POSITION))?)
+            // As Redis's XREAD, an ID without a sequence number takes the first of its millisecond.
+            let from = match offset.parse() {
+                Ok(StreamId::Last) => From::Last,
+                Ok(StreamId::At { ms, seq }) => From::After(StreamPosition {
+                    ms,
+                    seq: seq.unwrap_or(0),
+                }),
+                Ok(StreamId::First | StreamId::New) | Err(_) => {
+                    return Err(Failure::method(INVALID_POSITION));
                 }
             };
             let streamed = discovery.stream(id, from, Duration::from_millis(block));
@@ -248,11 +250,6 @@ pub fn discovery_method(
         }
         _ => Err(crate::metrics::no_such_method(method)),
     }
-}
-
-/// A position as Redis's `XREAD` takes it: `<ms>-<n>`, or `<ms>` for its first sequence number.
-fn position(text: &str) -> Option<StreamPosition> {
-    text.parse().ok()
 }
 
 /// A discovery job as the PHP node lists it.
@@ -523,7 +520,55 @@ impl Params<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::sync::Arc;
+
+    use imedge_app::Identities;
+    use imedge_app::discovery::PHP_PACING;
+    use imedge_app::ports::{Answered, DiscoveryPort, Pacing, Sweep, SweepAddress};
+    use imedge_app::snmp::Secret;
+    use imedge_app::targets::KnownTargets;
+    use imedge_wire::jsonrpc::METHOD_FAILED;
+
     use super::*;
+    use crate::stream::tests::Empty;
+
+    /// A discovery port that is never asked for a sweep.
+    struct NoSweep;
+
+    impl DiscoveryPort for NoSweep {
+        fn sweep(
+            &self,
+            _: &Secret,
+            _: Box<dyn Iterator<Item = SweepAddress> + Send>,
+            _: Pacing,
+            _: Answered,
+        ) -> io::Result<Arc<dyn Sweep>> {
+            unreachable!("no test sweeps")
+        }
+    }
+
+    // `snmp.streamDiscoveryJobResults` refuses `$` with Redis's error, as it did before the
+    // stream IDs were read in one place; the contract records no case of it.
+    // Verifies: API-icinga-via-compat-adapter
+    #[test]
+    fn stream_discovery_job_results_refuses_the_position_of_new_entries() {
+        let known = Arc::new(KnownTargets::new(Arc::new(Empty), Identities::default()));
+        let discovery = Discovery::new(Arc::new(NoSweep), known, PHP_PACING);
+        let refused = discovery_method(
+            &discovery,
+            "snmp.streamDiscoveryJobResults",
+            &json!([1, 0, "$"]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused,
+            Failure {
+                code: METHOD_FAILED,
+                message: INVALID_POSITION.to_owned(),
+            }
+        );
+    }
 
     #[test]
     fn the_php_names_name_defined_snmp_scenarios() {

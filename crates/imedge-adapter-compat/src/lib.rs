@@ -39,15 +39,10 @@ use imedge_app::discovery::Discovery;
 use imedge_app::management::ChangeStream;
 use imedge_app::node::{NodeManagement, RemoteError};
 use imedge_app::snmp_management::SnmpManagement;
-use imedge_wire::jsonrpc::{self, Message, Request, Response};
+use imedge_wire::jsonrpc::{self, METHOD_FAILED, Message, Request, Response};
 use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
-
-/// The code of a failed call as the PHP node sends it: JSON-RPC's internal error, positive.
-///
-/// LICENSE-PENDING(im-edge/node@65f829b): interface — the error code of a failed method.
-pub const METHOD_FAILED: i64 = 32603;
 
 /// The compat RPC of one node.
 pub struct CompatRpc {
