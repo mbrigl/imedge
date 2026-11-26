@@ -1,5 +1,11 @@
 # Eaton ePDU power distribution units. They report 1.3.6.1.4.1.534.6.6.7 as their sysObjectID, as
 # Datadog's BSD-licensed profile eaton-epdu.yaml matches them; 534 is IANA's number of Eaton.
+# Ticket 34: the device check 2 names the Network-M2, which Eaton's brochure BR152038EN (June
+# 2021) describes as a UPS card for the 5P, 5PX, 9130, 9PX, 9PXM, 9SX, and the ATS rack PDUs that
+# serves MIB-II, UPS-MIB (RFC 1628), and Eaton's xUPS MIB, not EATON-EPDU-MIB (provisional answer
+# 2). Nothing changes: the profile matches 534.6.6.7 alone, so a device with that card does not
+# land here; which sysObjectID it reports, and whether a G4 ePDU keeps the tables of a G3, waits
+# for ticket 27.
 # The profile reads no power yet: inputPowerTable of EATON-EPDU-MIB holds up to four rows per
 # input (each phase and the total), and inputTotalPowerTable (1.3.6.1.4.1.534.6.6.7.3.5.1) is
 # indexed by the strapping index and the input, while a measured instance takes one field; and
