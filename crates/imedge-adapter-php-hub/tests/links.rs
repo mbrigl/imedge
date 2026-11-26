@@ -6,16 +6,16 @@
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use imedge_adapter_php_hub::link::{Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace};
+use imedge_adapter_php_hub::link::{
+    CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
+};
 use imedge_adapter_php_hub::mesh::DIRECTLY_CONNECTED_NODES;
 use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{PeerIdentity, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_wire::codec::NetstringCodec;
-use imedge_wire::jsonrpc::{
-    CALL_REFUSED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET,
-};
+use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET};
 use serde_json::{Value, json};
 use tokio_util::codec::Framed;
 use uuid::Uuid;

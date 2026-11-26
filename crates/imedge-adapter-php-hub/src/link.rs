@@ -35,8 +35,8 @@ use imedge_app::peer::{
 };
 use imedge_wire::codec::{BoundedNetstringCodec, NetstringCodec};
 use imedge_wire::jsonrpc::{
-    CALL_REFUSED, Error, METHOD_FAILED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError,
-    Request, Response, TARGET,
+    Error, METHOD_FAILED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request,
+    Response, TARGET,
 };
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ServerConfig};
@@ -51,6 +51,11 @@ use uuid::Uuid;
 
 use crate::mesh::{self, CONNECTED, ConnectedNode, DIRECTLY_CONNECTED_NODES, Route};
 use crate::trust::TransitionMode;
+
+/// The error code of a call the dispatcher refused for want of a role. JSON-RPC leaves the codes
+/// from -32000 to -32099 to the implementation; the PHP nodes refuse no call, and only a peer link
+/// sends it (ARC-php-hub-rows-in-adapter §3).
+pub const CALL_REFUSED: i64 = -32003;
 
 /// How many calls of the node's methods run at once over all its links; the mesh refuses a call
 /// beyond them with [`METHOD_FAILED`] rather than queue it without bound.

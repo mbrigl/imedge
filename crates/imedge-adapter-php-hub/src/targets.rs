@@ -15,11 +15,11 @@ use imedge_app::inventory::Health;
 use imedge_app::peer::PeerIdentity;
 use imedge_app::snmp::{AuthProtocol, PrivProtocol, Secret, Security, SnmpCredential};
 use imedge_app::targets::{KnownTarget, KnownTargets, NamedCredential};
-use imedge_wire::jsonrpc::{CALL_REFUSED, METHOD_FAILED, Request, Response};
+use imedge_wire::jsonrpc::{METHOD_FAILED, Request, Response};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::link::Namespace;
+use crate::link::{CALL_REFUSED, Namespace};
 
 pub const SET_CREDENTIALS: &str = "snmp.setCredentials";
 pub const SET_KNOWN_TARGETS: &str = "snmp.setKnownTargets";
