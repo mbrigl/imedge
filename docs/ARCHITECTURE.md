@@ -371,7 +371,9 @@ golden path and the test pattern an agent copies from are named here.
   holds. The methods of `HUBS_ONLY`, which change a metric store or the node's SNMP state, answer
   only the peers of `[mesh.peers]`; so do the hub's `snmp.setCredentials` and
   `snmp.setKnownTargets`, which the PHP-hub adapter serves by name beside the namespace `snmp`
-  (`Mesh::serve_snmp_targets`).
+  (`Mesh::serve_snmp_targets`). Of the hub's credentials it takes each row it can use and answers
+  `true`; it logs each other row by its credential's UUID and the reason, and polls no target that
+  names it, so that the hub goes on to send the targets.
   It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
   node and its graphs through the hub. It opens the state store at `[node] state` and hands its
   change stream to the PHP-hub adapter and to the compat RPC, which shows it through
@@ -450,6 +452,11 @@ golden path and the test pattern an agent copies from are named here.
     logs each message, and records the file (`--record`). It also opens a tunnel through which a
     plain TCP client talks to the PHP hub over TLS as a peer, and prints what a Rust node needs
     to reach the hub's listener with TLS of its own.
+  - `cases/peer-link-refused-credential.json` holds the hub's credentials with one the node cannot
+    use: the correct exchange, in which the node answers `true` and the hub sends the targets, and
+    as its deviation the PHP node's two exchanges, written by hand. Holding a target of that
+    credential, the PHP node fails `snmp.setCredentials`, and the hub sends no targets. Holding
+    none, as after a start, it takes the credentials and fails `snmp.setKnownTargets`.
 - **Wire protocol description** —
   [`schema/php-hub/mesh-protocol.md`](../schema/php-hub/mesh-protocol.md) describes the protocol
   of the PHP nodes: the framing, the JSON-RPC forms, the connection set-up, the routing messages,
