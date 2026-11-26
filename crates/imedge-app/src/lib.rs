@@ -1,6 +1,7 @@
 //! Use cases and port traits of the IMEdge node. The crate depends only on the domain crate and
 //! pure utility crates (ARC-hexagonal-ports-adapters §3); adapter crates implement its ports.
 
+mod answer;
 mod collect;
 pub mod discovery;
 pub mod identities;
@@ -18,6 +19,7 @@ mod snmp_collect;
 pub mod snmp_management;
 pub mod targets;
 
+pub use answer::Answer;
 pub use collect::{EventStates, Job, poll_targets, run_scenarios, run_scenarios_keeping};
 pub use identities::Identities;
 pub use inventory::{Health, Inventory};
