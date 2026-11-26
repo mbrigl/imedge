@@ -41,6 +41,26 @@ pub trait PollCollector: Send + Sync {
     /// collector failed as a whole.
     fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>>;
 
+    /// As [`PollCollector::poll`], each target's raw values with whether the target answered
+    /// the whole request, so that its raw values are all it holds of what the request asks,
+    /// none included, such as a table without rows. By default a target answered where it
+    /// yields raw values, which holds for a collector whose raw values of a target that does not
+    /// answer are empty, but not for a table without rows.
+    fn poll_answered(
+        &self,
+        request: &Request,
+        targets: &[Target],
+    ) -> io::Result<Vec<(RawValues, bool)>> {
+        Ok(self
+            .poll(request, targets)?
+            .into_iter()
+            .map(|raw| {
+                let answered = !raw.is_empty();
+                (raw, answered)
+            })
+            .collect())
+    }
+
     /// Tells the collector that the node stops: a poll in flight starts no further target, and
     /// returns empty raw values, which yield no measurement, for each target it did not poll.
     fn stop(&self) {}
@@ -175,7 +195,10 @@ pub trait StateStore: Send + Sync {
     /// each, and neither updates nor deletes the other's. Returns the changes once they are
     /// durable; an unchanged record writes nothing. The changes of the update's records take
     /// positions in the order of its records, before those of its deletions, so that a writer
-    /// orders what a reader finds, such as a definition before the file that names it.
+    /// orders what a reader finds, such as a definition before the file that names it. A record
+    /// adopted unconfirmed ([`StateStore::adopt_unconfirmed`]) that the update yields is
+    /// confirmed, even where it is unchanged; one the update does not yield stays, whatever
+    /// types the update yielded in full.
     fn apply(&self, update: &RecordUpdate) -> io::Result<Vec<Change>>;
 
     /// At most `count` entries after `position`, in the order of the stream.
@@ -205,6 +228,26 @@ pub trait StateStore: Send + Sync {
     fn adopt(&self, update: &RecordUpdate) -> io::Result<()> {
         let _ = update;
         Err(unsupported("adopt records"))
+    }
+
+    /// Stores the records of the update as [`StateStore::adopt`] does, each unconfirmed: a
+    /// record a reader of the change stream holds already, but which the node has not yielded
+    /// itself yet, such as a row the PHP node that this node replaces wrote to the hub. A later
+    /// update that yields it compares with it and confirms it; [`StateStore::delete_unconfirmed`]
+    /// deletes those of a target that stay unconfirmed. A store that keeps no records refuses
+    /// it.
+    fn adopt_unconfirmed(&self, update: &RecordUpdate) -> io::Result<()> {
+        let _ = update;
+        Err(unsupported("adopt unconfirmed records"))
+    }
+
+    /// Deletes every record of the target that is still unconfirmed, in one transaction, each
+    /// with its entry in the change stream, such as once every scenario of the target has
+    /// polled it completely without yielding them. Returns the changes once they are durable.
+    /// A store that keeps no records refuses it.
+    fn delete_unconfirmed(&self, target: Uuid) -> io::Result<Vec<Change>> {
+        let _ = target;
+        Err(unsupported("delete unconfirmed records"))
     }
 
     /// Deletes every record of the target in one transaction, each with its entry in the change

@@ -87,31 +87,36 @@ impl SnmpPollCollector {
     }
 
     /// Asks the targets for the objects of a request, each in its default SNMP context.
+    /// Asks the targets for the objects of a request; `answered` says of each whether it
+    /// answered the whole request, in its default context and in each further context asked.
     fn ask(
         &self,
         request: &SnmpRequest,
         targets: &[(usize, SnmpTarget)],
         polled: &[Target],
         raw: &mut [RawValues],
+        answered: &mut [bool],
     ) {
         match request {
-            SnmpRequest::Get(oids) => self.get(oids, targets, raw),
-            SnmpRequest::Table(columns) => self.table(columns, targets, polled, raw),
+            SnmpRequest::Get(oids) => self.get(oids, targets, raw, answered),
+            SnmpRequest::Table(columns) => self.table(columns, targets, polled, raw, answered),
             SnmpRequest::InContexts(request) => {
-                self.ask(request, targets, polled, raw);
-                self.ask_contexts(request, targets, polled, raw);
+                self.ask(request, targets, polled, raw, answered);
+                self.ask_contexts(request, targets, polled, raw, answered);
             }
         }
     }
 
     /// Asks each further SNMP context of the targets for the objects of a request, and adds what
-    /// a context answered to its target's raw values after the context's name and VRF.
+    /// a context answered to its target's raw values after the context's name and VRF. A target
+    /// one of whose contexts gave no whole answer did not answer the request.
     fn ask_contexts(
         &self,
         request: &SnmpRequest,
         targets: &[(usize, SnmpTarget)],
         polled: &[Target],
         raw: &mut [RawValues],
+        target_answered: &mut [bool],
     ) {
         let mut owners: Vec<(usize, &SnmpContext)> = Vec::new();
         let mut asked: Vec<(usize, SnmpTarget)> = Vec::new();
@@ -146,8 +151,10 @@ impl SnmpPollCollector {
             return;
         }
         let mut found = vec![RawValues::new(); asked.len()];
-        self.ask(request, &asked, &asked_as, &mut found);
-        for ((index, context), values) in owners.into_iter().zip(found) {
+        let mut answered = vec![false; asked.len()];
+        self.ask(request, &asked, &asked_as, &mut found, &mut answered);
+        for (((index, context), values), whole) in owners.into_iter().zip(found).zip(answered) {
+            target_answered[index] &= whole;
             if values.is_empty() {
                 continue;
             }
@@ -158,12 +165,19 @@ impl SnmpPollCollector {
         }
     }
 
-    fn get(&self, oids: &[Vec<u32>], targets: &[(usize, SnmpTarget)], raw: &mut [RawValues]) {
+    fn get(
+        &self,
+        oids: &[Vec<u32>],
+        targets: &[(usize, SnmpTarget)],
+        raw: &mut [RawValues],
+        answered: &mut [bool],
+    ) {
         let operation = SnmpOperation::Get(oids.iter().cloned().map(Oid::new).collect());
         let (indices, snmp): (Vec<usize>, Vec<SnmpTarget>) = targets.iter().cloned().unzip();
         for (index, answer) in indices.into_iter().zip(self.port.query(&operation, &snmp)) {
             if let Ok(bindings) = answer {
                 raw[index] = raw_values(&bindings);
+                answered[index] = true;
             }
         }
     }
@@ -176,14 +190,15 @@ impl SnmpPollCollector {
         targets: &[(usize, SnmpTarget)],
         polled: &[Target],
         raw: &mut [RawValues],
+        answered: &mut [bool],
     ) {
         let columns: Vec<Oid> = columns.iter().cloned().map(Oid::new).collect();
         let (v1, bulk): (Vec<_>, Vec<_>) = targets
             .iter()
             .cloned()
             .partition(|(_, t)| matches!(t.credential.as_ref(), SnmpCredential::V1 { .. }));
-        self.walk_each_column(&columns, &v1, raw);
-        self.walk_in_bulk(&columns, bulk, polled, raw);
+        self.walk_each_column(&columns, &v1, raw, answered);
+        self.walk_in_bulk(&columns, bulk, polled, raw, answered);
     }
 
     fn walk_each_column(
@@ -191,6 +206,7 @@ impl SnmpPollCollector {
         columns: &[Oid],
         targets: &[(usize, SnmpTarget)],
         raw: &mut [RawValues],
+        answered: &mut [bool],
     ) {
         if targets.is_empty() {
             return;
@@ -210,6 +226,7 @@ impl SnmpPollCollector {
         for (i, index) in indices.into_iter().enumerate() {
             if !failed[i] {
                 raw[index] = raw_values(&found[i]);
+                answered[index] = true;
             }
         }
     }
@@ -222,6 +239,7 @@ impl SnmpPollCollector {
         targets: Vec<(usize, SnmpTarget)>,
         polled: &[Target],
         raw: &mut [RawValues],
+        answered: &mut [bool],
     ) {
         let mut walks: Vec<Walk> = targets
             .into_iter()
@@ -262,6 +280,7 @@ impl SnmpPollCollector {
         for walk in walks {
             if !walk.failed {
                 raw[walk.index] = raw_values(&walk.found);
+                answered[walk.index] = !walk.cut;
             }
         }
     }
@@ -275,6 +294,10 @@ struct Walk {
     next: Vec<(usize, Oid)>,
     found: Vec<VarBind>,
     failed: bool,
+    /// Whether a column ended before its end: at its row limit, at a binding that does not
+    /// advance, or with no binding in an answer; its rows are kept, but they are not the whole
+    /// table.
+    cut: bool,
     /// The rows one getBulk request asks for.
     rows: u32,
 }
@@ -287,13 +310,14 @@ impl Walk {
             next: columns.iter().cloned().enumerate().collect(),
             found: Vec::new(),
             failed: false,
+            cut: false,
             rows,
         }
     }
 
     /// Takes the rows of an answer: its bindings come row by row, one per asked column. A column
-    /// ends at the first binding outside it, at the end of the MIB view, at a binding that does
-    /// not advance, or at its row limit.
+    /// ends at the first binding outside it or at the end of the MIB view; it is cut at a binding
+    /// that does not advance, at its row limit, or where the answer holds no binding of it.
     fn advance(&mut self, columns: &[Oid], bindings: &[VarBind]) {
         let width = self.next.len();
         let mut next = Vec::new();
@@ -304,6 +328,8 @@ impl Walk {
             for binding in bindings.iter().skip(slot).step_by(width) {
                 let inside = binding.oid.starts_with(column) && binding.oid != *column;
                 if !inside || binding.oid <= last || binding.value == SnmpValue::EndOfMibView {
+                    self.cut |=
+                        inside && binding.oid <= last && binding.value != SnmpValue::EndOfMibView;
                     open = false;
                     break;
                 }
@@ -315,8 +341,13 @@ impl Walk {
                 .iter()
                 .filter(|b| b.oid.starts_with(column))
                 .count();
-            if open && last != *after && rows < ROWS_PER_COLUMN {
+            if !open {
+                continue;
+            }
+            if last != *after && rows < ROWS_PER_COLUMN {
                 next.push((*position, last));
+            } else {
+                self.cut = true;
             }
         }
         self.next = next;
@@ -325,6 +356,20 @@ impl Walk {
 
 impl PollCollector for SnmpPollCollector {
     fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        Ok(self
+            .poll_answered(request, targets)?
+            .into_iter()
+            .map(|(raw, _)| raw)
+            .collect())
+    }
+
+    /// A target answered where each get or walk of the request got its answer in the default
+    /// context, a table without rows included; a timeout or an error of any is no answer.
+    fn poll_answered(
+        &self,
+        request: &Request,
+        targets: &[Target],
+    ) -> io::Result<Vec<(RawValues, bool)>> {
         let Request::Snmp(request) = request else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -332,13 +377,14 @@ impl PollCollector for SnmpPollCollector {
             ));
         };
         let mut raw = vec![RawValues::new(); targets.len()];
+        let mut answered = vec![false; targets.len()];
         let known: Vec<(usize, SnmpTarget)> = targets
             .iter()
             .enumerate()
             .filter_map(|(i, t)| Some((i, self.snmp_target(t)?)))
             .collect();
-        self.ask(request, &known, targets, &mut raw);
-        Ok(raw)
+        self.ask(request, &known, targets, &mut raw, &mut answered);
+        Ok(raw.into_iter().zip(answered).collect())
     }
 
     fn stop(&self) {
@@ -511,6 +557,39 @@ mod tests {
         assert_eq!(agent.asked.lock().unwrap().len(), 2);
     }
 
+    // Ticket 37: a table without rows is an answer, and tells the node that the target was
+    // polled completely; a target that does not answer, or has no credential, gave none.
+    #[test]
+    fn a_table_without_rows_is_an_answer_and_a_timeout_is_none() {
+        let agent = Arc::new(Agent::default());
+        let silent: Target = "127.0.0.1:9".parse().unwrap();
+        let unknown: Target = "127.0.0.2:161".parse().unwrap();
+        let known: Target = "127.0.0.1:1161".parse().unwrap();
+        let collector = collector(agent, &[silent, known], 10);
+        let empty = Request::Snmp(SnmpRequest::Table(vec![vec![
+            1, 3, 6, 1, 2, 1, 2, 2, 1, 20,
+        ]]));
+        let answers = collector
+            .poll_answered(&empty, &[silent, unknown, known])
+            .unwrap();
+        assert_eq!(
+            answers,
+            [
+                (RawValues::new(), false),
+                (RawValues::new(), false),
+                (RawValues::new(), true)
+            ]
+        );
+        let get = Request::Snmp(SnmpRequest::Get(vec![vec![1, 3, 6, 1, 2, 1, 1, 3, 0]]));
+        let answered: Vec<bool> = collector
+            .poll_answered(&get, &[silent, known])
+            .unwrap()
+            .into_iter()
+            .map(|(_, answered)| answered)
+            .collect();
+        assert_eq!(answered, [false, true]);
+    }
+
     #[test]
     fn a_target_that_does_not_answer_or_has_no_credential_yields_no_values() {
         let agent = Arc::new(Agent::default());
@@ -605,6 +684,8 @@ mod tests {
     struct Router {
         /// The communities or SNMPv3 context names each request named.
         named: Mutex<Vec<String>>,
+        /// The context that does not answer, if any.
+        silent: Mutex<Option<String>>,
     }
 
     const STATE: &str = "1.3.6.1.2.1.15.3.1.2";
@@ -671,7 +752,11 @@ mod tests {
                         }
                     };
                     self.named.lock().unwrap().push(name);
-                    let objects = Router::objects(&Router::context_of(&t.credential));
+                    let context = Router::context_of(&t.credential);
+                    if self.silent.lock().unwrap().as_deref() == Some(context.as_str()) {
+                        return Err(SnmpError::Timeout { target: t.address });
+                    }
+                    let objects = Router::objects(&context);
                     let after = |from: &Oid| {
                         objects.iter().find(|(o, _)| o > from).map_or_else(
                             || VarBind {
@@ -718,6 +803,7 @@ mod tests {
         let router: Target = "192.0.2.10:161".parse().unwrap();
         let port = Arc::new(Router {
             named: Mutex::new(Vec::new()),
+            silent: Mutex::new(None),
         });
         let credentials = HashMap::from([(router, Arc::new(credential))]);
         let quirks = HashMap::from([(router, quirks)]);
@@ -769,6 +855,158 @@ mod tests {
             ]
         );
         assert_eq!(named, ["", "vrf-blue", "vrf-red"]);
+    }
+
+    // The review of ticket 37: a target answered a request in contexts only where every context
+    // answered; a context that times out keeps the records the node adopted unconfirmed for it,
+    // such as the PHP node's BGP peers of that VRF.
+    // Verifies: DAT-embedded-store-replaces-redis
+    #[test]
+    fn a_context_that_does_not_answer_keeps_the_unconfirmed_records_of_the_target() {
+        use crate::ports::StateStore;
+        use imedge_domain::{EventState, RecordUpdate, Scenario};
+
+        let router: Target = "192.0.2.10:161".parse().unwrap();
+        let port = Arc::new(Router {
+            named: Mutex::new(Vec::new()),
+            silent: Mutex::new(None),
+        });
+        let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
+        let credentials = HashMap::from([(router, Arc::new(v3))]);
+        let mapping = Scenario::defined("cisco-context-mapping").unwrap();
+        let raw = SnmpPollCollector::new(
+            Arc::clone(&port) as Arc<dyn SnmpPort>,
+            credentials.clone(),
+            10,
+        )
+        .poll(&mapping.source.request, &[router])
+        .unwrap();
+        let contexts = SnmpContext::named_by(&mapping.records(&raw[0]));
+        let collector =
+            SnmpPollCollector::new(Arc::clone(&port) as Arc<dyn SnmpPort>, credentials, 10)
+                .with_contexts(HashMap::from([(router, contexts)]));
+        let mut peers = Scenario::defined("bgp-peers").unwrap();
+        peers.source.targets = vec![router];
+
+        let whole = collector
+            .poll_answered(&peers.source.request, &[router])
+            .unwrap();
+        assert!(whole[0].1, "every context answered");
+        let red = peers
+            .records(&whole[0].0)
+            .into_iter()
+            .find(|r| {
+                r.get("routing_instance")
+                    .map(ToString::to_string)
+                    .as_deref()
+                    == Some("RED")
+            })
+            .unwrap();
+        *port.silent.lock().unwrap() = Some("vrf-red".into());
+        let partial = collector
+            .poll_answered(&peers.source.request, &[router])
+            .unwrap();
+        assert!(!partial[0].1, "the context vrf-red timed out");
+        assert!(
+            !partial[0].0.is_empty(),
+            "the other contexts' rows are kept"
+        );
+
+        let store = Arc::new(crate::inventory::tests::MemoryStore::default());
+        let inventory = crate::Inventory::new(store.clone(), HashMap::new());
+        store
+            .adopt_unconfirmed(&RecordUpdate {
+                target: inventory.uuid(&router),
+                scenario: peers.uuid,
+                records: vec![red.clone()],
+                complete: Vec::new(),
+                removed: Vec::new(),
+            })
+            .unwrap();
+        inventory.expect_polls(HashMap::from([(
+            router,
+            std::collections::HashSet::from([peers.uuid]),
+        )]));
+        crate::collect::poll_targets(
+            &peers,
+            &[router],
+            &collector,
+            &crate::MetricQueue::new(10),
+            &NoEvents,
+            &Mutex::new(EventState::default()),
+            Some(&inventory),
+        )
+        .unwrap();
+        let stream = store.stream.lock().unwrap();
+        assert!(
+            stream
+                .iter()
+                .all(|c| c.action != imedge_domain::ChangeAction::Delete),
+            "{stream:?}"
+        );
+    }
+
+    /// An event sink that drops what it gets.
+    struct NoEvents;
+
+    impl crate::ports::EventSink for NoEvents {
+        fn emit(&self, _: &imedge_domain::Event) {}
+        fn poll_failed(&self, scenario: &str, error: &io::Error) {
+            panic!("{scenario}: {error}");
+        }
+    }
+
+    /// An agent whose getBulk answers return each column's first row again and again, as an agent
+    /// that does not advance, or nothing at all.
+    struct Stuck {
+        empty: bool,
+    }
+
+    impl SnmpPort for Stuck {
+        fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+            let SnmpOperation::GetBulk { oids, .. } = operation else {
+                unreachable!()
+            };
+            let binding = |column: &Oid| VarBind {
+                oid: oid(&format!("{column}.1")),
+                value: SnmpValue::Integer(1),
+            };
+            targets
+                .iter()
+                .map(|_| {
+                    Ok(if self.empty {
+                        Vec::new()
+                    } else {
+                        oids.iter().chain(oids).map(binding).collect()
+                    })
+                })
+                .collect()
+        }
+        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
+            Vec::new()
+        }
+        fn stop(&self) {}
+    }
+
+    // The review of ticket 37: a walk cut short, by a binding that does not advance or by an
+    // answer without a binding of a column, keeps its rows but is no whole answer.
+    #[test]
+    fn a_walk_cut_short_is_no_whole_answer() {
+        let target: Target = "127.0.0.1:1161".parse().unwrap();
+        let credential = Arc::new(SnmpCredential::V2c {
+            community: Secret::new("public"),
+        });
+        let table = Request::Snmp(SnmpRequest::Table(vec![vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 8]]));
+        for empty in [false, true] {
+            let collector = SnmpPollCollector::new(
+                Arc::new(Stuck { empty }),
+                HashMap::from([(target, Arc::clone(&credential))]),
+                10,
+            );
+            let answers = collector.poll_answered(&table, &[target]).unwrap();
+            assert!(!answers[0].1, "empty answer: {empty}");
+            assert_eq!(answers[0].0.is_empty(), empty);
+        }
     }
 
     /// A FortiGate with the VDOMs root and LAB, each with a BGP peer of its own: FortiOS takes

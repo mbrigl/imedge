@@ -37,6 +37,20 @@ pub struct Inventory {
     identities: Identities,
     /// The health of each target a health scenario polls.
     health: Mutex<HashMap<Target, Health>>,
+    /// Which scenarios polled each target completely, against those that poll it.
+    polls: Mutex<Polls>,
+}
+
+/// The scenarios that poll each target and those that polled it completely since the node
+/// started, until the target's unconfirmed records are deleted.
+#[derive(Default)]
+struct Polls {
+    /// The scenarios that poll each target, by UUID, as the node planned it.
+    expected: HashMap<Target, HashSet<Uuid>>,
+    /// The scenarios whose poll of each target got its whole answer.
+    answered: HashMap<Target, HashSet<Uuid>>,
+    /// The targets whose unconfirmed records are deleted.
+    done: HashSet<Target>,
 }
 
 impl Inventory {
@@ -46,7 +60,53 @@ impl Inventory {
             store,
             identities: identities.into(),
             health: Mutex::new(HashMap::new()),
+            polls: Mutex::new(Polls::default()),
         }
+    }
+
+    /// Sets the scenarios that poll each target, by UUID, replacing those set before: only a
+    /// target named here is ever polled completely ([`Inventory::answered`]). A target without
+    /// a plan of its own yet is left out, since the scenarios that will poll it are not known.
+    pub fn expect_polls(&self, expected: HashMap<Target, HashSet<Uuid>>) {
+        self.lock_polls().expected = expected;
+    }
+
+    /// Notes that the poll of `scenario` got the whole answer of `target`. Once every scenario
+    /// [`Inventory::expect_polls`] names for the target has done so, the state store deletes the
+    /// records of the target that are still unconfirmed, such as the rows of the PHP node this
+    /// node replaced that none of its scenarios yielded ([`StateStore::delete_unconfirmed`]). A
+    /// target that does not answer, or that a scenario polled without its whole answer, keeps
+    /// them. Returns the changes the state store wrote.
+    ///
+    /// # Errors
+    /// When the state store failed; the next complete poll deletes them then.
+    pub fn answered(&self, scenario: &Scenario, target: Target) -> io::Result<Vec<Change>> {
+        {
+            let mut polls = self.lock_polls();
+            if polls.done.contains(&target) {
+                return Ok(Vec::new());
+            }
+            polls
+                .answered
+                .entry(target)
+                .or_default()
+                .insert(scenario.uuid);
+            let complete = polls.expected.get(&target).is_some_and(|expected| {
+                !expected.is_empty()
+                    && polls
+                        .answered
+                        .get(&target)
+                        .is_some_and(|answered| expected.is_subset(answered))
+            });
+            if !complete {
+                return Ok(Vec::new());
+            }
+        }
+        let changes = self.store.delete_unconfirmed(self.uuid(&target))?;
+        let mut polls = self.lock_polls();
+        polls.done.insert(target);
+        polls.answered.remove(&target);
+        Ok(changes)
     }
 
     /// The inventory where the scenarios `scenarios` run: each target a health scenario of them
@@ -179,6 +239,10 @@ impl Inventory {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Target, Health>> {
         self.health.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn lock_polls(&self) -> std::sync::MutexGuard<'_, Polls> {
+        self.polls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[cfg(test)]
@@ -201,12 +265,15 @@ pub(crate) mod tests {
         records: Mutex<Stored>,
         pub(crate) stream: Mutex<Vec<Change>>,
         pub(crate) pins: Mutex<BTreeMap<Uuid, Vec<String>>>,
+        /// The keys of the records adopted unconfirmed.
+        unconfirmed: Mutex<std::collections::BTreeSet<(Uuid, String, Uuid, String)>>,
     }
 
     impl StateStore for MemoryStore {
         fn apply(&self, update: &RecordUpdate) -> io::Result<Vec<Change>> {
             let mut records = self.records.lock().unwrap();
             let mut stream = self.stream.lock().unwrap();
+            let mut unconfirmed = self.unconfirmed.lock().unwrap();
             let mut changes = Vec::new();
             let mut change = |action, previous, record| {
                 let position = StreamPosition {
@@ -232,6 +299,7 @@ pub(crate) mod tests {
                 )
             };
             for record in &update.records {
+                unconfirmed.remove(&id(record));
                 let stored = records.insert(id(record), record.clone());
                 match stored {
                     None => change(ChangeAction::Create, None, Some(record.clone())),
@@ -243,11 +311,13 @@ pub(crate) mod tests {
             }
             let gone: Vec<_> = records
                 .iter()
-                .filter(|((t, kind, scenario, _), record)| {
+                .filter(|(key, record)| {
+                    let (t, kind, scenario, _) = key;
                     *t == update.target
                         && *scenario == update.scenario
                         && update.complete.contains(kind)
                         && !update.records.iter().any(|r| id(r) == id(record))
+                        && !unconfirmed.contains(*key)
                 })
                 .map(|(k, _)| k.clone())
                 .collect();
@@ -319,6 +389,48 @@ pub(crate) mod tests {
                 records.insert(id, record.clone());
             }
             Ok(())
+        }
+
+        fn adopt_unconfirmed(&self, update: &RecordUpdate) -> io::Result<()> {
+            self.adopt(update)?;
+            let mut unconfirmed = self.unconfirmed.lock().unwrap();
+            for record in &update.records {
+                unconfirmed.insert((
+                    update.target,
+                    record.kind.clone(),
+                    update.scenario,
+                    format!("{:?}", record.key),
+                ));
+            }
+            Ok(())
+        }
+
+        fn delete_unconfirmed(&self, target: Uuid) -> io::Result<Vec<Change>> {
+            let mut records = self.records.lock().unwrap();
+            let mut stream = self.stream.lock().unwrap();
+            let mut unconfirmed = self.unconfirmed.lock().unwrap();
+            let gone: Vec<_> = unconfirmed
+                .iter()
+                .filter(|(t, ..)| *t == target)
+                .cloned()
+                .collect();
+            let mut changes = Vec::new();
+            for key in gone {
+                unconfirmed.remove(&key);
+                let change = Change {
+                    position: StreamPosition {
+                        ms: 1,
+                        seq: stream.len() as u64 + 1,
+                    },
+                    target,
+                    action: ChangeAction::Delete,
+                    previous: records.remove(&key),
+                    record: None,
+                };
+                stream.push(change.clone());
+                changes.push(change);
+            }
+            Ok(changes)
         }
 
         fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
@@ -440,6 +552,87 @@ pub(crate) mod tests {
         );
         // An empty table deletes nothing.
         assert!(apply(&Vec::new()).is_empty());
+    }
+
+    /// The record of interface `index` whose operational status is `status`, as a poll of the
+    /// scenario `interface-status` yields it.
+    fn status_record(index: u32, status: i128) -> InventoryRecord {
+        let scenario = with_target("interface-status");
+        scenario
+            .records(&interfaces(&[(index, status)]))
+            .pop()
+            .unwrap()
+    }
+
+    // Ticket 37, criterion 2: records adopted unconfirmed, such as the rows of the PHP node this
+    // node replaced, are confirmed by a poll that yields them and are deleted, each with its
+    // entry, only once every scenario of the target has polled it completely; a target that
+    // was not polled completely, or that the node does not know the scenarios of, deletes
+    // nothing.
+    // Verifies: DAT-embedded-store-replaces-redis
+    #[test]
+    fn unconfirmed_records_go_only_after_every_scenario_polled_the_target_completely() {
+        let store = Arc::new(MemoryStore::default());
+        let inventory = Inventory::new(store.clone(), HashMap::new());
+        let (system, status) = (with_target("system-info"), with_target("interface-status"));
+        let uuid = inventory.uuid(&target());
+        store
+            .adopt_unconfirmed(&RecordUpdate {
+                target: uuid,
+                scenario: status.uuid,
+                records: vec![
+                    status_record(1, 1),
+                    status_record(2, 1),
+                    status_record(3, 1),
+                ],
+                complete: Vec::new(),
+                removed: Vec::new(),
+            })
+            .unwrap();
+        // Interface 1 went down, interface 2 stays, interface 3 is gone: the poll updates the
+        // first, confirms the second, and deletes nothing, though the table is complete.
+        let polled = inventory
+            .apply(&status, target(), &interfaces(&[(1, 2), (2, 1)]))
+            .unwrap();
+        assert_eq!(
+            actions(&polled),
+            [(ChangeAction::Update, "interface_status".into())]
+        );
+        // Without a plan of its scenarios, a complete poll deletes nothing.
+        assert!(inventory.answered(&status, target()).unwrap().is_empty());
+        inventory.expect_polls(HashMap::from([(
+            target(),
+            HashSet::from([system.uuid, status.uuid]),
+        )]));
+        assert!(inventory.answered(&status, target()).unwrap().is_empty());
+        assert!(
+            store
+                .record(
+                    uuid,
+                    "interface_status",
+                    status.uuid,
+                    &status_record(3, 1).key
+                )
+                .unwrap()
+                .is_some(),
+            "one scenario of two polled it completely"
+        );
+        let deleted = inventory.answered(&system, target()).unwrap();
+        assert_eq!(
+            actions(&deleted),
+            [(ChangeAction::Delete, "interface_status".into())]
+        );
+        assert_eq!(deleted[0].key(), &status_record(3, 1).key);
+        assert!(inventory.answered(&system, target()).unwrap().is_empty());
+        // The confirmed interface goes as any record does.
+        let gone = inventory
+            .apply(&status, target(), &interfaces(&[(1, 2)]))
+            .unwrap();
+        assert_eq!(
+            actions(&gone),
+            [(ChangeAction::Delete, "interface_status".into())]
+        );
+        assert_eq!(gone[0].key(), &status_record(2, 1).key);
     }
 
     // Verifies: DAT-embedded-store-replaces-redis

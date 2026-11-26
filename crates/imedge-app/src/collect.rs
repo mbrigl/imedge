@@ -49,7 +49,10 @@ pub fn poll_targets(
         None => targets,
     };
     let timestamp = SystemTime::now();
-    let raw = collector.poll(&scenario.source.request, targets)?;
+    let (raw, answered): (Vec<_>, Vec<bool>) = collector
+        .poll_answered(&scenario.source.request, targets)?
+        .into_iter()
+        .unzip();
     if raw.len() != targets.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -72,8 +75,12 @@ pub fn poll_targets(
     }
     store.store(measurements);
     if let Some(inventory) = inventory {
-        for (target, raw) in targets.iter().zip(&raw) {
-            if let Err(error) = inventory.apply(scenario, *target, raw) {
+        for ((target, raw), answered) in targets.iter().zip(&raw).zip(answered) {
+            let mut applied = inventory.apply(scenario, *target, raw).map(|_| ());
+            if applied.is_ok() && answered {
+                applied = inventory.answered(scenario, *target).map(|_| ());
+            }
+            if let Err(error) = applied {
                 let error = io::Error::new(error.kind(), format!("the state store: {error}"));
                 sink.poll_failed(&scenario.name, &error);
             }
@@ -452,6 +459,79 @@ mod tests {
                 ("192.0.2.3:22".to_owned(), 1.0),
             ]
         );
+    }
+
+    // Ticket 37: a poll that got a target's whole answer, an empty table included, counts as
+    // complete for that target; one without an answer does not, so the silent target keeps its
+    // unconfirmed records.
+    // Verifies: DAT-embedded-store-replaces-redis
+    #[test]
+    fn only_a_target_that_answered_is_polled_completely() {
+        struct Answering(Target);
+        impl PollCollector for Answering {
+            fn poll(&self, _: &Request, _: &[Target]) -> io::Result<Vec<RawValues>> {
+                unreachable!("the poll asks whether each target answered")
+            }
+            fn poll_answered(
+                &self,
+                _: &Request,
+                targets: &[Target],
+            ) -> io::Result<Vec<(RawValues, bool)>> {
+                Ok(targets.iter().map(|t| (Vec::new(), *t == self.0)).collect())
+            }
+        }
+        let targets: Vec<Target> = vec![
+            "192.0.2.1:161".parse().unwrap(),
+            "192.0.2.2:161".parse().unwrap(),
+        ];
+        let mut scenario = Scenario::defined("interface-status").unwrap();
+        scenario.source.targets = targets.clone();
+        let store = Arc::new(crate::inventory::tests::MemoryStore::default());
+        let inventory = Inventory::new(store.clone(), std::collections::HashMap::new());
+        let record = imedge_domain::InventoryRecord {
+            kind: "interface_status".into(),
+            key: vec![("if_index".into(), imedge_domain::FieldValue::Integer(1))],
+            fields: Vec::new(),
+        };
+        for target in &targets {
+            use crate::ports::StateStore;
+            store
+                .adopt_unconfirmed(&imedge_domain::RecordUpdate {
+                    target: inventory.uuid(target),
+                    scenario: scenario.uuid,
+                    records: vec![record.clone()],
+                    complete: Vec::new(),
+                    removed: Vec::new(),
+                })
+                .unwrap();
+        }
+        inventory.expect_polls(
+            targets
+                .iter()
+                .map(|t| (*t, std::collections::HashSet::from([scenario.uuid])))
+                .collect(),
+        );
+        let state = Mutex::new(EventState::default());
+        let sink = Sink::default();
+        poll_targets(
+            &scenario,
+            &targets,
+            &Answering(targets[0]),
+            &MetricQueue::new(10),
+            &sink,
+            &state,
+            Some(&inventory),
+        )
+        .unwrap();
+        assert!(sink.failures.lock().unwrap().is_empty());
+        let deleted: Vec<uuid::Uuid> = store
+            .stream
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.target)
+            .collect();
+        assert_eq!(deleted, [inventory.uuid(&targets[0])]);
     }
 
     #[test]
