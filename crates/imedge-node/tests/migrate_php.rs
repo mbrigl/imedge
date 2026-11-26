@@ -175,15 +175,29 @@ fn php_node(name: &str, last: StreamPosition) -> PhpNode {
     )
     .unwrap();
     let stream = format!("db-stream-{NODE}");
+    let health = format!(r#"{{"uuid":"{TARGET}","state":"reachable"}}"#);
+    let status = format!(
+        r#"{{"system_uuid":"{TARGET}","if_index":2,"status_operational":"up","status_stp":null,"stp_designated_bridge":null,"stp_designated_port":null,"promiscuous_mode":false,"connector_present":true}}"#
+    );
     dump(
         &home,
-        &[&[
-            "XADD",
-            &stream,
-            &last.to_string(),
-            "table",
-            "snmp_system_info",
-        ]],
+        &[
+            &[
+                "XADD",
+                &stream,
+                &last.to_string(),
+                "table",
+                "snmp_system_info",
+            ],
+            // Ticket 37: the rows the PHP node wrote to the hub, beside its stream.
+            &["HSET", "snmp_target_health", TARGET, &health],
+            &[
+                "HSET",
+                "snmp_interface_status",
+                &format!("{TARGET}/2"),
+                &status,
+            ],
+        ],
     );
     let data = Layout::of_store(&store).data().to_owned();
     let hex = Uuid::parse_str(PHP_FILE).unwrap().simple().to_string();
@@ -281,6 +295,10 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("keeps 1 RRD files"), "{stderr}");
+    assert!(
+        stderr.contains("2 rows the PHP node wrote to the hub are held"),
+        "{stderr}"
+    );
 
     let config = Config::load(&node.dir.join("node.toml")).unwrap();
     let mesh = config.mesh.as_ref().unwrap();
@@ -314,9 +332,23 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
         "{inventory}"
     );
 
+    held_by_the_state_store(&config.node.state, last);
+
+    // A second migration writes nothing over the first.
+    std::fs::remove_file(node.dir.join("node.toml")).unwrap();
+    let again = migrate(&node, &["--peer", &peer]);
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("exists"));
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+/// What the state store of a migrated node holds: the PHP node's file without an entry, its
+/// definitions with theirs, the PHP node's rows without entries, and later entries above the
+/// PHP node's last position `last`.
+fn held_by_the_state_store(path: &Path, last: StreamPosition) {
     // The file's records are held without an entry, its definitions with theirs (ticket 37);
     // the stream goes on above the PHP node's.
-    let state = RedbStateStore::open(&config.node.state).unwrap();
+    let state = RedbStateStore::open(path).unwrap();
     let written = state.after(StreamPosition::ZERO, 10).unwrap();
     assert!(!written.is_empty());
     assert!(
@@ -335,6 +367,13 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
         )
         .unwrap();
     assert!(file.is_some(), "the PHP node's file is held as reported");
+    // The PHP node's rows are held as records of their scenarios, without an entry.
+    let health = state.records(target, "target_health").unwrap();
+    assert_eq!(
+        health[0].get("state"),
+        Some(&FieldValue::Text("reachable".into()))
+    );
+    assert_eq!(state.records(target, "interface_status").unwrap().len(), 1);
     let changes = state
         .apply(&RecordUpdate {
             target,
@@ -353,13 +392,6 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
         "{} > {last}",
         changes[0].position
     );
-
-    // A second migration writes nothing over the first.
-    std::fs::remove_file(node.dir.join("node.toml")).unwrap();
-    let again = migrate(&node, &["--peer", &peer]);
-    assert!(!again.status.success());
-    assert!(String::from_utf8_lossy(&again.stderr).contains("exists"));
-    std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
 // The import refuses what it cannot carry (docs/CONVENTIONS.md): a connection without the UUID

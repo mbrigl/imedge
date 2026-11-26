@@ -277,6 +277,11 @@ fn migrate(
         Some(position) => eprintln!("imedge: the change stream starts above {position}"),
         None => eprintln!("imedge: the PHP node had no change stream"),
     }
+    eprintln!(
+        "imedge: {} rows the PHP node wrote to the hub are held until the first complete poll \
+         of their targets",
+        migrated.rows
+    );
     for (store, files) in &migrated.files {
         eprintln!(
             "imedge: the metric store {} keeps {files} RRD files of the PHP node",

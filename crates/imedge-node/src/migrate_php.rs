@@ -1,7 +1,7 @@
 //! The migration command of one PHP edge node (OPS-edges-switch-one-by-one §2): it imports the
 //! node's configuration and certificate, takes over the RRD files of its metric stores with the
-//! PHP node's UUIDs, and starts the change stream above the last position the hub stored for the
-//! node. It reads the PHP node's files and copies of its Redis dumps only, so the PHP node and its
+//! PHP node's UUIDs, takes over the rows the PHP node wrote to the hub as unconfirmed records, and
+//! starts the change stream above the last position the hub stored for the node. It reads the PHP node's files and copies of its Redis dumps only, so the PHP node and its
 //! data stay as they were and the rollback script can start it again.
 //!
 //! The PHP node must be stopped first, so that its Redis has dumped its data and its metric
@@ -13,7 +13,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use imedge_adapter_php_hub::php_node;
+use imedge_adapter_php_hub::rows::Adopted;
+use imedge_adapter_php_hub::{Translation, php_node};
 use imedge_adapter_rrd::{Entry, INVENTORY_FILE, Instance};
 use imedge_adapter_store::{FLOOR_AHEAD_MS, RedbStateStore};
 use imedge_app::MetricFileRecords;
@@ -48,6 +49,8 @@ pub struct Migrated {
     pub stream_above: Option<StreamPosition>,
     /// The RRD files taken over, by the directory of their metric store.
     pub files: BTreeMap<PathBuf, usize>,
+    /// How many rows the PHP node wrote to the hub were taken over as unconfirmed records.
+    pub rows: usize,
     /// What an operator learns of: a PHP node without a dump of its stream, or a last position
     /// ahead of the clock beyond the store's ceiling.
     pub warnings: Vec<String>,
@@ -98,9 +101,12 @@ pub fn configuration(home: &Path, options: &MigrateOptions) -> Result<Config, St
 /// [`configuration`] made it, in two phases. First it reads everything and writes nothing: it
 /// refuses a file of an earlier migration (the key, certificate, CA, state store, and each
 /// store's inventory), finds `redis-server`, and reads the PHP node's certificate, key, CA, last
-/// stream position, and the map of each metric store. Only then it copies the certificate, key,
-/// and CA into the paths of `[mesh]`, starts the state store's change stream above the PHP
-/// node's last position, and takes over the RRD files of each metric store. A failure of the
+/// stream position, the rows it wrote to the hub, and the map of each metric store. Only then it
+/// copies the certificate, key, and CA into the paths of `[mesh]`, starts the state store's
+/// change stream above the PHP node's last position, adopts the rows as unconfirmed records,
+/// and takes over the RRD files of each metric store. The node's first poll of a target then
+/// compares with what the hub holds: a row that changed becomes an update, and the rows that no
+/// scenario of the target yields once each polled it completely are deleted. A failure of the
 /// first phase leaves nothing behind; the caller writes the configuration file last.
 ///
 /// # Errors
@@ -138,6 +144,23 @@ pub fn migrate(home: &Path, config: &Config, options: &MigrateOptions) -> Result
                 .into(),
         ),
     }
+    let mut rows = 0;
+    for update in &read.rows.updates {
+        state
+            .adopt_unconfirmed(update)
+            .map_err(|e| format!("the state store: {e}"))?;
+        rows += update.records.len();
+    }
+    if read.rows.keys_only > 0 {
+        warnings.push(format!(
+            "{} rows the PHP node wrote to the hub are taken over by their keys alone; the \
+             first update of each sends all its columns",
+            read.rows.keys_only
+        ));
+    }
+    warnings.extend(read.rows.skipped.iter().map(|why| {
+        format!("the hub keeps the row {why} as it is; the node does not take it over")
+    }));
     let state: Arc<dyn StateStore> = Arc::new(state);
     let records = Arc::new(MetricFileRecords::new(state, HashMap::new()));
     let stores = composition::open_metric_stores(config).map_err(|e| e.to_string())?;
@@ -155,6 +178,7 @@ pub fn migrate(home: &Path, config: &Config, options: &MigrateOptions) -> Result
     Ok(Migrated {
         stream_above: read.stream_above,
         files,
+        rows,
         warnings,
     })
 }
@@ -165,6 +189,7 @@ struct ReadNode {
     certificate: Vec<u8>,
     key: Vec<u8>,
     stream_above: Option<StreamPosition>,
+    rows: Adopted,
     files: BTreeMap<PathBuf, Vec<Entry>>,
 }
 
@@ -215,6 +240,10 @@ fn read_php_node(
     let stream_above =
         php_node::last_stream_position(home, config.node.uuid, &options.redis_server)
             .map_err(|e| format!("the PHP node's change stream: {e}"))?;
+    let translation = Translation::php_hub();
+    let rows = php_node::hub_rows(home, &translation.scenario_tables(), &options.redis_server)
+        .map_err(|e| format!("the rows the PHP node wrote to the hub: {e}"))?;
+    let rows = translation.adopted(config.node.uuid, &rows);
     let mut files = BTreeMap::new();
     for store in &stores {
         let entries: Vec<Entry> = php_node::metric_files(&store.path, &options.redis_server)
@@ -239,6 +268,7 @@ fn read_php_node(
         certificate,
         key,
         stream_above,
+        rows,
         files,
     })
 }
