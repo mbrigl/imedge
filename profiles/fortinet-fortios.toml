@@ -3,6 +3,13 @@
 # 12356 is IANA's number of Fortinet. A v2c community names a VDOM as community-vdom, as a
 # Fortinet knowledge base article on SNMP in VDOMs shows (https://community.fortinet.com/t5/
 # FortiGate/Technical-Tip-SNMP-monitoring-of-BGP-and-OSPF-neighbors-in/ta-p/192879).
+# Ticket 34, on public sources only until ticket 27: over SNMPv3 FortiOS takes the VDOM from a
+# suffix of the user name, user-VDOM, in the default context, as Fortinet's technical tip shows
+# (https://community.fortinet.com/fortigate-3/
+# technical-tip-snmpv3-monitoring-of-bgp-ospf-in-multiple-vdoms-103643), not from the context name
+# (provisional answer 4); the profile no longer names a VDOM by the context name, for which no
+# source speaks. Since both tips document the rules for VDOMs, the node asks the VDOMs over SNMPv2c
+# as well as over SNMPv3.
 name = "fortinet-fortios"
 scenarios = [
   "system-info",
@@ -31,6 +38,8 @@ sys_object_id = ["1.3.6.1.4.1.12356.101.1"]
 
 [quirks]
 context = "{community}-{context}"
+context_over_community = true
+context_user = "{user}-{context}"
 
 # What public sources say to each device check, by its number from 1, until a walk of a real
 # device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.

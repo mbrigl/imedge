@@ -79,8 +79,16 @@ pub struct QuirksDef {
     pub timeout: Option<f64>,
     /// How an SNMPv1 or SNMPv2c request names an SNMP context: the community it sends, written
     /// with `{community}` and `{context}`, such as `{community}@{context}`. An SNMPv3 request
-    /// names the context in its context name.
+    /// names the context in its context name, unless `context_user` says otherwise.
     pub context: Option<String>,
+    /// Whether a node asks the SNMP contexts of a target over SNMPv1 and SNMPv2c too, with the
+    /// community of the rule `context`; without it, only an SNMPv3 request asks a context.
+    #[serde(default)]
+    pub context_over_community: bool,
+    /// How an SNMPv3 request names an SNMP context where the device takes it from the user name
+    /// rather than from the context name: the user it sends, written with `{user}` and
+    /// `{context}`, such as `{user}-{context}`. The request then names the default context.
+    pub context_user: Option<String>,
 }
 
 /// Why a profile was refused; it names the profile.
@@ -157,13 +165,13 @@ pub fn glob(pattern: &str, text: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
-/// Whether a context rule names the community and the context once each and nothing else in
-/// braces.
-fn context_rule(rule: &str) -> bool {
+/// Whether a context rule names `{name}` and the context once each and nothing else in braces.
+fn context_rule(rule: &str, name: &str) -> bool {
+    let placeholder = format!("{{{name}}}");
     let rest = rule
-        .replacen("{community}", "", 1)
+        .replacen(&placeholder, "", 1)
         .replacen("{context}", "", 1);
-    rule.matches("{community}").count() == 1
+    rule.matches(&placeholder).count() == 1
         && rule.matches("{context}").count() == 1
         && !rest.contains(['{', '}'])
 }
@@ -276,10 +284,20 @@ impl ProfileDef {
             ));
         }
         if let Some(rule) = &quirks.context
-            && !context_rule(rule)
+            && !context_rule(rule, "community")
         {
             return Err(format!(
                 "the context rule `{rule}` names {{community}} and {{context}} once each"
+            ));
+        }
+        if quirks.context_over_community && quirks.context.is_none() {
+            return Err("context_over_community needs the context rule `context`".into());
+        }
+        if let Some(rule) = &quirks.context_user
+            && !context_rule(rule, "user")
+        {
+            return Err(format!(
+                "the context rule `{rule}` names {{user}} and {{context}} once each"
             ));
         }
         Ok(())

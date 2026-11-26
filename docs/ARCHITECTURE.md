@@ -138,7 +138,10 @@ golden path and the test pattern an agent copies from are named here.
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
   table with one getBulk per round for all its columns, with the rows per request and the timeout
   of each target's profile (`with_quirks`), and asks a request in contexts of each further SNMP
-  context of an SNMPv3 target as well (`with_contexts`); `plan_targets`
+  context of a target as well (`with_contexts`): over SNMPv3 by the context name, or by the user
+  the profile's rule `context_user` writes in the default context, as for a FortiGate's VDOMs;
+  over SNMPv1 and SNMPv2c only where the profile sets `context_over_community`, by the community
+  its rule `context` writes; `plan_targets`
   (`plan.rs`), which asks each target for its sysObjectID and sysDescr and the probes of its
   profile and selects its scenarios, `plan_targets_pinned` keeping the variants pinned to it, and
   `planned_scenarios`, which gives each selected scenario its targets. `identities.rs` holds the

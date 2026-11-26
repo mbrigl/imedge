@@ -81,12 +81,14 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   holds an object; a device profile runs the first variant of a list whose probe the target
   answers to a getNext. A list of one runs its scenario where the target answers the probe.
 - **Quirk** — A way a device family departs from the defaults of a node, carried by its device
-  profile: the rows of a getBulk request, the timeout, or the rule by which a community names an
-  SNMP context.
+  profile: the rows of a getBulk request, the timeout, the rule by which a community names an
+  SNMP context, whether a node asks contexts over communities at all, or the rule by which an
+  SNMPv3 user names one.
 - **SNMP context** — A part of the objects of a target that a request names besides the default
-  one: by its context name in SNMPv3, by a community the device profile's rule writes in SNMPv1
-  and SNMPv2c. A Cisco device serves the tables of a VRF in a context of its own; a node asks
-  those over SNMPv3 only.
+  one. SNMPv3 names it by the context name, or by a user the device profile's rule writes, as
+  FortiOS does for a VDOM. SNMPv1 and SNMPv2c name it by a community the profile's rule writes,
+  where the profile asks contexts over communities. A Cisco device serves the tables of a VRF in a
+  context of its own; a node asks those over SNMPv3 only.
 - **VRF** — A routing table of a device apart from its global one, with its own interfaces and
   BGP peers; Junos configures it as an instance of type vrf, Huawei as a VPN instance.
 - **Routing instance** — The part of a BGP peer's key that tells the VRF it belongs to, as text:

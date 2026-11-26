@@ -46,11 +46,12 @@ impl SnmpPollCollector {
         }
     }
 
-    /// The collector with the SNMP contexts of each target besides the default one, the contexts
-    /// of its VRFs, which a request in contexts asks too, in an SNMPv3 request that names the
-    /// context. An SNMPv1 or SNMPv2c target asks its default context alone: the profile's rule
-    /// of a community that names a context stays data until a device confirms it for the
-    /// contexts of VRFs.
+    /// The collector with the SNMP contexts of each target besides the default one, such as the
+    /// contexts of its VRFs or its VDOMs, which a request in contexts asks too. An SNMPv3 request
+    /// names the context in its context name, or in the user name where the target's profile has
+    /// a rule of users. An SNMPv1 or SNMPv2c target asks its default context alone, unless its
+    /// profile asks contexts over communities too: the profile's rule of a community that names
+    /// a context stays data until a public source or a device confirms it for those contexts.
     #[must_use]
     pub fn with_contexts(mut self, contexts: HashMap<Target, Vec<SnmpContext>>) -> Self {
         self.contexts = contexts;
@@ -116,12 +117,18 @@ impl SnmpPollCollector {
         let mut asked: Vec<(usize, SnmpTarget)> = Vec::new();
         let mut asked_as: Vec<Target> = Vec::new();
         for (index, snmp) in targets {
-            if !matches!(snmp.credential.as_ref(), SnmpCredential::V3 { .. }) {
-                continue;
-            }
             let target = polled[*index];
+            let quirks = self.quirks.get(&target);
+            let community = quirks
+                .filter(|q| q.context_over_community)
+                .and_then(|q| q.context.as_ref());
+            let user = quirks.and_then(|q| q.context_user.as_ref());
             for context in self.contexts.get(&target).into_iter().flatten() {
-                let Some(credential) = snmp.credential.in_context(&context.name, None) else {
+                // A context that the target's credential cannot name, such as a VDOM whose user
+                // would exceed the 32 octets of a USM user name, is not asked.
+                let Ok(Some(credential)) =
+                    snmp.credential.in_context(&context.name, community, user)
+                else {
                     continue;
                 };
                 asked.push((
@@ -528,7 +535,7 @@ mod tests {
         let quirks = Quirks {
             max_repetitions: Some(1),
             timeout: Some(Duration::from_secs(10)),
-            context: None,
+            ..Quirks::default()
         };
         // A limit above the collector's rows caps nothing.
         let above = Quirks {
@@ -728,6 +735,192 @@ mod tests {
             ]
         );
         assert_eq!(named, ["", "vrf-blue", "vrf-red"]);
+    }
+
+    /// A FortiGate with the VDOMs root and LAB, each with a BGP peer of its own: FortiOS takes
+    /// the VDOM from a suffix of the SNMPv3 user name or of the community, and answers a request
+    /// that names a context name with nothing (ticket 34).
+    struct Fortigate {
+        /// The SNMPv3 user and context name, or the community, of each request.
+        named: Mutex<Vec<String>>,
+    }
+
+    const VDOM_NAME: &str = "1.3.6.1.4.1.12356.101.3.2.1.1.2";
+
+    impl Fortigate {
+        fn vdom(credential: &SnmpCredential) -> Option<String> {
+            let (base, name) = match credential {
+                SnmpCredential::V3 { user, context, .. } if context.is_empty() => ("monitor", user),
+                SnmpCredential::V3 { .. } => return None,
+                SnmpCredential::V1 { community } | SnmpCredential::V2c { community } => {
+                    ("public", &community.expose().to_owned())
+                }
+            };
+            let rest = name.strip_prefix(base)?;
+            Some(match rest.strip_prefix('-') {
+                Some(vdom) => vdom.to_owned(),
+                None if rest.is_empty() => "root".to_owned(),
+                None => return None,
+            })
+        }
+
+        fn objects(vdom: Option<&str>) -> Vec<(Oid, SnmpValue)> {
+            let peer = |address: &str, asn: i32| {
+                vec![
+                    (oid(&format!("{STATE}.{address}")), SnmpValue::Integer(6)),
+                    (
+                        oid(&format!("{REMOTE_AS}.{address}")),
+                        SnmpValue::Integer(asn),
+                    ),
+                ]
+            };
+            let mut objects = match vdom {
+                Some("root") => {
+                    let mut o = peer("198.51.100.1", 64500);
+                    o.extend([
+                        (
+                            oid(&format!("{VDOM_NAME}.1")),
+                            SnmpValue::OctetString(b"root".to_vec()),
+                        ),
+                        (
+                            oid(&format!("{VDOM_NAME}.2")),
+                            SnmpValue::OctetString(b"LAB".to_vec()),
+                        ),
+                    ]);
+                    o
+                }
+                Some("LAB") => peer("198.51.100.2", 64501),
+                _ => Vec::new(),
+            };
+            objects.sort_by(|a, b| a.0.cmp(&b.0));
+            objects
+        }
+    }
+
+    impl SnmpPort for Fortigate {
+        fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+            targets
+                .iter()
+                .map(|t| {
+                    self.named
+                        .lock()
+                        .unwrap()
+                        .push(match t.credential.as_ref() {
+                            SnmpCredential::V3 { user, context, .. } => format!("{user}/{context}"),
+                            SnmpCredential::V1 { community }
+                            | SnmpCredential::V2c { community } => community.expose().to_owned(),
+                        });
+                    let objects = Fortigate::objects(Fortigate::vdom(&t.credential).as_deref());
+                    let SnmpOperation::GetBulk {
+                        max_repetitions,
+                        oids,
+                        ..
+                    } = operation
+                    else {
+                        unreachable!("the collector walks the tables of v2c and v3 with getBulk")
+                    };
+                    let mut current = oids.clone();
+                    let mut bindings = Vec::new();
+                    for _ in 0..*max_repetitions {
+                        for slot in &mut current {
+                            let binding = objects.iter().find(|(o, _)| o > slot).map_or_else(
+                                || VarBind {
+                                    oid: slot.clone(),
+                                    value: SnmpValue::EndOfMibView,
+                                },
+                                |(o, v)| VarBind {
+                                    oid: o.clone(),
+                                    value: v.clone(),
+                                },
+                            );
+                            *slot = binding.oid.clone();
+                            bindings.push(binding);
+                        }
+                    }
+                    Ok(bindings)
+                })
+                .collect()
+        }
+        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
+            Vec::new()
+        }
+        fn stop(&self) {}
+    }
+
+    /// The bgp_peer records of the FortiGate in every VDOM, the VDOMs read from fgVdTable, with
+    /// the quirks of the profile fortinet-fortios, and what each request named.
+    fn peers_in_vdoms(credential: SnmpCredential) -> (Vec<String>, Vec<String>) {
+        use imedge_domain::Scenario;
+        let fortigate: Target = "192.0.2.20:161".parse().unwrap();
+        let port = Arc::new(Fortigate {
+            named: Mutex::new(Vec::new()),
+        });
+        let profile = imedge_domain::Profiles::embedded()
+            .get("fortinet-fortios")
+            .unwrap();
+        let credentials = HashMap::from([(fortigate, Arc::new(credential))]);
+        let quirks = HashMap::from([(fortigate, profile.quirks.clone())]);
+        let collector = SnmpPollCollector::new(
+            Arc::clone(&port) as Arc<dyn SnmpPort>,
+            credentials.clone(),
+            10,
+        )
+        .with_quirks(quirks.clone());
+        let vdoms = Scenario::defined("fortigate-vdoms").unwrap();
+        let raw = collector.poll(&vdoms.source.request, &[fortigate]).unwrap();
+        let contexts = SnmpContext::named_by(&vdoms.records(&raw[0]));
+        port.named.lock().unwrap().clear();
+        let collector =
+            SnmpPollCollector::new(Arc::clone(&port) as Arc<dyn SnmpPort>, credentials, 10)
+                .with_quirks(quirks)
+                .with_contexts(HashMap::from([(fortigate, contexts)]));
+        let peers = Scenario::defined("bgp-peers").unwrap();
+        let raw = collector.poll(&peers.source.request, &[fortigate]).unwrap();
+        let records = peers
+            .records(&raw[0])
+            .iter()
+            .map(|r| {
+                format!(
+                    "{}/{} as {}",
+                    r.get("routing_instance").unwrap(),
+                    r.get("remote_address").unwrap(),
+                    r.get("remote_as").unwrap()
+                )
+            })
+            .collect();
+        let mut named = port.named.lock().unwrap().clone();
+        named.dedup();
+        (records, named)
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn a_fortigate_is_asked_each_vdom_by_the_user_over_snmpv3_and_by_the_community_over_v2c() {
+        let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
+        let (records, named) = peers_in_vdoms(v3);
+        // The default VDOM root answers the plain user as well as monitor-root.
+        assert_eq!(
+            records,
+            [
+                "default/198.51.100.1 as 64500",
+                "LAB/198.51.100.2 as 64501",
+                "root/198.51.100.1 as 64500",
+            ]
+        );
+        assert_eq!(named, ["monitor/", "monitor-LAB/", "monitor-root/"]);
+        let v2c = SnmpCredential::V2c {
+            community: Secret::new("public"),
+        };
+        let (records, named) = peers_in_vdoms(v2c);
+        assert_eq!(
+            records,
+            [
+                "default/198.51.100.1 as 64500",
+                "LAB/198.51.100.2 as 64501",
+                "root/198.51.100.1 as 64500",
+            ]
+        );
+        assert_eq!(named, ["public", "public-LAB", "public-root"]);
     }
 
     // Verifies: ARC-protocol-neutral-scenarios

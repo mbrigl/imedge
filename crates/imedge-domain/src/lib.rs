@@ -16,7 +16,9 @@ pub mod stream;
 pub use context::SnmpContext;
 pub use name::uuid_v5;
 pub use node::{NodeIdentity, NodeRole, UnknownRole};
-pub use profile::{ContextRule, DeviceIdentity, Profile, Profiles, ProvisionalAnswer, Quirks};
+pub use profile::{
+    ContextRule, DeviceIdentity, Profile, Profiles, ProvisionalAnswer, Quirks, UserRule,
+};
 pub use record::{FieldValue, Fields, InventoryRecord};
 pub use scenario::{
     Destination, Event, EventState, Measurement, MetricKind, Protocol, RawValue, RawValues,
