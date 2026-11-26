@@ -3,9 +3,10 @@
 //! withholds every record of them from the hub, whose change stream stops on an entry it cannot
 //! write, while the measurements of the same polls, the prefix counters among them, still reach
 //! the metric store (ARC-php-hub-rows-in-adapter). The same holds for the record types of the
-//! standard MIBs of LLDP, OSPF, and BFD and of Cisco's memory pools (`lldp_neighbour`,
-//! `ospf_neighbour`, `ospf_interface`, `bfd_session`, `memory_pool`), which wait for the central
-//! schema of step 2, and for the measurements of UCD-SNMP-MIB, which have no record.
+//! standard MIBs of LLDP, OSPF, and BFD, of the vendors' BFD MIBs, of Cisco's memory pools, and
+//! of the components of a Junos chassis (`lldp_neighbour`, `ospf_neighbour`, `ospf_interface`,
+//! `bfd_session`, `memory_pool`, `chassis_component`), which wait for the central schema of
+//! step 2, and for the measurements of UCD-SNMP-MIB, which have no record.
 
 use std::io;
 use std::sync::Mutex;
@@ -172,13 +173,25 @@ fn the_prefix_counters_of_each_address_family_reach_the_metric_store() {
     );
 }
 
-/// Each scenario of the standard MIBs and of Cisco's memory pools, and a walk that holds its
-/// table.
+/// Each scenario of the standard MIBs, of the vendors' BFD MIBs, of Cisco's memory pools, and of
+/// the Junos chassis, and a walk that holds its table.
 const STANDARD: &[(&str, &str)] = &[
     ("lldp-neighbours", "profiles/datadog/cisco-cdp-lldp.snmprec"),
     ("ospf-neighbours", "profiles/datadog/_generic-ospf.snmprec"),
     ("ospf-interfaces", "profiles/datadog/_generic-ospf.snmprec"),
     ("bfd-sessions", "profiles/mibs/bfd-std-mib.snmprec"),
+    (
+        "cisco-bfd-sessions",
+        "profiles/mibs/cisco-ietf-bfd-mib.snmprec",
+    ),
+    (
+        "juniper-bfd-sessions",
+        "profiles/mibs/juniper-bfd-mib.snmprec",
+    ),
+    (
+        "juniper-operating",
+        "profiles/mibs/juniper-chassis-mib.snmprec",
+    ),
     ("cisco-enhanced-mempool", "profiles/cisco-nx-os.snmprec"),
     (
         "cisco-memory-pool",
@@ -190,8 +203,8 @@ const STANDARD: &[(&str, &str)] = &[
 ];
 
 /// The PHP hub's schema has no table for neighbours of LLDP and OSPF, OSPF interfaces, BFD
-/// sessions, or memory pools: the translation writes no row of them, as for `processor`, and
-/// the measurements of the same polls still reach the metric store.
+/// sessions, memory pools, or chassis components: the translation writes no row of them, as for
+/// `processor`, and the measurements of the same polls still reach the metric store.
 // Verifies: ARC-php-hub-rows-in-adapter
 #[test]
 fn the_records_of_the_standard_mibs_are_withheld_and_their_measurements_reach_the_metric_store() {
@@ -235,6 +248,7 @@ fn the_records_of_the_standard_mibs_are_withheld_and_their_measurements_reach_th
         kinds.into_iter().collect::<Vec<_>>(),
         [
             "bfd_session",
+            "chassis_component",
             "lldp_neighbour",
             "memory_pool",
             "ospf_interface",
