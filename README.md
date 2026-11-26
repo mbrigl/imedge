@@ -243,7 +243,10 @@ $ python3 crates/imedge-contract-tests/switch-edge.py --binary target/debug/imed
 node's, switches it to Rust by the steps of **2.** but the package's, runs the comparison of the
 first, PHP node against the Rust node, which is the shadow operation of the two, checks what
 **3.** names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and
-`systemctl`, which the Dev Container lacks. `crates/imedge-contract-tests/hub-rows.py` holds the
+`systemctl`, which the Dev Container lacks. With `--change` the device changes between the stop
+of the PHP node and the start of the Rust node, and the script checks that the hub's rows of the
+Rust node's target follow the device as the first, PHP node's rows do; the device stays changed
+until `php-mesh.py` stops. `crates/imedge-contract-tests/hub-rows.py` holds the
 rows a Rust and a PHP node write for one walk against each other in the same mesh.
 
 The checks of Icinga Web 2 run in the Dev Container too. `bash bench/icingaweb2.sh install`
