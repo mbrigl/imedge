@@ -10,22 +10,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use imedge_app::management::ChangeStream;
 use imedge_app::peer::PeerIdentity;
-use imedge_domain::{Change, StreamPosition};
-use imedge_wire::jsonrpc::{Request, Response};
+use imedge_domain::{Change, StreamId, StreamPosition};
+use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::Translation;
-use crate::link::{METHOD_FAILED, Namespace};
+use crate::link::Namespace;
 
 /// The method the hub calls.
 pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
 
 /// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`.
 pub const ENTRIES_AT_MOST: usize = 10_000;
-
-/// Redis's error for a position it cannot read, which the PHP node passes on.
-const INVALID_POSITION: &str = "ERR Invalid stream ID specified as stream command argument";
 
 /// The handler of `node.streamDbChanges` for the node `node`.
 pub struct StreamMethods {
@@ -69,18 +66,22 @@ impl StreamMethods {
     /// # Errors
     /// The text of the error the hub gets: a position Redis cannot read, or a failed read.
     pub fn changes_after(&self, position: &str, moves_floor: bool) -> Result<Value, String> {
-        let entries = match position {
+        let entries = match position.parse() {
             // Redis's XREAD with `$` waits for an entry newer than the last; the PHP node waits
             // 1 ms, so it finds none.
-            "$" => Vec::new(),
-            "+" => self
+            Ok(StreamId::New) => Vec::new(),
+            Ok(StreamId::Last) => self
                 .last()
                 .map_err(|e| e.to_string())?
                 .into_iter()
                 .collect(),
-            text => {
-                let position: StreamPosition =
-                    text.parse().map_err(|_| INVALID_POSITION.to_owned())?;
+            Ok(StreamId::First) | Err(_) => return Err(INVALID_POSITION.to_owned()),
+            // As Redis's XREAD, an ID without a sequence number takes the first of its millisecond.
+            Ok(StreamId::At { ms, seq }) => {
+                let position = StreamPosition {
+                    ms,
+                    seq: seq.unwrap_or(0),
+                };
                 if moves_floor {
                     self.start_above(position).map_err(|e| e.to_string())?;
                 }

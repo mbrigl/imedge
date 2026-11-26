@@ -35,7 +35,8 @@ use imedge_app::peer::{
 };
 use imedge_wire::codec::{BoundedNetstringCodec, NetstringCodec};
 use imedge_wire::jsonrpc::{
-    Error, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request, Response, TARGET,
+    CALL_REFUSED, Error, METHOD_FAILED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError,
+    Request, Response, TARGET,
 };
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ServerConfig};
@@ -50,15 +51,6 @@ use uuid::Uuid;
 
 use crate::mesh::{self, CONNECTED, ConnectedNode, DIRECTLY_CONNECTED_NODES, Route};
 use crate::trust::TransitionMode;
-
-/// The error code of a call the dispatcher refused for want of a role. JSON-RPC leaves the codes
-/// from -32000 to -32099 to the implementation; the PHP nodes refuse no call.
-pub const CALL_REFUSED: i64 = -32003;
-
-/// The code of a method that failed, as the PHP node sends it: JSON-RPC's internal error, but
-/// positive, since the PHP hub's JSON-RPC library refuses -32603 (the maintainer, 2026-11-24;
-/// `docs/backlog/php-error-codes-on-the-wire.md`).
-pub const METHOD_FAILED: i64 = 32603;
 
 /// How many calls of the node's methods run at once over all its links; the mesh refuses a call
 /// beyond them with [`METHOD_FAILED`] rather than queue it without bound.

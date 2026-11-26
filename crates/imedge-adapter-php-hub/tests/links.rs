@@ -6,16 +6,16 @@
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use imedge_adapter_php_hub::link::{
-    CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
-};
+use imedge_adapter_php_hub::link::{Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace};
 use imedge_adapter_php_hub::mesh::DIRECTLY_CONNECTED_NODES;
 use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{PeerIdentity, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_wire::codec::NetstringCodec;
-use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET};
+use imedge_wire::jsonrpc::{
+    CALL_REFUSED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET,
+};
 use serde_json::{Value, json};
 use tokio_util::codec::Framed;
 use uuid::Uuid;
@@ -482,7 +482,8 @@ async fn a_method_that_blocks_holds_up_no_other_call() {
 // Verifies: ARC-php-hub-rows-in-adapter
 #[tokio::test]
 async fn calls_beyond_the_bound_of_handlers_are_refused_as_busy() {
-    use imedge_adapter_php_hub::link::{HANDLERS_AT_MOST, METHOD_FAILED};
+    use imedge_adapter_php_hub::link::HANDLERS_AT_MOST;
+    use imedge_wire::jsonrpc::METHOD_FAILED;
     let (a, b) = (node(A), node(B));
     a.offer("store", Role::Peer, Arc::new(Store));
     join(&a, &b, &[Role::Peer]).await;
