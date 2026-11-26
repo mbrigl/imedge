@@ -30,9 +30,6 @@ pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
 /// The target names no node the receiver is or reaches.
 pub const NO_SUCH_TARGET: i64 = -32004;
-/// The code of a call the receiver refused for want of a role. JSON-RPC leaves the codes from
-/// -32000 to -32099 to the implementation; the PHP nodes refuse no call.
-pub const CALL_REFUSED: i64 = -32003;
 
 /// The code of a failed method as the PHP nodes send it, on the local socket and over the peer
 /// link: [`INTERNAL_ERROR`], but positive, since the PHP jsonrpc library, which Icinga Web 2 and

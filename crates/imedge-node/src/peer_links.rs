@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_php_hub::link::{
-    LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
+    CALL_REFUSED, LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
 };
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::{CertificateReader, read_names};
@@ -25,7 +25,7 @@ use imedge_adapter_pki::{
 use imedge_app::management::MetricStoreInfo;
 use imedge_app::node::NodeInfo;
 use imedge_app::peer::{PeerIdentity, Role, Strict};
-use imedge_wire::jsonrpc::{CALL_REFUSED, METHOD_NOT_FOUND, Request, Response};
+use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Request, Response};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::Value;
 use uuid::Uuid;

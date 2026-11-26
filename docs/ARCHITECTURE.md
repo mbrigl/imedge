@@ -272,8 +272,8 @@ golden path and the test pattern an agent copies from are named here.
   against it with ports of tests.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
-  `target` among them, and their error codes and error texts, each defined once for both adapters
-  (`jsonrpc.rs`), and the framing as a codec of
+  `target` among them, and the error codes and error texts both adapters send, each defined
+  once (`jsonrpc.rs`), and the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it
