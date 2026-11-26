@@ -5,6 +5,7 @@
 - **Deciders:** Project maintainer
 - **Applies to:** every change and every session in this repository
 - **Extends:** NUC-main-only-via-pr §2
+- **Narrows:** NUC-large-work-is-planned §4
 - **Role:** harness
 
 ## Context
@@ -48,6 +49,14 @@ a human merge the branch at the end.
    - `scripts/check-all.sh` stays red on the `feat/` branch.
 11. The plan lies in the tree under `docs/plan/`.
 12. The maintainer decides ADRs and changes to the specification.
+13. While the maintainer has the plan worked in sequence, the dispatching session works one ticket
+    at a time directly on the `feat/` branch.
+    - It opens no ticket branch and no worktree for the ticket.
+    - The ticket counts as claimed while the dispatch log under `.scratch/` names it as open.
+    - The cap of clause 6 is then one ticket.
+    - A review sees the range of the ticket's commits on the `feat/` branch.
+    - The dispatching session must not start the next ticket before the review of the open one
+      is judged.
 
 **Out of scope:** which model version each session uses, and more than two parallel tickets.
 
@@ -56,6 +65,8 @@ a human merge the branch at the end.
 - The plan form, tree or issues:
   [backlog entry](../../.agents/skills/propose-adr/concepts/backlog.md).
 - A cap above two, by a new ADR once the run has proven itself.
+- Ticket branches and worktrees again, on the maintainer's word, without a new ADR: clause 13
+  then no longer holds.
 
 ## Alternatives considered
 
@@ -67,6 +78,9 @@ a human merge the branch at the end.
   critical path waited, and the maintainer asked to work in parallel.
 - **More than two parallel tickets** — review of migration slices against the PHP behaviour is the
   bottleneck; more parallel work collides on the shared crates.
+- **A ticket branch per ticket while the work runs in sequence** — the claim of
+  NUC-large-work-is-planned §4 protects parallel sessions; with one ticket open there is none to
+  protect, and the maintainer asked on 2026-11-21 to work directly on the `feat/` branch.
 - **Plan in GitHub issues** — the tickets carry acceptance criteria that reviewers read with the
   code; the tree keeps them together.
 
