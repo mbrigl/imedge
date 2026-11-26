@@ -30,3 +30,11 @@ LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the forms of the cr
 of `snmp.setCredentials` and `snmp.setKnownTargets`, with the invented credentials of the fixture.
 The recording keeps the names of the node's methods without their descriptions and the first entry
 of a change stream answer, and puts variables where a value belongs to one run.
+
+`peer-link-refused-credential.json` holds the hub's credentials of that fixture with one the node
+cannot use, and the PHP edge node's answers to them, observed on 2026-11-26 in the Dev Container
+and written by hand without PHP's source locations:
+LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the answers of `snmp.setCredentials`
+and `snmp.setKnownTargets` to an SNMPv3 credential with a pass phrase under 8 characters.
+LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub sends `snmp.setKnownTargets`
+only after an `snmp.setCredentials` that succeeded.

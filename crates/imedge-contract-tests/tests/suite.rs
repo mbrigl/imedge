@@ -100,7 +100,9 @@ fn the_list_holds_every_method_icinga_web_2_calls() {
         .unwrap()
         .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
         .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
-        .filter(|name| name != "methods" && name != "peer-link")
+        .filter(|name| {
+            !["methods", "peer-link", "peer-link-refused-credential"].contains(&name.as_str())
+        })
         .collect();
     let listed: BTreeSet<String> = listed.iter().map(|s| (*s).to_owned()).collect();
     assert_eq!(files, listed, "every case file belongs to a listed method");
@@ -927,6 +929,76 @@ fn the_suite_holds_the_hub_calls_to_a_node_in_their_order() {
     }
 
     polls_from_the_last_position(&messages);
+}
+
+/// The calls of the hub and the answers of the node in an exchange of the case of a refused
+/// credential, as (method, answer) pairs; an answer is the result, or the error.
+fn exchange(exchange: &Value) -> Vec<(String, Value)> {
+    let messages: Vec<(String, Value)> = exchange
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["from"].as_str().unwrap().to_owned(), m["message"].clone()))
+        .collect();
+    messages
+        .iter()
+        .filter(|(from, m)| from == "hub" && m.get("method").is_some())
+        .map(|(_, call)| {
+            let answer = answer_to(&messages, "hub", call);
+            let outcome = answer.get("result").unwrap_or(&answer["error"]).clone();
+            (call["method"].as_str().unwrap().to_owned(), outcome)
+        })
+        .collect()
+}
+
+// Ticket 35: one credential the node cannot use costs only its own targets. The case holds the
+// correct exchange, in which the node takes the other credentials and the hub goes on to send the
+// targets, and what the PHP node answers instead, which stops the hub before the targets.
+// Verifies: API-mixed-operation-compatible
+#[test]
+fn the_suite_holds_a_credential_the_node_refuses_without_stopping_the_hub() {
+    let text =
+        std::fs::read_to_string(default_dir().join("peer-link-refused-credential.json")).unwrap();
+    let case: Value = serde_json::from_str(&text).unwrap();
+    let correct = exchange(&case["messages"]);
+    assert_eq!(
+        correct,
+        [
+            ("snmp.setCredentials".to_owned(), json!(true)),
+            ("snmp.setKnownTargets".to_owned(), json!(true)),
+        ]
+    );
+    let credentials = case["messages"][0]["message"]["params"]["credentials"]
+        .as_array()
+        .unwrap()
+        .clone();
+    holds_credential_rows(&credentials);
+    let short: Vec<&Value> = credentials
+        .iter()
+        .filter(|c| c["auth_key"].as_str().is_some_and(|k| k.len() < 8))
+        .collect();
+    assert_eq!(short.len(), 1, "one credential the node cannot use");
+    holds_targets(
+        &case["messages"][2]["message"]["params"]["targets"],
+        &credentials,
+    );
+
+    // The PHP node fails the call; with an error the hub sends no targets.
+    let deviation = &case["deviation"];
+    assert!(deviation["why"].as_str().is_some_and(|why| !why.is_empty()));
+    let php = exchange(&deviation["php"]["holdingTargets"]);
+    assert_eq!(php.len(), 1, "{php:?}");
+    assert_eq!(php[0].0, "snmp.setCredentials");
+    assert_eq!(php[0].1["code"], json!(32603));
+    let after_start = exchange(&deviation["php"]["afterStart"]);
+    assert_eq!(after_start[0].1, json!(true));
+    assert_eq!(after_start[1].0, "snmp.setKnownTargets");
+    assert_eq!(after_start[1].1["code"], json!(32603));
+    // No answer names a secret of the rows.
+    let secret = short[0]["auth_key"].as_str().unwrap();
+    for (_, answer) in correct.iter().chain(&php).chain(&after_start) {
+        assert!(!answer.to_string().contains(secret), "{answer}");
+    }
 }
 
 #[test]
