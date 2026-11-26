@@ -127,7 +127,9 @@ golden path and the test pattern an agent copies from are named here.
   failing by its health scenario, and lets the other scenarios poll a target with a health
   scenario only while it is reachable, as the PHP poller does, and which has the state store
   delete a target's unconfirmed records once every scenario of the target's plan got its whole
-  answer (`expect_polls`, `answered`, and the collectors' `poll_answered`); the use case
+  answer (`expect_polls`, `answered`, and the collectors' `poll_answered`), typed as `Answer`
+  (`answer.rs`): whole, partial, or none, the answers of a target's parts joined by one rule,
+  whole only where every part is; the use case
   `MetricFileRecords`
   (`metric_files.rs`), which hands the state store the records of the files a metric store
   created and removes the record of a file it deleted, the store standing where a scenario stands

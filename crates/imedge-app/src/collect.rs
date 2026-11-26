@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use imedge_domain::{EventState, Request, Scenario, Schedule, Spread, Target};
 
+use crate::Answer;
 use crate::inventory::Inventory;
 use crate::ports::{EventSink, MetricStore, PollCollector};
 
@@ -49,7 +50,7 @@ pub fn poll_targets(
         None => targets,
     };
     let timestamp = SystemTime::now();
-    let (raw, answered): (Vec<_>, Vec<bool>) = collector
+    let (raw, answers): (Vec<_>, Vec<Answer>) = collector
         .poll_answered(&scenario.source.request, targets)?
         .into_iter()
         .unzip();
@@ -75,10 +76,10 @@ pub fn poll_targets(
     }
     store.store(measurements);
     if let Some(inventory) = inventory {
-        for ((target, raw), answered) in targets.iter().zip(&raw).zip(answered) {
+        for ((target, raw), answer) in targets.iter().zip(&raw).zip(answers) {
             let mut applied = inventory.apply(scenario, *target, raw).map(|_| ());
-            if applied.is_ok() && answered {
-                applied = inventory.answered(scenario, *target).map(|_| ());
+            if applied.is_ok() {
+                applied = inventory.answered(scenario, *target, answer).map(|_| ());
             }
             if let Err(error) = applied {
                 let error = io::Error::new(error.kind(), format!("the state store: {error}"));
@@ -476,8 +477,18 @@ mod tests {
                 &self,
                 _: &Request,
                 targets: &[Target],
-            ) -> io::Result<Vec<(RawValues, bool)>> {
-                Ok(targets.iter().map(|t| (Vec::new(), *t == self.0)).collect())
+            ) -> io::Result<Vec<(RawValues, Answer)>> {
+                Ok(targets
+                    .iter()
+                    .map(|t| {
+                        let answer = if *t == self.0 {
+                            Answer::Whole
+                        } else {
+                            Answer::None
+                        };
+                        (Vec::new(), answer)
+                    })
+                    .collect())
             }
         }
         let targets: Vec<Target> = vec![

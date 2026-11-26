@@ -16,7 +16,7 @@ use imedge_app::discovery::{Discovery, PHP_PACING};
 use imedge_app::ports::{EventSink, MetricStore, PollCollector, SnmpPort, StateStore};
 use imedge_app::snmp_management::SnmpManagement;
 use imedge_app::targets::{KnownTarget, KnownTargets, Plans, Polled, ScenarioChoice};
-use imedge_app::{EventStates, Inventory, Job, SnmpPollCollector};
+use imedge_app::{Answer, EventStates, Inventory, Job, SnmpPollCollector};
 use imedge_domain::{Profiles, Request, Scenario, Schedule};
 
 /// How long a target that did not answer waits before it is planned again.
@@ -284,7 +284,7 @@ impl PollCollector for Epoch {
         &self,
         request: &imedge_domain::Request,
         targets: &[imedge_domain::Target],
-    ) -> io::Result<Vec<(imedge_domain::RawValues, bool)>> {
+    ) -> io::Result<Vec<(imedge_domain::RawValues, Answer)>> {
         self.0.poll_answered(request, targets)
     }
 }

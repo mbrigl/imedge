@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use imedge_domain::{Change, InventoryRecord, RawValues, RecordUpdate, Scenario, Target};
 use uuid::Uuid;
 
+use crate::Answer;
 use crate::identities::Identities;
 use crate::ports::StateStore;
 
@@ -71,16 +72,25 @@ impl Inventory {
         self.lock_polls().expected = expected;
     }
 
-    /// Notes that the poll of `scenario` got the whole answer of `target`. Once every scenario
-    /// [`Inventory::expect_polls`] names for the target has done so, the state store deletes the
-    /// records of the target that are still unconfirmed, such as the rows of the PHP node this
-    /// node replaced that none of its scenarios yielded ([`StateStore::delete_unconfirmed`]). A
+    /// Notes what the poll of `scenario` got of `target`'s answer. Once every scenario
+    /// [`Inventory::expect_polls`] names for the target has got its whole answer, the state
+    /// store deletes the records of the target that are still unconfirmed, such as the rows of
+    /// the PHP node this node replaced that none of its scenarios yielded
+    /// ([`StateStore::delete_unconfirmed`]). A partial answer or none counts for nothing, so a
     /// target that does not answer, or that a scenario polled without its whole answer, keeps
     /// them. Returns the changes the state store wrote.
     ///
     /// # Errors
     /// When the state store failed; the next complete poll deletes them then.
-    pub fn answered(&self, scenario: &Scenario, target: Target) -> io::Result<Vec<Change>> {
+    pub fn answered(
+        &self,
+        scenario: &Scenario,
+        target: Target,
+        answer: Answer,
+    ) -> io::Result<Vec<Change>> {
+        if !answer.is_whole() {
+            return Ok(Vec::new());
+        }
         {
             let mut polls = self.lock_polls();
             if polls.done.contains(&target) {
@@ -599,12 +609,22 @@ pub(crate) mod tests {
             [(ChangeAction::Update, "interface_status".into())]
         );
         // Without a plan of its scenarios, a complete poll deletes nothing.
-        assert!(inventory.answered(&status, target()).unwrap().is_empty());
+        assert!(
+            inventory
+                .answered(&status, target(), Answer::Whole)
+                .unwrap()
+                .is_empty()
+        );
         inventory.expect_polls(HashMap::from([(
             target(),
             HashSet::from([system.uuid, status.uuid]),
         )]));
-        assert!(inventory.answered(&status, target()).unwrap().is_empty());
+        assert!(
+            inventory
+                .answered(&status, target(), Answer::Whole)
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             store
                 .record(
@@ -617,13 +637,31 @@ pub(crate) mod tests {
                 .is_some(),
             "one scenario of two polled it completely"
         );
-        let deleted = inventory.answered(&system, target()).unwrap();
+        // The design revision of 2026-11-26, ticket 01: a partial answer, or none, of the
+        // other scenario deletes nothing.
+        for answer in [Answer::Partial, Answer::None] {
+            assert!(
+                inventory
+                    .answered(&system, target(), answer)
+                    .unwrap()
+                    .is_empty(),
+                "{answer:?}"
+            );
+        }
+        let deleted = inventory
+            .answered(&system, target(), Answer::Whole)
+            .unwrap();
         assert_eq!(
             actions(&deleted),
             [(ChangeAction::Delete, "interface_status".into())]
         );
         assert_eq!(deleted[0].key(), &status_record(3, 1).key);
-        assert!(inventory.answered(&system, target()).unwrap().is_empty());
+        assert!(
+            inventory
+                .answered(&system, target(), Answer::Whole)
+                .unwrap()
+                .is_empty()
+        );
         // The confirmed interface goes as any record does.
         let gone = inventory
             .apply(&status, target(), &interfaces(&[(1, 2)]))

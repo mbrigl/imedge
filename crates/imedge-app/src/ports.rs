@@ -13,6 +13,7 @@ use imedge_domain::{
 };
 use uuid::Uuid;
 
+use crate::Answer;
 use crate::snmp::{Secret, SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget, VarBind};
 
 pub use crate::management::MetricStoreManagement;
@@ -41,22 +42,27 @@ pub trait PollCollector: Send + Sync {
     /// collector failed as a whole.
     fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>>;
 
-    /// As [`PollCollector::poll`], each target's raw values with whether the target answered
-    /// the whole request, so that its raw values are all it holds of what the request asks,
-    /// none included, such as a table without rows. By default a target answered where it
-    /// yields raw values, which holds for a collector whose raw values of a target that does not
-    /// answer are empty, but not for a table without rows.
+    /// As [`PollCollector::poll`], each target's raw values with what the target answered of
+    /// the request ([`Answer`]): whole where its raw values are all it holds of what the request
+    /// asks, none included, such as a table without rows. By default a target answered whole
+    /// where it yields raw values and not at all where it yields none, which holds for a
+    /// collector whose raw values of a target that does not answer are empty, but not for a
+    /// table without rows.
     fn poll_answered(
         &self,
         request: &Request,
         targets: &[Target],
-    ) -> io::Result<Vec<(RawValues, bool)>> {
+    ) -> io::Result<Vec<(RawValues, Answer)>> {
         Ok(self
             .poll(request, targets)?
             .into_iter()
             .map(|raw| {
-                let answered = !raw.is_empty();
-                (raw, answered)
+                let answer = if raw.is_empty() {
+                    Answer::None
+                } else {
+                    Answer::Whole
+                };
+                (raw, answer)
             })
             .collect())
     }

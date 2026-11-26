@@ -17,9 +17,9 @@ use imedge_adapter_php_hub::Translation;
 use imedge_adapter_php_hub::php_node::HubRow;
 use imedge_adapter_php_hub::stream::StreamMethods;
 use imedge_adapter_store::RedbStateStore;
-use imedge_app::Inventory;
 use imedge_app::management::ChangeStream;
 use imedge_app::ports::StateStore;
+use imedge_app::{Answer, Inventory};
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{Request, Scenario, Target, scenario};
 use serde_json::{Map, Value};
@@ -249,17 +249,15 @@ fn a_switched_node_brings_the_hub_to_the_device_and_a_silent_target_keeps_its_ro
         let Request::Snmp(request) = &scenario.source.request else {
             unreachable!()
         };
-        for (target, raw, answered) in [
-            (device, changed.answer(request), true),
-            (silent, Vec::new(), false),
+        for (target, raw, answer) in [
+            (device, changed.answer(request), Answer::Whole),
+            (silent, Vec::new(), Answer::None),
         ] {
             if !inventory.polls(scenario, &target) {
                 continue;
             }
             inventory.apply(scenario, target, &raw).unwrap();
-            if answered {
-                inventory.answered(scenario, target).unwrap();
-            }
+            inventory.answered(scenario, target, answer).unwrap();
         }
     };
     let (last, first) = scenarios.split_last().unwrap();
