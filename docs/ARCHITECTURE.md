@@ -45,7 +45,8 @@ golden path and the test pattern an agent copies from are named here.
   and its own; the nine scenarios the PHP scheduler runs carry its UUIDs, and
   `tests/scheduler.rs` holds the slots to those `bench/scheduler_golden.php` took from the PHP
   classes. `stream.rs` holds the change stream's words: the `StreamPosition` in the form of a
-  Redis stream ID, a `Change` with the record before and after it, and the `RecordUpdate` of one
+  Redis stream ID, the `StreamId` a reader names it by in a command, `-`, `+`, and `$` among
+  them, a `Change` with the record before and after it, and the `RecordUpdate` of one
   poll with the record types it yielded in full and the records it removes by type and key
   ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)).
   `metric_file.rs` describes an RRD file of a metric store, `MetricFile`, and yields its records:
@@ -271,7 +272,8 @@ golden path and the test pattern an agent copies from are named here.
   against it with ports of tests.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
-  `target` among them, and their error codes (`jsonrpc.rs`), and the framing as a codec of
+  `target` among them, and their error codes and error texts, each defined once for both adapters
+  (`jsonrpc.rs`), and the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it
