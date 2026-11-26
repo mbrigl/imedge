@@ -16,7 +16,7 @@ use imedge_adapter_store::RedbStateStore;
 use imedge_app::MetricFileRecords;
 use imedge_app::management::MetricStoreInfo;
 use imedge_app::ports::{MetricWriter, StateStore};
-use imedge_domain::{Measurement, MetricKind, StreamPosition};
+use imedge_domain::{Measurement, MetricKind, StreamPosition, metric_file};
 use uuid::Uuid;
 
 const STORE: Uuid = Uuid::from_u128(0x5b1c_3f4e_8d2a_4c1b_9e7f_0a1b_2c3d_4e31);
@@ -146,9 +146,11 @@ fn a_php_nodes_file_is_written_into_and_reported_to_no_reader_a_second_time() {
         assert_eq!(taken, 1);
         assert_eq!(stores.stores()[0].adopt(vec![entry.clone()]).unwrap(), 0);
     }
+    // Ticket 37: the file takes no entry, its definitions take theirs.
+    let adopted = state.after(StreamPosition::ZERO, 100).unwrap();
     assert!(
-        state.after(StreamPosition::ZERO, 100).unwrap().is_empty(),
-        "adopted without an entry"
+        !adopted.is_empty() && adopted.iter().all(|c| c.target == metric_file::DEFINITIONS),
+        "adopted without an entry: {adopted:?}"
     );
     // The node: its start report, then the hub names the target's address.
     let stores = open_store(&dir);
@@ -157,8 +159,9 @@ fn a_php_nodes_file_is_written_into_and_reported_to_no_reader_a_second_time() {
     stores.write(&traffic(T + 2)).unwrap();
     assert_eq!(stores.report_unreported().unwrap(), 0);
     assert_eq!(files(&dir), before, "no file of its own");
-    assert!(
-        state.after(StreamPosition::ZERO, 100).unwrap().is_empty(),
+    assert_eq!(
+        state.after(StreamPosition::ZERO, 100).unwrap(),
+        adopted,
         "no file reported a second time"
     );
     stores.stores()[0].flush(&entry.filename).unwrap();

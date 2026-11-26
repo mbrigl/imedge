@@ -314,9 +314,17 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
         "{inventory}"
     );
 
-    // The file's records are held without an entry; the stream goes on above the PHP node's.
+    // The file's records are held without an entry, its definitions with theirs (ticket 37);
+    // the stream goes on above the PHP node's.
     let state = RedbStateStore::open(&config.node.state).unwrap();
-    assert!(state.after(StreamPosition::ZERO, 10).unwrap().is_empty());
+    let written = state.after(StreamPosition::ZERO, 10).unwrap();
+    assert!(!written.is_empty());
+    assert!(
+        written
+            .iter()
+            .all(|c| c.target == metric_file::DEFINITIONS && c.position > last),
+        "{written:?}"
+    );
     let target = Uuid::parse_str(TARGET).unwrap();
     let file = state
         .record(
@@ -440,7 +448,14 @@ fn a_failed_migration_writes_nothing_and_a_rerun_migrates_the_node() {
         String::from_utf8_lossy(&rerun.stderr)
     );
     let state = RedbStateStore::open(&node.home.join("state.redb")).unwrap();
-    assert!(state.after(StreamPosition::ZERO, 10).unwrap().is_empty());
+    assert!(
+        state
+            .after(StreamPosition::ZERO, 10)
+            .unwrap()
+            .iter()
+            .all(|c| c.target == metric_file::DEFINITIONS),
+        "only the definitions of the files take entries"
+    );
     drop(state);
 
     // An inventory of an earlier migration is refused like the other files.
