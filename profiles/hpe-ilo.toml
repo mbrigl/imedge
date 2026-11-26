@@ -1,6 +1,9 @@
 # The iLO of HPE ProLiant servers. iLO 4 reports 1.3.6.1.4.1.232.9.4.10 as its sysObjectID, as
 # Datadog's BSD-licensed profile hp-ilo4.yaml matches it; the profile takes everything below
 # 1.3.6.1.4.1.232.9.4, assuming later iLOs follow. 232 is IANA's number of Compaq.
+# Ticket 34, on a public source only until ticket 27: Datadog's profile hp-ilo says, citing HPE's
+# document a00129448en_us, that an iLO 5 answers getBulk requests of at most 5 (provisional answer
+# 3), so every iLO is asked 5 rows per request, which an iLO 4 answers too, if more slowly.
 name = "hpe-ilo"
 scenarios = [
   "system-info",
@@ -26,7 +29,7 @@ device_checks = [
 sys_object_id = ["1.3.6.1.4.1.232.9.4"]
 
 [quirks]
-max_repetitions = 10
+max_repetitions = 5
 
 # What public sources say to each device check, by its number from 1, until a walk of a real
 # device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.

@@ -565,6 +565,40 @@ mod tests {
         assert_eq!(of(generous), [(None, Some(25))]);
     }
 
+    // Ticket 34: Datadog's profile hp-ilo says, after HPE, that an iLO 5 answers getBulk
+    // requests of at most 5 rows; whatever rows the node asks of other targets, an iLO is asked
+    // no more.
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn an_ilo_is_asked_no_more_than_5_rows_at_once() {
+        let agent = Arc::new(Agent::default());
+        let ilo: Target = "127.0.0.1:1161".parse().unwrap();
+        let quirks = imedge_domain::Profiles::embedded()
+            .get("hpe-ilo")
+            .unwrap()
+            .quirks
+            .clone();
+        for rows in [25, 1000] {
+            agent.by_target.lock().unwrap().clear();
+            let collector = collector(Arc::clone(&agent), &[ilo], rows)
+                .with_quirks(HashMap::from([(ilo, quirks.clone())]));
+            let request = Request::Snmp(SnmpRequest::Table(vec![
+                vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 10],
+                vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 16],
+            ]));
+            let raw = collector.poll(&request, &[ilo]).unwrap();
+            assert_eq!(raw[0].len(), 6);
+            let asked = agent.by_target.lock().unwrap().clone();
+            assert!(!asked.is_empty());
+            assert!(
+                asked
+                    .iter()
+                    .all(|(_, _, rows)| rows.is_some_and(|r| r <= 5)),
+                "{asked:?}"
+            );
+        }
+    }
+
     /// A Cisco router that serves the tables of each VRF in an SNMP context of its own: the
     /// default context maps the contexts to VRFs and holds a peer of the global table, each
     /// context of a VRF holds a peer of that VRF, all with the same address.
