@@ -28,7 +28,7 @@ use imedge_adapter_pki::{NodeCredentials, certificate_request, new_key};
 use imedge_app::peer::{Access, Role};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, Request, Response, TARGET};
-use imedge_wire::netstring::{frame, unframe};
+use imedge_wire::netstring::{frame, unframe_at_most};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -89,7 +89,9 @@ fn control(socket: &str, request: &Request) -> Value {
     stream.write_all(&frame(&message.to_bytes())).unwrap();
     let mut buffer = Vec::new();
     loop {
-        if let Some(payload) = unframe(&mut buffer).unwrap() {
+        if let Some(payload) =
+            unframe_at_most(&mut buffer, imedge_adapter_php_hub::link::FRAME_AT_MOST).unwrap()
+        {
             if let Message::Response(response) = Message::parse(&payload).unwrap()
                 && response.id == request.id
             {

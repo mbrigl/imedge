@@ -48,25 +48,13 @@ pub fn frame(payload: &[u8]) -> Vec<u8> {
 }
 
 /// Splits the first complete netstring off the front of `buffer`, if one is there, and returns
-/// its payload. Bytes of a frame not yet complete stay in the buffer.
+/// its payload. Bytes of a frame not yet complete stay in the buffer. A frame whose payload
+/// exceeds `at_most` bytes is refused as soon as its length says so, before any of the payload
+/// has to be held: whoever reads frames from outside names its bound, so the framing offers no
+/// unbounded read.
 ///
 /// # Errors
-/// When the buffer does not start with a valid length, or a payload is not ended by a comma.
-/// The stream cannot be read further then.
-pub fn unframe(buffer: &mut Vec<u8>) -> Result<Option<Vec<u8>>, FrameError> {
-    let Some((payload, end)) = locate(buffer)? else {
-        return Ok(None);
-    };
-    let payload = buffer[payload].to_vec();
-    buffer.drain(..end);
-    Ok(Some(payload))
-}
-
-/// As [`unframe`], refusing a frame whose payload exceeds `at_most` bytes as soon as its length
-/// says so, before any of the payload has to be held.
-///
-/// # Errors
-/// As [`locate_at_most`].
+/// As [`locate_at_most`]. The stream cannot be read further then.
 pub fn unframe_at_most(
     buffer: &mut Vec<u8>,
     at_most: usize,
@@ -80,19 +68,13 @@ pub fn unframe_at_most(
 }
 
 /// Finds the first complete netstring at the front of `buffer`: the range of its payload and the
-/// number of bytes the whole frame takes, or `None` while the frame is not complete.
+/// number of bytes the whole frame takes, or `None` while the frame is not complete. A frame
+/// whose payload exceeds `at_most` bytes is refused as soon as its length says so, before any of
+/// the payload has to be held.
 ///
 /// # Errors
-/// As [`unframe`].
-pub fn locate(buffer: &[u8]) -> Result<Option<(std::ops::Range<usize>, usize)>, FrameError> {
-    locate_at_most(buffer, usize::MAX)
-}
-
-/// As [`locate`], refusing a frame whose payload exceeds `at_most` bytes as soon as its length
-/// says so, before any of the payload has to be held.
-///
-/// # Errors
-/// As [`unframe`], and [`FrameError::TooLong`] for such a frame.
+/// When the buffer does not start with a valid length, a payload is not ended by a comma, or
+/// with [`FrameError::TooLong`] for a frame beyond `at_most`.
 pub fn locate_at_most(
     buffer: &[u8],
     at_most: usize,
@@ -130,6 +112,12 @@ pub fn locate_at_most(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bounded read with a bound no length reaches, so that the cases test the form of a
+    /// frame; the cases of a bound pass one of their own.
+    fn unframe(buffer: &mut Vec<u8>) -> Result<Option<Vec<u8>>, FrameError> {
+        unframe_at_most(buffer, usize::MAX)
+    }
 
     #[test]
     fn frames_and_unframes_a_payload() {

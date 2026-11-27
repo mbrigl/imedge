@@ -47,7 +47,7 @@ use imedge_domain::{
 use imedge_node::peer_links::serve;
 use imedge_node::stream_view::HubEntries;
 use imedge_wire::jsonrpc::{Request as Call, Response};
-use imedge_wire::netstring::unframe;
+use imedge_wire::netstring::unframe_at_most;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 use uuid::Uuid;
@@ -570,7 +570,9 @@ impl Edge {
     fn messages(&self) -> Vec<String> {
         let mut buffer = self.link.sent.lock().unwrap().clone();
         let mut messages = Vec::new();
-        while let Some(payload) = unframe(&mut buffer).unwrap() {
+        while let Some(payload) =
+            unframe_at_most(&mut buffer, imedge_adapter_php_hub::link::FRAME_AT_MOST).unwrap()
+        {
             messages.push(String::from_utf8_lossy(&payload).into_owned());
         }
         messages
