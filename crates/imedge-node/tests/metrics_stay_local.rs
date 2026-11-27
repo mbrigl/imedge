@@ -79,16 +79,26 @@ const SCENARIOS: [&str; 7] = [
 const MEASURED_FROM: i128 = 9_000_000_000_000;
 
 /// The metric values whose object an inventory record reads too, by metric and value name, each
-/// with the column of the PHP hub's schema that holds the record's field: the value reaches the
-/// hub in that column alone, as a field of the record, not as a measurement. A new one is a
-/// decision, which this list records.
+/// with the table and the column of the PHP hub's schema that hold the record's field: the value
+/// reaches the hub in that column of that table's rows alone
+/// (DAT-metrics-stay-local-sensor-excepted §7). A new one is a decision, which this list records.
 ///
 /// LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the column `sensor_value` of
 /// the PHP hub's table `inventory_physical_entity_sensor`.
-const RECORDED_TOO: [(&str, &str, &str); 1] = [("entity_sensor", "sensorValue", "sensor_value")];
+const RECORDED_TOO: [(&str, &str, &str, &str); 1] = [(
+    "entity_sensor",
+    "sensorValue",
+    "inventory_physical_entity_sensor",
+    "sensor_value",
+)];
 
 /// The tables of the change stream entries the hub may read: the inventory records and the RRD
-/// files with their definitions. A new table is a decision, which this list records.
+/// files with their definitions. The list mirrors the `[[tables]]` of the PHP-hub adapter's
+/// `translation.toml`, and the test holds both equal. It guards two things:
+/// - an entry the hub reads comes from the translation, so no record kind reaches the hub
+///   untranslated;
+/// - a table added to the translation fails the test until it is added here, a decision that its
+///   columns carry no measured value or a column of [`RECORDED_TOO`].
 const TABLES: [&str; 12] = [
     "snmp_target_health",
     "snmp_system_info",
@@ -479,7 +489,7 @@ fn poll_and_store(
         .filter(|(_, _, object)| recorded.contains(object))
         .map(|(metric, value, _)| (metric.as_str(), value.as_str()))
         .collect();
-    let decided: Vec<(&str, &str)> = RECORDED_TOO.iter().map(|(m, v, _)| (*m, *v)).collect();
+    let decided: Vec<(&str, &str)> = RECORDED_TOO.iter().map(|(m, v, _, _)| (*m, *v)).collect();
     assert_eq!(recorded_too, decided, "measured and recorded both");
     let switch = Switch {
         walk: RecordedWalk::parse(&walk).unwrap(),
@@ -663,29 +673,75 @@ fn numbers(text: &str) -> Vec<f64> {
     found
 }
 
-/// `message` without the number in each column of [`RECORDED_TOO`], as JSON writes the column in
-/// an object and inside a string.
+/// `message` without the column of [`RECORDED_TOO`] in each row of its table, whether the row is
+/// an object beside its `table`, as `node.getDbStream` answers, or the JSON text of the field
+/// `value` in a list of fields beside the field `table`, as `node.streamDbChanges` answers. A
+/// message that is no JSON stays as it is.
 fn without_recorded(message: &str) -> String {
-    let mut text = message.to_owned();
-    for (_, _, column) in RECORDED_TOO {
-        for key in [format!("\"{column}\":"), format!("\\\"{column}\\\":")] {
-            let mut kept = String::new();
-            let mut rest = text.as_str();
-            while let Some(at) = rest.find(&key) {
-                let end = at + key.len();
-                kept.push_str(&rest[..end]);
-                rest = rest[end..]
-                    .trim_start_matches(|c: char| c.is_ascii_digit() || "+-.eE".contains(c));
-            }
-            kept.push_str(rest);
-            text = kept;
-        }
-    }
-    text
+    let Ok(mut message) = serde_json::from_str::<Value>(message) else {
+        return message.to_owned();
+    };
+    strip(&mut message);
+    message.to_string()
 }
 
-/// Each of `values` that a message carries, with the message; a column of [`RECORDED_TOO`]
-/// carries none.
+/// Removes the column of [`RECORDED_TOO`] from each row of its table within `value`.
+fn strip(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            let table = object
+                .get("table")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if let (Some(table), Some(row)) = (table, object.get_mut("value")) {
+                strip_row(&table, row);
+            }
+            object.values_mut().for_each(strip);
+        }
+        Value::Array(items) => {
+            let field = |name: &str| {
+                items
+                    .iter()
+                    .step_by(2)
+                    .position(|item| item.as_str() == Some(name))
+                    .map(|at| 2 * at + 1)
+            };
+            if let (Some(table), Some(row)) = (field("table"), field("value"))
+                && let Some(table) = items.get(table).and_then(Value::as_str).map(str::to_owned)
+                && let Some(row) = items.get_mut(row)
+            {
+                strip_row(&table, row);
+            }
+            items.iter_mut().for_each(strip);
+        }
+        _ => {}
+    }
+}
+
+/// Removes the column of [`RECORDED_TOO`] from `row` where `table` is its table; the row is an
+/// object or its JSON text.
+fn strip_row(table: &str, row: &mut Value) {
+    for (_, _, recorded, column) in RECORDED_TOO {
+        if table != recorded {
+            continue;
+        }
+        match row {
+            Value::Object(object) => {
+                object.remove(column);
+            }
+            Value::String(text) => {
+                if let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(text) {
+                    object.remove(column);
+                    *text = Value::Object(object).to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Each of `values` that a message carries, with the message; the column of [`RECORDED_TOO`] in
+/// a row of its table carries none.
 fn carried<'a>(messages: &'a [String], values: &[f64]) -> Vec<(f64, &'a str)> {
     let mut found = Vec::new();
     for message in messages {
@@ -703,7 +759,7 @@ fn carried<'a>(messages: &'a [String], values: &[f64]) -> Vec<(f64, &'a str)> {
 // and stored every measurement, and its hub read the change stream with the files of the stored
 // measurements, from the tables it may read alone; no message the edge node sent over the link
 // carries a measured value, but in a column of RECORDED_TOO.
-// Verifies: DAT-metrics-stay-local
+// Verifies: DAT-metrics-stay-local, DAT-metrics-stay-local-sensor-excepted
 #[test]
 fn no_measurement_reaches_a_peer_link() {
     if !available() {
@@ -740,6 +796,23 @@ fn no_measurement_reaches_a_peer_link() {
     ] {
         assert!(tables.iter().any(|t| t == table), "{table}: {tables:?}");
     }
+    let translated = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../imedge-adapter-php-hub/src/translation.toml"
+    ))
+    .unwrap();
+    let translated: toml::Value = toml::from_str(&translated).unwrap();
+    let translated: BTreeSet<&str> = translated["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|table| table["table"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        translated,
+        BTreeSet::from(TABLES),
+        "the tables of translation.toml"
+    );
     let unknown: BTreeSet<&str> = tables
         .iter()
         .map(String::as_str)
@@ -763,7 +836,7 @@ fn no_measurement_reaches_a_peer_link() {
 // Criterion 2 of ticket 13 of the design revision of 2026-11-26: a change that sends the
 // measurements over the link, as the answer of a method of tests, fails the check of criterion 1
 // with each measured value it sends.
-// Verifies: DAT-metrics-stay-local
+// Verifies: DAT-metrics-stay-local, DAT-metrics-stay-local-sensor-excepted
 #[test]
 fn a_measurement_sent_over_the_link_is_found() {
     if !available() {
@@ -783,13 +856,21 @@ fn a_measurement_sent_over_the_link_is_found() {
     assert_eq!(found, checked);
 }
 
-// The checks of the tests above find a number as JSON writes it and in a string, but the number of
-// a column of RECORDED_TOO.
+// The checks of the tests above find a number as JSON writes it and in a string, but the number in
+// the column of RECORDED_TOO of a row of its table, in either form of the stream's answers.
 #[test]
 fn the_numbers_of_a_message_are_found_as_json_and_text_write_them() {
-    let message =
-        r#"{"sensor_value":9000000000001,"v":"{\"sensor_value\":-12.5e2,\"w\":7}","x":8}"#;
-    assert_eq!(numbers(&without_recorded(message)), [7.0, 8.0]);
+    let sensor = r#"{"1-0":{"table":"inventory_physical_entity_sensor","value":{"sensor_value":9000000000001,"w":7}},"#.to_owned()
+        + r#""2-0":{"table":"snmp_interface_status","value":{"sensor_value":9000000000002}},"#
+        + r#""3":["3-0",["table","inventory_physical_entity_sensor","value","{\"sensor_value\":-12.5e2,\"w\":8}"]],"#
+        + r#""4":["4-0",["table","rrd_file","value","{\"sensor_value\":9000000000004}"]],"sensor_value":9000000000005}"#;
+    // Only the column of a row of the sensor table goes; the ids, the other columns, and the
+    // column in a row of any other table or outside a row stay.
+    let large: Vec<f64> = numbers(&without_recorded(&sensor))
+        .into_iter()
+        .filter(|n| n.abs() >= 1000.0)
+        .collect();
+    assert_eq!(large, [9000000000002.0, 9000000000004.0, 9000000000005.0]);
     let message =
         r#"{"a":1000000000011,"b":"2000000000011","c":1000000000012.0,"d":1.5e7,"e":"2026-11-27"}"#;
     assert_eq!(
