@@ -39,8 +39,15 @@ pub trait StopRequest {
 pub trait PollCollector: Send + Sync {
     /// Sends the request to every target and returns the raw values of each, in the order of the
     /// targets. A target that does not answer yields raw values that say so; an error means the
-    /// collector failed as a whole.
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>>;
+    /// collector failed as a whole. By default the raw values of
+    /// [`PollCollector::poll_answered`]; a collector implements one of the two.
+    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        Ok(self
+            .poll_answered(request, targets)?
+            .into_iter()
+            .map(|(raw, _)| raw)
+            .collect())
+    }
 
     /// As [`PollCollector::poll`], each target's raw values with what the target answered of
     /// the request ([`Answer`]): whole where its raw values are all it holds of what the request
