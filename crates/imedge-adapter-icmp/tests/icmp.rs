@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use imedge_adapter_icmp::IcmpCollector;
 use imedge_app::ports::{EventSink, PollCollector};
-use imedge_app::{MetricQueue, poll_targets};
+use imedge_app::{Answer, MetricQueue, poll_targets};
 use imedge_domain::{Event, EventState, Scenario, Target};
 
 const SANDBOX: &str = "IMEDGE_TEST_ICMP_SANDBOX";
@@ -118,10 +118,19 @@ fn a_target_that_does_not_answer_is_unreachable() {
     if let imedge_domain::Request::Icmp(echo) = &mut scenario.source.request {
         echo.timeout = Duration::from_millis(300);
     }
-    let raw = collector.poll(&scenario.source.request, &targets).unwrap();
-    let fields: Vec<_> = raw.iter().map(|r| scenario.mapping.apply(r)).collect();
+    let answers = collector
+        .poll_answered(&scenario.source.request, &targets)
+        .unwrap();
+    let fields: Vec<_> = answers
+        .iter()
+        .map(|(r, _)| scenario.mapping.apply(r))
+        .collect();
     assert_eq!(fields[0][0], ("reachable".to_owned(), 1.0));
     assert_eq!(fields[1], [("reachable".to_owned(), 0.0)]);
+    // The branch review of 2026-11-27: absence is no answer. The silent target answered none,
+    // though its health says unreachable.
+    assert_eq!(answers[0].1, Answer::Whole);
+    assert_eq!(answers[1].1, Answer::None);
 }
 
 /// Polls of several slots run at the same time: two polls that each wait out the timeout for a

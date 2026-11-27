@@ -13,6 +13,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 
+use imedge_app::Answer;
 use imedge_app::ports::PollCollector;
 use imedge_domain::scenario::{TcpConnect, raw};
 use imedge_domain::{RawValue, RawValues, Request, Target};
@@ -58,13 +59,13 @@ impl TcpCollector {
     }
 
     /// Runs `check` on each address, up to `parallel` at once, until the node stops; an address
-    /// left when it stops stays without raw values: not polled.
+    /// left when it stops stays without raw values and answered none: not polled.
     fn check_each(
         &self,
         addrs: &[SocketAddr],
-        check: impl Fn(SocketAddr) -> RawValues + Sync,
-    ) -> Vec<RawValues> {
-        let results = Mutex::new(vec![RawValues::new(); addrs.len()]);
+        check: impl Fn(SocketAddr) -> (RawValues, Answer) + Sync,
+    ) -> Vec<(RawValues, Answer)> {
+        let results = Mutex::new(vec![(RawValues::new(), Answer::None); addrs.len()]);
         thread::scope(|s| {
             for (i, addr) in addrs.iter().enumerate() {
                 let Some(permit) = self.acquire() else { break };
@@ -108,6 +109,20 @@ impl Default for TcpCollector {
 
 impl PollCollector for TcpCollector {
     fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        Ok(self
+            .poll_answered(request, targets)?
+            .into_iter()
+            .map(|(raw, _)| raw)
+            .collect())
+    }
+
+    /// A target that connects answered whole; one that does not connect within its attempts,
+    /// refused or timed out, answered none, though its raw values say it is unreachable.
+    fn poll_answered(
+        &self,
+        request: &Request,
+        targets: &[Target],
+    ) -> io::Result<Vec<(RawValues, Answer)>> {
         let Request::Tcp(connect) = request else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -137,21 +152,25 @@ impl PollCollector for TcpCollector {
 }
 
 /// One target: an attempt, and after each failed one the next delay and another attempt.
-fn check(addr: SocketAddr, connect: &TcpConnect) -> RawValues {
+fn check(addr: SocketAddr, connect: &TcpConnect) -> (RawValues, Answer) {
     let mut delays = connect.retry_delays.iter();
     loop {
         let start = Instant::now();
         if let Ok(stream) = TcpStream::connect_timeout(&addr, connect.connect_timeout) {
             let elapsed = start.elapsed();
             drop(stream);
-            return vec![
+            let raw = vec![
                 (raw::REACHABLE.to_owned(), RawValue::Boolean(true)),
                 (raw::CONNECT_TIME.to_owned(), RawValue::Duration(elapsed)),
             ];
+            return (raw, Answer::Whole);
         }
         match delays.next() {
             Some(delay) => thread::sleep(*delay),
-            None => return vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))],
+            None => {
+                let raw = vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))];
+                return (raw, Answer::None);
+            }
         }
     }
 }
@@ -163,6 +182,42 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    // The branch review of 2026-11-27: absence is no answer. A target that connects answered
+    // whole; one that does not connect answered none, and its health still says unreachable.
+    #[test]
+    fn a_target_that_does_not_connect_answered_none() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = listener.local_addr().unwrap().port();
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let request = Request::Tcp(TcpConnect {
+            connect_timeout: Duration::from_secs(5),
+            retry_delays: Vec::new(),
+        });
+        let targets = [open, closed].map(|port| Target {
+            address: [127, 0, 0, 1].into(),
+            port: Some(port),
+        });
+        let answers = TcpCollector::new(2)
+            .poll_answered(&request, &targets)
+            .unwrap();
+        assert_eq!(answers[0].1, Answer::Whole);
+        assert_eq!(
+            answers[0].0[0],
+            (raw::REACHABLE.to_owned(), RawValue::Boolean(true))
+        );
+        assert_eq!(
+            answers[1],
+            (
+                vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))],
+                Answer::None
+            )
+        );
+    }
 
     #[test]
     fn the_limit_holds_across_polls() {
@@ -222,7 +277,10 @@ mod tests {
             while !*free {
                 free = released.1.wait(free).unwrap();
             }
-            vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(true))]
+            (
+                vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(true))],
+                Answer::Whole,
+            )
         };
         let raw = thread::scope(|s| {
             let poll = s.spawn(|| collector.check_each(&addrs, check));
@@ -241,7 +299,7 @@ mod tests {
             2,
             "no check starts after the stop"
         );
-        let polled = raw.iter().filter(|r| !r.is_empty()).count();
+        let polled = raw.iter().filter(|(r, _)| !r.is_empty()).count();
         assert_eq!(
             polled, 2,
             "the two checks in flight finish; the rest is not polled"

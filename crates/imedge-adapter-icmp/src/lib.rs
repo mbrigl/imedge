@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use imedge_app::Answer;
 use imedge_app::ports::PollCollector;
 use imedge_domain::scenario::raw;
 use imedge_domain::{RawValue, RawValues, Request, Target};
@@ -232,6 +233,20 @@ impl Drop for Registration<'_> {
 
 impl PollCollector for IcmpCollector {
     fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        Ok(self
+            .poll_answered(request, targets)?
+            .into_iter()
+            .map(|(raw, _)| raw)
+            .collect())
+    }
+
+    /// A target that replies within the timeout answered whole; one that does not answered
+    /// none, though its raw values say it is unreachable.
+    fn poll_answered(
+        &self,
+        request: &Request,
+        targets: &[Target],
+    ) -> io::Result<Vec<(RawValues, Answer)>> {
         let Request::Icmp(echo) = request else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -289,11 +304,17 @@ impl PollCollector for IcmpCollector {
         Ok(rtts
             .into_iter()
             .map(|rtt| match rtt {
-                Some(rtt) => vec![
-                    (raw::REACHABLE.to_owned(), RawValue::Boolean(true)),
-                    (raw::RTT.to_owned(), RawValue::Duration(rtt)),
-                ],
-                None => vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))],
+                Some(rtt) => (
+                    vec![
+                        (raw::REACHABLE.to_owned(), RawValue::Boolean(true)),
+                        (raw::RTT.to_owned(), RawValue::Duration(rtt)),
+                    ],
+                    Answer::Whole,
+                ),
+                None => (
+                    vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))],
+                    Answer::None,
+                ),
             })
             .collect())
     }
