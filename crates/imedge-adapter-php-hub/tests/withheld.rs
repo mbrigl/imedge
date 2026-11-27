@@ -17,8 +17,8 @@ use std::io;
 use std::sync::Mutex;
 
 use imedge_adapter_php_hub::Translation;
-use imedge_app::poll_targets;
 use imedge_app::ports::{EventSink, MetricStore, PollCollector};
+use imedge_app::{Answer, poll_targets};
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{
     Destination, Event, EventState, InventoryRecord, Measurement, RawValues, Request, Scenario,
@@ -62,11 +62,18 @@ fn walk_at(path: &str) -> RecordedWalk {
 struct Replay(RecordedWalk);
 
 impl PollCollector for Replay {
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+    fn poll_answered(
+        &self,
+        request: &Request,
+        targets: &[Target],
+    ) -> io::Result<Vec<(RawValues, Answer)>> {
         let Request::Snmp(request) = request else {
             unreachable!("the scenarios of this test are SNMP scenarios")
         };
-        Ok(targets.iter().map(|_| self.0.answer(request)).collect())
+        Ok(targets
+            .iter()
+            .map(|_| (self.0.answer(request), Answer::Whole))
+            .collect())
     }
 }
 
@@ -98,8 +105,10 @@ fn the_records_of_bgp_and_vrf_are_withheld_and_their_counters_still_reach_the_me
     for (name, walk_name) in SCENARIOS {
         let scenario = Scenario::defined(name).unwrap();
         let replay = Replay(walk(walk_name));
-        let raw = replay.poll(&scenario.source.request, &[target]).unwrap();
-        let records = scenario.records(&raw[0]);
+        let answered = replay
+            .poll_answered(&scenario.source.request, &[target])
+            .unwrap();
+        let records = scenario.records(&answered[0].0);
         assert!(!records.is_empty(), "{name} yields no record");
         kinds.extend(records.iter().map(|r| r.kind.clone()));
         for record in &records {
@@ -221,8 +230,10 @@ fn the_records_of_the_standard_mibs_are_withheld_and_their_measurements_reach_th
     for (name, path) in STANDARD {
         let scenario = Scenario::defined(name).unwrap();
         let replay = Replay(walk_at(path));
-        let raw = replay.poll(&scenario.source.request, &[target]).unwrap();
-        let records = scenario.records(&raw[0]);
+        let answered = replay
+            .poll_answered(&scenario.source.request, &[target])
+            .unwrap();
+        let records = scenario.records(&answered[0].0);
         kinds.extend(records.iter().map(|r| r.kind.clone()));
         for record in &records {
             assert!(
