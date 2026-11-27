@@ -1,7 +1,7 @@
 # API-mixed-operation-compatible: Rust edge nodes speak the protocol of the PHP hub
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** the mesh protocol, the calls a PHP hub makes to a node, change stream entries and positions, and RRD files
 

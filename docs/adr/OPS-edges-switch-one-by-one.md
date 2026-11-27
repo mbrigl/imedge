@@ -1,7 +1,7 @@
 # OPS-edges-switch-one-by-one: Edge nodes switch one at a time against the PHP hub
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-19
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** the migration command of an edge node, the rollout runbook, the rollback script, and the mixed operation of step 1
 

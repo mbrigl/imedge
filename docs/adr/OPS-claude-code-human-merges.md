@@ -1,7 +1,7 @@
 # OPS-claude-code-human-merges: Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** every change and every session in this repository
 - **Extends:** NUC-main-only-via-pr §2

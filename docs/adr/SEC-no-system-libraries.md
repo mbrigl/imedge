@@ -1,7 +1,7 @@
 # SEC-no-system-libraries: Rust before C, and no system libraries
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** every dependency in Cargo.toml and Cargo.lock
 

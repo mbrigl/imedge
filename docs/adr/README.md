@@ -102,27 +102,27 @@ is the table a session reads.
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
 | [API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md) | Icinga Web 2 is served by a compat RPC adapter | the compat RPC adapter and the local socket /run/imedge/node.sock | 🟡 proposed |
-| [API-mixed-operation-compatible](API-mixed-operation-compatible.md) | Rust edge nodes speak the protocol of the PHP hub | the mesh protocol, the calls a PHP hub makes to a node, change stream entries and positions, and RRD files | 🟡 proposed |
+| [API-mixed-operation-compatible](API-mixed-operation-compatible.md) | Rust edge nodes speak the protocol of the PHP hub | the mesh protocol, the calls a PHP hub makes to a node, change stream entries and positions, and RRD files | 🟢 accepted |
 | [API-versioned-rest-management](API-versioned-rest-management.md) | The management port is offered as a versioned REST interface | the REST adapter and the management port | 🟡 proposed |
-| [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md) | The code is shaped as ports and adapters | all crates under crates/ | 🟡 proposed |
-| [ARC-protocol-neutral-scenarios](ARC-protocol-neutral-scenarios.md) | Scenarios separate source, mapping, and destination | scenarios, collectors, and the mapping in the domain | 🟡 proposed |
+| [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md) | The code is shaped as ports and adapters | all crates under crates/ | 🟢 accepted |
+| [ARC-protocol-neutral-scenarios](ARC-protocol-neutral-scenarios.md) | Scenarios separate source, mapping, and destination | scenarios, collectors, and the mapping in the domain | 🟢 accepted |
 | [ARC-php-hub-rows-in-adapter](ARC-php-hub-rows-in-adapter.md) | Everything a node does for the PHP hub sits in one adapter | the crate `crates/imedge-adapter-php-hub/`, scenario destinations, inventory records in the domain and the state store, and the peer link of an edge node in step 1 | 🟢 accepted |
 | [ARC-roles-by-composition](ARC-roles-by-composition.md) | Edge, hub, and all-in-one are compositions of one codebase | crates/imedge-node and the node configuration | 🟡 proposed |
 | [DAT-central-store-own-schema](DAT-central-store-own-schema.md) | The hub keeps the central inventory in an embedded SQLite database with a schema of its own | the SQLite adapter of the inventory repository and the configuration source, its schema and migrations, and the import from the MySQL database of a PHP hub | 🟡 proposed |
-| [DAT-embedded-store-replaces-redis](DAT-embedded-store-replaces-redis.md) | An embedded store replaces Redis | the state store, the change stream, and messaging between components | 🟡 proposed |
+| [DAT-embedded-store-replaces-redis](DAT-embedded-store-replaces-redis.md) | An embedded store replaces Redis | the state store, the change stream, and messaging between components | 🟢 accepted |
 | [DAT-flows-only-aggregated](DAT-flows-only-aggregated.md) | Flows are kept only as aggregated measurements | flow collectors and flow data | 🟡 proposed |
 | [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) | The hub optionally runs on the PHP hub's MySQL database | the MySQL adapter of the inventory repository and the configuration source, the store setting of the hub, and the switch of the hub in MySQL mode | 🟡 proposed |
-| [DAT-metrics-stay-local](DAT-metrics-stay-local.md) | Measurements stay on the node that collects them | the measurement path from collectors to the metric store | 🟡 proposed |
+| [DAT-metrics-stay-local](DAT-metrics-stay-local.md) | Measurements stay on the node that collects them | the measurement path from collectors to the metric store | 🟢 accepted |
 | [OPS-actions-by-major-tag](OPS-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | .github/workflows/ | 🟡 proposed |
-| [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md) | Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end | every change and every session in this repository | 🟡 proposed |
+| [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md) | Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end | every change and every session in this repository | 🟢 accepted |
 | [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md) | Each port has one chosen crate | the adapter crates and their dependencies | 🟡 proposed |
-| [OPS-edges-switch-one-by-one](OPS-edges-switch-one-by-one.md) | Edge nodes switch one at a time against the PHP hub | the migration command of an edge node, the rollout runbook, the rollback script, and the mixed operation of step 1 | 🟡 proposed |
+| [OPS-edges-switch-one-by-one](OPS-edges-switch-one-by-one.md) | Edge nodes switch one at a time against the PHP hub | the migration command of an edge node, the rollout runbook, the rollback script, and the mixed operation of step 1 | 🟢 accepted |
 | [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | 🟡 proposed |
 | [OPS-rust-stable-cargo](OPS-rust-stable-cargo.md) | Rust stable with Cargo, clippy, rustfmt, and cargo-deny | all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh | 🟡 proposed |
-| [SEC-device-access-read-only](SEC-device-access-read-only.md) | Collectors only read from monitored devices | every collector that talks to a monitored device | 🟡 proposed |
-| [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) | Peer links verify node identity and roles in the certificate | peer links, node certificates, the CA, and every remote procedure call | 🟡 proposed |
+| [SEC-device-access-read-only](SEC-device-access-read-only.md) | Collectors only read from monitored devices | every collector that talks to a monitored device | 🟢 accepted |
+| [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) | Peer links verify node identity and roles in the certificate | peer links, node certificates, the CA, and every remote procedure call | 🟢 accepted |
 | [SEC-rest-tokens-per-tenant](SEC-rest-tokens-per-tenant.md) | REST clients authenticate with API tokens bound to one tenant | the REST adapter, its authentication, and the storage of API tokens on the hub | 🟡 proposed |
-| [SEC-no-system-libraries](SEC-no-system-libraries.md) | Rust before C, and no system libraries | every dependency in Cargo.toml and Cargo.lock | 🟡 proposed |
+| [SEC-no-system-libraries](SEC-no-system-libraries.md) | Rust before C, and no system libraries | every dependency in Cargo.toml and Cargo.lock | 🟢 accepted |
 
 ### Superseded and rejected
 
