@@ -84,6 +84,10 @@ for line in "${lines[@]}"; do
     case "$word" in
       allow) echo "allow | $rest | a case of the self-test" >> "$dir/scripts/fixtures/check-host-values.txt" ;;
       table) echo "$rest" >> "$dir/scripts/fixtures/check-host-values.txt" ;;
+      finding)
+        read -r key file text <<< "$rest"
+        echo "finding | $key | $file | $(printf '%s' "$text" | sha256sum | cut -c1-64) | a case of the self-test" \
+          >> "$dir/scripts/fixtures/check-host-values.txt" ;;
       net) mkdir -p "$dir/net/${rest%% *}" && echo "${rest#* }" > "$dir/net/${rest%% *}/address" ;;
       home) home="$rest" ;;
       hostname)

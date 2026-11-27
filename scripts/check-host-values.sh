@@ -27,7 +27,10 @@
 # A value shorter than four characters is not searched, and the check says so on a line of its
 # own. A finding names the file, the line, and the pattern, and ends in [host/pattern:<reason>],
 # or names the kind of value and ends in [host/value:<kind>]; it never prints a value of the host,
-# so that its output may stand in a log.
+# so that its output may stand in a log. A 'finding' line of the table lets one finding of a
+# pattern stand by its key, its file, and the SHA-256 of its line. The check refuses one for a
+# value of the host: the pointer alone would say that the line holds a value of the author's host,
+# so a false finding of a value is cleared by changing the fictional data instead.
 #
 # The interfaces are read from /sys/class/net/<iface>/address, or from the directory
 # HOST_VALUES_NET names, laid out the same way; scripts/test-check-host-values.sh passes fixtures.
@@ -67,6 +70,8 @@ fi
 # The table.
 
 scopes=() allows=() generic=()
+# The findings the table lets stand: "<key> <file> <sha256 of the line>".
+declare -A excused=()
 # Each search: the key it ends in, what a finding says, the grep options, and the expression.
 keys=() whats=() opts=() exprs=()
 
@@ -90,8 +95,18 @@ while IFS= read -r line; do
       if [[ -n "${f[1]}" && -n "${f[2]}" ]]; then allows+=("${f[1]}"); continue; fi
       add_error "$TABLE:$n: '$line' names no text and its reason [host/table:form]" ;;
     generic:2) generic+=("${f[1]}") ;;
+    finding:5)
+      if [[ "${f[1]}" == host/value:* ]]; then
+        add_error "$TABLE:$n: lets a finding of a value of the host stand, which says that the line holds a value of the author's host; change the fictional data instead [host/table:value]"
+        continue
+      fi
+      if [[ "${f[1]}" =~ ^host/pattern:[a-z]+$ && -n "${f[2]}" && "${f[3]}" =~ ^[0-9a-f]{64}$ && -n "${f[4]}" ]]; then
+        excused["${f[1]} ${f[2]} ${f[3]}"]=1
+        continue
+      fi
+      add_error "$TABLE:$n: '$line' names no key, file, SHA-256 of the line, and its reason [host/table:form]" ;;
     pass:*|fail:*) ;;
-    *) add_error "$TABLE:$n: '$line' is no line 'scope', 'pattern', 'allow', or 'generic' of the table, nor a case [host/table:form]" ;;
+    *) add_error "$TABLE:$n: '$line' is no line 'scope', 'pattern', 'allow', 'finding', or 'generic' of the table, nor a case [host/table:form]" ;;
   esac
 done < "$ROOT/$TABLE"
 ((${#scopes[@]})) || add_error "$TABLE: names no 'scope' to search [host/table:scope]"
@@ -212,6 +227,15 @@ if ((${#scopes[@]})); then
   mapfile -d '' -t files < <(git -C "$ROOT" ls-files -z -- "${scopes[@]}")
 fi
 
+# sha256 <text> — the SHA-256 of the text, in hex, as a 'finding' line of the table names it.
+sha256() {
+  if command -v sha256sum > /dev/null; then
+    printf '%s' "$1" | sha256sum | cut -c1-64
+  else
+    printf '%s' "$1" | shasum -a 256 | cut -c1-64
+  fi
+}
+
 findings=()
 if ((${#files[@]})); then
   # git grep -z ends the file and the line number of a match each in NUL, so that a colon in a
@@ -219,8 +243,12 @@ if ((${#files[@]})); then
   for i in "${!keys[@]}"; do
     # shellcheck disable=SC2086 # the options are words of their own
     while IFS= read -r -d '' file && IFS= read -r -d '' ln && IFS= read -r text; do
+      line="$text"
       for a in "${allows[@]}"; do text="${text//"$a"/}"; done
       grep -a -q ${opts[i]} -e "${exprs[i]}" <<< "$text" || continue
+      if ((${#excused[@]})) && [[ -n "${excused["${keys[i]} $file $(sha256 "$line")"]:-}" ]]; then
+        continue
+      fi
       findings+=("$file:$ln: holds ${whats[i]} [${keys[i]}]")
     done < <(git -C "$ROOT" grep --no-color --text -z -n ${opts[i]} -e "${exprs[i]}" -- "${scopes[@]}")
   done
