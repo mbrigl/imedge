@@ -12,8 +12,14 @@
 # and fails when asked to, which fails the gate. The workspace as it stands passes in the run of
 # check-build.sh itself.
 #
+# The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a
+# bound: a crate crates/bounds joins one copy of the workspace, and each case writes its files
+# anew, so clippy checks again only that crate. These cases compile: the copy builds into the
+# target directory CARGO_TARGET_DIR names, else this repository's, so that the crates of the
+# lock file compile once. Their cargo stops the build that follows the lints.
+#
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2
-# Inputs: scripts/check-build.sh deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/
+# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -26,12 +32,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-build.sh"
 
 # workspace <name> — a copy of the files of the workspace that git tracks or would track, printed
-# as its path.
+# as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds.
 workspace() {
   local dir="$work/$1"
   mkdir -p "$dir"
   (cd "$ROOT" && git ls-files -z -co --exclude-standard -- Cargo.toml Cargo.lock \
-    rust-toolchain.toml deny.toml .cargo crates scripts) \
+    rust-toolchain.toml deny.toml clippy.toml .cargo crates scenarios profiles scripts) \
     | (cd "$ROOT" && xargs -0 tar -cf -) | tar -xf - -C "$dir"
   echo "$dir"
 }
@@ -121,5 +127,90 @@ expect "a failing cargo tree fails the gate" "$dir" "the self-test breaks cargo 
   "Only ring compiles C code failed"
 unset FAKE_TREE_ERROR
 export PATH="$path"
+
+# bounds_call <call> — the Rust statement of a call of the table, or exit 2 for an unknown one.
+bounds_call() {
+  case "$1" in
+    unbounded_channel) echo 'let _ = tokio::sync::mpsc::unbounded_channel::<u8>();' ;;
+    channel) echo 'let _ = std::sync::mpsc::channel::<u8>();' ;;
+    read_to_end) echo 'let _ = std::io::Read::read_to_end(&mut std::io::empty(), &mut Vec::new());' ;;
+    read_line) echo 'let _ = std::io::BufRead::read_line(&mut std::io::empty(), &mut String::new());' ;;
+    bounded) echo 'let _ = tokio::sync::mpsc::channel::<u8>(1);' ;;
+    allowed)
+      echo '#[allow(clippy::disallowed_methods, reason = "bounded by the self-test")]'
+      echo 'let _ = tokio::sync::mpsc::unbounded_channel::<u8>();' ;;
+    *) echo "fixture table: no call '$1'" >&2; exit 2 ;;
+  esac
+}
+
+# bounds_tree <dir> <tree> — the files of crates/bounds in the copy <dir>, written anew from the
+# steps of a case.
+bounds_tree() {
+  local crate="$1/crates/bounds" step file call n=0 body
+  local -A files=([src/lib.rs]="" [src/tests.rs]="" [tests/queue.rs]="")
+  [[ "$2" == - ]] || while IFS= read -r step; do
+    file="${step%% *}" call="${step#* }" n=$((n + 1))
+    [[ -v "files[$file]" ]] || { echo "fixture table: no file '$file'" >&2; exit 2; }
+    body="$(bounds_call "$call")" || exit 2
+    if [[ "$file" == src/lib.rs ]]; then
+      files[$file]+=$'\n'"pub fn call_$n() {"
+    else
+      files[$file]+=$'\n#[test]\n'"fn call_$n() {"
+    fi
+    files[$file]+=$'\n'"    ${body//$'\n'/$'\n'    }"$'\n}\n'
+  done <<< "${2//; /$'\n'}"
+  rm -rf "$crate/src" "$crate/tests"
+  mkdir -p "$crate/src" "$crate/tests"
+  {
+    echo '//! A crate of the self-test.'
+    echo '#![cfg_attr(test, allow(clippy::disallowed_methods))]'
+    printf '\n#[cfg(test)]\nmod tests;\n%s' "${files[src/lib.rs]}"
+  } > "$crate/src/lib.rs"
+  printf '%s' "${files[src/tests.rs]#$'\n'}" > "$crate/src/tests.rs"
+  {
+    echo '//! A test of the self-test.'
+    echo '#![cfg_attr(test, allow(clippy::disallowed_methods))]'
+    printf '%s' "${files[tests/queue.rs]}"
+  } > "$crate/tests/queue.rs"
+}
+
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+mkdir -p "$work/bounds-bin"
+cat > "$work/bounds-bin/cargo" << FAKE
+#!/usr/bin/env bash
+if [[ "\$1" == build ]]; then echo "cargo build stopped by the self-test" >&2; exit 1; fi
+exec "$real_cargo" "\$@"
+FAKE
+chmod +x "$work/bounds-bin/cargo"
+dir="$(workspace bounds)"
+(cd "$dir" && cargo fetch --locked --quiet)
+mkdir -p "$dir/crates/bounds"
+printf '%s\n' '[package]' 'name = "bounds"' 'version = "1.0.0"' 'edition = "2024"' \
+  'license = "MIT"' 'publish = false' '' '[dependencies]' \
+  'tokio = { workspace = true, features = ["sync"] }' '' '[lints]' 'workspace = true' \
+  > "$dir/crates/bounds/Cargo.toml"
+bounds_tree "$dir" -
+(cd "$dir" && cargo update --workspace --offline --quiet)
+
+TABLE="$ROOT/scripts/fixtures/check-build.txt"
+while IFS= read -r line; do
+  [[ -n "$line" && "$line" != '#'* ]] || continue
+  IFS=$'\x1f' read -r stop field name tree <<< "${line// | /$'\x1f'}"
+  case "$stop" in
+    clippy) label="Lints (clippy)" ;;
+    build) label="Build" ;;
+    *) echo "fixture table: '$name' stops at no step '$stop'" >&2; exit 2 ;;
+  esac
+  bounds_tree "$dir" "$tree"
+  (cd "$dir" && cargo fmt --all)
+  out="$(PATH="$work/bounds-bin:$path" bash "$CHECK" --root "$dir" 2>&1)"; rc=$?
+  if ((rc == 1)) && [[ "$out" == *"check-build: $label failed"* ]] && table_holds "$out" "$field"; then
+    passed=$((passed + 1))
+    continue
+  fi
+  failed=$((failed + 1))
+  echo "FAIL: $name (expected exit 1 at '$label' with '$field'; got $rc)" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
+done < "$TABLE"
 
 summary "Build script self-test"

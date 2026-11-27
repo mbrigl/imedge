@@ -1,0 +1,43 @@
+# The configuration of clippy for the whole workspace (OPS-rust-stable-cargo §7).
+#
+# disallowed-methods: the calls that build a queue or read without a limit, so that a peer, a
+# device, or a client could make the node buffer without end. The convention "Every input from
+# outside names its bound" of docs/CONVENTIONS.md keeps what the lint cannot see, such as a
+# length a peer states or a file that grows.
+#
+# - A use that is bounded by other means carries `#[allow(clippy::disallowed_methods, reason =
+#   "...")]` on its statement, and the reason names the bound.
+# - A test is exempt: every crate root, the integration tests under tests/ among them, carries
+#   `#![cfg_attr(test, allow(clippy::disallowed_methods))]`. A test bounds what it feeds itself.
+# - The lint matches a trait method by its trait, whatever the reader: `Read::take` in front of a
+#   read bounds it, and the read still needs its `#[allow]`.
+#
+# An entry of tokio's io-util or tokio-util's codec carries `allow-invalid = true`: a crate built
+# alone, as by `cargo clippy -p`, may get tokio without that feature, and clippy then warns that
+# the path names nothing. The build of the whole workspace resolves every path.
+#
+# The reads of whole files by `std::fs::read` and `std::fs::read_to_string` are not listed: the
+# node reads that way only files of its operator, such as its configuration, keys, and CAs.
+disallowed-methods = [
+  # Queues
+  { path = "tokio::sync::mpsc::unbounded_channel", reason = "a queue without a bound: use tokio::sync::mpsc::channel, or allow it naming the bound" },
+  { path = "std::sync::mpsc::channel", reason = "a queue without a bound: use std::sync::mpsc::sync_channel, or allow it naming the bound" },
+  # Reads to the end of a stream
+  { path = "std::io::Read::read_to_end", reason = "a read without a bound: read through Read::take, and allow it naming the bound" },
+  { path = "std::io::Read::read_to_string", reason = "a read without a bound: read through Read::take, and allow it naming the bound" },
+  { path = "std::io::read_to_string", reason = "a read without a bound: read through Read::take, and allow it naming the bound" },
+  { path = "tokio::io::AsyncReadExt::read_to_end", reason = "a read without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
+  { path = "tokio::io::AsyncReadExt::read_to_string", reason = "a read without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
+  { path = "serde_json::from_reader", reason = "a read without a bound: read a bounded buffer, and parse it with serde_json::from_slice" },
+  # Reads of a line or up to a delimiter
+  { path = "std::io::BufRead::read_line", reason = "a line without a bound: read through Read::take, and allow it naming the bound" },
+  { path = "std::io::BufRead::read_until", reason = "a read without a bound: read through Read::take, and allow it naming the bound" },
+  { path = "std::io::BufRead::lines", reason = "lines without a bound: read through Read::take, and allow it naming the bound" },
+  { path = "std::io::BufRead::split", reason = "parts without a bound: read through Read::take, and allow it naming the bound" },
+  { path = "tokio::io::AsyncBufReadExt::read_line", reason = "a line without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
+  { path = "tokio::io::AsyncBufReadExt::read_until", reason = "a read without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
+  { path = "tokio::io::AsyncBufReadExt::lines", reason = "lines without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
+  { path = "tokio::io::AsyncBufReadExt::split", reason = "parts without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
+  { path = "tokio_util::codec::LinesCodec::new", reason = "frames without a bound: use LinesCodec::new_with_max_length", allow-invalid = true },
+  { path = "tokio_util::codec::AnyDelimiterCodec::new", reason = "frames without a bound: use AnyDelimiterCodec::new_with_max_length", allow-invalid = true },
+]

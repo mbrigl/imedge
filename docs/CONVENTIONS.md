@@ -56,7 +56,9 @@ skimmed. The design revision drops what prevented nothing
 - **Every input from outside names its bound** — a queue, a frame, a page, a wait, or a list that
   a peer, a device, a client, or a file fills has a named limit, and a test passes it, so that no
   caller makes the node buffer or wait without end. Ten tickets of step 1 had a missing bound
-  sent back by their review (06, 08, 09, 11, 12, 13, 24, 30, 34, 36).
+  sent back by their review (06, 08, 09, 11, 12, 13, 24, 30, 34, 36). Clippy refuses the
+  unbounded queues and reads that `clippy.toml` names outside a test; a use bounded by other
+  means carries an `#[allow]` whose reason names the bound.
 - **Absence is no answer** — a timeout or a failed report counts as no answer, and a cut walk
   or a failed SNMP context as a partial one; neither counts as an empty answer. A partial answer
   is no whole answer: a target's answer is whole only where every part of it is (`Answer` of

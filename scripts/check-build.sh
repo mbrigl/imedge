@@ -7,7 +7,10 @@
 #   1. cargo fmt --check                       formatting
 #   2. cargo deny check                        advisories, licences, sources, and the banned crates
 #   3. cargo tree -i cc                        only ring compiles C code
-#   4. cargo clippy … -D warnings              lints, the maintainability sensors among them
+#   4. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
+#                                              the calls clippy.toml disallows: a queue or a
+#                                              read without a bound, each named on a line that
+#                                              ends in [build/bounds:unbounded]
 #   5. cargo build --workspace --locked
 #   6. cargo test --workspace --locked         the tests, the structural test of the shape too
 #   7. cargo test -p imedge-node per role      the edge and the hub build alone
@@ -85,6 +88,20 @@ only_ring_compiles_c() {
   echo "only ring compiles C code"
 }
 
+# lints — clippy over the workspace with -D warnings. When it fails, a second run in short form,
+# which goes on past a crate that fails, names each call of a method clippy.toml disallows, such
+# as a queue or a read without a bound, on a line of its own that ends in a key. The second run
+# checks again only the crates that failed.
+lints() {
+  # shellcheck disable=SC2016 # the backticks are clippy's quotes, not a command
+  local found='^([^ :]+):([0-9]+):[0-9]+: error: use of a disallowed method `([^`]+)`.*'
+  local named='check-build: \1:\2 calls \3, which builds a queue or reads without a bound'
+  cargo clippy --workspace --all-targets --locked -- -D warnings && return 0
+  cargo clippy --workspace --all-targets --locked --keep-going --message-format=short \
+    -- -D warnings 2>&1 | sed -nE "s|$found|$named [build/bounds:unbounded]|p" | sort -u >&2
+  return 1
+}
+
 # role_tests — the composition root built for each role alone.
 role_tests() {
   local role
@@ -127,7 +144,7 @@ static_release() {
 step "Formatting" cargo fmt --all --check
 step "Dependency gates (cargo deny)" cargo deny check
 step "Only ring compiles C code" only_ring_compiles_c
-step "Lints (clippy)" cargo clippy --workspace --all-targets --locked -- -D warnings
+step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked
 step "Tests" cargo test --workspace --locked
 step "Tests of each role" role_tests
