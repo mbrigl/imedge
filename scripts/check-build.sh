@@ -20,7 +20,8 @@
 #   8. cargo build --release for the musl targets of x86_64 and aarch64, and ldd and readelf on
 #      each binary: no shared library, no program interpreter, and no method node.wait, which
 #      only debug builds offer (API-icinga-via-compat-adapter §5)
-# The cheap gates run first, so a banned crate fails before anything compiles.
+# The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
+# it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
 #
 # The static release step decides Q-2 for the release binaries.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
@@ -48,12 +49,16 @@ RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
 BINARY=imedge
 
-# step <label> <command...> — run one step; stop the script when it fails.
+# step <label> <command...> — run one step; stop the script when it fails. When the step ends,
+# passed or failed, a line names it in quotes and the whole seconds it ran, before the key
+# [build/step:seconds], so that a run shows which step costs what.
 step() {
-  local label="$1"
+  local label="$1" start=$SECONDS rc=0
   shift
   echo "==> $label"
-  if ! "$@"; then
+  "$@" || rc=$?
+  echo "check-build: \"$label\" took $((SECONDS - start)) s [build/step:seconds]"
+  if ((rc != 0)); then
     echo "check-build: $label failed" >&2
     exit 1
   fi

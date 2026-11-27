@@ -16,7 +16,8 @@
 # bound: a crate crates/bounds joins one copy of the workspace, and each case writes its files
 # anew, so clippy checks again only that crate. These cases compile: the copy builds into the
 # target directory CARGO_TARGET_DIR names, else this repository's, so that the crates of the
-# lock file compile once. Their cargo stops the build that follows the lints.
+# lock file compile once. Their cargo stops the build that follows the lints. Two cases hold the
+# line each step prints when it ends, with the whole seconds it ran.
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
@@ -192,6 +193,22 @@ printf '%s\n' '[package]' 'name = "bounds"' 'version = "1.0.0"' 'edition = "2024
 bounds_tree "$dir" -
 (cd "$dir" && cargo update --workspace --offline --quiet)
 
+# seconds_named <output> <field> — for a field of the key build/step:seconds, whether a line that
+# ends in the key holds the step's label and then the whole seconds the step ran, a whole number
+# that stands as a word of its own between the label and the key; the wording around it is free.
+# Any other field holds.
+seconds_named() {
+  local key=build/step:seconds label line rest
+  [[ "$2" == "$key @ "* ]] || return 0
+  label="${2#"$key @ "}"
+  while IFS= read -r line; do
+    [[ "$line" == *"$label"*" [$key]" ]] || continue
+    rest="${line#*"$label"}" rest="${rest%" [$key]"}"
+    [[ " $rest " =~ [[:space:]][0-9]+[[:space:]] ]] && return 0
+  done <<< "$1"
+  return 1
+}
+
 TABLE="$ROOT/scripts/fixtures/check-build.txt"
 while IFS= read -r line; do
   [[ -n "$line" && "$line" != '#'* ]] || continue
@@ -204,7 +221,8 @@ while IFS= read -r line; do
   bounds_tree "$dir" "$tree"
   (cd "$dir" && cargo fmt --all)
   out="$(PATH="$work/bounds-bin:$path" bash "$CHECK" --root "$dir" 2>&1)"; rc=$?
-  if ((rc == 1)) && [[ "$out" == *"check-build: $label failed"* ]] && table_holds "$out" "$field"; then
+  if ((rc == 1)) && [[ "$out" == *"check-build: $label failed"* ]] && table_holds "$out" "$field" \
+    && seconds_named "$out" "$field"; then
     passed=$((passed + 1))
     continue
   fi

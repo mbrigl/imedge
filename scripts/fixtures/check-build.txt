@@ -11,6 +11,10 @@
 # then ' @ <subject>' for each datum the line names, read as by table_holds of
 # scripts/lib/selftest.sh; a field that starts with '!' holds where no such line holds.
 #
+# The key build/step:seconds is the line each step prints when it ends, passed or failed: its
+# subject is the step's label in double quotes, and the self-test holds that the line names the
+# whole seconds the step ran, a whole number standing as a word, between the label and the key.
+#
 # A line that starts with '#' is a comment, not a case. The tree is a list of steps separated by
 # '; ', each '<file> <call>', applied to a copy of the workspace with one crate more,
 # crates/bounds, which depends on tokio and whose crate roots allow the lint in a test as every
@@ -35,3 +39,5 @@ clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ std::io::Read::read
 clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ std::io::BufRead::read_line | a line read outside the tests fails clippy, named | src/lib.rs read_line
 build | !build/bounds:unbounded @ crates/bounds | a queue and a read in the tests pass clippy | src/tests.rs unbounded_channel; src/tests.rs read_to_end; tests/queue.rs unbounded_channel; tests/queue.rs read_line
 build | !build/bounds:unbounded @ crates/bounds | a bounded queue, and an unbounded one allowed with its bound, pass clippy | src/lib.rs bounded; src/lib.rs allowed
+build | build/step:seconds @ "Lints (clippy)" | a step that passes names its seconds when it ends | src/lib.rs bounded
+clippy | build/step:seconds @ "Lints (clippy)" | a step that fails names its seconds when it ends | src/lib.rs channel
