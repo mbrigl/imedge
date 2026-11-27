@@ -1,0 +1,807 @@
+//! What an edge node sends over its peer link while it polls and stores measurements: the
+//! answers to the calls of its hub and the change stream entries the PHP hub reads, and no
+//! measured value (DAT-metrics-stay-local §4). An answer to a query of measurements is §5, not a
+//! measurement travelling to the hub, so the stand-in hub sends none.
+//!
+//! The edge node is wired as the composition root wires it: a target that answers as the recorded
+//! walk `switch`, the queue and the writer to a metric store on rrdcached, the state store whose
+//! change stream carries the store's RRD files, and the compat RPC with the snmp methods and the
+//! change stream on its mesh. A Rust node stands in for the PHP hub, and a relay between the two
+//! notes every byte the edge node sends. Each object a scenario measures, as the scenario
+//! definitions name it, answers a number no other answer holds, so that the number stands for its
+//! measurement wherever it appears.
+//!
+//! The tests need rrdcached and rrdtool on the `PATH`, which the Dev Container and CI install.
+//! Without them they check nothing and say so, but in CI (`CI` set) they fail.
+//!
+//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods `node.getName`,
+//! `metrics.getStores`, `node.streamDbChanges`, and `node.getDbStream` a hub calls on a node.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use imedge_adapter_compat::CompatRpc;
+use imedge_adapter_php_hub::link::{Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace};
+use imedge_adapter_php_hub::trust::TransitionMode;
+use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, Settings};
+use imedge_adapter_store::RedbStateStore;
+use imedge_app::management::{ChangeStream, MetricStoreInfo};
+use imedge_app::node::{NodeInfo, NodeManagement, PeerLinks};
+use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
+use imedge_app::ports::{EventSink, MetricStore, MetricStoreManagement, PollCollector, StateStore};
+use imedge_app::targets::KnownTargets;
+use imedge_app::{
+    Identities, Inventory, MetricFileRecords, MetricQueue, WriterCounters, poll_targets,
+    write_measurements,
+};
+use imedge_domain::recorded_walk::RecordedWalk;
+use imedge_domain::{
+    Destination, Event, EventState, Measurement, NodeIdentity, NodeRole, RawValue, RawValues,
+    Request, Scenario, Target,
+};
+use imedge_node::peer_links::serve;
+use imedge_node::stream_view::HubEntries;
+use imedge_wire::jsonrpc::{Request as Call, Response};
+use imedge_wire::netstring::unframe;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
+use uuid::Uuid;
+
+const EDGE: Uuid = Uuid::from_u128(0xe1e1_e1e1_e1e1_4e1e_8e1e_e1e1_e1e1_e1e1);
+const HUB: Uuid = Uuid::from_u128(0xa0a0_a0a0_a0a0_4a0a_8a0a_a0a0_a0a0_a0a0);
+const STORE: Uuid = Uuid::from_u128(0x5050_5050_5050_4505_8505_5050_5050_5050);
+/// The UUID the hub gave the target.
+const DEVICE: Uuid = Uuid::from_u128(0x7a7a_7a7a_7a7a_47a7_87a7_7a7a_7a7a_7a7a);
+const TARGET: &str = "192.0.2.1:161";
+
+/// The scenarios of the PHP scheduler that the recorded walk answers; they yield inventory records
+/// and measurements.
+///
+/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the scenarios the PHP scheduler runs.
+const SCENARIOS: [&str; 7] = [
+    "system-info",
+    "interface-config",
+    "interface-status",
+    "interface-traffic",
+    "interface-packets",
+    "interface-errors",
+    "entity-sensors",
+];
+
+/// The first value an object that a scenario measures answers. Each such object answers a value
+/// of its own from here up, so that the value stands for its measurement alone: no index,
+/// version, count, or time of the answers is that large.
+const MEASURED_FROM: i128 = 9_000_000_000_000;
+
+/// The metric values whose object an inventory record reads too, by metric and value name, each
+/// with the column of the PHP hub's schema that holds the record's field: the value reaches the
+/// hub in that column alone, as a field of the record, not as a measurement. A new one is a
+/// decision, which this list records.
+///
+/// LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the column `sensor_value` of
+/// the PHP hub's table `inventory_physical_entity_sensor`.
+const RECORDED_TOO: [(&str, &str, &str); 1] = [("entity_sensor", "sensorValue", "sensor_value")];
+
+/// The tables of the change stream entries the hub may read: the inventory records and the RRD
+/// files with their definitions. A new table is a decision, which this list records.
+const TABLES: [&str; 12] = [
+    "snmp_target_health",
+    "snmp_system_info",
+    "snmp_interface_config",
+    "snmp_interface_status",
+    "inventory_physical_entity",
+    "inventory_entity_ifmap",
+    "inventory_physical_entity_sensor",
+    "rrd_archive_set",
+    "rrd_archive",
+    "rrd_datasource_list",
+    "rrd_datasource",
+    "rrd_file",
+];
+
+fn program(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH")?
+        .to_str()?
+        .split(':')
+        .map(|dir| Path::new(dir).join(name))
+        .find(|path| path.is_file())
+}
+
+fn available() -> bool {
+    let found = program("rrdcached").is_some() && program("rrdtool").is_some();
+    if !found {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "rrdcached or rrdtool is not installed, and CI must run the tests of the metric store"
+        );
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
+    }
+    found
+}
+
+/// A target that answers as the recorded walk `switch`, except that each object of `measured`
+/// answers a number of its own from [`MEASURED_FROM`] up, the same in every poll.
+struct Switch {
+    walk: RecordedWalk,
+    /// The objects the scenarios measure, each the column or the object a field reads.
+    measured: Vec<String>,
+    answered: Mutex<HashMap<String, i128>>,
+}
+
+impl PollCollector for Switch {
+    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        let Request::Snmp(request) = request else {
+            return Err(io::Error::other("the switch answers SNMP alone"));
+        };
+        let mut answered = self.answered.lock().unwrap();
+        let mut raw = self.walk.answer(request);
+        for (name, value) in &mut raw {
+            let measured = self
+                .measured
+                .iter()
+                .any(|object| name == object || name.starts_with(&format!("{object}.")));
+            if measured {
+                let next = MEASURED_FROM + answered.len() as i128;
+                *value = RawValue::Integer(*answered.entry(name.clone()).or_insert(next));
+            }
+        }
+        Ok(targets.iter().map(|_| raw.clone()).collect())
+    }
+}
+
+/// The object a field of `scenario` reads, where it reads one; an index part reads none.
+fn object(scenario: &Scenario, field: &str) -> Option<String> {
+    let mapping = &scenario.mapping;
+    mapping
+        .fields
+        .iter()
+        .chain(mapping.joins.iter().flat_map(|join| &join.mapping.fields))
+        .find(|rule| rule.field == field)
+        .map(|rule| rule.raw.clone())
+}
+
+/// Each value of a metric of `scenarios`, by metric and value name, with the object it reads.
+fn metric_values(scenarios: &[Scenario]) -> Vec<(String, String, String)> {
+    let mut values = Vec::new();
+    for scenario in scenarios {
+        for destination in &scenario.destinations {
+            if let Destination::Metric {
+                name, values: v, ..
+            } = destination
+            {
+                for value in v {
+                    let read = object(scenario, &value.field)
+                        .unwrap_or_else(|| panic!("{}: {} reads no object", name, value.field));
+                    values.push((name.clone(), value.name.clone(), read));
+                }
+            }
+        }
+    }
+    values
+}
+
+/// The objects the inventory records of `scenarios` read.
+fn recorded_objects(scenarios: &[Scenario]) -> HashSet<String> {
+    let mut objects = HashSet::new();
+    for scenario in scenarios {
+        for destination in &scenario.destinations {
+            if let Destination::Record { fields, .. } = destination {
+                objects.extend(fields.iter().filter_map(|field| object(scenario, field)));
+            }
+        }
+    }
+    objects
+}
+
+/// The metric store as the collectors see it: the node's queue, with each measurement noted on
+/// its way.
+struct Noting<'a> {
+    queue: &'a MetricQueue,
+    seen: Mutex<Vec<Measurement>>,
+}
+
+impl MetricStore for Noting<'_> {
+    fn store(&self, measurements: Vec<Measurement>) {
+        self.seen
+            .lock()
+            .unwrap()
+            .extend(measurements.iter().cloned());
+        self.queue.store(measurements);
+    }
+}
+
+/// Takes no event, and notes each failed poll.
+#[derive(Default)]
+struct Failures(Mutex<Vec<String>>);
+
+impl EventSink for Failures {
+    fn emit(&self, _: &Event) {}
+    fn poll_failed(&self, scenario: &str, error: &io::Error) {
+        self.0.lock().unwrap().push(format!("{scenario}: {error}"));
+    }
+}
+
+/// Stops the rrdcached of the metric stores when it is dropped, also when a test fails.
+struct StopsRrdcached(Arc<RrdMetricStores>);
+
+impl Drop for StopsRrdcached {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// A namespace of tests that answers the measured values it holds: a change that sends
+/// measurements over the link.
+struct Leak(Vec<f64>);
+
+impl Namespace for Leak {
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("leak.values".into(), Access::PeerRole)]
+    }
+
+    fn call(&self, request: &Call) -> Response {
+        request.answer(json!(self.0))
+    }
+}
+
+fn info(uuid: Uuid, name: &str) -> Arc<NodeInfo> {
+    Arc::new(NodeInfo {
+        identity: NodeIdentity {
+            uuid,
+            name: name.into(),
+        },
+        host: "edge.example.com".into(),
+        role: NodeRole::Edge,
+        listeners: Vec::new(),
+        connections: Vec::new(),
+    })
+}
+
+fn mesh(myself: Uuid, name: &str, hubs: &[Uuid]) -> Mesh {
+    Mesh::new(MeshSettings {
+        myself,
+        tls: None,
+        policy: TransitionMode::new(true),
+        methods: Methods::for_node(info(myself, name)).with_own_hubs(hubs.iter().copied()),
+    })
+}
+
+/// The link between the edge node and the stand-in hub, through the relay; the runtime of both
+/// meshes runs on a thread of its own until the link is dropped.
+struct Link {
+    /// The hub's port to the edge node.
+    hub: Arc<MeshPeerLinks>,
+    /// Every byte the edge node sent over the link.
+    sent: Arc<Mutex<Vec<u8>>>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    driver: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = self.stop.take().map(|stop| stop.send(()));
+        let _ = self.driver.take().map(thread::JoinHandle::join);
+    }
+}
+
+/// The edge node, polled once by every scenario and linked to the stand-in hub.
+struct Edge {
+    link: Link,
+    edge: Mesh,
+    /// The measurements the polls handed to the metric store, all of them written.
+    measured: Vec<Measurement>,
+    stores: StopsRrdcached,
+    dir: PathBuf,
+}
+
+impl Drop for Edge {
+    fn drop(&mut self) {
+        self.stores.0.stop();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Wires the edge node, links it to the stand-in hub, and lets it poll the target once by every
+/// scenario and write every measurement to its metric store.
+fn polled_edge(name: &str) -> Edge {
+    // Below the system's temporary directory, where rrdcached's socket path stays under 108
+    // bytes.
+    let dir = std::env::temp_dir().join(format!("imedge-stay-local-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state: Arc<dyn StateStore> =
+        Arc::new(RedbStateStore::open(&dir.join("state.redb")).unwrap());
+    let target: Target = TARGET.parse().unwrap();
+    let identities = Identities::new(HashMap::from([(target, DEVICE)]));
+    let settings = Settings {
+        rrdcached: program("rrdcached"),
+        rrdtool: Rrdtool {
+            program: program("rrdtool").unwrap(),
+            locale: "C".into(),
+            timezone: Some("UTC".into()),
+        },
+    };
+    let store = MetricStoreInfo {
+        uuid: STORE,
+        name: "snmp".into(),
+        path: dir.join("metrics"),
+    };
+    let stores = Arc::new(RrdMetricStores::open(vec![store], Some(STORE), &settings).unwrap());
+    let stopping = StopsRrdcached(stores.clone());
+    let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
+    stores.report_to(&files).unwrap();
+    let inventory = Arc::new(Inventory::new(state.clone(), identities.clone()));
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (edge, hub) = (mesh(EDGE, "edge", &[HUB]), mesh(HUB, "hub", &[]));
+    let edge_links: Arc<dyn PeerLinks> =
+        Arc::new(MeshPeerLinks::new(edge.clone(), runtime.handle().clone()));
+    let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities.clone()));
+    let view = Arc::new(HubEntries::new(EDGE, changes.clone()));
+    let known = Arc::new(KnownTargets::new(state.clone(), identities));
+    let compat = CompatRpc::new(Arc::new(NodeManagement::new(
+        info(EDGE, "edge"),
+        stores.clone(),
+        Some(edge_links),
+    )))
+    .with_change_stream(changes.clone(), view);
+    let compat = Arc::new(with_snmp(compat, &dir, &state, &known, &inventory));
+    serve(
+        &edge,
+        changes,
+        Some(known),
+        &compat,
+        &MetricStoreManagement::stores(&*stores),
+    );
+
+    let link = link(&edge, &hub, runtime);
+    let measured = poll_and_store(&stores, &inventory, target);
+    // What the node reports again while it runs, the files whose report failed.
+    stores.report_unreported().unwrap();
+    Edge {
+        link,
+        edge,
+        measured,
+        stores: stopping,
+        dir,
+    }
+}
+
+/// The compat RPC answering the snmp methods from the hub's targets `known`, as the composition
+/// root wires it on an edge node; the hub hands the targets no target here.
+#[cfg(feature = "edge")]
+fn with_snmp(
+    rpc: CompatRpc,
+    dir: &Path,
+    state: &Arc<dyn StateStore>,
+    known: &Arc<KnownTargets>,
+    inventory: &Arc<Inventory>,
+) -> CompatRpc {
+    use imedge_app::targets::ScenarioChoice;
+    let snmp = imedge_node::snmp_targets::open(
+        dir.to_path_buf(),
+        state.clone(),
+        known.clone(),
+        inventory.clone(),
+        ScenarioChoice::Profiles,
+    )
+    .unwrap();
+    rpc.with_snmp(snmp.targets.management.clone())
+        .with_discovery(snmp.discovery.clone())
+}
+
+/// A build without the edge role answers no snmp method.
+#[cfg(not(feature = "edge"))]
+fn with_snmp(
+    rpc: CompatRpc,
+    _: &Path,
+    _: &Arc<dyn StateStore>,
+    _: &Arc<KnownTargets>,
+    _: &Arc<Inventory>,
+) -> CompatRpc {
+    rpc
+}
+
+/// Links `edge` to `hub` through the relay, on `runtime`.
+fn link(edge: &Mesh, hub: &Mesh, runtime: tokio::runtime::Runtime) -> Link {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    runtime.block_on(async {
+        let (at_edge, edge_side) = tokio::io::duplex(1 << 20);
+        let (at_hub, hub_side) = tokio::io::duplex(1 << 20);
+        let (edge_read, edge_write) = tokio::io::split(edge_side);
+        let (hub_read, hub_write) = tokio::io::split(hub_side);
+        tokio::spawn(relay(edge_read, hub_write, Some(sent.clone())));
+        tokio::spawn(relay(hub_read, edge_write, None));
+        let (joined_edge, joined_hub) = tokio::join!(
+            edge.join(
+                at_edge,
+                PeerIdentity {
+                    node: HUB,
+                    roles: Roles::of(&[Role::Peer]),
+                }
+            ),
+            hub.join(
+                at_hub,
+                PeerIdentity {
+                    node: EDGE,
+                    roles: Roles::of(&[Role::Peer]),
+                }
+            ),
+        );
+        joined_edge.unwrap();
+        joined_hub.unwrap();
+    });
+    let port = Arc::new(MeshPeerLinks::new(hub.clone(), runtime.handle().clone()));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let driver = thread::spawn(move || {
+        runtime.block_on(async {
+            let _ = stopped.await;
+        });
+    });
+
+    Link {
+        hub: port,
+        sent,
+        stop: Some(stop),
+        driver: Some(driver),
+    }
+}
+
+/// Polls `target` once by every scenario, as the composition root runs the polls and the
+/// writer, and returns the measurements the polls handed to `stores`, all of them written.
+fn poll_and_store(
+    stores: &RrdMetricStores,
+    inventory: &Inventory,
+    target: Target,
+) -> Vec<Measurement> {
+    // The writer writes what is still queued once the polls ended, and returns.
+    let walk = std::fs::read_to_string(format!(
+        "{}/../imedge-domain/tests/golden/walks/switch.snmprec",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let scenarios: Vec<Scenario> = SCENARIOS
+        .iter()
+        .map(|name| Scenario::defined(name).unwrap())
+        .collect();
+    let recorded = recorded_objects(&scenarios);
+    let measured = metric_values(&scenarios);
+    let recorded_too: Vec<(&str, &str)> = measured
+        .iter()
+        .filter(|(_, _, object)| recorded.contains(object))
+        .map(|(metric, value, _)| (metric.as_str(), value.as_str()))
+        .collect();
+    let decided: Vec<(&str, &str)> = RECORDED_TOO.iter().map(|(m, v, _)| (*m, *v)).collect();
+    assert_eq!(recorded_too, decided, "measured and recorded both");
+    let switch = Switch {
+        walk: RecordedWalk::parse(&walk).unwrap(),
+        measured: measured.into_iter().map(|(_, _, object)| object).collect(),
+        answered: Mutex::new(HashMap::new()),
+    };
+    let queue = MetricQueue::new(100_000);
+    let noting = Noting {
+        queue: &queue,
+        seen: Mutex::new(Vec::new()),
+    };
+    let failures = Failures::default();
+    let (written, polled) = (WriterCounters::default(), AtomicBool::new(false));
+    // Nothing between the writer's start and the flag panics, so that the writer returns.
+    let polls: Vec<io::Result<()>> = thread::scope(|s| {
+        let writer = s.spawn(|| {
+            let report = |e: &io::Error| failures.0.lock().unwrap().push(e.to_string());
+            write_measurements(&queue, stores, 5_000, &written, &report, &polled);
+        });
+        let polls = scenarios
+            .iter()
+            .map(|scenario| {
+                let state = Mutex::new(EventState::default());
+                let inventory = Some(inventory);
+                poll_targets(
+                    scenario,
+                    &[target],
+                    &switch,
+                    &noting,
+                    &failures,
+                    &state,
+                    inventory,
+                )
+            })
+            .collect();
+        polled.store(true, Ordering::Release);
+        let _ = writer.join();
+        polls
+    });
+    for (name, poll) in SCENARIOS.iter().zip(polls) {
+        poll.unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    let failed = failures.0.into_inner().unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+    let measured = noting.seen.into_inner().unwrap();
+    assert_eq!(
+        written.written.load(Ordering::Acquire),
+        measured.len() as u64,
+        "every measurement is written"
+    );
+    assert_eq!(queue.dropped(), 0);
+    measured
+}
+
+/// Copies what `from` sends to `to`, noting it in `sent` where given, until either side closes.
+async fn relay(
+    mut from: ReadHalf<DuplexStream>,
+    mut to: WriteHalf<DuplexStream>,
+    sent: Option<Arc<Mutex<Vec<u8>>>>,
+) {
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let n = match from.read(&mut buffer).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        if let Some(sent) = &sent {
+            sent.lock().unwrap().extend_from_slice(&buffer[..n]);
+        }
+        if to.write_all(&buffer[..n]).await.is_err() {
+            return;
+        }
+    }
+}
+
+impl Edge {
+    /// The messages the edge node sent over the link so far, each as the text of its frame.
+    fn messages(&self) -> Vec<String> {
+        let mut buffer = self.link.sent.lock().unwrap().clone();
+        let mut messages = Vec::new();
+        while let Some(payload) = unframe(&mut buffer).unwrap() {
+            messages.push(String::from_utf8_lossy(&payload).into_owned());
+        }
+        messages
+    }
+
+    /// The measured values, each once.
+    fn checked(&self) -> Vec<f64> {
+        let mut values: Vec<f64> = self.measured.iter().map(|m| m.value).collect();
+        values.sort_by(f64::total_cmp);
+        values.dedup();
+        values
+    }
+
+    /// The metrics of the measurements.
+    fn metrics(&self) -> BTreeSet<&str> {
+        self.measured.iter().map(|m| m.metric.as_str()).collect()
+    }
+
+    /// The hub reads the edge node as the PHP hub does: its name, its metric stores, its change
+    /// stream from the start, and the stream as Icinga Web 2 shows it. Returns the tables of the
+    /// entries it read, and the rows of the entries of the table `rrd_file`.
+    fn read_by_the_hub(&self) -> (Vec<String>, Vec<Value>) {
+        for (method, params) in [
+            ("node.getName", "null"),
+            ("metrics.getStores", "null"),
+            ("node.getDbStream", "[]"),
+        ] {
+            self.link.hub.call(EDGE, method, params).unwrap();
+        }
+        if cfg!(feature = "edge") {
+            for method in ["snmp.getKnownTargetsHealth", "snmp.getDiscoveryJobs"] {
+                self.link.hub.call(EDGE, method, "[]").unwrap();
+            }
+        }
+        let read = self
+            .link
+            .hub
+            .call(EDGE, "node.streamDbChanges", r#"["0-0"]"#)
+            .unwrap();
+        let read: Value = serde_json::from_str(&read).unwrap();
+        let mut tables = Vec::new();
+        let mut files = Vec::new();
+        for entry in read[1].as_array().unwrap() {
+            let fields: Vec<&str> = entry[1]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f.as_str().unwrap())
+                .collect();
+            let field = |name: &str| {
+                fields
+                    .chunks(2)
+                    .find(|pair| pair[0] == name)
+                    .map(|pair| pair[1])
+            };
+            let table = field("table").unwrap();
+            if table == "rrd_file" {
+                files.push(serde_json::from_str(field("value").unwrap()).unwrap());
+            }
+            tables.push(table.to_owned());
+        }
+        (tables, files)
+    }
+}
+
+/// The numbers written in `text`, each a run of digits with an optional fraction and exponent,
+/// whether a JSON number or inside a string.
+fn numbers(text: &str) -> Vec<f64> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !bytes[at].is_ascii_digit() {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        let digits = |from: usize| {
+            let mut end = from;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            end
+        };
+        at = digits(at);
+        if at + 1 < bytes.len() && bytes[at] == b'.' && bytes[at + 1].is_ascii_digit() {
+            at = digits(at + 1);
+        }
+        if at < bytes.len() && matches!(bytes[at], b'e' | b'E') {
+            let sign = usize::from(at + 1 < bytes.len() && matches!(bytes[at + 1], b'+' | b'-'));
+            let exponent = digits(at + 1 + sign);
+            if exponent > at + 1 + sign {
+                at = exponent;
+            }
+        }
+        if let Ok(number) = text[start..at].parse::<f64>() {
+            found.push(number);
+        }
+    }
+    found
+}
+
+/// `message` without the number in each column of [`RECORDED_TOO`], as JSON writes the column in
+/// an object and inside a string.
+fn without_recorded(message: &str) -> String {
+    let mut text = message.to_owned();
+    for (_, _, column) in RECORDED_TOO {
+        for key in [format!("\"{column}\":"), format!("\\\"{column}\\\":")] {
+            let mut kept = String::new();
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(&key) {
+                let end = at + key.len();
+                kept.push_str(&rest[..end]);
+                rest = rest[end..]
+                    .trim_start_matches(|c: char| c.is_ascii_digit() || "+-.eE".contains(c));
+            }
+            kept.push_str(rest);
+            text = kept;
+        }
+    }
+    text
+}
+
+/// Each of `values` that a message carries, with the message; a column of [`RECORDED_TOO`]
+/// carries none.
+fn carried<'a>(messages: &'a [String], values: &[f64]) -> Vec<(f64, &'a str)> {
+    let mut found = Vec::new();
+    for message in messages {
+        let written = numbers(&without_recorded(message));
+        for value in values {
+            if written.contains(value) {
+                found.push((*value, message.as_str()));
+            }
+        }
+    }
+    found
+}
+
+// Criterion 1 of ticket 13 of the design revision of 2026-11-26: the edge node polled its target
+// and stored every measurement, and its hub read the change stream with the files of the stored
+// measurements, from the tables it may read alone; no message the edge node sent over the link
+// carries a measured value, but in a column of RECORDED_TOO.
+// Verifies: DAT-metrics-stay-local
+#[test]
+fn no_measurement_reaches_a_peer_link() {
+    if !available() {
+        return;
+    }
+    let edge = polled_edge("polled");
+    let checked = edge.checked();
+    // Each object a scenario measures answered a number of its own, so each value checked is one.
+    for value in &checked {
+        assert!(
+            *value >= MEASURED_FROM as f64,
+            "{value} is no answer of its own"
+        );
+    }
+    assert_eq!(
+        edge.metrics(),
+        BTreeSet::from(["entity_sensor", "if_error", "if_packets", "if_traffic"]),
+        "the metrics whose values are checked"
+    );
+    let (tables, files) = edge.read_by_the_hub();
+    let created = edge.stores.0.stores()[0].files();
+    assert!(
+        created > 0,
+        "the metric store holds the measurements' files"
+    );
+    assert_eq!(files.len(), created, "the hub read each file of the store");
+    for file in &files {
+        assert_eq!(file["device_uuid"], json!(DEVICE.to_string()), "{file}");
+    }
+    for table in [
+        "snmp_system_info",
+        "snmp_interface_status",
+        "rrd_datasource",
+    ] {
+        assert!(tables.iter().any(|t| t == table), "{table}: {tables:?}");
+    }
+    let unknown: BTreeSet<&str> = tables
+        .iter()
+        .map(String::as_str)
+        .filter(|table| !TABLES.contains(table))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "tables the hub may not read: {unknown:?}"
+    );
+    let messages = edge.messages();
+    assert!(messages.len() >= 4, "the answers to the hub's calls");
+    let found = carried(&messages, &checked);
+    let values: Vec<f64> = found.iter().map(|(value, _)| *value).collect();
+    assert!(
+        found.is_empty(),
+        "measured values on the link: {values:?}; the first message: {}",
+        found.first().map_or("", |(_, message)| message)
+    );
+}
+
+// Criterion 2 of ticket 13 of the design revision of 2026-11-26: a change that sends the
+// measurements over the link, as the answer of a method of tests, fails the check of criterion 1
+// with each measured value it sends.
+// Verifies: DAT-metrics-stay-local
+#[test]
+fn a_measurement_sent_over_the_link_is_found() {
+    if !available() {
+        return;
+    }
+    let edge = polled_edge("leak");
+    let checked = edge.checked();
+    assert!(!checked.is_empty());
+    let values: Vec<f64> = edge.measured.iter().map(|m| m.value).collect();
+    edge.edge.offer("leak", Role::Peer, Arc::new(Leak(values)));
+    edge.link.hub.call(EDGE, "leak.values", "null").unwrap();
+    let messages = edge.messages();
+    let found: Vec<f64> = carried(&messages, &checked)
+        .into_iter()
+        .map(|(value, _)| value)
+        .collect();
+    assert_eq!(found, checked);
+}
+
+// The checks of the tests above find a number as JSON writes it and in a string, but the number of
+// a column of RECORDED_TOO.
+#[test]
+fn the_numbers_of_a_message_are_found_as_json_and_text_write_them() {
+    let message =
+        r#"{"sensor_value":9000000000001,"v":"{\"sensor_value\":-12.5e2,\"w\":7}","x":8}"#;
+    assert_eq!(numbers(&without_recorded(message)), [7.0, 8.0]);
+    let message =
+        r#"{"a":1000000000011,"b":"2000000000011","c":1000000000012.0,"d":1.5e7,"e":"2026-11-27"}"#;
+    assert_eq!(
+        numbers(message),
+        [
+            1000000000011.0,
+            2000000000011.0,
+            1000000000012.0,
+            1.5e7,
+            2026.0,
+            11.0,
+            27.0
+        ]
+    );
+}
