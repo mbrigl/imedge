@@ -121,10 +121,18 @@ pub enum LinkError {
 /// The methods of a namespace, behind the role check.
 pub trait Namespace: Send + Sync {
     /// The names of its methods, for `node.getAvailableMethods`, each with the access class its
-    /// adapter declares for it. A method of the class [`Access::OwnHubs`] is the namespace's to
-    /// refuse in [`Namespace::call_from`]; one of the class [`Access::Local`] is neither listed
-    /// nor offered by name.
+    /// adapter declares for it. One of the class [`Access::Local`] is neither listed nor offered
+    /// by name.
     fn methods(&self) -> Vec<(String, Access)>;
+
+    /// Every method it answers, each with its access class; by default those of
+    /// [`Namespace::methods`]. A namespace that answers methods `node.getAvailableMethods` does
+    /// not list, such as a metric store's, names them here. The dispatcher applies the class
+    /// before the call: a method not named here, or of the class [`Access::Local`], is not
+    /// found, and one of [`Access::OwnHubs`] reaches the node's own hubs alone.
+    fn classes(&self) -> Vec<(String, Access)> {
+        self.methods()
+    }
 
     /// The description of one of its methods for `node.getAvailableMethods`, in the PHP node's
     /// form; by default one that names the method alone.
@@ -136,9 +144,8 @@ pub trait Namespace: Send + Sync {
     /// threads.
     fn call(&self, request: &Request) -> Response;
 
-    /// Answers a call of one of its methods from `peer`, whose role the dispatcher has checked;
-    /// by default as [`Namespace::call`]. A namespace that grants a method to some peers of the
-    /// role alone decides here.
+    /// Answers a call of one of its methods from `peer`, whose role and whose admission by the
+    /// method's class the dispatcher has checked; by default as [`Namespace::call`].
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
         let _ = peer;
         self.call(request)
@@ -158,14 +165,16 @@ fn described(method: &str) -> Value {
     })
 }
 
-/// The methods the node offers its peers, by namespace, each namespace with the role it requires.
-/// A method offered by its name alone goes before the namespace it belongs to, so that two
-/// adapters may serve methods of one namespace.
+/// The methods the node offers its peers, by namespace, each namespace with the role it requires,
+/// and the node's own hubs, the peers of `[mesh.peers]`, whom the class [`Access::OwnHubs`]
+/// admits. A method offered by its name alone goes before the namespace it belongs to, so that
+/// two adapters may serve methods of one namespace.
 #[derive(Default)]
 pub struct Methods {
     grants: Grants,
     namespaces: HashMap<String, Arc<dyn Namespace>>,
     by_name: HashMap<String, Arc<dyn Namespace>>,
+    own_hubs: Vec<Uuid>,
 }
 
 impl Methods {
@@ -177,6 +186,40 @@ impl Methods {
         let mut methods = Self::default();
         methods.offer("node", Role::Peer, Arc::new(NodeNamespace(node)));
         methods
+    }
+
+    /// These methods, with `hubs` as the node's own hubs, the peers of `[mesh.peers]`.
+    #[must_use]
+    pub fn with_own_hubs(mut self, hubs: impl IntoIterator<Item = Uuid>) -> Self {
+        self.own_hubs = hubs.into_iter().collect();
+        self
+    }
+
+    /// The node's own hubs, the peers of `[mesh.peers]`.
+    pub fn own_hubs(&self) -> &[Uuid] {
+        &self.own_hubs
+    }
+
+    /// Every method a link reaches, each with its class, as the namespaces offered declare
+    /// them: a method offered by name before that of its namespace. The routing message and the
+    /// methods of the class [`Access::Local`] are not among them.
+    pub fn offered(&self) -> std::collections::BTreeMap<String, Access> {
+        let mut offered: std::collections::BTreeMap<String, Access> = self
+            .namespaces
+            .iter()
+            .flat_map(|(namespace, methods)| {
+                methods.classes().into_iter().filter(move |(method, _)| {
+                    method.split_once('.').map_or(method.as_str(), |(ns, _)| ns) == namespace
+                })
+            })
+            .collect();
+        for (method, methods) in &self.by_name {
+            if let Some(access) = class_of(&**methods, method) {
+                offered.insert(method.clone(), access);
+            }
+        }
+        offered.retain(|_, access| *access != Access::Local);
+        offered
     }
 
     /// Offers the methods of `namespace` to the peers that hold `role`, and returns the
@@ -256,21 +299,47 @@ impl Methods {
                 }
             };
         }
+        // The dispatcher's own method, under the role of the namespace `node`.
         if request.method == AVAILABLE_METHODS {
             return request.answer(Value::Object(self.available()));
-        }
-        if let Some(methods) = self.by_name.get(&request.method) {
-            return methods.call_from(peer, request);
         }
         let namespace = request
             .method
             .split_once('.')
             .map_or(request.method.as_str(), |(ns, _)| ns);
-        match self.namespaces.get(namespace) {
-            Some(methods) => methods.call_from(peer, request),
-            None => request.fail(METHOD_NOT_FOUND, &request.method),
+        let Some(methods) = self
+            .by_name
+            .get(&request.method)
+            .or_else(|| self.namespaces.get(namespace))
+        else {
+            return request.fail(METHOD_NOT_FOUND, &request.method);
+        };
+        // The class the namespace declares is the enforcement; a namespace's own check of the
+        // peer comes on top of it.
+        match class_of(&**methods, &request.method) {
+            None | Some(Access::Local) => request.fail(
+                METHOD_NOT_FOUND,
+                &format!("Method not found: {}", request.method),
+            ),
+            Some(access) if !access.admits(peer, &self.own_hubs) => {
+                let refused = format!(
+                    "{} is the node's own hub's alone, which {} is not",
+                    request.method, peer.node
+                );
+                request.fail(CALL_REFUSED, &refused)
+            }
+            Some(_) => methods.call_from(peer, request),
         }
     }
+}
+
+/// The class `methods` declares for `method`; `None` where it does not answer it.
+fn class_of(methods: &dyn Namespace, method: &str) -> Option<Access> {
+    methods
+        .classes()
+        .into_iter()
+        .find(|(name, _)| name == method)
+        .map(|(_, access)| access)
 }
 
 const AVAILABLE_METHODS: &str = "node.getAvailableMethods";
@@ -504,16 +573,32 @@ impl Mesh {
             .offer(namespace, role, methods)
     }
 
+    /// The node's own hubs, the peers of `[mesh.peers]`, as its [`Methods`] hold them.
+    pub fn own_hubs(&self) -> Vec<Uuid> {
+        self.shared
+            .methods
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .own_hubs()
+            .to_vec()
+    }
+
+    /// Every method a link reaches, each with its class (see [`Methods::offered`]).
+    pub fn offered(&self) -> std::collections::BTreeMap<String, Access> {
+        self.shared
+            .methods
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .offered()
+    }
+
     /// Serves the PHP hub's reading of the change stream, `node.streamDbChanges`, from `stream`
     /// to the peers that hold the peer role (ARC-php-hub-rows-in-adapter §5); only the positions
-    /// of `hubs`, the node's own hubs, move the stream's floor. The method goes before any
-    /// namespace `node` offered, the compat RPC's included.
-    pub fn serve_change_stream(
-        &self,
-        stream: Arc<imedge_app::management::ChangeStream>,
-        hubs: Vec<Uuid>,
-    ) {
-        let methods = crate::stream::StreamMethods::new(stream, self.shared.myself, hubs);
+    /// of the node's own hubs move the stream's floor. The method goes before any namespace
+    /// `node` offered, the compat RPC's included.
+    pub fn serve_change_stream(&self, stream: Arc<imedge_app::management::ChangeStream>) {
+        let methods =
+            crate::stream::StreamMethods::new(stream, self.shared.myself, self.own_hubs());
         self.shared
             .methods
             .write()
@@ -522,14 +607,10 @@ impl Mesh {
     }
 
     /// Serves the PHP hub's `snmp.setCredentials` and `snmp.setKnownTargets` into `known` to
-    /// the node's own hubs `hubs` alone (ARC-php-hub-rows-in-adapter §5). The methods go before
-    /// any namespace `snmp` offered, the compat RPC's included.
-    pub fn serve_snmp_targets(
-        &self,
-        known: Arc<imedge_app::targets::KnownTargets>,
-        hubs: Vec<Uuid>,
-    ) {
-        let methods = crate::targets::TargetMethods::new(known, hubs);
+    /// the node's own hubs alone (ARC-php-hub-rows-in-adapter §5). The methods go before any
+    /// namespace `snmp` offered, the compat RPC's included.
+    pub fn serve_snmp_targets(&self, known: Arc<imedge_app::targets::KnownTargets>) {
+        let methods = crate::targets::TargetMethods::new(known, self.own_hubs());
         self.shared
             .methods
             .write()

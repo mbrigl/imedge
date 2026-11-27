@@ -52,7 +52,13 @@ fn info(uuid: Uuid, name: &str) -> Arc<NodeInfo> {
 }
 
 fn node(myself: Uuid) -> Mesh {
-    let mut methods = Methods::for_node(info(myself, &format!("node-{}", myself.as_u128())));
+    node_with_hubs(myself, &[])
+}
+
+/// The node `myself`, whose own hubs, the peers of `[mesh.peers]`, are `hubs`.
+fn node_with_hubs(myself: Uuid, hubs: &[Uuid]) -> Mesh {
+    let mut methods = Methods::for_node(info(myself, &format!("node-{}", myself.as_u128())))
+        .with_own_hubs(hubs.iter().copied());
     methods.offer("admin", Role::Admin, Arc::new(Admin));
     Mesh::new(MeshSettings {
         myself,
@@ -383,6 +389,13 @@ impl Namespace for Store {
         vec![("store.target".into(), Access::PeerRole)]
     }
 
+    fn classes(&self) -> Vec<(String, Access)> {
+        vec![
+            ("store.target".into(), Access::PeerRole),
+            ("store.wait".into(), Access::PeerRole),
+        ]
+    }
+
     fn describe(&self, method: &str) -> Value {
         json!({"name": method, "described": true})
     }
@@ -531,12 +544,20 @@ async fn a_peer_that_takes_every_handler_does_not_starve_the_nodes_own_hub() {
     while calls.join_next().await.is_some() {}
 }
 
-/// A namespace `node` of another adapter, as the compat RPC's: `node.getName` answers its own.
+/// A namespace `node` or `snmp` of another adapter, as the compat RPC's: `node.getName` and
+/// `snmp.getScenarioDefinitions` answer its own.
 struct OtherNode;
 
 impl Namespace for OtherNode {
     fn methods(&self) -> Vec<(String, Access)> {
         vec![("node.getName".into(), Access::PeerRole)]
+    }
+
+    fn classes(&self) -> Vec<(String, Access)> {
+        vec![
+            ("node.getName".into(), Access::PeerRole),
+            ("snmp.getScenarioDefinitions".into(), Access::PeerRole),
+        ]
     }
 
     fn call(&self, request: &Request) -> Response {
@@ -578,8 +599,8 @@ async fn the_change_stream_is_served_beside_another_namespace_node() {
         }
     }
 
-    let (a, b) = (node(A), node(B));
-    a.serve_change_stream(Arc::new(ChangeStream::new(Arc::new(Empty))), vec![B]);
+    let (a, b) = (node_with_hubs(A, &[B]), node(B));
+    a.serve_change_stream(Arc::new(ChangeStream::new(Arc::new(Empty))));
     a.offer("node", Role::Peer, Arc::new(OtherNode));
     join(&a, &b, &[Role::Peer]).await;
     let answer = b
@@ -644,8 +665,8 @@ async fn the_nodes_own_hub_alone_hands_it_credentials_and_targets() {
     }
 
     let known = Arc::new(KnownTargets::new(Arc::new(Empty), Identities::default()));
-    let (a, b, c) = (node(A), node(B), node(C));
-    a.serve_snmp_targets(known.clone(), vec![B]);
+    let (a, b, c) = (node_with_hubs(A, &[B]), node(B), node(C));
+    a.serve_snmp_targets(known.clone());
     a.offer("snmp", Role::Peer, Arc::new(OtherNode));
     join(&a, &b, &[Role::Peer]).await;
     join(&a, &c, &[Role::Peer]).await;
@@ -823,4 +844,59 @@ async fn a_local_method_is_neither_listed_nor_offered_by_name() {
     let why = offered.unwrap_err();
     let why = why.downcast_ref::<String>().unwrap();
     assert!(why.contains("local.restart"), "{why}");
+}
+
+/// A namespace of tests that declares `hub.change` the node's own hubs' alone, but admits every
+/// caller in its own `call_from`.
+struct Careless;
+
+impl Namespace for Careless {
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![
+            ("hub.change".into(), Access::OwnHubs),
+            ("hub.read".into(), Access::PeerRole),
+            ("hub.local".into(), Access::Local),
+        ]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        request.answer(json!(true))
+    }
+
+    fn call_from(&self, _: &PeerIdentity, request: &Request) -> Response {
+        request.answer(json!(true))
+    }
+}
+
+// Follow-up of ticket 03 of the design revision of 2026-11-26: the dispatcher applies the class a
+// namespace declares, so that a method of the own hubs is refused to another peer of the peer
+// role even where the namespace's own check admits everyone; an unlisted or local method is not
+// found.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_dispatcher_applies_the_class_a_namespace_declares() {
+    let (a, b, c) = (node_with_hubs(A, &[B]), node(B), node(C));
+    a.offer("hub", Role::Peer, Arc::new(Careless));
+    join(&a, &b, &[Role::Peer]).await;
+    join(&a, &c, &[Role::Peer]).await;
+    let refused = c.call(A, "hub.change", Value::Null).await.unwrap();
+    assert_eq!(refused.unwrap_err().code, CALL_REFUSED);
+    let own = b.call(A, "hub.change", Value::Null).await.unwrap();
+    assert_eq!(own.unwrap(), json!(true));
+    let read = c.call(A, "hub.read", Value::Null).await.unwrap();
+    assert_eq!(read.unwrap(), json!(true));
+    for method in ["hub.local", "hub.unlisted"] {
+        let missing = b.call(A, method, Value::Null).await.unwrap();
+        assert_eq!(missing.unwrap_err().code, METHOD_NOT_FOUND, "{method}");
+    }
+    assert_eq!(
+        a.offered().into_iter().collect::<Vec<_>>(),
+        [
+            ("admin.echo".to_owned(), Access::PeerRole),
+            ("hub.change".to_owned(), Access::OwnHubs),
+            ("hub.read".to_owned(), Access::PeerRole),
+            ("node.getAvailableMethods".to_owned(), Access::PeerRole),
+            ("node.getName".to_owned(), Access::PeerRole),
+        ]
+    );
 }

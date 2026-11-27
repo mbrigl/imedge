@@ -22,9 +22,10 @@ use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
 };
-use imedge_app::management::MetricStoreInfo;
+use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::NodeInfo;
 use imedge_app::peer::{Access, PeerIdentity, Role, Strict};
+use imedge_app::targets::KnownTargets;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Request, Response};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::Value;
@@ -84,7 +85,7 @@ pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, S
             certificates: Arc::new(CertificateReader),
         }),
         policy,
-        methods: Methods::for_node(node),
+        methods: Methods::for_node(node).with_own_hubs(section.peers.values().copied()),
     });
     let listeners = config
         .node
@@ -148,7 +149,7 @@ pub fn link_tls(
 
 /// The handlers of one namespace of the compat RPC, as a namespace of the mesh: its methods of
 /// the class [`Access::PeerRole`] to every peer of the peer role, those of [`Access::OwnHubs`] to
-/// `hubs` alone, and none of [`Access::Local`]. The compat RPC declares each method's class; a
+/// the node's own hubs alone, and none of [`Access::Local`]. The compat RPC declares each method's class; a
 /// method it gains later, such as an administrative one, reaches the links only by its class.
 struct CompatNamespace {
     rpc: Arc<CompatRpc>,
@@ -191,6 +192,15 @@ impl Namespace for CompatNamespace {
             .collect()
     }
 
+    /// Every method of the namespace that a link reaches, a metric store's among them, which
+    /// `node.getAvailableMethods` does not list.
+    fn classes(&self) -> Vec<(String, Access)> {
+        CompatRpc::classes()
+            .into_iter()
+            .filter_map(|(name, _)| Some((name.to_owned(), self.access(name)?)))
+            .collect()
+    }
+
     fn describe(&self, method: &str) -> Value {
         CompatRpc::available_methods()
             .remove(method)
@@ -209,7 +219,7 @@ impl Namespace for CompatNamespace {
 
 /// Serves the compat RPC over the peer links of `mesh`: each namespace that holds a method of the
 /// class [`Access::PeerRole`] or [`Access::OwnHubs`] under the peer role, as the PHP hub holds
-/// it, its methods of [`Access::OwnHubs`] to `hubs` alone, and the metric stores `stores` as
+/// it, its methods of [`Access::OwnHubs`] to the mesh's own hubs alone, and the metric stores `stores` as
 /// nodes the mesh answers for, so that the hub routes their requests to this node. The mesh
 /// answers a request itself only where it is for the node or one of these stores, so the compat
 /// RPC passes nothing on for a peer.
@@ -217,7 +227,8 @@ impl Namespace for CompatNamespace {
 /// # Panics
 /// When a namespace other than the PHP-hub adapter's own `node` stood under one of these names
 /// already: two adapters would then share a namespace, and one would silently lose its methods.
-pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo], hubs: &[Uuid]) {
+pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo]) {
+    let hubs = mesh.own_hubs();
     let namespaces: std::collections::BTreeSet<&'static str> = CompatRpc::classes()
         .into_iter()
         .filter(|(_, access)| *access != Access::Local)
@@ -227,7 +238,7 @@ pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo
         let handlers = CompatNamespace {
             rpc: rpc.clone(),
             namespace,
-            hubs: hubs.to_vec(),
+            hubs: hubs.clone(),
         };
         let replaced = mesh.offer(namespace, Role::Peer, Arc::new(handlers));
         assert!(
@@ -238,6 +249,24 @@ pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo
     for store in stores {
         mesh.answer_for(store.uuid, store.path.display().to_string());
     }
+}
+
+/// Serves over the peer links of `mesh` what the node offers its peers: the change stream
+/// `changes`, the hub's targets into `known` where the node polls targets, and the compat RPC
+/// `compat` with the metric stores `stores`. The methods of the class [`Access::OwnHubs`] reach
+/// the mesh's own hubs alone, the peers of `[mesh.peers]`.
+pub fn serve(
+    mesh: &Mesh,
+    changes: Arc<ChangeStream>,
+    known: Option<Arc<KnownTargets>>,
+    compat: &Arc<CompatRpc>,
+    stores: &[MetricStoreInfo],
+) {
+    mesh.serve_change_stream(changes);
+    if let Some(known) = known {
+        mesh.serve_snmp_targets(known);
+    }
+    serve_compat(mesh, compat, stores);
 }
 
 /// Whether the certificate `der` names the node `node`, by its URI or its common name.

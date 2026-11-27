@@ -323,8 +323,12 @@ golden path and the test pattern an agent copies from are named here.
   method holds up no other call. At most `HANDLERS_AT_MOST` (32) run at once; a call beyond them
   is refused as busy. The reserved peers, the node's own hub, have `RESERVED_HANDLERS` (8) of
   their own first. `Methods` check the role of the namespace first and refuse with
-  -32003. The routing answer names the nodes the mesh answers for beside its peers, as a PHP edge
-  node names its worker processes, so that the hub routes their requests here. On its own the
+  -32003. They then apply the access class the namespace declares for the method
+  (`Namespace::classes`): a method it does not name, or a local one, is not found, and one of the
+  class `OwnHubs` is refused with -32003 to every peer but the node's own hubs, which `Methods`
+  hold (`Methods::with_own_hubs`). A namespace may check the peer again in `call_from`. The
+  routing answer names the nodes the mesh answers for beside its peers, as a PHP edge node names
+  its worker processes, so that the hub routes their requests here. On its own the
   adapter grants `node.getName` and `node.getAvailableMethods` to the peer role and answers the
   name from the node's `NodeInfo`; `Mesh::offer` takes the namespaces the composition root hands
   in once the mesh is built, and returns the one it replaces. A namespace learns the calling peer

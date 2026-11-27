@@ -252,20 +252,12 @@ fn serve_links(
     compat: &Arc<CompatRpc>,
     stores: &RrdMetricStores,
 ) {
-    let hubs: Vec<uuid::Uuid> = config
-        .mesh
-        .iter()
-        .flat_map(|mesh| mesh.peers.values().copied())
-        .collect();
-    links.mesh.serve_change_stream(changes, hubs.clone());
-    if config.node.role.includes_edge() {
-        links.mesh.serve_snmp_targets(known.clone(), hubs.clone());
-    }
-    crate::peer_links::serve_compat(
+    crate::peer_links::serve(
         &links.mesh,
+        changes,
+        config.node.role.includes_edge().then(|| known.clone()),
         compat,
         &MetricStoreManagement::stores(stores),
-        &hubs,
     );
 }
 
