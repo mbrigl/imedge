@@ -77,7 +77,8 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
    central database of the Rust hub shall hold the same inventory records, targets, and tenants as
    the one of the PHP hub.
 5. **G-5** — When Icinga Web 2 talks to a Rust node over the local socket, every call of the
-   recorded compatibility contract shall return what the PHP node returns.
+   recorded compatibility contract shall return what the PHP node returns, except where the
+   contract records a deviation with its reason and the PHP node's response.
 6. **G-6** — When a Rust node joins a mesh of PHP nodes, the nodes shall connect in both
    directions, route over at least two hops, and answer remote procedure calls.
 7. **G-7** — When a client calls the management interface over REST, it shall read nodes,
