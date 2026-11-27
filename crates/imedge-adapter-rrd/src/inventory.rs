@@ -54,6 +54,12 @@ impl Inventory {
         let mut entries = HashMap::new();
         match File::open(path) {
             Ok(file) => {
+                // No outside input: the node alone writes this file, and rewrites it below with
+                // one line per file of the store, so it holds those and the changes since.
+                #[allow(
+                    clippy::disallowed_methods,
+                    reason = "the node's own file, rewritten on open"
+                )]
                 let lines = BufReader::new(file)
                     .lines()
                     .collect::<io::Result<Vec<_>>>()?;
