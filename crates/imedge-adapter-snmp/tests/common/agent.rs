@@ -1,32 +1,49 @@
 //! The agent of async-snmp, in process, with every user of the cases.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_snmp::agent::Agent;
 use async_snmp::handler::{
-    BoxFuture, GetNextResult, GetResult, HandlerResult, MibHandler, RequestContext,
+    BoxFuture, GetNextResult, GetResult, HandlerResult, MibHandler, RequestContext, SetTestError,
+    SetTestResult,
 };
 use async_snmp::v3::{AuthoritativeEngine, DesSaltState};
-use async_snmp::{Value, VarBind};
+use async_snmp::{PduType, Value, VarBind};
 use imedge_app::snmp::{AuthProtocol, PrivProtocol, Security, SnmpCredential};
 use tokio::runtime::Runtime;
 
 use super::{COMMUNITY, Case, DESCRIPTION, SYS_DESCR};
 
-/// The system group, read only.
-struct System(BTreeMap<async_snmp::Oid, Value>);
+/// The PDU types of the requests a recording agent handed to its handler.
+pub type Requests = Arc<Mutex<HashSet<PduType>>>;
+
+/// The system group, read only. A recording one owns every object identifier, so that each
+/// request with a binding reaches it, and notes the PDU type of each.
+struct System {
+    table: BTreeMap<async_snmp::Oid, Value>,
+    requests: Option<Requests>,
+}
+
+impl System {
+    fn note(&self, ctx: &RequestContext) {
+        if let Some(requests) = &self.requests {
+            requests.lock().unwrap().insert(ctx.pdu_type());
+        }
+    }
+}
 
 impl MibHandler for System {
     fn get<'a>(
         &'a self,
-        _: &'a RequestContext,
+        ctx: &'a RequestContext,
         oid: &'a async_snmp::Oid,
     ) -> BoxFuture<'a, HandlerResult<GetResult>> {
+        self.note(ctx);
         Box::pin(async move {
-            Ok(match self.0.get(oid) {
+            Ok(match self.table.get(oid) {
                 Some(value) => GetResult::Value(value.clone()),
                 None => GetResult::NoSuchObject,
             })
@@ -35,12 +52,13 @@ impl MibHandler for System {
 
     fn get_next<'a>(
         &'a self,
-        _: &'a RequestContext,
+        ctx: &'a RequestContext,
         oid: &'a async_snmp::Oid,
     ) -> BoxFuture<'a, HandlerResult<GetNextResult>> {
+        self.note(ctx);
         Box::pin(async move {
             let next = self
-                .0
+                .table
                 .range((
                     std::ops::Bound::Excluded(oid.clone()),
                     std::ops::Bound::Unbounded,
@@ -53,6 +71,20 @@ impl MibHandler for System {
                 None => GetNextResult::EndOfMibView,
             })
         })
+    }
+
+    fn test_set<'a>(
+        &'a self,
+        ctx: &'a RequestContext,
+        _: &'a async_snmp::Oid,
+        _: &'a Value,
+    ) -> BoxFuture<'a, SetTestResult> {
+        self.note(ctx);
+        Box::pin(async { Err(SetTestError::NotWritable) })
+    }
+
+    fn handles(&self, prefix: &async_snmp::Oid, oid: &async_snmp::Oid) -> bool {
+        self.requests.is_some() || oid.starts_with(prefix)
     }
 }
 
@@ -85,12 +117,37 @@ pub fn start_agent(runtime: &Runtime, cases: &[Case]) -> SocketAddr {
     start_agent_as(runtime, cases, "127.0.0.1:0", b"imedge-test-agent").0
 }
 
+/// Starts the agent with every user of `cases`, recording the PDU type of each request that
+/// reaches its handler: without the built-in objects of async-snmp, the handler owns every
+/// object identifier, so a set of any object reaches it.
+pub fn start_recording_agent(runtime: &Runtime, cases: &[Case]) -> (SocketAddr, Requests) {
+    let requests = Requests::default();
+    let (address, _) = build(
+        runtime,
+        cases,
+        "127.0.0.1:0",
+        b"imedge-test-agent",
+        Some(Arc::clone(&requests)),
+    );
+    (address, requests)
+}
+
 /// Starts the agent on `bind` with the engine ID; the function it returns stops the agent.
 pub fn start_agent_as(
     runtime: &Runtime,
     cases: &[Case],
     bind: &str,
     engine_id: &[u8],
+) -> (SocketAddr, impl FnOnce() + use<>) {
+    build(runtime, cases, bind, engine_id, None)
+}
+
+fn build(
+    runtime: &Runtime,
+    cases: &[Case],
+    bind: &str,
+    engine_id: &[u8],
+    requests: Option<Requests>,
 ) -> (SocketAddr, impl FnOnce() + use<>) {
     let mut table = BTreeMap::new();
     table.insert(
@@ -100,13 +157,18 @@ pub fn start_agent_as(
     let engine =
         AuthoritativeEngine::install(engine_id.to_vec(), |_| Ok::<(), Infallible>(())).unwrap();
     let des = DesSaltState::install(|_| Ok::<(), Infallible>(())).unwrap();
+    let recording = requests.is_some();
+    let system = Arc::new(System { table, requests });
     let mut builder = Agent::builder()
         .bind(bind)
         .community(COMMUNITY)
         .authoritative_engine(engine)
         .des_salt_state(des)
-        .handler("1.3.6.1.2.1.1".parse().unwrap(), Arc::new(System(table)))
+        .handler("1.3.6.1.2.1.1".parse().unwrap(), system)
         .allow_all_access();
+    if recording {
+        builder = builder.without_builtin_handlers();
+    }
     for case in cases {
         let SnmpCredential::V3 { user, security, .. } = case.credential.as_ref() else {
             continue;
