@@ -14,9 +14,10 @@ SVG read without rrdcached, as the previews of a file's data sources ask`). The 
 graph into a file is refused` records it with `deviation`. Since the whole-branch review of
 2026-11-27 the check reads the words as rrdtool's pipe mode splits them: at a blank alone, with
 quotes of either kind, and without escapes, so a word that a tab or a quote holds together, such as
-`\t-`, is judged whole. `rrd.calculate` builds its command itself, with each name quoted and `:`
-escaped, so it writes to `/dev/null` and reaches the store's own rrdcached alone. It still reads any
-RRD file a `DEF` names by a path outside the data directory.
+`\t-`, is judged whole. The node passes those words to rrdtool as its arguments, so rrdtool runs the
+words the check judged, whatever its version. `rrd.calculate` builds its command itself, with each
+name quoted and `:` escaped, so it writes to `/dev/null` and reaches the store's own rrdcached
+alone. It still reads any RRD file a `DEF` names by a path outside the data directory.
 
 **Where.** `confined` in `crates/imedge-adapter-rrd/src/store.rs`, and
 `crates/imedge-contract-tests/cases/rrd.graph.json`.

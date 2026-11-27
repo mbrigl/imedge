@@ -22,7 +22,7 @@ use crate::info;
 use crate::inventory::{Entry, Instance, Inventory};
 use crate::layout;
 use crate::rrdcached::{Answer, RrdCached, escape};
-use crate::rrdtool::{Rrdtool, quote};
+use crate::rrdtool::{Rrdtool, quote, words as rrdtool_words};
 
 /// The file of the inventory, in the directory of the store.
 pub const INVENTORY_FILE: &str = "imedge-rrd-inventory.jsonl";
@@ -71,7 +71,7 @@ pub const SCHEDULED_AT_MOST: usize = 10_000;
 /// - no word names a daemon: neither `--daemon`, nor a long option `getopt` reads as its
 ///   abbreviation, nor a cluster of short options with `-d`, nor `daemon=` in a `DEF`.
 ///
-/// The check reads the command's words as rrdtool's pipe mode will split them
+/// The check reads the command's words as [`Rrdtool::run`] passes them to rrdtool
 /// ([`rrdtool_words`]), so that a quoted option is found too, and a word that a tab or a quote
 /// holds together is judged whole; a word that only looks like such an option is refused as well.
 ///
@@ -104,46 +104,6 @@ pub fn confined(command: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// The words rrdtool's pipe mode makes of a command line, as `CreateArgs` of `rrd_tool.c` splits
-/// it; each rule was checked against `rrdtool -` 1.7.2:
-///
-/// - the ends of the line lose every byte up to a blank (0x20), and, where C's `char` is signed,
-///   as on x86-64, every byte of a character beyond ASCII too;
-/// - a blank alone parts words; a tab or another control character belongs to its word;
-/// - `'` or `"` opens a quote that only the same quote closes; blanks and the other quote within
-///   it are text, and a quote may open within a word or make an empty one;
-/// - a backslash escapes nothing.
-///
-/// # Errors
-/// Where rrdtool would not read the line as the node sent it: a quote left open, which rrdtool
-/// refuses, or a NUL, where its C string ends.
-fn rrdtool_words(command: &str) -> Result<Vec<String>, String> {
-    if command.contains('\0') {
-        return Err("ERROR: a command of rrdtool holds no NUL".into());
-    }
-    let signed = std::ffi::c_char::MIN != 0;
-    let line = command.trim_matches(|c: char| c <= ' ' || (signed && !c.is_ascii()));
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quote = None;
-    for c in line.chars() {
-        match (c, quote) {
-            (' ', None) => words.extend(word.take()),
-            ('\'' | '"', None) => {
-                word.get_or_insert_with(String::new);
-                quote = Some(c);
-            }
-            (_, Some(open)) if c == open => quote = None,
-            _ => word.get_or_insert_with(String::new).push(c),
-        }
-    }
-    if quote.is_some() {
-        return Err("ERROR: creating arguments: a quote is left open".into());
-    }
-    words.extend(word);
-    Ok(words)
 }
 
 /// Drops each `--daemon` whose address is empty from an rrdtool command: `--daemon ''`,
@@ -955,13 +915,9 @@ mod rrdtool_splitting {
         assert!(rrdtool_words("graph 'x --start 1").is_err());
         // rrdtool reads the line up to a NUL alone.
         assert!(rrdtool_words("graph -\0 x").is_err());
-        // `\u{e4}graph - …` drew a graph: where C's char is signed, the ends lose every byte
-        // beyond ASCII.
-        if std::ffi::c_char::MIN != 0 {
-            assert_eq!(split("\u{e4}graph -\u{e4}"), ["graph", "-"]);
-        } else {
-            assert_eq!(split("\u{e4}graph -\u{e4}"), ["\u{e4}graph", "-\u{e4}"]);
-        }
+        // The pipe mode of rrdtool on x86-64 also dropped bytes beyond ASCII at the ends of the
+        // line (C's signed char); the node passes the words as arguments and keeps them.
+        assert_eq!(split("\u{e4}graph -\u{e4}"), ["\u{e4}graph", "-\u{e4}"]);
     }
 
     // Lesser finding 6 of the whole-branch security review of 2026-11-27: `graph \t- …` wrote the

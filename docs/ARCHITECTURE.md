@@ -221,10 +221,12 @@ golden path and the test pattern an agent copies from are named here.
   the updates as one `BATCH`, counting what rrdcached refuses. `inventory.rs` keeps which file
   holds which instance in `<store>/imedge-rrd-inventory.jsonl`, so a restarted node writes into
   its files; a file whose inventory line was lost is found again by its name, a UUID derived from
-  the instance. `rrdtool.rs` runs `rrdtool -` per command for graphs, exports, and summaries, in
-  the data directory with the configured locale and time zone, and only the verbs a call allows.
+  the instance. `rrdtool.rs` runs rrdtool once per command for graphs, exports, and summaries,
+  with the command's words, split as rrdtool's pipe mode splits a line, as its arguments, in the
+  data directory with the configured locale and time zone, and only the verbs a call allows.
   `confined` refuses a `graph` or `graphv` whose file is not `-` and any word that names a daemon,
-  so a command writes no file and reaches only the store's own rrdcached. Once the composition
+  so a command writes no file and reaches only the store's own rrdcached; it judges the words
+  rrdtool runs. Once the composition
   root gives it `MetricFileRecords`, a store reports each file it creates with the facts
   rrdcached's `INFO` gives of it (`info.rs`), deletes the record of a file before its inventory
   line, and `report_unreported` reports the files of the inventory that have no record yet; a
