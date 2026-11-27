@@ -10,7 +10,9 @@
 #   4. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
 #                                              the calls clippy.toml disallows: a queue or a
 #                                              read without a bound, each named on a line that
-#                                              ends in [build/bounds:unbounded]
+#                                              ends in [build/bounds:unbounded], and a write of
+#                                              async-snmp to a device, named on a line that ends
+#                                              in [build/device:write]
 #   5. cargo build --workspace --locked
 #   6. cargo test --workspace --locked         the tests, the structural test of the shape too
 #   7. cargo test -p imedge-node per role      the edge builds alone
@@ -95,16 +97,22 @@ only_ring_compiles_c() {
 }
 
 # lints — clippy over the workspace with -D warnings. When it fails, a second run in short form,
-# which goes on past a crate that fails, names each call of a method clippy.toml disallows, such
-# as a queue or a read without a bound, on a line of its own that ends in a key. The second run
-# checks again only the crates that failed.
+# which goes on past a crate that fails, names each call of a method clippy.toml disallows on a
+# line of its own that ends in a key: a write of async-snmp to a device
+# (SEC-device-access-read-only), or else a queue or a read without a bound. The second run checks
+# again only the crates that failed.
 lints() {
   # shellcheck disable=SC2016 # the backticks are clippy's quotes, not a command
   local found='^([^ :]+):([0-9]+):[0-9]+: error: use of a disallowed method `([^`]+)`.*'
+  # shellcheck disable=SC2016
+  local write='^([^ :]+):([0-9]+):[0-9]+: error: use of a disallowed method `(async_snmp::[^`]+)`.*'
+  local writes='check-build: \1:\2 calls \3, which writes to a device [build/device:write]'
   local named='check-build: \1:\2 calls \3, which builds a queue or reads without a bound'
   cargo clippy --workspace --all-targets --locked -- -D warnings && return 0
   cargo clippy --workspace --all-targets --locked --keep-going --message-format=short \
-    -- -D warnings 2>&1 | sed -nE "s|$found|$named [build/bounds:unbounded]|p" | sort -u >&2
+    -- -D warnings 2>&1 \
+    | sed -nE -e "s|$write|$writes|p;t" -e "s|$found|$named [build/bounds:unbounded]|p" \
+    | sort -u >&2
   return 1
 }
 

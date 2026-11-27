@@ -12,14 +12,14 @@
 # and fails when asked to, which fails the gate. The workspace as it stands passes in the run of
 # check-build.sh itself.
 #
-# The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a
-# bound: a crate crates/bounds joins one copy of the workspace, and each case writes its files
-# anew, so clippy checks again only that crate. These cases compile: the copy builds into the
-# target directory CARGO_TARGET_DIR names, else this repository's, so that the crates of the
-# lock file compile once. Their cargo stops the build that follows the lints. Two cases hold the
-# line each step prints when it ends, with the whole seconds it ran.
+# The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
+# and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
+# and each case writes its files anew, so clippy checks again only that crate. These cases compile:
+# the copy builds into the target directory CARGO_TARGET_DIR names, else this repository's, so that
+# the crates of the lock file compile once. Their cargo stops the build that follows the lints. Two
+# cases hold the line each step prints when it ends, with the whole seconds it ran.
 #
-# Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2
+# Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-device-access-read-only
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:
@@ -137,6 +137,10 @@ bounds_call() {
     read_to_end) echo 'let _ = std::io::Read::read_to_end(&mut std::io::empty(), &mut Vec::new());' ;;
     read_line) echo 'let _ = std::io::BufRead::read_line(&mut std::io::empty(), &mut String::new());' ;;
     bounded) echo 'let _ = tokio::sync::mpsc::channel::<u8>(1);' ;;
+    snmp_set)
+      echo 'let _ = |c: async_snmp::Client, o: async_snmp::Oid| async move {'
+      echo '    c.set(&o, async_snmp::Value::Integer(1)).await'
+      echo '};' ;;
     allowed)
       echo '#[allow(clippy::disallowed_methods, reason = "bounded by the self-test")]'
       echo 'let _ = tokio::sync::mpsc::unbounded_channel::<u8>();' ;;
@@ -188,7 +192,9 @@ dir="$(workspace bounds)"
 mkdir -p "$dir/crates/bounds"
 printf '%s\n' '[package]' 'name = "bounds"' 'version = "1.0.0"' 'edition = "2024"' \
   'license = "MIT"' 'publish = false' '' '[dependencies]' \
-  'tokio = { workspace = true, features = ["sync"] }' '' '[lints]' 'workspace = true' \
+  'tokio = { workspace = true, features = ["sync"] }' \
+  'async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }' \
+  '' '[lints]' 'workspace = true' \
   > "$dir/crates/bounds/Cargo.toml"
 bounds_tree "$dir" -
 (cd "$dir" && cargo update --workspace --offline --quiet)

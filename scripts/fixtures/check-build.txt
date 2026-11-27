@@ -1,5 +1,5 @@
-# Cases of the lint on queues and reads without a bound in scripts/check-build.sh, the
-# disallowed-methods of clippy.toml, read by scripts/test-check-build.sh. The cases of the
+# Cases of the lint on queues and reads without a bound, and on writes of async-snmp to a device,
+# in scripts/check-build.sh, the disallowed-methods of clippy.toml, read by scripts/test-check-build.sh. The cases of the
 # dependency gates stay inline there: their findings carry no key.
 #
 # One case per line, four fields separated by ' | ':
@@ -17,7 +17,7 @@
 #
 # A line that starts with '#' is a comment, not a case. The tree is a list of steps separated by
 # '; ', each '<file> <call>', applied to a copy of the workspace with one crate more,
-# crates/bounds, which depends on tokio and whose crate roots allow the lint in a test as every
+# crates/bounds, which depends on tokio and async-snmp and whose crate roots allow the lint in a test as every
 # crate root of the workspace does. The file is one of:
 #
 #   src/lib.rs     the library, outside its tests
@@ -32,6 +32,7 @@
 #   read_line          std::io::BufRead::read_line on a reader
 #   bounded            tokio::sync::mpsc::channel, which has a bound
 #   allowed            tokio::sync::mpsc::unbounded_channel under an #[allow] that names its bound
+#   snmp_set           async_snmp::Client::set, a write to a device (SEC-device-access-read-only)
 #
 clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ tokio::sync::mpsc::unbounded_channel | an unbounded tokio queue outside the tests fails clippy, named | src/lib.rs unbounded_channel
 clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ std::sync::mpsc::channel | an unbounded std queue outside the tests fails clippy, named | src/lib.rs channel
@@ -39,5 +40,6 @@ clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ std::io::Read::read
 clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ std::io::BufRead::read_line | a line read outside the tests fails clippy, named | src/lib.rs read_line
 build | !build/bounds:unbounded @ crates/bounds | a queue and a read in the tests pass clippy | src/tests.rs unbounded_channel; src/tests.rs read_to_end; tests/queue.rs unbounded_channel; tests/queue.rs read_line
 build | !build/bounds:unbounded @ crates/bounds | a bounded queue, and an unbounded one allowed with its bound, pass clippy | src/lib.rs bounded; src/lib.rs allowed
+clippy | build/device:write @ crates/bounds/src/lib.rs @ async_snmp::Client::set | a set of async-snmp outside the tests fails clippy, named | src/lib.rs snmp_set
 build | build/step:seconds @ "Lints (clippy)" | a step that passes names its seconds when it ends | src/lib.rs bounded
 clippy | build/step:seconds @ "Lints (clippy)" | a step that fails names its seconds when it ends | src/lib.rs channel

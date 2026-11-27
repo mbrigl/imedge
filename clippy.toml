@@ -1,10 +1,17 @@
 # The configuration of clippy for the whole workspace (OPS-rust-stable-cargo §7).
 #
-# disallowed-methods: the calls that build a queue or read without a limit, so that a peer, a
-# device, or a client could make the node buffer without end. The convention "Every input from
-# outside names its bound" of docs/CONVENTIONS.md keeps what the lint cannot see, such as a
-# length a peer states or a file that grows.
+# disallowed-methods: two kinds of call.
 #
+# - The calls that build a queue or read without a limit, so that a peer, a device, or a client
+#   could make the node buffer without end. The convention "Every input from outside names its
+#   bound" of docs/CONVENTIONS.md keeps what the lint cannot see, such as a length a peer states
+#   or a file that grows.
+# - The calls of async-snmp that write to a device or send it a notification: a set, a trap, or
+#   an inform (SEC-device-access-read-only §1). The recording agent of
+#   crates/imedge-adapter-snmp/tests/read_only.rs holds what the adapter sends; the lint also
+#   refuses a set the agent would not see, such as one with no binding.
+#
+
 # - A use that is bounded by other means carries `#[allow(clippy::disallowed_methods, reason =
 #   "...")]` on its statement, and the reason names the bound.
 # - A test is exempt: every crate root, the integration tests under tests/ among them, carries
@@ -12,9 +19,10 @@
 # - The lint matches a trait method by its trait, whatever the reader: `Read::take` in front of a
 #   read bounds it, and the read still needs its `#[allow]`.
 #
-# An entry of tokio's io-util or tokio-util's codec carries `allow-invalid = true`: a crate built
-# alone, as by `cargo clippy -p`, may get tokio without that feature, and clippy then warns that
-# the path names nothing. The build of the whole workspace resolves every path.
+# An entry of tokio's io-util, of tokio-util's codec, or of async-snmp carries
+# `allow-invalid = true`: a crate built alone, as by `cargo clippy -p`, may get tokio without that
+# feature, or no async-snmp at all, and clippy then warns that the path names nothing. The build
+# of the whole workspace resolves every path.
 #
 # The reads of whole files by `std::fs::read` and `std::fs::read_to_string` are not listed: the
 # node reads that way only files of its operator, such as its configuration, keys, and CAs.
@@ -40,4 +48,12 @@ disallowed-methods = [
   { path = "tokio::io::AsyncBufReadExt::split", reason = "parts without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
   { path = "tokio_util::codec::LinesCodec::new", reason = "frames without a bound: use LinesCodec::new_with_max_length", allow-invalid = true },
   { path = "tokio_util::codec::AnyDelimiterCodec::new", reason = "frames without a bound: use AnyDelimiterCodec::new_with_max_length", allow-invalid = true },
+  # Writes to a device (SEC-device-access-read-only §1)
+  { path = "async_snmp::Client::set", reason = "an SNMP set: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
+  { path = "async_snmp::Client::set_many", reason = "an SNMP set: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
+  { path = "async_snmp::pdu::RequestPdu::set", reason = "the PDU of an SNMP set: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
+  { path = "async_snmp::Client::send_trap", reason = "an SNMP trap: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
+  { path = "async_snmp::Client::send_v1_trap", reason = "an SNMPv1 trap: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
+  { path = "async_snmp::Client::send_inform", reason = "an SNMP inform: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
+  { path = "async_snmp::Client::send_inform_with_metadata", reason = "an SNMP inform: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
 ]
