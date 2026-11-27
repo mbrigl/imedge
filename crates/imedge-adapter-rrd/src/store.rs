@@ -71,16 +71,14 @@ pub const SCHEDULED_AT_MOST: usize = 10_000;
 /// - no word names a daemon: neither `--daemon`, nor a long option `getopt` reads as its
 ///   abbreviation, nor a cluster of short options with `-d`, nor `daemon=` in a `DEF`.
 ///
-/// The check reads the command's words with their quotes removed, so that a quoted option is
-/// found too; a word that only looks like such an option is refused as well.
+/// The check reads the command's words as rrdtool's pipe mode will split them
+/// ([`rrdtool_words`]), so that a quoted option is found too, and a word that a tab or a quote
+/// holds together is judged whole; a word that only looks like such an option is refused as well.
 ///
 /// # Errors
 /// With rrdtool's form of an error line, which the compat RPC passes on.
 pub fn confined(command: &str) -> Result<(), String> {
-    let words: Vec<String> = command
-        .split_whitespace()
-        .map(|w| w.replace(['\'', '"'], ""))
-        .collect();
+    let words = rrdtool_words(command)?;
     let verb = words.first().map_or("", String::as_str);
     if matches!(verb, "graph" | "graphv") && words.get(1).map(String::as_str) != Some("-") {
         return Err(format!(
@@ -108,13 +106,53 @@ pub fn confined(command: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The words rrdtool's pipe mode makes of a command line, as `CreateArgs` of `rrd_tool.c` splits
+/// it; each rule was checked against `rrdtool -` 1.7.2:
+///
+/// - the ends of the line lose every byte up to a blank (0x20), and, where C's `char` is signed,
+///   as on x86-64, every byte of a character beyond ASCII too;
+/// - a blank alone parts words; a tab or another control character belongs to its word;
+/// - `'` or `"` opens a quote that only the same quote closes; blanks and the other quote within
+///   it are text, and a quote may open within a word or make an empty one;
+/// - a backslash escapes nothing.
+///
+/// # Errors
+/// Where rrdtool would not read the line as the node sent it: a quote left open, which rrdtool
+/// refuses, or a NUL, where its C string ends.
+fn rrdtool_words(command: &str) -> Result<Vec<String>, String> {
+    if command.contains('\0') {
+        return Err("ERROR: a command of rrdtool holds no NUL".into());
+    }
+    let signed = std::ffi::c_char::MIN != 0;
+    let line = command.trim_matches(|c: char| c <= ' ' || (signed && !c.is_ascii()));
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in line.chars() {
+        match (c, quote) {
+            (' ', None) => words.extend(word.take()),
+            ('\'' | '"', None) => {
+                word.get_or_insert_with(String::new);
+                quote = Some(c);
+            }
+            (_, Some(open)) if c == open => quote = None,
+            _ => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err("ERROR: creating arguments: a quote is left open".into());
+    }
+    words.extend(word);
+    Ok(words)
+}
+
 /// Drops each `--daemon` whose address is empty from an rrdtool command: `--daemon ''`,
 /// `--daemon ""`, `--daemon=''`, `--daemon=""`, and `--daemon=`. rrdtool reads the files of such
 /// a command without any rrdcached; Icinga Web 2 asks so for the previews of a file's data
 /// sources. The store's own rrdcached serves the command instead, so it still reaches no daemon
 /// but the store's own. Every other word keeps its place and its blanks. Words split at blanks
-/// without regard to quotes, as [`confined`] reads them, so a quoted text such as a `--title` that
-/// holds the words `--daemon ''` loses them too.
+/// without regard to quotes, so a quoted text such as a `--title` that holds the words
+/// `--daemon ''` loses them too; [`confined`] then judges what is left as rrdtool splits it.
 fn without_empty_daemon(command: &str) -> String {
     const EMPTY: [&str; 2] = ["''", "\"\""];
     let mut words = Vec::new();
@@ -682,7 +720,8 @@ impl RrdStore {
     /// Runs an rrdtool command whose first word is one of `verbs`, confined by [`confined`]: it
     /// writes no file and reaches no daemon but the store's own.
     pub fn rrdtool(&self, verbs: &[&str], command: &str) -> Result<RrdtoolOutput, ManagementError> {
-        let verb = command.split_whitespace().next().unwrap_or("");
+        let words = rrdtool_words(command).map_err(ManagementError::Refused)?;
+        let verb = words.first().map_or("", String::as_str);
         if !verbs.contains(&verb) {
             return Err(ManagementError::Refused(format!(
                 "ERROR: only {} is allowed here, not `{verb}`",
@@ -882,6 +921,70 @@ mod confinement {
             "xport DEF:a=a.rrd:ds:AVERAGE:daemon=unix\\:/x XPORT:a",
         ] {
             assert!(confined(refused).is_err(), "{refused}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod rrdtool_splitting {
+    use super::{confined, rrdtool_words};
+
+    // Lesser finding 6 of the whole-branch security review of 2026-11-27: `confined` split at
+    // every blank before it removed quotes, so it judged other words than rrdtool runs. Each
+    // case was run through `rrdtool -` 1.7.2 in the Dev Container; the comment says what rrdtool
+    // did with it.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn the_words_are_those_of_rrdtools_pipe_mode() {
+        let split = |command| rrdtool_words(command).unwrap();
+        // `graph 'a b'.png` wrote the file `a b.png`.
+        assert_eq!(split("graph 'a b'.png"), ["graph", "a b.png"]);
+        // `graph a"b'c"d.png` wrote `ab'cd.png`: only the same quote closes one.
+        assert_eq!(split("graph a\"b'c\"d.png"), ["graph", "ab'cd.png"]);
+        // `graph ''x.png` wrote `x.png`; `graph ''` tried to save the PNG to an empty name.
+        assert_eq!(split("graph ''x.png"), ["graph", "x.png"]);
+        assert_eq!(split("graph '' x"), ["graph", "", "x"]);
+        // A tab belongs to its word: `graph x\ty.png` wrote `x\ty.png`.
+        assert_eq!(split("graph x\ty.png"), ["graph", "x\ty.png"]);
+        assert_eq!(split("graph \t-"), ["graph", "\t-"]);
+        // A backslash escapes nothing: `graph a\ b.png` took `b.png` for an element.
+        assert_eq!(split("graph a\\ b.png"), ["graph", "a\\", "b.png"]);
+        // Blanks at the ends go, and blanks between words part them once.
+        assert_eq!(split("\tgraph   -  \t "), ["graph", "-"]);
+        // An open quote: "ERROR: creating arguments".
+        assert!(rrdtool_words("graph 'x --start 1").is_err());
+        // rrdtool reads the line up to a NUL alone.
+        assert!(rrdtool_words("graph -\0 x").is_err());
+        // `\u{e4}graph - …` drew a graph: where C's char is signed, the ends lose every byte
+        // beyond ASCII.
+        if std::ffi::c_char::MIN != 0 {
+            assert_eq!(split("\u{e4}graph -\u{e4}"), ["graph", "-"]);
+        } else {
+            assert_eq!(split("\u{e4}graph -\u{e4}"), ["\u{e4}graph", "-\u{e4}"]);
+        }
+    }
+
+    // Lesser finding 6 of the whole-branch security review of 2026-11-27: `graph \t- …` wrote the
+    // file named a tab and a dash into the data directory, since `confined` split at the tab and
+    // saw `-`; `confined` now judges rrdtool's own words.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn confined_judges_the_words_rrdtool_runs() {
+        for allowed in [
+            "graph '-' --start 1",
+            "graph -'' --start 1",
+            "graph \"-\" --title 'a \"b\" c' --start 1",
+        ] {
+            assert_eq!(confined(allowed), Ok(()), "{allowed}");
+        }
+        for refused in [
+            "graph \t- --start 1",
+            "graph \"- x\" --start 1",
+            "graph - --title 'x --start 1",
+            "graph -\0 --start 1",
+            "graph - '--dae''mon' unix:/x",
+        ] {
+            assert!(confined(refused).is_err(), "{refused:?}");
         }
     }
 }
