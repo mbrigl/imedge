@@ -113,6 +113,7 @@ is the table a session reads.
 | [DAT-flows-only-aggregated](DAT-flows-only-aggregated.md) | Flows are kept only as aggregated measurements | flow collectors and flow data | 🟡 proposed |
 | [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) | The hub optionally runs on the PHP hub's MySQL database | the MySQL adapter of the inventory repository and the configuration source, the store setting of the hub, and the switch of the hub in MySQL mode | 🟡 proposed |
 | [DAT-metrics-stay-local](DAT-metrics-stay-local.md) | Measurements stay on the node that collects them | the measurement path from collectors to the metric store | 🟢 accepted |
+| [DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md) | Measurements stay on the node, but the sensor row of the PHP hub | the measurement path from collectors to the metric store, and what a node sends over a peer link | 🟡 proposed |
 | [OPS-actions-by-major-tag](OPS-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | .github/workflows/ | 🟡 proposed |
 | [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md) | Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end | every change and every session in this repository | 🟢 accepted |
 | [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md) | Each port has one chosen crate | the adapter crates and their dependencies | 🟡 proposed |
