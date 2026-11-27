@@ -9,8 +9,9 @@
 # text and one beside it, the values of the running host, and fictional MAC addresses of the
 # interfaces the check reads. A value of the host enters a fixture under the temporary directory
 # at run time only; a case whose value the machine does not show is skipped and named. No case's
-# output may hold the kernel release or a MAC address of the host the case puts in: a finding
-# names the kind of value, not the value.
+# output may hold a value the check read in it: the running host's kernel release, host name, and
+# processor, and the MAC address, home, and host name a case gives it. A finding names the kind of
+# value, not the value, and a failing case dumps its output with each such value masked.
 #
 # Verifies: NUC-checks-are-bash
 # Inputs: scripts/check-host-values.sh scripts/lib/ scripts/fixtures/check-host-values.txt
@@ -53,9 +54,27 @@ searched_name() {
 }
 searched_name "${host[hostname]}" || host[hostname]=""
 
-# lacks <output> <value> — whether the output does not hold the value, in any case.
+# lacks <output> <value>... — whether the output holds none of the values, in any case.
 # shellcheck disable=SC2317 # run by check
-lacks() { local out="${1,,}"; [[ "$out" != *"${2,,}"* ]]; }
+lacks() {
+  local out="${1,,}" v
+  shift
+  for v in "$@"; do [[ -z "$v" || "$out" != *"${v,,}"* ]] || return 1; done
+}
+
+# masked <output> <value>... — the output with each value, as given, in lower and in upper case,
+# written as <value of the host>, so that a failing case dumps no value of the host.
+# table_case of scripts/lib/selftest.sh, which every self-test shares, dumps what it is given.
+masked() {
+  local out="$1" v
+  shift
+  for v in "$@"; do
+    [[ -n "$v" ]] || continue
+    out="${out//"$v"/<value of the host>}" out="${out//"${v,,}"/<value of the host>}"
+    out="${out//"${v^^}"/<value of the host>}"
+  done
+  printf '%s' "$out"
+}
 
 mapfile -t lines < "$TABLE"
 skipped=()
@@ -71,15 +90,16 @@ for line in "${lines[@]}"; do
   git -C "$dir" init -q
   fixture "$dir"
   : > "$dir/README.md"
-  net="$dir/net" home=/root missing="" put=() path="$PATH"
+  net="$dir/net" home=/root missing="" path="$PATH"
+  # The values the check reads in this case: the running host's always, and those a step gives it.
+  put=("${host[kernel]}" "${host[hostname]}" "${host[cpu]}")
   while IFS= read -r step; do
     word="${step%% *}" rest="${step#* }"
     for k in "${!host[@]}"; do
       [[ "$rest" == *"{$k}"* ]] || continue
       if ((${#host[$k]} < 4)); then missing="$k"; break; fi
       rest="${rest//"{$k}"/${host[$k]}}"
-      [[ "$k" == kernel || "$k" == mac ]] && put+=("${host[$k]}")
-      [[ "$k" == mac ]] && net=/sys/class/net
+      if [[ "$k" == mac ]]; then net=/sys/class/net put+=("${host[mac]}"); fi
     done
     case "$word" in
       allow) echo "allow | $rest | a case of the self-test" >> "$dir/scripts/fixtures/check-host-values.txt" ;;
@@ -88,15 +108,17 @@ for line in "${lines[@]}"; do
         read -r key file text <<< "$rest"
         echo "finding | $key | $file | $(printf '%s' "$text" | sha256sum | cut -c1-64) | a case of the self-test" \
           >> "$dir/scripts/fixtures/check-host-values.txt" ;;
-      net) mkdir -p "$dir/net/${rest%% *}" && echo "${rest#* }" > "$dir/net/${rest%% *}/address" ;;
-      home) home="$rest" ;;
+      net)
+        mkdir -p "$dir/net/${rest%% *}" && echo "${rest#* }" > "$dir/net/${rest%% *}/address"
+        [[ "${rest#* }" == 00:00:00:00:00:00 ]] || put+=("${rest#* }") ;;
+      home) home="$rest" put+=("$rest") ;;
       hostname)
         mkdir -p "$dir/bin"
         # shellcheck disable=SC2016 # the fake's own expansions
         printf '#!/usr/bin/env bash\nif [[ "$1" == -n ]]; then echo %q; else exec %q "$@"; fi\n' \
           "$rest" "$(command -v uname)" > "$dir/bin/uname"
         chmod +x "$dir/bin/uname"
-        path="$dir/bin:$PATH" ;;
+        path="$dir/bin:$PATH" put+=("$rest") ;;
       untracked) mkdir -p "$dir/$(dirname "${rest%% *}")" && echo "${rest#* }" >> "$dir/${rest%% *}" ;;
       *)
         mkdir -p "$dir/$(dirname "$word")"
@@ -110,10 +132,8 @@ for line in "${lines[@]}"; do
     continue
   fi
   out="$(PATH="$path" HOST_VALUES_NET="$net" HOME="$home" bash "$CHECK" --root "$dir" 2>&1)"; rc=$?
-  table_case "$name" "$want" "$field" "$rc" "$out"
-  for v in "${put[@]}"; do
-    check "'$name' prints no value of the host" lacks "$out" "$v"
-  done
+  table_case "$name" "$want" "$field" "$rc" "$(masked "$out" "${put[@]}")"
+  check "'$name' prints no value of the host" lacks "$out" "${put[@]}"
 done
 
 for s in "${skipped[@]}"; do echo "skipped $s"; done
