@@ -309,30 +309,31 @@ golden path and the test pattern an agent copies from are named here.
   hub's CA issues every one, by its common name and as the peer role alone, and the link logs a
   warning; off, it is `Strict`. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
   after five seconds) and accepts them (`serve`, with a ten-second handshake, at most
-  `HANDSHAKES_AT_MOST` (64) at once, dropping a connection beyond them at once, and resting after a
-  failed accept) on tokio-rustls with the configurations of the PKI adapter, and joins a stream
-  whose TLS is up (`join`). An incoming link that claims this node, or a node `keep_connected` links
-  to, is refused. Each link reads and writes at once, so calls overlap both ways; each side sends
-  the routing message first and learns a route to each node one hop beyond the peer. A link that is
-  replaced, or whose routing exchange fails or times out, ends: its tasks stop and its connection
-  drops. So does a link whose peer sends a frame of more than `FRAME_AT_MOST` (256 MiB), refused
-  once its length arrives (`BoundedNetstringCodec` of `imedge-wire`), or reads so slowly that more
-  than `QUEUED_AT_MOST` (256 MiB) of its own messages would wait for it; the log names the peer. A
-  request whose `target` names another node goes on over its link or along a route under an id of
-  that link and comes back under its own id, or is answered with -32004; only a peer with the peer
-  role has its requests passed on, and never back over the link they came from. At most
-  `PASSED_ON_AT_MOST` (256) passed-on requests wait for their response at once, the reserved peers
-  with `RESERVED_PASSED_ON` (64) of their own first, and the messages passed on wait in a share of
-  each link's queue of their own: a request or notification enters it only up to
-  `PASSED_ON_QUEUED_AT_MOST` (64 MiB), an answer up to `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (256 MiB).
-  A request beyond either bound is refused with -32005 (`PASSING_ON_BUSY`), an answer beyond it
-  replaced by that refusal, and a notification dropped, so that no peer ends a link to another node
-  by what it has passed on, nor takes the room of the node's own messages. A request for the node
-  itself, or for a node it answers for (`Mesh::answer_for`, its metric stores), reaches `Methods`
-  with its `target` unchanged, on a thread of the blocking pool, so that a slow method holds up no
-  other call. At most `HANDLERS_AT_MOST` (32) run at once; a call beyond them is refused as busy.
-  The reserved peers, the node's own hub, have `RESERVED_HANDLERS` (8) of their own first. `Methods`
-  check the role of the namespace first and refuse with
+  `HANDSHAKES_AT_MOST` (64) at once and `HANDSHAKES_PER_ADDRESS_AT_MOST` (8) of one source address,
+  dropping a connection beyond them at once, and resting after a failed accept) on tokio-rustls with
+  the configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming
+  link that claims this node, or a node `keep_connected` links to, is refused. Each link reads and
+  writes at once, so calls overlap both ways; each side sends the routing message first and learns a
+  route to each node one hop beyond the peer. A link that is replaced, or whose routing exchange
+  fails or times out, ends: its tasks stop and its connection drops. So does a link whose peer sends
+  a frame of more than `FRAME_AT_MOST` (256 MiB), refused once its length arrives
+  (`BoundedNetstringCodec` of `imedge-wire`), or reads so slowly that more than `QUEUED_AT_MOST`
+  (256 MiB) of its own messages would wait for it; the log names the peer. A request whose `target`
+  names another node goes on over its link or along a route under an id of that link and comes back
+  under its own id, or is answered with -32004; only a peer with the peer role has its requests
+  passed on, and never back over the link they came from. At most `PASSED_ON_AT_MOST` (256)
+  passed-on requests wait for their response at once, the reserved peers with `RESERVED_PASSED_ON`
+  (64) of their own first, and the messages passed on wait in a share of each link's queue of their
+  own: a request or notification enters it only up to `PASSED_ON_QUEUED_AT_MOST` (64 MiB), an answer
+  up to `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (256 MiB). A request beyond either bound is refused with
+  -32005 (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification
+  dropped, so that no peer ends a link to another node by what it has passed on, nor takes the room
+  of the node's own messages. A request for the node itself, or for a node it answers for
+  (`Mesh::answer_for`, its metric stores), reaches `Methods` with its `target` unchanged, on a
+  thread of the blocking pool, so that a slow method holds up no other call. At most
+  `HANDLERS_AT_MOST` (32) run at once; a call beyond them is refused as busy. The reserved peers,
+  the node's own hub, have `RESERVED_HANDLERS` (8) of their own first. `Methods` check the role of
+  the namespace first and refuse with
   -32003. They then apply the access class the namespace declares for the method
   (`Namespace::classes`): a method it does not name, or a local one, is not found, and one of the
   class `OwnHubs` is refused with -32003 to every peer but the node's own hubs, which `Methods`

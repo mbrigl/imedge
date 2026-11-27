@@ -24,6 +24,7 @@
 //! `schema/php-hub/mesh-protocol.md`.
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
@@ -115,6 +116,12 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// serve a mesh that links again all at once, and keep an unauthenticated client of the network
 /// to 64 descriptors, under the default soft limit of 1024.
 pub const HANDSHAKES_AT_MOST: usize = 64;
+
+/// How many of the [`HANDSHAKES_AT_MOST`] one source address may run at once, so that a single
+/// host cannot keep every incoming link out by holding all of them. A PHP node opens one link at
+/// a time, and the nodes behind one address translator, a few; eight leave room for them and
+/// take eight hosts to fill the listener.
+pub const HANDSHAKES_PER_ADDRESS_AT_MOST: usize = 8;
 
 /// How long a new link waits for the answer to its routing message.
 pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
@@ -632,6 +639,49 @@ enum Share {
     PassedOn(usize),
 }
 
+/// A TLS handshake a listener runs: it holds a permit of [`HANDSHAKES_AT_MOST`] and counts
+/// toward the [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of its source address until it is dropped. The
+/// count of each address holds as many entries as handshakes run, at most
+/// [`HANDSHAKES_AT_MOST`].
+struct Handshake {
+    by_address: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    address: IpAddr,
+    _all: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl Handshake {
+    /// Starts a handshake from `address`, unless that address runs its bound already.
+    fn start(
+        by_address: &Arc<Mutex<HashMap<IpAddr, usize>>>,
+        address: IpAddr,
+        all: tokio::sync::OwnedSemaphorePermit,
+    ) -> Option<Self> {
+        let mut counts = lock(by_address);
+        let running = counts.entry(address).or_insert(0);
+        if *running >= HANDSHAKES_PER_ADDRESS_AT_MOST {
+            return None;
+        }
+        *running += 1;
+        Some(Handshake {
+            by_address: by_address.clone(),
+            address,
+            _all: all,
+        })
+    }
+}
+
+impl Drop for Handshake {
+    fn drop(&mut self) {
+        let mut counts = lock(&self.by_address);
+        if let Some(running) = counts.get_mut(&self.address) {
+            *running -= 1;
+            if *running == 0 {
+                counts.remove(&self.address);
+            }
+        }
+    }
+}
+
 /// Why a frame did not enter a link's queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unqueued {
@@ -794,14 +844,16 @@ impl Mesh {
 
     /// Accepts links on `listener` until the task is dropped, each on a task of its own. A
     /// failed accept is logged and the listener goes on after a short rest. At most
-    /// [`HANDSHAKES_AT_MOST`] connections run their TLS handshake at once; one beyond them is
-    /// dropped at once, and the log says so once until a handshake starts again.
+    /// [`HANDSHAKES_AT_MOST`] connections run their TLS handshake at once, and at most
+    /// [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of one source address; one beyond them is dropped at
+    /// once, and the log says so once until a handshake starts again.
     ///
     /// # Errors
     /// When the node has no TLS.
     pub async fn serve(&self, listener: TcpListener) -> std::io::Result<()> {
         let acceptor = TlsAcceptor::from(self.tls()?.server.clone());
         let handshakes = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
+        let by_address = Arc::new(Mutex::new(HashMap::new()));
         let mut refusing = false;
         loop {
             let (tcp, address) = match listener.accept().await {
@@ -812,11 +864,17 @@ impl Mesh {
                     continue;
                 }
             };
-            let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
+            let handshake = handshakes
+                .clone()
+                .try_acquire_owned()
+                .ok()
+                .and_then(|all| Handshake::start(&by_address, address.ip(), all));
+            let Some(handshake) = handshake else {
                 if !refusing {
                     eprintln!(
                         "<4>imedge: a peer link listener drops connections: \
-                         {HANDSHAKES_AT_MOST} handshakes run, the first refused from {address}"
+                         {HANDSHAKES_AT_MOST} handshakes run, or {HANDSHAKES_PER_ADDRESS_AT_MOST} \
+                         from one address; the first refused from {address}"
                     );
                     refusing = true;
                 }
