@@ -67,3 +67,6 @@ None.
 
 The golden path's tests cite this ADR with a `Verifies:` marker. The rule `docs/check-lists` of
 `scripts/check-docs.sh` holds the build job, the local runner, and the required checks together.
+
+**Not yet enforced:** clause 12. No workflow runs cargo-mutants yet. A follow-up adds the weekly
+schedule.
