@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,7 +14,7 @@ use imedge_domain::StreamPosition;
 use imedge_domain::discovery::{Seed, label};
 use uuid::Uuid;
 
-use crate::ports::{DiscoveryPort, Pacing, Sweep, SweepProgress};
+use crate::ports::{DiscoveryPort, Pacing, Sweep, SweepProgress, SweepState};
 use crate::snmp::{Secret, SnmpCredential, SnmpValue, VarBind};
 use crate::targets::KnownTargets;
 
@@ -34,6 +35,18 @@ pub const BLOCK_MOST: Duration = Duration::from_secs(60);
 
 /// The most entries the stream of a job keeps, as the PHP node's `MAXLEN ~ 1000`.
 const STREAM_ENTRIES: usize = 1_000;
+
+/// The most candidates a job keeps: every host of a /16, the largest network a seed of one site
+/// sweeps densely. The sweep hands on only answers to its own requests, so a job holds one
+/// candidate per address that answered, and the bound holds the memory of a seed of millions of
+/// addresses to some tens of megabytes; a further device that answers is dropped and told once.
+const CANDIDATES_PER_JOB: usize = 65_536;
+
+/// The most jobs the node holds: each holds two threads while it runs and up to
+/// [`CANDIDATES_PER_JOB`] candidates until it is deleted, and an operator runs one job at a time,
+/// so 16 leave room for several operators. A job beyond them takes the place of the oldest that
+/// has ended, and is refused while all of them run.
+const JOBS: usize = 16;
 
 /// A device that answered a discovery job.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +71,8 @@ pub enum DiscoveryError {
     NoCredential(Uuid),
     #[error("{0} is not an IpListGenerator")]
     Generator(String),
+    #[error("{0} discovery jobs run already")]
+    TooManyJobs(usize),
     #[error("{0}")]
     Sweep(std::io::Error),
 }
@@ -84,6 +99,8 @@ struct Found {
     candidates: BTreeMap<String, Candidate>,
     stream: VecDeque<(StreamPosition, Candidate)>,
     last: StreamPosition,
+    /// Whether a device was dropped at [`CANDIDATES_PER_JOB`], which is told once.
+    dropped: bool,
 }
 
 /// What a job found, and the condition its readers wait on for more.
@@ -92,6 +109,8 @@ type Shared = Arc<(Mutex<Found>, Condvar)>;
 struct Job {
     sweep: Arc<dyn Sweep>,
     found: Shared,
+    /// When it started, in the order of the node's jobs.
+    started: u64,
 }
 
 /// The discovery jobs of the node.
@@ -100,6 +119,8 @@ pub struct Discovery {
     known: Arc<KnownTargets>,
     pacing: Pacing,
     jobs: Mutex<BTreeMap<u32, Job>>,
+    /// The jobs started so far, which orders them.
+    started: std::sync::atomic::AtomicU64,
     /// Notified when a job starts or goes, for a reader that waits for a job not known yet.
     jobs_changed: Condvar,
 }
@@ -111,6 +132,7 @@ impl Discovery {
             known,
             pacing,
             jobs: Mutex::new(BTreeMap::new()),
+            started: std::sync::atomic::AtomicU64::new(0),
             jobs_changed: Condvar::new(),
         }
     }
@@ -120,8 +142,12 @@ impl Discovery {
     /// the community of an SNMPv1 or SNMPv2c credential, the user of an SNMPv3 one, as the PHP
     /// node sends it.
     ///
+    /// The node holds at most [`JOBS`] jobs: where it holds as many, the oldest that has ended
+    /// goes with its candidates.
+    ///
     /// # Errors
-    /// When the credential is unknown, the generator is not the seed's, or no sweep can start.
+    /// When the credential is unknown, the generator is not the seed's, [`JOBS`] jobs run, or no
+    /// sweep can start.
     pub fn scan(
         &self,
         credential: Uuid,
@@ -151,6 +177,19 @@ impl Discovery {
             };
             let (held, arrived) = &*into;
             let mut found = held.lock().unwrap_or_else(PoisonError::into_inner);
+            if found.candidates.len() >= CANDIDATES_PER_JOB
+                && !found.candidates.contains_key(&candidate.peer)
+            {
+                if !found.dropped {
+                    eprintln!(
+                        "<4>imedge: a discovery job keeps {CANDIDATES_PER_JOB} candidates at most \
+                         and drops {} and further devices that answer",
+                        candidate.peer
+                    );
+                    found.dropped = true;
+                }
+                return;
+            }
             let position = found.last.next(now_ms()).unwrap_or(found.last);
             found.last = position;
             found
@@ -163,12 +202,39 @@ impl Discovery {
             arrived.notify_all();
         });
         let addresses = Box::new(Seed::new(seed).map(|a| a.map_err(|e| e.to_string())));
+        // Under the lock, so that no two jobs started at once take the same room.
+        let mut jobs = self.lock();
+        if jobs.len() >= JOBS {
+            let oldest_ended = jobs
+                .iter()
+                .filter(|(_, job)| {
+                    !matches!(
+                        job.sweep.progress().state,
+                        SweepState::Pending | SweepState::Running
+                    )
+                })
+                .min_by_key(|(_, job)| job.started)
+                .map(|(id, _)| *id);
+            let Some(oldest_ended) = oldest_ended else {
+                return Err(DiscoveryError::TooManyJobs(jobs.len()));
+            };
+            jobs.remove(&oldest_ended);
+        }
         let sweep = self
             .port
             .sweep(&community, addresses, self.pacing, answered)
             .map_err(DiscoveryError::Sweep)?;
         let id = sweep.id();
-        self.lock().insert(id, Job { sweep, found });
+        let started = self.started.fetch_add(1, Ordering::Relaxed);
+        jobs.insert(
+            id,
+            Job {
+                sweep,
+                found,
+                started,
+            },
+        );
+        drop(jobs);
         self.jobs_changed.notify_all();
         Ok(id)
     }
@@ -306,11 +372,11 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use std::net::IpAddr;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     use super::*;
     use crate::inventory::tests::MemoryStore;
-    use crate::ports::{Answered, SweepAddress, SweepState};
+    use crate::ports::{Answered, SweepAddress};
     use crate::snmp::Oid;
     use crate::targets::NamedCredential;
 
@@ -444,6 +510,124 @@ mod tests {
             format!("Got no credential for {unknown}")
         );
         assert!(discovery.scan(CREDENTIAL, "Acme\\Generator", "x").is_err());
+    }
+
+    /// A sweep with a number of its own that runs until it is stopped, or has ended at once.
+    struct Numbered {
+        id: u32,
+        running: AtomicBool,
+    }
+
+    impl Sweep for Numbered {
+        fn id(&self) -> u32 {
+            self.id
+        }
+        fn progress(&self) -> SweepProgress {
+            SweepProgress {
+                state: if self.running.load(Ordering::Acquire) {
+                    SweepState::Running
+                } else {
+                    SweepState::Finished
+                },
+                started_ms: Some(1),
+                ended_ms: None,
+                duration_ms: 0,
+                sent: 0,
+                bytes: 0,
+            }
+        }
+        fn stop(&self) -> bool {
+            self.running.swap(false, Ordering::AcqRel)
+        }
+    }
+
+    /// Sweeps numbered from 1 that run, or have ended at once, and whose answers come from
+    /// `answers` distinct peers.
+    struct Numbering {
+        next: std::sync::atomic::AtomicU32,
+        running: bool,
+        answers: u32,
+    }
+
+    impl DiscoveryPort for Numbering {
+        fn sweep(
+            &self,
+            _: &Secret,
+            _: Box<dyn Iterator<Item = SweepAddress> + Send>,
+            _: Pacing,
+            answered: Answered,
+        ) -> std::io::Result<Arc<dyn Sweep>> {
+            for n in 0..self.answers {
+                answered(SocketAddr::from((n.to_be_bytes(), 161)), Vec::new());
+            }
+            Ok(Arc::new(Numbered {
+                id: self.next.fetch_add(1, Ordering::Relaxed) + 1,
+                running: AtomicBool::new(self.running),
+            }))
+        }
+    }
+
+    fn discovery_on(port: Numbering) -> Discovery {
+        let known = discovery().known;
+        Discovery::new(Arc::new(port), known, PHP_PACING)
+    }
+
+    fn scan(discovery: &Discovery) -> Result<u32, DiscoveryError> {
+        discovery.scan(
+            CREDENTIAL,
+            imedge_domain::discovery::NEDI_SEED_GENERATOR,
+            "192.0.2.1",
+        )
+    }
+
+    // The branch review of 2026-11-27: a job keeps at most CANDIDATES_PER_JOB candidates; a
+    // further device that answers is dropped.
+    #[test]
+    fn a_job_keeps_at_most_its_bound_of_candidates() {
+        let answers = u32::try_from(CANDIDATES_PER_JOB).unwrap() + 1;
+        let discovery = discovery_on(Numbering {
+            next: Default::default(),
+            running: false,
+            answers,
+        });
+        let id = scan(&discovery).unwrap();
+        assert_eq!(discovery.results(id).len(), CANDIDATES_PER_JOB);
+        assert_eq!(discovery.jobs()[0].1.results, CANDIDATES_PER_JOB);
+    }
+
+    // The branch review of 2026-11-27: the node holds at most JOBS jobs. A job beyond them
+    // takes the place of the oldest that has ended, and is refused while all of them run.
+    #[test]
+    fn the_node_holds_at_most_its_bound_of_jobs() {
+        let ended = discovery_on(Numbering {
+            next: Default::default(),
+            running: false,
+            answers: 0,
+        });
+        for _ in 0..=JOBS {
+            scan(&ended).unwrap();
+        }
+        let ids: Vec<u32> = ended.jobs().into_iter().map(|(id, _)| id).collect();
+        let expected: Vec<u32> = (2..=u32::try_from(JOBS).unwrap() + 1).collect();
+        assert_eq!(ids, expected, "the oldest ended job made room");
+        let running = discovery_on(Numbering {
+            next: Default::default(),
+            running: true,
+            answers: 0,
+        });
+        for _ in 0..JOBS {
+            scan(&running).unwrap();
+        }
+        let refused = scan(&running).unwrap_err();
+        assert!(
+            matches!(refused, DiscoveryError::TooManyJobs(JOBS)),
+            "{refused}"
+        );
+        assert_eq!(running.jobs().len(), JOBS);
+        assert!(running.stop(1));
+        // The refused job started no sweep, so the next takes the next number.
+        assert_eq!(scan(&running).unwrap(), u32::try_from(JOBS).unwrap() + 1);
+        assert!(running.jobs().iter().all(|(id, _)| *id != 1));
     }
 
     // The review of ticket 12: a reader may ask to wait any time without a panic and waits
