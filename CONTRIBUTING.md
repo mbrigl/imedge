@@ -69,6 +69,8 @@ scripts/lib/          # what the scripts share: the bash floor (bash.sh), the AD
                       # self-tests (selftest.sh), the ticket path (ticket.sh), the files the
                       # hooks' blob list pins (pin.sh)
 scripts/fixtures/     # the cases of a check as a table, which its self-test reads
+scripts/check-host-values.sh # no path of the Dev Container and no value of the host in the
+                      # tracked test data; its table names where it searches and what it lets stand
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
 Cargo.toml            # the Rust workspace (ARC-hexagonal-ports-adapters); Cargo.lock pins it

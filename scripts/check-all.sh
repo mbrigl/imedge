@@ -173,6 +173,10 @@ run "Drop script self-test" scripts/test-drop-merged-branch.sh
 # repositories, the same script compares it with them.
 run "PHP hub schema self-test" scripts/test-check-php-hub-schema.sh
 run "PHP hub schema" scripts/check-php-hub-schema.sh
+# The tracked test data holds no value of the host it was made on: no path of the Dev
+# Container, no host name, kernel, processor, or MAC address of the machine the check runs on.
+run "Host values self-test" scripts/test-check-host-values.sh
+run "Host values" scripts/check-host-values.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh
