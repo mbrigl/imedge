@@ -48,6 +48,11 @@ const CANDIDATES_PER_JOB: usize = 65_536;
 /// has ended, and is refused while all of them run.
 const JOBS: usize = 16;
 
+/// The most bytes a label keeps of sysName and of sysDescr each: both are a `DisplayString`,
+/// `SIZE (0..255)` (RFC 2579, RFC 3418), so a device that sends more says more than the MIB
+/// allows.
+const DISPLAY_STRING_BYTES: usize = 255;
+
 /// A device that answered a discovery job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
@@ -143,7 +148,7 @@ impl Discovery {
     /// node sends it.
     ///
     /// The node holds at most [`JOBS`] jobs: where it holds as many, the oldest that has ended
-    /// goes with its candidates.
+    /// goes with its candidates once the new job's sweep has started.
     ///
     /// # Errors
     /// When the credential is unknown, the generator is not the seed's, [`JOBS`] jobs run, or no
@@ -204,6 +209,7 @@ impl Discovery {
         let addresses = Box::new(Seed::new(seed).map(|a| a.map_err(|e| e.to_string())));
         // Under the lock, so that no two jobs started at once take the same room.
         let mut jobs = self.lock();
+        let mut making_room = None;
         if jobs.len() >= JOBS {
             let oldest_ended = jobs
                 .iter()
@@ -218,13 +224,20 @@ impl Discovery {
             let Some(oldest_ended) = oldest_ended else {
                 return Err(DiscoveryError::TooManyJobs(jobs.len()));
             };
-            jobs.remove(&oldest_ended);
+            making_room = Some(oldest_ended);
         }
         let sweep = self
             .port
             .sweep(&community, addresses, self.pacing, answered)
             .map_err(DiscoveryError::Sweep)?;
         let id = sweep.id();
+        // Only a sweep that started takes the place of an ended job; one that takes the number of
+        // a job it replaces needs no further place.
+        if let Some(oldest_ended) = making_room
+            && !jobs.contains_key(&id)
+        {
+            jobs.remove(&oldest_ended);
+        }
         let started = self.started.fetch_add(1, Ordering::Relaxed);
         jobs.insert(
             id,
@@ -347,12 +360,19 @@ fn status(job: &Job) -> JobStatus {
     }
 }
 
-/// The label of an answer, from its sysName and sysDescr.
+/// The label of an answer, from its sysName and sysDescr, each cut to [`DISPLAY_STRING_BYTES`]
+/// at a character boundary.
 fn label_of(bindings: &[VarBind]) -> String {
     let text = |arcs: &[u32]| {
         bindings.iter().find_map(|b| match &b.value {
             SnmpValue::OctetString(text) if b.oid.arcs() == arcs => {
-                Some(String::from_utf8_lossy(text).into_owned())
+                let mut text = String::from_utf8_lossy(text).into_owned();
+                let mut end = text.len().min(DISPLAY_STRING_BYTES);
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                Some(text)
             }
             _ => None,
         })
@@ -547,6 +567,8 @@ mod tests {
         next: std::sync::atomic::AtomicU32,
         running: bool,
         answers: u32,
+        /// Whether a sweep fails to start.
+        failing: AtomicBool,
     }
 
     impl DiscoveryPort for Numbering {
@@ -557,6 +579,9 @@ mod tests {
             _: Pacing,
             answered: Answered,
         ) -> std::io::Result<Arc<dyn Sweep>> {
+            if self.failing.load(Ordering::Acquire) {
+                return Err(std::io::Error::other("no socket"));
+            }
             for n in 0..self.answers {
                 answered(SocketAddr::from((n.to_be_bytes(), 161)), Vec::new());
             }
@@ -580,6 +605,43 @@ mod tests {
         )
     }
 
+    // The review of group B: a failed sweep costs no ended job its place.
+    #[test]
+    fn a_job_whose_sweep_fails_takes_no_place() {
+        let port = Arc::new(Numbering {
+            next: Default::default(),
+            running: false,
+            answers: 0,
+            failing: AtomicBool::new(false),
+        });
+        let ended = Discovery::new(port.clone(), discovery().known, PHP_PACING);
+        for _ in 0..JOBS {
+            scan(&ended).unwrap();
+        }
+        let before: Vec<u32> = ended.jobs().into_iter().map(|(id, _)| id).collect();
+        port.failing.store(true, Ordering::Release);
+        assert!(matches!(scan(&ended), Err(DiscoveryError::Sweep(_))));
+        let after: Vec<u32> = ended.jobs().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(after, before);
+    }
+
+    // The review of group B: sysName and sysDescr are DisplayStrings of 255 bytes at most, and
+    // a label keeps no more of either, cut at a character boundary.
+    #[test]
+    fn a_label_keeps_at_most_255_bytes_of_each_field() {
+        let bind = |arcs: Vec<u32>, text: String| VarBind {
+            oid: Oid::new(arcs),
+            value: SnmpValue::OctetString(text.into_bytes()),
+        };
+        let label = label_of(&[
+            bind(vec![1, 3, 6, 1, 2, 1, 1, 5, 0], "ä".repeat(200)),
+            bind(vec![1, 3, 6, 1, 2, 1, 1, 1, 0], "d".repeat(300)),
+        ]);
+        let (name, descr) = label.split_once(": ").unwrap();
+        assert_eq!(name, "ä".repeat(127));
+        assert_eq!(descr, "d".repeat(DISPLAY_STRING_BYTES));
+    }
+
     // The branch review of 2026-11-27: a job keeps at most CANDIDATES_PER_JOB candidates; a
     // further device that answers is dropped.
     #[test]
@@ -589,6 +651,7 @@ mod tests {
             next: Default::default(),
             running: false,
             answers,
+            failing: AtomicBool::new(false),
         });
         let id = scan(&discovery).unwrap();
         assert_eq!(discovery.results(id).len(), CANDIDATES_PER_JOB);
@@ -603,6 +666,7 @@ mod tests {
             next: Default::default(),
             running: false,
             answers: 0,
+            failing: AtomicBool::new(false),
         });
         for _ in 0..=JOBS {
             scan(&ended).unwrap();
@@ -614,6 +678,7 @@ mod tests {
             next: Default::default(),
             running: true,
             answers: 0,
+            failing: AtomicBool::new(false),
         });
         for _ in 0..JOBS {
             scan(&running).unwrap();
