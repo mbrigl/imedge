@@ -14,10 +14,14 @@
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
 # and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
-# and each case writes its files anew, so clippy checks again only that crate. These cases compile:
-# the copy builds into the target directory CARGO_TARGET_DIR names, else this repository's, so that
-# the crates of the lock file compile once. Their cargo stops the build that follows the lints. Two
-# cases hold the line each step prints when it ends, with the whole seconds it ran.
+# and each case writes its files anew, so clippy checks again only that crate. These cases compile,
+# into a target directory of this run alone inside the one CARGO_TARGET_DIR names, else inside this
+# repository's, removed at the end. Cargo names the units of a path crate by its path below the
+# workspace root, so a copy that shared a target directory with another copy, or with the
+# repository itself, would share their units: a crate another copy checked after this copy last
+# wrote it counts as fresh, and cargo replays that copy's diagnostics instead of linting this one.
+# Their cargo stops the build that follows the lints. Two cases hold the line each step prints when
+# it ends, with the whole seconds it ran.
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-device-access-read-only
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
@@ -31,6 +35,13 @@ set -uo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-build.sh"
+
+# The target directory of this run alone; see the header.
+target_base="${CARGO_TARGET_DIR:-$ROOT/target}"
+mkdir -p "$target_base"
+own_target="$(mktemp -d "$target_base/self-test-check-build.XXXXXX")"
+trap 'rm -rf "$work" "$own_target"' EXIT
+export CARGO_TARGET_DIR="$own_target"
 
 # workspace <name> — a copy of the files of the workspace that git tracks or would track, printed
 # as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds.
@@ -179,7 +190,6 @@ bounds_tree() {
   } > "$crate/tests/queue.rs"
 }
 
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 mkdir -p "$work/bounds-bin"
 cat > "$work/bounds-bin/cargo" << FAKE
 #!/usr/bin/env bash
