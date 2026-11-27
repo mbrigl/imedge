@@ -298,6 +298,9 @@ struct Walk {
     /// The columns not finished yet, by their position, with the object to continue after.
     next: Vec<(usize, Oid)>,
     found: Vec<VarBind>,
+    /// The rows taken of each column, by its position, counted as they come, so that a round
+    /// costs its answer, not every row found before.
+    taken: Vec<usize>,
     failed: bool,
     /// Whether a column ended before its end: at its row limit, at a binding that does not
     /// advance, or with no binding in an answer; its rows are kept, but they are not the whole
@@ -305,6 +308,9 @@ struct Walk {
     cut: bool,
     /// The rows one getBulk request asks for.
     rows: u32,
+    /// The bindings looked at so far, which a test bounds.
+    #[cfg(test)]
+    examined: usize,
 }
 
 impl Walk {
@@ -314,9 +320,12 @@ impl Walk {
             target,
             next: columns.iter().cloned().enumerate().collect(),
             found: Vec::new(),
+            taken: vec![0; columns.len()],
             failed: false,
             cut: false,
             rows,
+            #[cfg(test)]
+            examined: 0,
         }
     }
 
@@ -331,6 +340,10 @@ impl Walk {
             let mut last = after.clone();
             let mut open = true;
             for binding in bindings.iter().skip(slot).step_by(width) {
+                #[cfg(test)]
+                {
+                    self.examined += 1;
+                }
                 let inside = binding.oid.starts_with(column) && binding.oid != *column;
                 if !inside || binding.oid <= last || binding.value == SnmpValue::EndOfMibView {
                     self.cut |=
@@ -340,16 +353,12 @@ impl Walk {
                 }
                 last = binding.oid.clone();
                 self.found.push(binding.clone());
+                self.taken[*position] += 1;
             }
-            let rows = self
-                .found
-                .iter()
-                .filter(|b| b.oid.starts_with(column))
-                .count();
             if !open {
                 continue;
             }
-            if last != *after && rows < ROWS_PER_COLUMN {
+            if last != *after && self.taken[*position] < ROWS_PER_COLUMN {
                 next.push((*position, last));
             } else {
                 self.cut = true;
@@ -1197,6 +1206,65 @@ mod tests {
         let answers = collector.poll_answered(&table, &[target]).unwrap();
         assert_eq!(answers[0].1, Answer::Partial);
         assert_eq!(answers[0].0.len(), ROWS_PER_COLUMN);
+    }
+
+    /// The answer of a getBulk request for `rows` rows after each column's object in `next`, from
+    /// a table of `width` columns and `height` rows, row by row.
+    fn rows_after(next: &[(usize, Oid)], columns: &[Oid], rows: u32, height: u32) -> Vec<VarBind> {
+        let mut answer = Vec::new();
+        for step in 1..=rows {
+            for (position, after) in next {
+                let column = &columns[*position];
+                let row = if after == column {
+                    step
+                } else {
+                    after.arcs().last().unwrap() + step
+                };
+                answer.push(if row <= height {
+                    VarBind {
+                        oid: Oid::new([column.arcs(), &[row]].concat()),
+                        value: SnmpValue::Integer(1),
+                    }
+                } else {
+                    VarBind {
+                        oid: oid("1.3.6.1.2.1.4.1.0"),
+                        value: SnmpValue::Integer(1),
+                    }
+                });
+            }
+        }
+        answer
+    }
+
+    // The branch review of 2026-11-27: a walk looks at each binding of an answer a bounded number
+    // of times, so its work grows with the rows it takes, not with the rows times its rounds.
+    #[test]
+    fn a_walk_looks_at_each_binding_a_bounded_number_of_times() {
+        let columns: Vec<Oid> = (1..=5)
+            .map(|c| Oid::new(vec![1, 3, 6, 1, 2, 1, 2, 2, 1, c]))
+            .collect();
+        let (rows, height) = (10, 2_000);
+        let target = SnmpTarget {
+            address: "127.0.0.1:1161".parse().unwrap(),
+            credential: Arc::new(SnmpCredential::V2c {
+                community: Secret::new("public"),
+            }),
+            timeout: None,
+        };
+        let mut walk = Walk::new(0, target, &columns, rows);
+        let mut answered = 0;
+        while !walk.next.is_empty() {
+            let answer = rows_after(&walk.next, &columns, rows, height);
+            answered += answer.len();
+            walk.advance(&columns, &answer);
+        }
+        assert!(!walk.cut && !walk.failed);
+        assert_eq!(walk.found.len(), 5 * height as usize);
+        assert!(
+            walk.examined <= answered,
+            "looked at {} bindings of {answered} answered",
+            walk.examined
+        );
     }
 
     /// A FortiGate with the VDOMs root and LAB, each with a BGP peer of its own: FortiOS takes
