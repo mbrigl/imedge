@@ -9,6 +9,7 @@
 //! `devcontainer-snmpd` is the agent of net-snmp 5.9.4 in the Dev Container, with the bgpd of FRR
 //! 10.3 attached over AgentX and in session with a second one (`tools/walks/lab.sh`), captured on
 //! 2026-11-25: a device of the family `linux-net-snmp`.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::Path;
 use std::time::SystemTime;

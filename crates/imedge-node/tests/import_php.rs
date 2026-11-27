@@ -13,6 +13,7 @@
 //! names: `.imedge/node.json`, the links under `.imedge/features-enabled/`, the settings under
 //! `.imedge/feature/`, the metric store's `.icinga-metrics/metric-store.json`, and `IMEDGE_SOCKET`
 //! in an environment file of the unit. Its values are made up for this test.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

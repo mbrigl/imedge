@@ -7,6 +7,7 @@
 //!
 //! The tests need redis-server, rrdcached, and rrdtool on the `PATH`, which the Dev Container and
 //! CI install. Without them they check nothing and say so, but in CI (`CI` set) they fail.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

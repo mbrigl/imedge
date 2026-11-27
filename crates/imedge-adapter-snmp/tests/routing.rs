@@ -10,6 +10,7 @@
 //! (2026-11-22); a real FRR has not been read, and the ticket of real device walks reads two FRR
 //! containers once the Dev Container runs a container engine. The contexts of VRFs are asked over
 //! SNMPv3 context names, as the node asks them.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

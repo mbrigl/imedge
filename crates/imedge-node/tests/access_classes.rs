@@ -15,6 +15,7 @@
 //!   composition root held it before the classes replaced them, and the local methods beside
 //!   them. A method that changes its class, or a new method, fails the test until a reviewer
 //!   writes it into the table.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 

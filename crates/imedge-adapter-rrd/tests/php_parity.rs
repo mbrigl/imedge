@@ -13,6 +13,7 @@
 //!
 //! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the RRD files of the metric
 //! store, recorded at a running PHP node.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

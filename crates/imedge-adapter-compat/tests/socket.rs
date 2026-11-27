@@ -1,6 +1,7 @@
 //! The compat RPC on a real local socket, with a management port that answers from a table:
 //! the routing by target, the answers of the PHP node, the methods of the namespace `node` held
 //! to the compatibility contract, and the calls passed on to other nodes.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

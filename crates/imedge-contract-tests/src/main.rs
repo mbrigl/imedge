@@ -7,6 +7,7 @@
 //! `deviates` where it gets it. With `--targeted` only the cases whose request names a target
 //! run, for a socket that passes them on to the node under test, such as a hub's. `record`
 //! writes the answers into the case files instead.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -2,6 +2,7 @@
 //! switches a PHP edge node to this node, keeps the PHP node's certificate commands for the
 //! node's own key and certificates, and calls a method of a running node over its local socket,
 //! as the PHP node's `rpc` command does.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;

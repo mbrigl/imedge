@@ -6,6 +6,7 @@
 //! `NodeCertificates` of the application crate (`names`), and builds the mutual TLS of the peer
 //! links, with the identity check of a policy (`tls`). Which CAs a link trusts and which policy it
 //! applies are for the adapter of the mesh, joined in the composition root.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod names;
 #[cfg(feature = "testing")]

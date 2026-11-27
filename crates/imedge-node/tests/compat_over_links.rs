@@ -8,6 +8,7 @@
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespaces `node`,
 //! `metrics`, `rrd`, and `metricStore`, the routing of a request by its target, and the worker
 //! processes a node names in its routing answer.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

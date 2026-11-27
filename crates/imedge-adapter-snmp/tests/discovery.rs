@@ -1,5 +1,6 @@
 //! The sweep of discovery against the agent of async-snmp, in process: the answer of a device is
 //! handed on with its bindings, and the sweep keeps the pace it is given.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

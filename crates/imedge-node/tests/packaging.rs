@@ -4,6 +4,7 @@
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, and socket directory of the
 //! PHP node's package.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

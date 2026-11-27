@@ -9,6 +9,7 @@
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the netstring framing and the JSON-RPC
 //! messages of the node's control socket and peer links, rebuilt from the description.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod codec;
 pub mod jsonrpc;

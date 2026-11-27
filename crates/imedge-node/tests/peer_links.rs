@@ -6,6 +6,7 @@
 //! ARC-php-hub-rows-in-adapter §3, §4).
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the certificates of the PHP node's CA.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::sync::Arc;
 use std::time::Duration;

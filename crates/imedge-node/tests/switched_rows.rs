@@ -8,6 +8,7 @@
 //! The PHP node's rows are those it wrote from the recorded walk `switch`; the device then
 //! answers as the walk `switch-changed`, in which the location changes, an interface goes down,
 //! and another disappears.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;

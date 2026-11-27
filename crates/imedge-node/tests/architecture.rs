@@ -20,6 +20,7 @@
 //!   pieces, or a column, escapes it.
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::{BTreeSet, HashMap};
 use std::process::Command;

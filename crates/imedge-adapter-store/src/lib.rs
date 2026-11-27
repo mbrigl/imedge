@@ -13,6 +13,7 @@
 //! - `meta`: the version of the format, and the position every later entry must lie above;
 //! - `pins`: by target, the names of the scenarios of the variants pinned to it, as JSON;
 //! - `unconfirmed`: the keys of the records adopted unconfirmed that no poll has yielded yet.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;
 use std::path::Path;

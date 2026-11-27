@@ -1,5 +1,6 @@
 //! The node as an operator runs it with a scenario: configured with a TCP scenario, the edge node
 //! polls the target on the scheduler and reports to the journal when the target starts answering.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;

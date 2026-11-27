@@ -12,6 +12,7 @@
 //! control socket methods `node.connect` and the `target` of a request, and the calls of a peer
 //! link.
 //! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's first calls to a node.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

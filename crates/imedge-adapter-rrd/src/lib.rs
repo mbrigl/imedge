@@ -4,6 +4,7 @@
 //! RRD files, and runs rrdtool as an external program for graphs. No C library is linked
 //! (SEC-no-system-libraries). The files keep the layout of the PHP node's metric store
 //! (API-mixed-operation-compatible §8), so a Rust node writes into them in place.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod daemon;
 mod info;

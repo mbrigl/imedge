@@ -1,6 +1,7 @@
 //! The state store in redb against its port (DAT-embedded-store-replaces-redis): changes and
 //! their stream entries, reading forwards and backwards, the floor of the positions, and that no
 //! acknowledged change is lost when the process is killed during a write.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

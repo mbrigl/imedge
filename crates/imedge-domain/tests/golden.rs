@@ -8,6 +8,7 @@
 //! A golden file that names `scenarios` holds the scenarios the PHP node runs only on request
 //! (`snmp.scenario`): the replay runs the Rust scenario of each. The PHP scenarios of the
 //! catalogue measure nothing; where a Rust scenario measures, `ONLY_RUST` names the metric.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::path::Path;

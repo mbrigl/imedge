@@ -9,6 +9,7 @@
 //! The entries of one row are compared in order, those of different rows not, since the PHP
 //! node's scenarios polled at times of their own. The value of an update is compared as JSON,
 //! since the PHP node's Lua writes its members in no fixed order.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

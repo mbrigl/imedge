@@ -25,6 +25,7 @@
 //! extension of Reeder included, against the agent of async-snmp in process. That agent localizes
 //! the keys of a user for every message it receives, so the Reeder variants limit it, not the
 //! adapter.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

@@ -5,6 +5,7 @@
 //! (`pipx inject snmpsim cryptography`, which the Dev Container runs). Without it these tests fail,
 //! unless `IMEDGE_SNMP_SIMULATOR_WITHOUT_PRIVACY=1` asks them to leave the privacy cases out with a
 //! warning. Without snmpsim at all, as in CI, they query nothing and say so.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

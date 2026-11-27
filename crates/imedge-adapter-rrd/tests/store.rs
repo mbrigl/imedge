@@ -1,5 +1,6 @@
 //! The metric store against rrdcached and rrdtool: the files it creates, the batches it writes,
 //! its inventory across a restart, and the calls of the management port.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

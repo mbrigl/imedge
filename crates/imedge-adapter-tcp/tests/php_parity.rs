@@ -3,6 +3,7 @@
 //! PHP result, and so does the time the attempts take where the outcome is local and certain.
 //!
 //! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the results of the PHP `tcp.check`.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::net::TcpListener;
 use std::sync::Mutex;

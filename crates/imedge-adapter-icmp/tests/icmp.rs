@@ -4,6 +4,7 @@
 //! leaves out its user, it runs again in a user and network namespace of its own: there it holds
 //! `CAP_NET_RAW`, the collector opens a raw socket, and loopback is the only network. It never
 //! passes without having polled.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::process::Command;
 use std::sync::Mutex;

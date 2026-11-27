@@ -9,6 +9,7 @@
 //! the system group of a device of the family. No walk of a real device stands behind them. The
 //! walks under `tests/profiles/mibs/` hold a table of a MIB that no walk of Datadog holds, written
 //! from that MIB.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::Path;
 use std::process::Command;

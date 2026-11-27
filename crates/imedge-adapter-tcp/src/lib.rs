@@ -4,6 +4,7 @@
 //!
 //! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the attempts of the PHP
 //! `tcp.check`: a target is reachable when one of its attempts connects.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;
 use std::net::{SocketAddr, TcpStream};

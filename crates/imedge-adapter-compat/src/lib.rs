@@ -18,6 +18,7 @@
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the routing of a request by its target and
 //! the answer to an unknown target.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod client;
 mod graph;

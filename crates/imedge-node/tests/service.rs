@@ -1,6 +1,7 @@
 //! The node as systemd runs it: started with `NOTIFY_SOCKET`, it reports ready; stopped with
 //! SIGTERM, it reports stopping and exits without error. It keeps its state in its own state
 //! store and starts no Redis.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

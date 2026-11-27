@@ -1,6 +1,7 @@
 //! The credentials the hub hands a node stay out of the state store's file (Q-4): the node keeps
 //! them in memory alone, while the targets, their records, and their pinned variants go to the
 //! file.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::sync::Arc;
 

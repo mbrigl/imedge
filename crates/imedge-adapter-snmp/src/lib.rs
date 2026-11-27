@@ -13,6 +13,7 @@
 //! recovers on the next request. A probe of discovery uses neither the client nor the engine
 //! cache, so that a sweep crowds no polled target out of them. A tokio runtime of its own drives
 //! the requests; the port stays blocking for the scheduler.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod clients;
 mod convert;

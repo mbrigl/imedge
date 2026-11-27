@@ -1,5 +1,6 @@
 //! The composition root of the IMEdge node (ARC-hexagonal-ports-adapters §5): it reads the
 //! configuration and wires the adapters of the node role (ARC-roles-by-composition).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod composition;
 pub mod config;
