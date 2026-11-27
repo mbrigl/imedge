@@ -36,9 +36,12 @@ skimmed. The design revision drops what prevented nothing
   structural test `crates/imedge-node/tests/architecture.rs` reads the crates named before the
   colon of this entry, so a crate joins by its name there
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md), *Latitude*).
-- **A test that depends on the role checks what the build carries** — a test of the composition
-  root asks `composition::built_roles()` instead of assuming the default `all-in-one`, since the
-  build script also runs the tests with the `edge` and the `hub` feature alone.
+- **A test that depends on the role checks what the build carries** — *paused since 2026-11-27,
+  with the test run of the `hub` feature alone: no adapter sits behind that feature yet, so the
+  run only tested the default build minus the edge
+  (`docs/backlog/hub-alone-test-run-paused.md` brings both back).* A test of the composition root
+  asks `composition::built_roles()` instead of assuming the default `all-in-one`, since the build
+  script also runs the tests with the `edge` feature alone.
 - **What rests on unlicensed upstream code carries a marker** — an item that rests on reading
   `node`, `snmp-feature`, `metrics-feature`, or `inventory-feature` carries
   `LICENSE-PENDING(im-edge/<repo>@<commit>): <kind> — <what>` once per repository, with the

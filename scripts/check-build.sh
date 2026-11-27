@@ -13,10 +13,11 @@
 #                                              ends in [build/bounds:unbounded]
 #   5. cargo build --workspace --locked
 #   6. cargo test --workspace --locked         the tests, the structural test of the shape too
-#   7. cargo test -p imedge-node per role      the edge and the hub build alone
+#   7. cargo test -p imedge-node per role      the edge builds alone
 #                                              (ARC-roles-by-composition), and the build with
 #                                              the feature bench of the benchmark, linted too
-#                                              (no package carries it)
+#                                              (no package carries it); the hub alone pauses
+#                                              until an adapter sits behind its feature
 #   8. cargo build --release for the musl targets of x86_64 and aarch64, and ldd and readelf on
 #      each binary: no shared library, no program interpreter, and no method node.wait, which
 #      only debug builds offer (API-icinga-via-compat-adapter §5)
@@ -107,10 +108,12 @@ lints() {
   return 1
 }
 
-# role_tests — the composition root built for each role alone.
+# role_tests — the composition root built for each role alone. The hub alone pauses: no adapter
+# sits behind its feature, so its run tested the default build minus the edge
+# (docs/backlog/hub-alone-test-run-paused.md brings it back).
 role_tests() {
-  local role
-  for role in edge hub; do
+  local role roles=(edge)
+  for role in "${roles[@]}"; do
     echo "--- role $role"
     cargo test -p imedge-node --locked --no-default-features --features "$role" || return 1
   done
