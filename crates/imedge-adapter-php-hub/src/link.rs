@@ -34,7 +34,7 @@ use imedge_app::peer::{
     Access, CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity,
     Role,
 };
-use imedge_wire::codec::{BoundedNetstringCodec, NetstringCodec};
+use imedge_wire::codec::BoundedNetstringCodec;
 use imedge_wire::jsonrpc::{
     Error, METHOD_FAILED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request,
     Response, TARGET,
@@ -887,7 +887,12 @@ impl Mesh {
                 at_most: FRAME_AT_MOST,
             },
         );
-        let mut sink = FramedWrite::new(write, NetstringCodec);
+        let mut sink = FramedWrite::new(
+            write,
+            BoundedNetstringCodec {
+                at_most: FRAME_AT_MOST,
+            },
+        );
         // Bounded by other means: `enqueue` counts the bytes in `queued` and ends the link before
         // they pass QUEUED_AT_MOST.
         #[allow(

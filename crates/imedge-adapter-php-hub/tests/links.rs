@@ -15,11 +15,16 @@ use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
-use imedge_wire::codec::NetstringCodec;
+use imedge_wire::codec::BoundedNetstringCodec;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, Request, Response, TARGET};
 use serde_json::{Value, json};
 use tokio_util::codec::Framed;
 use uuid::Uuid;
+
+/// The framing of the peers of tests on the raw wire, bounded as the node bounds its own.
+const CODEC: BoundedNetstringCodec = BoundedNetstringCodec {
+    at_most: imedge_adapter_php_hub::link::FRAME_AT_MOST,
+};
 
 const A: Uuid = Uuid::from_u128(0xa);
 const B: Uuid = Uuid::from_u128(0xb);
@@ -124,7 +129,7 @@ async fn a_call_to_the_third_node_in_a_line_is_routed_over_two_hops() {
 async fn a_target_beyond_reach_is_answered_with_no_such_target() {
     let a = node(A);
     let (one, other) = tokio::io::duplex(64 * 1024);
-    let mut peer = Framed::new(other, NetstringCodec);
+    let mut peer = Framed::new(other, CODEC);
     let identity = PeerIdentity {
         node: B,
         roles: Roles::of(&[Role::Peer]),
@@ -216,7 +221,7 @@ async fn a_peer_without_a_role_cannot_reach_a_third_node_through_the_middle() {
 /// A peer `B` of tests speaking on the raw framing: it answers the node's routing message with
 /// `routing`, then sends `then`, and returns the first response it gets.
 async fn raw_peer(
-    framed: &mut Framed<tokio::io::DuplexStream, NetstringCodec>,
+    framed: &mut Framed<tokio::io::DuplexStream, BoundedNetstringCodec>,
     routing: Value,
     then: Option<Request>,
 ) -> Option<Response> {
@@ -253,7 +258,7 @@ async fn raw_peer(
 async fn a_request_is_not_passed_back_to_the_peer_it_came_from() {
     let a = node(A);
     let (one, other) = tokio::io::duplex(64 * 1024);
-    let mut peer = Framed::new(other, NetstringCodec);
+    let mut peer = Framed::new(other, CODEC);
     let identity = PeerIdentity {
         node: B,
         roles: Roles::of(&[Role::Peer]),
@@ -320,7 +325,7 @@ async fn a_second_link_for_one_node_replaces_and_ends_the_first() {
 async fn a_routing_answer_out_of_form_ends_the_link() {
     let a = node(A);
     let (one, other) = tokio::io::duplex(64 * 1024);
-    let mut peer = Framed::new(other, NetstringCodec);
+    let mut peer = Framed::new(other, CODEC);
     let identity = PeerIdentity {
         node: B,
         roles: Roles::of(&[Role::Peer]),
@@ -703,7 +708,7 @@ async fn the_nodes_own_hub_alone_hands_it_credentials_and_targets() {
 }
 
 /// Answers the node's routing message on `framed` with no node.
-async fn answer_routing(framed: &mut Framed<tokio::io::DuplexStream, NetstringCodec>) {
+async fn answer_routing(framed: &mut Framed<tokio::io::DuplexStream, BoundedNetstringCodec>) {
     let payload = framed.next().await.unwrap().unwrap();
     let Message::Request(asked) = Message::parse(&payload).unwrap() else {
         panic!("the routing message first");
@@ -746,7 +751,7 @@ async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
         methods,
     });
     let (one, other) = tokio::io::duplex(64 * 1024);
-    let mut peer = Framed::new(other, NetstringCodec);
+    let mut peer = Framed::new(other, CODEC);
     let identity = PeerIdentity {
         node: B,
         roles: Roles::of(&[Role::Peer]),
@@ -791,7 +796,7 @@ async fn a_frame_beyond_the_bound_ends_the_link_before_its_payload() {
     use tokio::io::AsyncWriteExt;
     let a = node(A);
     let (one, other) = tokio::io::duplex(64 * 1024);
-    let mut peer = Framed::new(other, NetstringCodec);
+    let mut peer = Framed::new(other, CODEC);
     let identity = PeerIdentity {
         node: B,
         roles: Roles::of(&[Role::Peer]),
@@ -910,10 +915,10 @@ async fn raw_link(
     routing: Value,
 ) -> (
     Arc<imedge_adapter_php_hub::link::Link>,
-    Framed<tokio::io::DuplexStream, NetstringCodec>,
+    Framed<tokio::io::DuplexStream, BoundedNetstringCodec>,
 ) {
     let (one, other) = tokio::io::duplex(64 * 1024);
-    let mut framed = Framed::new(other, NetstringCodec);
+    let mut framed = Framed::new(other, CODEC);
     let identity = PeerIdentity {
         node,
         roles: Roles::of(&[Role::Peer]),
@@ -934,7 +939,9 @@ async fn raw_link(
 
 /// The next message on `framed`. The guard of a minute ends a test whose message never comes; it
 /// orders nothing.
-async fn next_message(framed: &mut Framed<tokio::io::DuplexStream, NetstringCodec>) -> Message {
+async fn next_message(
+    framed: &mut Framed<tokio::io::DuplexStream, BoundedNetstringCodec>,
+) -> Message {
     let next = tokio::time::timeout(std::time::Duration::from_secs(60), framed.next());
     let payload = next.await.expect("a message within the guard");
     Message::parse(&payload.unwrap().unwrap()).unwrap()

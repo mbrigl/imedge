@@ -11,9 +11,10 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use imedge_adapter_php_hub::link::FRAME_AT_MOST;
 use imedge_adapter_php_hub::mesh::{self, CONNECTED, ConnectedNode, DIRECTLY_CONNECTED_NODES};
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, Request, Response};
-use imedge_wire::netstring::{frame, unframe};
+use imedge_wire::netstring::{frame, unframe_at_most};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -53,7 +54,7 @@ fn the_recorded_messages_pass_the_framing_and_the_forms() {
     let mut parsed = Vec::new();
     for piece in stream.chunks(7) {
         buffer.extend_from_slice(piece);
-        while let Some(payload) = unframe(&mut buffer).unwrap() {
+        while let Some(payload) = unframe_at_most(&mut buffer, FRAME_AT_MOST).unwrap() {
             parsed.push(Message::parse(&payload).unwrap());
         }
     }
@@ -145,7 +146,7 @@ impl Link {
     fn receive(&mut self) -> Message {
         let mut chunk = [0u8; 65536];
         loop {
-            if let Some(payload) = unframe(&mut self.buffer).unwrap() {
+            if let Some(payload) = unframe_at_most(&mut self.buffer, FRAME_AT_MOST).unwrap() {
                 return Message::parse(&payload).unwrap();
             }
             let read = self.stream.read(&mut chunk).unwrap();
