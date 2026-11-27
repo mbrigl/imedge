@@ -59,6 +59,14 @@ impl Encoder<Vec<u8>> for NetstringCodec {
     }
 }
 
+impl Encoder<Vec<u8>> for BoundedNetstringCodec {
+    type Error = std::io::Error;
+
+    fn encode(&mut self, payload: Vec<u8>, buffer: &mut BytesMut) -> Result<(), std::io::Error> {
+        NetstringCodec.encode(payload, buffer)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +95,11 @@ mod tests {
             &buffer[..],
             crate::netstring::frame(b"{\"a\":1}").as_slice()
         );
+        let mut bounded = BytesMut::new();
+        BoundedNetstringCodec { at_most: 7 }
+            .encode(b"{\"a\":1}".to_vec(), &mut bounded)
+            .unwrap();
+        assert_eq!(bounded, buffer);
     }
 
     #[test]

@@ -62,6 +62,23 @@ pub fn unframe(buffer: &mut Vec<u8>) -> Result<Option<Vec<u8>>, FrameError> {
     Ok(Some(payload))
 }
 
+/// As [`unframe`], refusing a frame whose payload exceeds `at_most` bytes as soon as its length
+/// says so, before any of the payload has to be held.
+///
+/// # Errors
+/// As [`locate_at_most`].
+pub fn unframe_at_most(
+    buffer: &mut Vec<u8>,
+    at_most: usize,
+) -> Result<Option<Vec<u8>>, FrameError> {
+    let Some((payload, end)) = locate_at_most(buffer, at_most)? else {
+        return Ok(None);
+    };
+    let payload = buffer[payload].to_vec();
+    buffer.drain(..end);
+    Ok(Some(payload))
+}
+
 /// Finds the first complete netstring at the front of `buffer`: the range of its payload and the
 /// number of bytes the whole frame takes, or `None` while the frame is not complete.
 ///
@@ -166,6 +183,20 @@ mod tests {
             "the comma is missing"
         );
         assert_eq!(locate_at_most(b"x", 100), Err(FrameError::Length));
+    }
+
+    #[test]
+    fn unframes_up_to_the_most_and_refuses_beyond() {
+        let mut buffer = frame(&[b'x'; 100]);
+        assert_eq!(unframe_at_most(&mut buffer, 100), Ok(Some(vec![b'x'; 100])));
+        assert!(buffer.is_empty());
+        assert_eq!(
+            unframe_at_most(&mut b"101:".to_vec(), 100),
+            Err(FrameError::TooLong {
+                length: 101,
+                at_most: 100
+            })
+        );
     }
 
     #[test]

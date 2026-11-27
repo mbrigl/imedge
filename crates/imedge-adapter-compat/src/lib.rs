@@ -46,6 +46,13 @@ use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
 
+/// The most bytes the payload of a request on the local socket may take; a longer one closes the
+/// connection as soon as its length arrives, before the node buffers its payload. Icinga Web 2's
+/// requests take a few hundred bytes, an rrdtool command a few kilobytes. The largest request
+/// the node passes on to another node carries a list of targets, of about 250 bytes each, so
+/// 16 MiB holds some 60,000 of them.
+pub const REQUEST_AT_MOST: usize = 16 * 1024 * 1024;
+
 /// The compat RPC of one node.
 pub struct CompatRpc {
     node: Arc<NodeManagement>,
@@ -222,7 +229,7 @@ impl CompatRpc {
         let mut buffer = Vec::new();
         let mut chunk = [0u8; 64 * 1024];
         loop {
-            while let Some(payload) = netstring::unframe(&mut buffer)? {
+            while let Some(payload) = netstring::unframe_at_most(&mut buffer, REQUEST_AT_MOST)? {
                 let response = match Message::parse(&payload) {
                     Ok(Message::Request(request)) => Some(self.answer(&request)),
                     Ok(_) => None,
