@@ -178,7 +178,7 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
 
 // A node stopped outside systemd, whose KillMode would stop what the node leaves, stops the
 // rrdcached of its metric store itself, so that it starts again on the same store.
-// Verifies: DAT-metrics-stay-local
+// Verifies: DAT-metrics-stay-local-sensor-excepted
 #[test]
 fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
     let Some(rrdcached) = program("rrdcached") else {

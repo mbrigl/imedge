@@ -19,7 +19,7 @@ writes the measurements to ClickHouse as well.
 ## Read first
 
 - Touches: `crates/imedge-adapter-icinga/`, `crates/imedge-app/`
-- [DAT-metrics-stay-local](../../adr/DAT-metrics-stay-local.md).
+- [DAT-metrics-stay-local-sensor-excepted](../../adr/DAT-metrics-stay-local-sensor-excepted.md).
 - The metric store of the metric store ticket: the sink to reuse.
 
 ## Blocked by

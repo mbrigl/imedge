@@ -1051,7 +1051,7 @@ targets = ["192.0.2.1"]
         assert_eq!(back, config);
     }
 
-    // Verifies: DAT-metrics-stay-local
+    // Verifies: DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn the_measurements_go_to_the_store_the_snmp_feature_names() {
         let role = composition::built_roles()[0];

@@ -72,14 +72,14 @@ pub trait PollCollector: Send + Sync {
     fn stop(&self) {}
 }
 
-/// Where a collector hands the measurements of the node (DAT-metrics-stay-local). It must not
+/// Where a collector hands the measurements of the node (DAT-metrics-stay-local-sensor-excepted). It must not
 /// block the collector.
 pub trait MetricStore: Send + Sync {
     fn store(&self, measurements: Vec<Measurement>);
 }
 
 /// The metric store as the writer of the measurement path sees it: it writes a batch of
-/// measurements on the shortest path to rrdcached (DAT-metrics-stay-local §2, §3).
+/// measurements on the shortest path to rrdcached (DAT-metrics-stay-local-sensor-excepted §2, §3).
 pub trait MetricWriter: Send + Sync {
     /// Writes the batch. A measurement the store cannot take, such as one older than the last
     /// it holds for its instance, is counted by the store and does not fail the batch; an error

@@ -1,6 +1,6 @@
 # DAT-metrics-stay-local-sensor-excepted: Measurements stay on the node, but the sensor row of the PHP hub
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** the measurement path from collectors to the metric store, and what a node sends over a peer link

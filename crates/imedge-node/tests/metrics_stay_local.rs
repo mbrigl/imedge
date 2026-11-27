@@ -1,6 +1,6 @@
 //! What an edge node sends over its peer link while it polls and stores measurements: the
 //! answers to the calls of its hub and the change stream entries the PHP hub reads, and no
-//! measured value (DAT-metrics-stay-local §4). An answer to a query of measurements is §5, not a
+//! measured value (DAT-metrics-stay-local-sensor-excepted §4). An answer to a query of measurements is §5, not a
 //! measurement travelling to the hub, so the stand-in hub sends none.
 //!
 //! The edge node is wired as the composition root wires it: a target that answers as the recorded
@@ -759,7 +759,7 @@ fn carried<'a>(messages: &'a [String], values: &[f64]) -> Vec<(f64, &'a str)> {
 // and stored every measurement, and its hub read the change stream with the files of the stored
 // measurements, from the tables it may read alone; no message the edge node sent over the link
 // carries a measured value, but in a column of RECORDED_TOO.
-// Verifies: DAT-metrics-stay-local, DAT-metrics-stay-local-sensor-excepted
+// Verifies: DAT-metrics-stay-local-sensor-excepted
 #[test]
 fn no_measurement_reaches_a_peer_link() {
     if !available() {
@@ -836,7 +836,7 @@ fn no_measurement_reaches_a_peer_link() {
 // Criterion 2 of ticket 13 of the design revision of 2026-11-26: a change that sends the
 // measurements over the link, as the answer of a method of tests, fails the check of criterion 1
 // with each measured value it sends.
-// Verifies: DAT-metrics-stay-local, DAT-metrics-stay-local-sensor-excepted
+// Verifies: DAT-metrics-stay-local-sensor-excepted
 #[test]
 fn a_measurement_sent_over_the_link_is_found() {
     if !available() {

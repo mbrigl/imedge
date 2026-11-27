@@ -1,7 +1,7 @@
 # OPS-rust-devcontainer-image: The Dev Container uses the Rust image of Dev Containers
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** .devcontainer/
 

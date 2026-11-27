@@ -97,8 +97,9 @@ MySQL database is imported into the hub's own schema once, or, in MySQL mode, us
   (G-10).
 - Icinga Web 2 is served by the compat RPC adapter of
   [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md).
-- Measurements follow [DAT-metrics-stay-local](../../adr/DAT-metrics-stay-local.md); inventory
-  records and change streams follow
+- Measurements follow
+  [DAT-metrics-stay-local-sensor-excepted](../../adr/DAT-metrics-stay-local-sensor-excepted.md);
+  inventory records and change streams follow
   [DAT-embedded-store-replaces-redis](../../adr/DAT-embedded-store-replaces-redis.md).
 - Peer links follow [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md),
   including a transition mode for PHP certificates that stays on through step 1.

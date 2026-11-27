@@ -476,7 +476,7 @@ pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, Nod
 
 /// Reports every `interval` what the node polled and stored since it started, a line to the
 /// journal where it changed, until the node stops: the measurements the queue dropped are
-/// counted there (DAT-metrics-stay-local §6).
+/// counted there (DAT-metrics-stay-local-sensor-excepted §6).
 fn report_stats<S: EventSink>(
     stores: &RrdMetricStores,
     queue: &MetricQueue,

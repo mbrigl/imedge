@@ -117,9 +117,11 @@ golden path and the test pattern an agent copies from are named here.
   `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
   between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
   `MetricStore`, and `EventSink`, which also learns of each completed poll; the measurement path
-  of [DAT-metrics-stay-local](adr/DAT-metrics-stay-local.md): `MetricQueue`, the bounded channel
-  that implements `MetricStore`, drops and counts on overload, never blocks a collector, and
-  keeps the values of one measured instance at one time in one batch, and
+  of
+  [DAT-metrics-stay-local-sensor-excepted](adr/DAT-metrics-stay-local-sensor-excepted.md):
+  `MetricQueue`, the bounded channel that implements `MetricStore`, drops and counts on overload,
+  never blocks a collector, and keeps the values of one measured instance at one time in one batch,
+  and
   `write_measurements`, which takes batches from it to the port `MetricWriter`; the management
   port of the metric stores, `MetricStoreManagement` (`management.rs`), in the words of
   rrdcached and rrdtool; the management port of the change stream, `ChangeStream`, which reads it

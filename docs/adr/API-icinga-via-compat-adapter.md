@@ -1,7 +1,7 @@
 # API-icinga-via-compat-adapter: Icinga Web 2 is served by a compat RPC adapter
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** the compat RPC adapter and the local socket /run/imedge/node.sock
 

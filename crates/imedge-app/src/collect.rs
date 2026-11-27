@@ -433,7 +433,7 @@ mod tests {
             .collect()
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios, DAT-metrics-stay-local
+    // Verifies: ARC-protocol-neutral-scenarios, DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn a_poll_maps_raw_values_into_the_metric_store() {
         let targets = targets(3);
