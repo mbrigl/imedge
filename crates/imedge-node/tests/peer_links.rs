@@ -571,3 +571,55 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     );
     assert!(!foreign_out, "the node refuses its foreign peer");
 }
+
+// Lesser finding 7 of the whole-branch security review of 2026-11-27: every accepted connection
+// held its descriptor for the whole handshake timeout, without a bound on how many at once. A
+// connection beyond HANDSHAKES_AT_MOST is dropped at once, while those before it still wait for
+// their handshake, and a peer links again once they are gone.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_connection_beyond_the_bound_of_handshakes_is_dropped_at_once() {
+    use imedge_adapter_php_hub::link::HANDSHAKES_AT_MOST;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpStream;
+    let ca = TestCa::new("mesh CA");
+    let [a, b] = [A, B].map(|id| {
+        node(
+            id,
+            &ca.issue(&Holder::node(id, &[Role::Peer])),
+            &[&ca],
+            false,
+        )
+    });
+    let at_b = listen(&b).await;
+    // Connections that never start their handshake; the listener accepts in their order.
+    let mut silent = Vec::new();
+    for _ in 0..HANDSHAKES_AT_MOST {
+        silent.push(TcpStream::connect(&at_b).await.unwrap());
+    }
+    let mut beyond = TcpStream::connect(&at_b).await.unwrap();
+    let mut byte = [0u8; 1];
+    // A guard that ends the test, not an order of events.
+    let read = tokio::time::timeout(Duration::from_secs(60), beyond.read(&mut byte))
+        .await
+        .expect("the connection beyond the bound closes");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    for (i, waiting) in silent.iter().enumerate() {
+        let open = waiting.try_read(&mut byte);
+        assert!(
+            matches!(&open, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "connection {i} still waits for its handshake: {open:?}"
+        );
+    }
+    drop(silent);
+    // The listener frees each slot once it reads the end of its connection.
+    let mut linked = false;
+    for _ in 0..100 {
+        if a.connect(&at_b, B).await.is_ok() {
+            linked = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(linked, "a peer links once the silent connections are gone");
+}

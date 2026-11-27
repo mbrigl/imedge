@@ -101,6 +101,13 @@ pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 /// How long an accepted connection may take for its TLS handshake.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How many accepted connections may run their TLS handshake at once; a listener drops a
+/// connection beyond them at once instead of holding its descriptor for [`HANDSHAKE_TIMEOUT`].
+/// A handshake takes milliseconds, and the peers that link to a node are a few PHP nodes, so 64
+/// serve a mesh that links again all at once, and keep an unauthenticated client of the network
+/// to 64 descriptors, under the default soft limit of 1024.
+pub const HANDSHAKES_AT_MOST: usize = 64;
+
 /// How long a new link waits for the answer to its routing message.
 pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -759,12 +766,16 @@ impl Mesh {
     }
 
     /// Accepts links on `listener` until the task is dropped, each on a task of its own. A
-    /// failed accept is logged and the listener goes on after a short rest.
+    /// failed accept is logged and the listener goes on after a short rest. At most
+    /// [`HANDSHAKES_AT_MOST`] connections run their TLS handshake at once; one beyond them is
+    /// dropped at once, and the log says so once until a handshake starts again.
     ///
     /// # Errors
     /// When the node has no TLS.
     pub async fn serve(&self, listener: TcpListener) -> std::io::Result<()> {
         let acceptor = TlsAcceptor::from(self.tls()?.server.clone());
+        let handshakes = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
+        let mut refusing = false;
         loop {
             let (tcp, address) = match listener.accept().await {
                 Ok(accepted) => accepted,
@@ -774,13 +785,26 @@ impl Mesh {
                     continue;
                 }
             };
+            let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
+                if !refusing {
+                    eprintln!(
+                        "<4>imedge: a peer link listener drops connections: \
+                         {HANDSHAKES_AT_MOST} handshakes run, the first refused from {address}"
+                    );
+                    refusing = true;
+                }
+                drop(tcp);
+                continue;
+            };
+            refusing = false;
             let mesh = self.clone();
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
                 let accepted = async {
-                    let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp))
-                        .await
-                        .map_err(|_| LinkError::Timeout(HANDSHAKE_TIMEOUT))??;
+                    let shaken = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp));
+                    let shaken = shaken.await;
+                    drop(handshake);
+                    let stream = shaken.map_err(|_| LinkError::Timeout(HANDSHAKE_TIMEOUT))??;
                     let identity = mesh
                         .identify(stream.get_ref().1.peer_certificates(), &address.to_string())?;
                     if identity.node == mesh.shared.myself
