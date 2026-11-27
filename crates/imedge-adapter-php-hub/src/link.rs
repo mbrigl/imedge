@@ -68,8 +68,9 @@ pub const HANDLERS_AT_MOST: usize = 32;
 pub const RESERVED_HANDLERS: usize = 8;
 
 /// The error code of a request the mesh does not pass on for want of room: every permit of
-/// [`PASSED_ON_AT_MOST`] is taken, or the link it would leave on holds
-/// [`PASSED_ON_QUEUED_AT_MOST`]. The peer may send it again later. Beside [`CALL_REFUSED`], it is
+/// [`PASSED_ON_AT_MOST`] is taken, the link it would leave on holds
+/// [`PASSED_ON_QUEUED_AT_MOST`] of passed-on messages, or its answer would take the link it goes
+/// back on beyond [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]. The peer may send it again later. Beside [`CALL_REFUSED`], it is
 /// the node's own code; the PHP nodes pass every request on without a bound.
 pub const PASSING_ON_BUSY: i64 = -32005;
 
@@ -84,13 +85,20 @@ pub const PASSED_ON_AT_MOST: usize = 256;
 /// takes every permit does not starve them.
 pub const RESERVED_PASSED_ON: usize = 64;
 
-/// The most bytes a link's queue may hold once a message the node passes on for a peer, a
-/// request or a notification, enters it. Beyond, the request is refused with [`PASSING_ON_BUSY`]
-/// and the notification dropped; the link stays. So a peer cannot end the node's link to another
-/// node, such as its own hub, by what it has passed on, and the queue keeps the
-/// [`QUEUED_AT_MOST`] less this, 192 MiB, for the node's own messages: more than the largest
-/// answer of the change stream, 138 MB. The PHP hub's own requests take a few kilobytes.
+/// The most bytes of the messages the node passes on for its peers that a link may hold once a
+/// passed-on request or notification enters its queue. Beyond, the request is refused with
+/// [`PASSING_ON_BUSY`] and the notification dropped; the link stays. The PHP hub's own requests
+/// take a few kilobytes. A passed-on answer may take the rest of that share, up to
+/// [`QUEUED_AT_MOST`], see [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
 pub const PASSED_ON_QUEUED_AT_MOST: usize = 64 * 1024 * 1024;
+
+/// The most bytes of the messages the node passes on for its peers that a link may hold once a
+/// passed-on answer enters its queue: [`QUEUED_AT_MOST`], so that an answer of the change stream
+/// of 138 MB passes. Beyond, the answer is replaced by a refusal with [`PASSING_ON_BUSY`]; the
+/// link stays. The passed-on messages wait in a share of their own beside the node's own messages,
+/// so that neither a peer's requests nor its answers can end a link or take the room of the
+/// node's own answers: a link holds at most twice [`QUEUED_AT_MOST`].
+pub const PASSED_ON_ANSWERS_QUEUED_AT_MOST: usize = QUEUED_AT_MOST;
 
 /// How long the node waits for the response to a call, as long as a PHP node waits.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -119,9 +127,11 @@ pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
 /// kilobytes and its targets about 250 bytes each.
 pub const FRAME_AT_MOST: usize = 256 * 1024 * 1024;
 
-/// The most bytes a link holds that wait to be sent to its peer. One more message ends the
-/// link, so that a peer that stops reading costs the node this much at most, beside a frame it
-/// reads. It holds the largest answer of the change stream, see [`FRAME_AT_MOST`].
+/// The most bytes of the node's own messages a link holds that wait to be sent to its peer. One
+/// more message ends the link, so that a peer that stops reading costs the node this much at
+/// most, beside a frame it reads and the messages passed on for other peers, which wait in a
+/// share of their own (see [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]). It holds the largest answer of
+/// the change stream, see [`FRAME_AT_MOST`].
 pub const QUEUED_AT_MOST: usize = 256 * 1024 * 1024;
 
 /// How long the listener rests after a failed accept, such as one for want of file descriptors.
@@ -470,9 +480,13 @@ struct Shared {
 /// One open link to a peer.
 pub struct Link {
     peer: PeerIdentity,
-    outgoing: mpsc::UnboundedSender<Vec<u8>>,
-    /// The bytes of the messages that wait to be sent, at most [`QUEUED_AT_MOST`].
-    queued: Arc<AtomicUsize>,
+    /// The frames for the writer, each marked whether it is passed on for another peer.
+    outgoing: mpsc::UnboundedSender<(Vec<u8>, bool)>,
+    /// The bytes of the node's own messages that wait to be sent, at most [`QUEUED_AT_MOST`].
+    own: Arc<AtomicUsize>,
+    /// The bytes of the messages passed on for other peers that wait to be sent, at most
+    /// [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
+    passed: Arc<AtomicUsize>,
     /// Told when a message would take the queue beyond its bound, which ends the link.
     overflowed: Notify,
     pending: Mutex<HashMap<u64, oneshot::Sender<Response>>>,
@@ -499,7 +513,7 @@ impl Link {
 
     /// The bytes of the messages that wait to be sent to the peer.
     pub fn queued(&self) -> usize {
-        self.queued.load(Ordering::Acquire)
+        self.own.load(Ordering::Acquire) + self.passed.load(Ordering::Acquire)
     }
 
     /// Whether the link has closed.
@@ -528,15 +542,15 @@ impl Link {
     }
 
     /// Queues `request` of another node under an id of this link, as [`Link::call`] does, but
-    /// only while the queue then holds at most [`PASSED_ON_QUEUED_AT_MOST`]; returns the id and
-    /// where its response arrives.
+    /// in the share of passed-on messages and only while that share then holds at most
+    /// [`PASSED_ON_QUEUED_AT_MOST`]; returns the id and where its response arrives.
     fn pass(&self, mut request: Request) -> Result<(u64, oneshot::Receiver<Response>), Unqueued> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         request.id = Value::from(id);
         let frame = Message::Request(request).to_bytes();
         let (answer, response) = oneshot::channel();
         lock(&self.pending).insert(id, answer);
-        if let Err(why) = self.queue(frame, PASSED_ON_QUEUED_AT_MOST) {
+        if let Err(why) = self.queue(frame, Share::PassedOn(PASSED_ON_QUEUED_AT_MOST)) {
             lock(&self.pending).remove(&id);
             return Err(why);
         }
@@ -568,7 +582,7 @@ impl Link {
     /// take the queue beyond [`QUEUED_AT_MOST`], which ends the link.
     fn enqueue(&self, frame: Vec<u8>) -> bool {
         let size = frame.len();
-        match self.queue(frame, QUEUED_AT_MOST) {
+        match self.queue(frame, Share::Own) {
             Ok(()) => true,
             Err(Unqueued::Closed) => false,
             Err(Unqueued::Full { before }) => {
@@ -584,25 +598,38 @@ impl Link {
         }
     }
 
-    /// Queues `frame` for the writer where the queue then holds at most `at_most` bytes. A full
-    /// queue leaves the link as it is; the caller decides what follows.
-    fn queue(&self, frame: Vec<u8>, at_most: usize) -> Result<(), Unqueued> {
+    /// Queues `frame` for the writer in `share`, where that share then holds at most its bound.
+    /// A full share leaves the link as it is; the caller decides what follows.
+    fn queue(&self, frame: Vec<u8>, share: Share) -> Result<(), Unqueued> {
         // A link that ended keeps the count of what waited; a late answer finds it closed.
         if self.outgoing.is_closed() {
             return Err(Unqueued::Closed);
         }
+        let (count, at_most, passed) = match share {
+            Share::Own => (&self.own, QUEUED_AT_MOST, false),
+            Share::PassedOn(at_most) => (&self.passed, at_most, true),
+        };
         let size = frame.len();
-        let before = self.queued.fetch_add(size, Ordering::AcqRel);
+        let before = count.fetch_add(size, Ordering::AcqRel);
         if before.saturating_add(size) > at_most {
-            self.queued.fetch_sub(size, Ordering::AcqRel);
+            count.fetch_sub(size, Ordering::AcqRel);
             return Err(Unqueued::Full { before });
         }
-        if self.outgoing.send(frame).is_err() {
-            self.queued.fetch_sub(size, Ordering::AcqRel);
+        if self.outgoing.send((frame, passed)).is_err() {
+            count.fetch_sub(size, Ordering::AcqRel);
             return Err(Unqueued::Closed);
         }
         Ok(())
     }
+}
+
+/// The share of a link's queue a frame waits in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Share {
+    /// The node's own messages, up to [`QUEUED_AT_MOST`]; beyond, the link ends.
+    Own,
+    /// The messages passed on for other peers, up to the bound given.
+    PassedOn(usize),
 }
 
 /// Why a frame did not enter a link's queue.
@@ -610,7 +637,7 @@ impl Link {
 enum Unqueued {
     /// The link has closed.
     Closed,
-    /// The frame would take the `before` bytes that wait beyond the queue's bound.
+    /// The frame would take the `before` bytes that wait in its share beyond the share's bound.
     Full { before: usize },
 }
 
@@ -893,18 +920,19 @@ impl Mesh {
                 at_most: FRAME_AT_MOST,
             },
         );
-        // Bounded by other means: `enqueue` counts the bytes in `queued` and ends the link before
-        // they pass QUEUED_AT_MOST.
+        // Bounded by other means: `queue` counts the bytes of each share and refuses a frame
+        // beyond QUEUED_AT_MOST or PASSED_ON_ANSWERS_QUEUED_AT_MOST.
         #[allow(
             clippy::disallowed_methods,
-            reason = "bounded by QUEUED_AT_MOST in enqueue"
+            reason = "bounded by QUEUED_AT_MOST and PASSED_ON_ANSWERS_QUEUED_AT_MOST in queue"
         )]
-        let (outgoing, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
-        let queued = Arc::new(AtomicUsize::new(0));
+        let (outgoing, mut queue) = mpsc::unbounded_channel::<(Vec<u8>, bool)>();
+        let (own, passed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let link = Arc::new(Link {
             peer,
             outgoing,
-            queued: queued.clone(),
+            own: own.clone(),
+            passed: passed.clone(),
             overflowed: Notify::new(),
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(0),
@@ -912,10 +940,11 @@ impl Mesh {
             tasks: Mutex::new(Vec::new()),
         });
         let writer = tokio::spawn(async move {
-            while let Some(frame) = queue.recv().await {
+            while let Some((frame, passed_on)) = queue.recv().await {
                 let size = frame.len();
                 let sent = sink.send(frame).await;
-                queued.fetch_sub(size, Ordering::AcqRel);
+                let count = if passed_on { &passed } else { &own };
+                count.fetch_sub(size, Ordering::AcqRel);
                 if sent.is_err() {
                     break;
                 }
@@ -1033,7 +1062,7 @@ impl Mesh {
                 {
                     let frame = Message::Notification(notification).to_bytes();
                     if let Err(Unqueued::Full { before }) =
-                        next.queue(frame, PASSED_ON_QUEUED_AT_MOST)
+                        next.queue(frame, Share::PassedOn(PASSED_ON_QUEUED_AT_MOST))
                     {
                         eprintln!(
                             "<4>imedge: dropped a notification of the peer {} for {}: {before} \
@@ -1201,12 +1230,24 @@ impl Mesh {
             let _permit = permit;
             let response = match next.wait(id, response).await {
                 Ok(mut response) => {
-                    response.id = failed.id;
+                    response.id = failed.id.clone();
                     response
                 }
                 Err(e) => failed.fail(NO_SUCH_TARGET, &format!("{target}: {e}")),
             };
-            link.send(&Message::Response(response));
+            // The answer waits in the share of passed-on messages, so that a peer's answers never
+            // end the link they go back on; one beyond it is replaced by a refusal.
+            let frame = Message::Response(response).to_bytes();
+            let size = frame.len();
+            let bound = Share::PassedOn(PASSED_ON_ANSWERS_QUEUED_AT_MOST);
+            if let Err(Unqueued::Full { before }) = link.queue(frame, bound) {
+                let message = format!(
+                    "the answer of {target}: busy, {size} bytes would take the {before} bytes \
+                     passed on for {} beyond {PASSED_ON_ANSWERS_QUEUED_AT_MOST}",
+                    link.peer.node
+                );
+                link.send(&Message::Response(failed.fail(PASSING_ON_BUSY, &message)));
+            }
         });
     }
 

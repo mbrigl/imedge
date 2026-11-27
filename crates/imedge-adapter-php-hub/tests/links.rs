@@ -1102,3 +1102,71 @@ async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_pas
     let (answer, ()) = tokio::join!(hub_asks, far_answers);
     assert_eq!(answer, json!("far"));
 }
+
+// The security review of the fixes of 2026-11-27: the answers to requests the hub relays through
+// the node entered the hub link's queue as the node's own messages did, so a peer that answered
+// with two of 200 MiB ended the node's link to its hub. A passed-on answer now takes room of its
+// own, up to QUEUED_AT_MOST; one beyond is replaced by a refusal with PASSING_ON_BUSY, and the
+// link stays and keeps room for the node's own answers.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_the_link_stays() {
+    use imedge_adapter_php_hub::link::{PASSING_ON_BUSY, QUEUED_AT_MOST};
+    const HUB: Uuid = Uuid::from_u128(0x40b);
+    let a = node(A);
+    a.reserve([HUB]);
+    let (hub_link, mut hub) = raw_link(&a, HUB, json!([])).await;
+    let (_, mut peer) = raw_link(&a, B, json!([])).await;
+    let size = 96 << 20;
+    let fits = QUEUED_AT_MOST / size;
+    for id in 1..=fits as u64 + 1 {
+        let request = passed(id, B, 0);
+        hub.send(Message::Request(request).to_bytes())
+            .await
+            .unwrap();
+    }
+    // The peer answers each relayed request with `size` bytes; the hub reads nothing meanwhile.
+    for _ in 0..=fits {
+        let Message::Request(asked) = next_message(&mut peer).await else {
+            panic!("a request");
+        };
+        let answer = asked.answer(Value::String("x".repeat(size)));
+        peer.send(Message::Response(answer).to_bytes())
+            .await
+            .unwrap();
+    }
+    // Waits for the state it asserts on: the answers that fit and the refusal wait for the hub.
+    // A guard ends the test, it orders nothing.
+    let mut waited = 0;
+    while hub_link.queued() < fits * size + 100 {
+        assert!(!hub_link.is_closed(), "the link to the hub ended");
+        assert!(
+            waited < 6000,
+            "{} bytes wait for the hub",
+            hub_link.queued()
+        );
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!hub_link.is_closed(), "the link to the hub stays");
+    let (mut answered, mut refused) = (0, 0);
+    for _ in 0..=fits {
+        let Message::Response(response) = next_message(&mut hub).await else {
+            panic!("a response");
+        };
+        match response.outcome {
+            Ok(_) => answered += 1,
+            Err(e) => {
+                assert_eq!(e.code, PASSING_ON_BUSY, "{e:?}");
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!((answered, refused), (fits, 1));
+    let asked = Request::new(99, "node.getName", Value::Null);
+    hub.send(Message::Request(asked).to_bytes()).await.unwrap();
+    let Message::Response(name) = next_message(&mut hub).await else {
+        panic!("a response");
+    };
+    assert_eq!(name.outcome.unwrap(), json!("node-10"));
+}
