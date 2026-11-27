@@ -166,17 +166,24 @@ impl CompatNamespace {
         CompatRpc::access(method).filter(|access| mine && *access != Access::Local)
     }
 
-    /// Answers `request` of `peer`; without a peer, a method of the own hubs is refused.
+    /// Answers `request` of `peer`. Without a peer every method is refused, since no class can
+    /// be checked; the dispatcher always names the peer.
     fn answer(&self, peer: Option<&PeerIdentity>, request: &Request) -> Response {
         let Some(access) = self.access(&request.method) else {
             let message = format!("Method not found: {}", request.method);
             return request.fail(METHOD_NOT_FOUND, &message);
         };
-        if !peer.is_some_and(|peer| access.admits(peer, &self.hubs)) {
-            let caller = peer.map_or_else(|| "an unknown peer".to_owned(), |p| p.node.to_string());
+        let Some(peer) = peer else {
             let refused = format!(
-                "{} is the node's own hub's alone, which {caller} is not",
+                "{} needs the calling peer, which the link did not name",
                 request.method
+            );
+            return request.fail(CALL_REFUSED, &refused);
+        };
+        if !access.admits(peer, &self.hubs) {
+            let refused = format!(
+                "{} is the node's own hub's alone, which {} is not",
+                request.method, peer.node
             );
             return request.fail(CALL_REFUSED, &refused);
         }
@@ -207,7 +214,7 @@ impl Namespace for CompatNamespace {
             .unwrap_or(Value::Null)
     }
 
-    /// A call of an unknown peer, which no method of the own hubs answers.
+    /// A call of an unknown peer, which every method refuses.
     fn call(&self, request: &Request) -> Response {
         self.answer(None, request)
     }
@@ -409,4 +416,98 @@ fn replace(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
     let _ = std::fs::remove_file(&staged);
     write_new(&staged, content, mode)?;
     std::fs::rename(&staged, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use imedge_app::management::{
+        ManagementError, MetricStoreManagement, RrdFileEntry, RrdtoolOutput, Summary,
+    };
+    use imedge_app::node::NodeManagement;
+    use imedge_domain::{NodeIdentity, NodeRole};
+
+    use super::*;
+
+    /// A node that holds no metric store.
+    struct NoStore;
+
+    impl MetricStoreManagement for NoStore {
+        fn stores(&self) -> Vec<MetricStoreInfo> {
+            Vec::new()
+        }
+        fn flush(&self, store: Uuid, _: &str) -> Result<(), ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn forget(&self, store: Uuid, _: &str) -> Result<bool, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn delete(&self, store: Uuid, _: &str) -> Result<(), ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn pending(&self, store: Uuid, _: &str) -> Result<Vec<String>, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn first(&self, store: Uuid, _: &str, _: u32) -> Result<i64, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn last(&self, store: Uuid, _: &str) -> Result<i64, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn graph(&self, store: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn export(&self, store: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn summarize(
+            &self,
+            store: Uuid,
+            _: &[String],
+            _: &[String],
+            _: i64,
+            _: i64,
+        ) -> Result<Vec<Summary>, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn schedule_deletion(
+            &self,
+            store: Uuid,
+            _: Vec<RrdFileEntry>,
+        ) -> Result<(), ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+        fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError> {
+            Err(ManagementError::NoSuchStore(store))
+        }
+    }
+
+    // Follow-up of ticket 03 of the design revision of 2026-11-26: a call without a peer is
+    // refused every method of the compat RPC, of either class, since no class can be checked.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn a_call_without_a_peer_is_refused_every_method() {
+        let node = Arc::new(NodeInfo {
+            identity: NodeIdentity {
+                uuid: Uuid::from_u128(0xe),
+                name: "edge".into(),
+            },
+            host: String::new(),
+            role: NodeRole::Edge,
+            listeners: Vec::new(),
+            connections: Vec::new(),
+        });
+        let rpc = CompatRpc::new(Arc::new(NodeManagement::new(node, Arc::new(NoStore), None)));
+        let namespace = CompatNamespace {
+            rpc: Arc::new(rpc),
+            namespace: "node",
+            hubs: Vec::new(),
+        };
+        let refused = namespace.call(&Request::new(1, "node.getName", Value::Null));
+        let error = refused.outcome.unwrap_err();
+        assert_eq!(error.code, CALL_REFUSED);
+        assert_eq!(
+            error.message,
+            "node.getName needs the calling peer, which the link did not name"
+        );
+    }
 }
