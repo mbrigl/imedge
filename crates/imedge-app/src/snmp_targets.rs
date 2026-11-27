@@ -271,10 +271,6 @@ impl SnmpTargets {
 struct Epoch(SnmpPollCollector);
 
 impl PollCollector for Epoch {
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
-        self.0.poll(request, targets)
-    }
-
     fn poll_answered(
         &self,
         request: &Request,

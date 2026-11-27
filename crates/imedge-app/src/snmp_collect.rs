@@ -369,14 +369,6 @@ impl Walk {
 }
 
 impl PollCollector for SnmpPollCollector {
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
-        Ok(self
-            .poll_answered(request, targets)?
-            .into_iter()
-            .map(|(raw, _)| raw)
-            .collect())
-    }
-
     /// A target answered whole where each get or walk of the request got its whole answer, in
     /// the default context and in each further context asked, a table without rows included. A
     /// timeout or an error of a get or a walk is no answer; a walk cut short is a partial one;
@@ -432,6 +424,11 @@ mod tests {
 
     fn oid(text: &str) -> Oid {
         text.parse().unwrap()
+    }
+
+    /// The raw values of each target of a poll, without what it answered.
+    fn raw_of(answers: Vec<(RawValues, Answer)>) -> Vec<RawValues> {
+        answers.into_iter().map(|(raw, _)| raw).collect()
     }
 
     const OBJECTS: &[(&str, u32)] = &[
@@ -556,7 +553,10 @@ mod tests {
             vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 10],
             vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 16],
         ]));
-        let raw = collector.poll(&request, &targets).unwrap();
+        let raw = collector
+            .poll_answered(&request, &targets)
+            .map(raw_of)
+            .unwrap();
         let mut got = numbers(&raw[0]);
         got.sort();
         assert_eq!(
@@ -615,7 +615,10 @@ mod tests {
         let known: Target = "127.0.0.1:1161".parse().unwrap();
         let collector = collector(agent, &[silent, known], 10);
         let request = Request::Snmp(SnmpRequest::Get(vec![vec![1, 3, 6, 1, 2, 1, 1, 3, 0]]));
-        let raw = collector.poll(&request, &[silent, unknown, known]).unwrap();
+        let raw = collector
+            .poll_answered(&request, &[silent, unknown, known])
+            .map(raw_of)
+            .unwrap();
         assert!(raw[0].is_empty());
         assert!(raw[1].is_empty());
         assert_eq!(numbers(&raw[2]), [("1.3.6.1.2.1.1.3.0".to_owned(), 42)]);
@@ -643,7 +646,10 @@ mod tests {
         let request = Request::Snmp(SnmpRequest::Table(vec![vec![
             1, 3, 6, 1, 2, 1, 2, 2, 1, 10,
         ]]));
-        let raw = collector.poll(&request, &[slow, usual, generous]).unwrap();
+        let raw = collector
+            .poll_answered(&request, &[slow, usual, generous])
+            .map(raw_of)
+            .unwrap();
         // Both walk the whole column, each with requests of its own size.
         assert_eq!(raw[0].len(), 3);
         assert_eq!(raw[1].len(), 3);
@@ -682,7 +688,10 @@ mod tests {
                 vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 10],
                 vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 16],
             ]));
-            let raw = collector.poll(&request, &[ilo]).unwrap();
+            let raw = collector
+                .poll_answered(&request, &[ilo])
+                .map(raw_of)
+                .unwrap();
             assert_eq!(raw[0].len(), 6);
             let asked = agent.by_target.lock().unwrap().clone();
             assert!(!asked.is_empty());
@@ -855,14 +864,20 @@ mod tests {
         )
         .with_quirks(quirks.clone());
         let mapping = Scenario::defined("cisco-context-mapping").unwrap();
-        let raw = collector.poll(&mapping.source.request, &[router]).unwrap();
+        let raw = collector
+            .poll_answered(&mapping.source.request, &[router])
+            .map(raw_of)
+            .unwrap();
         let contexts = SnmpContext::named_by(&mapping.records(&raw[0]));
         let collector =
             SnmpPollCollector::new(Arc::clone(&port) as Arc<dyn SnmpPort>, credentials, 10)
                 .with_quirks(quirks)
                 .with_contexts(HashMap::from([(router, contexts)]));
         let peers = Scenario::defined("bgp-peers").unwrap();
-        let raw = collector.poll(&peers.source.request, &[router]).unwrap();
+        let raw = collector
+            .poll_answered(&peers.source.request, &[router])
+            .map(raw_of)
+            .unwrap();
         let records = peers
             .records(&raw[0])
             .iter()
@@ -924,7 +939,8 @@ mod tests {
             credentials.clone(),
             10,
         )
-        .poll(&mapping.source.request, &[router])
+        .poll_answered(&mapping.source.request, &[router])
+        .map(raw_of)
         .unwrap();
         let contexts = SnmpContext::named_by(&mapping.records(&raw[0]));
         let collector =
@@ -1042,7 +1058,8 @@ mod tests {
             credentials.clone(),
             10,
         )
-        .poll(&mapping.source.request, &[router])
+        .poll_answered(&mapping.source.request, &[router])
+        .map(raw_of)
         .unwrap();
         let contexts = SnmpContext::named_by(&mapping.records(&raw[0]));
         let collector =
@@ -1397,7 +1414,10 @@ mod tests {
         )
         .with_quirks(quirks.clone());
         let vdoms = Scenario::defined("fortigate-vdoms").unwrap();
-        let raw = collector.poll(&vdoms.source.request, &[fortigate]).unwrap();
+        let raw = collector
+            .poll_answered(&vdoms.source.request, &[fortigate])
+            .map(raw_of)
+            .unwrap();
         let contexts = SnmpContext::named_by(&vdoms.records(&raw[0]));
         port.named.lock().unwrap().clear();
         let collector =
@@ -1405,7 +1425,10 @@ mod tests {
                 .with_quirks(quirks)
                 .with_contexts(HashMap::from([(fortigate, contexts)]));
         let peers = Scenario::defined("bgp-peers").unwrap();
-        let raw = collector.poll(&peers.source.request, &[fortigate]).unwrap();
+        let raw = collector
+            .poll_answered(&peers.source.request, &[fortigate])
+            .map(raw_of)
+            .unwrap();
         let records = peers
             .records(&raw[0])
             .iter()

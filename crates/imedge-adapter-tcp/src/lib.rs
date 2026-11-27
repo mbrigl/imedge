@@ -108,14 +108,6 @@ impl Default for TcpCollector {
 }
 
 impl PollCollector for TcpCollector {
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
-        Ok(self
-            .poll_answered(request, targets)?
-            .into_iter()
-            .map(|(raw, _)| raw)
-            .collect())
-    }
-
     /// A target that connects answered whole; one that does not connect within its attempts,
     /// refused or timed out, answered none, though its raw values say it is unreachable.
     fn poll_answered(
@@ -183,6 +175,11 @@ mod tests {
 
     use super::*;
 
+    /// The raw values of each target of a poll, without what it answered.
+    fn raw_of(answers: Vec<(RawValues, Answer)>) -> Vec<RawValues> {
+        answers.into_iter().map(|(raw, _)| raw).collect()
+    }
+
     // The branch review of 2026-11-27: absence is no answer. A target that connects answered
     // whole; one that does not connect answered none, and its health still says unreachable.
     #[test]
@@ -248,7 +245,14 @@ mod tests {
                 }
             });
             let polls: Vec<_> = (0..3)
-                .map(|_| s.spawn(|| collector.poll(&request, &targets).unwrap()))
+                .map(|_| {
+                    s.spawn(|| {
+                        collector
+                            .poll_answered(&request, &targets)
+                            .map(raw_of)
+                            .unwrap()
+                    })
+                })
                 .collect();
             for poll in polls {
                 assert_eq!(poll.join().unwrap().len(), 4);

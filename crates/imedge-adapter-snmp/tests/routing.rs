@@ -29,10 +29,15 @@ use async_snmp::{Value, VarBind};
 use common::*;
 use imedge_app::ports::{PollCollector, SnmpPort};
 use imedge_app::snmp::{Secret, Security, SnmpCredential};
-use imedge_app::{SnmpPollCollector, TargetPlan, plan_targets};
+use imedge_app::{Answer, SnmpPollCollector, TargetPlan, plan_targets};
 use imedge_domain::recorded_walk::RecordedWalk;
-use imedge_domain::{Profiles, RawValue, Scenario, SnmpContext, SnmpRequest, Target};
+use imedge_domain::{Profiles, RawValue, RawValues, Scenario, SnmpContext, SnmpRequest, Target};
 use tokio::runtime::Runtime;
+
+/// The raw values of each target of a poll, without what it answered.
+fn raw_of(answers: Vec<(RawValues, Answer)>) -> Vec<RawValues> {
+    answers.into_iter().map(|(raw, _)| raw).collect()
+}
 
 /// The objects each SNMPv2c community, or each SNMPv3 context name, reads, as one agent serves
 /// them.
@@ -174,7 +179,10 @@ fn plans(port: &dyn SnmpPort, targets: &[(Target, Arc<SnmpCredential>)]) -> Vec<
 
 /// The `bgp_peer` records of one poll of a scenario, as `routing instance/address as AS`.
 fn peers(scenario: &Scenario, collector: &SnmpPollCollector, target: Target) -> Vec<String> {
-    let raw = collector.poll(&scenario.source.request, &[target]).unwrap();
+    let raw = collector
+        .poll_answered(&scenario.source.request, &[target])
+        .map(raw_of)
+        .unwrap();
     scenario
         .records(&raw[0])
         .iter()
@@ -281,7 +289,8 @@ fn two_frr_routers_of_the_dev_container_report_each_other_as_peers() {
         .iter()
         .map(|(target, _)| {
             let raw = collector
-                .poll(&scenario.source.request, &[*target])
+                .poll_answered(&scenario.source.request, &[*target])
+                .map(raw_of)
                 .unwrap();
             let records: Vec<_> = scenario
                 .records(&raw[0])
@@ -371,7 +380,10 @@ fn a_cisco_router_serves_each_vrf_in_its_context_and_the_rows_map_to_that_vrf() 
     )
     .with_quirks(quirks.clone());
     let mapping = Scenario::defined("cisco-context-mapping").unwrap();
-    let raw = collector.poll(&mapping.source.request, &[router]).unwrap();
+    let raw = collector
+        .poll_answered(&mapping.source.request, &[router])
+        .map(raw_of)
+        .unwrap();
     let contexts = SnmpContext::named_by(&mapping.records(&raw[0]));
     assert_eq!(
         contexts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),

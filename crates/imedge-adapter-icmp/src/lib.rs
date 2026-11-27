@@ -232,14 +232,6 @@ impl Drop for Registration<'_> {
 }
 
 impl PollCollector for IcmpCollector {
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
-        Ok(self
-            .poll_answered(request, targets)?
-            .into_iter()
-            .map(|(raw, _)| raw)
-            .collect())
-    }
-
     /// A target that replies within the timeout answered whole; one that does not answered
     /// none, though its raw values say it is unreachable.
     fn poll_answered(

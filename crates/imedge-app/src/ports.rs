@@ -37,42 +37,17 @@ pub trait StopRequest {
 /// §4). It only reads: the port has no operation that writes to a device
 /// (SEC-device-access-read-only), and it does no mapping (ARC-protocol-neutral-scenarios §2).
 pub trait PollCollector: Send + Sync {
-    /// Sends the request to every target and returns the raw values of each, in the order of the
-    /// targets. A target that does not answer yields raw values that say so; an error means the
-    /// collector failed as a whole. By default the raw values of
-    /// [`PollCollector::poll_answered`]; a collector implements one of the two.
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
-        Ok(self
-            .poll_answered(request, targets)?
-            .into_iter()
-            .map(|(raw, _)| raw)
-            .collect())
-    }
-
-    /// As [`PollCollector::poll`], each target's raw values with what the target answered of
-    /// the request ([`Answer`]): whole where its raw values are all it holds of what the request
-    /// asks, none included, such as a table without rows. By default a target answered whole
-    /// where it yields raw values and not at all where it yields none, which holds for a
-    /// collector whose raw values of a target that does not answer are empty, but not for a
-    /// table without rows.
+    /// Sends the request to every target and returns, in the order of the targets, the raw
+    /// values of each with what the target answered of the request ([`Answer`]). A target
+    /// answered whole where its raw values are all it holds of what the request asks, none
+    /// included, such as a table without rows; a timeout or no reply is no answer, whatever raw
+    /// values say so. An error means the collector failed as a whole. The port has no default:
+    /// only the collector knows what its target answered.
     fn poll_answered(
         &self,
         request: &Request,
         targets: &[Target],
-    ) -> io::Result<Vec<(RawValues, Answer)>> {
-        Ok(self
-            .poll(request, targets)?
-            .into_iter()
-            .map(|raw| {
-                let answer = if raw.is_empty() {
-                    Answer::None
-                } else {
-                    Answer::Whole
-                };
-                (raw, answer)
-            })
-            .collect())
-    }
+    ) -> io::Result<Vec<(RawValues, Answer)>>;
 
     /// Tells the collector that the node stops: a poll in flight starts no further target, and
     /// returns empty raw values, which yield no measurement, for each target it did not poll.

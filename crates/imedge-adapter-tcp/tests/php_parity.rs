@@ -153,8 +153,12 @@ fn the_collector_connects_and_closes_without_sending_a_byte() {
         .unwrap()
         .source
         .request;
-    let raw = imedge_app::ports::PollCollector::poll(&TcpCollector::default(), &request, &[target])
-        .unwrap();
+    let raw = imedge_app::ports::PollCollector::poll_answered(
+        &TcpCollector::default(),
+        &request,
+        &[target],
+    )
+    .unwrap();
     assert_eq!(raw.len(), 1);
     assert!(reader.join().unwrap().is_empty(), "the collector sent data");
 }

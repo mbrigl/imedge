@@ -385,14 +385,22 @@ mod tests {
     }
 
     impl PollCollector for Fake {
-        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
             let mut asked = self.asked.lock().unwrap();
             Ok(targets
                 .iter()
                 .map(|t| {
                     *asked.entry(*t).or_default() += 1;
                     let up = !self.down.contains(t);
-                    vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(up))]
+                    let answer = if up { Answer::Whole } else { Answer::None };
+                    (
+                        vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(up))],
+                        answer,
+                    )
                 })
                 .collect())
         }
@@ -470,9 +478,6 @@ mod tests {
     fn only_a_target_that_answered_is_polled_completely() {
         struct Answering(Target);
         impl PollCollector for Answering {
-            fn poll(&self, _: &Request, _: &[Target]) -> io::Result<Vec<RawValues>> {
-                unreachable!("the poll asks whether each target answered")
-            }
             fn poll_answered(
                 &self,
                 _: &Request,
@@ -549,7 +554,11 @@ mod tests {
     fn a_collector_that_loses_a_target_fails_the_poll() {
         struct Short;
         impl PollCollector for Short {
-            fn poll(&self, _: &Request, _: &[Target]) -> io::Result<Vec<RawValues>> {
+            fn poll_answered(
+                &self,
+                _: &Request,
+                _: &[Target],
+            ) -> io::Result<Vec<(RawValues, Answer)>> {
                 Ok(Vec::new())
             }
         }
@@ -664,12 +673,19 @@ mod tests {
     }
 
     impl PollCollector for Slow {
-        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
             self.started.lock().unwrap().push(Instant::now());
             thread::sleep(self.duration);
             Ok(targets
                 .iter()
-                .map(|_| vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(true))])
+                .map(|_| {
+                    let raw = vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(true))];
+                    (raw, Answer::Whole)
+                })
                 .collect())
         }
     }
@@ -736,13 +752,17 @@ mod tests {
     }
 
     impl PollCollector for Hanging {
-        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
             *self.polls.lock().unwrap() += 1;
             let mut stopped = self.stopped.0.lock().unwrap();
             while !*stopped {
                 stopped = self.stopped.1.wait(stopped).unwrap();
             }
-            Ok(targets.iter().map(|_| Vec::new()).collect())
+            Ok(targets.iter().map(|_| (Vec::new(), Answer::None)).collect())
         }
 
         fn stop(&self) {
@@ -796,12 +816,16 @@ mod tests {
     }
 
     impl PollCollector for Recording {
-        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
             self.polls
                 .lock()
                 .unwrap()
                 .push((since_epoch(), targets.to_vec()));
-            Ok(targets.iter().map(|_| Vec::new()).collect())
+            Ok(targets.iter().map(|_| (Vec::new(), Answer::None)).collect())
         }
     }
 

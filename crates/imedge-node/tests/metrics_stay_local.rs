@@ -36,7 +36,7 @@ use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_app::ports::{EventSink, MetricStore, MetricStoreManagement, PollCollector, StateStore};
 use imedge_app::targets::KnownTargets;
 use imedge_app::{
-    Identities, Inventory, MetricFileRecords, MetricQueue, WriterCounters, poll_targets,
+    Answer, Identities, Inventory, MetricFileRecords, MetricQueue, WriterCounters, poll_targets,
     write_measurements,
 };
 use imedge_domain::recorded_walk::RecordedWalk;
@@ -144,7 +144,11 @@ struct Switch {
 }
 
 impl PollCollector for Switch {
-    fn poll(&self, request: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+    fn poll_answered(
+        &self,
+        request: &Request,
+        targets: &[Target],
+    ) -> io::Result<Vec<(RawValues, Answer)>> {
         let Request::Snmp(request) = request else {
             return Err(io::Error::other("the switch answers SNMP alone"));
         };
@@ -160,7 +164,10 @@ impl PollCollector for Switch {
                 *value = RawValue::Integer(*answered.entry(name.clone()).or_insert(next));
             }
         }
-        Ok(targets.iter().map(|_| raw.clone()).collect())
+        Ok(targets
+            .iter()
+            .map(|_| (raw.clone(), Answer::Whole))
+            .collect())
     }
 }
 

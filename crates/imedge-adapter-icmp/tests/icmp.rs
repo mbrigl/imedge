@@ -14,9 +14,14 @@ use std::time::Duration;
 use imedge_adapter_icmp::IcmpCollector;
 use imedge_app::ports::{EventSink, PollCollector};
 use imedge_app::{Answer, MetricQueue, poll_targets};
-use imedge_domain::{Event, EventState, Scenario, Target};
+use imedge_domain::{Event, EventState, RawValues, Scenario, Target};
 
 const SANDBOX: &str = "IMEDGE_TEST_ICMP_SANDBOX";
+
+/// The raw values of each target of a poll, without what it answered.
+fn raw_of(answers: Vec<(RawValues, Answer)>) -> Vec<RawValues> {
+    answers.into_iter().map(|(raw, _)| raw).collect()
+}
 
 /// The collector, when this process may open an ICMP socket. Otherwise runs the test `name` in a
 /// namespace of its own, asserts that it passed there, and returns None.
@@ -162,7 +167,10 @@ fn polls_on_one_socket_run_at_the_same_time() {
                     if let imedge_domain::Request::Icmp(echo) = &mut scenario.source.request {
                         echo.timeout = timeout;
                     }
-                    let raw = collector.poll(&scenario.source.request, targets).unwrap();
+                    let raw = collector
+                        .poll_answered(&scenario.source.request, targets)
+                        .map(raw_of)
+                        .unwrap();
                     raw.iter()
                         .map(|r| scenario.mapping.apply(r)[0].1)
                         .collect::<Vec<f64>>()
@@ -213,7 +221,10 @@ fn the_median_latency_matches_the_system_ping() {
     // The two alternate echo by echo, so that a change of the network shows in both.
     let (mut system, mut ours) = (Vec::new(), Vec::new());
     for _ in 0..COUNT {
-        let raw = collector.poll(&scenario.source.request, &[parsed]).unwrap();
+        let raw = collector
+            .poll_answered(&scenario.source.request, &[parsed])
+            .map(raw_of)
+            .unwrap();
         let rtt = scenario
             .mapping
             .apply(&raw[0])
