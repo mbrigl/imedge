@@ -17,8 +17,12 @@ We will serve Icinga Web 2 through a compat RPC adapter on the management port.
 
 1. The compat RPC adapter offers the methods of the compatibility contract on
    `/run/imedge/node.sock`.
-2. The compat RPC adapter is the only part of the code that knows Icinga Web 2 or Redis stream
-   positions.
+2. The compat RPC adapter is the only part of the code that knows Icinga Web 2.
+   - The Redis form of a stream position is `StreamId` of `imedge-domain`. The compat RPC adapter
+     shares it with the PHP-hub adapter, which serves `node.streamDbChanges`
+     ([API-mixed-operation-compatible §4](API-mixed-operation-compatible.md)).
+   - The JSON-RPC codes and the text of an invalid position live in `imedge-wire`, which the
+     local socket and the peer link share.
 3. The compat RPC adapter calls only the management port.
 4. `node.enableFeature` is not offered and returns a defined error.
 5. `node.wait` exists only in debug builds.
@@ -46,5 +50,13 @@ None.
 
 ## Enforcement
 
-The compatibility contract suite runs against the Rust node in CI and cites this ADR with
-`Verifies:`.
+These tests run in CI and cite this ADR with `Verifies:`:
+
+- the tests of the compatibility contract suite, which replay the recorded responses on a socket
+  of their own;
+- the tests of the compat RPC adapter, which run the contract cases of `node.*` and `snmp.*`
+  against the adapter with ports of tests.
+
+The run of the suite against a running Rust node is an ignored test, since CI starts no node. A
+session runs it by hand in the Dev Container, through `rust-node.py`, when it changes the compat
+RPC adapter or the contract cases.
