@@ -319,7 +319,12 @@ golden path and the test pattern an agent copies from are named here.
   more than `QUEUED_AT_MOST` (256 MiB) would wait for it; the log names the peer. A request
   whose `target` names another node goes on over its link or along a route under an id of that
   link and comes back under its own id, or is answered with -32004; only a peer with the
-  peer role has its requests passed on, and never back over the link they came from. A request
+  peer role has its requests passed on, and never back over the link they came from. At most
+  `PASSED_ON_AT_MOST` (256) passed-on requests wait for their response at once, the reserved
+  peers with `RESERVED_PASSED_ON` (64) of their own first, and a passed-on request or
+  notification enters the next link's queue only up to `PASSED_ON_QUEUED_AT_MOST` (64 MiB); a
+  request beyond either is refused with -32005 (`PASSING_ON_BUSY`) and a notification dropped,
+  so that no peer ends a link to another node by what it has passed on. A request
   for the node itself, or for a node it answers for (`Mesh::answer_for`, its metric stores),
   reaches `Methods` with its `target` unchanged, on a thread of the blocking pool, so that a slow
   method holds up no other call. At most `HANDLERS_AT_MOST` (32) run at once; a call beyond them

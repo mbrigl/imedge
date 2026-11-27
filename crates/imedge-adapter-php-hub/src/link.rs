@@ -67,6 +67,31 @@ pub const HANDLERS_AT_MOST: usize = 32;
 /// handler does not starve them.
 pub const RESERVED_HANDLERS: usize = 8;
 
+/// The error code of a request the mesh does not pass on for want of room: every permit of
+/// [`PASSED_ON_AT_MOST`] is taken, or the link it would leave on holds
+/// [`PASSED_ON_QUEUED_AT_MOST`]. The peer may send it again later. Beside [`CALL_REFUSED`], it is
+/// the node's own code; the PHP nodes pass every request on without a bound.
+pub const PASSING_ON_BUSY: i64 = -32005;
+
+/// How many requests the node passes on for its peers at once over all its links, each waiting
+/// for its response for up to [`CALL_TIMEOUT`]; the mesh refuses one beyond them with
+/// [`PASSING_ON_BUSY`] rather than hold it. A waiting request costs the node a task and its id,
+/// not a thread as a handler does, so the bound is eight times [`HANDLERS_AT_MOST`].
+pub const PASSED_ON_AT_MOST: usize = 256;
+
+/// How many requests the node passes on at once for the peers it links to itself, its own hub,
+/// beside [`PASSED_ON_AT_MOST`], in the proportion of [`RESERVED_HANDLERS`]: another peer that
+/// takes every permit does not starve them.
+pub const RESERVED_PASSED_ON: usize = 64;
+
+/// The most bytes a link's queue may hold once a message the node passes on for a peer, a
+/// request or a notification, enters it. Beyond, the request is refused with [`PASSING_ON_BUSY`]
+/// and the notification dropped; the link stays. So a peer cannot end the node's link to another
+/// node, such as its own hub, by what it has passed on, and the queue keeps the
+/// [`QUEUED_AT_MOST`] less this, 192 MiB, for the node's own messages: more than the largest
+/// answer of the change stream, 138 MB. The PHP hub's own requests take a few kilobytes.
+pub const PASSED_ON_QUEUED_AT_MOST: usize = 64 * 1024 * 1024;
+
 /// How long the node waits for the response to a call, as long as a PHP node waits.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -425,6 +450,10 @@ struct Shared {
     handlers: Arc<Semaphore>,
     /// The permits kept for the reserved peers, which they take first.
     reserved_handlers: Arc<Semaphore>,
+    /// The permits of the requests passed on that may wait at once.
+    passed_on: Arc<Semaphore>,
+    /// The permits of passing on kept for the reserved peers, which they take first.
+    reserved_passed_on: Arc<Semaphore>,
     links: Mutex<HashMap<Uuid, Arc<Link>>>,
     routes: Mutex<Vec<Route>>,
     /// The nodes the node links to itself; no incoming link may claim them.
@@ -488,6 +517,31 @@ impl Link {
             lock(&self.pending).remove(&id);
             return Err(LinkError::Closed);
         }
+        self.wait(id, response).await
+    }
+
+    /// Queues `request` of another node under an id of this link, as [`Link::call`] does, but
+    /// only while the queue then holds at most [`PASSED_ON_QUEUED_AT_MOST`]; returns the id and
+    /// where its response arrives.
+    fn pass(&self, mut request: Request) -> Result<(u64, oneshot::Receiver<Response>), Unqueued> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        request.id = Value::from(id);
+        let frame = Message::Request(request).to_bytes();
+        let (answer, response) = oneshot::channel();
+        lock(&self.pending).insert(id, answer);
+        if let Err(why) = self.queue(frame, PASSED_ON_QUEUED_AT_MOST) {
+            lock(&self.pending).remove(&id);
+            return Err(why);
+        }
+        Ok((id, response))
+    }
+
+    /// Waits for the response under `id` of this link, for up to [`CALL_TIMEOUT`].
+    async fn wait(
+        &self,
+        id: u64,
+        response: oneshot::Receiver<Response>,
+    ) -> Result<Response, LinkError> {
         match tokio::time::timeout(CALL_TIMEOUT, response).await {
             Ok(Ok(response)) => Ok(response),
             Ok(Err(_)) => Err(LinkError::Closed),
@@ -506,28 +560,51 @@ impl Link {
     /// Queues `frame` for the writer; false where the link is closed, or where the frame would
     /// take the queue beyond [`QUEUED_AT_MOST`], which ends the link.
     fn enqueue(&self, frame: Vec<u8>) -> bool {
+        let size = frame.len();
+        match self.queue(frame, QUEUED_AT_MOST) {
+            Ok(()) => true,
+            Err(Unqueued::Closed) => false,
+            Err(Unqueued::Full { before }) => {
+                eprintln!(
+                    "<4>imedge: the peer {} reads too slowly: a message of {size} bytes would \
+                     take the {before} bytes that wait for it beyond {QUEUED_AT_MOST}; the link \
+                     ends",
+                    self.peer.node
+                );
+                self.overflowed.notify_one();
+                false
+            }
+        }
+    }
+
+    /// Queues `frame` for the writer where the queue then holds at most `at_most` bytes. A full
+    /// queue leaves the link as it is; the caller decides what follows.
+    fn queue(&self, frame: Vec<u8>, at_most: usize) -> Result<(), Unqueued> {
         // A link that ended keeps the count of what waited; a late answer finds it closed.
         if self.outgoing.is_closed() {
-            return false;
+            return Err(Unqueued::Closed);
         }
         let size = frame.len();
         let before = self.queued.fetch_add(size, Ordering::AcqRel);
-        if before.saturating_add(size) > QUEUED_AT_MOST {
+        if before.saturating_add(size) > at_most {
             self.queued.fetch_sub(size, Ordering::AcqRel);
-            eprintln!(
-                "<4>imedge: the peer {} reads too slowly: a message of {size} bytes would take \
-                 the {before} bytes that wait for it beyond {QUEUED_AT_MOST}; the link ends",
-                self.peer.node
-            );
-            self.overflowed.notify_one();
-            return false;
+            return Err(Unqueued::Full { before });
         }
         if self.outgoing.send(frame).is_err() {
             self.queued.fetch_sub(size, Ordering::AcqRel);
-            return false;
+            return Err(Unqueued::Closed);
         }
-        true
+        Ok(())
     }
+}
+
+/// Why a frame did not enter a link's queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unqueued {
+    /// The link has closed.
+    Closed,
+    /// The frame would take the `before` bytes that wait beyond the queue's bound.
+    Full { before: usize },
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -545,6 +622,8 @@ impl Mesh {
                 answered: RwLock::new(Vec::new()),
                 handlers: Arc::new(Semaphore::new(HANDLERS_AT_MOST)),
                 reserved_handlers: Arc::new(Semaphore::new(RESERVED_HANDLERS)),
+                passed_on: Arc::new(Semaphore::new(PASSED_ON_AT_MOST)),
+                reserved_passed_on: Arc::new(Semaphore::new(RESERVED_PASSED_ON)),
                 links: Mutex::new(HashMap::new()),
                 routes: Mutex::new(Vec::new()),
                 reserved: Mutex::new(HashSet::new()),
@@ -901,6 +980,10 @@ impl Mesh {
                 }
             }
             Message::Request(request) => {
+                if let Some(target) = self.passed_on_to(&request) {
+                    self.pass_on(link, &target, request);
+                    return;
+                }
                 let mesh = self.clone();
                 let link = link.clone();
                 tokio::spawn(async move {
@@ -919,21 +1002,32 @@ impl Mesh {
                     .and_then(|t| self.next_hop(t))
                     .filter(|next| next.peer.node != link.peer.node)
                 {
-                    next.send(&Message::Notification(notification));
+                    let frame = Message::Notification(notification).to_bytes();
+                    if let Err(Unqueued::Full { before }) =
+                        next.queue(frame, PASSED_ON_QUEUED_AT_MOST)
+                    {
+                        eprintln!(
+                            "<4>imedge: dropped a notification of the peer {} for {}: {before} \
+                             bytes wait for that link",
+                            link.peer.node, next.peer.node
+                        );
+                    }
                 }
             }
         }
     }
 
-    /// The answer to a request of `peer`: passed on to its target, the routing message, or a call
-    /// of the node's methods.
+    /// The target of `request` where it names a node the node does not answer for, so that the
+    /// request goes on.
+    fn passed_on_to(&self, request: &Request) -> Option<String> {
+        let target = request.extra.get(TARGET).and_then(Value::as_str)?;
+        let mine = Uuid::parse_str(target).is_ok_and(|t| self.answers_for(t));
+        (!mine).then(|| target.to_owned())
+    }
+
+    /// The answer to a request of `peer` for the node itself: the routing message, or a call of
+    /// the node's methods.
     async fn answer(&self, peer: &PeerIdentity, request: Request) -> Response {
-        if let Some(target) = request.extra.get(TARGET).and_then(Value::as_str) {
-            let mine = Uuid::parse_str(target).is_ok_and(|t| self.answers_for(t));
-            if !mine {
-                return self.pass_on(peer, target.to_owned(), request).await;
-            }
-        }
         if request.method == DIRECTLY_CONNECTED_NODES {
             let mut connected: Vec<ConnectedNode> = self
                 .peers()
@@ -994,20 +1088,32 @@ impl Mesh {
         })
     }
 
-    /// Passes a request of `from` on toward `target`, unchanged but for its id on the next link,
-    /// and answers with the target's response under the request's own id. Only a peer that holds
-    /// the peer role has its requests passed on, and never back to itself: the PHP mesh's wire
-    /// format carries no hop count to end a loop by.
-    async fn pass_on(&self, from: &PeerIdentity, target: String, request: Request) -> Response {
+    /// Passes a request of the peer of `link` on toward `target`, unchanged but for its id on the
+    /// next link, and answers with the target's response under the request's own id. Only a peer
+    /// that holds the peer role has its requests passed on, and never back to itself: the PHP
+    /// mesh's wire format carries no hop count to end a loop by.
+    ///
+    /// The checks and the queueing run before the reader of `link` takes the next message, so
+    /// that a refused request is dropped at once: one beyond [`PASSED_ON_AT_MOST`], or one that
+    /// would take the next link's queue beyond [`PASSED_ON_QUEUED_AT_MOST`], is refused with
+    /// [`PASSING_ON_BUSY`]. Only the wait for the response runs on a task of its own, and it
+    /// holds the request's id, not the request.
+    fn pass_on(&self, link: &Arc<Link>, target: &str, request: Request) {
+        let from = link.peer;
+        let refuse = |code: i64, message: &str| {
+            link.send(&Message::Response(request.fail(code, message)));
+        };
         if !from.roles.contains(Role::Peer) {
-            let refused = format!(
-                "passing a request on to {target} requires the role {}, which the peer's \
-                 certificate does not carry",
-                Role::Peer
+            return refuse(
+                CALL_REFUSED,
+                &format!(
+                    "passing a request on to {target} requires the role {}, which the peer's \
+                     certificate does not carry",
+                    Role::Peer
+                ),
             );
-            return request.fail(CALL_REFUSED, &refused);
         }
-        let next = Uuid::parse_str(&target)
+        let next = Uuid::parse_str(target)
             .ok()
             .and_then(|t| self.next_hop(t))
             .filter(|next| next.peer.node != from.node);
@@ -1018,16 +1124,61 @@ impl Mesh {
             } else {
                 format!("I am not {target}. Connections: {}", peers.join(", "))
             };
-            return request.fail(NO_SUCH_TARGET, &message);
+            return refuse(NO_SUCH_TARGET, &message);
         };
-        let id = request.id.clone();
-        match next.call(request.clone()).await {
-            Ok(mut response) => {
-                response.id = id;
-                response
+        // A reserved peer, the node's own hub, takes from permits of its own first.
+        let reserved = lock(&self.shared.reserved).contains(&from.node);
+        let own = reserved
+            .then(|| {
+                self.shared
+                    .reserved_passed_on
+                    .clone()
+                    .try_acquire_owned()
+                    .ok()
+            })
+            .flatten();
+        let permit = match own {
+            Some(permit) => Ok(permit),
+            None => self.shared.passed_on.clone().try_acquire_owned(),
+        };
+        let Ok(permit) = permit else {
+            return refuse(
+                PASSING_ON_BUSY,
+                &format!("passing a request on to {target}: busy"),
+            );
+        };
+        let failed = Request {
+            id: request.id.clone(),
+            method: String::new(),
+            params: Value::Null,
+            extra: Map::new(),
+        };
+        let (id, response) = match next.pass(request) {
+            Ok(asked) => asked,
+            Err(Unqueued::Full { before }) => {
+                let message = format!(
+                    "passing a request on to {target}: busy, {before} bytes wait for {}",
+                    next.peer.node
+                );
+                return link.send(&Message::Response(failed.fail(PASSING_ON_BUSY, &message)));
             }
-            Err(e) => request.fail(NO_SUCH_TARGET, &format!("{target}: {e}")),
-        }
+            Err(Unqueued::Closed) => {
+                let message = format!("{target}: {}", LinkError::Closed);
+                return link.send(&Message::Response(failed.fail(NO_SUCH_TARGET, &message)));
+            }
+        };
+        let (link, target) = (link.clone(), target.to_owned());
+        tokio::spawn(async move {
+            let _permit = permit;
+            let response = match next.wait(id, response).await {
+                Ok(mut response) => {
+                    response.id = failed.id;
+                    response
+                }
+                Err(e) => failed.fail(NO_SUCH_TARGET, &format!("{target}: {e}")),
+            };
+            link.send(&Message::Response(response));
+        });
     }
 
     /// The link a message for `target` leaves on: the link to the target, or to the peer the

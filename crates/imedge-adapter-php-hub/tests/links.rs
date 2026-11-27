@@ -901,3 +901,197 @@ async fn the_dispatcher_applies_the_class_a_namespace_declares() {
         ]
     );
 }
+
+/// Joins the node `mesh` to a peer `node` of tests that speaks on the raw framing, taken for a
+/// holder of the peer role, and answers the node's routing message with `routing`.
+async fn raw_link(
+    mesh: &Mesh,
+    node: Uuid,
+    routing: Value,
+) -> (
+    Arc<imedge_adapter_php_hub::link::Link>,
+    Framed<tokio::io::DuplexStream, NetstringCodec>,
+) {
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let mut framed = Framed::new(other, NetstringCodec);
+    let identity = PeerIdentity {
+        node,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let answer = async {
+        let payload = framed.next().await.unwrap().unwrap();
+        let Message::Request(asked) = Message::parse(&payload).unwrap() else {
+            panic!("the routing message first");
+        };
+        framed
+            .send(Message::Response(asked.answer(routing)).to_bytes())
+            .await
+            .unwrap();
+    };
+    let (link, ()) = tokio::join!(mesh.join(one, identity), answer);
+    (link.unwrap(), framed)
+}
+
+/// The next message on `framed`. The guard of a minute ends a test whose message never comes; it
+/// orders nothing.
+async fn next_message(framed: &mut Framed<tokio::io::DuplexStream, NetstringCodec>) -> Message {
+    let next = tokio::time::timeout(std::time::Duration::from_secs(60), framed.next());
+    let payload = next.await.expect("a message within the guard");
+    Message::parse(&payload.unwrap().unwrap()).unwrap()
+}
+
+/// A request `id` of tests for `target`, whose parameter is a text of `size` bytes.
+fn passed(id: u64, target: Uuid, size: usize) -> Request {
+    let mut request = Request::new(id, "node.getName", json!(["x".repeat(size)]));
+    request
+        .extra
+        .insert(TARGET.into(), json!(target.to_string()));
+    request
+}
+
+// Should-fix 1 of the whole-branch review of 2026-11-27: a peer sent requests for the node's own
+// hub, and the hub link's queue passed QUEUED_AT_MOST, which ended the node's link to its hub. A
+// request passed on now enters the queue only up to PASSED_ON_QUEUED_AT_MOST; one beyond is
+// refused with PASSING_ON_BUSY, and the link stays and carries what it holds.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn requests_passed_on_to_a_slow_hub_are_refused_beyond_their_bound_and_the_link_stays() {
+    use imedge_adapter_php_hub::link::{PASSED_ON_QUEUED_AT_MOST, PASSING_ON_BUSY};
+    const HUB: Uuid = Uuid::from_u128(0x40b);
+    let a = node(A);
+    a.reserve([HUB]);
+    // The hub answers the routing message, then reads nothing until the end.
+    let (hub_link, mut hub) = raw_link(&a, HUB, json!([])).await;
+    let (_, mut peer) = raw_link(&a, B, json!([])).await;
+    let size = 16 << 20;
+    let fits = PASSED_ON_QUEUED_AT_MOST / size;
+    for id in 1..=fits as u64 + 2 {
+        let request = passed(id, HUB, size - 1024);
+        peer.send(Message::Request(request).to_bytes())
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        let Message::Response(refused) = next_message(&mut peer).await else {
+            panic!("a response");
+        };
+        let error = refused.outcome.as_ref().unwrap_err();
+        assert_eq!(error.code, PASSING_ON_BUSY, "{error:?}");
+        assert!(refused.id.as_u64().unwrap() > fits as u64, "{refused:?}");
+    }
+    assert!(!hub_link.is_closed(), "the link to the hub stays");
+    assert!(hub_link.queued() <= PASSED_ON_QUEUED_AT_MOST);
+    // The hub reads what waited for it and answers; each answer reaches the peer.
+    for _ in 0..fits {
+        let Message::Request(asked) = next_message(&mut hub).await else {
+            panic!("a request");
+        };
+        hub.send(Message::Response(asked.answer(json!("hub"))).to_bytes())
+            .await
+            .unwrap();
+    }
+    for _ in 0..fits {
+        let Message::Response(answered) = next_message(&mut peer).await else {
+            panic!("a response");
+        };
+        assert!(answered.id.as_u64().unwrap() <= fits as u64, "{answered:?}");
+        assert_eq!(answered.outcome.unwrap(), json!("hub"));
+    }
+}
+
+// Should-fix 1 of the whole-branch review of 2026-11-27: notifications passed on to the node's
+// own hub filled the hub link's queue as requests did. One beyond PASSED_ON_QUEUED_AT_MOST is
+// dropped, and the link to the hub stays.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn notifications_passed_on_to_a_slow_hub_are_dropped_beyond_their_bound_and_the_link_stays() {
+    use imedge_adapter_php_hub::link::PASSED_ON_QUEUED_AT_MOST;
+    use imedge_wire::jsonrpc::Notification;
+    const HUB: Uuid = Uuid::from_u128(0x40b);
+    let a = node(A);
+    a.reserve([HUB]);
+    let (hub_link, mut hub) = raw_link(&a, HUB, json!([])).await;
+    let (_, mut peer) = raw_link(&a, B, json!([])).await;
+    let size = 16 << 20;
+    let fits = PASSED_ON_QUEUED_AT_MOST / size;
+    for _ in 0..fits + 2 {
+        let mut notification = Notification {
+            method: "node.told".into(),
+            params: json!(["x".repeat(size - 1024)]),
+            extra: serde_json::Map::new(),
+        };
+        notification
+            .extra
+            .insert(TARGET.into(), json!(HUB.to_string()));
+        peer.send(Message::Notification(notification).to_bytes())
+            .await
+            .unwrap();
+    }
+    // The node reads a peer's messages in turn: once it answers this, it has handled the rest.
+    let asked = Request::new(99, "node.getName", Value::Null);
+    peer.send(Message::Request(asked).to_bytes()).await.unwrap();
+    let Message::Response(name) = next_message(&mut peer).await else {
+        panic!("a response");
+    };
+    assert_eq!(name.outcome.unwrap(), json!("node-10"));
+    assert!(!hub_link.is_closed(), "the link to the hub stays");
+    for _ in 0..fits {
+        assert!(matches!(
+            next_message(&mut hub).await,
+            Message::Notification(_)
+        ));
+    }
+    let asked = Request::new(5, "node.getName", Value::Null);
+    hub.send(Message::Request(asked).to_bytes()).await.unwrap();
+    let Message::Response(name) = next_message(&mut hub).await else {
+        panic!("the answer, no notification beyond the bound");
+    };
+    assert_eq!(name.outcome.unwrap(), json!("node-10"));
+}
+
+// Should-fix 1 of the whole-branch review of 2026-11-27: every request passed on waited for its
+// response without a bound on how many wait at once. One beyond PASSED_ON_AT_MOST is refused with
+// PASSING_ON_BUSY, while the node's own hub passes on with permits of its own.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_passes_on() {
+    use imedge_adapter_php_hub::link::{PASSED_ON_AT_MOST, PASSING_ON_BUSY};
+    const FAR: Uuid = Uuid::from_u128(0xfa);
+    let (a, hub) = (node(A), node(C));
+    a.reserve([C]);
+    // FAR reads what reaches it and answers nothing, unless the hub asks.
+    let (_, mut far) = raw_link(&a, FAR, json!([])).await;
+    let (_, mut peer) = raw_link(&a, B, json!([])).await;
+    join(&a, &hub, &[Role::Peer]).await;
+    for id in 1..=PASSED_ON_AT_MOST as u64 + 2 {
+        let request = passed(id, FAR, 0);
+        peer.send(Message::Request(request).to_bytes())
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        let Message::Response(refused) = next_message(&mut peer).await else {
+            panic!("a response");
+        };
+        assert_eq!(refused.outcome.unwrap_err().code, PASSING_ON_BUSY);
+        assert!(refused.id.as_u64().unwrap() > PASSED_ON_AT_MOST as u64);
+    }
+    let hub_asks = async {
+        let answer = hub.call(FAR, "far.fromTheHub", Value::Null).await;
+        answer.unwrap().unwrap()
+    };
+    let far_answers = async {
+        loop {
+            if let Message::Request(asked) = next_message(&mut far).await
+                && asked.method == "far.fromTheHub"
+            {
+                far.send(Message::Response(asked.answer(json!("far"))).to_bytes())
+                    .await
+                    .unwrap();
+                break;
+            }
+        }
+    };
+    let (answer, ()) = tokio::join!(hub_asks, far_answers);
+    assert_eq!(answer, json!("far"));
+}
