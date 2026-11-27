@@ -4,6 +4,7 @@
 //!
 //! The tests need redis-server on the `PATH`, which the Dev Container and CI install. Without it
 //! they check nothing and say so, but in CI (`CI` set) they fail.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

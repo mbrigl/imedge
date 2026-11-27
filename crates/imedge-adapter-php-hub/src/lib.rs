@@ -9,6 +9,7 @@
 //! rows it wrote to the hub back into records; `compare` holds
 //! the rows the hub wrote and the RRD files of a PHP and a Rust edge node against each other in
 //! the shadow operation, for the program `imedge-shadow-compare`.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::fmt::Write as _;
 

@@ -11,6 +11,7 @@
 //! (`snmp.scenario`). Their tables are missing from the PHP hub's schema, so the translation
 //! withholds every record of them; through the rows of `on-request.translation.toml` the Rust
 //! records still match the PHP node's entries, but for the differences `DIFFERENCES` names.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::Path;
 

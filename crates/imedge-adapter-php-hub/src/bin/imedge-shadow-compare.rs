@@ -9,6 +9,7 @@
 //!
 //! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the tables snmp_agent and
 //! rrd_file of the central schema and the columns the comparison reads of them.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};

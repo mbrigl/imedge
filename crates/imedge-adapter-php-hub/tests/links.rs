@@ -2,6 +2,7 @@
 //! whose TLS stands in as up: calls in both directions and side by side, a call routed over two
 //! hops, and the role check before a call (ARC-php-hub-rows-in-adapter §3, §5,
 //! SEC-mtls-node-identity-roles §4).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::sync::Arc;
 

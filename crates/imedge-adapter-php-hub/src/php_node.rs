@@ -36,6 +36,10 @@ const DATA_DIR: &str = "rrdcached/data";
 const CI_HASH: &str = "ci";
 /// How long a Redis server started on a dump may take to answer.
 const STARTUP: Duration = Duration::from_secs(60);
+/// The most bytes of a line of a Redis reply, its end of line included: a status, an error, a
+/// number, or the length of what follows. Redis's own lines take a few dozen bytes; data comes by
+/// its stated length.
+const LINE_AT_MOST: usize = 64 * 1024;
 
 /// The certificate, key, and trusted CAs of a PHP node's peer links, as files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -461,7 +465,21 @@ enum Reply {
 
 fn read_reply(input: &mut impl BufRead) -> io::Result<Reply> {
     let mut line = String::new();
-    if input.read_line(&mut line)? == 0 {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "bounded by LINE_AT_MOST through take"
+    )]
+    let read = input
+        .by_ref()
+        .take(LINE_AT_MOST as u64)
+        .read_line(&mut line)?;
+    if read == LINE_AT_MOST && !line.ends_with('\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("a line of Redis longer than {LINE_AT_MOST} bytes"),
+        ));
+    }
+    if read == 0 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "Redis closed the connection",
@@ -551,6 +569,18 @@ mod tests {
                 Reply::Error("ERR no".into()),
             ])
         );
+    }
+
+    // Revision 2026-11-26, ticket 04: a line of a reply holds LINE_AT_MOST bytes at most, its end
+    // of line included; one byte more is refused, not read on.
+    #[test]
+    fn a_line_of_a_reply_is_bounded() {
+        let at_most = format!("+{}\r\n", "a".repeat(LINE_AT_MOST - 3));
+        let reply = read_reply(&mut at_most.as_bytes()).unwrap();
+        assert_eq!(reply, Reply::Text("a".repeat(LINE_AT_MOST - 3)));
+        let beyond = format!("+{}\r\n", "a".repeat(LINE_AT_MOST - 2));
+        let error = read_reply(&mut beyond.as_bytes()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
     }
 
     #[test]

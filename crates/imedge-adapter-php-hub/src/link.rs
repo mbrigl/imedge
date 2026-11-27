@@ -785,6 +785,12 @@ impl Mesh {
             },
         );
         let mut sink = FramedWrite::new(write, NetstringCodec);
+        // Bounded by other means: `enqueue` counts the bytes in `queued` and ends the link before
+        // they pass QUEUED_AT_MOST.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "bounded by QUEUED_AT_MOST in enqueue"
+        )]
         let (outgoing, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
         let queued = Arc::new(AtomicUsize::new(0));
         let link = Arc::new(Link {

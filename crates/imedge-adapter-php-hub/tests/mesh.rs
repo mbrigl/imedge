@@ -4,6 +4,7 @@
 //! calls with a PHP node (ARC-php-hub-rows-in-adapter §3, API-mixed-operation-compatible §1).
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the messages of a peer link of the PHP mesh.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};

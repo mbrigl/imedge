@@ -7,6 +7,7 @@
 //! of the components of a Junos chassis (`lldp_neighbour`, `ospf_neighbour`, `ospf_interface`,
 //! `bfd_session`, `memory_pool`, `chassis_component`), which wait for the central schema of
 //! step 2, and for the measurements of UCD-SNMP-MIB, which have no record.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;
 use std::sync::Mutex;

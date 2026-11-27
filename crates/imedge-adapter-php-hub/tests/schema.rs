@@ -2,6 +2,7 @@
 //! properties, and a part of its columns as the section *Change stream entries* of
 //! `schema/php-hub/central-schema.md` lists them, since an entry with a table or column the
 //! schema lacks stops the node's change stream (ARC-php-hub-rows-in-adapter §2).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use imedge_adapter_php_hub::Translation;
 
