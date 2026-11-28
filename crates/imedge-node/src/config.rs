@@ -434,6 +434,7 @@ pub enum ConfigError {
     PeerWithoutUuid { path: PathBuf, address: String },
     #[error("{path}: [mesh]: {why}")]
     Trust { path: PathBuf, why: String },
+    #[cfg(not(feature = "php-hub"))]
     #[error(
         "{path}: [mesh]: this binary is built without the Cargo feature php-hub, which carries \
          the peer links of the PHP mesh and the trust in the PHP hub's CA; remove the section, or \

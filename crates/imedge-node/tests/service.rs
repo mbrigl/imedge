@@ -213,7 +213,9 @@ fn with_peer_links(_: &Path, text: String) -> String {
 }
 
 // A node stopped outside systemd, whose KillMode would stop what the node leaves, stops the
-// rrdcached of its metric store itself, so that it starts again on the same store.
+// rrdcached of its metric store itself, so that it starts again on the same store. Without the
+// Cargo feature php-hub the node has no peer links, so the test checks only a plain restart; the
+// default build checks the case where the peer links' methods hold the store beyond the stop.
 // Verifies: DAT-metrics-stay-local-sensor-excepted
 #[test]
 fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {

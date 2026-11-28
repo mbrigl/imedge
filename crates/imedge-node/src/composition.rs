@@ -324,6 +324,7 @@ mod links {
         }
     }
 
+    /// The port over the peer links, which never exist in this build.
     pub fn port(links: &PeerLinks) -> Arc<dyn imedge_app::node::PeerLinks> {
         match *links {}
     }
@@ -335,7 +336,10 @@ mod links {
 
     /// No peer link; the addresses of the section [node] draw a warning, as they do without
     /// [mesh] in a build with the feature.
-    #[allow(clippy::unnecessary_wraps)] // the signature of the build with the feature
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the signature of the build with the feature"
+    )]
     pub fn open(config: &Config, _: &Arc<NodeInfo>) -> Result<Option<PeerLinks>, NodeError> {
         if !config.node.listeners.is_empty() || !config.node.connections.is_empty() {
             eprintln!(
@@ -351,6 +355,7 @@ mod links {
         rpc
     }
 
+    /// Serves nothing: there are no peer links in this build to serve over.
     pub fn serve(
         _: &Config,
         links: &PeerLinks,

@@ -456,3 +456,43 @@ fn group_id(name: &str) -> Result<u32, String> {
         })
         .ok_or_else(|| format!("the group '{name}' does not exist; give one with --group"))
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::Cli;
+
+    // A build without the PHP hub's support offers none of the commands of the PHP mesh.
+    // Verifies: ARC-roles-by-composition
+    #[cfg(not(feature = "php-hub"))]
+    #[test]
+    fn a_build_without_the_php_hub_offers_no_command_of_the_php_mesh() {
+        for command in ["migrate-php", "csr", "certificate", "trust"] {
+            let Err(error) = Cli::try_parse_from(["imedge", command]) else {
+                panic!("{command} is offered");
+            };
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::InvalidSubcommand,
+                "{command}: {error}"
+            );
+        }
+    }
+
+    // The default build offers them.
+    #[cfg(feature = "php-hub")]
+    #[test]
+    fn a_build_with_the_php_hub_offers_the_commands_of_the_php_mesh() {
+        for command in ["migrate-php", "csr", "certificate", "trust"] {
+            let Err(error) = Cli::try_parse_from(["imedge", command, "--help"]) else {
+                panic!("{command} --help shows no help");
+            };
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp,
+                "{command}: {error}"
+            );
+        }
+    }
+}
