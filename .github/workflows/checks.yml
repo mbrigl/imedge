@@ -202,9 +202,11 @@ jobs:
       # them (crates/imedge-adapter-rrd/tests/common/mod.rs). The tests of what the migration
       # reads of a PHP node load Redis dumps with redis-server, and fail in CI without it
       # (crates/imedge-adapter-php-hub/tests/php_node.rs).
-      # clang cross-compiles the C code of ring for the aarch64 release binary.
-      - name: Install rrdtool, rrdcached, redis-server, and clang
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang
+      # clang cross-compiles the C code of ring for the aarch64 release binary; musl-gcc of
+      # musl-tools compiles it for the x86_64 one, as in the Dev Container. rpm brings rpmbuild for
+      # the packages at the end of the job.
+      - name: Install rrdtool, rrdcached, redis-server, clang, musl-tools, and rpm
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang musl-tools rpm
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
@@ -240,8 +242,8 @@ jobs:
       # anonymisation is tested here with the python3 of the runner image.
       - name: Self-test the capture and anonymisation of walks
         run: bash scripts/test-walks.sh
-      # The RPM of each architecture, from the release binaries the step above built; rpmbuild
-      # ships with the runner image. The package is built, not installed: nothing here runs systemd.
+      # The RPM of each architecture, from the release binaries the step above built, by the
+      # rpmbuild installed above. The package is built, not installed: nothing here runs systemd.
       - name: Build the RPM for x86_64
         run: bash packaging/build-rpm.sh x86_64
       - name: Build the RPM for aarch64
