@@ -498,6 +498,9 @@ impl imedge_app::ports::StateStore for ThreeChanges {
     fn start_above(&self, _: imedge_domain::StreamPosition) -> std::io::Result<()> {
         Ok(())
     }
+    fn horizon(&self) -> std::io::Result<imedge_domain::StreamPosition> {
+        Ok(imedge_domain::StreamPosition::ZERO)
+    }
 }
 
 fn changes(count: Option<usize>) -> Vec<imedge_domain::Change> {
@@ -675,6 +678,9 @@ impl imedge_app::ports::StateStore for Counted {
     }
     fn start_above(&self, _: imedge_domain::StreamPosition) -> std::io::Result<()> {
         Ok(())
+    }
+    fn horizon(&self) -> std::io::Result<imedge_domain::StreamPosition> {
+        Ok(imedge_domain::StreamPosition::ZERO)
     }
 }
 

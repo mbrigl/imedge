@@ -117,6 +117,9 @@ impl StateStore for NoRecords {
     fn start_above(&self, _: StreamPosition) -> io::Result<()> {
         Ok(())
     }
+    fn horizon(&self) -> io::Result<StreamPosition> {
+        Ok(StreamPosition::ZERO)
+    }
     fn forget_target(&self, _: Uuid) -> io::Result<Vec<Change>> {
         Ok(Vec::new())
     }

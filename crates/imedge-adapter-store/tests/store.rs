@@ -277,6 +277,65 @@ fn the_oldest_entries_go_beyond_the_limit() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// The review of the branch, store S2: the stream knows up to where it lacks entries a reader
+// may not have read, those of the node it replaced and those a trim removed, but a hub's
+// position that moves the floor lacks none.
+// Verifies: OPS-edges-switch-one-by-one, DAT-embedded-store-replaces-redis
+#[test]
+fn the_stream_lacks_the_entries_of_the_replaced_node_and_those_a_trim_removed() {
+    let dir = dir("horizon");
+    let store = RedbStateStore::open(&dir.join("state.redb"))
+        .unwrap()
+        .keeping(50);
+    assert_eq!(store.horizon().unwrap(), StreamPosition::ZERO);
+    let hub = StreamPosition {
+        ms: now_ms() - 60_000,
+        seq: 3,
+    };
+    store.start_above(hub).unwrap();
+    assert_eq!(
+        store.horizon().unwrap(),
+        StreamPosition::ZERO,
+        "a hub's floor"
+    );
+    let replaced = StreamPosition {
+        ms: now_ms() - 30_000,
+        seq: 9,
+    };
+    assert_eq!(store.start_above_lacking(replaced).unwrap(), replaced);
+    assert_eq!(store.horizon().unwrap(), replaced);
+    // An earlier position moves neither.
+    assert_eq!(store.start_above_lacking(hub).unwrap(), replaced);
+    assert_eq!(store.horizon().unwrap(), replaced);
+
+    let target = Uuid::from_u128(1);
+    let mut written = Vec::new();
+    for i in 0..60 {
+        let state = if i % 2 == 0 { "up" } else { "down" };
+        let changes = store
+            .apply(&walk(target, vec![interface(1, state)]))
+            .unwrap();
+        written.push(changes[0].position);
+    }
+    assert!(written[0] > replaced);
+    let kept = store.after(StreamPosition::ZERO, 1_000).unwrap();
+    let first = written.iter().position(|p| *p == kept[0].position).unwrap();
+    assert!(first > 0, "the trim removed entries");
+    assert_eq!(store.horizon().unwrap(), written[first - 1]);
+
+    // A position far ahead starts the stream a minute ahead of the clock at most, and says so;
+    // the horizon stops there too, since the stream holds every entry above its floor, so that
+    // a hub reading this node's entries between the floor and that position is warned of none.
+    let before = now_ms();
+    let started = store.start_above_lacking(StreamPosition::MAX).unwrap();
+    assert!(
+        started.ms <= before + imedge_adapter_store::FLOOR_AHEAD_MS + 1_000,
+        "{started}"
+    );
+    assert_eq!(store.horizon().unwrap(), started);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // Ticket 37: a trim keeps the entries of the node's own records, the definitions of RRD files,
 // which are written once and named by every later file, so that a reader of the stream from its
 // start finds them before those files; every other old entry goes.

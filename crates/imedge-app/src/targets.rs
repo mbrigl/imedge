@@ -761,6 +761,9 @@ mod tests {
         fn start_above(&self, _: imedge_domain::StreamPosition) -> io::Result<()> {
             Ok(())
         }
+        fn horizon(&self) -> io::Result<imedge_domain::StreamPosition> {
+            Ok(imedge_domain::StreamPosition::ZERO)
+        }
     }
 
     // The review of ticket 12: a target keeps its former name until its former records are

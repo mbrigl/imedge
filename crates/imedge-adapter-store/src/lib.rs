@@ -10,7 +10,8 @@
 //!   one type, such as the vendor variants of `bgp_peer`, keep a record each and never replace or
 //!   delete each other's;
 //! - `stream`: by stream position, the change;
-//! - `meta`: the version of the format, and the position every later entry must lie above;
+//! - `meta`: the version of the format, the position every later entry must lie above, and the
+//!   horizon, at or below which the stream lacks entries;
 //! - `pins`: by target, the names of the scenarios of the variants pinned to it, as JSON;
 //! - `unconfirmed`: the keys of the records adopted unconfirmed that no poll has yielded yet.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -38,6 +39,7 @@ const META: TableDefinition<&str, (u64, u64)> = TableDefinition::new("meta");
 const PINS: TableDefinition<&str, &str> = TableDefinition::new("pins");
 const UNCONFIRMED: TableDefinition<&str, ()> = TableDefinition::new("unconfirmed");
 const FLOOR: &str = "floor";
+const HORIZON: &str = "horizon";
 const VERSION: &str = "version";
 
 /// The version of the format of the tables; a store of another version is refused.
@@ -116,6 +118,28 @@ impl RedbStateStore {
         self
     }
 
+    /// Makes every later entry take a position above `position`, as [`StateStore::start_above`]
+    /// does, and records that the stream lacks the entries up to there: those of the node this
+    /// one replaces (OPS-edges-switch-one-by-one §2), which a reader below `position` misses.
+    /// Both stop [`FLOOR_AHEAD_MS`] ahead of the clock: the stream holds every entry above its
+    /// floor, so a reader of those misses none of them. Returns the position the stream starts
+    /// above, which lies below `position` where the ceiling holds it, and is an earlier floor
+    /// that lies higher.
+    ///
+    /// # Errors
+    /// When the store cannot be written.
+    pub fn start_above_lacking(&self, position: StreamPosition) -> io::Result<StreamPosition> {
+        let txn = self.db.begin_write().map_err(io_error)?;
+        let floor = {
+            let mut meta = txn.open_table(META).map_err(io_error)?;
+            let position = position.min(ceiling());
+            raise(&mut meta, HORIZON, position)?;
+            raise(&mut meta, FLOOR, position)?
+        };
+        txn.commit().map_err(io_error)?;
+        Ok(floor)
+    }
+
     fn read(&self) -> io::Result<ReadTransaction> {
         self.db.begin_read().map_err(io_error)
     }
@@ -189,22 +213,20 @@ impl StateStore for RedbStateStore {
     }
 
     fn start_above(&self, position: StreamPosition) -> io::Result<()> {
-        let ceiling = StreamPosition {
-            ms: now_ms().saturating_add(FLOOR_AHEAD_MS),
-            seq: 0,
-        };
-        let position = position.min(ceiling);
         let txn = self.db.begin_write().map_err(io_error)?;
         {
             let mut meta = txn.open_table(META).map_err(io_error)?;
-            let floor = meta.get(FLOOR).map_err(io_error)?.map(|v| v.value());
-            if floor.is_some_and(|f| f >= (position.ms, position.seq)) {
-                return Ok(());
-            }
-            meta.insert(FLOOR, (position.ms, position.seq))
-                .map_err(io_error)?;
+            raise(&mut meta, FLOOR, position.min(ceiling()))?;
         }
         txn.commit().map_err(io_error)
+    }
+
+    fn horizon(&self) -> io::Result<StreamPosition> {
+        let txn = self.read()?;
+        let meta = txn.open_table(META).map_err(io_error)?;
+        let horizon = meta.get(HORIZON).map_err(io_error)?.map(|v| v.value());
+        let (ms, seq) = horizon.unwrap_or((0, 0));
+        Ok(StreamPosition { ms, seq })
     }
 
     fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
@@ -448,7 +470,7 @@ fn write(txn: &WriteTransaction, update: &RecordUpdate, keep: u64) -> io::Result
     let mut records = txn.open_table(RECORDS).map_err(io_error)?;
     let mut stream = txn.open_table(STREAM).map_err(io_error)?;
     let mut marks = txn.open_table(UNCONFIRMED).map_err(io_error)?;
-    let meta = txn.open_table(META).map_err(io_error)?;
+    let mut meta = txn.open_table(META).map_err(io_error)?;
     let Plan {
         changes: planned,
         confirmed,
@@ -505,8 +527,10 @@ fn write(txn: &WriteTransaction, update: &RecordUpdate, keep: u64) -> io::Result
         changes.push(change);
     }
     let length = stream.len().map_err(io_error)?;
-    if length > keep + (keep / 50).min(TRIM_SLACK) {
-        trim(&mut stream, length - keep)?;
+    if length > keep + (keep / 50).min(TRIM_SLACK)
+        && let Some((ms, seq)) = trim(&mut stream, length - keep)?
+    {
+        raise(&mut meta, HORIZON, StreamPosition { ms, seq })?;
     }
     Ok(changes)
 }
@@ -514,8 +538,9 @@ fn write(txn: &WriteTransaction, update: &RecordUpdate, keep: u64) -> io::Result
 /// Removes the `count` oldest entries of the stream but those of the node's own records
 /// ([`metric_file::DEFINITIONS`]): the definitions of RRD files, which are written once, never
 /// change, and are named by the files after them, so that a reader of the stream from its start
-/// finds each definition before the files that name it.
-fn trim(stream: &mut redb::Table<(u64, u64), &[u8]>, count: u64) -> io::Result<()> {
+/// finds each definition before the files that name it. Returns the key of the last entry it
+/// removed.
+fn trim(stream: &mut redb::Table<(u64, u64), &[u8]>, count: u64) -> io::Result<Option<(u64, u64)>> {
     /// The owner of a stored change, read without the rest of it.
     #[derive(Deserialize)]
     struct Owner {
@@ -532,10 +557,37 @@ fn trim(stream: &mut redb::Table<(u64, u64), &[u8]>, count: u64) -> io::Result<(
             trimmed.push(key.value());
         }
     }
-    for key in trimmed {
-        stream.remove(key).map_err(io_error)?;
+    for key in &trimmed {
+        stream.remove(*key).map_err(io_error)?;
     }
-    Ok(())
+    Ok(trimmed.last().copied())
+}
+
+/// Raises the position `key` of `meta` to `position` where it lies lower; returns the position
+/// it holds then.
+fn raise(
+    meta: &mut redb::Table<&str, (u64, u64)>,
+    key: &str,
+    position: StreamPosition,
+) -> io::Result<StreamPosition> {
+    let held = meta.get(key).map_err(io_error)?.map(|v| v.value());
+    let (ms, seq) = match held {
+        Some(held) if held >= (position.ms, position.seq) => held,
+        _ => {
+            meta.insert(key, (position.ms, position.seq))
+                .map_err(io_error)?;
+            (position.ms, position.seq)
+        }
+    };
+    Ok(StreamPosition { ms, seq })
+}
+
+/// The highest floor: [`FLOOR_AHEAD_MS`] ahead of the clock.
+fn ceiling() -> StreamPosition {
+    StreamPosition {
+        ms: now_ms().saturating_add(FLOOR_AHEAD_MS),
+        seq: 0,
+    }
 }
 
 fn now_ms() -> u64 {

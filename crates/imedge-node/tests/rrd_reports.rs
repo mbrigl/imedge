@@ -162,6 +162,9 @@ impl StateStore for Failing {
     fn start_above(&self, position: StreamPosition) -> io::Result<()> {
         self.inner.start_above(position)
     }
+    fn horizon(&self) -> io::Result<StreamPosition> {
+        self.inner.horizon()
+    }
 }
 
 fn records(state: &Arc<Failing>) -> Arc<MetricFileRecords> {

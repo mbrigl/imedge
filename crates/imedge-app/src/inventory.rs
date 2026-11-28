@@ -394,6 +394,9 @@ pub(crate) mod tests {
         fn start_above(&self, _: StreamPosition) -> io::Result<()> {
             Ok(())
         }
+        fn horizon(&self) -> io::Result<StreamPosition> {
+            Ok(StreamPosition::ZERO)
+        }
 
         fn adopt(&self, update: &RecordUpdate) -> io::Result<()> {
             let mut records = self.records.lock().unwrap();

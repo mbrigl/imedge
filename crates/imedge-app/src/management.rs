@@ -189,4 +189,13 @@ impl ChangeStream {
     pub fn start_above(&self, position: imedge_domain::StreamPosition) -> std::io::Result<()> {
         self.store.start_above(position)
     }
+
+    /// The position at or below which the stream lacks entries a reader may not have read
+    /// (`StateStore::horizon`).
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    pub fn horizon(&self) -> std::io::Result<imedge_domain::StreamPosition> {
+        self.store.horizon()
+    }
 }

@@ -208,6 +208,12 @@ pub trait StateStore: Send + Sync {
     /// already holds of this node, but no further than a minute ahead of the clock.
     fn start_above(&self, position: StreamPosition) -> io::Result<()>;
 
+    /// The position at or below which the stream lacks entries a reader may not have read: those
+    /// of the node this one replaced, up to where the stream started above them, and those a
+    /// trim removed. [`StreamPosition::ZERO`] while it lacks none. A floor that a reader's
+    /// position set lacks nothing, since every entry below it stays.
+    fn horizon(&self) -> io::Result<StreamPosition>;
+
     /// Stores the records of the update as a reader of the change stream already holds them: each
     /// record is written in one transaction, without an entry in the change stream, such as the
     /// records of the RRD files of a PHP node that this node replaces, which the hub holds

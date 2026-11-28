@@ -320,6 +320,9 @@ mod tests {
             self.floors.lock().unwrap().push(position);
             Ok(())
         }
+        fn horizon(&self) -> io::Result<StreamPosition> {
+            Ok(StreamPosition::ZERO)
+        }
     }
 
     const NODE: Uuid = Uuid::from_u128(0xe506_add4_7ef8_4739_bbe7_12a6_d0ec_475f);

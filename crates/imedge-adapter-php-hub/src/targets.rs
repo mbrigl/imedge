@@ -337,6 +337,9 @@ mod tests {
         fn start_above(&self, _: imedge_domain::StreamPosition) -> std::io::Result<()> {
             Ok(())
         }
+        fn horizon(&self) -> std::io::Result<imedge_domain::StreamPosition> {
+            Ok(imedge_domain::StreamPosition::ZERO)
+        }
         fn forget_target(&self, _: Uuid) -> std::io::Result<Vec<imedge_domain::Change>> {
             Ok(Vec::new())
         }

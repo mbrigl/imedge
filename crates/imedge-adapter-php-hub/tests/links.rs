@@ -603,6 +603,9 @@ async fn the_change_stream_is_served_beside_another_namespace_node() {
         fn start_above(&self, _: StreamPosition) -> std::io::Result<()> {
             Ok(())
         }
+        fn horizon(&self) -> std::io::Result<StreamPosition> {
+            Ok(StreamPosition::ZERO)
+        }
     }
 
     let (a, b) = (node_with_hubs(A, &[B]), node(B));
@@ -664,6 +667,9 @@ async fn the_nodes_own_hub_alone_hands_it_credentials_and_targets() {
         }
         fn start_above(&self, _: StreamPosition) -> std::io::Result<()> {
             Ok(())
+        }
+        fn horizon(&self) -> std::io::Result<StreamPosition> {
+            Ok(StreamPosition::ZERO)
         }
         fn forget_target(&self, _: Uuid) -> std::io::Result<Vec<Change>> {
             Ok(Vec::new())
