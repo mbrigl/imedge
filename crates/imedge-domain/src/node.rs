@@ -34,12 +34,12 @@ impl NodeRole {
         }
     }
 
-    /// Whether the role wires the adapters of an edge node (ARC-roles-by-composition §1, §3).
+    /// Whether the role wires the adapters of an edge node (ARC-roles-by-composition §1, §6).
     pub fn includes_edge(self) -> bool {
         matches!(self, NodeRole::Edge | NodeRole::AllInOne)
     }
 
-    /// Whether the role wires the adapters of a hub node (ARC-roles-by-composition §2, §3).
+    /// Whether the role wires the adapters of a hub node (ARC-roles-by-composition §2, §6).
     pub fn includes_hub(self) -> bool {
         matches!(self, NodeRole::Hub | NodeRole::AllInOne)
     }

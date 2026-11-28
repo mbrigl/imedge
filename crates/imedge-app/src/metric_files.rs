@@ -45,9 +45,9 @@ impl MetricFileRecords {
         }
     }
 
-    /// Reports files a store created or found, in two transactions: first the definitions of
-    /// archives and data sources of all the files, then the records of the files, those of one
-    /// target and store together. A reader of the change stream thus finds every definition a
+    /// Reports files a store created or found, in one transaction for the definitions and one
+    /// for each target and store: first the definitions of archives and data sources of all the
+    /// files, then the records of the files, those of one target and store together. A reader of the change stream thus finds every definition a
     /// file names before the file. A record that the state store holds already writes nothing.
     ///
     /// The definitions are shared: they belong to the node, under the owner
@@ -69,14 +69,21 @@ impl MetricFileRecords {
 
     /// Takes the records of files a reader of the change stream holds already, such as the RRD
     /// files of a PHP node that this node replaces, whose rows the PHP hub holds: the records of
-    /// [`Self::created`], adopted without entries in the change stream
-    /// ([`StateStore::adopt`]), so that the node reports none of these files a second time.
+    /// the files are adopted without entries in the change stream ([`StateStore::adopt`]), so
+    /// that the node reports none of these files a second time. Their definitions are written
+    /// as [`Self::created`] writes them, with their entries, so that a reader of the stream from
+    /// its start, which holds none of them, finds each before a later file that names it; a
+    /// reader that holds them already skips a create of a row it holds.
     ///
     /// # Errors
     /// When the state store failed.
     pub fn adopted(&self, files: &[MetricFile]) -> io::Result<()> {
         for update in self.updates(files) {
-            self.store.adopt(&update)?;
+            if update.target == metric_file::DEFINITIONS {
+                self.store.apply(&update)?;
+            } else {
+                self.store.adopt(&update)?;
+            }
         }
         Ok(())
     }
@@ -344,7 +351,9 @@ mod tests {
     }
 
     // Ticket 21: the files of a PHP node, named by their target's UUID, are adopted without
-    // an entry, held as reported, and a later report of the same file writes nothing.
+    // an entry, held as reported, and a later report of the same file writes nothing. Ticket
+    // 37: their definitions take their entries, so that a reader of the stream from its start
+    // finds them before a later file of the same layout.
     // Verifies: OPS-edges-switch-one-by-one
     #[test]
     fn adopted_files_are_held_as_reported_and_write_no_entry() {
@@ -357,7 +366,14 @@ mod tests {
                 file(2, &device, "ifInOctets"),
             ])
             .unwrap();
-        assert!(store.stream.lock().unwrap().is_empty());
+        let written = store.stream.lock().unwrap().clone();
+        assert!(!written.is_empty());
+        assert!(
+            written
+                .iter()
+                .all(|c| c.target == metric_file::DEFINITIONS && c.action == ChangeAction::Create),
+            "only the definitions take entries: {written:?}"
+        );
         assert_eq!(records.target(&device), TARGET);
         assert!(
             records

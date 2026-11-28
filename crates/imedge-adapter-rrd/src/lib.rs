@@ -1,9 +1,10 @@
-//! The metric store of the node on rrdcached and rrdtool (DAT-metrics-stay-local,
+//! The metric store of the node on rrdcached and rrdtool (DAT-metrics-stay-local-sensor-excepted,
 //! OPS-crates-chosen-per-port §5): it writes the measurements of the node in batches to
 //! rrdcached through a client of the rrdcached protocol written here, keeps the inventory of its
 //! RRD files, and runs rrdtool as an external program for graphs. No C library is linked
 //! (SEC-no-system-libraries). The files keep the layout of the PHP node's metric store
 //! (API-mixed-operation-compatible §8), so a Rust node writes into them in place.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod daemon;
 mod info;
@@ -80,6 +81,13 @@ impl RrdMetricStores {
 
     pub fn stores(&self) -> &[Arc<RrdStore>] {
         &self.stores
+    }
+
+    /// Stops the rrdcached of each store ([`RrdStore::stop`]).
+    pub fn stop(&self) {
+        for store in &self.stores {
+            store.stop();
+        }
     }
 
     /// Makes every store report the files it creates and deletes to `records`, then reports

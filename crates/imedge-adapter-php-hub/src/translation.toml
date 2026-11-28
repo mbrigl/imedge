@@ -3,7 +3,8 @@
 # names the record type it takes, its key properties, and its columns in the order the PHP node
 # writes them. A column takes the target, the node, or a field of the record; a record lacking
 # the field writes null. A record type without a table here is withheld from the PHP hub, whose
-# schema has no place for it.
+# schema has no place for it; `WITHHELD` of tests/withheld.rs names each such type a scenario
+# yields, and a test fails on a type that neither names.
 #
 # Encodings: none writes the value as it is; `decimal-text` writes a number as a string;
 # `position` and `position-text` write a label as its position in `labels`, the enumeration of

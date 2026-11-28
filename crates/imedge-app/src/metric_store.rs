@@ -1,4 +1,4 @@
-//! The measurement path from the collectors to the metric store (DAT-metrics-stay-local): the
+//! The measurement path from the collectors to the metric store (DAT-metrics-stay-local-sensor-excepted): the
 //! collectors hand measurements to a bounded queue in memory, and a writer takes them from it in
 //! batches to the metric store.
 
@@ -14,7 +14,7 @@ use crate::ports::{MetricStore, MetricWriter};
 
 /// The bounded channel between the collectors and the metric store. It holds up to `capacity`
 /// measurements; on overload it drops the newest and counts them, and a collector never waits
-/// for room (DAT-metrics-stay-local §1, §6).
+/// for room (DAT-metrics-stay-local-sensor-excepted §1, §6).
 pub struct MetricQueue {
     capacity: usize,
     queued: Mutex<VecDeque<Measurement>>,
@@ -125,7 +125,7 @@ const IDLE_WAIT: Duration = Duration::from_millis(100);
 
 /// Takes the queued measurements in batches of up to `batch` to the writer until `stop` is set,
 /// then writes what is still queued and returns. A batch the writer refuses is counted and
-/// reported, and the next batch follows (DAT-metrics-stay-local §2, §3).
+/// reported, and the next batch follows (DAT-metrics-stay-local-sensor-excepted §2, §3).
 pub fn write_measurements(
     queue: &MetricQueue,
     writer: &dyn MetricWriter,
@@ -181,7 +181,7 @@ mod tests {
         measurements.iter().map(|m| m.value).collect()
     }
 
-    // Verifies: DAT-metrics-stay-local
+    // Verifies: DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn a_full_store_drops_measurements_and_counts_them() {
         // Each a measurement of its own second, so that no two form one update.
@@ -218,7 +218,7 @@ mod tests {
 
     // Criterion 4 of the metric store ticket: a full channel drops and counts, and the collector
     // is not blocked, even while the metric store hangs.
-    // Verifies: DAT-metrics-stay-local
+    // Verifies: DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn a_collector_is_not_blocked_by_a_full_channel_or_a_hanging_store() {
         let queue = MetricQueue::new(10);
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(values(&queue.take(1, Duration::ZERO)), [3.0]);
     }
 
-    // Verifies: DAT-metrics-stay-local
+    // Verifies: DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn the_writer_takes_batches_and_counts_a_refused_one() {
         struct Refusing(Mutex<Vec<usize>>);

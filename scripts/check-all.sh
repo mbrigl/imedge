@@ -120,7 +120,7 @@ out="$(mktemp -d)"
 labels=() kinds=() running=0
 # stop — on every exit, a signal's included: stop every job the runner still has, the one started
 # an instant before included, wait for them, and remove their files.
-# shellcheck disable=SC2317 # run by the trap
+# shellcheck disable=SC2317,SC2329 # run by the trap
 stop() {
   local running_jobs
   running_jobs="$(jobs -p)"
@@ -173,6 +173,10 @@ run "Drop script self-test" scripts/test-drop-merged-branch.sh
 # repositories, the same script compares it with them.
 run "PHP hub schema self-test" scripts/test-check-php-hub-schema.sh
 run "PHP hub schema" scripts/check-php-hub-schema.sh
+# The tracked test data holds no value of the host it was made on: no path of the Dev
+# Container, no host name, kernel, processor, or MAC address of the machine the check runs on.
+run "Host values self-test" scripts/test-check-host-values.sh
+run "Host values" scripts/check-host-values.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh
@@ -217,6 +221,7 @@ run "Build script self-test" scripts/test-check-build.sh
 # The baseline benchmark runs for minutes against the PHP node, on a human's instruction only.
 # On instruction: scripts/bench-baseline.sh
 run "Benchmark self-test" scripts/test-bench-baseline.sh
+run "Walks self-test" scripts/test-walks.sh
 run "Build, test, and lint" scripts/check-build.sh
 run "Shell lint self-test" scripts/test-check-shell.sh
 run "Shell lint" scripts/check-shell.sh

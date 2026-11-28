@@ -3,6 +3,7 @@
 //! PHP result, and so does the time the attempts take where the outcome is local and certain.
 //!
 //! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the results of the PHP `tcp.check`.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::net::TcpListener;
 use std::sync::Mutex;
@@ -128,7 +129,7 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
     }
 }
 
-// Verifies: SEC-device-access-read-only
+// Verifies: SEC-collectors-only-read
 #[test]
 fn the_collector_connects_and_closes_without_sending_a_byte() {
     use std::io::Read;
@@ -152,8 +153,12 @@ fn the_collector_connects_and_closes_without_sending_a_byte() {
         .unwrap()
         .source
         .request;
-    let raw = imedge_app::ports::PollCollector::poll(&TcpCollector::default(), &request, &[target])
-        .unwrap();
+    let raw = imedge_app::ports::PollCollector::poll_answered(
+        &TcpCollector::default(),
+        &request,
+        &[target],
+    )
+    .unwrap();
     assert_eq!(raw.len(), 1);
     assert!(reader.join().unwrap().is_empty(), "the collector sent data");
 }

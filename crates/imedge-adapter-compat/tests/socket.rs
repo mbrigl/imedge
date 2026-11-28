@@ -1,6 +1,7 @@
 //! The compat RPC on a real local socket, with a management port that answers from a table:
 //! the routing by target, the answers of the PHP node, the methods of the namespace `node` held
 //! to the compatibility contract, and the calls passed on to other nodes.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -497,6 +498,9 @@ impl imedge_app::ports::StateStore for ThreeChanges {
     fn start_above(&self, _: imedge_domain::StreamPosition) -> std::io::Result<()> {
         Ok(())
     }
+    fn horizon(&self) -> std::io::Result<imedge_domain::StreamPosition> {
+        Ok(imedge_domain::StreamPosition::ZERO)
+    }
 }
 
 fn changes(count: Option<usize>) -> Vec<imedge_domain::Change> {
@@ -675,6 +679,9 @@ impl imedge_app::ports::StateStore for Counted {
     fn start_above(&self, _: imedge_domain::StreamPosition) -> std::io::Result<()> {
         Ok(())
     }
+    fn horizon(&self) -> std::io::Result<imedge_domain::StreamPosition> {
+        Ok(imedge_domain::StreamPosition::ZERO)
+    }
 }
 
 /// A view that shows no change, and says so where `says` is set.
@@ -718,5 +725,42 @@ fn a_page_of_the_change_stream_reads_a_bounded_number_of_changes() {
         } else {
             assert_eq!(read, 1_000);
         }
+    }
+}
+
+// The whole-branch review of 2026-11-27: the local socket read a frame of any length a client
+// states, up to the nine digits of a netstring, about 1 GB. A request of REQUEST_AT_MOST bytes is
+// answered; one byte more closes the connection as soon as its length arrives, before the node
+// buffers any of its payload.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_request_beyond_its_bound_closes_the_connection_before_its_payload() {
+    use imedge_adapter_compat::REQUEST_AT_MOST;
+    // What the connection read after the length; asserted once the server stopped, so that a
+    // failure ends the test instead of leaving the server running.
+    let mut after = None;
+    serving(CompatRpc::new(node(None)), "bound", |socket| {
+        let head = r#"{"jsonrpc":"2.0","id":1,"method":"node.getName","params":[""#;
+        let tail = r#""]}"#;
+        let payload = format!(
+            "{head}{}{tail}",
+            "x".repeat(REQUEST_AT_MOST - head.len() - tail.len())
+        );
+        assert_eq!(payload.len(), REQUEST_AT_MOST);
+        let answer = call(socket, serde_json::from_str(&payload).unwrap());
+        assert_eq!(answer["result"], json!("edge-1"), "{answer}");
+
+        let mut stream = UnixStream::connect(socket).unwrap();
+        // A guard against a node that waits for the payload, not an order of events.
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        write!(stream, "{}:", REQUEST_AT_MOST + 1).unwrap();
+        let mut byte = [0u8; 1];
+        after = Some(stream.read(&mut byte).map_err(|e| e.kind()));
+    });
+    match after.unwrap() {
+        Ok(read) => assert_eq!(read, 0, "the node answered instead of closing"),
+        Err(kind) => assert_eq!(kind, std::io::ErrorKind::ConnectionReset),
     }
 }

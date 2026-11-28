@@ -1,305 +1,85 @@
-//! The SNMP targets an edge node is handed, polled by their plans: the SNMP adapter's port and
-//! sweep joined to the use cases of the targets, their plans, the management port, and
-//! discovery. A change of the targets or credentials, a target left without a plan, and the
-//! SNMP contexts its records name start a new schedule of the scenarios; the old one stops and
-//! finishes its polls in flight.
+//! The SNMP targets an edge node is handed: the SNMP adapter's port wired to the use case of
+//! their schedule ([`imedge_app::snmp_targets`]), and its sweep to discovery.
 
-use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use imedge_adapter_snmp::{Settings, SnmpCollector, SnmpDiscovery};
+use imedge_app::Inventory;
 use imedge_app::discovery::{Discovery, PHP_PACING};
-use imedge_app::ports::{EventSink, MetricStore, PollCollector, SnmpPort, StateStore};
-use imedge_app::snmp_management::SnmpManagement;
-use imedge_app::targets::{KnownTarget, KnownTargets, Plans, Polled, ScenarioChoice};
-use imedge_app::{EventStates, Inventory, Job, SnmpPollCollector};
-use imedge_domain::{Profiles, Request, Scenario, Schedule};
+use imedge_app::ports::StateStore;
+use imedge_app::snmp_targets::SnmpTargets;
+use imedge_app::targets::{KnownTargets, ScenarioChoice};
 
-/// How long a target that did not answer waits before it is planned again.
-const REPLAN: Duration = Duration::from_secs(60);
-
-/// How often the SNMP contexts of the targets are read again from their records.
-const CONTEXTS: Duration = Duration::from_secs(300);
-
-/// The rows one getBulk request asks for, where a target's profile does not cap them.
-const MAX_REPETITIONS: u32 = 10;
-
-/// A scenario triggered on a target, due at a time.
-type Triggered = Arc<Mutex<Vec<(Scenario, KnownTarget, Instant)>>>;
-
-/// The SNMP targets of an edge node and what serves them.
-pub struct SnmpTargets {
-    pub known: Arc<KnownTargets>,
-    pub management: Arc<SnmpManagement>,
+/// The SNMP targets of an edge node and the discovery beside them.
+pub struct HubTargets {
+    pub targets: SnmpTargets,
     pub discovery: Arc<Discovery>,
-    port: Arc<SnmpCollector>,
-    plans: Arc<Plans>,
-    triggered: Triggered,
-    /// What the running schedule polls, which a new schedule replaces only where it differs.
-    current: Mutex<Option<Polled>>,
-    /// The event state of each scenario, kept across schedules.
-    states: EventStates,
 }
 
-impl SnmpTargets {
-    /// Opens the SNMP adapter, with its state in `state_dir`, for the targets `known`.
-    ///
-    /// # Errors
-    /// When the SNMP adapter cannot be opened.
-    pub fn open(
-        state_dir: std::path::PathBuf,
-        state: Arc<dyn StateStore>,
-        known: Arc<KnownTargets>,
-        inventory: Arc<Inventory>,
-        choice: ScenarioChoice,
-    ) -> io::Result<Self> {
-        let port = Arc::new(SnmpCollector::open(Settings::new(state_dir))?);
-        let triggered: Triggered = Arc::default();
-        let queue = Arc::clone(&triggered);
-        let plans = Arc::new(Plans::new(
-            port.clone(),
-            state,
-            Profiles::embedded(),
-            choice,
-        ));
-        let planned = Arc::clone(&plans);
-        let management = Arc::new(
-            SnmpManagement::new(
-                Arc::clone(&known),
-                inventory,
-                port.clone(),
-                Box::new(move |scenario, target, delay| {
-                    let due = Instant::now() + delay;
-                    lock(&queue).push((scenario, target, due));
-                }),
-            )
-            .with_quirks(Box::new(move |target| {
-                planned
-                    .plan_of(target)
-                    .map(|p| p.quirks)
-                    .unwrap_or_default()
-            })),
-        );
-        let discovery = Arc::new(Discovery::new(
-            Arc::new(SnmpDiscovery),
-            Arc::clone(&known),
-            PHP_PACING,
-        ));
-        Ok(SnmpTargets {
-            known,
-            management,
-            discovery,
-            port,
-            plans,
-            triggered,
-            current: Mutex::new(None),
-            states: EventStates::default(),
-        })
-    }
-
-    /// Polls the targets by their plans until `stop` is set, measurements to `store`, events to
-    /// `sink`, and records to `inventory`; `changed` runs whenever the targets changed, the
-    /// first targets included, before they are polled, such as to report the RRD files of a
-    /// target under its new UUID.
-    pub fn run(
-        &self,
-        store: &dyn MetricStore,
-        sink: &dyn EventSink,
-        inventory: &Inventory,
-        changed: &(dyn Fn() + Sync),
-        stop: &AtomicBool,
-    ) {
-        thread::scope(|s| {
-            let mut epoch: Option<Arc<AtomicBool>> = None;
-            let mut seen = None;
-            let mut planned_at = Instant::now();
-            let mut contexts_at = Instant::now();
-            let mut unplanned = 0;
-            while !stop.load(Ordering::Acquire) {
-                let generation = self.known.generation();
-                let due = targets_new(seen, generation)
-                    || (unplanned > 0 && planned_at.elapsed() >= REPLAN)
-                    || contexts_at.elapsed() >= CONTEXTS;
-                if due {
-                    if targets_new(seen, generation) {
-                        changed();
-                    }
-                    seen = Some(generation);
-                    planned_at = Instant::now();
-                    contexts_at = Instant::now();
-                    match self.schedule(inventory, &mut unplanned) {
-                        Ok(None) => {}
-                        Ok(Some(jobs)) => {
-                            if let Some(old) = epoch.take() {
-                                old.store(true, Ordering::Release);
-                            }
-                            let flag = Arc::new(AtomicBool::new(false));
-                            epoch = Some(Arc::clone(&flag));
-                            let states = &self.states;
-                            s.spawn(move || {
-                                imedge_app::run_scenarios_keeping(
-                                    &jobs,
-                                    store,
-                                    sink,
-                                    inventory,
-                                    Schedule::SLOT_LENGTH,
-                                    &flag,
-                                    states,
-                                );
-                            });
-                        }
-                        Err(e) => eprintln!("<4>imedge: the SNMP targets: {e}"),
-                    }
-                }
-                self.run_triggered(s, store, sink, inventory);
-                thread::sleep(Duration::from_millis(200));
-            }
-            if let Some(old) = epoch {
-                old.store(true, Ordering::Release);
-            }
-            self.port.stop();
-        });
-    }
-
-    /// Plans the targets without a plan and returns the jobs of the scenarios to poll; none
-    /// where they poll what the running schedule polls, which then goes on.
-    fn schedule(
-        &self,
-        inventory: &Inventory,
-        unplanned: &mut usize,
-    ) -> io::Result<Option<Vec<Job>>> {
-        let known = self.known.with_credentials();
-        *unplanned = self.plans.plan(&known)?;
-        let polled = self
-            .plans
-            .polled(&known)
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        let seeds: HashMap<_, _> = known.iter().map(|(t, _)| (t.target, t.health)).collect();
-        inventory.check_health_seeded(&polled.scenarios, &seeds)?;
-        inventory.keep_health_of(&known.iter().map(|(t, _)| t.target).collect());
-        let mut current = lock(&self.current);
-        if current.as_ref() == Some(&polled) {
-            return Ok(None);
-        }
-        *current = Some(polled.clone());
-        let collector: Arc<dyn PollCollector> = Arc::new(Epoch(
-            SnmpPollCollector::new(self.port.clone(), polled.credentials, MAX_REPETITIONS)
-                .with_quirks(polled.quirks)
-                .with_contexts(polled.contexts),
-        ));
-        Ok(Some(
-            polled
-                .scenarios
-                .into_iter()
-                .map(|scenario| Job {
-                    scenario,
-                    collector: Arc::clone(&collector),
-                })
-                .collect(),
-        ))
-    }
-
-    /// Polls each triggered scenario that is due on its target, besides the schedule.
-    fn run_triggered<'s>(
-        &'s self,
-        s: &'s thread::Scope<'s, '_>,
-        store: &'s dyn MetricStore,
-        sink: &'s dyn EventSink,
-        inventory: &'s Inventory,
-    ) {
-        let now = Instant::now();
-        let due: Vec<(Scenario, KnownTarget, Instant)> = {
-            let mut queue = lock(&self.triggered);
-            let (due, later) = queue.drain(..).partition(|(_, _, at)| *at <= now);
-            *queue = later;
-            due
-        };
-        for (mut scenario, target, _) in due {
-            let Some(credential) = self.known.credential(target.credential) else {
-                continue;
-            };
-            if !matches!(scenario.source.request, Request::Snmp(_)) {
-                continue;
-            }
-            scenario.source.targets = vec![target.target];
-            // As the schedule polls the target: with the quirks and the SNMP contexts of its
-            // plan, so that the records of its other contexts stay.
-            let (quirks, contexts) = lock(&self.current)
-                .as_ref()
-                .map(|p| {
-                    (
-                        p.quirks.get(&target.target).cloned(),
-                        p.contexts.get(&target.target).cloned(),
-                    )
-                })
-                .unwrap_or_default();
-            let collector = SnmpPollCollector::new(
-                self.port.clone() as Arc<dyn SnmpPort>,
-                HashMap::from([(target.target, credential.credential)]),
-                MAX_REPETITIONS,
-            )
-            .with_quirks(quirks.map(|q| (target.target, q)).into_iter().collect())
-            .with_contexts(contexts.map(|c| (target.target, c)).into_iter().collect());
-            let state = self.states.of(&scenario);
-            s.spawn(move || {
-                let targets = [target.target];
-                let result = imedge_app::poll_targets(
-                    &scenario,
-                    &targets,
-                    &collector,
-                    store,
-                    sink,
-                    &state,
-                    Some(inventory),
-                );
-                if let Err(e) = result {
-                    sink.poll_failed(&scenario.name, &e);
-                }
-            });
-        }
-    }
-}
-
-/// The collector of one schedule: it stops none of the SNMP adapter, which the next schedule
-/// goes on using; the node stops the adapter itself.
-struct Epoch(SnmpPollCollector);
-
-impl PollCollector for Epoch {
-    fn poll(
-        &self,
-        request: &imedge_domain::Request,
-        targets: &[imedge_domain::Target],
-    ) -> io::Result<Vec<imedge_domain::RawValues>> {
-        self.0.poll(request, targets)
-    }
-}
-
-/// Whether the targets of `generation` are new to a schedule that saw `seen`: the first
-/// targets are, so that what follows a change of the targets, such as naming the RRD files
-/// adopted from a PHP node by the targets' addresses, also precedes their first poll.
-fn targets_new(seen: Option<u64>, generation: u64) -> bool {
-    seen != Some(generation)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// Opens the SNMP adapter, with its state in `state_dir`, for the targets `known`.
+///
+/// # Errors
+/// When the SNMP adapter cannot be opened.
+pub fn open(
+    state_dir: PathBuf,
+    state: Arc<dyn StateStore>,
+    known: Arc<KnownTargets>,
+    inventory: Arc<Inventory>,
+    choice: ScenarioChoice,
+) -> io::Result<HubTargets> {
+    let port = Arc::new(SnmpCollector::open(Settings::new(state_dir))?);
+    let discovery = Arc::new(Discovery::new(
+        Arc::new(SnmpDiscovery),
+        Arc::clone(&known),
+        PHP_PACING,
+    ));
+    Ok(HubTargets {
+        targets: SnmpTargets::new(port, state, known, inventory, choice),
+        discovery,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    // The review of ticket 21, S5: the first targets count as changed, not only later ones.
-    // Verifies: OPS-edges-switch-one-by-one
+    // Revision 2026-11-26, ticket 07, criterion 3: this module wires alone; it implements no
+    // trait, so no port of imedge-app, and holds no loop of the schedule. The words searched for
+    // are built from parts, so that this test does not find itself.
+    // Verifies: ARC-hexagonal-ports-adapters
     #[test]
-    fn the_first_targets_are_new_and_so_is_each_later_generation() {
-        assert!(targets_new(None, 0));
-        assert!(targets_new(None, 3));
-        assert!(!targets_new(Some(3), 3));
-        assert!(targets_new(Some(3), 4));
+    fn the_module_wires_and_holds_no_port_and_no_schedule() {
+        let source = include_str!("snmp_targets.rs");
+        for (number, line) in source.lines().enumerate() {
+            assert!(!implements(line), "line {}: {line}", number + 1);
+        }
+        for word in [concat!("fn ", "run"), concat!("thread", "::scope")] {
+            assert!(!source.contains(word), "{word}");
+        }
+    }
+
+    /// Whether the line starts an implementation: `impl`, or `unsafe impl`, followed by no
+    /// character of an identifier, such as `impl Port for` or `impl<T> Port for`.
+    fn implements(line: &str) -> bool {
+        let line = line.trim_start();
+        let line = line.strip_prefix(concat!("unsafe", " ")).unwrap_or(line);
+        line.strip_prefix(concat!("imp", "l"))
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    }
+
+    #[test]
+    fn an_implementation_is_found_in_each_of_its_forms() {
+        let found = [
+            concat!("imp", "l Port for Fake {"),
+            concat!("    imp", "l<T> Port for Fake<T> {"),
+            concat!("unsafe imp", "l Send for Fake {}"),
+            concat!("imp", "l"),
+        ];
+        for line in found {
+            assert!(implements(line), "{line}");
+        }
+        for line in ["implements(line)", "// an implementation", "let imply = 1;"] {
+            assert!(!implements(line), "{line}");
+        }
     }
 }

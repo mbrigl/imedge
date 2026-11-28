@@ -24,6 +24,13 @@ mode. The script waits until the hub routes the node's metric store through the 
 the node's routing answer announces. The arguments it prints then send the cases that name a
 target to the hub's control socket, with the Rust node as the target, as Icinga Web 2 beside the
 hub sends them.
+
+The hub owns the targets of a node it links to: it sends `snmp.setCredentials` and
+`snmp.setKnownTargets` with the rows its database assigns to the node, and those replace the
+targets that `[bench] credential` handed in. So with --mesh the script first writes the node, its
+device and its silent target into the hub's database, with the credentials `public` and `secure`
+of `php-mesh.py`, as `switch-edge.py` does for its second edge node, and prints the hub's
+credential.
 """
 
 import argparse
@@ -111,6 +118,40 @@ def rrd_file(store):
     return None, None
 
 
+def give_the_hub_its_targets():
+    """Writes the node and its two targets into the database of the hub of `php-mesh.py`; the
+    silent target's health is failing, as the hub holds it."""
+    import importlib.util
+
+    def module(name, file):
+        spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, file))
+        loaded = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(loaded)
+        return loaded
+
+    mesh = module("php_mesh", "php-mesh.py")
+    hub_rows = module("hub_rows", "hub-rows.py")
+    work = os.path.dirname(os.path.dirname(os.environ["IMEDGE_MESH_HUB_SOCKET"]))
+    agents = []
+    for agent, credential, address, label in ((DEVICE, mesh.CREDENTIAL, DEVICE_ADDRESS, "device"),
+                                              (SILENT, mesh.SECURE, SILENT_ADDRESS, "silent")):
+        ip, port = address.split(":")
+        agents.append(
+            f"({mesh.hexuuid(agent)}, {mesh.hexuuid(credential)}, {mesh.hexuuid(NODE)}, "
+            f"0x{mesh.LIFECYCLE}, 0x{mesh.ENVIRONMENT}, {mesh.ip_hex(ip)}, 'ipv4', {port}, "
+            f"'{label} of contract-rust')")
+    hub_rows.mariadb(
+        os.path.join(work, "mysql.sock"),
+        "INSERT INTO datanode (uuid, label, db_stream_position) VALUES "
+        f"({mesh.hexuuid(NODE)}, 'contract-rust', '0-0') ON DUPLICATE KEY UPDATE uuid = uuid;"
+        "INSERT INTO snmp_agent (agent_uuid, credential_uuid, datanode_uuid, "
+        "lifecycle_uuid, environment_uuid, ip_address, ip_protocol, snmp_port, label) VALUES "
+        + ", ".join(agents) + " ON DUPLICATE KEY UPDATE agent_uuid = agent_uuid;"
+        "INSERT INTO snmp_target_health (uuid, state) VALUES "
+        f"({mesh.hexuuid(SILENT)}, 'failing') ON DUPLICATE KEY UPDATE uuid = uuid;")
+    return mesh.CREDENTIAL
+
+
 def join_the_hub(binary, path):
     """Has the PHP hub's CA sign the node's certificate and makes the node trust that CA."""
     def imedge(*args):
@@ -145,6 +186,7 @@ def main():
                         help="join the PHP hub that the IMEDGE_MESH_* variables name")
     args = parser.parse_args()
     hub = None
+    credential = CREDENTIAL
     if args.mesh:
         hub = (os.environ["IMEDGE_MESH_LISTENER"], os.environ["IMEDGE_MESH_HUB"])
     binary = args.binary
@@ -172,6 +214,7 @@ def main():
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(config(args.workdir, store, hub))
         if hub is not None:
+            credential = give_the_hub_its_targets()
             join_the_hub(binary, path)
         node = bench.processes.start([binary, "run", "--config", path],
                                      os.path.join(args.workdir, "node.log"))
@@ -199,7 +242,7 @@ def main():
             print(f"through the hub: {socket}")
             socket = f"{socket} --targeted --var name=contract-rust --var fqdn={host}"
         print(f"--socket {socket} --methods {METHODS} --var node={NODE} "
-              f"--var credential={CREDENTIAL} --var device={DEVICE} --var silent={SILENT} "
+              f"--var credential={credential} --var device={DEVICE} --var silent={SILENT} "
               f"--var file={found['file']} --var ds={found['ds']} "
               f"--var deviceAddress={DEVICE_ADDRESS}", flush=True)
         while True:

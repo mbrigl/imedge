@@ -1,7 +1,7 @@
 # ARC-protocol-neutral-scenarios: Scenarios separate source, mapping, and destination
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** scenarios, collectors, and the mapping in the domain
 

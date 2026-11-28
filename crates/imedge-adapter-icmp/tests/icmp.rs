@@ -4,6 +4,7 @@
 //! leaves out its user, it runs again in a user and network namespace of its own: there it holds
 //! `CAP_NET_RAW`, the collector opens a raw socket, and loopback is the only network. It never
 //! passes without having polled.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::process::Command;
 use std::sync::Mutex;
@@ -12,10 +13,15 @@ use std::time::Duration;
 
 use imedge_adapter_icmp::IcmpCollector;
 use imedge_app::ports::{EventSink, PollCollector};
-use imedge_app::{MetricQueue, poll_targets};
-use imedge_domain::{Event, EventState, Scenario, Target};
+use imedge_app::{Answer, MetricQueue, poll_targets};
+use imedge_domain::{Event, EventState, RawValues, Scenario, Target};
 
 const SANDBOX: &str = "IMEDGE_TEST_ICMP_SANDBOX";
+
+/// The raw values of each target of a poll, without what it answered.
+fn raw_of(answers: Vec<(RawValues, Answer)>) -> Vec<RawValues> {
+    answers.into_iter().map(|(raw, _)| raw).collect()
+}
 
 /// The collector, when this process may open an ICMP socket. Otherwise runs the test `name` in a
 /// namespace of its own, asserts that it passed there, and returns None.
@@ -117,10 +123,19 @@ fn a_target_that_does_not_answer_is_unreachable() {
     if let imedge_domain::Request::Icmp(echo) = &mut scenario.source.request {
         echo.timeout = Duration::from_millis(300);
     }
-    let raw = collector.poll(&scenario.source.request, &targets).unwrap();
-    let fields: Vec<_> = raw.iter().map(|r| scenario.mapping.apply(r)).collect();
+    let answers = collector
+        .poll_answered(&scenario.source.request, &targets)
+        .unwrap();
+    let fields: Vec<_> = answers
+        .iter()
+        .map(|(r, _)| scenario.mapping.apply(r))
+        .collect();
     assert_eq!(fields[0][0], ("reachable".to_owned(), 1.0));
     assert_eq!(fields[1], [("reachable".to_owned(), 0.0)]);
+    // The branch review of 2026-11-27: absence is no answer. The silent target answered none,
+    // though its health says unreachable.
+    assert_eq!(answers[0].1, Answer::Whole);
+    assert_eq!(answers[1].1, Answer::None);
 }
 
 /// Polls of several slots run at the same time: two polls that each wait out the timeout for a
@@ -152,7 +167,10 @@ fn polls_on_one_socket_run_at_the_same_time() {
                     if let imedge_domain::Request::Icmp(echo) = &mut scenario.source.request {
                         echo.timeout = timeout;
                     }
-                    let raw = collector.poll(&scenario.source.request, targets).unwrap();
+                    let raw = collector
+                        .poll_answered(&scenario.source.request, targets)
+                        .map(raw_of)
+                        .unwrap();
                     raw.iter()
                         .map(|r| scenario.mapping.apply(r)[0].1)
                         .collect::<Vec<f64>>()
@@ -203,7 +221,10 @@ fn the_median_latency_matches_the_system_ping() {
     // The two alternate echo by echo, so that a change of the network shows in both.
     let (mut system, mut ours) = (Vec::new(), Vec::new());
     for _ in 0..COUNT {
-        let raw = collector.poll(&scenario.source.request, &[parsed]).unwrap();
+        let raw = collector
+            .poll_answered(&scenario.source.request, &[parsed])
+            .map(raw_of)
+            .unwrap();
         let rtt = scenario
             .mapping
             .apply(&raw[0])

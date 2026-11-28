@@ -46,6 +46,13 @@ impl<W: Write + Send> EventSink for JournalEvents<W> {
     fn poll_failed(&self, scenario: &str, error: &io::Error) {
         self.line(&format!("<4>scenario {scenario}: the poll failed: {error}"));
     }
+
+    fn slot_caught_up(&self, scenario: &str, slot: usize, skipped: u64) {
+        self.line(&format!(
+            "<5>scenario {scenario}: the polls of slot {slot} end within the interval again, \
+             after {skipped} skipped"
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -66,10 +73,13 @@ mod tests {
             timestamp: SystemTime::UNIX_EPOCH,
         });
         journal.poll_failed("ping", &io::Error::other("no socket"));
+        journal.slot_caught_up("ping", 3, 7);
         assert_eq!(
             String::from_utf8(journal.into_inner()).unwrap(),
             "<5>scenario ssh: reachable of 192.0.2.1:22 changed from 1 to 0\n\
-             <4>scenario ping: the poll failed: no socket\n"
+             <4>scenario ping: the poll failed: no socket\n\
+             <5>scenario ping: the polls of slot 3 end within the interval again, after 7 \
+             skipped\n"
         );
     }
 }

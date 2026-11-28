@@ -108,13 +108,14 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
 
 **Known limits of step 1** that an operator meets:
 
-- After a switch the hub keeps the rows the PHP node wrote until they change: the Rust node's
-  first create of a row the hub holds is logged by the hub as a duplicate and ignored, and a row
-  the Rust node never yields, such as one of a device the PHP node polled with other scenarios,
-  is never deleted ([backlog](docs/backlog/switched-node-leaves-php-rows-until-they-change.md)).
-- A hub that reads a node's change stream again from its start can stop on an RRD file whose
-  definitions a trimmed stream lost
-  ([backlog](docs/backlog/trimmed-stream-loses-referenced-definitions.md)).
+- After a switch the hub keeps the rows the PHP node wrote for a target until the Rust node has
+  polled the target with every scenario of its plan and got each whole answer. A row that
+  changed is updated at the hub at the first poll that yields it; a row that no scenario yields
+  is deleted only then. A target that does not answer, or whose scenario never gets its whole
+  answer, keeps the PHP node's rows.
+- A hub that reads a node's change stream again from its start, such as one with a fresh
+  database, gets the definitions of every RRD file, which the stream keeps, but no row whose
+  create fell out of the stream's last 500,000 entries, as from a PHP node.
 - A call the hub relays for another node is checked against the hub's certificate, not the
   caller's ([backlog](docs/backlog/forwarded-call-checked-against-the-relay.md)); only the node's
   own hub, the peers of `[mesh.peers]`, changes a metric store over a link
@@ -122,8 +123,6 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
 - The PHP hub of the analysed commits ships no credential once its database has migration 15
   ([backlog](docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md)), for PHP and Rust
   nodes alike.
-- A target that does not answer logs a busy slot at every poll
-  ([backlog](docs/backlog/silent-target-reports-a-busy-slot-every-poll.md)).
 - The node keeps the hub's credentials in memory only; it polls nothing after a restart until the
   hub has connected and handed them over again.
 - After a rollback the PHP node does not know the RRD files the Rust node created for instances
@@ -178,14 +177,20 @@ metric store of its own, and a daily comparison holds both against each other:
    server there, and pass `--redis-server /usr/bin/valkey-server` to the migration where no
    `redis-server` is on the `PATH`. `imedge migrate-php` checks for `redis-server`, or for the
    program `--redis-server` names, before it writes anything.
-3. Let the hub catch up: the Rust node's change stream starts above the PHP node's last
-   position, so an entry the hub has not read by then never reaches it. Compare the PHP node's
-   last position, `last-generated-id` of
+3. Let the hub catch up: the Rust node's change stream starts above the last position the hub
+   stored for the node, and an entry of the PHP node above it never reaches the hub. Compare the
+   PHP node's last position, `last-generated-id` of
    `redis-cli -s /var/lib/imedge/redis/redis.sock XINFO STREAM db-stream-<node UUID>`, with the
    hub's, `SELECT db_stream_position FROM datanode WHERE uuid = UNHEX(REPLACE('<node UUID>',
    '-', ''))` in the hub's database. The hub reads every 2 s; once both are equal, go on at once.
-   An entry the PHP node writes after this check and before `systemctl stop` of step 4 never
-   reaches the hub either: the row it changes stays stale at the hub until it changes again.
+   The migration of step 6 compares both again and refuses while the hub's lies below the PHP
+   node's. An entry the PHP node writes after this check and before `systemctl stop` of step 4
+   then shows as such a refusal. Where the hub's position still moves, migrate again in a few
+   seconds: the hub's database may lag a moment behind the hub's own copy of the stream.
+   Otherwise start the PHP node again with `imedge-rollback-php`, which finds nothing of the
+   refused migration to move aside, and repeat from here. `--force`
+   migrates anyway and warns: the migration takes the PHP node's rows over as they are then, so
+   the hub keeps the row that entry changed, created, or deleted as it was until it changes again.
 4. Have each Redis of the PHP node save its data, the node's and each metric store's:
    `redis-cli -s /var/lib/imedge/redis/redis.sock SAVE` and
    `redis-cli -s <store>/redis/redis.sock SAVE`. Redis also saves as it shuts down, but only
@@ -194,24 +199,39 @@ metric store of its own, and a daily comparison holds both against each other:
    node: `systemctl stop imedge`.
 5. Replace the package: `dnf swap imedge-node imedge-node-rust`. The PHP node's files under
    `/var/lib/imedge` and its metric stores stay.
-6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID> --output /etc/imedge/node.toml`,
-   one `--peer` for each address the PHP node connects to. It first reads everything and writes
-   nothing: it refuses a field it has no place for, a file of an earlier migration (`pki`, the
-   state store, a store's inventory), and a missing `redis-server` or dump. Then it imports the
-   configuration, copies the PHP node's certificate, key, and the hub's CA into
-   `/var/lib/imedge/pki`, takes over the RRD files of each metric store with the PHP node's UUIDs,
-   and starts the change stream above the PHP node's last position, warning where that lies more
-   than a minute ahead of the clock. It runs as root and starts each store's rrdcached, so then
+6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID> --hub-position <position>
+   --output /etc/imedge/node.toml`, one `--peer` for each address the PHP node connects to. The
+   migration needs the position the hub stored for the node, one of two ways:
+   - `--hub-position`: the hub's position of step 3, read again at the hub now that the PHP node
+     has stopped; the hub reads nothing more of a stopped node, so the value is exact.
+   - `--hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf` in its place: the migration
+     reads the position with the `mysql` client (`--hub-mysql`, `--hub-database`, by default
+     `mysql` and `imedge`) from a defaults file as the comparison's of step 1, of a user that
+     may read `datanode`; the edge node needs the client and a route to the hub's database.
+
+   The migration first reads everything and writes nothing: it refuses neither way or both of them,
+   a field it has no place for, a file of an earlier migration (`pki`, the state store, a store's
+   inventory), a missing `redis-server` or dump, and a hub's position it cannot read or that lies
+   below the PHP node's last position, naming both positions. `--force` goes on past the hub's
+   position with a warning. Then it imports the configuration, copies the PHP node's certificate,
+   key, and the hub's CA into `/var/lib/imedge/pki`, takes over the RRD files of each metric store
+   with the PHP node's UUIDs and the rows the PHP node wrote to the hub, and starts the change
+   stream above the higher of the hub's position and the PHP node's last one, warning where that
+   lies more than a minute ahead of the clock. Once running, the node warns in the journal when its
+   hub asks from below that position, as after `--force`: the hub misses the entries in between. It
+   runs as root and starts each store's rrdcached, so then
    `chown -R imedge:imedge /var/lib/imedge/pki /var/lib/imedge/state.redb`, and for each store
    its `imedge-rrd-inventory.jsonl` and `rrdcached/journal`.
 7. Start the node: `systemctl enable --now imedge`.
 
 **3. Check the switch.** At the hub, `datanode.db_stream_position` of the node moves on and
 `db_stream_error` stays NULL; `imedge rpc --command node.getConnections` on the hub lists the node
-as connected. The rows of the node's targets are still there, `rrd_file` holds one file per
-measured instance, and the hub's log shows no `Ignoring duplicate key` of `rrd_file`. On the node,
-`rrdtool last` of an RRD file the PHP node created moves on. The other edge nodes keep running
-PHP. Then check Icinga Web 2 by hand, at the hub and on the edge node:
+as connected. The rows of the node's targets are still there; once the node has polled a target
+with every scenario, they hold what the device answers, and a row of an interface or entity that
+is gone is deleted. `rrd_file` holds one file per measured instance, and the hub's log shows no
+`Ignoring duplicate key` of `rrd_file`. On the node, `rrdtool last` of an RRD file the PHP node
+created moves on. The other edge nodes keep running PHP. Then check Icinga Web 2 by hand, at the
+hub and on the edge node:
 
 - web-grapher: open a graph of a target of the node; it renders and goes on past the switch.
 - Node views: the node's page lists its connections, metric stores, features, and its change
@@ -240,7 +260,12 @@ $ python3 crates/imedge-contract-tests/switch-edge.py --binary target/debug/imed
 node's, switches it to Rust by the steps of **2.** but the package's, runs the comparison of the
 first, PHP node against the Rust node, which is the shadow operation of the two, checks what
 **3.** names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and
-`systemctl`, which the Dev Container lacks. `crates/imedge-contract-tests/hub-rows.py` holds the
+`systemctl`, which the Dev Container lacks. With `--change` the device changes between the stop
+of the PHP node and the start of the Rust node, and the script checks that the hub's rows of the
+Rust node's target follow the device as the first, PHP node's rows do; the device stays changed
+until `php-mesh.py` stops. With `--hub-position` the script names the hub's position to the
+migration, as read at the hub after the stop, instead of the migration reading it through
+`mariadb`. `crates/imedge-contract-tests/hub-rows.py` holds the
 rows a Rust and a PHP node write for one walk against each other in the same mesh.
 
 The checks of Icinga Web 2 run in the Dev Container too. `bash bench/icingaweb2.sh install`
@@ -256,6 +281,53 @@ fixed `/run/imedge/node.sock`, so one instance runs at a time; the script's head
 how it works around two quirks of this setup. Discovery asks UDP port 161 alone:
 `bash bench/icingaweb2.sh responders .scratch/icingaweb2 <hub>/sim/data/public.snmprec 127.0.0.2
 127.0.0.3` serves the walk of `php-mesh.py` there, for a discovery rule such as `127.0.0.1-6`.
+
+### Capturing the walk of a device
+
+A walk of a real device enters the tests only anonymised. `tools/walks/walks.py` takes it in one
+command and writes a report to review; the maintainer runs it where the device is reachable. The
+credentials stand in a file only its owner reads, in the syntax of net-snmp's `snmp.conf`, never
+on a command line:
+
+```console
+$ install -m 600 /dev/null ~/cat9300.conf
+$ $EDITOR ~/cat9300.conf      # defVersion 3, defSecurityName, defSecurityLevel authPriv,
+                              # defAuthType SHA, defAuthPassphrase, defPrivType AES, defPrivPassphrase
+$ python3 tools/walks/walks.py capture --profile cisco-ios-xe --name cat9300-access \
+    --credentials ~/cat9300.conf -- 192.0.2.10
+```
+
+- `--profile` names the device's file under `profiles/`. The capture walks each SNMP context the
+  profile's context scenarios find (Cisco's context mapping, MPLS-L3VPN-STD-MIB's VRFs on Junos, a
+  FortiGate's VDOMs), over SNMPv3 by context name or, over SNMPv2c, by the profile's community
+  rule. `--context` adds one by hand.
+- Without `--credentials`, the variables `WALKS_COMMUNITY`, or `WALKS_USER`, `WALKS_LEVEL`,
+  `WALKS_AUTH_TYPE`, `WALKS_AUTH`, `WALKS_PRIV_TYPE`, and `WALKS_PRIV`, give them. The tool runs
+  net-snmp with a temporary `snmp.conf` of mode 0600 and refuses `-c`, `-u`, `-A`, and `-X` after
+  `--`. It removes every credential and each `--secret` from the walks and never writes them to
+  its map.
+- It leaves out the route and NLRI tables of `tools/walks/checklist.toml`, writes the raw walks to
+  `.scratch/walks/raw/` (they hold everything; they never leave the machine), and the anonymised
+  ones, `NAME.snmprec` and `NAME@CONTEXT.snmprec`, to `.scratch/walks/out/`, all with mode 0600.
+- The anonymisation drops what the checklist names (communities, users, command lines, the
+  extend and logging tables of net-snmp), maps addresses, AS numbers, and MAC addresses to the
+  documentation ranges, and replaces names, serial numbers, user names and paths below a home
+  directory, and descriptions, the same way across devices through `.scratch/walks/map.json`. It
+  then searches the result for every original and writes nothing when one remains.
+- For a walk that is to enter the repository, `--keep-processes`, `--drop-mounts`,
+  `--keep-installed`, `--neutral-kernel`, and `--replace-text` trim what a host tells of itself
+  beyond what the scenarios need; `--help` says how.
+
+Review before anything enters the repository: the report says what was dropped, curated, and
+replaced, which text of vendor subtrees no rule covers, and which objects' index the tool could
+not place; read those in the walk, and then the whole walk. Copy it to
+`crates/imedge-domain/tests/captured/`, run `IMEDGE_WRITE_GOLDEN=1 cargo test -p imedge-domain
+--test captured` to write its golden file, and review that too. `python3 tools/walks/walks.py
+anonymise` runs the second half on walks taken otherwise.
+
+`bash tools/walks/lab.sh install` and `start` run a lab of two net-snmp agents with an FRR bgpd
+each, in a BGP session, inside the Dev Container, with its credentials in
+`.scratch/walks/lab/credentials.conf`; `stop` stops it.
 
 ## Template
 

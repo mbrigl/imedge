@@ -1,0 +1,108 @@
+# The BFD sessions of a Cisco router that serves only Cisco's own BFD MIB, from ciscoBfdSessTable
+# and ciscoBfdSessPerfTable of CISCO-IETF-BFD-MIB, Cisco's copy of draft-ietf-bfd-mib-03/04. The
+# object identifiers are read from that MIB in cisco/cisco-mibs (v2/CISCO-IETF-BFD-MIB.my,
+# LAST-UPDATED 201104160000Z), which carries no licence, so the MIB file is not in the repository:
+# ciscoIetfBfdMIB is ciscoExperiment 137 (1.3.6.1.4.1.9.10.137), ciscoBfdSessTable is
+# ciscoBfdObjects 2 and ciscoBfdSessPerfTable, which augments it, ciscoBfdObjects 3. A row is
+# indexed by ciscoBfdSessIndex alone. Cisco's support lists of IOS-XE and IOS name this MIB and not
+# BFD-STD-MIB (ticket 33's provisional answers), so the profiles run it where bfd-sessions finds
+# nothing. The draft knows one address, the neighbour's, and no administrative status or
+# negotiated interval of a session; the record writes the same words for state and diagnostic as
+# bfd-sessions, since the draft numbers them as RFC 7330 does, from noDiagnostic(0). The intervals
+# are in microseconds, the packets and the times a session came up Counter32.
+name = "cisco-bfd-sessions"
+probe = "1.3.6.1.4.1.9.10.137.1.2.1.6" # ciscoBfdSessState
+index = [{ name = "session_index", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 300
+request = "table"
+
+[[fields]]
+name = "type"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.24" # ciscoBfdSessType, singleHop(1) or multiHop(2)
+conversion = "integer"
+
+[[fields]]
+name = "discriminator"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.3" # ciscoBfdSessDiscriminator
+conversion = "integer"
+
+[[fields]]
+name = "state"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.6" # ciscoBfdSessState
+conversion = "decimal"
+labels = { 1 = "adminDown", 2 = "down", 3 = "init", 4 = "up", 5 = "failing" }
+
+[[fields]]
+name = "diagnostic"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.8" # ciscoBfdSessDiag, a CiscoBfdDiag
+conversion = "decimal"
+labels = { 0 = "noDiagnostic", 1 = "controlDetectionTimeExpired", 2 = "echoFunctionFailed", 3 = "neighborSignaledSessionDown", 4 = "forwardingPlaneReset", 5 = "pathDown", 6 = "concatenatedPathDown", 7 = "administrativelyDown", 8 = "reverseConcatenatedPathDown" }
+
+[[fields]]
+name = "state_number"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.6" # ciscoBfdSessState
+conversion = "integer"
+
+[[fields]]
+name = "diagnostic_number"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.8" # ciscoBfdSessDiag
+conversion = "integer"
+
+[[fields]]
+name = "interface"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.25" # ciscoBfdSessInterface, an ifIndex
+conversion = "integer"
+
+[[fields]]
+name = "destination"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.14" # ciscoBfdSessAddr, an InetAddress read by its length
+conversion = "inet-address"
+
+[[fields]]
+name = "desired_min_tx_interval"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.15" # ciscoBfdSessDesiredMinTxInterval, microseconds
+conversion = "integer"
+
+[[fields]]
+name = "required_min_rx_interval"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.16" # ciscoBfdSessReqMinRxInterval, microseconds
+conversion = "integer"
+
+[[fields]]
+name = "detect_multiplier"
+raw = "1.3.6.1.4.1.9.10.137.1.2.1.18" # ciscoBfdSessDetectMult
+conversion = "integer"
+
+[[fields]]
+name = "control_packets_in"
+raw = "1.3.6.1.4.1.9.10.137.1.3.1.1" # ciscoBfdSessPerfPktIn
+conversion = "integer"
+
+[[fields]]
+name = "control_packets_out"
+raw = "1.3.6.1.4.1.9.10.137.1.3.1.2" # ciscoBfdSessPerfPktOut
+conversion = "integer"
+
+[[fields]]
+name = "up_count"
+raw = "1.3.6.1.4.1.9.10.137.1.3.1.6" # ciscoBfdSessPerfSessUpCount
+conversion = "integer"
+
+[[records]]
+type = "bfd_session"
+key = ["session_index"]
+fields = ["type", "discriminator", "state", "diagnostic", "interface", "destination", "desired_min_tx_interval", "required_min_rx_interval", "detect_multiplier"]
+
+[[metrics]]
+name = "bfd_session"
+instance = "session_index"
+values = [
+  { name = "state", field = "state_number", type = "gauge" },
+  { name = "diagnostic", field = "diagnostic_number", type = "gauge" },
+  { name = "ctrlPktIn", field = "control_packets_in", type = "counter" },
+  { name = "ctrlPktOut", field = "control_packets_out", type = "counter" },
+  { name = "upCount", field = "up_count", type = "counter" },
+]

@@ -24,25 +24,28 @@
 //! `schema/php-hub/mesh-protocol.md`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{
-    CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity, Role,
+    Access, CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity,
+    Role,
 };
-use imedge_wire::codec::NetstringCodec;
+use imedge_wire::codec::BoundedNetstringCodec;
 use imedge_wire::jsonrpc::{
-    Error, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request, Response, TARGET,
+    Error, METHOD_FAILED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request,
+    Response, TARGET,
 };
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ServerConfig};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tokio_util::codec::{FramedRead, FramedWrite};
@@ -52,13 +55,9 @@ use crate::mesh::{self, CONNECTED, ConnectedNode, DIRECTLY_CONNECTED_NODES, Rout
 use crate::trust::TransitionMode;
 
 /// The error code of a call the dispatcher refused for want of a role. JSON-RPC leaves the codes
-/// from -32000 to -32099 to the implementation; the PHP nodes refuse no call.
+/// from -32000 to -32099 to the implementation; the PHP nodes refuse no call, and only a peer link
+/// sends it (ARC-php-hub-rows-in-adapter §3).
 pub const CALL_REFUSED: i64 = -32003;
-
-/// The code of a method that failed, as the PHP node sends it: JSON-RPC's internal error, but
-/// positive, since the PHP hub's JSON-RPC library refuses -32603 (the maintainer, 2026-11-24;
-/// `docs/backlog/php-error-codes-on-the-wire.md`).
-pub const METHOD_FAILED: i64 = 32603;
 
 /// How many calls of the node's methods run at once over all its links; the mesh refuses a call
 /// beyond them with [`METHOD_FAILED`] rather than queue it without bound.
@@ -69,6 +68,39 @@ pub const HANDLERS_AT_MOST: usize = 32;
 /// handler does not starve them.
 pub const RESERVED_HANDLERS: usize = 8;
 
+/// The error code of a request the mesh does not pass on for want of room: every permit of
+/// [`PASSED_ON_AT_MOST`] is taken, the link it would leave on holds
+/// [`PASSED_ON_QUEUED_AT_MOST`] of passed-on messages, or its answer would take the link it goes
+/// back on beyond [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]. The peer may send it again later. Beside [`CALL_REFUSED`], it is
+/// the node's own code; the PHP nodes pass every request on without a bound.
+pub const PASSING_ON_BUSY: i64 = -32005;
+
+/// How many requests the node passes on for its peers at once over all its links, each waiting
+/// for its response for up to [`CALL_TIMEOUT`]; the mesh refuses one beyond them with
+/// [`PASSING_ON_BUSY`] rather than hold it. A waiting request costs the node a task and its id,
+/// not a thread as a handler does, so the bound is eight times [`HANDLERS_AT_MOST`].
+pub const PASSED_ON_AT_MOST: usize = 256;
+
+/// How many requests the node passes on at once for the peers it links to itself, its own hub,
+/// beside [`PASSED_ON_AT_MOST`], in the proportion of [`RESERVED_HANDLERS`]: another peer that
+/// takes every permit does not starve them.
+pub const RESERVED_PASSED_ON: usize = 64;
+
+/// The most bytes of the messages the node passes on for its peers that a link may hold once a
+/// passed-on request or notification enters its queue. Beyond, the request is refused with
+/// [`PASSING_ON_BUSY`] and the notification dropped; the link stays. The PHP hub's own requests
+/// take a few kilobytes. A passed-on answer may take the rest of that share, up to
+/// [`QUEUED_AT_MOST`], see [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
+pub const PASSED_ON_QUEUED_AT_MOST: usize = 64 * 1024 * 1024;
+
+/// The most bytes of the messages the node passes on for its peers that a link may hold once a
+/// passed-on answer enters its queue: [`QUEUED_AT_MOST`], so that an answer of the change stream
+/// of 138 MB passes. Beyond, the answer is replaced by a refusal with [`PASSING_ON_BUSY`]; the
+/// link stays. The passed-on messages wait in a share of their own beside the node's own messages,
+/// so that neither a peer's requests nor its answers can end a link or take the room of the
+/// node's own answers: a link holds at most twice [`QUEUED_AT_MOST`].
+pub const PASSED_ON_ANSWERS_QUEUED_AT_MOST: usize = QUEUED_AT_MOST;
+
 /// How long the node waits for the response to a call, as long as a PHP node waits.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -78,8 +110,36 @@ pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 /// How long an accepted connection may take for its TLS handshake.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How many accepted connections may run their TLS handshake at once; a listener drops a
+/// connection beyond them at once instead of holding its descriptor for [`HANDSHAKE_TIMEOUT`].
+/// A handshake takes milliseconds, and the peers that link to a node are a few PHP nodes, so 64
+/// serve a mesh that links again all at once, and keep an unauthenticated client of the network
+/// to 64 descriptors, under the default soft limit of 1024.
+pub const HANDSHAKES_AT_MOST: usize = 64;
+
+/// How many of the [`HANDSHAKES_AT_MOST`] one source address may run at once, so that a single
+/// host cannot keep every incoming link out by holding all of them. A PHP node opens one link at
+/// a time, and the nodes behind one address translator, a few; eight leave room for them and
+/// take eight hosts to fill the listener.
+pub const HANDSHAKES_PER_ADDRESS_AT_MOST: usize = 8;
+
 /// How long a new link waits for the answer to its routing message.
 pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The most bytes the payload of a frame a peer sends may take; a longer frame ends the link
+/// before its payload is buffered. The largest message of the mesh is an answer of the change
+/// stream, which a node in the middle passes on: 10,000 entries of the widest row take 25 MB
+/// with every text of printable ASCII at its full size, and 138 MB with every character one
+/// that JSON escapes twice, the most a node can send. The PHP hub's own messages take a few
+/// kilobytes and its targets about 250 bytes each.
+pub const FRAME_AT_MOST: usize = 256 * 1024 * 1024;
+
+/// The most bytes of the node's own messages a link holds that wait to be sent to its peer. One
+/// more message ends the link, so that a peer that stops reading costs the node this much at
+/// most, beside a frame it reads and the messages passed on for other peers, which wait in a
+/// share of their own (see [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]). It holds the largest answer of
+/// the change stream, see [`FRAME_AT_MOST`].
+pub const QUEUED_AT_MOST: usize = 256 * 1024 * 1024;
 
 /// How long the listener rests after a failed accept, such as one for want of file descriptors.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
@@ -109,8 +169,19 @@ pub enum LinkError {
 
 /// The methods of a namespace, behind the role check.
 pub trait Namespace: Send + Sync {
-    /// The names of its methods, for `node.getAvailableMethods`.
-    fn methods(&self) -> Vec<String>;
+    /// The names of its methods, for `node.getAvailableMethods`, each with the access class its
+    /// adapter declares for it. One of the class [`Access::Local`] is neither listed nor offered
+    /// by name.
+    fn methods(&self) -> Vec<(String, Access)>;
+
+    /// Every method it answers, each with its access class; by default those of
+    /// [`Namespace::methods`]. A namespace that answers methods `node.getAvailableMethods` does
+    /// not list, such as a metric store's, names them here. The dispatcher applies the class
+    /// before the call: a method not named here, or of the class [`Access::Local`], is not
+    /// found, and one of [`Access::OwnHubs`] reaches the node's own hubs alone.
+    fn classes(&self) -> Vec<(String, Access)> {
+        self.methods()
+    }
 
     /// The description of one of its methods for `node.getAvailableMethods`, in the PHP node's
     /// form; by default one that names the method alone.
@@ -122,9 +193,8 @@ pub trait Namespace: Send + Sync {
     /// threads.
     fn call(&self, request: &Request) -> Response;
 
-    /// Answers a call of one of its methods from `peer`, whose role the dispatcher has checked;
-    /// by default as [`Namespace::call`]. A namespace that grants a method to some peers of the
-    /// role alone decides here.
+    /// Answers a call of one of its methods from `peer`, whose role and whose admission by the
+    /// method's class the dispatcher has checked; by default as [`Namespace::call`].
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
         let _ = peer;
         self.call(request)
@@ -144,14 +214,16 @@ fn described(method: &str) -> Value {
     })
 }
 
-/// The methods the node offers its peers, by namespace, each namespace with the role it requires.
-/// A method offered by its name alone goes before the namespace it belongs to, so that two
-/// adapters may serve methods of one namespace.
+/// The methods the node offers its peers, by namespace, each namespace with the role it requires,
+/// and the node's own hubs, the peers of `[mesh.peers]`, whom the class [`Access::OwnHubs`]
+/// admits. A method offered by its name alone goes before the namespace it belongs to, so that
+/// two adapters may serve methods of one namespace.
 #[derive(Default)]
 pub struct Methods {
     grants: Grants,
     namespaces: HashMap<String, Arc<dyn Namespace>>,
     by_name: HashMap<String, Arc<dyn Namespace>>,
+    own_hubs: Vec<Uuid>,
 }
 
 impl Methods {
@@ -163,6 +235,40 @@ impl Methods {
         let mut methods = Self::default();
         methods.offer("node", Role::Peer, Arc::new(NodeNamespace(node)));
         methods
+    }
+
+    /// These methods, with `hubs` as the node's own hubs, the peers of `[mesh.peers]`.
+    #[must_use]
+    pub fn with_own_hubs(mut self, hubs: impl IntoIterator<Item = Uuid>) -> Self {
+        self.own_hubs = hubs.into_iter().collect();
+        self
+    }
+
+    /// The node's own hubs, the peers of `[mesh.peers]`.
+    pub fn own_hubs(&self) -> &[Uuid] {
+        &self.own_hubs
+    }
+
+    /// Every method a link reaches, each with its class, as the namespaces offered declare
+    /// them: a method offered by name before that of its namespace. The routing message and the
+    /// methods of the class [`Access::Local`] are not among them.
+    pub fn offered(&self) -> std::collections::BTreeMap<String, Access> {
+        let mut offered: std::collections::BTreeMap<String, Access> = self
+            .namespaces
+            .iter()
+            .flat_map(|(namespace, methods)| {
+                methods.classes().into_iter().filter(move |(method, _)| {
+                    method.split_once('.').map_or(method.as_str(), |(ns, _)| ns) == namespace
+                })
+            })
+            .collect();
+        for (method, methods) in &self.by_name {
+            if let Some(access) = class_of(&**methods, method) {
+                offered.insert(method.clone(), access);
+            }
+        }
+        offered.retain(|_, access| *access != Access::Local);
+        offered
     }
 
     /// Offers the methods of `namespace` to the peers that hold `role`, and returns the
@@ -179,8 +285,16 @@ impl Methods {
 
     /// Offers each method of `methods` by its name to the peers that hold `role`, before the
     /// namespace the method belongs to, whichever namespace is offered under that name.
+    ///
+    /// # Panics
+    /// When one of the methods is of the class [`Access::Local`], which no link may reach, or
+    /// belongs to a namespace granted to another role.
     pub fn offer_by_name(&mut self, role: Role, methods: Arc<dyn Namespace>) {
-        for method in methods.methods() {
+        for (method, access) in methods.methods() {
+            assert!(
+                access != Access::Local,
+                "{method}: a method of the local socket alone is offered over a link"
+            );
             match self.grants.required(&method) {
                 // The role is granted by namespace: a method offered by name keeps its
                 // namespace's role, so that offering it widens access to no other method.
@@ -207,7 +321,8 @@ impl Methods {
                 namespace
                     .methods()
                     .into_iter()
-                    .map(|name| {
+                    .filter(|(_, access)| *access != Access::Local)
+                    .map(|(name, _)| {
                         let description = namespace.describe(&name);
                         (name, description)
                     })
@@ -233,31 +348,84 @@ impl Methods {
                 }
             };
         }
+        // The dispatcher's own method, under the role of the namespace `node`.
         if request.method == AVAILABLE_METHODS {
             return request.answer(Value::Object(self.available()));
-        }
-        if let Some(methods) = self.by_name.get(&request.method) {
-            return methods.call_from(peer, request);
         }
         let namespace = request
             .method
             .split_once('.')
             .map_or(request.method.as_str(), |(ns, _)| ns);
-        match self.namespaces.get(namespace) {
-            Some(methods) => methods.call_from(peer, request),
-            None => request.fail(METHOD_NOT_FOUND, &request.method),
+        let Some(methods) = self
+            .by_name
+            .get(&request.method)
+            .or_else(|| self.namespaces.get(namespace))
+        else {
+            return request.fail(METHOD_NOT_FOUND, &request.method);
+        };
+        // The class the namespace declares is the enforcement; a namespace's own check of the
+        // peer comes on top of it.
+        match class_of(&**methods, &request.method) {
+            None | Some(Access::Local) => request.fail(
+                METHOD_NOT_FOUND,
+                &format!("Method not found: {}", request.method),
+            ),
+            Some(access) if !access.admits(peer, &self.own_hubs) => {
+                let refused = format!(
+                    "{} is the node's own hub's alone, which {} is not",
+                    request.method, peer.node
+                );
+                request.fail(CALL_REFUSED, &refused)
+            }
+            Some(_) => methods.call_from(peer, request),
         }
     }
 }
 
+/// The class `methods` declares for `method`; `None` where it does not answer it.
+fn class_of(methods: &dyn Namespace, method: &str) -> Option<Access> {
+    methods
+        .classes()
+        .into_iter()
+        .find(|(name, _)| name == method)
+        .map(|(_, access)| access)
+}
+
 const AVAILABLE_METHODS: &str = "node.getAvailableMethods";
+
+/// The methods of [`NodeNamespace`], which the PHP hub calls first, each with its access class.
+const NODE_METHODS: &[(&str, Access)] = &[
+    ("node.getName", Access::PeerRole),
+    (AVAILABLE_METHODS, Access::PeerRole),
+];
+
+/// Every method the adapter offers over a link itself, each with its access class, as the
+/// adapter declares it beside the method (SEC-mtls-node-identity-roles §4). The routing message
+/// `node.getDirectlyConnectedNodes` is not among them: the link answers it to any peer, before the
+/// role check, as part of the mesh protocol.
+pub fn classes() -> Vec<(&'static str, Access)> {
+    NODE_METHODS
+        .iter()
+        .chain(crate::stream::METHODS)
+        .chain(crate::targets::METHODS)
+        .copied()
+        .collect()
+}
+
+/// The methods of a table of access classes, as [`Namespace::methods`] answers them.
+pub(crate) fn listed(classes: &[(&str, Access)]) -> Vec<(String, Access)> {
+    classes
+        .iter()
+        .map(|(name, access)| ((*name).to_owned(), *access))
+        .collect()
+}
 
 /// `node.getName` and `node.getAvailableMethods`; the latter the dispatcher answers.
 struct NodeNamespace(Arc<NodeInfo>);
 
 impl Namespace for NodeNamespace {
-    fn methods(&self) -> Vec<String> {
-        vec!["node.getName".into(), AVAILABLE_METHODS.into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        listed(NODE_METHODS)
     }
 
     fn call(&self, request: &Request) -> Response {
@@ -306,6 +474,10 @@ struct Shared {
     handlers: Arc<Semaphore>,
     /// The permits kept for the reserved peers, which they take first.
     reserved_handlers: Arc<Semaphore>,
+    /// The permits of the requests passed on that may wait at once.
+    passed_on: Arc<Semaphore>,
+    /// The permits of passing on kept for the reserved peers, which they take first.
+    reserved_passed_on: Arc<Semaphore>,
     links: Mutex<HashMap<Uuid, Arc<Link>>>,
     routes: Mutex<Vec<Route>>,
     /// The nodes the node links to itself; no incoming link may claim them.
@@ -315,7 +487,15 @@ struct Shared {
 /// One open link to a peer.
 pub struct Link {
     peer: PeerIdentity,
-    outgoing: mpsc::UnboundedSender<Vec<u8>>,
+    /// The frames for the writer, each marked whether it is passed on for another peer.
+    outgoing: mpsc::UnboundedSender<(Vec<u8>, bool)>,
+    /// The bytes of the node's own messages that wait to be sent, at most [`QUEUED_AT_MOST`].
+    own: Arc<AtomicUsize>,
+    /// The bytes of the messages passed on for other peers that wait to be sent, at most
+    /// [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
+    passed: Arc<AtomicUsize>,
+    /// Told when a message would take the queue beyond its bound, which ends the link.
+    overflowed: Notify,
     pending: Mutex<HashMap<u64, oneshot::Sender<Response>>>,
     next_id: AtomicU64,
     closed: watch::Sender<bool>,
@@ -338,6 +518,16 @@ impl Link {
         self.peer
     }
 
+    /// The bytes of the messages that wait to be sent to the peer.
+    pub fn queued(&self) -> usize {
+        self.own.load(Ordering::Acquire) + self.passed.load(Ordering::Acquire)
+    }
+
+    /// Whether the link has closed.
+    pub fn is_closed(&self) -> bool {
+        *self.closed.borrow()
+    }
+
     /// Waits until the link closes.
     pub async fn closed(&self) {
         let mut closed = self.closed.subscribe();
@@ -351,14 +541,35 @@ impl Link {
         request.id = Value::from(id);
         let (answer, response) = oneshot::channel();
         lock(&self.pending).insert(id, answer);
-        if self
-            .outgoing
-            .send(Message::Request(request).to_bytes())
-            .is_err()
-        {
+        if !self.enqueue(Message::Request(request).to_bytes()) {
             lock(&self.pending).remove(&id);
             return Err(LinkError::Closed);
         }
+        self.wait(id, response).await
+    }
+
+    /// Queues `request` of another node under an id of this link, as [`Link::call`] does, but
+    /// in the share of passed-on messages and only while that share then holds at most
+    /// [`PASSED_ON_QUEUED_AT_MOST`]; returns the id and where its response arrives.
+    fn pass(&self, mut request: Request) -> Result<(u64, oneshot::Receiver<Response>), Unqueued> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        request.id = Value::from(id);
+        let frame = Message::Request(request).to_bytes();
+        let (answer, response) = oneshot::channel();
+        lock(&self.pending).insert(id, answer);
+        if let Err(why) = self.queue(frame, Share::PassedOn(PASSED_ON_QUEUED_AT_MOST)) {
+            lock(&self.pending).remove(&id);
+            return Err(why);
+        }
+        Ok((id, response))
+    }
+
+    /// Waits for the response under `id` of this link, for up to [`CALL_TIMEOUT`].
+    async fn wait(
+        &self,
+        id: u64,
+        response: oneshot::Receiver<Response>,
+    ) -> Result<Response, LinkError> {
         match tokio::time::timeout(CALL_TIMEOUT, response).await {
             Ok(Ok(response)) => Ok(response),
             Ok(Err(_)) => Err(LinkError::Closed),
@@ -371,8 +582,113 @@ impl Link {
 
     fn send(&self, message: &Message) {
         // A closed link drops what it cannot send; its reader ends the link.
-        let _ = self.outgoing.send(message.to_bytes());
+        self.enqueue(message.to_bytes());
     }
+
+    /// Queues `frame` for the writer; false where the link is closed, or where the frame would
+    /// take the queue beyond [`QUEUED_AT_MOST`], which ends the link.
+    fn enqueue(&self, frame: Vec<u8>) -> bool {
+        let size = frame.len();
+        match self.queue(frame, Share::Own) {
+            Ok(()) => true,
+            Err(Unqueued::Closed) => false,
+            Err(Unqueued::Full { before }) => {
+                eprintln!(
+                    "<4>imedge: the peer {} reads too slowly: a message of {size} bytes would \
+                     take the {before} bytes that wait for it beyond {QUEUED_AT_MOST}; the link \
+                     ends",
+                    self.peer.node
+                );
+                self.overflowed.notify_one();
+                false
+            }
+        }
+    }
+
+    /// Queues `frame` for the writer in `share`, where that share then holds at most its bound.
+    /// A full share leaves the link as it is; the caller decides what follows.
+    fn queue(&self, frame: Vec<u8>, share: Share) -> Result<(), Unqueued> {
+        // A link that ended keeps the count of what waited; a late answer finds it closed.
+        if self.outgoing.is_closed() {
+            return Err(Unqueued::Closed);
+        }
+        let (count, at_most, passed) = match share {
+            Share::Own => (&self.own, QUEUED_AT_MOST, false),
+            Share::PassedOn(at_most) => (&self.passed, at_most, true),
+        };
+        let size = frame.len();
+        let before = count.fetch_add(size, Ordering::AcqRel);
+        if before.saturating_add(size) > at_most {
+            count.fetch_sub(size, Ordering::AcqRel);
+            return Err(Unqueued::Full { before });
+        }
+        if self.outgoing.send((frame, passed)).is_err() {
+            count.fetch_sub(size, Ordering::AcqRel);
+            return Err(Unqueued::Closed);
+        }
+        Ok(())
+    }
+}
+
+/// The share of a link's queue a frame waits in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Share {
+    /// The node's own messages, up to [`QUEUED_AT_MOST`]; beyond, the link ends.
+    Own,
+    /// The messages passed on for other peers, up to the bound given.
+    PassedOn(usize),
+}
+
+/// A TLS handshake a listener runs: it holds a permit of [`HANDSHAKES_AT_MOST`] and counts
+/// toward the [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of its source address until it is dropped. The
+/// count of each address holds as many entries as handshakes run, at most
+/// [`HANDSHAKES_AT_MOST`].
+struct Handshake {
+    by_address: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    address: IpAddr,
+    _all: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl Handshake {
+    /// Starts a handshake from `address`, unless that address runs its bound already.
+    fn start(
+        by_address: &Arc<Mutex<HashMap<IpAddr, usize>>>,
+        address: IpAddr,
+        all: tokio::sync::OwnedSemaphorePermit,
+    ) -> Option<Self> {
+        let mut counts = lock(by_address);
+        let running = counts.entry(address).or_insert(0);
+        if *running >= HANDSHAKES_PER_ADDRESS_AT_MOST {
+            return None;
+        }
+        *running += 1;
+        Some(Handshake {
+            by_address: by_address.clone(),
+            address,
+            _all: all,
+        })
+    }
+}
+
+impl Drop for Handshake {
+    fn drop(&mut self) {
+        let mut counts = lock(&self.by_address);
+        if let Some(running) = counts.get_mut(&self.address) {
+            *running -= 1;
+            if *running == 0 {
+                counts.remove(&self.address);
+            }
+        }
+    }
+}
+
+/// Why a frame did not enter a link's queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unqueued {
+    /// The link has closed.
+    Closed,
+    /// The frame would take the `before` bytes that wait in its share beyond the share's bound.
+    Full { before: usize },
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -390,6 +706,8 @@ impl Mesh {
                 answered: RwLock::new(Vec::new()),
                 handlers: Arc::new(Semaphore::new(HANDLERS_AT_MOST)),
                 reserved_handlers: Arc::new(Semaphore::new(RESERVED_HANDLERS)),
+                passed_on: Arc::new(Semaphore::new(PASSED_ON_AT_MOST)),
+                reserved_passed_on: Arc::new(Semaphore::new(RESERVED_PASSED_ON)),
                 links: Mutex::new(HashMap::new()),
                 routes: Mutex::new(Vec::new()),
                 reserved: Mutex::new(HashSet::new()),
@@ -418,16 +736,32 @@ impl Mesh {
             .offer(namespace, role, methods)
     }
 
+    /// The node's own hubs, the peers of `[mesh.peers]`, as its [`Methods`] hold them.
+    pub fn own_hubs(&self) -> Vec<Uuid> {
+        self.shared
+            .methods
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .own_hubs()
+            .to_vec()
+    }
+
+    /// Every method a link reaches, each with its class (see [`Methods::offered`]).
+    pub fn offered(&self) -> std::collections::BTreeMap<String, Access> {
+        self.shared
+            .methods
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .offered()
+    }
+
     /// Serves the PHP hub's reading of the change stream, `node.streamDbChanges`, from `stream`
     /// to the peers that hold the peer role (ARC-php-hub-rows-in-adapter §5); only the positions
-    /// of `hubs`, the node's own hubs, move the stream's floor. The method goes before any
-    /// namespace `node` offered, the compat RPC's included.
-    pub fn serve_change_stream(
-        &self,
-        stream: Arc<imedge_app::management::ChangeStream>,
-        hubs: Vec<Uuid>,
-    ) {
-        let methods = crate::stream::StreamMethods::new(stream, self.shared.myself, hubs);
+    /// of the node's own hubs move the stream's floor. The method goes before any namespace
+    /// `node` offered, the compat RPC's included.
+    pub fn serve_change_stream(&self, stream: Arc<imedge_app::management::ChangeStream>) {
+        let methods =
+            crate::stream::StreamMethods::new(stream, self.shared.myself, self.own_hubs());
         self.shared
             .methods
             .write()
@@ -436,14 +770,10 @@ impl Mesh {
     }
 
     /// Serves the PHP hub's `snmp.setCredentials` and `snmp.setKnownTargets` into `known` to
-    /// the node's own hubs `hubs` alone (ARC-php-hub-rows-in-adapter §5). The methods go before
-    /// any namespace `snmp` offered, the compat RPC's included.
-    pub fn serve_snmp_targets(
-        &self,
-        known: Arc<imedge_app::targets::KnownTargets>,
-        hubs: Vec<Uuid>,
-    ) {
-        let methods = crate::targets::TargetMethods::new(known, hubs);
+    /// the node's own hubs alone (ARC-php-hub-rows-in-adapter §5). The methods go before any
+    /// namespace `snmp` offered, the compat RPC's included.
+    pub fn serve_snmp_targets(&self, known: Arc<imedge_app::targets::KnownTargets>) {
+        let methods = crate::targets::TargetMethods::new(known, self.own_hubs());
         self.shared
             .methods
             .write()
@@ -513,12 +843,18 @@ impl Mesh {
     }
 
     /// Accepts links on `listener` until the task is dropped, each on a task of its own. A
-    /// failed accept is logged and the listener goes on after a short rest.
+    /// failed accept is logged and the listener goes on after a short rest. At most
+    /// [`HANDSHAKES_AT_MOST`] connections run their TLS handshake at once, and at most
+    /// [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of one source address; one beyond them is dropped at
+    /// once, and the log says so once until a handshake starts again.
     ///
     /// # Errors
     /// When the node has no TLS.
     pub async fn serve(&self, listener: TcpListener) -> std::io::Result<()> {
         let acceptor = TlsAcceptor::from(self.tls()?.server.clone());
+        let handshakes = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
+        let by_address = Arc::new(Mutex::new(HashMap::new()));
+        let mut refusing = false;
         loop {
             let (tcp, address) = match listener.accept().await {
                 Ok(accepted) => accepted,
@@ -528,13 +864,32 @@ impl Mesh {
                     continue;
                 }
             };
+            let handshake = handshakes
+                .clone()
+                .try_acquire_owned()
+                .ok()
+                .and_then(|all| Handshake::start(&by_address, address.ip(), all));
+            let Some(handshake) = handshake else {
+                if !refusing {
+                    eprintln!(
+                        "<4>imedge: a peer link listener drops connections: \
+                         {HANDSHAKES_AT_MOST} handshakes run, or {HANDSHAKES_PER_ADDRESS_AT_MOST} \
+                         from one address; the first refused from {address}"
+                    );
+                    refusing = true;
+                }
+                drop(tcp);
+                continue;
+            };
+            refusing = false;
             let mesh = self.clone();
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
                 let accepted = async {
-                    let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp))
-                        .await
-                        .map_err(|_| LinkError::Timeout(HANDSHAKE_TIMEOUT))??;
+                    let shaken = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp));
+                    let shaken = shaken.await;
+                    drop(handshake);
+                    let stream = shaken.map_err(|_| LinkError::Timeout(HANDSHAKE_TIMEOUT))??;
                     let identity = mesh
                         .identify(stream.get_ref().1.peer_certificates(), &address.to_string())?;
                     if identity.node == mesh.shared.myself
@@ -611,20 +966,44 @@ impl Mesh {
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let (read, write) = tokio::io::split(stream);
-        let mut frames = FramedRead::new(read, NetstringCodec);
-        let mut sink = FramedWrite::new(write, NetstringCodec);
-        let (outgoing, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
+        let frames = FramedRead::new(
+            read,
+            BoundedNetstringCodec {
+                at_most: FRAME_AT_MOST,
+            },
+        );
+        let mut sink = FramedWrite::new(
+            write,
+            BoundedNetstringCodec {
+                at_most: FRAME_AT_MOST,
+            },
+        );
+        // Bounded by other means: `queue` counts the bytes of each share and refuses a frame
+        // beyond QUEUED_AT_MOST or PASSED_ON_ANSWERS_QUEUED_AT_MOST.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "bounded by QUEUED_AT_MOST and PASSED_ON_ANSWERS_QUEUED_AT_MOST in queue"
+        )]
+        let (outgoing, mut queue) = mpsc::unbounded_channel::<(Vec<u8>, bool)>();
+        let (own, passed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let link = Arc::new(Link {
             peer,
             outgoing,
+            own: own.clone(),
+            passed: passed.clone(),
+            overflowed: Notify::new(),
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(0),
             closed: watch::channel(false).0,
             tasks: Mutex::new(Vec::new()),
         });
         let writer = tokio::spawn(async move {
-            while let Some(frame) = queue.recv().await {
-                if sink.send(frame).await.is_err() {
+            while let Some((frame, passed_on)) = queue.recv().await {
+                let size = frame.len();
+                let sent = sink.send(frame).await;
+                let count = if passed_on { &passed } else { &own };
+                count.fetch_sub(size, Ordering::AcqRel);
+                if sent.is_err() {
                     break;
                 }
             }
@@ -633,13 +1012,27 @@ impl Mesh {
         let mesh = self.clone();
         let reading = link.clone();
         let reader = tokio::spawn(async move {
-            while let Some(Ok(payload)) = frames.next().await {
+            // The link ends where the peer closes it, sends a frame it cannot read, or reads
+            // too slowly for what waits for it.
+            let mut frames = std::pin::pin!(frames.take_until(reading.overflowed.notified()));
+            while let Some(frame) = frames.next().await {
+                let payload = match frame {
+                    Ok(payload) => payload,
+                    Err(e) => {
+                        eprintln!(
+                            "<4>imedge: the peer {} sent no frame to read: {e}; the link ends",
+                            reading.peer.node
+                        );
+                        break;
+                    }
+                };
                 match Message::parse(&payload) {
                     Ok(message) => mesh.receive(&reading, message),
                     Err(e) => eprintln!("<4>imedge: the peer {}: {e}", reading.peer.node),
                 }
             }
             mesh.drop_link(&reading);
+            reading.shutdown();
         });
         lock(&link.tasks).extend([writer.abort_handle(), reader.abort_handle()]);
         if let Some(replaced) = lock(&self.shared.links).insert(peer.node, link.clone()) {
@@ -703,6 +1096,10 @@ impl Mesh {
                 }
             }
             Message::Request(request) => {
+                if let Some(target) = self.passed_on_to(&request) {
+                    self.pass_on(link, &target, request);
+                    return;
+                }
                 let mesh = self.clone();
                 let link = link.clone();
                 tokio::spawn(async move {
@@ -721,21 +1118,32 @@ impl Mesh {
                     .and_then(|t| self.next_hop(t))
                     .filter(|next| next.peer.node != link.peer.node)
                 {
-                    next.send(&Message::Notification(notification));
+                    let frame = Message::Notification(notification).to_bytes();
+                    if let Err(Unqueued::Full { before }) =
+                        next.queue(frame, Share::PassedOn(PASSED_ON_QUEUED_AT_MOST))
+                    {
+                        eprintln!(
+                            "<4>imedge: dropped a notification of the peer {} for {}: {before} \
+                             bytes wait for that link",
+                            link.peer.node, next.peer.node
+                        );
+                    }
                 }
             }
         }
     }
 
-    /// The answer to a request of `peer`: passed on to its target, the routing message, or a call
-    /// of the node's methods.
+    /// The target of `request` where it names a node the node does not answer for, so that the
+    /// request goes on.
+    fn passed_on_to(&self, request: &Request) -> Option<String> {
+        let target = request.extra.get(TARGET).and_then(Value::as_str)?;
+        let mine = Uuid::parse_str(target).is_ok_and(|t| self.answers_for(t));
+        (!mine).then(|| target.to_owned())
+    }
+
+    /// The answer to a request of `peer` for the node itself: the routing message, or a call of
+    /// the node's methods.
     async fn answer(&self, peer: &PeerIdentity, request: Request) -> Response {
-        if let Some(target) = request.extra.get(TARGET).and_then(Value::as_str) {
-            let mine = Uuid::parse_str(target).is_ok_and(|t| self.answers_for(t));
-            if !mine {
-                return self.pass_on(peer, target.to_owned(), request).await;
-            }
-        }
         if request.method == DIRECTLY_CONNECTED_NODES {
             let mut connected: Vec<ConnectedNode> = self
                 .peers()
@@ -796,20 +1204,32 @@ impl Mesh {
         })
     }
 
-    /// Passes a request of `from` on toward `target`, unchanged but for its id on the next link,
-    /// and answers with the target's response under the request's own id. Only a peer that holds
-    /// the peer role has its requests passed on, and never back to itself: the PHP mesh's wire
-    /// format carries no hop count to end a loop by.
-    async fn pass_on(&self, from: &PeerIdentity, target: String, request: Request) -> Response {
+    /// Passes a request of the peer of `link` on toward `target`, unchanged but for its id on the
+    /// next link, and answers with the target's response under the request's own id. Only a peer
+    /// that holds the peer role has its requests passed on, and never back to itself: the PHP
+    /// mesh's wire format carries no hop count to end a loop by.
+    ///
+    /// The checks and the queueing run before the reader of `link` takes the next message, so
+    /// that a refused request is dropped at once: one beyond [`PASSED_ON_AT_MOST`], or one that
+    /// would take the next link's queue beyond [`PASSED_ON_QUEUED_AT_MOST`], is refused with
+    /// [`PASSING_ON_BUSY`]. Only the wait for the response runs on a task of its own, and it
+    /// holds the request's id, not the request.
+    fn pass_on(&self, link: &Arc<Link>, target: &str, request: Request) {
+        let from = link.peer;
+        let refuse = |code: i64, message: &str| {
+            link.send(&Message::Response(request.fail(code, message)));
+        };
         if !from.roles.contains(Role::Peer) {
-            let refused = format!(
-                "passing a request on to {target} requires the role {}, which the peer's \
-                 certificate does not carry",
-                Role::Peer
+            return refuse(
+                CALL_REFUSED,
+                &format!(
+                    "passing a request on to {target} requires the role {}, which the peer's \
+                     certificate does not carry",
+                    Role::Peer
+                ),
             );
-            return request.fail(CALL_REFUSED, &refused);
         }
-        let next = Uuid::parse_str(&target)
+        let next = Uuid::parse_str(target)
             .ok()
             .and_then(|t| self.next_hop(t))
             .filter(|next| next.peer.node != from.node);
@@ -820,16 +1240,73 @@ impl Mesh {
             } else {
                 format!("I am not {target}. Connections: {}", peers.join(", "))
             };
-            return request.fail(NO_SUCH_TARGET, &message);
+            return refuse(NO_SUCH_TARGET, &message);
         };
-        let id = request.id.clone();
-        match next.call(request.clone()).await {
-            Ok(mut response) => {
-                response.id = id;
-                response
+        // A reserved peer, the node's own hub, takes from permits of its own first.
+        let reserved = lock(&self.shared.reserved).contains(&from.node);
+        let own = reserved
+            .then(|| {
+                self.shared
+                    .reserved_passed_on
+                    .clone()
+                    .try_acquire_owned()
+                    .ok()
+            })
+            .flatten();
+        let permit = match own {
+            Some(permit) => Ok(permit),
+            None => self.shared.passed_on.clone().try_acquire_owned(),
+        };
+        let Ok(permit) = permit else {
+            return refuse(
+                PASSING_ON_BUSY,
+                &format!("passing a request on to {target}: busy"),
+            );
+        };
+        let failed = Request {
+            id: request.id.clone(),
+            method: String::new(),
+            params: Value::Null,
+            extra: Map::new(),
+        };
+        let (id, response) = match next.pass(request) {
+            Ok(asked) => asked,
+            Err(Unqueued::Full { before }) => {
+                let message = format!(
+                    "passing a request on to {target}: busy, {before} bytes wait for {}",
+                    next.peer.node
+                );
+                return link.send(&Message::Response(failed.fail(PASSING_ON_BUSY, &message)));
             }
-            Err(e) => request.fail(NO_SUCH_TARGET, &format!("{target}: {e}")),
-        }
+            Err(Unqueued::Closed) => {
+                let message = format!("{target}: {}", LinkError::Closed);
+                return link.send(&Message::Response(failed.fail(NO_SUCH_TARGET, &message)));
+            }
+        };
+        let (link, target) = (link.clone(), target.to_owned());
+        tokio::spawn(async move {
+            let _permit = permit;
+            let response = match next.wait(id, response).await {
+                Ok(mut response) => {
+                    response.id = failed.id.clone();
+                    response
+                }
+                Err(e) => failed.fail(NO_SUCH_TARGET, &format!("{target}: {e}")),
+            };
+            // The answer waits in the share of passed-on messages, so that a peer's answers never
+            // end the link they go back on; one beyond it is replaced by a refusal.
+            let frame = Message::Response(response).to_bytes();
+            let size = frame.len();
+            let bound = Share::PassedOn(PASSED_ON_ANSWERS_QUEUED_AT_MOST);
+            if let Err(Unqueued::Full { before }) = link.queue(frame, bound) {
+                let message = format!(
+                    "the answer of {target}: busy, {size} bytes would take the {before} bytes \
+                     passed on for {} beyond {PASSED_ON_ANSWERS_QUEUED_AT_MOST}",
+                    link.peer.node
+                );
+                link.send(&Message::Response(failed.fail(PASSING_ON_BUSY, &message)));
+            }
+        });
     }
 
     /// The link a message for `target` leaves on: the link to the target, or to the peer the

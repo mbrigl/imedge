@@ -5,6 +5,7 @@
 //!
 //! The tests need rrdcached and rrdtool on the `PATH`, which the Dev Container and CI install.
 //! Without them they check nothing and say so, but in CI (`CI` set) they fail.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::HashMap;
 use std::io;
@@ -160,6 +161,9 @@ impl StateStore for Failing {
     }
     fn start_above(&self, position: StreamPosition) -> io::Result<()> {
         self.inner.start_above(position)
+    }
+    fn horizon(&self) -> io::Result<StreamPosition> {
+        self.inner.horizon()
     }
 }
 

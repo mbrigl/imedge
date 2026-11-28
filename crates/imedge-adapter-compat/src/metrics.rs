@@ -6,6 +6,7 @@
 //! errors, as the compatibility contract recorded them.
 
 use imedge_app::management::{ManagementError, RrdFileEntry};
+use imedge_app::peer::Access;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -14,6 +15,25 @@ use crate::{CompatRpc, Failure, graph};
 /// The PHP classes whose methods the PHP node names when a parameter is missing.
 const RRD_API: &str = "IMEdge\\MetricsFeature\\Api\\StoreApi\\RrdApi";
 const STORE_API: &str = "IMEdge\\MetricsFeature\\Api\\StoreApi\\SingleStoreApi";
+
+/// The methods of a metric store, each with its access class. Over a link, those that change the
+/// store are the node's own hubs' alone (the maintainer, 2026-11-24); the others, which read it,
+/// reach every peer of the peer role. `node.getAvailableMethods` lists none of them, as the PHP
+/// node does not.
+pub const STORE_METHODS: &[(&str, Access)] = &[
+    ("rrd.pending", Access::PeerRole),
+    ("rrd.first", Access::PeerRole),
+    ("rrd.last", Access::PeerRole),
+    ("rrd.graph", Access::PeerRole),
+    ("rrd.data", Access::PeerRole),
+    ("rrd.calculate", Access::PeerRole),
+    ("rrd.flush", Access::OwnHubs),
+    ("rrd.forget", Access::OwnHubs),
+    ("rrd.flushAndForget", Access::OwnHubs),
+    ("rrd.delete", Access::OwnHubs),
+    ("metricStore.getFilesScheduledForDeletion", Access::PeerRole),
+    ("metricStore.scheduleForDeletion", Access::OwnHubs),
+];
 
 /// A method of the node.
 pub fn node_method(rpc: &CompatRpc, method: &str, _params: &Value) -> Result<Value, Failure> {

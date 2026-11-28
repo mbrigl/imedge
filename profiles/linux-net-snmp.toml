@@ -37,3 +37,36 @@ device_checks = [
 
 [[match]]
 sys_object_id = ["1.3.6.1.4.1.8072.3.2.10"]
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Answered by the capture devcontainer-snmpd (net-snmp 5.9.4 of Debian 13, a read-only community with the full view): it serves hrProcessorLoad, hrStorageTable, hrFSTable, hrSWRunTable, and hrSWInstalledTable, and the replay yields each scenario (tests/captured/devcontainer-snmpd.records). Two limits: hrProcessorLoad is absent for about a minute after snmpd starts, while hrProcessorFrwID is there; and Debian's shipped snmpd.conf restricts the community to the view systemonly (1.3.6.1.2.1.1 and 1.3.6.1.2.1.25.1), so a host with the distribution's configuration answers none of these tables."
+source = "Capture of 2026-11-25, crates/imedge-domain/tests/captured/devcontainer-snmpd.snmprec; /etc/snmp/snmpd.conf of Debian's snmpd 5.9.4+dfsg-2+deb13u1 (view systemonly)"
+
+[[provisional_answer]]
+check = 2
+answer = "Not answered: the Dev Container has two interfaces and cannot create veth pairs without NET_ADMIN, and no public source times a walk of ifTable with thousands of interfaces. net-snmp reads the interfaces anew for each request after its cache expires, so the time grows with the interfaces; a capture of a container host has to time it."
+source = "none found: net-snmp's snmpd.conf(5) and FAQ, searched for interface counts and walk times"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: no overflow with net-snmp's default. snmpd.conf(5) of 5.9.4 says the agent re-calculates hrStorageAllocationUnits for big drives so that hrStorageSize fits Integer32 and units times size gives the real size (a 16 TB XFS volume with 4096-byte blocks becomes 8192 units of 2147483647); realStorageUnits 1 turns this off, and then hrStorageSize is wrong. The capture holds no volume that large (largest 499417344 units of 4096 bytes)."
+source = "snmpd.conf(5) of net-snmp 5.9.4, directive realStorageUnits (Debian 13 package snmpd); capture devcontainer-snmpd"
+
+[[provisional_answer]]
+check = 4
+answer = "Answered by the capture for FRR 10.3 (Debian 13) with bgpd -M snmp and the agentx command, as a subagent of net-snmp 5.9.4: it serves bgp4V2PeerTable under 1.3.6.1.3.5.1.1.2 with the index FRR's documentation shows, the instance 1, the address type, and the 4 octets of the address with no length before them; bgp4V2PeerInstance holds 0 in the default VRF. It also serves bgp4V2PeerErrorsTable (.1.1.3) and bgp4V2PeerEventTimesTable (.1.1.4), and bgp4V2PeerDescription with a trailing NUL octet; no counters or prefix gauges. BGP4-MIB's bgpPeerTable is served too."
+source = "Captures of 2026-11-25: crates/imedge-domain/tests/captured/devcontainer-snmpd.snmprec and tests/routing/frr-captured-a/b.snmprec (tools/walks/lab.sh); FRR 8.5 itself was not run"
+
+[[provisional_answer]]
+check = 5
+answer = "Not answered: a VRF other than the default needs a Linux VRF device, which the Dev Container cannot create without NET_ADMIN. FRR's documentation of its SNMP support shows the default VRF only; the scenario's reading that FRR looks a peer up by its address across all VRFs rests on FRR's source (bgpd/bgp_snmp_bgp4v2.c), not on a walk."
+source = "FRR doc/user/snmp.rst; FRR bgpd/bgp_snmp_bgp4v2.c, as the scenario bgp4v2-draft-peers cites them"
+
+[[provisional_answer]]
+check = 6
+answer = "Answered by the capture (net-snmp 5.9.4, full view, no load, swap, or disk directive): it serves the memory scalars of memory (1.3.6.1.4.1.2021.4), laTable with the rows 1, 2, and 3 named Load-1, Load-5, and Load-15, and the systemStats scalars with the raw CPU counters; the scenarios ucd-memory, ucd-load, and ucd-cpu yield on it."
+source = "Capture of 2026-11-25, crates/imedge-domain/tests/captured/devcontainer-snmpd.snmprec and .records; snmpd.conf(5): walking laTable succeeds without a load directive"

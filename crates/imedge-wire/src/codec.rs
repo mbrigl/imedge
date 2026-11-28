@@ -5,18 +5,24 @@
 use bytes::{Buf, BytesMut};
 use tokio_util::codec::{Decoder, Encoder};
 
-use crate::netstring::locate;
+use crate::netstring::locate_at_most;
 
-/// Splits a byte stream into the payloads of its netstrings, and frames payloads as netstrings.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NetstringCodec;
+/// Splits a byte stream into the payloads of its netstrings, refusing a frame whose payload
+/// exceeds `at_most` bytes as soon as its length arrives, before any of the payload is buffered,
+/// and frames payloads as netstrings. A connection read so ends instead of holding what a peer
+/// claims, up to the nine digits of a length. The crate offers no unbounded decoder: whoever
+/// reads frames from outside names its bound.
+#[derive(Debug, Clone, Copy)]
+pub struct BoundedNetstringCodec {
+    pub at_most: usize,
+}
 
-impl Decoder for NetstringCodec {
+impl Decoder for BoundedNetstringCodec {
     type Item = Vec<u8>;
     type Error = std::io::Error;
 
     fn decode(&mut self, buffer: &mut BytesMut) -> Result<Option<Vec<u8>>, std::io::Error> {
-        let Some((payload, end)) = locate(buffer)? else {
+        let Some((payload, end)) = locate_at_most(buffer, self.at_most)? else {
             return Ok(None);
         };
         let payload = buffer[payload].to_vec();
@@ -25,7 +31,7 @@ impl Decoder for NetstringCodec {
     }
 }
 
-impl Encoder<Vec<u8>> for NetstringCodec {
+impl Encoder<Vec<u8>> for BoundedNetstringCodec {
     type Error = std::io::Error;
 
     fn encode(&mut self, payload: Vec<u8>, buffer: &mut BytesMut) -> Result<(), std::io::Error> {
@@ -42,7 +48,7 @@ mod tests {
 
     #[test]
     fn decodes_frames_split_across_reads() {
-        let mut codec = NetstringCodec;
+        let mut codec = BoundedNetstringCodec { at_most: 7 };
         let mut buffer = BytesMut::from(&b"7:{\"a\":1},2:{"[..]);
         assert_eq!(
             codec.decode(&mut buffer).unwrap(),
@@ -57,7 +63,7 @@ mod tests {
     #[test]
     fn encodes_what_frame_writes() {
         let mut buffer = BytesMut::new();
-        NetstringCodec
+        BoundedNetstringCodec { at_most: 7 }
             .encode(b"{\"a\":1}".to_vec(), &mut buffer)
             .unwrap();
         assert_eq!(
@@ -67,8 +73,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bounded_codec_refuses_a_longer_frame_before_its_payload() {
+        let mut codec = BoundedNetstringCodec { at_most: 7 };
+        let mut buffer = BytesMut::from(&b"7:{\"a\":1},8:"[..]);
+        assert_eq!(
+            codec.decode(&mut buffer).unwrap(),
+            Some(b"{\"a\":1}".to_vec())
+        );
+        let error = codec.decode(&mut buffer).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
+        assert_eq!(
+            error.to_string(),
+            "a netstring of 8 bytes, beyond the 7 bytes a payload may take"
+        );
+    }
+
+    #[test]
     fn refuses_a_broken_frame() {
-        let error = NetstringCodec
+        let error = BoundedNetstringCodec { at_most: 7 }
             .decode(&mut BytesMut::from(&b"2:{}."[..]))
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");

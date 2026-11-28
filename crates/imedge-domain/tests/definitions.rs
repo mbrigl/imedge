@@ -1,6 +1,7 @@
 //! Scenario definitions are data, checked when the workspace builds
 //! (ARC-protocol-neutral-scenarios §5): a definition with an error fails the build of the domain
 //! crate, and the failure names the scenario.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::process::Command;
 

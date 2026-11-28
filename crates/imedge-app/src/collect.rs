@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use imedge_domain::{EventState, Request, Scenario, Schedule, Spread, Target};
 
+use crate::Answer;
 use crate::inventory::Inventory;
 use crate::ports::{EventSink, MetricStore, PollCollector};
 
@@ -49,7 +50,10 @@ pub fn poll_targets(
         None => targets,
     };
     let timestamp = SystemTime::now();
-    let raw = collector.poll(&scenario.source.request, targets)?;
+    let (raw, answers): (Vec<_>, Vec<Answer>) = collector
+        .poll_answered(&scenario.source.request, targets)?
+        .into_iter()
+        .unzip();
     if raw.len() != targets.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -72,8 +76,12 @@ pub fn poll_targets(
     }
     store.store(measurements);
     if let Some(inventory) = inventory {
-        for (target, raw) in targets.iter().zip(&raw) {
-            if let Err(error) = inventory.apply(scenario, *target, raw) {
+        for ((target, raw), answer) in targets.iter().zip(&raw).zip(answers) {
+            let mut applied = inventory.apply(scenario, *target, raw, answer).map(|_| ());
+            if applied.is_ok() {
+                applied = inventory.answered(scenario, *target, answer).map(|_| ());
+            }
+            if let Err(error) = applied {
                 let error = io::Error::new(error.kind(), format!("the state store: {error}"));
                 sink.poll_failed(&scenario.name, &error);
             }
@@ -92,7 +100,7 @@ pub fn poll_targets(
 /// ([`Spread`]), each target named by its UUID in `inventory`. Any other cuts its interval into
 /// slots of `slot_length` and polls the targets of one slot per slot. A slot's poll runs on a
 /// thread of its own, so a slow target delays no other slot; a slot whose previous poll still
-/// runs is skipped and reported.
+/// runs is skipped, and reported once as it falls behind and once as it keeps up again.
 pub fn run_scenarios(
     jobs: &[Job],
     store: &dyn MetricStore,
@@ -182,6 +190,7 @@ fn run_job(
     let targets = &scenario.source.targets;
     let slots = Slots::of(scenario, inventory, slot_length);
     let busy: Vec<AtomicBool> = (0..slots.count()).map(|_| AtomicBool::new(false)).collect();
+    let mut lags: Vec<Lag> = (0..slots.count()).map(|_| Lag::default()).collect();
     let start = Instant::now();
     // The slot to poll next and when it starts, on the wall clock for the slots of the PHP node.
     let mut next = match &slots {
@@ -225,9 +234,22 @@ fn run_job(
             if polled.is_empty() {
                 continue;
             }
-            if busy[slot].swap(true, Ordering::AcqRel) {
-                let error = io::Error::other(format!("the poll of slot {slot} still runs"));
-                sink.poll_failed(&scenario.name, &error);
+            let running = busy[slot].swap(true, Ordering::AcqRel);
+            match lags[slot].due(running) {
+                Some(Lagged::Behind) => {
+                    let error = io::Error::other(format!(
+                        "the poll of slot {slot} still runs; the slot's polls are skipped \
+                         without a further report until one ends within its interval"
+                    ));
+                    sink.poll_failed(&scenario.name, &error);
+                }
+                Some(Lagged::CaughtUp { skipped }) => {
+                    sink.slot_caught_up(&scenario.name, slot, skipped);
+                }
+                None if running => sink.poll_skipped(&scenario.name),
+                None => {}
+            }
+            if running {
                 continue;
             }
             let (busy, state) = (&busy[slot], state);
@@ -250,6 +272,48 @@ fn run_job(
         }
         job.collector.stop();
     });
+}
+
+/// Whether the polls of a slot keep up with its interval, decided each time the slot is due. A
+/// slot whose poll still runs when it is due again falls behind, and keeps up again once a poll
+/// ends before the slot is next due. So a target that never answers in time, whose polls are
+/// skipped at every other due time, is reported once, not at every skipped poll.
+#[derive(Debug, Default)]
+struct Lag {
+    behind: bool,
+    /// The slot's last due time started a poll.
+    polled: bool,
+    /// The polls skipped since the slot fell behind.
+    skipped: u64,
+}
+
+/// A change of a slot's [`Lag`].
+#[derive(Debug, PartialEq, Eq)]
+enum Lagged {
+    /// The slot's poll still ran when the slot was due again; its poll is skipped.
+    Behind,
+    /// A poll of a slot that was behind ended within its interval, after `skipped` polls of the
+    /// slot were skipped.
+    CaughtUp { skipped: u64 },
+}
+
+impl Lag {
+    /// The slot is due, its last poll still `running` or not.
+    fn due(&mut self, running: bool) -> Option<Lagged> {
+        if running {
+            self.polled = false;
+            self.skipped += 1;
+            return (!std::mem::replace(&mut self.behind, true)).then_some(Lagged::Behind);
+        }
+        let caught_up = self.behind && self.polled;
+        self.polled = true;
+        caught_up.then(|| {
+            self.behind = false;
+            Lagged::CaughtUp {
+                skipped: std::mem::take(&mut self.skipped),
+            }
+        })
+    }
 }
 
 /// What the scheduler of a spread does next, the slot `due` being the next to poll.
@@ -321,14 +385,22 @@ mod tests {
     }
 
     impl PollCollector for Fake {
-        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
             let mut asked = self.asked.lock().unwrap();
             Ok(targets
                 .iter()
                 .map(|t| {
                     *asked.entry(*t).or_default() += 1;
                     let up = !self.down.contains(t);
-                    vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(up))]
+                    let answer = if up { Answer::Whole } else { Answer::None };
+                    (
+                        vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(up))],
+                        answer,
+                    )
                 })
                 .collect())
         }
@@ -338,6 +410,7 @@ mod tests {
     struct Sink {
         events: Mutex<Vec<Event>>,
         failures: Mutex<Vec<String>>,
+        skipped: Mutex<usize>,
     }
 
     impl EventSink for Sink {
@@ -349,6 +422,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("{scenario}: {error}"));
+        }
+        fn poll_skipped(&self, _: &str) {
+            *self.skipped.lock().unwrap() += 1;
         }
     }
 
@@ -365,7 +441,7 @@ mod tests {
             .collect()
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios, DAT-metrics-stay-local
+    // Verifies: ARC-protocol-neutral-scenarios, DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn a_poll_maps_raw_values_into_the_metric_store() {
         let targets = targets(3);
@@ -394,11 +470,95 @@ mod tests {
         );
     }
 
+    // Ticket 37: a poll that got a target's whole answer, an empty table included, counts as
+    // complete for that target; one without an answer does not, so the silent target keeps its
+    // unconfirmed records.
+    // Verifies: DAT-embedded-store-replaces-redis
+    #[test]
+    fn only_a_target_that_answered_is_polled_completely() {
+        struct Answering(Target);
+        impl PollCollector for Answering {
+            fn poll_answered(
+                &self,
+                _: &Request,
+                targets: &[Target],
+            ) -> io::Result<Vec<(RawValues, Answer)>> {
+                Ok(targets
+                    .iter()
+                    .map(|t| {
+                        let answer = if *t == self.0 {
+                            Answer::Whole
+                        } else {
+                            Answer::None
+                        };
+                        (Vec::new(), answer)
+                    })
+                    .collect())
+            }
+        }
+        let targets: Vec<Target> = vec![
+            "192.0.2.1:161".parse().unwrap(),
+            "192.0.2.2:161".parse().unwrap(),
+        ];
+        let mut scenario = Scenario::defined("interface-status").unwrap();
+        scenario.source.targets = targets.clone();
+        let store = Arc::new(crate::inventory::tests::MemoryStore::default());
+        let inventory = Inventory::new(store.clone(), std::collections::HashMap::new());
+        let record = imedge_domain::InventoryRecord {
+            kind: "interface_status".into(),
+            key: vec![("if_index".into(), imedge_domain::FieldValue::Integer(1))],
+            fields: Vec::new(),
+        };
+        for target in &targets {
+            use crate::ports::StateStore;
+            store
+                .adopt_unconfirmed(&imedge_domain::RecordUpdate {
+                    target: inventory.uuid(target),
+                    scenario: scenario.uuid,
+                    records: vec![record.clone()],
+                    complete: Vec::new(),
+                    removed: Vec::new(),
+                })
+                .unwrap();
+        }
+        inventory.expect_polls(
+            targets
+                .iter()
+                .map(|t| (*t, std::collections::HashSet::from([scenario.uuid])))
+                .collect(),
+        );
+        let state = Mutex::new(EventState::default());
+        let sink = Sink::default();
+        poll_targets(
+            &scenario,
+            &targets,
+            &Answering(targets[0]),
+            &MetricQueue::new(10),
+            &sink,
+            &state,
+            Some(&inventory),
+        )
+        .unwrap();
+        assert!(sink.failures.lock().unwrap().is_empty());
+        let deleted: Vec<uuid::Uuid> = store
+            .stream
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.target)
+            .collect();
+        assert_eq!(deleted, [inventory.uuid(&targets[0])]);
+    }
+
     #[test]
     fn a_collector_that_loses_a_target_fails_the_poll() {
         struct Short;
         impl PollCollector for Short {
-            fn poll(&self, _: &Request, _: &[Target]) -> io::Result<Vec<RawValues>> {
+            fn poll_answered(
+                &self,
+                _: &Request,
+                _: &[Target],
+            ) -> io::Result<Vec<(RawValues, Answer)>> {
                 Ok(Vec::new())
             }
         }
@@ -513,12 +673,19 @@ mod tests {
     }
 
     impl PollCollector for Slow {
-        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
             self.started.lock().unwrap().push(Instant::now());
             thread::sleep(self.duration);
             Ok(targets
                 .iter()
-                .map(|_| vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(true))])
+                .map(|_| {
+                    let raw = vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(true))];
+                    (raw, Answer::Whole)
+                })
                 .collect())
         }
     }
@@ -559,6 +726,89 @@ mod tests {
         assert!(sink.failures.lock().unwrap().is_empty());
     }
 
+    // A target that never answers in time, polled for an hour at 10 s: its poll of 10 s still
+    // runs at every other due time, as the silent target of the PHP hub's harness does.
+    #[test]
+    fn a_slot_that_stays_behind_is_reported_once_and_once_more_when_it_keeps_up() {
+        let mut lag = Lag::default();
+        let hour: Vec<_> = (0..360).map(|due| lag.due(due % 2 == 1)).collect();
+        let reports: Vec<_> = hour.into_iter().flatten().collect();
+        assert_eq!(reports, [Lagged::Behind], "one report in an hour");
+        // The target answers again: the poll after the last skip may still overrun, and the one
+        // after it ends within its interval.
+        assert_eq!(lag.due(false), None, "no poll has ended in time yet");
+        assert_eq!(lag.due(false), Some(Lagged::CaughtUp { skipped: 180 }));
+        assert_eq!(lag.due(false), None);
+        assert_eq!(lag.due(true), Some(Lagged::Behind), "behind again");
+        assert_eq!(lag.due(true), None);
+    }
+
+    /// A collector whose polls run until the node stops, as a target whose polls never end in
+    /// time.
+    #[derive(Default)]
+    struct Hanging {
+        polls: Mutex<usize>,
+        stopped: (Mutex<bool>, std::sync::Condvar),
+    }
+
+    impl PollCollector for Hanging {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
+            *self.polls.lock().unwrap() += 1;
+            let mut stopped = self.stopped.0.lock().unwrap();
+            while !*stopped {
+                stopped = self.stopped.1.wait(stopped).unwrap();
+            }
+            Ok(targets.iter().map(|_| (Vec::new(), Answer::None)).collect())
+        }
+
+        fn stop(&self) {
+            *self.stopped.0.lock().unwrap() = true;
+            self.stopped.1.notify_all();
+        }
+    }
+
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn a_slot_whose_poll_still_runs_is_reported_once_not_at_every_due_time() {
+        // One slot of 5 ms, whose first poll runs until the node stops.
+        let slot = Duration::from_millis(5);
+        let mut scenario =
+            Scenario::configured("tcp", "ssh", targets(1), Duration::from_secs(60)).unwrap();
+        scenario.source.interval = slot;
+        let collector = Arc::new(Hanging::default());
+        let jobs = [Job {
+            scenario,
+            collector: collector.clone(),
+        }];
+        let (store, sink, stop) = (
+            MetricQueue::new(10),
+            Sink::default(),
+            AtomicBool::new(false),
+        );
+        thread::scope(|s| {
+            s.spawn(|| run_scenarios(&jobs, &store, &sink, &inventory(), slot, &stop));
+            while sink.failures.lock().unwrap().is_empty() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            // The next 40 due times find the slot's poll still running, each counted once.
+            while *sink.skipped.lock().unwrap() < 40 {
+                thread::sleep(slot);
+            }
+            stop.store(true, Ordering::Release);
+        });
+        assert_eq!(*collector.polls.lock().unwrap(), 1, "the slot was skipped");
+        let failures = sink.failures.lock().unwrap();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].starts_with("ssh: the poll of slot 0 still runs;"),
+            "{failures:?}"
+        );
+    }
+
     /// A collector that records which targets each poll asked, and when.
     #[derive(Default)]
     struct Recording {
@@ -566,12 +816,16 @@ mod tests {
     }
 
     impl PollCollector for Recording {
-        fn poll(&self, _: &Request, targets: &[Target]) -> io::Result<Vec<RawValues>> {
+        fn poll_answered(
+            &self,
+            _: &Request,
+            targets: &[Target],
+        ) -> io::Result<Vec<(RawValues, Answer)>> {
             self.polls
                 .lock()
                 .unwrap()
                 .push((since_epoch(), targets.to_vec()));
-            Ok(targets.iter().map(|_| Vec::new()).collect())
+            Ok(targets.iter().map(|_| (Vec::new(), Answer::None)).collect())
         }
     }
 

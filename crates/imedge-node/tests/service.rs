@@ -1,13 +1,19 @@
 //! The node as systemd runs it: started with `NOTIFY_SOCKET`, it reports ready; stopped with
 //! SIGTERM, it reports stopping and exits without error. It keeps its state in its own state
 //! store and starts no Redis.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 
 use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+
+#[cfg(feature = "php-hub")]
+use imedge_adapter_pki::testing::{Holder, TestCa};
+#[cfg(feature = "php-hub")]
+use imedge_app::peer::Role;
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("imedge-service-{name}-{}", std::process::id()));
@@ -24,27 +30,52 @@ fn receive(socket: &UnixDatagram) -> String {
     String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
-/// The names of the processes whose parent is `pid`.
-fn children(pid: u32) -> Vec<String> {
+/// The processes whose parent is `pid`, each by its id and name.
+fn child_processes(pid: u32) -> Vec<(u32, String)> {
     std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(|entry| {
-            let stat = std::fs::read_to_string(entry.ok()?.path().join("stat")).ok()?;
+            let entry = entry.ok()?;
+            let id: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
             // pid (comm) state ppid …; the name may hold spaces and parentheses.
             let (name, rest) = stat.split_once(" (")?.1.rsplit_once(") ")?;
             let parent: u32 = rest.split_whitespace().nth(1)?.parse().ok()?;
-            (parent == pid).then(|| name.to_owned())
+            (parent == pid).then(|| (id, name.to_owned()))
         })
         .collect()
 }
 
-// Verifies: OPS-rust-stable-cargo, ARC-hexagonal-ports-adapters, DAT-embedded-store-replaces-redis
-#[test]
-fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
-    let dir = temp_dir("notify");
+/// The names of the processes whose parent is `pid`.
+fn children(pid: u32) -> Vec<String> {
+    child_processes(pid)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// Whether the process `pid` runs: it exists and is no zombie.
+fn runs(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+    })
+}
+
+fn program(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH")?
+        .to_str()?
+        .split(':')
+        .map(|dir| Path::new(dir).join(name))
+        .find(|path| path.is_file())
+}
+
+/// Writes the configuration of a node of the first role this build carries into `dir`, with
+/// its local socket and state store in `dir`, not under /run and /var/lib.
+fn configure(dir: &Path) -> PathBuf {
     let config = dir.join("node.toml");
     let role = imedge_node::composition::built_roles()[0].to_string();
-    let (group, _) = common::own_group(&dir);
+    let (group, _) = common::own_group(dir);
     let init = Command::new(env!("CARGO_BIN_EXE_imedge"))
         .args([
             "init",
@@ -60,8 +91,6 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
         .status()
         .unwrap();
     assert!(init.success());
-    // The node binds its local socket: here one in the test's directory, not under /run.
-    // So does its state store: one in the test's directory, not under /var/lib.
     let text = std::fs::read_to_string(&config)
         .unwrap()
         .replace(
@@ -73,6 +102,32 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
             &format!("state = \"{}\"", dir.join("state.redb").display()),
         );
     std::fs::write(&config, text).unwrap();
+    config
+}
+
+/// Starts the node on `config`, reporting to `notify` and writing its log to `log`, and waits
+/// until it is ready. A file, not a pipe, takes the log: a process the node leaves behind would
+/// hold a pipe open.
+fn start(config: &Path, notify: &Path, socket: &UnixDatagram, log: &Path) -> Child {
+    let child = Command::new(env!("CARGO_BIN_EXE_imedge"))
+        .arg("run")
+        .arg("--config")
+        .arg(config)
+        .env("NOTIFY_SOCKET", notify)
+        .stderr(std::fs::File::create(log).unwrap())
+        .spawn()
+        .unwrap();
+    let ready = receive(socket);
+    assert!(ready.starts_with("READY=1\n"), "{ready}");
+    child
+}
+
+// Verifies: OPS-rust-stable-cargo, ARC-hexagonal-ports-adapters, DAT-embedded-store-replaces-redis
+#[test]
+fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
+    let dir = temp_dir("notify");
+    let config = configure(&dir);
+    let role = imedge_node::composition::built_roles()[0].to_string();
 
     let notify = dir.join("notify.sock");
     let socket = UnixDatagram::bind(&notify).unwrap();
@@ -120,6 +175,103 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The configuration `text` of a node with peer links, whose methods hold the metric store
+/// beyond the node's stop, its key and certificates written into `dir`.
+#[cfg(feature = "php-hub")]
+fn with_peer_links(dir: &Path, text: String) -> String {
+    let uuid = text
+        .lines()
+        .find_map(|line| line.strip_prefix("uuid = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .and_then(|uuid| uuid.parse().ok())
+        .expect("the node's UUID");
+    let ca = TestCa::new("mesh CA");
+    let issued = ca.issue(&Holder::node(uuid, &[Role::Peer]));
+    std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
+    std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
+    std::fs::write(dir.join("node.key"), &issued.key).unwrap();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = free.local_addr().unwrap();
+    drop(free);
+    text.replace(
+        "[node]\n",
+        &format!("[node]\nlisteners = [\"{listener}\"]\n"),
+    ) + &format!(
+        "\n[mesh]\nca = \"{dir}/ca.pem\"\ncertificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n",
+        dir = dir.display(),
+    )
+}
+
+/// The configuration `text` as it is: a build without the Cargo feature `php-hub` has no peer
+/// links.
+#[cfg(not(feature = "php-hub"))]
+fn with_peer_links(_: &Path, text: String) -> String {
+    text
+}
+
+// A node stopped outside systemd, whose KillMode would stop what the node leaves, stops the
+// rrdcached of its metric store itself, so that it starts again on the same store. Without the
+// Cargo feature php-hub the node has no peer links, so the test checks only a plain restart; the
+// default build checks the case where the peer links' methods hold the store beyond the stop.
+// Verifies: DAT-metrics-stay-local-sensor-excepted
+#[test]
+fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
+    let Some(rrdcached) = program("rrdcached") else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "rrdcached is not installed, and CI must run the tests of the metric store"
+        );
+        eprintln!("rrdcached is not installed: this test checks nothing");
+        return;
+    };
+    let dir = temp_dir("rrdcached");
+    let config = configure(&dir);
+    let text = std::fs::read_to_string(&config).unwrap()
+        + &format!(
+            "\n[metric-stores.\"{dir}/store\"]\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e1b\"\n\
+             name = \"test\"\n\n[rrd]\nrrdcached = \"{rrdcached}\"\n",
+            dir = dir.display(),
+            rrdcached = rrdcached.display()
+        );
+    std::fs::write(&config, with_peer_links(&dir, text)).unwrap();
+    let notify = dir.join("notify.sock");
+    let socket = UnixDatagram::bind(&notify).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+
+    // Stopped by SIGTERM, started again, and stopped by SIGINT.
+    for signal in ["-TERM", "-INT"] {
+        let log = dir.join("node.log");
+        let mut child = start(&config, &notify, &socket, &log);
+        let started: Vec<u32> = child_processes(child.id())
+            .into_iter()
+            .filter(|(_, name)| name == "rrdcached")
+            .map(|(pid, _)| pid)
+            .collect();
+        assert_eq!(started.len(), 1, "the store's rrdcached: {started:?}");
+        let kill = Command::new("kill")
+            .args([signal, &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(kill.success());
+        assert_eq!(receive(&socket), "STOPPING=1\n");
+        let status = child.wait().unwrap();
+        let stderr = std::fs::read_to_string(&log).unwrap();
+        let left = runs(started[0]);
+        if left || !status.success() {
+            // Stopped and removed here, so that a failed test leaves nothing behind.
+            let _ = Command::new("kill")
+                .args(["-KILL", &started[0].to_string()])
+                .status();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert!(status.success(), "{signal}: {stderr}");
+        assert!(!left, "{signal}: the rrdcached of the stopped node runs on");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

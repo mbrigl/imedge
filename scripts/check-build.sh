@@ -6,18 +6,30 @@
 # It runs, in this order, and stops at the first step that fails:
 #   1. cargo fmt --check                       formatting
 #   2. cargo deny check                        advisories, licences, sources, and the banned crates
-#   3. cargo tree -i cc                        only ring compiles C code
-#   4. cargo clippy … -D warnings              lints, the maintainability sensors among them
+#   3. cargo tree -i cc                        only ring compiles C code, narrower than the ADR
+#                                              until the hub needs SQLite
+#   4. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
+#                                              the calls clippy.toml disallows: a queue or a
+#                                              read without a bound, each named on a line that
+#                                              ends in [build/bounds:unbounded], and a write of
+#                                              async-snmp to a device, named on a line that ends
+#                                              in [build/device:write]
 #   5. cargo build --workspace --locked
 #   6. cargo test --workspace --locked         the tests, the structural test of the shape too
-#   7. cargo test -p imedge-node per role      the edge and the hub build alone
-#                                              (ARC-roles-by-composition), and the build with
-#                                              the feature bench of the benchmark, linted too
-#                                              (no package carries it)
-#   8. cargo build --release for the musl targets of x86_64 and aarch64, and ldd and readelf on
-#      each binary: no shared library, no program interpreter, and no method node.wait, which
-#      only debug builds offer (API-icinga-via-compat-adapter §5)
-# The cheap gates run first, so a banned crate fails before anything compiles.
+#   7. cargo test -p imedge-node per role      the edge builds alone with the support of the
+#                                              PHP hub (ARC-roles-by-composition), the edge
+#                                              without the feature php-hub, linted too, so that
+#                                              the support stays one the node can leave out, and
+#                                              the build with the feature bench of the
+#                                              benchmark, linted too (no package carries it); the
+#                                              hub alone pauses until an adapter sits behind its
+#                                              feature
+#   8. cargo build --release for the musl targets of x86_64 and aarch64 of each binary the RPM
+#      ships (packaging/build-rpm.sh), and ldd and readelf on each: no shared library, no program
+#      interpreter, and no method node.wait, which only debug builds offer
+#      (API-icinga-via-compat-adapter §5)
+# The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
+# it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
 #
 # The static release step decides Q-2 for the release binaries.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
@@ -43,21 +55,30 @@ RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 # ring compiles C code; for aarch64 musl, clang cross-compiles it (.cargo/config.toml). The
 # binutils ar archives its objects, since it reads any little-endian ELF.
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
-BINARY=imedge
+# The binaries the RPM ships, each as <package>:<binary>, built as packaging/build-rpm.sh builds
+# them; scripts/test-check-build.sh holds the two lists together. Keep imedge first: the
+# self-test's case of a dynamic comparison binary expects imedge built and checked before it.
+RELEASE_BINARIES=(imedge-node:imedge imedge-adapter-php-hub:imedge-shadow-compare)
 
-# step <label> <command...> — run one step; stop the script when it fails.
+# step <label> <command...> — run one step; stop the script when it fails. When the step ends,
+# passed or failed, a line names it in quotes and the whole seconds it ran, before the key
+# [build/step:seconds], so that a run shows which step costs what.
 step() {
-  local label="$1"
+  local label="$1" start=$SECONDS rc=0
   shift
   echo "==> $label"
-  if ! "$@"; then
+  "$@" || rc=$?
+  echo "check-build: \"$label\" took $((SECONDS - start)) s [build/step:seconds]"
+  if ((rc != 0)); then
     echo "check-build: $label failed" >&2
     exit 1
   fi
 }
 
 # only_ring_compiles_c — fails when a crate other than ring depends on cc, the crate that compiles
-# C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes.
+# C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes. The ADR
+# allows libsqlite3-sys with its bundled SQLite as well; the gate refuses it until the hub needs
+# SQLite (docs/backlog/libsqlite3-sys-refused-until-the-hub.md).
 only_ring_compiles_c() {
   local out err rc others crate
   # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
@@ -85,49 +106,87 @@ only_ring_compiles_c() {
   echo "only ring compiles C code"
 }
 
-# role_tests — the composition root built for each role alone.
+# lints — clippy over the workspace with -D warnings. When it fails, a second run in short form,
+# which goes on past a crate that fails, names each call of a method clippy.toml disallows on a
+# line of its own that ends in a key: a write of async-snmp to a device
+# (SEC-collectors-only-read), or else a queue or a read without a bound. The second run checks
+# again only the crates that failed.
+lints() {
+  # shellcheck disable=SC2016 # the backticks are clippy's quotes, not a command
+  local found='^([^ :]+):([0-9]+):[0-9]+: error: use of a disallowed method `([^`]+)`.*'
+  # shellcheck disable=SC2016
+  local write='^([^ :]+):([0-9]+):[0-9]+: error: use of a disallowed method `(async_snmp::[^`]+)`.*'
+  local writes='check-build: \1:\2 calls \3, which writes to a device [build/device:write]'
+  local named='check-build: \1:\2 calls \3, which builds a queue or reads without a bound'
+  cargo clippy --workspace --all-targets --locked -- -D warnings && return 0
+  cargo clippy --workspace --all-targets --locked --keep-going --message-format=short \
+    -- -D warnings 2>&1 \
+    | sed -nE -e "s|$write|$writes|p;t" -e "s|$found|$named [build/bounds:unbounded]|p" \
+    | sort -u >&2
+  return 1
+}
+
+# role_tests — the composition root built for each role alone, with the support of the PHP hub
+# as a node of step 1 carries it, and the edge without it, linted and tested. The hub alone
+# pauses: no adapter sits behind its feature, so its run tested the default build minus the edge
+# (docs/backlog/hub-alone-test-run-paused.md brings it back).
 role_tests() {
-  local role
-  for role in edge hub; do
+  local role roles=(edge)
+  for role in "${roles[@]}"; do
     echo "--- role $role"
-    cargo test -p imedge-node --locked --no-default-features --features "$role" || return 1
+    cargo test -p imedge-node --locked --no-default-features --features "$role,php-hub" \
+      || return 1
   done
+  echo "--- role edge without the feature php-hub"
+  cargo clippy -p imedge-node --locked --all-targets --no-default-features --features edge \
+    -- -D warnings || return 1
+  cargo test -p imedge-node --locked --no-default-features --features edge || return 1
   echo "--- feature bench"
   cargo clippy -p imedge-node --locked --all-targets --features bench -- -D warnings || return 1
   cargo test -p imedge-node --locked --features bench || return 1
 }
 
-# static_release — the release binary of each musl target links no shared library
-# (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64 binary;
-# readelf reads both, since ldd cannot run a binary of another architecture.
+# static_release — each release binary the RPM ships, for each musl target, links no shared
+# library (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64
+# binaries; readelf reads all, since ldd cannot run a binary of another architecture.
 static_release() {
-  local target bin dynamic
+  local target entry bin dynamic
   for target in "${RELEASE_TARGETS[@]}"; do
-    cargo build --release --locked --target "$target" -p imedge-node || return 1
-    bin="${CARGO_TARGET_DIR:-target}/$target/release/$BINARY"
-    dynamic="$(ldd "$bin" 2>&1)"
-    if ! grep -qE 'statically linked|not a dynamic executable' <<< "$dynamic"; then
-      echo "check-build: ldd finds shared libraries in $bin:" >&2
-      echo "$dynamic" >&2
-      return 1
-    fi
-    if grep -q '(NEEDED)' <<< "$(readelf -d "$bin")" \
-      || grep -q 'INTERP' <<< "$(readelf -lW "$bin")"; then
-      echo "check-build: $bin names a shared library or a program interpreter" >&2
-      return 1
-    fi
-    if grep -qaF 'node.wait' "$bin"; then
-      echo "check-build: $bin offers node.wait, which only debug builds offer" >&2
-      return 1
-    fi
-    echo "$bin links no shared library and offers no node.wait"
+    for entry in "${RELEASE_BINARIES[@]}"; do
+      cargo build --release --locked --target "$target" -p "${entry%%:*}" --bin "${entry#*:}" \
+        || return 1
+      bin="${CARGO_TARGET_DIR:-target}/$target/release/${entry#*:}"
+      static_binary "$bin" || return 1
+    done
   done
+}
+
+# static_binary <path> — the binary links no shared library, names no program interpreter, and
+# offers no node.wait.
+static_binary() {
+  local bin="$1" dynamic
+  dynamic="$(ldd "$bin" 2>&1)"
+  if ! grep -qE 'statically linked|not a dynamic executable' <<< "$dynamic"; then
+    echo "check-build: ldd finds shared libraries in $bin:" >&2
+    echo "$dynamic" >&2
+    return 1
+  fi
+  if grep -q '(NEEDED)' <<< "$(readelf -d "$bin")" \
+    || grep -q 'INTERP' <<< "$(readelf -lW "$bin")"; then
+    echo "check-build: $bin names a shared library or a program interpreter" >&2
+    return 1
+  fi
+  if grep -qaF 'node.wait' "$bin"; then
+    echo "check-build: $bin offers node.wait, which only debug builds offer" >&2
+    return 1
+  fi
+  echo "$bin links no shared library and offers no node.wait"
 }
 
 step "Formatting" cargo fmt --all --check
 step "Dependency gates (cargo deny)" cargo deny check
 step "Only ring compiles C code" only_ring_compiles_c
-step "Lints (clippy)" cargo clippy --workspace --all-targets --locked -- -D warnings
+step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked
 step "Tests" cargo test --workspace --locked
 step "Tests of each role" role_tests

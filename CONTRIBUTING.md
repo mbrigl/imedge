@@ -69,12 +69,15 @@ scripts/lib/          # what the scripts share: the bash floor (bash.sh), the AD
                       # self-tests (selftest.sh), the ticket path (ticket.sh), the files the
                       # hooks' blob list pins (pin.sh)
 scripts/fixtures/     # the cases of a check as a table, which its self-test reads
+scripts/check-host-values.sh # no path of the Dev Container and no value of the host in the
+                      # tracked test data; its table names where it searches and what it lets stand
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
 Cargo.toml            # the Rust workspace (ARC-hexagonal-ports-adapters); Cargo.lock pins it
 Cargo.lock            # the resolved versions of every crate, built with --locked
 rust-toolchain.toml   # the pinned Rust toolchain and its musl targets (OPS-rust-stable-cargo)
 deny.toml             # the dependency gates of cargo deny (SEC-no-system-libraries)
+clippy.toml           # the calls clippy refuses: queues and reads without a bound (OPS-rust-stable-cargo)
 .cargo/               # cargo settings: the linker of the aarch64 release binary
 crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
 scenarios/            # the scenario definitions, checked when the domain crate builds
@@ -83,6 +86,8 @@ profiles/             # the device profiles, checked against the scenarios when 
 packaging/            # the RPM: spec file, systemd unit, tmpfiles entry, and its build script
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it
+tools/walks/          # the capture and anonymisation of SNMP walks of devices (walks.py), its
+                      # checklist, and a lab of snmpd and FRR in the Dev Container (lab.sh)
 schema/php-hub/       # the description of the PHP hub's central schema (check-php-hub-schema.sh)
 scripts/check-build.sh # the build script: build, test, lint, and the dependency gates
 .githooks/            # git hooks, the pinned shims of nuc: nothing lands on main locally; checks

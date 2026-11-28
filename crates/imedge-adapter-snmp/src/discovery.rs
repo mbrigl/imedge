@@ -1,18 +1,19 @@
 //! The sweep of discovery: one SNMPv2c get of the objects of discovery to each address, sent from
 //! one UDP socket without waiting for answers, in bursts with a pause between them, as the PHP
 //! node's `ScanJob` sends; the socket hears every answer, which a thread of its own decodes and
-//! hands on. A sweep runs on threads of its own, apart from the runtime of the polled targets, so
-//! that it crowds none of them out. It only reads (SEC-device-access-read-only).
+//! hands on when it answers a request of the sweep. A sweep runs on threads of its own, apart from the runtime of the polled targets, so
+//! that it crowds none of them out. It only reads (SEC-collectors-only-read).
 
+use std::hash::{BuildHasher, RandomState};
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_snmp::message::CommunityMessage;
-use async_snmp::pdu::RequestPdu;
+use async_snmp::pdu::{PduType, RequestPdu};
 use async_snmp::{DecodeConfig, Version};
 use imedge_app::ports::{
     Answered, DiscoveryPort, Pacing, Sweep, SweepAddress, SweepProgress, SweepState,
@@ -48,6 +49,10 @@ impl DiscoveryPort for SnmpDiscovery {
         let id = u32::from(socket.local_addr()?.port());
         let shared = Arc::new(Shared {
             id,
+            requests: Requests {
+                key: RandomState::new(),
+                port: pacing.port,
+            },
             state: AtomicU8::new(PENDING),
             sent: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
@@ -80,8 +85,34 @@ struct Times {
     stopped: Option<Instant>,
 }
 
+/// The request IDs of a sweep: the request to an address carries an ID keyed by the address
+/// with a key of the sweep's own, so that the receiver tells the answer to a request it sent from
+/// any other message without keeping an entry for each address.
+struct Requests {
+    key: RandomState,
+    /// The port the requests go to.
+    port: u16,
+}
+
+impl Requests {
+    /// The ID of the request to `address`.
+    fn id(&self, address: IpAddr) -> i32 {
+        (self.key.hash_one(address) as i32) & i32::MAX
+    }
+
+    /// Whether a message from `peer` with the type `pdu_type` and the ID `request_id` answers
+    /// the request the sweep sent to `peer`: a response, from the port asked, with the ID of the
+    /// request to its address. An address not swept would have to guess the ID.
+    fn answers(&self, peer: SocketAddr, pdu_type: PduType, request_id: i32) -> bool {
+        pdu_type == PduType::Response
+            && peer.port() == self.port
+            && request_id == self.id(peer.ip())
+    }
+}
+
 struct Shared {
     id: u32,
+    requests: Requests,
     state: AtomicU8,
     sent: AtomicU64,
     bytes: AtomicU64,
@@ -172,7 +203,6 @@ fn send(
         .iter()
         .map(|arcs| async_snmp::Oid::from_slice(arcs))
         .collect();
-    let mut request_id: i32 = 0;
     let mut skipped_ipv6 = false;
     let (mut failed_in_a_row, mut told) = (0, false);
     for (count, address) in addresses.enumerate() {
@@ -195,8 +225,7 @@ fn send(
             }
             continue;
         }
-        request_id = request_id.wrapping_add(1) & i32::MAX;
-        let Some(packet) = packet(community, request_id, &oids) else {
+        let Some(packet) = packet(community, shared.requests.id(address), &oids) else {
             shared.end(FAILED);
             return;
         };
@@ -244,7 +273,8 @@ fn packet(community: &[u8], request_id: i32, oids: &[async_snmp::Oid]) -> Option
     message.encode().ok().map(|bytes| bytes.to_vec())
 }
 
-/// Hands each answer the socket hears to `answered` until the sweep has ended.
+/// Hands each answer to a request of the sweep that the socket hears to `answered` until the
+/// sweep has ended; drops every other message.
 fn receive(socket: &UdpSocket, shared: &Shared, answered: &Answered) {
     let mut buffer = vec![0u8; MAX_UDP_PAYLOAD];
     loop {
@@ -257,6 +287,12 @@ fn receive(socket: &UdpSocket, shared: &Shared, answered: &Answered) {
                 let Some(pdu) = decoded.value.into_pdu() else {
                     continue;
                 };
+                if !shared
+                    .requests
+                    .answers(peer, pdu.pdu_type(), pdu.request_id())
+                {
+                    continue;
+                }
                 let bindings = pdu
                     .into_varbinds()
                     .into_iter()

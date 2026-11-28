@@ -1,5 +1,6 @@
 //! The limits of the adapter against targets that never answer: the collector-wide limit of
 //! targets at once, queries side by side instead of in a queue, and a bounded stop.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

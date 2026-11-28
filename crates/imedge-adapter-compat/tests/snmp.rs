@@ -1,6 +1,7 @@
 //! The methods of the namespace `snmp` on a real local socket, held to the compatibility contract:
 //! a device at the fixture's address answers through a fake SNMP port, and three responders
 //! answer a fake sweep of discovery, as the contract's fixture has them.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::io;
@@ -115,6 +116,9 @@ impl StateStore for NoRecords {
     }
     fn start_above(&self, _: StreamPosition) -> io::Result<()> {
         Ok(())
+    }
+    fn horizon(&self) -> io::Result<StreamPosition> {
+        Ok(StreamPosition::ZERO)
     }
     fn forget_target(&self, _: Uuid) -> io::Result<Vec<Change>> {
         Ok(Vec::new())

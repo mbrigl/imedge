@@ -6,6 +6,7 @@
 //! one owner per node, the node itself (`metric_file::DEFINITIONS`), which the hub's stream
 //! admits and which writes each before the files that name it; the stores of a node share them
 //! safely only because no file ever deletes them.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use imedge_adapter_php_hub::Translation;
 use imedge_domain::{Destination, InventoryRecord, Scenario, metric_file, scenario};

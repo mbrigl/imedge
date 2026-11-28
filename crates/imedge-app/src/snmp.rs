@@ -1,5 +1,5 @@
 //! The words of the SNMP port: object identifiers, values, credentials, and the operations a
-//! target answers. The port only reads (SEC-device-access-read-only): it has no set.
+//! target answers. The port only reads (SEC-collectors-only-read): it has no set.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -8,7 +8,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use imedge_domain::{ContextRule, RawValue, RawValues};
+use imedge_domain::{ContextRule, RawValue, RawValues, UserRule};
 
 /// An SNMP object identifier, such as `1.3.6.1.2.1.1.1.0`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -202,11 +202,17 @@ pub enum CredentialError {
     ShortPassword(&'static str),
     #[error("an SNMPv3 user needs a name")]
     NoUser,
+    /// RFC 3414 §2.4 limits a USM user name to 32 octets; the name itself is not named.
+    #[error("the SNMPv3 user name has {0} octets, more than the 32 of RFC 3414")]
+    LongUser(usize),
 }
+
+/// The most octets of a USM user name (RFC 3414, usmUserName, SnmpAdminString (SIZE(1..32))).
+const MAX_USER: usize = 32;
 
 impl SnmpCredential {
     /// An SNMPv3 credential in the default context, refused when a password is shorter than 8
-    /// octets.
+    /// octets or the user name is empty or longer than 32 octets.
     pub fn v3(user: impl Into<String>, security: Security) -> Result<Self, CredentialError> {
         Self::v3_in_context(user, "", security)
     }
@@ -220,6 +226,9 @@ impl SnmpCredential {
         let user = user.into();
         if user.is_empty() {
             return Err(CredentialError::NoUser);
+        }
+        if user.len() > MAX_USER {
+            return Err(CredentialError::LongUser(user.len()));
         }
         let short = |s: &Secret| s.expose().len() < 8;
         match &security {
@@ -251,23 +260,42 @@ impl SnmpCredential {
 }
 
 impl SnmpCredential {
-    /// The credential of a request to the SNMP context `context`: an SNMPv3 credential with that
-    /// context name, or an SNMPv1 or SNMPv2c credential with the community the rule of the
-    /// target's device profile writes. None for SNMPv1 and SNMPv2c where the profile names no
-    /// rule.
-    pub fn in_context(&self, context: &str, rule: Option<&ContextRule>) -> Option<SnmpCredential> {
-        Some(match self {
-            SnmpCredential::V1 { community } => SnmpCredential::V1 {
-                community: Secret::new(rule?.community(community.expose(), context)),
-            },
-            SnmpCredential::V2c { community } => SnmpCredential::V2c {
-                community: Secret::new(rule?.community(community.expose(), context)),
-            },
-            SnmpCredential::V3 { user, security, .. } => SnmpCredential::V3 {
-                user: user.clone(),
-                context: context.to_owned(),
-                security: security.clone(),
-            },
+    /// The credential of a request to the SNMP context `context`: an SNMPv1 or SNMPv2c
+    /// credential with the community the rule `community` of the target's device profile writes,
+    /// or an SNMPv3 credential with that context name, or, where the profile has the rule `user`,
+    /// with the user it writes in the default context. None for SNMPv1 and SNMPv2c without a
+    /// rule of communities.
+    ///
+    /// # Errors
+    /// When the user the rule `user` writes is no USM user name, such as one longer than 32
+    /// octets.
+    pub fn in_context(
+        &self,
+        context: &str,
+        community: Option<&ContextRule>,
+        user: Option<&UserRule>,
+    ) -> Result<Option<SnmpCredential>, CredentialError> {
+        let named =
+            |c: &Secret, rule: &ContextRule| Secret::new(rule.community(c.expose(), context));
+        Ok(match self {
+            SnmpCredential::V1 { community: c } => community.map(|rule| SnmpCredential::V1 {
+                community: named(c, rule),
+            }),
+            SnmpCredential::V2c { community: c } => community.map(|rule| SnmpCredential::V2c {
+                community: named(c, rule),
+            }),
+            SnmpCredential::V3 {
+                user: name,
+                security,
+                ..
+            } => Some(match user {
+                Some(rule) => SnmpCredential::v3(rule.user(name, context), security.clone())?,
+                None => SnmpCredential::V3 {
+                    user: name.clone(),
+                    context: context.to_owned(),
+                    security: security.clone(),
+                },
+            }),
         })
     }
 }
@@ -445,16 +473,49 @@ mod tests {
             community: Secret::new("public"),
         };
         assert_eq!(
-            v2c.in_context("blue", Some(&rule)),
+            v2c.in_context("blue", Some(&rule), None).unwrap(),
             Some(SnmpCredential::V2c {
                 community: Secret::new("blue@public")
             })
         );
-        assert_eq!(v2c.in_context("blue", None), None);
+        assert_eq!(v2c.in_context("blue", None, None).unwrap(), None);
         let v3 = SnmpCredential::v3("monitor", Security::NoAuthNoPriv).unwrap();
         assert_eq!(
-            v3.in_context("blue", None),
+            v3.in_context("blue", None, None).unwrap(),
             Some(SnmpCredential::v3_in_context("monitor", "blue", Security::NoAuthNoPriv).unwrap())
+        );
+    }
+
+    // Ticket 34: FortiOS takes the VDOM of an SNMPv3 request from a suffix of the user name
+    // (Fortinet's technical tip 103643), of an SNMPv2c request from one of the community (192879).
+    #[test]
+    fn a_fortigate_names_a_vdom_by_the_user_or_the_community() {
+        let quirks = imedge_domain::Profiles::embedded()
+            .get("fortinet-fortios")
+            .unwrap()
+            .quirks
+            .clone();
+        let v3 = SnmpCredential::v3("monitor", Security::NoAuthNoPriv).unwrap();
+        assert_eq!(
+            v3.in_context("LAB", quirks.context.as_ref(), quirks.context_user.as_ref())
+                .unwrap(),
+            Some(SnmpCredential::v3("monitor-LAB", Security::NoAuthNoPriv).unwrap())
+        );
+        // A user longer than the 32 octets of a USM user name is refused, not sent.
+        let vdom = "a-vdom-whose-name-is-rather-long";
+        assert_eq!(
+            v3.in_context(vdom, quirks.context.as_ref(), quirks.context_user.as_ref()),
+            Err(CredentialError::LongUser("monitor-".len() + vdom.len()))
+        );
+        let v2c = SnmpCredential::V2c {
+            community: Secret::new("public"),
+        };
+        assert_eq!(
+            v2c.in_context("LAB", quirks.context.as_ref(), quirks.context_user.as_ref())
+                .unwrap(),
+            Some(SnmpCredential::V2c {
+                community: Secret::new("public-LAB")
+            })
         );
     }
 

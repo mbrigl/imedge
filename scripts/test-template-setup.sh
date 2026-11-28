@@ -431,6 +431,13 @@ setup_steps() {
   local role cat=OPS roles
   read -r -a roles <<< "$(bash -c 'source "$1" && echo "${ADR_ROLES[*]}"' _ "$ROOT/scripts/lib/adr.sh")"
   for role in "${roles[@]}"; do
+    # A project that took the template up may already fill the role with an accepted ADR of its
+    # own; the fixture adds one only where none does, since exactly one fills each role.
+    if grep -lq -- "- \*\*Role:\*\* $role\$" "$d"/docs/adr/*.md 2>/dev/null \
+      && grep -l -- "- \*\*Role:\*\* $role\$" "$d"/docs/adr/*.md \
+        | xargs grep -lq -- '- \*\*Status:\*\* 🟢 accepted'; then
+      continue
+    fi
     printf '# %s: The %s\n\n- **Status:** 🟢 accepted\n- **Role:** %s\n- **Applies to:** the %s\n\n## Enforcement\n\n**Not mechanically decidable:** the fixture.\n' \
       "$cat-fixture-$role" "$role" "$role" "$role" > "$d/docs/adr/$cat-fixture-$role.md"
     awk -v row="| [$cat-fixture-$role]($cat-fixture-$role.md) | The $role | the $role | 🟢 accepted |" '

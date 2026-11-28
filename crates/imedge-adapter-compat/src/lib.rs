@@ -18,6 +18,7 @@
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the routing of a request by its target and
 //! the answer to an unknown target.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod client;
 mod graph;
@@ -38,16 +39,19 @@ use std::time::Duration;
 use imedge_app::discovery::Discovery;
 use imedge_app::management::ChangeStream;
 use imedge_app::node::{NodeManagement, RemoteError};
+use imedge_app::peer::Access;
 use imedge_app::snmp_management::SnmpManagement;
-use imedge_wire::jsonrpc::{self, Message, Request, Response};
+use imedge_wire::jsonrpc::{self, METHOD_FAILED, Message, Request, Response};
 use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
 
-/// The code of a failed call as the PHP node sends it: JSON-RPC's internal error, positive.
-///
-/// LICENSE-PENDING(im-edge/node@65f829b): interface — the error code of a failed method.
-pub const METHOD_FAILED: i64 = 32603;
+/// The most bytes the payload of a request on the local socket may take; a longer one closes the
+/// connection as soon as its length arrives, before the node buffers its payload. Icinga Web 2's
+/// requests take a few hundred bytes, an rrdtool command a few kilobytes. The largest request
+/// the node passes on to another node carries a list of targets, of about 250 bytes each, so
+/// 16 MiB holds some 60,000 of them.
+pub const REQUEST_AT_MOST: usize = 16 * 1024 * 1024;
 
 /// The compat RPC of one node.
 pub struct CompatRpc {
@@ -117,6 +121,28 @@ impl CompatRpc {
     /// the PHP node does not list them either.
     pub fn available_methods() -> serde_json::Map<String, Value> {
         node::available_methods()
+    }
+
+    /// Every method the adapter answers, of the node and of its metric stores, each with its
+    /// access class, as the adapter declares it beside the method (SEC-mtls-node-identity-roles
+    /// §4). The composition root offers over the peer links the methods of the classes
+    /// [`Access::PeerRole`] and [`Access::OwnHubs`], and no other.
+    pub fn classes() -> Vec<(&'static str, Access)> {
+        node::METHODS
+            .iter()
+            .chain(snmp::METHODS)
+            .map(|m| (m.name, m.access))
+            .chain([(node::ENABLE_FEATURE, node::ENABLE_FEATURE_ACCESS)])
+            .chain(metrics::STORE_METHODS.iter().copied())
+            .collect()
+    }
+
+    /// The access class of `method`; `None` for a method the adapter does not answer.
+    pub fn access(method: &str) -> Option<Access> {
+        Self::classes()
+            .into_iter()
+            .find(|(name, _)| *name == method)
+            .map(|(_, access)| access)
     }
 
     /// The response to a request.
@@ -203,7 +229,7 @@ impl CompatRpc {
         let mut buffer = Vec::new();
         let mut chunk = [0u8; 64 * 1024];
         loop {
-            while let Some(payload) = netstring::unframe(&mut buffer)? {
+            while let Some(payload) = netstring::unframe_at_most(&mut buffer, REQUEST_AT_MOST)? {
                 let response = match Message::parse(&payload) {
                     Ok(Message::Request(request)) => Some(self.answer(&request)),
                     Ok(_) => None,

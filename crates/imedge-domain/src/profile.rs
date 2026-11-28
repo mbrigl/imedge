@@ -11,6 +11,7 @@ mod definition;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+pub use definition::ProvisionalAnswer;
 use definition::{GENERIC, ProfileDef};
 pub use definition::{ProfileError, glob};
 
@@ -43,6 +44,8 @@ pub struct Profile {
     pub device_checks: Vec<String>,
     /// The recorded walks of real devices that confirm the profile.
     pub confirmed_by: Vec<String>,
+    /// What public sources say to the device checks, each by its number from 1.
+    pub provisional_answers: Vec<ProvisionalAnswer>,
 }
 
 /// A vendor variant of a scenario and its probe.
@@ -67,6 +70,12 @@ pub struct Quirks {
     pub timeout: Option<Duration>,
     /// How an SNMPv1 or SNMPv2c request names an SNMP context.
     pub context: Option<ContextRule>,
+    /// Whether the SNMP contexts of a target are asked over SNMPv1 and SNMPv2c too, by the
+    /// community `context` writes; else only an SNMPv3 request asks a context.
+    pub context_over_community: bool,
+    /// How an SNMPv3 request names an SNMP context where the device takes it from the user name:
+    /// the user it sends, in the default context; none where the context name names it.
+    pub context_user: Option<UserRule>,
 }
 
 /// How an SNMPv1 or SNMPv2c request names an SNMP context: the community it sends, such as
@@ -77,10 +86,42 @@ pub struct ContextRule(String);
 impl ContextRule {
     /// The community that names `context` on a target whose community is `community`.
     pub fn community(&self, community: &str, context: &str) -> String {
-        self.0
-            .replacen("{community}", community, 1)
-            .replacen("{context}", context, 1)
+        fill(
+            &self.0,
+            &[("{community}", community), ("{context}", context)],
+        )
     }
+}
+
+/// How an SNMPv3 request names an SNMP context on a device that takes it from the user name, such
+/// as `monitor-blue` for the context `blue` of the user `monitor`; the request names the default
+/// context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserRule(String);
+
+impl UserRule {
+    /// The user that names `context` on a target whose user is `user`.
+    pub fn user(&self, user: &str, context: &str) -> String {
+        fill(&self.0, &[("{user}", user), ("{context}", context)])
+    }
+}
+
+/// The rule's text with each placeholder replaced by its value in one pass, so that a value which
+/// holds a placeholder, such as a community `a{context}`, stays as it is.
+fn fill(rule: &str, values: &[(&str, &str)]) -> String {
+    let mut text = String::new();
+    let mut rest = rule;
+    while let Some((at, placeholder, value)) = values
+        .iter()
+        .filter_map(|(p, v)| rest.find(p).map(|at| (at, *p, *v)))
+        .min_by_key(|(at, _, _)| *at)
+    {
+        text.push_str(&rest[..at]);
+        text.push_str(value);
+        rest = &rest[at + placeholder.len()..];
+    }
+    text.push_str(rest);
+    text
 }
 
 /// How well a profile matches a target: the length of the longest sysObjectID prefix that
@@ -149,9 +190,12 @@ impl Profile {
                 max_repetitions: d.quirks.max_repetitions,
                 timeout: d.quirks.timeout.map(Duration::from_secs_f64),
                 context: d.quirks.context.map(ContextRule),
+                context_over_community: d.quirks.context_over_community,
+                context_user: d.quirks.context_user.map(UserRule),
             },
             device_checks: d.device_checks,
             confirmed_by: d.confirmed_by,
+            provisional_answers: d.provisional_answers,
         }
     }
 
@@ -347,5 +391,49 @@ mod tests {
     fn a_context_rule_writes_the_community_of_a_context() {
         let rule = ContextRule("{context}@{community}".into());
         assert_eq!(rule.community("public", "blue"), "blue@public");
+    }
+
+    #[test]
+    fn a_user_rule_writes_the_user_of_a_context() {
+        let rule = UserRule("{user}-{context}".into());
+        assert_eq!(rule.user("monitor", "blue"), "monitor-blue");
+        // A value that holds a placeholder is not replaced again.
+        assert_eq!(rule.user("m{context}", "blue"), "m{context}-blue");
+        let rule = ContextRule("{community}@{context}".into());
+        assert_eq!(rule.community("p{context}", "blue"), "p{context}@blue");
+        assert_eq!(
+            rule.community("public", "{community}"),
+            "public@{community}"
+        );
+    }
+
+    #[test]
+    fn a_user_rule_and_contexts_over_communities_are_checked() {
+        let text = |quirks: &str| {
+            profile(
+                "acme",
+                &format!("[[match]]\nsys_object_id = [\"1.3.6.1.4.1.99999\"]\n[quirks]\n{quirks}"),
+            )
+        };
+        check_profile("acme", &text("context_user = \"{user}-{context}\"\n")).unwrap();
+        check_profile(
+            "acme",
+            &text("context = \"{community}-{context}\"\ncontext_over_community = true\n"),
+        )
+        .unwrap();
+        for (bad, message) in [
+            (
+                "context_user = \"{user}\"\n",
+                "names {user} and {context} once each",
+            ),
+            (
+                "context_user = \"{community}-{context}\"\n",
+                "names {user} and {context} once each",
+            ),
+            ("context_over_community = true\n", "needs the context rule"),
+        ] {
+            let error = check_profile("acme", &text(bad)).unwrap_err().to_string();
+            assert!(error.contains(message), "{error}");
+        }
     }
 }

@@ -9,6 +9,7 @@
 //! the system group of a device of the family. No walk of a real device stands behind them. The
 //! walks under `tests/profiles/mibs/` hold a table of a MIB that no walk of Datadog holds, written
 //! from that MIB.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::Path;
 use std::process::Command;
@@ -78,6 +79,55 @@ fn each_target_gets_its_most_specific_profile_and_one_without_a_match_the_generi
     );
 }
 
+/// IOS-XE 17 need not name IOS-XE in its sysDescr: the image name selects cisco-ios-xe, an IOS
+/// image keeps cisco-ios, and an IOS-XE device whose image name no pattern knows lands on
+/// cisco-ios, which offers every scenario of cisco-ios-xe (ticket 34). The sysDescr of the
+/// ASR 1001-X is that of Datadog's public walk; the IOS one is made up.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn an_ios_xe_17_router_that_does_not_name_ios_xe_runs_the_ios_xe_scenarios() {
+    assert_eq!(
+        classify(
+            "1.3.6.1.4.1.9.1.1861",
+            "Cisco IOS Software [Bengaluru], ASR1000 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), \
+             Version 17.6.4, RELEASE SOFTWARE (fc1)"
+        ),
+        "cisco-ios-xe"
+    );
+    assert_eq!(
+        classify(
+            "1.3.6.1.4.1.9.1.2494",
+            "Cisco IOS Software [Dublin], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.12.1"
+        ),
+        "cisco-ios-xe"
+    );
+    assert_eq!(
+        classify(
+            "1.3.6.1.4.1.9.1.1208",
+            "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E8"
+        ),
+        "cisco-ios"
+    );
+    let offered = |name: &str| {
+        let profile = Profiles::embedded().get(name).unwrap();
+        let mut all = profile.select(&profile.probes());
+        all.extend(
+            profile
+                .variants
+                .iter()
+                .flatten()
+                .map(|v| v.scenario.clone()),
+        );
+        all.sort();
+        all.dedup();
+        all
+    };
+    let ios = offered("cisco-ios");
+    for scenario in offered("cisco-ios-xe") {
+        assert!(ios.contains(&scenario), "cisco-ios lacks {scenario}");
+    }
+}
+
 // Verifies: ARC-protocol-neutral-scenarios
 #[test]
 fn a_probe_picks_the_variant_whose_table_the_target_answers() {
@@ -101,6 +151,7 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
     let mut expected = vec![hc.clone(), low.clone(), process.clone(), old.clone()];
     expected.extend(
         [
+            "cisco-bgp-vrf-peers",
             "cisco-bgp-peers",
             "bgp-peers",
             "cisco-bgp-address-families",
@@ -115,6 +166,7 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
             "ospf-neighbours",
             "ospf-interfaces",
             "bfd-sessions",
+            "cisco-bfd-sessions",
         ]
         .map(probe),
     );
@@ -188,6 +240,60 @@ fn a_profile_that_rests_on_a_guess_without_a_device_check_is_refused() {
         "scenarios = [\"system-info\"]\ndevice_checks = [\"Acme answers IF-MIB.\"]\n",
     );
     check_profile("acme", &checked).unwrap();
+}
+
+/// Each device check of each profile has a provisional answer from a public source, or one that
+/// says no public source answers it, until a walk of a real device confirms or corrects it.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn every_device_check_has_a_provisional_answer_with_its_source() {
+    for profile in Profiles::embedded().all() {
+        let mut answered: Vec<usize> = profile
+            .provisional_answers
+            .iter()
+            .map(|a| a.check)
+            .collect();
+        answered.sort_unstable();
+        let checks: Vec<usize> = (1..=profile.device_checks.len()).collect();
+        assert_eq!(answered, checks, "{}", profile.name);
+        for answer in &profile.provisional_answers {
+            assert!(
+                !answer.source.trim().is_empty(),
+                "{} {}",
+                profile.name,
+                answer.check
+            );
+        }
+    }
+}
+
+#[test]
+fn a_provisional_answer_to_no_device_check_or_without_its_source_is_refused() {
+    let text = |extra: &str| {
+        format!(
+            "name = \"acme\"\nscenarios = [\"system-info\"]\n\
+             device_checks = [\"Acme answers IF-MIB.\"]\n\
+             [[match]]\nsys_object_id = [\"1.3.6.1.4.1.99999\"]\n{extra}"
+        )
+    };
+    let answer = |check: usize, source: &str| {
+        format!(
+            "[[provisional_answer]]\ncheck = {check}\nanswer = \"Yes.\"\nsource = \"{source}\"\n"
+        )
+    };
+    check_profile("acme", &text(&answer(1, "the Acme MIB"))).unwrap();
+    for (bad, message) in [
+        (answer(2, "the Acme MIB"), "names the device check 2, of 1"),
+        (answer(0, "the Acme MIB"), "names the device check 0, of 1"),
+        (answer(1, " "), "needs its answer and source"),
+        (
+            format!("{}{}", answer(1, "a"), answer(1, "b")),
+            "has two provisional answers",
+        ),
+    ] {
+        let error = check_profile("acme", &text(&bad)).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+    }
 }
 
 /// Builds and runs the test `recognised` of this file against a copy of `profiles/` with one
@@ -622,6 +728,96 @@ fn the_synthetic_walks_of_bfd_and_the_cisco_memory_pool_yield_their_values_as_th
             "memory_pool[2] used Gauge 8388608",
             "memory_pool[2] free Gauge 8388608",
             "memory_pool[2] largestFree Gauge 4194304",
+        ]
+    );
+}
+
+/// A Cisco or Junos router that serves only its vendor's copy of the BFD draft, each in a walk
+/// written from that MIB under `tests/profiles/mibs/` with documentation addresses: the profile
+/// picks the vendor's scenario, which yields the sessions as the draft states them, and a router
+/// that serves BFD-STD-MIB keeps bfd-sessions (ticket 34).
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_router_that_serves_only_its_vendors_bfd_mib_reports_its_sessions() {
+    let cisco = walk_at("mibs/cisco-ietf-bfd-mib.snmprec");
+    for profile in ["cisco-ios", "cisco-ios-xe", "cisco-nx-os"] {
+        let selected = selected_on(profile, &cisco);
+        assert!(
+            selected.contains(&"cisco-bfd-sessions".to_owned()),
+            "{profile}"
+        );
+        assert!(!selected.contains(&"bfd-sessions".to_owned()), "{profile}");
+        let standard = selected_on(profile, &walk_at("mibs/bfd-std-mib.snmprec"));
+        assert!(standard.contains(&"bfd-sessions".to_owned()), "{profile}");
+        assert!(
+            !standard.contains(&"cisco-bfd-sessions".to_owned()),
+            "{profile}"
+        );
+    }
+    assert_eq!(
+        replay("cisco-bfd-sessions", &cisco),
+        [
+            "bfd_session session_index=1 type=1 discriminator=101 state=up diagnostic=noDiagnostic interface=3 destination=192.0.2.1 desired_min_tx_interval=300000 required_min_rx_interval=300000 detect_multiplier=3",
+            "bfd_session session_index=2 type=2 discriminator=102 state=down diagnostic=controlDetectionTimeExpired interface=7 destination=2001:db8::1 desired_min_tx_interval=1000000 required_min_rx_interval=1000000 detect_multiplier=5",
+            "bfd_session[1] state Gauge 4",
+            "bfd_session[1] diagnostic Gauge 0",
+            "bfd_session[1] ctrlPktIn Counter 86400",
+            "bfd_session[1] ctrlPktOut Counter 86410",
+            "bfd_session[1] upCount Counter 1",
+            "bfd_session[2] state Gauge 2",
+            "bfd_session[2] diagnostic Gauge 1",
+            "bfd_session[2] ctrlPktIn Counter 12",
+            "bfd_session[2] ctrlPktOut Counter 3600",
+            "bfd_session[2] upCount Counter 4",
+        ]
+    );
+    let junos = walk_at("mibs/juniper-bfd-mib.snmprec");
+    let selected = selected_on("juniper-junos", &junos);
+    assert!(selected.contains(&"juniper-bfd-sessions".to_owned()));
+    assert!(!selected.contains(&"bfd-sessions".to_owned()));
+    assert_eq!(
+        replay("juniper-bfd-sessions", &junos),
+        [
+            "bfd_session session_index=1 discriminator=11 state=up destination=192.0.2.9 desired_min_tx_interval=100000 required_min_rx_interval=100000 detect_multiplier=3",
+            "bfd_session session_index=2 discriminator=12 state=down destination=2001:db8::9 desired_min_tx_interval=1000000 required_min_rx_interval=1000000 detect_multiplier=3",
+            "bfd_session[1] state Gauge 4",
+            "bfd_session[2] state Gauge 2",
+        ]
+    );
+}
+
+/// A Junos device without ENTITY-MIB, as Juniper's SNMP FAQ describes it: the entity scenarios
+/// do not run, and the components of jnxOperatingTable, in a walk written from Juniper's Chassis
+/// MIB, report their state, temperature, and load (ticket 34). The profile's own test walk answers
+/// both.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_junos_device_without_entity_mib_reports_the_components_of_its_chassis() {
+    let chassis = walk_at("mibs/juniper-chassis-mib.snmprec");
+    let selected = selected_on("juniper-junos", &chassis);
+    assert!(selected.contains(&"juniper-operating".to_owned()));
+    for entity in ["physical-entities", "entity-interfaces", "entity-sensors"] {
+        assert!(!selected.contains(&entity.to_owned()), "{entity}");
+        assert!(
+            selected_on("juniper-junos", &walk_at("juniper-junos.snmprec"))
+                .contains(&entity.to_owned())
+        );
+    }
+    assert_eq!(
+        replay("juniper-operating", &chassis),
+        [
+            "chassis_component contents_index=2 l1_index=1 l2_index=0 l3_index=0 description=PEM 0 state=running source=JUNIPER-MIB",
+            "chassis_component contents_index=4 l1_index=1 l2_index=1 l3_index=0 description=Fan Tray 0 Fan 1 state=running source=JUNIPER-MIB",
+            "chassis_component contents_index=9 l1_index=1 l2_index=0 l3_index=0 description=Routing Engine 0 state=running source=JUNIPER-MIB",
+            "chassis_component[2/1/0/0] temperature Gauge 31",
+            "chassis_component[2/1/0/0] cpu Gauge 0",
+            "chassis_component[2/1/0/0] buffer Gauge 0",
+            "chassis_component[4/1/1/0] temperature Gauge 0",
+            "chassis_component[4/1/1/0] cpu Gauge 0",
+            "chassis_component[4/1/1/0] buffer Gauge 0",
+            "chassis_component[9/1/0/0] temperature Gauge 42",
+            "chassis_component[9/1/0/0] cpu Gauge 7",
+            "chassis_component[9/1/0/0] buffer Gauge 0",
         ]
     );
 }

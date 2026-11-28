@@ -11,6 +11,7 @@
 //! (`snmp.scenario`). Their tables are missing from the PHP hub's schema, so the translation
 //! withholds every record of them; through the rows of `on-request.translation.toml` the Rust
 //! records still match the PHP node's entries, but for the differences `DIFFERENCES` names.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::Path;
 
@@ -289,4 +290,86 @@ fn the_scenarios_the_php_node_runs_on_request_are_withheld_and_match_its_rows() 
         "no golden file of scenarios run on request in {GOLDEN}"
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// Ticket 37: every row the PHP node wrote from a recorded walk is taken back into a record of
+// the scenario that yields its type, under the key the Rust scenario gives that record, and
+// written again as the same row; against the Rust node's record of the same walk, it makes no
+// update of the hub's row.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[test]
+fn every_row_the_php_node_wrote_from_a_walk_is_taken_back_into_its_record() {
+    use imedge_adapter_php_hub::php_node::HubRow;
+    use imedge_domain::{Change, ChangeAction, StreamPosition};
+
+    let translation = Translation::php_hub();
+    let tables = translation.scenario_tables();
+    let mut rows_seen = 0;
+    for entry in std::fs::read_dir(GOLDEN).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".entries.json") {
+            continue;
+        }
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if file["scenarios"].is_array() || file["phases"].is_array() {
+            continue;
+        }
+        let walk_path = Path::new(WALKS).join(file["walk"].as_str().unwrap());
+        let walk = RecordedWalk::parse(&std::fs::read_to_string(walk_path).unwrap()).unwrap();
+        let node: Uuid = file["node"].as_str().unwrap().parse().unwrap();
+        let target: Uuid = file["target"].as_str().unwrap().parse().unwrap();
+        let rows: Vec<HubRow> = file["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["action"] == "create")
+            .filter(|e| tables.contains(&e["table"].as_str().unwrap()))
+            .map(|e| HubRow {
+                table: e["table"].as_str().unwrap().into(),
+                key: e["key"].as_str().unwrap().into(),
+                row: e["value"].as_str().unwrap().into(),
+            })
+            .collect();
+        rows_seen += rows.len();
+        let adopted = translation.adopted(node, &rows);
+        assert_eq!(adopted.skipped, Vec::<String>::new(), "{name}");
+        assert_eq!(adopted.keys_only, 0, "{name}");
+        let rust: Vec<(Uuid, InventoryRecord)> = scenario::defined()
+            .map(|n| Scenario::defined(n).unwrap())
+            .filter_map(|s| match &s.source.request {
+                Request::Snmp(request) => Some(
+                    s.records(&walk.answer(request))
+                        .into_iter()
+                        .map(move |r| (s.uuid, r))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for update in &adopted.updates {
+            assert_eq!(update.target, target, "{name}");
+            for record in &update.records {
+                let (scenario, now) = rust
+                    .iter()
+                    .find(|(_, r)| r.kind == record.kind && r.key == record.key)
+                    .unwrap_or_else(|| panic!("{name}: no Rust record as {record:?}"));
+                assert_eq!(*scenario, update.scenario, "{name}: {}", record.kind);
+                let change = Change {
+                    position: StreamPosition { ms: 1, seq: 1 },
+                    target,
+                    action: ChangeAction::Update,
+                    previous: Some(record.clone()),
+                    record: Some(now.clone()),
+                };
+                assert_eq!(
+                    translation.entry(node, &change),
+                    None,
+                    "{name}: {record:?} against {now:?}"
+                );
+            }
+        }
+    }
+    assert!(rows_seen > 20, "{rows_seen}");
 }

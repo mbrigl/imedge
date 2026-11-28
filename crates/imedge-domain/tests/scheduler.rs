@@ -1,6 +1,7 @@
 //! The golden file of the scheduler: the slots of the SNMP scenarios equal those the PHP node's
 //! scheduler gives the same targets, and each slot runs at the same time of the wall clock
 //! (ticket 11, criterion 5). `bench/scheduler_golden.php` takes the file from the PHP classes.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::time::Duration;

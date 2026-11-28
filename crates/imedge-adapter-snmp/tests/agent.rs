@@ -3,6 +3,7 @@
 //! the library the adapter wraps, so the key vectors of `tests/vectors/` and the simulator tests
 //! give the independent evidence; these tests show the whole path of the adapter: the key cache,
 //! the client cache, the DES boots epoch, the engine cache, and the shared sockets.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

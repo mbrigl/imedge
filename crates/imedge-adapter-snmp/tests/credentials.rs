@@ -2,6 +2,7 @@
 //! and every answer and error the port returns, as Debug and Display, is searched for every
 //! community and password, as text and as hexadecimal bytes. The queries cover every credential
 //! of G-2, answered and refused, and a target that never answers.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 

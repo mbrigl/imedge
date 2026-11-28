@@ -3,6 +3,7 @@
 //! describes for the objects of the walk (ARC-protocol-neutral-scenarios). The expectations below
 //! are read from the walk and the MIB; where the PHP node runs a scenario on request, the golden
 //! file `host.on-request` of `golden.rs` holds it to the PHP node as well.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::time::SystemTime;
 

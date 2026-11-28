@@ -1,7 +1,7 @@
 # DAT-embedded-store-replaces-redis: An embedded store replaces Redis
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** the state store, the change stream, and messaging between components
 

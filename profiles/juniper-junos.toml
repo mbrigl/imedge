@@ -4,6 +4,13 @@
 # instance@community, as Juniper's documentation of SNMP for routing instances says
 # (https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/
 # topic-map/configuring-snmp-for-routing-instances.html).
+# Ticket 34, on a public source only until ticket 27: Junos serves draft-ietf-bfd-mib-02 under
+# jnxBfdExperiment (1.3.6.1.4.1.2636.5.3.1), not RFC 7331 (provisional answer 10), so
+# juniper-bfd-sessions runs where bfd-sessions finds nothing.
+# Ticket 34, on a public source only until ticket 27: Juniper's SNMP FAQ says Junos does not
+# serve ENTITY-MIB, while a report of an MX on 23.4 says it does (provisional answer 2), so the
+# entity scenarios run where their probe answers, and juniper-operating reads the components of
+# the Chassis MIB the FAQ points to.
 name = "juniper-junos"
 scenarios = [
   "system-info",
@@ -11,14 +18,15 @@ scenarios = [
   "interface-status",
   "interface-packets",
   "interface-errors",
-  "physical-entities",
-  "entity-interfaces",
-  "entity-sensors",
   "processor-load",
   "storage",
 ]
 variants = [
   ["interface-traffic", "interface-traffic-32"],
+  ["physical-entities"],
+  ["entity-interfaces"],
+  ["entity-sensors"],
+  ["juniper-operating"],
   ["juniper-bgp-peers", "bgp-peers"],
   ["juniper-bgp-address-families"],
   ["mpls-l3vpn-vrfs"],
@@ -27,7 +35,7 @@ variants = [
   ["lldp-neighbours"],
   ["ospf-neighbours"],
   ["ospf-interfaces"],
-  ["bfd-sessions"],
+  ["bfd-sessions", "juniper-bfd-sessions"],
 ]
 device_checks = [
   "Junos answers hrProcessorLoad and hrStorageTable of HOST-RESOURCES-MIB; Datadog's Juniper profiles read them, no Juniper document was read.",
@@ -49,3 +57,66 @@ sys_object_id = ["1.3.6.1.4.1.2636.1.1.1"]
 
 [quirks]
 context = "{context}@{community}"
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: hrStorageTable yes, hrProcessorLoad doubtful. Juniper's standard-MIB table (12.1X47) supports RFC 2790 only for hrSystem, hrSWInstalled and hrStorageTable (/, /config, /var, /tmp keep fixed indexes); hrProcessorTable is not listed. Junos OS Evolved lists hrDeviceTable as unsupported. Datadog's juniper-qfx walk has hrProcessorLoad rows but is synthetic. Capture must check hrProcessorLoad; jnxOperatingCPU is the fallback."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos12.1x47/topics/reference/standards/snmp-std-mibs-junos-nm.html (opened; RFC 2790 row); https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-mibs-supported-by-junos-os-and-junos-os-evolved.html (opened); juniper-qfx.snmprec (synthetic sysDescr)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: contradicts the guess for classic Junos. The Junos 12.3 SNMP FAQ says Junos OS does not support the Entity MIB and points to the Chassis MIB; the current list names RFC 4133 entPhysicalTable only for Junos OS Evolved (PTX10003). No source names ENTITY-SENSOR-MIB. A LibreNMS PR reports an MX480 on 23.4 answering ENTITY-MIB. jnxOperatingTable is 1.3.6.1.4.1.2636.3.1.13, INDEX ContentsIndex,L1,L2,L3, with Temp(7), CPU(8)."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos12.3/topics/reference/general/snmp-junos-faq.html (opened; Entity MIB not supported); current Junos MIB list (opened; RFC 4133 under Evolved); https://networkingdocs.hpe.com/documentation/en_US/junos/topics/reference/mibs/mib-jnx-chassis.txt (opened; jnxOperatingEntry); github.com/marcinpsk/librenms/pull/5 (search snippet only)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: no public source gives walk times. Juniper documents that mib2d/kernel can be slow: stats-cache-lifetime (default 5 s, 30-60 s recommended), excluding slow interfaces via an SNMP view on ifTable/ifXTable, row-wise polling, and raising poller timeouts; the 12.3 FAQ advises increasing timeouts. A capture must time a full ifTable/ifXTable walk on a large MX and record it against the node's timeout."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos12.3/topics/reference/general/snmp-junos-faq.html (opened; increase timeout, exclude slow interfaces); Juniper page Configure Options on Managed Devices for Better SNMP Response Time (search snippet only); github.com/prometheus/snmp_exporter/discussions/694 (search snippet only)"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: docs still narrow, practice says the peer table works. The 12.1X47 table supports draft BGP4 v2 only for jnxBgpM2PrefixInPrefixes/Accepted/Rejected; the current list says prefix counters, and JNX BGP MIB2 on MX for IPv6 objects and prefix counters. A LibreNMS PR walked jnxBgpM2PeerTable on an MX PE (105 sessions, three instances). jnxBgpM2PeerTable is 1.3.6.1.4.1.2636.5.1.1.2.1.1. Capture must confirm all read columns."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos12.1x47/topics/reference/standards/snmp-std-mibs-junos-nm.html (opened; Draft BGP4 v2 row); current Junos MIB list (opened); https://github.com/librenms/librenms/pull/21329 (opened; PR text); mib-jnx-bgpmib2.txt (opened)"
+
+[[provisional_answer]]
+check = 5
+answer = "Provisional: master = 0 confirmed by a practitioner, mapping undocumented. jnxBgpM2PeerRoutingInstance is Unsigned32, read-only, described only as Routing instance index, and is the first INDEX part of jnxBgpM2PeerEntry. LibreNMS PR 21329: instance 0 is the master instance; no table names the number; it infers the VRF from the interface of a session's local address. A 2011 j-nsp thread found no mapping either."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos/topics/reference/mibs/mib-jnx-bgpmib2.txt (opened; object and INDEX); https://github.com/librenms/librenms/pull/21329 (opened; PR description); https://juniper-nsp.puck.nether.narkive.com/8RSZI6O0/j-nsp-jnxbgpm2peerroutinginstance-which-vrf-it-is-pointing-to (opened)"
+
+[[provisional_answer]]
+check = 6
+answer = "Provisional: documented as working. Juniper: v1/v2c use RI@community (LS/RI@community in a logical system), @community alone polls all instances, v3 puts the name in the context; managers in non-default instances need routing-instance-access. OSPF and BGP4-MIB are Class 1 (segregated per instance); jnx-bgpmib2 and l3vpnmib are Class 2 (all instances visible from default). No MIB lists instance names; mplsL3VpnVrfTable covers vrf type only."
+source = "https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/configuring-snmp-for-routing-instances.html (opened; community syntax, Class 1-4 tables); https://github.com/librenms/librenms/pull/21329 (opened; virtual-router instances are not in MPLS-L3VPN-STD-MIB)"
+
+[[provisional_answer]]
+check = 7
+answer = "Provisional: yes, with an arc ambiguity. Junos 12.1X47 supports RFC 4382 on M/T/MX incl. mplsL3VpnVrfTable, mplsL3VpnIfConfTable, VrfPerfTable, VrfRteTable; the current list instead shows draft-ietf-ppvpn-mpls-vpn-mib-04 (mplsVpnVrfTable) for MX/PTX, and the routing-instance page lists l3vpnmib.mib object mplsVpnmib. A capture must check 1.3.6.1.2.1.10.166.11 versus the draft arc, and that virtual-router instances are absent."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos12.1x47/topics/reference/standards/snmp-std-mibs-junos-nm.html (opened; RFC 4382 row); current Junos MIB list (opened; draft mplsVpnVrfTable); configuring-snmp-for-routing-instances.html (opened; l3vpnmib Class 2)"
+
+[[provisional_answer]]
+check = 8
+answer = "Provisional: likely yes. Juniper lists IEEE 802.1AB section 12.1 LLDP-MIB (the 2005 LLDP-MIB, not LLDP-V2-MIB) for EX, MX and QFX, read-only, supporting IPv4 and IPv6 management addresses; old SRX/J docs marked it EX-only. lldpRemTable is not named explicitly in the snippets read; no source mentions LLDP-V2-MIB on Junos. Capture must confirm lldpRemTable rows and lldpRemLocalPortNum mapping on MX."
+source = "current Junos MIB list https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/snmp-mibs-supported-by-junos-os-and-junos-os-evolved.html (opened; LLDP rows); 12.1X47 standard MIB table (opened; LLDP-MIB EX column only)"
+
+[[provisional_answer]]
+check = 9
+answer = "Provisional: yes. Junos supports RFC 1850 OSPF-MIB (except ospfOriginateNewLsas, ospfRxNewLsas, the host table, some traps); Junos OS Evolved lists RFC 1850 with no exceptions. ospf2mib is Class 1, so a plain community answers for the default instance. Datadog's Juniper MX/EX/SRX/QFX profiles read ospfNbrTable and ospfIfTable. Capture must confirm the columns the scenarios read."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos12.1x47/topics/reference/standards/snmp-std-mibs-junos-nm.html (opened; RFC 1850 row); configuring-snmp-for-routing-instances.html (opened; ospf2mib Class 1); juniper-mx.yaml at c6cac33 (downloaded; extends _generic-ospf)"
+
+[[provisional_answer]]
+check = 10
+answer = "Provisional: contradicts the guess. Junos implements draft-ietf-bfd-mib-02 under the enterprise branch: mib-jnx-bfd-exp.txt defines module BFD-STD-MIB with bfdMIB ::= jnxBfdExperiment 1 = 1.3.6.1.4.1.2636.5.3.1, not mib-2 222. Juniper also says it does not support bfdSessPerfTable or bfdSessMapTable. No source shows RFC 7331 at 1.3.6.1.2.1.222. Capture must walk both arcs."
+source = "https://networkingdocs.hpe.com/documentation/en_US/junos/topics/reference/mibs/mib-jnx-bfd-exp.txt and mib-jnx-exp.txt (opened; jnxBfdExperiment ::= jnxExperiment 3, jnxExperiment = 2636.5); 12.1X47 standard MIB table and current Junos MIB list (opened; BFD draft row, no bfdSessPerfTable)"
+
+[[provisional_answer]]
+check = 11
+answer = "Provisional: yes per documentation. Juniper classes ospf2mib.mib (all objects) as Class 1: data is segregated by the routing instance in the request, so RI@community (v2c) or context RI (v3) should return that VRF's OSPF instance, and the default context only the default one. Needs snmp routing-instance-access only for managers inside the instance. Capture of one VRF with OSPF must confirm."
+source = "https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/topic-map/configuring-snmp-for-routing-instances.html (opened; Class 1 definition and ospf2mib row)"
+
+[[provisional_answer]]
+check = 12
+answer = "Provisional: plausible, unconfirmed. mplsL3VpnVrfName indexes mplsL3VpnVrfTable (RFC 4382) and Juniper takes routing-instance names as v3 contexts and in RI@community, so the names should coincide; no Juniper text says so. LibreNMS PR 21329 notes MPLS-L3VPN-STD-MIB is indexed by VRF name and lacks virtual-router instances. Possible draft-arc implementation (see check 7) adds doubt. Walk needed (ticket 27)."
+source = "RFC 4382 MPLS-L3VPN-STD-MIB, mplsL3VpnVrfTable INDEX mplsL3VpnVrfName (document name only, not opened in this research); https://github.com/librenms/librenms/pull/21329 (opened); configuring-snmp-for-routing-instances.html (opened)"

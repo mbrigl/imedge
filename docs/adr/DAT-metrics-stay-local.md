@@ -1,7 +1,7 @@
 # DAT-metrics-stay-local: Measurements stay on the node that collects them
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** ⚪ superseded by [DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md)
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** the measurement path from collectors to the metric store
 

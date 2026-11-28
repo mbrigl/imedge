@@ -12,6 +12,8 @@
 //! control socket methods `node.connect` and the `target` of a request, and the calls of a peer
 //! link.
 //! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's first calls to a node.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -24,10 +26,10 @@ use imedge_adapter_php_hub::mesh::{self, DIRECTLY_CONNECTED_NODES};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::CertificateReader;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, new_key};
-use imedge_app::peer::Role;
+use imedge_app::peer::{Access, Role};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{METHOD_NOT_FOUND, Message, Request, Response, TARGET};
-use imedge_wire::netstring::{frame, unframe};
+use imedge_wire::netstring::{frame, unframe_at_most};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -61,8 +63,11 @@ fn signed_by_the_hub(request: &str) -> String {
 struct Noted(Arc<Mutex<Vec<String>>>);
 
 impl Namespace for Noted {
-    fn methods(&self) -> Vec<String> {
-        vec!["node.getName".into(), "node.getAvailableMethods".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![
+            ("node.getName".into(), Access::PeerRole),
+            ("node.getAvailableMethods".into(), Access::PeerRole),
+        ]
     }
 
     fn call(&self, request: &Request) -> Response {
@@ -85,7 +90,9 @@ fn control(socket: &str, request: &Request) -> Value {
     stream.write_all(&frame(&message.to_bytes())).unwrap();
     let mut buffer = Vec::new();
     loop {
-        if let Some(payload) = unframe(&mut buffer).unwrap() {
+        if let Some(payload) =
+            unframe_at_most(&mut buffer, imedge_adapter_php_hub::link::FRAME_AT_MOST).unwrap()
+        {
             if let Message::Response(response) = Message::parse(&payload).unwrap()
                 && response.id == request.id
             {

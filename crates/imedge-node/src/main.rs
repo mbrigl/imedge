@@ -1,7 +1,9 @@
 //! The program `imedge`: runs the node, creates a configuration, imports one of a PHP node,
 //! switches a PHP edge node to this node, keeps the PHP node's certificate commands for the
 //! node's own key and certificates, and calls a method of a running node over its local socket,
-//! as the PHP node's `rpc` command does.
+//! as the PHP node's `rpc` command does. The commands of the PHP mesh, `migrate-php`, `csr`,
+//! `certificate`, and `trust`, need the Cargo feature `php-hub`.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -9,9 +11,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+#[cfg(feature = "php-hub")]
+use imedge_adapter_php_hub::hub_db::HubDatabase;
+#[cfg(feature = "php-hub")]
+use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::{composition, import_php, migrate_php, peer_links};
+use imedge_node::{composition, import_php};
+#[cfg(feature = "php-hub")]
+use imedge_node::{migrate_php, peer_links};
 
 #[derive(Parser)]
 #[command(name = "imedge", version, about = "The IMEdge node")]
@@ -54,9 +62,11 @@ enum Command {
         #[command(flatten)]
         output: Output,
     },
+    #[cfg(feature = "php-hub")]
     /// Switch a stopped PHP edge node to this node: import its configuration and certificate,
     /// take over the RRD files of its metric stores, and start the change stream above the
-    /// PHP node's last position. The PHP node's files stay as they are.
+    /// last position the hub stored for the node, which must not lie below the PHP node's last
+    /// position. The PHP node's files stay as they are.
     MigratePhp {
         /// The home directory of the PHP node's user.
         #[arg(long, default_value = import_php::DEFAULT_HOME)]
@@ -79,15 +89,36 @@ enum Command {
         /// The program that loads the PHP node's Redis dumps.
         #[arg(long = "redis-server", default_value = "redis-server")]
         redis_server: PathBuf,
+        /// The position the hub stored for the node, as <ms>-<seq>, read at the hub once the
+        /// PHP node has stopped; or the migration reads it with the client of --hub-mysql.
+        #[arg(long = "hub-position", value_parser = parse_position)]
+        hub_position: Option<StreamPosition>,
+        /// The `mysql` client that reads the position the hub stored for the node from the
+        /// hub's database; `mysql` where only --hub-mysql-option or --hub-database is given.
+        #[arg(long = "hub-mysql")]
+        hub_mysql: Option<String>,
+        /// An argument of that client before its own, such as
+        /// --hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf; repeatable.
+        #[arg(long = "hub-mysql-option", allow_hyphen_values = true)]
+        hub_mysql_options: Vec<String>,
+        /// The hub's database; `imedge` by default.
+        #[arg(long = "hub-database")]
+        hub_database: Option<String>,
+        /// Migrate although the hub's position lies below the PHP node's last position, is not
+        /// given, or cannot be read; the hub then misses the PHP node's entries in between.
+        #[arg(long)]
+        force: bool,
         #[command(flatten)]
         output: Output,
     },
+    #[cfg(feature = "php-hub")]
     /// Print the node's certificate signing request, making its key first where it has none.
     Csr {
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    #[cfg(feature = "php-hub")]
     /// Store the node's certificate, signed by the CA, e.g. by `imedge sign` of a PHP hub.
     Certificate {
         /// The signed certificate, e.g. --cert "-----BEGIN CERTIFICATE-----...".
@@ -116,6 +147,7 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    #[cfg(feature = "php-hub")]
     /// Trust a CA certificate for the peer links.
     Trust {
         /// The CA certificate, e.g. --ca-cert "-----BEGIN CERTIFICATE-----...".
@@ -178,6 +210,7 @@ fn run(command: Command) -> Result<(), String> {
             let config = import_php::import(&home, &options).map_err(|e| e.to_string())?;
             write_output(&output, &config.to_toml())
         }
+        #[cfg(feature = "php-hub")]
         Command::MigratePhp {
             home,
             env_files,
@@ -185,6 +218,11 @@ fn run(command: Command) -> Result<(), String> {
             peers,
             pki,
             redis_server,
+            hub_position,
+            hub_mysql,
+            hub_mysql_options,
+            hub_database,
+            force,
             output,
         } => {
             let options = migrate_php::MigrateOptions {
@@ -195,14 +233,21 @@ fn run(command: Command) -> Result<(), String> {
                 peers: peers.into_iter().collect(),
                 pki: pki.unwrap_or_else(|| home.join("pki")),
                 redis_server,
+                hub: migrate_php::HubSource::of(
+                    hub_database_client(hub_mysql, hub_mysql_options, hub_database),
+                    hub_position,
+                )?,
+                force,
             };
             migrate(&home, &options, &output)
         }
+        #[cfg(feature = "php-hub")]
         Command::Csr { config } => {
             let request = peer_links::csr(&load(&config)?)?;
             print!("{request}");
             Ok(())
         }
+        #[cfg(feature = "php-hub")]
         Command::Certificate { cert, config } => {
             peer_links::store_certificate(&load(&config)?, &cert)?;
             eprintln!("imedge: the certificate has been stored");
@@ -221,6 +266,7 @@ fn run(command: Command) -> Result<(), String> {
             };
             rpc(&socket, &command, target, params.as_deref())
         }
+        #[cfg(feature = "php-hub")]
         Command::Trust { ca_cert, config } => {
             peer_links::trust(&load(&config)?, &ca_cert)?;
             eprintln!("imedge: the CA certificate is trusted");
@@ -240,6 +286,32 @@ fn env_files_or_default(env_files: Vec<PathBuf>) -> Vec<PathBuf> {
     }
 }
 
+#[cfg(feature = "php-hub")]
+/// The client of the hub's database the flags name, where any of them is given.
+fn hub_database_client(
+    program: Option<String>,
+    options: Vec<String>,
+    database: Option<String>,
+) -> Option<HubDatabase> {
+    if program.is_none() && options.is_empty() && database.is_none() {
+        return None;
+    }
+    let default = HubDatabase::default();
+    Some(HubDatabase {
+        program: program.unwrap_or(default.program),
+        options,
+        database: database.unwrap_or(default.database),
+    })
+}
+
+#[cfg(feature = "php-hub")]
+/// A stream position from <ms>-<seq>, or <ms> alone.
+fn parse_position(text: &str) -> Result<StreamPosition, String> {
+    text.parse()
+        .map_err(|_| format!("'{text}' is no stream position <ms>-<seq>"))
+}
+
+#[cfg(feature = "php-hub")]
 /// An address and the node UUID of the hub there, from ADDRESS=UUID.
 fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
     let (address, uuid) = text
@@ -251,6 +323,7 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
     Ok((address.to_owned(), uuid))
 }
 
+#[cfg(feature = "php-hub")]
 /// Migrates the PHP node under `home`, checking the configuration before anything is written
 /// and writing it last, once its key, certificate, CA, state store, and RRD files are in place.
 fn migrate(
@@ -275,8 +348,13 @@ fn migrate(
     }
     match migrated.stream_above {
         Some(position) => eprintln!("imedge: the change stream starts above {position}"),
-        None => eprintln!("imedge: the PHP node had no change stream"),
+        None => eprintln!("imedge: the change stream starts above the position the hub asks from"),
     }
+    eprintln!(
+        "imedge: {} rows the PHP node wrote to the hub are held until the first complete poll \
+         of their targets",
+        migrated.rows
+    );
     for (store, files) in &migrated.files {
         eprintln!(
             "imedge: the metric store {} keeps {files} RRD files of the PHP node",
@@ -377,4 +455,44 @@ fn group_id(name: &str) -> Result<u32, String> {
             (fields.next() == Some(name)).then(|| fields.nth(1)?.parse().ok())?
         })
         .ok_or_else(|| format!("the group '{name}' does not exist; give one with --group"))
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::Cli;
+
+    // A build without the PHP hub's support offers none of the commands of the PHP mesh.
+    // Verifies: ARC-roles-by-composition
+    #[cfg(not(feature = "php-hub"))]
+    #[test]
+    fn a_build_without_the_php_hub_offers_no_command_of_the_php_mesh() {
+        for command in ["migrate-php", "csr", "certificate", "trust"] {
+            let Err(error) = Cli::try_parse_from(["imedge", command]) else {
+                panic!("{command} is offered");
+            };
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::InvalidSubcommand,
+                "{command}: {error}"
+            );
+        }
+    }
+
+    // The default build offers them.
+    #[cfg(feature = "php-hub")]
+    #[test]
+    fn a_build_with_the_php_hub_offers_the_commands_of_the_php_mesh() {
+        for command in ["migrate-php", "csr", "certificate", "trust"] {
+            let Err(error) = Cli::try_parse_from(["imedge", command, "--help"]) else {
+                panic!("{command} --help shows no help");
+            };
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp,
+                "{command}: {error}"
+            );
+        }
+    }
 }

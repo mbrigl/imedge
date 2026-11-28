@@ -10,6 +10,11 @@ use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
 
+/// The most bytes the payload of the node's answer may take. The node passes on the answer of
+/// another node over its peer links, whose frames take at most 256 MiB, as the largest answer of
+/// the change stream needs.
+pub const ANSWER_AT_MOST: usize = 256 * 1024 * 1024;
+
 /// Calls `method` with `params` on the node whose local socket is `socket`, or through it on the
 /// node `target`. The outer error is the socket's; the inner one the response's.
 ///
@@ -33,7 +38,7 @@ pub fn call(
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 64 * 1024];
     loop {
-        if let Some(payload) = netstring::unframe(&mut buffer)? {
+        if let Some(payload) = netstring::unframe_at_most(&mut buffer, ANSWER_AT_MOST)? {
             return match Message::parse(&payload) {
                 Ok(Message::Response(response)) => Ok(response.outcome),
                 Ok(_) => Err(io::Error::new(

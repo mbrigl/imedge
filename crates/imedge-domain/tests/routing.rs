@@ -10,6 +10,7 @@
 //! declares, documentation addresses (RFC 5737, RFC 3849), and documentation AS numbers
 //! (RFC 5398). The walks `frr-a` and `frr-b` follow the walk of FRR's documentation of its SNMP
 //! support (doc/user/snmp.rst). No walk of a real device stands behind them.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::time::SystemTime;
 

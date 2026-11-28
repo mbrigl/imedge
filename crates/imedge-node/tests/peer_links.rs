@@ -6,6 +6,8 @@
 //! ARC-php-hub-rows-in-adapter §3, §4).
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the certificates of the PHP node's CA.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +19,7 @@ use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
 use imedge_adapter_pki::tls::{PeerVerifier, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::node::NodeInfo;
-use imedge_app::peer::{IdentityPolicy, Role, Roles};
+use imedge_app::peer::{Access, IdentityPolicy, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{Request, Response};
@@ -37,8 +39,8 @@ const D: Uuid = Uuid::from_u128(0xd4d4_d4d4_d4d4_4d4d_8d4d_d4d4_d4d4_d4d4);
 struct Admin;
 
 impl Namespace for Admin {
-    fn methods(&self) -> Vec<String> {
-        vec!["admin.echo".into()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("admin.echo".into(), Access::PeerRole)]
     }
 
     fn call(&self, request: &Request) -> Response {
@@ -569,4 +571,107 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
         "the listener refuses a foreign certificate"
     );
     assert!(!foreign_out, "the node refuses its foreign peer");
+}
+
+// Lesser finding 7 of the whole-branch security review of 2026-11-27: every accepted connection
+// held its descriptor for the whole handshake timeout, without a bound on how many at once. A
+// connection beyond HANDSHAKES_AT_MOST is dropped at once, while those before it still wait for
+// their handshake, and a peer links again once they are gone.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_connection_beyond_the_bound_of_handshakes_is_dropped_at_once() {
+    use imedge_adapter_php_hub::link::{HANDSHAKES_AT_MOST, HANDSHAKES_PER_ADDRESS_AT_MOST};
+    use tokio::io::AsyncReadExt;
+    let ca = TestCa::new("mesh CA");
+    let [a, b] = [A, B].map(|id| {
+        node(
+            id,
+            &ca.issue(&Holder::node(id, &[Role::Peer])),
+            &[&ca],
+            false,
+        )
+    });
+    let at_b = listen(&b).await;
+    // Connections that never start their handshake, from as many source addresses as the bound
+    // of each address needs; the listener accepts in their order.
+    let mut silent = Vec::new();
+    for i in 0..HANDSHAKES_AT_MOST {
+        let source = format!("127.0.0.{}", 2 + i / HANDSHAKES_PER_ADDRESS_AT_MOST);
+        silent.push(connect_from(&source, &at_b).await);
+    }
+    let mut beyond = connect_from("127.0.0.250", &at_b).await;
+    let mut byte = [0u8; 1];
+    // A guard that ends the test, not an order of events.
+    let read = tokio::time::timeout(Duration::from_secs(60), beyond.read(&mut byte))
+        .await
+        .expect("the connection beyond the bound closes");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    for (i, waiting) in silent.iter().enumerate() {
+        let open = waiting.try_read(&mut byte);
+        assert!(
+            matches!(&open, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "connection {i} still waits for its handshake: {open:?}"
+        );
+    }
+    drop(silent);
+    // The listener frees each slot once it reads the end of its connection.
+    let mut linked = false;
+    for _ in 0..100 {
+        if a.connect(&at_b, B).await.is_ok() {
+            linked = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(linked, "a peer links once the silent connections are gone");
+}
+
+/// A connection to `address` from the loopback address `source`.
+async fn connect_from(source: &str, address: &str) -> tokio::net::TcpStream {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(format!("{source}:0").parse().unwrap()).unwrap();
+    socket.connect(address.parse().unwrap()).await.unwrap()
+}
+
+// The security review of the fixes of 2026-11-27: 64 silent connections from one host, renewed
+// every ten seconds, kept every incoming link out. A source address holds at most
+// HANDSHAKES_PER_ADDRESS_AT_MOST handshakes; a connection beyond them is dropped at once, while a
+// peer from another address links meanwhile.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_connection_beyond_the_bound_of_its_address_is_dropped_and_another_address_links() {
+    use imedge_adapter_php_hub::link::HANDSHAKES_PER_ADDRESS_AT_MOST;
+    use tokio::io::AsyncReadExt;
+    let ca = TestCa::new("mesh CA");
+    let [a, b] = [A, B].map(|id| {
+        node(
+            id,
+            &ca.issue(&Holder::node(id, &[Role::Peer])),
+            &[&ca],
+            false,
+        )
+    });
+    let at_b = listen(&b).await;
+    let mut silent = Vec::new();
+    for _ in 0..HANDSHAKES_PER_ADDRESS_AT_MOST {
+        silent.push(connect_from("127.0.0.2", &at_b).await);
+    }
+    let mut beyond = connect_from("127.0.0.2", &at_b).await;
+    let mut byte = [0u8; 1];
+    // A guard that ends the test, not an order of events.
+    let read = tokio::time::timeout(Duration::from_secs(60), beyond.read(&mut byte))
+        .await
+        .expect("the connection beyond the bound of its address closes");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    for (i, waiting) in silent.iter().enumerate() {
+        let open = waiting.try_read(&mut byte);
+        assert!(
+            matches!(&open, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "connection {i} still waits for its handshake: {open:?}"
+        );
+    }
+    a.connect(&at_b, B)
+        .await
+        .expect("a peer from 127.0.0.1 links while 127.0.0.2 holds its handshakes");
+    drop(silent);
 }

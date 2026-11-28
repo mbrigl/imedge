@@ -2,6 +2,7 @@
 
     python3 crates/imedge-contract-tests/switch-edge.py [--workdir DIR] [--binary PATH]
         [--php-wait SECONDS] [--rust-wait SECONDS] [--back-wait SECONDS] [--compare PATH]
+        [--change] [--hub-position]
 
 Ticket 21: the PHP hub of `php-mesh.py`, with its MariaDB, serves its PHP edge node, the first,
 and a second PHP edge node this script starts, which polls a target of its own at the address of
@@ -11,8 +12,10 @@ Rust node as the README's runbook does, while the first keeps running PHP:
 1. it asks the hub for its node UUID (`node.getUuid`);
 2. it waits until the hub has read the PHP node's stream to its last position, has the PHP
    node's Redis servers save their data, and stops the PHP node;
-3. it runs `imedge migrate-php` on the PHP node's home directory and starts the Rust node from
-   the configuration the migration wrote.
+3. it runs `imedge migrate-php` on the PHP node's home directory, which reads the hub's
+   position from its database through `mariadb`, or with `--hub-position` takes the position
+   the script read at the hub after the stop, and starts the Rust node from the configuration
+   the migration wrote.
 
 After `--rust-wait` seconds it checks that the hub reads the change stream of the Rust node and
 of the first PHP node without error, that no row the hub held for the second node's target is
@@ -27,6 +30,17 @@ its RRD files written, and the hub the same process as before.
 
 The script needs `php-mesh.py` running and its `IMEDGE_MESH_*` variables exported. It writes a
 report to `<workdir>/report.json` and exits 0 when every check holds.
+
+Ticket 37: with `--change` the device changes while neither second node polls it, after the PHP
+node stopped and before the Rust node starts: the script replaces the simulator of `php-mesh.py`
+on the device's address by one of its own, whose sysLocation and one ifAlias differ and whose
+last interface is gone. The first, PHP node polls the changed device too, so its rows at the hub
+are the PHP hub's own answer to the change. The script then checks that the hub holds the moved
+location and no row of the gone interface for the Rust node's target, that every row it holds
+for that target equals the first node's row of the same key, that it logged no duplicate create
+of a row of a scenario's table, and that no other row was lost. The comparison leaves out the
+columns `VARYING` names, which differ for reasons of their own. The device stays changed until
+`php-mesh.py` stops.
 
 Verifies: OPS-edges-switch-one-by-one, API-mixed-operation-compatible
 """
@@ -54,6 +68,7 @@ sys.path.insert(0, os.path.join(REPO, "bench"))
 
 import baseline  # noqa: E402
 import phpnode  # noqa: E402
+import sampledata  # noqa: E402
 
 # The second node's target, new in each run, since the hub's database keeps the rows of earlier
 # runs.
@@ -72,6 +87,17 @@ def module(name, file):
 
 mesh = module("php_mesh", "php-mesh.py")
 hub_rows = module("hub_rows", "hub-rows.py")
+
+# What --change changes: the location, the alias of port 3, and the last interface, which goes.
+MOVED = "bench rack, moved"
+ALIAS = "port 3, uplink"
+GONE = str(sampledata.INTERFACES)
+# The tables whose rows of the gone interface go, and the columns left out of the comparison
+# with the first node's rows: the sensors' values, which the simulator varies over time, and their
+# display units, which the device answers as a number that the PHP node writes as its digits and
+# the Rust node not at all (docs/backlog/text-of-a-mistyped-value-dropped.md).
+INTERFACE_TABLES = ("snmp_interface_config", "snmp_interface_status")
+VARYING = ("sensor_value", "sensor_units_display")
 
 
 class Hub:
@@ -137,11 +163,14 @@ def snapshot(hub):
             "file_rows": len(files)}
 
 
-def lost(before, after):
-    """What `after` lacks of `before`: rows by table, and RRD files by instance or UUID."""
+def lost(before, after, changed=False):
+    """What `after` lacks of `before`: rows by table, and RRD files by instance or UUID; with
+    `changed`, but the rows of the device's gone interface."""
     missing = {}
     for table, keys in before["tables"].items():
         gone = sorted(set(keys) - set(after["tables"].get(table, [])))
+        if changed and table in INTERFACE_TABLES:
+            gone = [k for k in gone if str(json.loads(k).get("if_index")) != GONE]
         if gone:
             missing[table] = gone
     for instance, file in before["files"].items():
@@ -149,6 +178,11 @@ def lost(before, after):
         if now is None or now["uuid"] != file["uuid"]:
             missing.setdefault("rrd_file", []).append(instance)
     return missing
+
+
+def measured(files, changed):
+    """The RRD files a node goes on writing: with `changed`, but those of the gone interface."""
+    return {i: f for i, f in files.items() if not (changed and i.split("/", 1)[-1] == GONE)}
 
 
 def last_update(store, filename):
@@ -162,14 +196,76 @@ def last_update(store, filename):
     return int(answer.stdout.strip()) if answer.returncode == 0 else None
 
 
-def duplicates(hub):
-    """The hub's log lines of a create of a row of an RRD file it holds."""
+def duplicates(hub, tables=("rrd_file",)):
+    """The hub's log lines of a create of a row of `tables` it holds."""
     try:
         with open(hub.log, encoding="utf-8", errors="replace") as handle:
             return sum(1 for line in handle
-                       if "Ignoring duplicate key" in line and "rrd_file" in line)
+                       if "Ignoring duplicate key" in line
+                       and any(f"`{table}`" in line for table in tables))
     except FileNotFoundError:
         return 0
+
+
+def changed_device(path):
+    """Writes the sample data of php-mesh.py's device as it changed: the location moved, the
+    alias of port 3 changed, and the last interface gone."""
+    interface_tables = ("1.3.6.1.2.1.2.2.1.", "1.3.6.1.2.1.31.1.1.1.", "1.3.6.1.2.1.17.2.15.1.")
+    lines = []
+    for line in sampledata.records(clock=False):
+        oid, tag, value = line.split("|", 2)
+        if oid.startswith(interface_tables) and oid.rsplit(".", 1)[1] == GONE:
+            continue
+        if oid == "1.3.6.1.2.1.1.6.0":
+            value = MOVED
+        if oid == "1.3.6.1.2.1.31.1.1.1.18.3":
+            value = ALIAS
+        lines.append(f"{oid}|{tag}|{value}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def change_the_device(bench, hub):
+    """Replaces the simulator php-mesh.py started for its device by one of `bench` that answers
+    as the device changed."""
+    data = os.path.join(hub.work, "sim", "data")
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                words = handle.read().split(b"\0")
+        except OSError:
+            continue
+        if any(w.endswith(b"snmpsim-command-responder") for w in words[:2]) and \
+                f"--data-dir={data}".encode() in words:
+            os.kill(int(pid), signal.SIGTERM)
+    address, port = mesh.DEVICE_ADDRESS
+    baseline.wait_for(lambda: not baseline.snmp_answers(address, port), 60,
+                      "the simulator of php-mesh.py to stop")
+    changed_device(os.path.join(bench.work, "sim", "data", "public.snmprec"))
+    bench.simulators.append(bench.start_simulator("device", [f"{address}:{port}"]))
+
+
+def stale(hub, first):
+    """What the hub holds for the second node's target that the changed device no longer
+    answers: a row of the gone interface, a location that did not move, and each column of a
+    row that differs from the first node's row of the same key but for the varying ones."""
+    found = []
+    for table, column in hub_rows.TABLES.items():
+        mine = hub_rows.rows(hub.db, table, column, TARGET, VARYING)
+        theirs = {json.dumps({k: v for k, v in r.items() if "index" in k}, sort_keys=True): r
+                  for r in hub_rows.rows(hub.db, table, column, first, VARYING)}
+        for row in mine:
+            key = json.dumps({k: v for k, v in row.items() if "index" in k}, sort_keys=True)
+            if table in INTERFACE_TABLES and str(row.get("if_index")) == GONE:
+                found.append(f"{table} {key}: the gone interface")
+            elif key in theirs and theirs[key] != row:
+                differs = sorted(c for c in row if row[c] != theirs[key].get(c))
+                found.append(f"{table} {key}: {differs}")
+    location = hub_rows.rows(hub.db, "snmp_system_info", "uuid", TARGET)
+    if not location or location[0].get("system_location") != MOVED:
+        found.append(f"snmp_system_info: the location {location[:1]}")
+    return found
 
 
 def wait(seconds, processes, what):
@@ -201,9 +297,10 @@ def start_second_edge(bench, hub):
     return node
 
 
-def switch(bench, hub, binary, workdir):
-    """The runbook's switch of the PHP node of `bench` to the Rust node; returns the Rust node's
-    process and its configuration."""
+def switch(bench, hub, binary, workdir, change=False, named=False):
+    """The runbook's switch of the PHP node of `bench` to the Rust node, with the device changed
+    while neither node polls it where `change`; returns the Rust node's process and its
+    configuration."""
     hub_uuid = hub.rpc("node.getUuid")
     baseline.log(f"the hub at {hub.listener}, the PHP node's connection, is {hub_uuid}")
     # The runbook's catch-up: the hub has read the PHP node's stream to its last position.
@@ -223,13 +320,25 @@ def switch(bench, hub, binary, workdir):
     bench.stop_node()
     for path in (bench.home, os.path.join(bench.work, "metrics")):
         baseline.reap(path, grace=60)
+    if change:
+        change_the_device(bench, hub)
+        baseline.log(f"the device at {mesh.DEVICE_ADDRESS} changed: {MOVED!r}, {ALIAS!r}, "
+                     f"interface {GONE} gone")
     env_file = os.path.join(workdir, "imedge.env")
     with open(env_file, "w", encoding="ascii") as handle:
         handle.write(f"IMEDGE_SOCKET={bench.control}\n")
     config = os.path.join(workdir, "node.toml")
+    # The runbook's step 6: the hub's position named as read at the hub, or read by the migration.
+    if named:
+        hub_position = ["--hub-position", hub.position(node)[0]]
+    else:
+        hub_position = ["--hub-mysql", "mariadb", "--hub-mysql-option=--no-defaults",
+                        f"--hub-mysql-option=--socket={hub.db}",
+                        f"--hub-mysql-option=--user={getpass.getuser()}"]
     migrated = subprocess.run(
         [binary, "migrate-php", "--home", bench.home, "--env-file", env_file,
          "--peer", f"{hub.listener}={hub_uuid}", "--output", config,
+         *hub_position,
          "--group", subprocess.run(["id", "-gn"], capture_output=True, text=True,
                                    check=True).stdout.strip()],
         capture_output=True, text=True)
@@ -295,6 +404,12 @@ def main():
     parser.add_argument("--php-wait", type=int, default=960)
     parser.add_argument("--rust-wait", type=int, default=960)
     parser.add_argument("--back-wait", type=int, default=300)
+    parser.add_argument("--hub-position", action="store_true",
+                        help="name the hub's position to the migration instead of having it "
+                             "read the hub's database")
+    parser.add_argument("--change", action="store_true",
+                        help="change the device between the PHP node's stop and the Rust "
+                             "node's start (ticket 37)")
     args = parser.parse_args()
     binary = args.binary
     if binary is None:
@@ -324,16 +439,20 @@ def main():
         files = {i: last_update(store, f["filename"]) for i, f in before["files"].items()}
         positions = {"first": hub.position(first), "second": hub.position(second)}
         duplicates_before = duplicates(hub)
+        scenario_tables = tuple(hub_rows.TABLES)
+        scenario_duplicates_before = duplicates(hub, scenario_tables)
         report["php"] = {"snapshot": before, "positions": positions}
         print(f"before the switch: {sum(len(k) for k in before['tables'].values())} rows, "
               f"{len(before['files'])} RRD files of {TARGET}", flush=True)
 
-        node, config, migrated = switch(bench, hub, binary, args.workdir)
+        node, config, migrated = switch(bench, hub, binary, args.workdir, args.change,
+                                         args.hub_position)
         report["migration"] = migrated
         switched_at = time.time()
         wait(args.rust_wait, [(node, "the Rust node")], "Rust polled")
         after = snapshot(hub)
-        written = {i: last_update(store, f["filename"]) for i, f in before["files"].items()}
+        kept = measured(before["files"], args.change)
+        written = {i: last_update(store, f["filename"]) for i, f in kept.items()}
         now = {"first": hub.position(first), "second": hub.position(second)}
         checks["rust: the hub reads the Rust node's stream"] = (
             now["second"][1] == "" and position_ms(now["second"][0])
@@ -342,14 +461,21 @@ def main():
             phpnode.ControlSocket(first_socket).request("node.getUuid") == first
             and now["first"][1] == ""
             and position_ms(now["first"][0]) > position_ms(positions["first"][0]))
-        checks["rust: no row or RRD file lost"] = not lost(before, after)
+        checks["rust: no row or RRD file lost"] = not lost(before, after, args.change)
+        checks["rust: no create of a row of a scenario the hub holds"] = (
+            duplicates(hub, scenario_tables) == scenario_duplicates_before)
+        if args.change:
+            report["stale"] = stale(hub, mesh.DEVICE)
+            checks["rust: the hub holds the changed device's rows, none stale"] = (
+                not report["stale"])
         checks["rust: no second RRD file of an instance"] = (
             after["file_rows"] == len(after["files"]))
         checks["rust: no create of an RRD file the hub holds"] = (
             duplicates(hub) == duplicates_before)
         checks["rust: the Rust node writes into the PHP node's RRD files"] = bool(written) and all(
             (written[i] or 0) > max(files[i] or 0, switched_at) - 60 for i in written)
-        report["rust"] = {"snapshot": after, "positions": now, "lost": lost(before, after),
+        report["rust"] = {"snapshot": after, "positions": now,
+                          "lost": lost(before, after, args.change),
                           "files_last_update": {"before": files, "after": written}}
         if args.compare:
             first_store = os.path.join(os.path.dirname(os.path.dirname(first_socket)),
@@ -364,7 +490,7 @@ def main():
         wait(args.back_wait, [(bench.node, "the PHP node")], "PHP polled again")
         back = snapshot(hub)
         then = {"first": hub.position(first), "second": hub.position(second)}
-        written_back = {i: last_update(store, f["filename"]) for i, f in before["files"].items()}
+        written_back = {i: last_update(store, f["filename"]) for i, f in kept.items()}
         checks["back: the PHP node runs again"] = bench.rpc("node.getUuid") == second
         checks["back: the hub reads the PHP node's stream"] = (
             then["second"][1] == "" and position_ms(then["second"][0])

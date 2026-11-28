@@ -30,7 +30,7 @@ dropped.
 - Touches: `crates/imedge-adapter-snmp/`, `crates/imedge-adapter-icinga/`,
   `crates/imedge-adapter-rest/`, `crates/imedge-domain/`, `crates/imedge-app/`
 - G-10 of [`SPECIFICATION.md`](../../SPECIFICATION.md#goals--success-criteria).
-- [SEC-device-access-read-only](../../adr/SEC-device-access-read-only.md),
+- [SEC-collectors-only-read](../../adr/SEC-collectors-only-read.md),
   [DAT-embedded-store-replaces-redis](../../adr/DAT-embedded-store-replaces-redis.md),
   [SEC-rest-tokens-per-tenant](../../adr/SEC-rest-tokens-per-tenant.md).
 - Glossary: **Target**, **Credential**, **Tenant**.

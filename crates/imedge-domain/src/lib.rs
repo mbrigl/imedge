@@ -1,5 +1,6 @@
 //! Models and logic of the IMEdge node. The crate performs no I/O and depends on pure utility
 //! crates only (ARC-hexagonal-ports-adapters §1, §2).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod context;
 pub mod discovery;
@@ -16,11 +17,13 @@ pub mod stream;
 pub use context::SnmpContext;
 pub use name::uuid_v5;
 pub use node::{NodeIdentity, NodeRole, UnknownRole};
-pub use profile::{ContextRule, DeviceIdentity, Profile, Profiles, Quirks};
+pub use profile::{
+    ContextRule, DeviceIdentity, Profile, Profiles, ProvisionalAnswer, Quirks, UserRule,
+};
 pub use record::{FieldValue, Fields, InventoryRecord};
 pub use scenario::{
     Destination, Event, EventState, Measurement, MetricKind, Protocol, RawValue, RawValues,
     Request, Scenario, ScenarioError, SnmpRequest, Target,
 };
 pub use schedule::{Schedule, Spread};
-pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamPosition};
+pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamId, StreamPosition};

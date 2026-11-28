@@ -1,6 +1,9 @@
 # The iLO of HPE ProLiant servers. iLO 4 reports 1.3.6.1.4.1.232.9.4.10 as its sysObjectID, as
 # Datadog's BSD-licensed profile hp-ilo4.yaml matches it; the profile takes everything below
 # 1.3.6.1.4.1.232.9.4, assuming later iLOs follow. 232 is IANA's number of Compaq.
+# Ticket 34, on a public source only until ticket 27: Datadog's profile hp-ilo says, citing HPE's
+# document a00129448en_us, that an iLO 5 answers getBulk requests of at most 5 (provisional answer
+# 3), so every iLO is asked 5 rows per request, which an iLO 4 answers too, if more slowly.
 name = "hpe-ilo"
 scenarios = [
   "system-info",
@@ -26,4 +29,22 @@ device_checks = [
 sys_object_id = ["1.3.6.1.4.1.232.9.4"]
 
 [quirks]
-max_repetitions = 10
+max_repetitions = 5
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: likely yes for iLO 5, unknown for iLO 6. CPQSM2-MIB lists products under cpqSm2Products 1.3.6.1.4.1.232.9.4: RILO2 .7, RILO3 .9, RILO4 .10, RILO5 .11; no RILO6/7 entry was found. Datadog's newer hp-ilo profile matches 232.9.4.* for all iLOs. That iLO 5 reports .11 and iLO 6 something below .232.9.4 is inferred; a capture of sysObjectID on iLO 5 and iLO 6 must confirm."
+source = "https://mibs.observium.org/mib/CPQSM2-MIB/ (cpqSm2Prod* objects); https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/hp-ilo.yaml (sysobjectid 1.3.6.1.4.1.232.9.4.*)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: partly. HPE says iLO firmware serves SNMP without an OS and that AMS adds OS-specific data (OS info, driver inventory, OS logging); the iLO 5 guide's table lists 'iLO data, device inventory, memory, drives' without AMS but does not name thermal/fan data either way. A forum walk of an iLO 5 shows CPQHLTH temperature rows (AMS state unstated). Capture needed with AMS absent or host powered off."
+source = "https://www.manualslib.com/manual/1436981/Hp-Hpe-Ilo-5.html?page=272 (iLO 5 user guide, Agentless Management with/without AMS table); HPE community thread 'ML30 Gen10 iLO5 SNMP is different from iLO5 screens' (community.hpe.com, search excerpt only, not opened)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: contradicts the guess. Datadog's hp-ilo profile states 'HP iLO5 devices support a maximum bulk size of 5, so they should be configured with oid_batch_size: 5' and cites HPE document a00129448en_us. So 10 may be too large for iLO 5 (oid_batch_size is OIDs per request, close to but not the same as max-repetitions). The HPE document itself could not be read. Capture must test getBulk at 5 and 10."
+source = "https://raw.githubusercontent.com/DataDog/integrations-core/master/snmp/datadog_checks/snmp/data/default_profiles/hp-ilo.yaml (header comment lines 4-5); HPE doc https://support.hpe.com/hpesc/public/docDisplay?docId=a00129448en_us (opened, page rendered empty)"

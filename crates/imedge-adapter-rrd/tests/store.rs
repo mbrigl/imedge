@@ -1,5 +1,6 @@
 //! The metric store against rrdcached and rrdtool: the files it creates, the batches it writes,
 //! its inventory across a restart, and the calls of the management port.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 
@@ -31,7 +32,7 @@ fn traffic(seconds: u64, octets: f64) -> Vec<imedge_domain::Measurement> {
     ]
 }
 
-// Verifies: DAT-metrics-stay-local, API-mixed-operation-compatible
+// Verifies: DAT-metrics-stay-local-sensor-excepted, API-mixed-operation-compatible
 #[test]
 fn the_store_creates_files_in_the_layout_of_today_and_writes_batches() {
     if !available() {
@@ -297,6 +298,21 @@ fn rrdtool_commands(stores: &imedge_adapter_rrd::RrdMetricStores, file: &str, mi
     let image = String::from_utf8_lossy(&graph.output);
     assert!(image.starts_with("graph_left = "), "{image}");
     assert!(image.contains("image = BLOB_SIZE:") && image.contains("<svg"));
+    // The security review of the fixes of 2026-11-27: rrdtool runs the words the node judged as
+    // its arguments, not as a line of its pipe mode, so a PNG, whose bytes end without a line
+    // before the pipe mode's `OK`, comes back whole.
+    let png = stores
+        .graph(
+            STORE,
+            &format!("graph - --start {start} --end {end} --width 200 --height 80 DEF:a={file}:load:AVERAGE LINE1:a#1f77b4:'in out'"),
+        )
+        .unwrap();
+    assert!(
+        png.output.starts_with(b"\x89PNG"),
+        "{:?}",
+        &png.output[..16.min(png.output.len())]
+    );
+    assert!(png.output.ends_with(b"IEND\xaeB`\x82"));
     // Ticket 32: the data sources view of Icinga Web 2 asks for its previews without rrdcached;
     // the store serves them from its own.
     let preview = stores

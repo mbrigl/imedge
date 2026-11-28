@@ -1,5 +1,6 @@
 //! The sweep of discovery against the agent of async-snmp, in process: the answer of a device is
 //! handed on with its bindings, and the sweep keeps the pace it is given.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 
@@ -55,7 +56,7 @@ fn sweep(addresses: Vec<IpAddr>, pacing: Pacing) -> (Heard, imedge_app::ports::S
 }
 
 // Ticket 12: a device that answers the sweep is handed on with the objects it answered.
-// Verifies: SEC-device-access-read-only
+// Verifies: SEC-collectors-only-read
 #[test]
 fn a_device_that_answers_a_sweep_is_handed_on_with_its_bindings() {
     let runtime = runtime();
@@ -102,4 +103,112 @@ fn a_sweep_pauses_after_each_burst() {
     );
     assert!(took >= Duration::from_millis(200), "{took:?}");
     assert!(progress.duration_ms >= 200, "{progress:?}");
+}
+
+/// The answer of a device to the request `request`: a response of the same request ID, or a
+/// message changed as `change` says, encoded.
+fn reply(request: &[u8], change: Change) -> Vec<u8> {
+    use async_snmp::message::CommunityMessage;
+    use async_snmp::pdu::{RequestPdu, ResponsePdu};
+    use async_snmp::{DecodeConfig, Oid, Value, VarBind, Version};
+    let decoded = CommunityMessage::decode(
+        bytes::Bytes::copy_from_slice(request),
+        DecodeConfig::default(),
+    )
+    .unwrap();
+    let id = decoded.value.into_pdu().unwrap().request_id();
+    let sys_name = Oid::from_slice(&[1, 3, 6, 1, 2, 1, 1, 5, 0]);
+    let message = match change {
+        Change::None => CommunityMessage::v2c(
+            COMMUNITY,
+            ResponsePdu::success(
+                Version::V2c,
+                id,
+                vec![VarBind::new(sys_name, Value::OctetString("sw".into()))],
+            )
+            .unwrap(),
+        ),
+        Change::RequestId => CommunityMessage::v2c(
+            COMMUNITY,
+            ResponsePdu::success(
+                Version::V2c,
+                id.wrapping_add(1),
+                vec![VarBind::new(sys_name, Value::OctetString("sw".into()))],
+            )
+            .unwrap(),
+        ),
+        Change::NoResponse => CommunityMessage::v2c(
+            COMMUNITY,
+            RequestPdu::get(Version::V2c, id, &[sys_name]).unwrap(),
+        ),
+    };
+    message.unwrap().encode().unwrap().to_vec()
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    None,
+    RequestId,
+    NoResponse,
+}
+
+// The branch review of 2026-11-27: the sweep hands on only the response to a request it sent,
+// from the address and port it sent it to. A message of another request ID, one that is no
+// response, and one from another port or from an address not swept are each dropped.
+// Verifies: SEC-collectors-only-read
+#[test]
+fn a_sweep_hands_on_only_the_response_to_its_own_request() {
+    use std::net::UdpSocket;
+    use std::sync::mpsc;
+    let device = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = device.local_addr().unwrap().port();
+    let pacing = Pacing {
+        burst: 250,
+        pause: Duration::ZERO,
+        tail: Duration::from_secs(600),
+        port,
+    };
+    let (heard, hears) = mpsc::sync_channel(16);
+    let sweep = SnmpDiscovery
+        .sweep(
+            &Secret::new(COMMUNITY),
+            Box::new(std::iter::once(Ok(IpAddr::from([127, 0, 0, 1])))),
+            pacing,
+            Box::new(move |peer, bindings| {
+                let _ = heard.try_send((peer, bindings));
+            }),
+        )
+        .unwrap();
+    let sweeper = SocketAddr::from(([127, 0, 0, 1], u16::try_from(sweep.id()).unwrap()));
+    let mut request = vec![0u8; 65_507];
+    let (length, from) = device.recv_from(&mut request).unwrap();
+    assert_eq!(from.port(), sweeper.port());
+    let request = &request[..length];
+    // The messages come in this order on the sweep's one socket, so the response, sent last,
+    // is heard after each of the others was judged.
+    let other_port = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let unswept = UdpSocket::bind(("127.0.0.3", port)).unwrap();
+    device
+        .send_to(&reply(request, Change::RequestId), sweeper)
+        .unwrap();
+    device
+        .send_to(&reply(request, Change::NoResponse), sweeper)
+        .unwrap();
+    other_port
+        .send_to(&reply(request, Change::None), sweeper)
+        .unwrap();
+    unswept
+        .send_to(&reply(request, Change::None), sweeper)
+        .unwrap();
+    device
+        .send_to(&reply(request, Change::None), sweeper)
+        .unwrap();
+    let (peer, bindings) = hears.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(peer, SocketAddr::from(([127, 0, 0, 1], port)));
+    assert_eq!(bindings.len(), 1);
+    assert!(
+        hears.try_recv().is_err(),
+        "a message not answering was heard"
+    );
+    assert!(sweep.stop());
 }

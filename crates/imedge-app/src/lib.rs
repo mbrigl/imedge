@@ -1,6 +1,8 @@
 //! Use cases and port traits of the IMEdge node. The crate depends only on the domain crate and
 //! pure utility crates (ARC-hexagonal-ports-adapters §3); adapter crates implement its ports.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod answer;
 mod collect;
 pub mod discovery;
 pub mod identities;
@@ -16,8 +18,10 @@ mod run;
 pub mod snmp;
 mod snmp_collect;
 pub mod snmp_management;
+pub mod snmp_targets;
 pub mod targets;
 
+pub use answer::Answer;
 pub use collect::{EventStates, Job, poll_targets, run_scenarios, run_scenarios_keeping};
 pub use identities::Identities;
 pub use inventory::{Health, Inventory};

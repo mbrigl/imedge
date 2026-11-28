@@ -6,6 +6,7 @@
 //!
 //! The last test needs rrdtool on the `PATH`, which the Dev Container and CI install. Without
 //! it, it checks nothing and says so, but in CI (`CI` set) it fails.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

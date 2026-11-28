@@ -199,7 +199,10 @@ Once a link is up, the hub's inventory feature calls the node in this order:
    holds its columns in plain text, a null column left out: `credential_uuid`, `credential_name`,
    `snmp_version` (`1`, `2c`, or `3`), `security_name` (the community for v1 and v2c), and
    `security_level`, and for SNMPv3 `auth_protocol`, `auth_key`, `priv_protocol`, and `priv_key`.
-   The node answers `true`.
+   The node answers `true`. The PHP node fails the call with the error code 32603 when it holds
+   a target of an SNMPv3 row whose pass phrase has fewer than 8 characters; holding no target of
+   it, it takes the row and fails step 4 instead. It takes an empty SNMPv3 user and one longer
+   than 32 octets.
 4. `snmp.setKnownTargets`, right after, with the named parameter `targets`: an object keyed by
    target UUID, the targets of the node whose lifecycle enables monitoring or discovery, ordered by
    address. Each value holds `identifier` (the UUID), `address` (`<ip>:<port>`),
@@ -211,7 +214,8 @@ Once a link is up, the hub's inventory feature calls the node in this order:
    calls again at once from the last position; after a null answer or an error it waits 2 seconds.
    It stops when the link closes.
 
-A failure of step 3 or 4 is logged and the calls go on with step 5. The schema description says
+A failure of step 3 skips step 4. A failure of step 3 or 4 is logged and the calls go on with
+step 5. The schema description says
 what the hub does with the entries
 ([`central-schema.md`](central-schema.md#change-stream-entries)).
 

@@ -3,7 +3,8 @@
 # Builds the RPM of the node for one architecture, x86_64 or aarch64, from the static release
 # binaries of its musl target, the node and the comparison of the shadow operation, into
 # target/rpm/. Needs rpmbuild, the toolchain of rust-toolchain.toml, and clang for the C code of
-# ring on aarch64 (.cargo/config.toml).
+# ring on aarch64 (.cargo/config.toml). scripts/check-build.sh checks each binary built here for
+# shared libraries (RELEASE_BINARIES there), and its self-test fails when the two lists differ.
 #
 # Usage:
 #     packaging/build-rpm.sh [x86_64|aarch64]
@@ -25,7 +26,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
-cargo build --release --locked --target "$arch-unknown-linux-musl" -p imedge-node
+cargo build --release --locked --target "$arch-unknown-linux-musl" -p imedge-node --bin imedge
 cargo build --release --locked --target "$arch-unknown-linux-musl" -p imedge-adapter-php-hub \
   --bin imedge-shadow-compare
 version="$(cargo metadata --format-version 1 --no-deps --locked \

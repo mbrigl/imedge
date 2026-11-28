@@ -1,7 +1,8 @@
 //! The wiring of the node: which node roles this build carries, and the adapters each role wires
 //! to the ports of the application crate (ARC-hexagonal-ports-adapters §5,
 //! ARC-roles-by-composition). The adapters of the edge and the hub join here behind
-//! `#[cfg(feature = "edge")]` and `#[cfg(feature = "hub")]` as their tickets add them.
+//! `#[cfg(feature = "edge")]` and `#[cfg(feature = "hub")]` as their tickets add them. The peer
+//! links and the change stream as the PHP hub's rows join behind `#[cfg(feature = "php-hub")]`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,7 +13,7 @@ use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
 use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
-use imedge_app::management::{ChangeStream, MetricStoreInfo, MetricStoreManagement};
+use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
 use imedge_app::ports::StateStore;
@@ -24,7 +25,7 @@ use imedge_domain::{NodeRole, Schedule};
 
 use crate::config::Config;
 
-/// The node roles the Cargo features of this build carry (ARC-roles-by-composition §5).
+/// The node roles the Cargo features of this build carry (ARC-roles-by-composition §6).
 pub fn built_roles() -> Vec<NodeRole> {
     let edge = cfg!(feature = "edge");
     let hub = cfg!(feature = "hub");
@@ -61,6 +62,7 @@ pub enum NodeError {
     StateStore(std::io::Error),
     #[error("the local socket: {0}")]
     Socket(std::io::Error),
+    #[cfg(feature = "php-hub")]
     #[error("the peer links: {0}")]
     PeerLinks(String),
     #[error(transparent)]
@@ -99,6 +101,17 @@ impl<S: EventSink> EventSink for CountingSink<S> {
         self.inner.poll_failed(scenario, error);
     }
 
+    /// A skip counts as a failed poll, as each did before it was reported once, so that the
+    /// stats line still tells a saturated node.
+    fn poll_skipped(&self, scenario: &str) {
+        self.failures.fetch_add(1, Ordering::Relaxed);
+        self.inner.poll_skipped(scenario);
+    }
+
+    fn slot_caught_up(&self, scenario: &str, slot: usize, skipped: u64) {
+        self.inner.slot_caught_up(scenario, slot, skipped);
+    }
+
     fn polled(&self, _scenario: &str, targets: usize) {
         self.polls.fetch_add(targets as u64, Ordering::Relaxed);
     }
@@ -123,12 +136,15 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let inventory = Inventory::new(state.clone(), identities.clone()).checking_health(&scenarios);
     let inventory = Arc::new(inventory.map_err(NodeError::StateStore)?);
     let stores = Arc::new(open_metric_stores(config)?);
+    // The peer links' methods hold the stores beyond this function, so their rrdcached is
+    // stopped here, on every way out, not when the last of them is dropped.
+    let _rrdcached = StopsRrdcached(&stores);
     // The metric stores report their RRD files to the state store, so that the change stream
     // carries them.
     let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
     let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()));
     let snmp = snmp_targets(config, &state, &known, &inventory)?;
-    let info = Arc::new(node_info(config, crate::peer_links::listening(config)));
+    let info = Arc::new(node_info(config, links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
     let written = WriterCounters::default();
     let events = CountingSink {
@@ -138,24 +154,18 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     };
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
-    let peer_links = crate::peer_links::open(config, info.clone()).map_err(NodeError::PeerLinks)?;
-    let links = peer_links
-        .as_ref()
-        .map(|links| links.port() as Arc<dyn imedge_app::node::PeerLinks>);
+    let peer_links = links::open(config, &info)?;
+    let links = peer_links.as_ref().map(links::port);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     // The hub takes the changes of the targets it named alone; a target the node named by a
     // derived UUID stays in the state store.
     let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities));
-    let view = Arc::new(crate::stream_view::HubEntries::new(
-        config.node.uuid,
-        changes.clone(),
-    ));
     let compat = Arc::new(compat_rpc(
-        CompatRpc::new(node).with_change_stream(changes.clone(), view),
+        links::with_hub_rows(CompatRpc::new(node), config, &changes),
         snmp.as_ref(),
     ));
     if let Some(links) = &peer_links {
-        serve_links(config, links, changes, &known, &compat, &stores);
+        links::serve(config, links, changes, &known, &compat, &stores);
     }
 
     let interval = if config.has_bench() {
@@ -219,31 +229,143 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     Ok(())
 }
 
-/// Serves the change stream, the hub's targets, and the compat RPC over the node's peer links,
-/// the methods only the node's own hubs may call to the peers it connects to itself.
-fn serve_links(
-    config: &Config,
-    links: &crate::peer_links::PeerLinks,
-    changes: Arc<ChangeStream>,
-    known: &Arc<KnownTargets>,
-    compat: &Arc<CompatRpc>,
-    stores: &RrdMetricStores,
-) {
-    let hubs: Vec<uuid::Uuid> = config
-        .mesh
-        .iter()
-        .flat_map(|mesh| mesh.peers.values().copied())
-        .collect();
-    links.mesh.serve_change_stream(changes, hubs.clone());
-    if config.node.role.includes_edge() {
-        links.mesh.serve_snmp_targets(known.clone(), hubs.clone());
+/// Stops the rrdcached of the metric stores when it is dropped.
+struct StopsRrdcached<'a>(&'a RrdMetricStores);
+
+impl Drop for StopsRrdcached<'_> {
+    fn drop(&mut self) {
+        self.0.stop();
     }
-    crate::peer_links::serve_compat(
-        &links.mesh,
-        compat,
-        &MetricStoreManagement::stores(stores),
-        &hubs,
-    );
+}
+
+/// The peer links of the PHP mesh and the change stream as the PHP hub's rows
+/// (ARC-php-hub-rows-in-adapter), which a build with the Cargo feature `php-hub` wires.
+#[cfg(feature = "php-hub")]
+mod links {
+    use std::sync::Arc;
+
+    use imedge_adapter_compat::CompatRpc;
+    use imedge_adapter_rrd::RrdMetricStores;
+    use imedge_app::management::{ChangeStream, MetricStoreManagement};
+    use imedge_app::node::NodeInfo;
+    use imedge_app::targets::KnownTargets;
+
+    pub use crate::peer_links::{PeerLinks, listening};
+
+    use super::NodeError;
+    use crate::config::Config;
+
+    /// The port of the management port that calls other nodes over `links`.
+    pub fn port(links: &PeerLinks) -> Arc<dyn imedge_app::node::PeerLinks> {
+        links.port()
+    }
+
+    /// The peer links of the section [mesh], none without it.
+    pub fn open(config: &Config, info: &Arc<NodeInfo>) -> Result<Option<PeerLinks>, NodeError> {
+        crate::peer_links::open(config, info.clone()).map_err(NodeError::PeerLinks)
+    }
+
+    /// The compat RPC that shows the change stream `changes` as the PHP hub's rows.
+    pub fn with_hub_rows(
+        rpc: CompatRpc,
+        config: &Config,
+        changes: &Arc<ChangeStream>,
+    ) -> CompatRpc {
+        let view = Arc::new(crate::stream_view::HubEntries::new(
+            config.node.uuid,
+            changes.clone(),
+        ));
+        rpc.with_change_stream(changes.clone(), view)
+    }
+
+    /// Serves the change stream, the hub's targets, and the compat RPC over the node's peer
+    /// links, the methods only the node's own hubs may call to the peers it connects to itself.
+    pub fn serve(
+        config: &Config,
+        links: &PeerLinks,
+        changes: Arc<ChangeStream>,
+        known: &Arc<KnownTargets>,
+        compat: &Arc<CompatRpc>,
+        stores: &RrdMetricStores,
+    ) {
+        crate::peer_links::serve(
+            &links.mesh,
+            changes,
+            config.node.role.includes_edge().then(|| known.clone()),
+            compat,
+            &MetricStoreManagement::stores(stores),
+        );
+    }
+}
+
+/// No peer links and no change stream for a hub: a build without the Cargo feature `php-hub`
+/// has no mesh protocol, since the peer links of step 1 are those of the PHP mesh.
+/// `Config::load` has refused the section [mesh].
+#[cfg(not(feature = "php-hub"))]
+mod links {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use imedge_adapter_compat::CompatRpc;
+    use imedge_adapter_rrd::RrdMetricStores;
+    use imedge_app::management::ChangeStream;
+    use imedge_app::node::NodeInfo;
+    use imedge_app::targets::KnownTargets;
+
+    use super::NodeError;
+    use crate::config::Config;
+
+    /// Peer links, of which this build has none.
+    pub enum PeerLinks {}
+
+    impl PeerLinks {
+        pub fn run(self, _: &AtomicBool) {
+            match self {}
+        }
+    }
+
+    /// The port over the peer links, which never exist in this build.
+    pub fn port(links: &PeerLinks) -> Arc<dyn imedge_app::node::PeerLinks> {
+        match *links {}
+    }
+
+    /// No address: the node listens for no peer link.
+    pub fn listening(_: &Config) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// No peer link; the addresses of the section [node] draw a warning, as they do without
+    /// [mesh] in a build with the feature.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the signature of the build with the feature"
+    )]
+    pub fn open(config: &Config, _: &Arc<NodeInfo>) -> Result<Option<PeerLinks>, NodeError> {
+        if !config.node.listeners.is_empty() || !config.node.connections.is_empty() {
+            eprintln!(
+                "<4>imedge: built without the feature php-hub, the node opens and accepts no \
+                 peer link"
+            );
+        }
+        Ok(None)
+    }
+
+    /// The compat RPC as it is: it shows no change stream, as a node no hub knows shows none.
+    pub fn with_hub_rows(rpc: CompatRpc, _: &Config, _: &Arc<ChangeStream>) -> CompatRpc {
+        rpc
+    }
+
+    /// Serves nothing: there are no peer links in this build to serve over.
+    pub fn serve(
+        _: &Config,
+        links: &PeerLinks,
+        _: Arc<ChangeStream>,
+        _: &Arc<KnownTargets>,
+        _: &Arc<CompatRpc>,
+        _: &RrdMetricStores,
+    ) {
+        match *links {}
+    }
 }
 
 /// What follows a change of the hub's targets, the first targets included, before they are
@@ -288,14 +410,9 @@ fn snmp_targets(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(std::env::temp_dir, std::path::Path::to_path_buf);
-    let snmp = crate::snmp_targets::SnmpTargets::open(
-        dir,
-        state.clone(),
-        known.clone(),
-        inventory.clone(),
-        choice,
-    )
-    .map_err(NodeError::Snmp)?;
+    let snmp =
+        crate::snmp_targets::open(dir, state.clone(), known.clone(), inventory.clone(), choice)
+            .map_err(NodeError::Snmp)?;
     #[cfg(feature = "bench")]
     if let Some(bench) = &config.bench
         && let Some(credential) = bench.credential
@@ -317,7 +434,7 @@ fn snmp_targets(
 
 /// The SNMP targets of an edge node; a build without the edge role has none.
 #[cfg(feature = "edge")]
-type HubTargets = crate::snmp_targets::SnmpTargets;
+type HubTargets = crate::snmp_targets::HubTargets;
 #[cfg(not(feature = "edge"))]
 type HubTargets = std::convert::Infallible;
 
@@ -326,7 +443,7 @@ fn compat_rpc(rpc: CompatRpc, snmp: Option<&HubTargets>) -> CompatRpc {
     #[cfg(feature = "edge")]
     if let Some(snmp) = snmp {
         return rpc
-            .with_snmp(snmp.management.clone())
+            .with_snmp(snmp.targets.management.clone())
             .with_discovery(snmp.discovery.clone());
     }
     #[cfg(not(feature = "edge"))]
@@ -344,7 +461,11 @@ fn poll_hub_targets(
     stopping: &AtomicBool,
 ) {
     #[cfg(feature = "edge")]
-    snmp.run(queue, events, inventory, changed, stopping);
+    {
+        let report = |e: &std::io::Error| eprintln!("<4>imedge: the SNMP targets: {e}");
+        snmp.targets
+            .run(queue, events, inventory, changed, &report, stopping);
+    }
     #[cfg(not(feature = "edge"))]
     let _ = (snmp, queue, events, inventory, changed, stopping);
 }
@@ -462,7 +583,7 @@ pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, Nod
 
 /// Reports every `interval` what the node polled and stored since it started, a line to the
 /// journal where it changed, until the node stops: the measurements the queue dropped are
-/// counted there (DAT-metrics-stay-local §6).
+/// counted there (DAT-metrics-stay-local-sensor-excepted §6).
 fn report_stats<S: EventSink>(
     stores: &RrdMetricStores,
     queue: &MetricQueue,
@@ -607,6 +728,27 @@ mod tests {
     use super::*;
 
     // The review of ticket 31: a failed report of RRD files is tried again while the node runs.
+    // The benchmark judges a saturated node by poll_failures, which counted every skipped poll
+    // before a slot that falls behind was reported once.
+    #[test]
+    fn every_skipped_poll_counts_as_a_failure_in_the_stats() {
+        let sink = CountingSink {
+            inner: JournalEvents::new(Vec::new()),
+            polls: AtomicU64::new(0),
+            failures: AtomicU64::new(0),
+        };
+        sink.poll_failed(
+            "system-info",
+            &std::io::Error::other("the poll of slot 3 still runs"),
+        );
+        for _ in 0..359 {
+            sink.poll_skipped("system-info");
+        }
+        assert_eq!(sink.failures.load(Ordering::Relaxed), 360);
+        let journal = String::from_utf8(sink.inner.into_inner()).unwrap();
+        assert_eq!(journal.lines().count(), 1, "{journal}");
+    }
+
     #[test]
     fn a_task_runs_every_interval_until_the_node_stops() {
         let interval = Duration::from_millis(50);

@@ -1,7 +1,7 @@
 # OPS-rust-devcontainer-image: The Dev Container uses the Rust image of Dev Containers
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** .devcontainer/
 
@@ -50,5 +50,8 @@ processes inside it.
 
 ## Enforcement
 
-`scripts/check-devcontainer.sh` holds the socket, Feature, and git rules. A test of the build script
-asserts that `cargo`, `musl-gcc`, `rrdcached`, and `snmpsim-command-responder` are on the path.
+`scripts/check-devcontainer.sh` holds the socket, Feature, and git rules.
+
+**Not mechanically decidable:** the image and the packages of clauses 1 to 4 show only in a built
+container, and CI builds none. The review reads them in `.devcontainer/devcontainer.json` and
+`bench/setup.sh`. The review also holds clause 5.

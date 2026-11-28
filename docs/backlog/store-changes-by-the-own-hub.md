@@ -16,4 +16,6 @@ Two limits hold in step 1:
 - The PHP hub relays the calls of other PHP nodes as its own, so the rule does not stop them. The
   role checks at the call's origin in step 2 close that.
 
-**Where.** `HUBS_ONLY` and `serve_compat` in `crates/imedge-node/src/peer_links.rs`.
+**Where.** The class `Access::OwnHubs` of these methods in `STORE_METHODS` of
+`crates/imedge-adapter-compat/src/metrics.rs`, and `serve_compat` in
+`crates/imedge-node/src/peer_links.rs`, which reads it.

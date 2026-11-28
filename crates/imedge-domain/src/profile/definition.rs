@@ -34,11 +34,27 @@ pub struct ProfileDef {
     /// The recorded walks of real devices that confirm the profile.
     #[serde(default)]
     pub confirmed_by: Vec<String>,
+    /// What public sources say to the device checks until a walk of a real device answers them.
+    #[serde(default, rename = "provisional_answer")]
+    pub provisional_answers: Vec<ProvisionalAnswer>,
     /// The rules that match a target; the profile matches when one of them does.
     #[serde(default, rename = "match")]
     pub rules: Vec<RuleDef>,
     #[serde(default)]
     pub quirks: QuirksDef,
+}
+
+/// The provisional answer to one device check, from a public source: a vendor's MIB or
+/// documentation, or a public walk. A walk of a real device confirms or corrects it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvisionalAnswer {
+    /// The device check it answers, by its number in `device_checks`, from 1.
+    pub check: usize,
+    /// What the source says, or that no public source answers the check.
+    pub answer: String,
+    /// The source: a URL or a document and its section; for no answer, what was searched.
+    pub source: String,
 }
 
 /// A rule that matches a target by its sysObjectID and its sysDescr.
@@ -63,8 +79,16 @@ pub struct QuirksDef {
     pub timeout: Option<f64>,
     /// How an SNMPv1 or SNMPv2c request names an SNMP context: the community it sends, written
     /// with `{community}` and `{context}`, such as `{community}@{context}`. An SNMPv3 request
-    /// names the context in its context name.
+    /// names the context in its context name, unless `context_user` says otherwise.
     pub context: Option<String>,
+    /// Whether a node asks the SNMP contexts of a target over SNMPv1 and SNMPv2c too, with the
+    /// community of the rule `context`; without it, only an SNMPv3 request asks a context.
+    #[serde(default)]
+    pub context_over_community: bool,
+    /// How an SNMPv3 request names an SNMP context where the device takes it from the user name
+    /// rather than from the context name: the user it sends, written with `{user}` and
+    /// `{context}`, such as `{user}-{context}`. The request then names the default context.
+    pub context_user: Option<String>,
 }
 
 /// Why a profile was refused; it names the profile.
@@ -141,13 +165,13 @@ pub fn glob(pattern: &str, text: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
-/// Whether a context rule names the community and the context once each and nothing else in
-/// braces.
-fn context_rule(rule: &str) -> bool {
+/// Whether a context rule names `{name}` and the context once each and nothing else in braces.
+fn context_rule(rule: &str, name: &str) -> bool {
+    let placeholder = format!("{{{name}}}");
     let rest = rule
-        .replacen("{community}", "", 1)
+        .replacen(&placeholder, "", 1)
         .replacen("{context}", "", 1);
-    rule.matches("{community}").count() == 1
+    rule.matches(&placeholder).count() == 1
         && rule.matches("{context}").count() == 1
         && !rest.contains(['{', '}'])
 }
@@ -203,12 +227,40 @@ impl ProfileDef {
             return Err("a list of variants names no scenario".into());
         }
         self.check_quirks()?;
+        self.check_answers()?;
         if self.name != GENERIC && self.device_checks.is_empty() && self.confirmed_by.is_empty() {
             return Err(
                 "a profile that no recorded walk of a real device confirms names the device \
                  checks it still needs"
                     .into(),
             );
+        }
+        Ok(())
+    }
+
+    fn check_answers(&self) -> Result<(), String> {
+        let mut answered = Vec::new();
+        for answer in &self.provisional_answers {
+            if answer.check == 0 || answer.check > self.device_checks.len() {
+                return Err(format!(
+                    "a provisional answer names the device check {}, of {}",
+                    answer.check,
+                    self.device_checks.len()
+                ));
+            }
+            if answered.contains(&answer.check) {
+                return Err(format!(
+                    "the device check {} has two provisional answers",
+                    answer.check
+                ));
+            }
+            if answer.answer.trim().is_empty() || answer.source.trim().is_empty() {
+                return Err(format!(
+                    "the provisional answer to the device check {} needs its answer and source",
+                    answer.check
+                ));
+            }
+            answered.push(answer.check);
         }
         Ok(())
     }
@@ -232,10 +284,20 @@ impl ProfileDef {
             ));
         }
         if let Some(rule) = &quirks.context
-            && !context_rule(rule)
+            && !context_rule(rule, "community")
         {
             return Err(format!(
                 "the context rule `{rule}` names {{community}} and {{context}} once each"
+            ));
+        }
+        if quirks.context_over_community && quirks.context.is_none() {
+            return Err("context_over_community needs the context rule `context`".into());
+        }
+        if let Some(rule) = &quirks.context_user
+            && !context_rule(rule, "user")
+        {
+            return Err(format!(
+                "the context rule `{rule}` names {{user}} and {{context}} once each"
             ));
         }
         Ok(())

@@ -1,6 +1,7 @@
 //! The state store in redb against its port (DAT-embedded-store-replaces-redis): changes and
 //! their stream entries, reading forwards and backwards, the floor of the positions, and that no
 //! acknowledged change is lost when the process is killed during a write.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -276,6 +277,108 @@ fn the_oldest_entries_go_beyond_the_limit() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// The review of the branch, store S2: the stream knows up to where it lacks entries a reader
+// may not have read, those of the node it replaced and those a trim removed, but a hub's
+// position that moves the floor lacks none.
+// Verifies: OPS-edges-switch-one-by-one, DAT-embedded-store-replaces-redis
+#[test]
+fn the_stream_lacks_the_entries_of_the_replaced_node_and_those_a_trim_removed() {
+    let dir = dir("horizon");
+    let store = RedbStateStore::open(&dir.join("state.redb"))
+        .unwrap()
+        .keeping(50);
+    assert_eq!(store.horizon().unwrap(), StreamPosition::ZERO);
+    let hub = StreamPosition {
+        ms: now_ms() - 60_000,
+        seq: 3,
+    };
+    store.start_above(hub).unwrap();
+    assert_eq!(
+        store.horizon().unwrap(),
+        StreamPosition::ZERO,
+        "a hub's floor"
+    );
+    let replaced = StreamPosition {
+        ms: now_ms() - 30_000,
+        seq: 9,
+    };
+    assert_eq!(store.start_above_lacking(replaced).unwrap(), replaced);
+    assert_eq!(store.horizon().unwrap(), replaced);
+    // An earlier position moves neither.
+    assert_eq!(store.start_above_lacking(hub).unwrap(), replaced);
+    assert_eq!(store.horizon().unwrap(), replaced);
+
+    let target = Uuid::from_u128(1);
+    let mut written = Vec::new();
+    for i in 0..60 {
+        let state = if i % 2 == 0 { "up" } else { "down" };
+        let changes = store
+            .apply(&walk(target, vec![interface(1, state)]))
+            .unwrap();
+        written.push(changes[0].position);
+    }
+    assert!(written[0] > replaced);
+    let kept = store.after(StreamPosition::ZERO, 1_000).unwrap();
+    let first = written.iter().position(|p| *p == kept[0].position).unwrap();
+    assert!(first > 0, "the trim removed entries");
+    assert_eq!(store.horizon().unwrap(), written[first - 1]);
+
+    // A position far ahead starts the stream a minute ahead of the clock at most, and says so;
+    // the horizon stops there too, since the stream holds every entry above its floor, so that
+    // a hub reading this node's entries between the floor and that position is warned of none.
+    let before = now_ms();
+    let started = store.start_above_lacking(StreamPosition::MAX).unwrap();
+    assert!(
+        started.ms <= before + imedge_adapter_store::FLOOR_AHEAD_MS + 1_000,
+        "{started}"
+    );
+    assert_eq!(store.horizon().unwrap(), started);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Ticket 37: a trim keeps the entries of the node's own records, the definitions of RRD files,
+// which are written once and named by every later file, so that a reader of the stream from its
+// start finds them before those files; every other old entry goes.
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn a_trim_keeps_the_entries_of_the_definitions() {
+    let dir = dir("trim-definitions");
+    let store = RedbStateStore::open(&dir.join("state.redb"))
+        .unwrap()
+        .keeping(50);
+    let definition = InventoryRecord {
+        kind: "data_source_list".into(),
+        key: vec![("definition".into(), FieldValue::Text("ds".into()))],
+        fields: vec![],
+    };
+    let definitions = RecordUpdate {
+        target: imedge_domain::metric_file::DEFINITIONS,
+        scenario: imedge_domain::metric_file::DEFINITIONS,
+        records: vec![definition],
+        complete: Vec::new(),
+        removed: Vec::new(),
+    };
+    let first = store.apply(&definitions).unwrap()[0].position;
+    let target = Uuid::from_u128(1);
+    for i in 0..200 {
+        let state = if i % 2 == 0 { "up" } else { "down" };
+        store
+            .apply(&walk(target, vec![interface(1, state)]))
+            .unwrap();
+    }
+    let kept = store.after(StreamPosition::ZERO, 1_000).unwrap();
+    assert!(kept.len() <= 52, "{}", kept.len());
+    assert_eq!(kept[0].position, first, "the definition stays first");
+    assert_eq!(kept[0].target, imedge_domain::metric_file::DEFINITIONS);
+    assert!(kept[1..].iter().all(|c| c.target == target));
+    assert_eq!(
+        kept.last(),
+        store.before(StreamPosition::MAX, 1).unwrap().first(),
+        "the newest entries stay"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The writer of `no_acknowledged_change_is_lost_when_the_process_is_killed`: run as a process of
 /// its own, it applies polls with a new record each and prints the position of each change once
 /// `apply` returned it.
@@ -408,6 +511,57 @@ fn adopted_records_write_no_entry_and_a_later_update_compares_with_them() {
         actions(&changes),
         [(ChangeAction::Update, 1), (ChangeAction::Delete, 2)]
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Ticket 37: records adopted unconfirmed, the rows of a PHP node the hub holds, write no entry;
+// a poll that yields one confirms it, even unchanged, and updates it where it changed; a
+// complete type deletes none that stays unconfirmed; delete_unconfirmed deletes those of the
+// target alone, each with its entry, also after the store is opened again.
+// Verifies: DAT-embedded-store-replaces-redis
+#[test]
+fn unconfirmed_records_stay_until_they_are_confirmed_or_deleted() {
+    let dir = dir("unconfirmed");
+    let path = dir.join("state.redb");
+    let (target, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    {
+        let store = RedbStateStore::open(&path).unwrap();
+        for t in [target, other] {
+            let mut adopted = walk(
+                t,
+                vec![interface(1, "up"), interface(2, "up"), interface(3, "up")],
+            );
+            adopted.complete.clear();
+            store.adopt_unconfirmed(&adopted).unwrap();
+        }
+        assert!(store.after(StreamPosition::ZERO, 10).unwrap().is_empty());
+        let changes = store
+            .apply(&walk(
+                target,
+                vec![interface(1, "down"), interface(2, "up")],
+            ))
+            .unwrap();
+        assert_eq!(actions(&changes), [(ChangeAction::Update, 1)]);
+    }
+    let store = RedbStateStore::open(&path).unwrap();
+    let deleted = store.delete_unconfirmed(target).unwrap();
+    assert_eq!(actions(&deleted), [(ChangeAction::Delete, 3)]);
+    assert!(deleted.iter().all(|c| c.target == target));
+    assert!(store.delete_unconfirmed(target).unwrap().is_empty());
+    // Confirmed, interface 2 goes as any record of a complete type does.
+    let changes = store
+        .apply(&walk(target, vec![interface(1, "down")]))
+        .unwrap();
+    assert_eq!(actions(&changes), [(ChangeAction::Delete, 2)]);
+    // The other target's records stay unconfirmed until its own deletion.
+    let key = interface(3, "up").key;
+    assert!(
+        store
+            .record(other, "interface_status", STATUS, &key)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(store.delete_unconfirmed(other).unwrap().len(), 3);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -2,13 +2,16 @@
 //! one command per line, and an answer whose first line starts with a count. A negative count
 //! is an error with its message; otherwise the count of lines that follow.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
 /// How long the client waits for an answer.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// The most bytes of a line of an answer, its end of line included. rrdcached answers with a
+/// count and a message, or with a file name or a statistic per line.
+const LINE_AT_MOST: usize = 64 * 1024;
 
 /// What rrdcached answered to a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,15 +94,34 @@ impl RrdCached {
     }
 
     fn line(&mut self) -> io::Result<String> {
-        let mut line = String::new();
-        if self.reader.read_line(&mut line)? == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "rrdcached closed the connection",
-            ));
-        }
-        Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+        read_line(&mut self.reader)
     }
+}
+
+/// Reads one line of an answer, of at most [`LINE_AT_MOST`] bytes, without its end of line.
+fn read_line(reader: &mut impl BufRead) -> io::Result<String> {
+    let mut line = String::new();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "bounded by LINE_AT_MOST through take"
+    )]
+    let read = reader
+        .by_ref()
+        .take(LINE_AT_MOST as u64)
+        .read_line(&mut line)?;
+    if read == LINE_AT_MOST && !line.ends_with('\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("rrdcached answered a line longer than {LINE_AT_MOST} bytes"),
+        ));
+    }
+    if read == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "rrdcached closed the connection",
+        ));
+    }
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 fn check_line(line: &str) -> io::Result<()> {
@@ -122,4 +144,23 @@ fn bad(line: &str) -> io::Error {
 /// A file name as rrdcached reads it in a command: a space is escaped.
 pub fn escape(filename: &str) -> String {
     filename.replace(' ', "\\ ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Revision 2026-11-26, ticket 04: a line of an answer holds LINE_AT_MOST bytes at most, its
+    // end of line included; one byte more is refused, not read on.
+    #[test]
+    fn a_line_of_an_answer_is_bounded() {
+        let at_most = format!("{}\n", "a".repeat(LINE_AT_MOST - 1));
+        assert_eq!(
+            read_line(&mut at_most.as_bytes()).unwrap(),
+            "a".repeat(LINE_AT_MOST - 1)
+        );
+        let beyond = format!("{}\n", "a".repeat(LINE_AT_MOST));
+        let error = read_line(&mut beyond.as_bytes()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+    }
 }

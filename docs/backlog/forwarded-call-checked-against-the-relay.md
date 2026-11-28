@@ -10,8 +10,9 @@ call authorised at its origin.
 
 **Where.** `crates/imedge-adapter-php-hub/src/link.rs` (`Mesh::pass_on`, `Methods::dispatch`).
 
-**The methods of the node's own hubs.** The same holds for `HUBS_ONLY` of
-`crates/imedge-node/src/peer_links.rs` and for the hub's `snmp.setCredentials` and
+**The methods of the node's own hubs.** The same holds for the methods of
+the class `Access::OwnHubs`, which the adapters declare and `crates/imedge-node/src/peer_links.rs`
+enforces for the compat RPC, and for the hub's `snmp.setCredentials` and
 `snmp.setKnownTargets`: a call that another peer of the PHP hub sends through the hub arrives
 from the hub, one of `[mesh.peers]`, and passes. Since ticket 12 these methods include
 `snmp.scanRanges`, `snmp.triggerScenario`, `snmp.stopDiscoveryJob`, and

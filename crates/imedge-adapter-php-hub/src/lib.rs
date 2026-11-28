@@ -5,16 +5,21 @@
 //! change stream with these entries (§5); `mesh` holds the routing messages and the peer types of
 //! the PHP mesh (§3); `link` holds the node's peer links in that mesh and routes over them (§3);
 //! `trust` holds the trust in the hub's CA and the transition mode for its certificates (§4);
-//! `php_node` reads what the migration of a PHP edge node takes over from it; `compare` holds
+//! `php_node` reads what the migration of a PHP edge node takes over from it, and `rows` takes the
+//! rows it wrote to the hub back into records; `compare` holds
 //! the rows the hub wrote and the RRD files of a PHP and a Rust edge node against each other in
-//! the shadow operation, for the program `imedge-shadow-compare`.
+//! the shadow operation, for the program `imedge-shadow-compare`; `hub_db` reads the hub's
+//! database through the `mysql` client, for that program and for the migration.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::fmt::Write as _;
 
 pub mod compare;
+pub mod hub_db;
 pub mod link;
 pub mod mesh;
 pub mod php_node;
+pub mod rows;
 pub mod stream;
 pub mod targets;
 pub mod trust;
@@ -230,15 +235,19 @@ impl Translation {
     /// The entry of a change of the node's change stream, as the PHP node writes it: a create
     /// with the full row, an update with the columns that changed, a column that disappeared as
     /// null, and every key property, and a delete with the key alone. None for a record withheld
-    /// from the hub, and for an update that changes no column of the hub's row.
+    /// from the hub, and for an update that changes no column of the hub's row. An update of a
+    /// record that held its key alone, such as a row of a PHP node taken back without its
+    /// values ([`rows`]), sends every column, since the hub's row may hold any value.
     pub fn entry(&self, node: Uuid, change: &Change) -> Option<Entry> {
         match (change.action, &change.previous, &change.record) {
             (ChangeAction::Create, _, Some(record)) => self.create(node, change.target, record),
             (ChangeAction::Update, Some(previous), Some(record)) => {
                 let (table, row) = self.row(node, change.target, record)?;
                 let (_, before) = self.row(node, change.target, previous)?;
+                let unknown = previous.fields.is_empty();
                 let differs = |column: &str, value: &Json| {
-                    before.iter().find(|(c, _)| *c == column).map(|(_, v)| v) != Some(value)
+                    unknown
+                        || before.iter().find(|(c, _)| *c == column).map(|(_, v)| v) != Some(value)
                 };
                 if !row.iter().any(|(c, v)| differs(c, v)) {
                     return None;
@@ -458,6 +467,41 @@ mod tests {
             object(&row),
             "{\"a\":\"Zürich/4 \\\"x\\\"\\u0000\",\"b\":\"😀\",\"c\":null}"
         );
+    }
+
+    // Ticket 37: the first update of a record that held its key alone, such as a row of a PHP
+    // node taken back without its values, sends every column of the row, so that the hub's row
+    // holds the new values whatever it held.
+    // Verifies: ARC-php-hub-rows-in-adapter
+    #[test]
+    fn an_update_of_a_record_that_held_its_key_alone_sends_every_column() {
+        let key = vec![("if_index".to_owned(), FieldValue::Integer(2))];
+        let record = |fields| InventoryRecord {
+            kind: "interface_status".into(),
+            key: key.clone(),
+            fields,
+        };
+        let now = record(vec![("oper_status".into(), FieldValue::Text("up".into()))]);
+        let change = |previous| Change {
+            position: imedge_domain::StreamPosition { ms: 1, seq: 1 },
+            target: Uuid::nil(),
+            action: ChangeAction::Update,
+            previous: Some(previous),
+            record: Some(now.clone()),
+        };
+        let translation = Translation::php_hub();
+        let full = translation
+            .entry(Uuid::nil(), &change(record(Vec::new())))
+            .unwrap();
+        let row = translation.create(Uuid::nil(), Uuid::nil(), &now).unwrap();
+        assert_eq!(full.value, row.value, "every column, the nulls included");
+        assert_eq!(full.checksum, row.checksum);
+        let with = record(vec![(
+            "connector_present".into(),
+            FieldValue::Boolean(true),
+        )]);
+        let partial = translation.entry(Uuid::nil(), &change(with)).unwrap();
+        assert_ne!(partial.value, row.value, "only what changed");
     }
 
     #[test]

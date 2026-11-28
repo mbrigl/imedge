@@ -3,6 +3,13 @@
 # 12356 is IANA's number of Fortinet. A v2c community names a VDOM as community-vdom, as a
 # Fortinet knowledge base article on SNMP in VDOMs shows (https://community.fortinet.com/t5/
 # FortiGate/Technical-Tip-SNMP-monitoring-of-BGP-and-OSPF-neighbors-in/ta-p/192879).
+# Ticket 34, on public sources only until ticket 27: over SNMPv3 FortiOS takes the VDOM from a
+# suffix of the user name, user-VDOM, in the default context, as Fortinet's technical tip shows
+# (https://community.fortinet.com/fortigate-3/
+# technical-tip-snmpv3-monitoring-of-bgp-ospf-in-multiple-vdoms-103643), not from the context name
+# (provisional answer 4); the profile no longer names a VDOM by the context name, for which no
+# source speaks. Since both tips document the rules for VDOMs, the node asks the VDOMs over SNMPv2c
+# as well as over SNMPv3.
 name = "fortinet-fortios"
 scenarios = [
   "system-info",
@@ -31,3 +38,28 @@ sys_object_id = ["1.3.6.1.4.1.12356.101.1"]
 
 [quirks]
 context = "{community}-{context}"
+context_over_community = true
+context_user = "{user}-{context}"
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: yes per Fortinet's MIB. FORTINET-FORTIGATE-MIB (LAST-UPDATED 2024-02-29): fgSystemInfo = fnFortiGateMib.4.1 = 1.3.6.1.4.1.12356.101.4.1; fgSysCpuUsage { fgSystemInfo 3 } Gauge32 0..100, fgSysMemUsage { 4 } Gauge32 0..100, fgSysSesCount { 8 } Gauge32 'Number of active sessions'. These match the scenario's OIDs. Capture confirms values on a real unit."
+source = "https://raw.githubusercontent.com/netdisco/netdisco-mibs/master/fortinet/fortinet-fortigate-mib.mib (lines 1011-1083); DataDog fortinet-fortigate.snmprec (Gauge32 rows at 101.4.1.3/.4/.8)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: partly answered. Since 7.2.8 / 7.4.4, config system snmp sysinfo has append-index (enable/disable) to append the VDOM or interface index 'in some RFC tables'; the only tables named are ipAddrTable, BGP and OSPF. Default: disabled after upgrade from before 7.2, enabled after upgrade from 7.2.x. No source names IF-MIB or ENTITY-MIB as affected. Capture ifTable/ifXTable/ENTITY-MIB with append-index on and off."
+source = "https://docs.fortinet.com/document/fortigate/7.2.0/new-features/742119/enabling-the-index-extension-7-2-8 (ipAddrTable example); https://community.fortinet.com/t5/FortiGate/Technical-Tip-Enable-SNMP-index-extension/ta-p/326675 (versions, defaults); https://community.fortinet.com/t5/FortiGate/Technical-Tip-SNMP-monitoring-of-BGP-and-OSPF-neighbors-in/ta-p/192879 (BGP, OSPF)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: a known risk. Fortinet documents 'random failures where FortiGate returns No Such Instance ... for some VDOMs' on 7.2.x/7.4.x/7.6.x (BGP4-MIB), fixed by set append-index enable; with append-index enabled and VDOMs disabled, walks return noSuchInstance. Empty IF-MIB tables also occur when community and polled interface sit in different VDOMs. Nothing names the tables this profile reads. Capture on a multi-VDOM unit."
+source = "https://community.fortinet.com/t5/FortiGate/Troubleshoting-Tip-SNMP-BGP-Neighbor-Status-Query-Failure-in/ta-p/388774 (random No Such Instance, versions, fix); https://community.fortinet.com/t5/FortiGate/Technical-Tip-Enable-SNMP-index-extension/ta-p/326675 (noSuchInstance with VDOMs disabled); Fortinet KB 222408 on Zabbix interface utilization (search excerpt only)"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: fgVdTable part confirmed, context part contradicted. MIB: fgVdEntry INDEX { fgVdEntIndex }, fgVdEntName { fgVdEntry 2 } DisplayString = 1.3.6.1.4.1.12356.101.3.2.1.1.2. v2c community-vdom is confirmed (KB 192879). But for SNMPv3 Fortinet selects the VDOM by a username suffix (user-VDOM), not by context name; no source shows a v3 context name. Capture a v3 query with -n vdom."
+source = "https://raw.githubusercontent.com/netdisco/netdisco-mibs/master/fortinet/fortinet-fortigate-mib.mib (fgVdTable lines 858-901); https://community.fortinet.com/fortigate-3/technical-tip-snmpv3-monitoring-of-bgp-ospf-in-multiple-vdoms-103643 (snmpwalk -v3 -u user-LAB); https://community.fortinet.com/t5/FortiGate/Technical-Tip-How-to-perform-queries-using-SNMPv3-to-non/ta-p/335112 (7.6.0 non-mgmt-vdom-query, no context name)"

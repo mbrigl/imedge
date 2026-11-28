@@ -14,8 +14,8 @@ User=imedge
 Group=imedge
 SyslogIdentifier=imedge
 TimeoutStopSec=30
-# The node starts an rrdcached for each metric store, which outlives it when the node exits
-# (docs/backlog/node-stop-leaves-its-rrdcached.md); control-group stops it with the node.
+# The node starts an rrdcached for each metric store and stops it as it stops; should the node
+# die without stopping it, control-group stops it with the node all the same.
 KillMode=control-group
 Restart=on-failure
 RestartSec=30

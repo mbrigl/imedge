@@ -6,26 +6,28 @@
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::streamDbChanges`, its answer of
 //! Redis's `XREAD COUNT 10000`, and its errors.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use imedge_app::management::ChangeStream;
-use imedge_app::peer::PeerIdentity;
-use imedge_domain::{Change, StreamPosition};
-use imedge_wire::jsonrpc::{Request, Response};
+use imedge_app::peer::{Access, PeerIdentity};
+use imedge_domain::{Change, StreamId, StreamPosition};
+use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::Translation;
-use crate::link::{METHOD_FAILED, Namespace};
+use crate::link::{Namespace, listed};
 
 /// The method the hub calls.
 pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
 
+/// The method of the change stream with its access class: every peer of the peer role reads the
+/// stream, and only the node's own hubs move its floor (`StreamMethods::call_from`).
+pub const METHODS: &[(&str, Access)] = &[(STREAM_DB_CHANGES, Access::PeerRole)];
+
 /// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`.
 pub const ENTRIES_AT_MOST: usize = 10_000;
-
-/// Redis's error for a position it cannot read, which the PHP node passes on.
-const INVALID_POSITION: &str = "ERR Invalid stream ID specified as stream command argument";
 
 /// The handler of `node.streamDbChanges` for the node `node`.
 pub struct StreamMethods {
@@ -42,6 +44,9 @@ pub struct StreamMethods {
     hubs: Vec<Uuid>,
     /// The newest change the last search for the last entry saw, and the entry it found.
     seen: Mutex<Option<Last>>,
+    /// The horizon each of the node's own hubs was warned of, once, for asking below it; one
+    /// for each of `hubs` at most.
+    warned: Mutex<HashMap<Uuid, StreamPosition>>,
 }
 
 /// The newest change a search for the last entry saw, and the entry it found.
@@ -58,6 +63,7 @@ impl StreamMethods {
             floor: Mutex::new(StreamPosition::ZERO),
             hubs,
             seen: Mutex::new(None),
+            warned: Mutex::new(HashMap::new()),
         }
     }
 
@@ -69,18 +75,22 @@ impl StreamMethods {
     /// # Errors
     /// The text of the error the hub gets: a position Redis cannot read, or a failed read.
     pub fn changes_after(&self, position: &str, moves_floor: bool) -> Result<Value, String> {
-        let entries = match position {
+        let entries = match position.parse() {
             // Redis's XREAD with `$` waits for an entry newer than the last; the PHP node waits
             // 1 ms, so it finds none.
-            "$" => Vec::new(),
-            "+" => self
+            Ok(StreamId::New) => Vec::new(),
+            Ok(StreamId::Last) => self
                 .last()
                 .map_err(|e| e.to_string())?
                 .into_iter()
                 .collect(),
-            text => {
-                let position: StreamPosition =
-                    text.parse().map_err(|_| INVALID_POSITION.to_owned())?;
+            Ok(StreamId::First) | Err(_) => return Err(INVALID_POSITION.to_owned()),
+            // As Redis's XREAD, an ID without a sequence number takes the first of its millisecond.
+            Ok(StreamId::At { ms, seq }) => {
+                let position = StreamPosition {
+                    ms,
+                    seq: seq.unwrap_or(0),
+                };
                 if moves_floor {
                     self.start_above(position).map_err(|e| e.to_string())?;
                 }
@@ -149,10 +159,11 @@ impl StreamMethods {
     fn last(&self) -> std::io::Result<Option<(StreamPosition, Vec<String>)>> {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut known, mut kept) = seen.clone().unwrap_or((StreamPosition::ZERO, None));
-        // A trim of the stream past the newest change the last search saw drops what it knew.
-        if known > StreamPosition::ZERO {
-            let oldest = self.stream.forwards(StreamPosition::ZERO, 1)?;
-            if oldest.first().is_none_or(|c| c.position > known) {
+        // A trim of the stream that removed the entry the last search found drops what it knew.
+        // The oldest entry tells nothing, since the trim keeps the definitions of RRD files.
+        if let Some((position, _)) = &kept {
+            let at = self.stream.backwards(*position, 1)?;
+            if at.first().is_none_or(|c| c.position != *position) {
                 (known, kept) = (StreamPosition::ZERO, None);
             }
         }
@@ -189,8 +200,45 @@ impl StreamMethods {
         Ok(())
     }
 
+    /// The warning for the node's own hub `hub` asking from `position` below the horizon of the
+    /// stream, up to which the stream lacks entries: those of the node this one replaced, or
+    /// those a trim removed. The hub misses the entries in between. Each hub is warned once for
+    /// each horizon, not on each call it repeats every 2 seconds; none for a position at or above
+    /// the horizon, or for `$` and `+`.
+    fn gap(&self, hub: Uuid, position: &str) -> std::io::Result<Option<String>> {
+        let Ok(StreamId::At { ms, seq }) = position.parse() else {
+            return Ok(None);
+        };
+        let asked = StreamPosition {
+            ms,
+            seq: seq.unwrap_or(0),
+        };
+        let horizon = self.stream.horizon()?;
+        if asked >= horizon {
+            return Ok(None);
+        }
+        let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
+        if warned.insert(hub, horizon) == Some(horizon) {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "the hub {hub} asks for the change stream from {asked}, below {horizon}, up to which \
+             the stream lacks entries, those of the PHP node this node replaced or those a trim \
+             removed; the hub misses the entries in between"
+        )))
+    }
+
     fn passed(&self) -> std::sync::MutexGuard<'_, Option<(StreamPosition, StreamPosition)>> {
         self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The parameter `position` of a call of `node.streamDbChanges`, by position or by name.
+fn position(request: &Request) -> Option<&Value> {
+    match &request.params {
+        Value::Array(params) => params.first(),
+        Value::Object(params) => params.get("position"),
+        _ => None,
     }
 }
 
@@ -207,8 +255,8 @@ fn preceding(position: StreamPosition) -> Option<StreamPosition> {
 }
 
 impl Namespace for StreamMethods {
-    fn methods(&self) -> Vec<String> {
-        vec![STREAM_DB_CHANGES.to_owned()]
+    fn methods(&self) -> Vec<(String, Access)> {
+        listed(METHODS)
     }
 
     /// A call of an unknown peer: its position moves no floor.
@@ -219,18 +267,26 @@ impl Namespace for StreamMethods {
     /// A call of `peer`, whose position moves the floor only where it is one of the node's own
     /// hubs, so that no other peer can make the stream skip ahead.
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        self.answer(request, self.hubs.contains(&peer.node))
+        let own = self.hubs.contains(&peer.node);
+        let asked = match position(request) {
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(Value::Number(n)) => Some(n.to_string()),
+            _ => None,
+        };
+        if own && let Some(asked) = asked {
+            match self.gap(peer.node, &asked) {
+                Ok(Some(warning)) => eprintln!("<4>imedge: {warning}"),
+                Ok(None) => {}
+                Err(e) => eprintln!("<4>imedge: the horizon of the change stream: {e}"),
+            }
+        }
+        self.answer(request, own)
     }
 }
 
 impl StreamMethods {
     fn answer(&self, request: &Request, moves_floor: bool) -> Response {
-        let position = match &request.params {
-            Value::Array(params) => params.first(),
-            Value::Object(params) => params.get("position"),
-            _ => None,
-        };
-        let position = match position {
+        let position = match position(request) {
             Some(Value::String(text)) => text.clone(),
             Some(Value::Number(n)) => n.to_string(),
             Some(_) => return request.fail(METHOD_FAILED, INVALID_POSITION),
@@ -267,6 +323,8 @@ mod tests {
     struct Stream {
         changes: Mutex<Vec<Change>>,
         floors: Mutex<Vec<StreamPosition>>,
+        /// The position up to which the stream lacks entries.
+        horizon: Mutex<StreamPosition>,
         /// How many changes `before` returned.
         read: std::sync::atomic::AtomicUsize,
     }
@@ -313,6 +371,9 @@ mod tests {
         fn start_above(&self, position: StreamPosition) -> io::Result<()> {
             self.floors.lock().unwrap().push(position);
             Ok(())
+        }
+        fn horizon(&self) -> io::Result<StreamPosition> {
+            Ok(*self.horizon.lock().unwrap())
         }
     }
 
@@ -467,6 +528,83 @@ mod tests {
         assert_eq!(call(&methods, json!(["$"]))["result"], Value::Null);
     }
 
+    /// A physical entity whose every text the ENTITY-MIB allows fills its whole size with `c`:
+    /// the widest row of the PHP hub's tables a target sends.
+    fn widest(index: i128, c: char) -> InventoryRecord {
+        let text = |size: usize| FieldValue::Text(std::iter::repeat_n(c, size).collect());
+        let mut fields: Vec<(String, FieldValue)> = [
+            "description",
+            "name",
+            "hardware_revision",
+            "firmware_revision",
+            "software_revision",
+            "manufacturer",
+            "model_name",
+        ]
+        .into_iter()
+        .map(|field| (field.to_owned(), text(255)))
+        .collect();
+        fields.extend(
+            ["serial_number", "alias", "asset_id"]
+                .into_iter()
+                .map(|field| (field.to_owned(), text(32))),
+        );
+        fields.extend([
+            (
+                "parent_index".to_owned(),
+                FieldValue::Integer(i128::from(i32::MAX)),
+            ),
+            ("class".to_owned(), FieldValue::Integer(10)),
+            (
+                "relative_position".to_owned(),
+                FieldValue::Integer(i128::from(i32::MAX)),
+            ),
+            ("field_replaceable".to_owned(), FieldValue::Boolean(true)),
+        ]);
+        InventoryRecord {
+            kind: "physical_entity".into(),
+            key: vec![("entity_index".into(), FieldValue::Integer(index))],
+            fields,
+        }
+    }
+
+    // The largest answer of the change stream with text: 10,000 entries of the widest row, each
+    // text of printable ASCII at its full size, 25 MB as the peer link sends it, passes the
+    // bound of a peer link's frames, with a margin of two at least.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn the_largest_answer_passes_the_bound_of_a_frame() {
+        use imedge_wire::jsonrpc::Message;
+        use imedge_wire::netstring::{frame, locate_at_most};
+
+        let changes: Vec<Change> = (0..ENTRIES_AT_MOST as u64)
+            .map(|i| change(i, ChangeAction::Create, None, Some(widest(i.into(), 'x'))))
+            .collect();
+        let (answering, _) = methods(changes);
+        let request = Request::new(1, STREAM_DB_CHANGES, json!(["0-0"]));
+        let peer = PeerIdentity {
+            node: HUB,
+            roles: imedge_app::peer::Roles::of(&[imedge_app::peer::Role::Peer]),
+        };
+        let response = answering.call_from(&peer, &request);
+        let entries = response.outcome.as_ref().unwrap()[1]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(entries, ENTRIES_AT_MOST);
+        let payload = Message::Response(response).to_bytes();
+        assert!(
+            payload.len() * 2 <= crate::link::FRAME_AT_MOST,
+            "{} bytes",
+            payload.len()
+        );
+        let framed = frame(&payload);
+        let (range, end) = locate_at_most(&framed, crate::link::FRAME_AT_MOST)
+            .unwrap()
+            .unwrap();
+        assert_eq!((&framed[range], end), (&payload[..], framed.len()));
+    }
+
     // Verifies: API-mixed-operation-compatible
     #[test]
     fn an_empty_stream_and_one_of_withheld_records_answer_null() {
@@ -526,6 +664,34 @@ mod tests {
         assert_eq!(call(&methods, json!(["+"]))["result"], Value::Null);
     }
 
+    // The review of ticket 37: the trim keeps the oldest entries where they are definitions of
+    // RRD files, so a trim is found by the entry the last search found, not by the oldest one.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn the_last_entry_is_searched_anew_once_a_trim_removed_it_behind_a_kept_entry() {
+        let derived = Uuid::from_u128(0xde);
+        let mut changes = vec![
+            Change {
+                target: derived,
+                ..change(0, ChangeAction::Create, None, Some(health("reachable")))
+            },
+            change(1, ChangeAction::Create, None, Some(health("reachable"))),
+        ];
+        changes.extend((2..30).map(|i| Change {
+            target: derived,
+            ..change(i, ChangeAction::Create, None, Some(storage(i.into())))
+        }));
+        let (methods, stream) = methods(changes);
+        assert_eq!(call(&methods, json!(["+"]))["result"][1][0][0], "1000-1");
+        // Trimmed past the entry found; the oldest entry stays, as a definition would.
+        stream
+            .changes
+            .lock()
+            .unwrap()
+            .retain(|c| c.position.seq != 1);
+        assert_eq!(call(&methods, json!(["+"]))["result"], Value::Null);
+    }
+
     // Verifies: API-mixed-operation-compatible
     #[test]
     fn the_stream_starts_above_the_position_the_nodes_own_hub_asks_from() {
@@ -554,6 +720,38 @@ mod tests {
         let request = Request::new(1, STREAM_DB_CHANGES, json!([max]));
         methods.call(&request);
         assert_eq!(stream.floors.lock().unwrap().len(), 1);
+    }
+
+    // The review of the branch, store S2: the node's own hub that asks from below the horizon,
+    // as after a migration that started the stream above the hub's position or after a trim
+    // past it, misses entries; the node says so once for each hub and horizon, not on each of
+    // the calls that follow every 2 seconds.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn the_own_hub_that_asks_from_below_the_horizon_is_warned_of_once() {
+        let (methods, stream) = methods(vec![]);
+        assert_eq!(
+            methods.gap(HUB, "0-0").unwrap(),
+            None,
+            "the stream lacks none"
+        );
+        *stream.horizon.lock().unwrap() = StreamPosition { ms: 1_000, seq: 5 };
+        let warning = methods.gap(HUB, "1000-2").unwrap().unwrap();
+        assert!(
+            warning.contains(&HUB.to_string())
+                && warning.contains("1000-2")
+                && warning.contains("1000-5"),
+            "{warning}"
+        );
+        assert_eq!(methods.gap(HUB, "1000-2").unwrap(), None, "said once");
+        assert_eq!(methods.gap(HUB, "1000-5").unwrap(), None, "at the horizon");
+        assert_eq!(methods.gap(HUB, "$").unwrap(), None);
+        let other = Uuid::from_u128(0x40c);
+        assert!(methods.gap(other, "999").unwrap().is_some(), "another hub");
+        // A trim past the hub's position is a new gap.
+        *stream.horizon.lock().unwrap() = StreamPosition { ms: 2_000, seq: 0 };
+        let warning = methods.gap(HUB, "1000-6").unwrap().unwrap();
+        assert!(warning.contains("2000-0"), "{warning}");
     }
 
     // Verifies: API-mixed-operation-compatible

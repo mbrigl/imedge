@@ -8,6 +8,8 @@
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespaces `node`,
 //! `metrics`, `rrd`, and `metricStore`, the routing of a request by its target, and the worker
 //! processes a node names in its routing answer.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -28,10 +30,12 @@ use imedge_app::peer::{PeerIdentity, Role, Roles};
 use imedge_contract_tests::case::{Suite, default_dir};
 use imedge_contract_tests::run;
 use imedge_domain::{NodeIdentity, NodeRole};
-use imedge_node::peer_links::serve_compat;
+use imedge_node::peer_links::serve;
 use imedge_node::stream_view::HubEntries;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+mod frozen;
 
 const EDGE: Uuid = Uuid::from_u128(0xe1e1_e1e1_e1e1_4e1e_8e1e_e1e1_e1e1_e1e1);
 const HUB: Uuid = Uuid::from_u128(0xa0a0_a0a0_a0a0_4a0a_8a0a_a0a0_a0a0_a0a0);
@@ -154,12 +158,12 @@ fn info(uuid: Uuid, name: &str) -> Arc<NodeInfo> {
     })
 }
 
-fn mesh(myself: Uuid, name: &str) -> Mesh {
+fn mesh(myself: Uuid, name: &str, hubs: &[Uuid]) -> Mesh {
     Mesh::new(MeshSettings {
         myself,
         tls: None,
         policy: TransitionMode::new(true),
-        methods: Methods::for_node(info(myself, name)),
+        methods: Methods::for_node(info(myself, name)).with_own_hubs(hubs.iter().copied()),
     })
 }
 
@@ -168,6 +172,7 @@ fn mesh(myself: Uuid, name: &str) -> Mesh {
 /// meshes runs on a thread of its own until the pair is dropped.
 struct Linked {
     hub: Arc<CompatRpc>,
+    edge: Mesh,
     port: Arc<MeshPeerLinks>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     driver: Option<thread::JoinHandle<()>>,
@@ -191,7 +196,7 @@ fn linked_as(roles: &[Role], hubs: &[Uuid], changes: Option<Arc<ChangeStream>>) 
         .enable_all()
         .build()
         .unwrap();
-    let (edge, hub) = (mesh(EDGE, "edge"), mesh(HUB, "hub"));
+    let (edge, hub) = (mesh(EDGE, "edge", hubs), mesh(HUB, "hub", &[]));
     let edge_links: Arc<dyn PeerLinks> =
         Arc::new(MeshPeerLinks::new(edge.clone(), runtime.handle().clone()));
     let mut edge_rpc = CompatRpc::new(Arc::new(NodeManagement::new(
@@ -199,16 +204,21 @@ fn linked_as(roles: &[Role], hubs: &[Uuid], changes: Option<Arc<ChangeStream>>) 
         Arc::new(OneStore),
         Some(edge_links),
     )));
-    if let Some(changes) = changes {
-        edge.serve_change_stream(changes.clone(), hubs.to_vec());
+    if let Some(changes) = &changes {
         let view = Arc::new(HubEntries::new(EDGE, changes.clone()));
-        edge_rpc = edge_rpc.with_change_stream(changes, view);
+        edge_rpc = edge_rpc.with_change_stream(changes.clone(), view);
     }
     let edge_rpc = Arc::new(edge_rpc);
-    // The hub's targets beside the compat RPC's namespace snmp, as the composition root wires
-    // them on an edge node.
-    edge.serve_snmp_targets(known_targets(), hubs.to_vec());
-    serve_compat(&edge, &edge_rpc, &OneStore.stores(), hubs);
+    // The change stream, the hub's targets beside the compat RPC's namespace snmp, and the
+    // compat RPC, as the composition root wires them on an edge node.
+    let changes = changes.unwrap_or_else(|| Arc::new(ChangeStream::new(empty_state())));
+    serve(
+        &edge,
+        changes,
+        Some(known_targets()),
+        &edge_rpc,
+        &OneStore.stores(),
+    );
     let port = Arc::new(MeshPeerLinks::new(hub.clone(), runtime.handle().clone()));
     let hub_rpc = Arc::new(CompatRpc::new(Arc::new(NodeManagement::new(
         info(HUB, "hub"),
@@ -239,6 +249,7 @@ fn linked_as(roles: &[Role], hubs: &[Uuid], changes: Option<Arc<ChangeStream>>) 
     });
     Linked {
         hub: hub_rpc,
+        edge,
         port,
         stop: Some(stop),
         driver: Some(driver),
@@ -432,16 +443,20 @@ fn only_the_nodes_own_hub_changes_a_metric_store_over_a_link() {
     );
 }
 
-/// The targets of an edge node, in a state store of their own.
-fn known_targets() -> Arc<imedge_app::targets::KnownTargets> {
+/// An empty state store of its own.
+fn empty_state() -> Arc<dyn imedge_app::ports::StateStore> {
     use imedge_adapter_store::RedbStateStore;
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("imedge-known-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    Arc::new(RedbStateStore::open(&dir.join("state.redb")).unwrap())
+}
+
+/// The targets of an edge node, in a state store of their own.
+fn known_targets() -> Arc<imedge_app::targets::KnownTargets> {
     Arc::new(imedge_app::targets::KnownTargets::new(
-        Arc::new(store),
+        empty_state(),
         imedge_app::Identities::default(),
     ))
 }
@@ -490,6 +505,80 @@ fn only_the_nodes_own_hub_changes_the_snmp_state_over_a_link() {
             assert_ne!(code, CALL_REFUSED, "{method} of another peer");
         }
     }
+}
+
+// Criterion 3 of ticket 03 of the design revision of 2026-11-26: every method an adapter declares
+// the node's own hubs' alone is refused to a peer of the peer role outside `[mesh.peers]`, and
+// reaches the configured hub; a method of the local socket alone reaches neither. The methods come
+// from the adapters' classes, so a method that joins a class is checked without a list here.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn every_method_of_the_own_hubs_is_refused_to_another_peer() {
+    use imedge_app::peer::Access;
+    let classes: Vec<(&str, Access)> = CompatRpc::classes()
+        .into_iter()
+        .chain(imedge_adapter_php_hub::link::classes())
+        .collect();
+    let target = |method: &str| {
+        if method.starts_with("rrd.") || method.starts_with("metricStore.") {
+            STORE
+        } else {
+            EDGE
+        }
+    };
+    let own_hubs: Vec<&str> = classes
+        .iter()
+        .filter(|(_, access)| *access == Access::OwnHubs)
+        .map(|(method, _)| *method)
+        .collect();
+    assert_eq!(own_hubs.len(), 11, "{own_hubs:?}");
+    let other = linked_as(&[Role::Peer], &[Uuid::from_u128(0x0bad)], None);
+    let configured = linked_as(&[Role::Peer], &[HUB], None);
+    for method in own_hubs {
+        match other.port.call(target(method), method, "null") {
+            Err(RemoteError::Failed { code, .. }) => assert_eq!(code, CALL_REFUSED, "{method}"),
+            refused => panic!("{method} of another peer: {refused:?}"),
+        }
+        if let Err(RemoteError::Failed { code, .. }) =
+            configured.port.call(target(method), method, "null")
+        {
+            assert_ne!(code, CALL_REFUSED, "{method} of the configured hub");
+        }
+    }
+    for (method, _) in classes.iter().filter(|(_, a)| *a == Access::Local) {
+        match configured.port.call(target(method), method, "null") {
+            Err(RemoteError::Failed { code, .. }) => {
+                assert_eq!(code, imedge_wire::jsonrpc::METHOD_NOT_FOUND, "{method}");
+            }
+            reached => panic!("{method} of the configured hub: {reached:?}"),
+        }
+    }
+}
+
+// Follow-up of ticket 03 of the design revision of 2026-11-26: the methods a link reaches, read
+// at run time from the namespaces the composition root registers on an edge node, are those of
+// the frozen table that are not local, each with its class; a namespace the adapters' `classes`
+// do not name cannot escape the table.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn the_links_offer_each_method_with_its_frozen_class() {
+    use imedge_app::peer::Access;
+    let pair = linked(&[Role::Peer]);
+    let offered = pair.edge.offered();
+    let frozen: BTreeMap<String, Access> = frozen::FROZEN
+        .iter()
+        .filter(|(_, access)| *access != Access::Local)
+        .map(|(method, access)| ((*method).to_owned(), *access))
+        .collect();
+    let unseen: Vec<_> = offered
+        .iter()
+        .filter(|m| !frozen.contains_key(m.0))
+        .collect();
+    assert!(
+        unseen.is_empty(),
+        "offered over a link, not in FROZEN: {unseen:?}"
+    );
+    assert_eq!(offered, frozen);
 }
 
 /// The edge node's change stream in a state store of `dir`, with the records three scenarios of

@@ -9,6 +9,7 @@ use imedge_domain::{NodeIdentity, NodeRole, Protocol, Scenario, ScenarioError, T
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg(feature = "php-hub")]
 use imedge_adapter_php_hub::trust::HubTrust;
 
 use crate::composition;
@@ -51,7 +52,8 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "RrdSection::is_default")]
     pub rrd: RrdSection,
     /// The certificates and the peers of the node's peer links; without the section, the node
-    /// opens and accepts no peer link.
+    /// opens and accepts no peer link. A build without the Cargo feature `php-hub` refuses the
+    /// section, since the peer links are those of the PHP mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshSection>,
     /// How an edge node polls the SNMP targets its hub hands it.
@@ -100,6 +102,7 @@ pub struct MeshSection {
     pub peers: BTreeMap<String, Uuid>,
 }
 
+#[cfg(feature = "php-hub")]
 impl MeshSection {
     /// The trust in the CAs of `ca`, with the PHP hub's CA that `transition-ca` names or, where
     /// it is absent, the only one. Where `ca` does not exist yet, as before `imedge trust`, none.
@@ -431,6 +434,13 @@ pub enum ConfigError {
     PeerWithoutUuid { path: PathBuf, address: String },
     #[error("{path}: [mesh]: {why}")]
     Trust { path: PathBuf, why: String },
+    #[cfg(not(feature = "php-hub"))]
+    #[error(
+        "{path}: [mesh]: this binary is built without the Cargo feature php-hub, which carries \
+         the peer links of the PHP mesh and the trust in the PHP hub's CA; remove the section, or \
+         run a build with the feature"
+    )]
+    MeshNotBuilt { path: PathBuf },
     #[error(
         "{path}: [mesh.peers]: {why}; each peer is one node the node links to itself, at one \
          address"
@@ -564,6 +574,12 @@ impl Config {
                 ),
             });
         }
+        #[cfg(not(feature = "php-hub"))]
+        if config.mesh.is_some() {
+            return Err(ConfigError::MeshNotBuilt {
+                path: path.to_owned(),
+            });
+        }
         if let Some(mesh) = &config.mesh
             && let Some(address) = config
                 .node
@@ -581,6 +597,7 @@ impl Config {
                 path: path.to_owned(),
                 why,
             })?;
+            #[cfg(feature = "php-hub")]
             mesh.trust().map_err(|why| ConfigError::Trust {
                 path: path.to_owned(),
                 why,
@@ -724,6 +741,7 @@ role = "ROLE"
         assert!(config.features.is_empty());
     }
 
+    #[cfg(feature = "php-hub")]
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn the_mesh_section_names_the_node_of_each_connection() {
@@ -751,6 +769,7 @@ role = "ROLE"
         assert!(without.mesh.is_none(), "no section, no peer link");
     }
 
+    #[cfg(feature = "php-hub")]
     /// A configuration whose [mesh] trusts the CAs `cas`, with the transition mode `transition`,
     /// the PHP hub's CA `transition_ca` if any, and one peer.
     fn mesh_config(
@@ -781,6 +800,7 @@ role = "ROLE"
         config
     }
 
+    #[cfg(feature = "php-hub")]
     // The coordinator's decision on D4 of the mesh and PKI review: the transition mode applies
     // to the CA `transition-ca` names, or to the only trusted CA, and to no other.
     // Verifies: SEC-mtls-node-identity-roles
@@ -825,6 +845,7 @@ role = "ROLE"
         );
     }
 
+    #[cfg(feature = "php-hub")]
     // Should-fix 1 of the mesh and PKI re-review: a peer UUID under two addresses, or the node's
     // own UUID, is refused at load.
     // Verifies: SEC-mtls-node-identity-roles
@@ -855,6 +876,7 @@ role = "ROLE"
         Config::load(&write("peers-fine", &fine)).unwrap();
     }
 
+    #[cfg(feature = "php-hub")]
     // The coordinator's decision on the dispatcher in the mesh and PKI review.
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
@@ -874,6 +896,29 @@ role = "ROLE"
         let mut no_peers = off;
         no_peers.mesh.as_mut().unwrap().peers.clear();
         assert!(no_peers.warnings().is_empty());
+    }
+
+    // A build without the PHP hub's support has no peer links, so it refuses the section [mesh]
+    // and its PHP trust settings by name instead of ignoring them.
+    // Verifies: ARC-roles-by-composition
+    #[cfg(not(feature = "php-hub"))]
+    #[test]
+    fn a_build_without_the_php_hub_refuses_the_mesh_section() {
+        let role = composition::built_roles()[0];
+        let text =
+            MINIMAL.replace("ROLE", &role.to_string()) + "\n[mesh]\ntransition-mode = true\n";
+        let refused = Config::load(&write("mesh-not-built", &text));
+        assert!(
+            matches!(refused, Err(ConfigError::MeshNotBuilt { .. })),
+            "{refused:?}"
+        );
+        let message = refused.unwrap_err().to_string();
+        assert!(
+            message.contains("[mesh]") && message.contains("php-hub"),
+            "{message}"
+        );
+        let without = MINIMAL.replace("ROLE", &role.to_string());
+        assert!(Config::load(&write("mesh-not-built-none", &without)).is_ok());
     }
 
     // Verifies: ARC-roles-by-composition
@@ -1051,7 +1096,7 @@ targets = ["192.0.2.1"]
         assert_eq!(back, config);
     }
 
-    // Verifies: DAT-metrics-stay-local
+    // Verifies: DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn the_measurements_go_to_the_store_the_snmp_feature_names() {
         let role = composition::built_roles()[0];

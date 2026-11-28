@@ -5,6 +5,12 @@
 # community names a VLAN context as community@vlan, as Cisco's document 40367 on SNMP community
 # string indexing shows (https://www.cisco.com/c/en/us/support/docs/ip/
 # simple-network-management-protocol-snmp/40367-camsnmp40367.html).
+# Ticket 34: an IOS-XE 17 device whose sysDescr matches none of the patterns of cisco-ios-xe
+# lands here, so the list of BGP variants starts with cisco-bgp-vrf-peers as that profile's does,
+# and every scenario of cisco-ios-xe runs where its probe answers.
+# Ticket 34, on a public source only until ticket 27: Cisco's support lists and its BFD MIB
+# feature name CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer 10), so cisco-bfd-sessions
+# runs where bfd-sessions finds nothing.
 name = "cisco-ios"
 scenarios = [
   "system-info",
@@ -22,7 +28,7 @@ scenarios = [
 variants = [
   ["interface-traffic", "interface-traffic-32"],
   ["cisco-process-cpu", "cisco-cpu"],
-  ["cisco-bgp-peers", "bgp-peers"],
+  ["cisco-bgp-vrf-peers", "cisco-bgp-peers", "bgp-peers"],
   ["cisco-bgp-address-families"],
   ["mpls-l3vpn-vrfs", "cisco-vrfs"],
   ["mpls-l3vpn-vrf-interfaces", "cisco-vrf-interfaces"],
@@ -31,7 +37,7 @@ variants = [
   ["lldp-neighbours"],
   ["ospf-neighbours"],
   ["ospf-interfaces"],
-  ["bfd-sessions"],
+  ["bfd-sessions", "cisco-bfd-sessions"],
 ]
 device_checks = [
   "An IOS device answers cpmCPUTotalTable of CISCO-PROCESS-MIB, or only the lcpu scalars of OLD-CISCO-CPU-MIB on old images.",
@@ -52,3 +58,61 @@ sys_object_id = ["1.3.6.1.4.1.9"]
 
 [quirks]
 context = "{community}@{context}"
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: yes, by release. Cisco doc 15215: IOS 12.2(3.5)+ serves cpmCPUTotal5secRev/1minRev/5minRev; 12.0(3)T to before 12.2(3.5) serves cpmCPUTotalTable without the Rev columns (cpmCPUTotal5min .1.5), so the probe on 1minRev fails there and cisco-cpu must run; avgBusy5 of OLD-CISCO-CPU-MIB is named as also available. The c800 support list names only OLD-CISCO-CPU-MIB. Capture: an old 12.x image."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/15215-collect-cpu-util-snmp.html (release table); SL c800/c800-supportlist.html (OLD-CISCO-CPU-MIB, no CISCO-PROCESS-MIB); SL asr1000 and cat9300 lists (both MIBs)"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: partly. Cisco doc 26007: IOS keeps no 64-bit counters on interfaces under 20 Mbps (e.g. 10 Mb Ethernet), none at all on 2500/2600 routers, and 11.3/12.0 implemented ifHCIn/OutOctets only for ATM LANE LEC subinterfaces. A Cisco Community user reports no HC counters on Virtual-Access interfaces of an ASR1001 (not opened). Which images lack them on subinterfaces: no public list found; capture needed."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/26007-faq-snmpcounter.html (20 Mbps rule, 2500/2600, LANE LEC subinterfaces); community.cisco.com thread asr-1001-64-bit-counters-for-virtual-access-interfaces (search result only, not opened)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: partly. Cisco doc 216031 (ISR/ASR): BGP4-MIB is context-aware; a context set under the VRF (context/snmp context) and snmp-server context, polled with SNMPv3 -n, returns that VRF's bgpPeerTable. It does not mention cbgpPeer2Table or cContextMappingTable. CISCO-CONTEXT-MAPPING-MIB is on the ASR1000/ISR4000 lists. Capture: cbgpPeer2Table and cContextMappingTable in a VRF context."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/216031-how-to-poll-bgp-neighbours-under-vrf-on.html (BGP4-MIB context-aware, config, snmpwalk -n); SL asr1000/asr1000-supportlist.html, isr4000/ISR4000_supportlist.html (CISCO-CONTEXT-MAPPING-MIB)"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: community-map yes, community@context unconfirmed. Cisco doc 111869 maps a v2c community to a context with snmp mib community-map cx1 context context1 security-name u2 and polls an OSPF instance's context with v2c. The VPN context guide (15.2MT) also uses snmp mib community-map for v1/v2c. Doc 40367 shows community@N only for BRIDGE-MIB VLAN instances. No source for community@<vrf-context> on IOS."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/111869-ospf-with-snmp.html (v2c community-map to context); https://www.cisco.com/en/US/docs/ios-xml/ios/snmp/configuration/15-2mt/nm-snmp-vpn-context.html (snmp mib community-map); https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/40367-camsnmp40367.html (community@vlan, BRIDGE-MIB)"
+
+[[provisional_answer]]
+check = 5
+answer = "Provisional: likely text, unconfirmed on Cisco. MplsL3VpnRouteDistinguisher is OCTET STRING (SIZE 0..256), and RFC 4382's own example sets mplsL3VpnVrfRD = '100:1' as an octet string. OpenL2M's VRF doc shows mplsL3VpnVrfRD = STRING '64000:100' without naming the vendor. No Cisco capture found. Capture: mplsL3VpnVrfRD of a VRF with rd 65000:1."
+source = "https://www.rfc-editor.org/rfc/rfc4382.txt (section 6 example, TC SIZE 0..256); https://raw.githubusercontent.com/openl2m/openl2m/main/docs/code/drivers/snmp/snmp-discover-vrf.rst (example STRING 64000:100); Cisco 15.2MT 'Monitoring MPLS VPNs with MIBs' gives no format"
+
+[[provisional_answer]]
+check = 6
+answer = "Provisional: no public source answers it. RFC 4382 and Cisco docs do not say whether a VRF without rd appears in mplsL3VpnVrfTable. CISCO-VRF-MIB (cvVrfTable, which covers VRF-Lite per its description) appears only on the Cat4000 IOS support list among those checked (c7600, cat2960/3560/3750/3750e, c800, asr1000, isr4000 lack it). Capture: a VRF-lite VRF with no rd, both tables."
+source = "cisco/cisco-mibs v2/CISCO-VRF-MIB.my (cvVrfTable, VRF-Lite scope); SL cat4000/cat4000-supportlist.html (CISCO-VRF-MIB); https://www.cisco.com/en/US/docs/ios-xml/ios/mp_em_and_mibs/configuration/15-2mt/mp-monitor-mibs.html (silent on VRF-lite)"
+
+[[provisional_answer]]
+check = 7
+answer = "Provisional: yes, split by platform. Support lists: c800, cat2960, cat3560, cat3750, cat3750e name only CISCO-MEMORY-POOL-MIB; c7600 and cat4000 name both; asr1000/isr4000 (IOS-XE) name CISCO-ENHANCED-MEMPOOL-MIB. No release matrix found. Capture: one older switch (e.g. 2960/3750) and one router."
+source = "SL c800/c800-supportlist.html, cat2960/cat2960-supportlist.html, cat3560/cat3560-supportlist.html, cat3750/cat3750-supportlist.html, cat3750e/cat3750e-supportlist.html, c7600/c7600-supportlist.html, cat4000/cat4000-supportlist.html"
+
+[[provisional_answer]]
+check = 8
+answer = "Provisional: partly. LLDP-MIB is on the cat2960, cat3560, cat3750, cat3750e, cat4000 lists but not on c7600 or c800. Cisco Community posts (not opened) report only stub LLDP-MIB on 7600 12.2(33)SRC and none on Sup720 12.2(33)SXI2a. The Datadog excerpt cisco-cdp-lldp.snmprec indeed has sysDescr SX550X-24F (Small Business). Capture: an IOS switch with LLDP neighbours."
+source = "SL cat2960, cat3750, cat4000, c7600 lists; crates/imedge-domain/tests/profiles/datadog/cisco-cdp-lldp.snmprec (sysDescr SX550X, sysObjectID 1.3.6.1.4.1.9.6.1.1001.24.8); community.cisco.com/t5/network-management/lldp-info-via-snmp/m-p/995904 (search result only)"
+
+[[provisional_answer]]
+check = 9
+answer = "Provisional: OSPF-MIB yes, RFC 4750 columns unconfirmed on classic IOS. OSPF-MIB is on the c7600, cat3560, cat3750, cat3750e, cat4000 lists. The IOS-XE MIB YANG (16.9.1) of OSPF-MIB carries ospfIfDesignatedRouterId, an RFC 4750 column, but no list shows object level for classic IOS. Capture: ospfIfTable columns 23/24 on an IOS 15.x router."
+source = "SL c7600, cat3750, cat4000 lists (OSPF-MIB); https://raw.githubusercontent.com/YangModels/yang/main/vendor/cisco/xe/1691/MIBS/OSPF-MIB.yang (ospfIfDesignatedRouterId)"
+
+[[provisional_answer]]
+check = 10
+answer = "Provisional: contradicts the expectation that IOS serves BFD-STD-MIB. Cisco's BFD MIB feature introduces CISCO-IETF-BFD-MIB (draft-ietf-bfd-mib-02/03; ciscoBfdSessTable, ciscoBfdSessPerfTable), in 12.2(33)SRE and 15.1(1)SG. BFD-STD-MIB is on none of the Cisco support lists checked. So IOS routers likely yield no bfd-sessions. Capture: walk 1.3.6.1.2.1.222 and 1.3.6.1.4.1.9.10.137 on a BFD router."
+source = "https://www.cisco.com/en/US/docs/ios-xml/ios/iproute_bfd/configuration/15-1sg/irb-bfd-mib.html (CISCO-IETF-BFD-MIB, releases); SL cat4000 list (CISCO-IETF-BFD-MIB); none of 14 lists names BFD-STD-MIB; cisco/cisco-mibs v2 has no BFD-STD-MIB.my"
+
+[[provisional_answer]]
+check = 11
+answer = "Provisional: yes, but only with explicit config. Cisco doc 111869 binds an OSPF process to a context with snmp context <name> under router ospf plus snmp-server context <name>; each context then returns that instance's OSPF-MIB (v3 -n or v2c community-map). The context is the one configured under the OSPF process, not automatically the VRF's BGP context. Capture: ospfNbrTable in the context of a VRF's OSPF."
+source = "https://www.cisco.com/c/en/us/support/docs/ip/simple-network-management-protocol-snmp/111869-ospf-with-snmp.html (snmp context under router ospf, per-context ospfRouterId results)"

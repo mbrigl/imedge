@@ -2,6 +2,7 @@
 //! files (ticket 31): the UUIDs of the archive set and the data source list equal those the PHP
 //! node computes for the same definitions, recorded in `tests/golden/rrd-definitions.json` by
 //! `bench/rrd_definitions_golden.php`, and the rows carry what the PHP node's rows carry.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use imedge_adapter_php_hub::{Action, Entry, Translation};
 use imedge_domain::metric_file::{self, Archive, DataSource, MetricFile};

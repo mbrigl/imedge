@@ -1,6 +1,7 @@
 //! The mutual TLS of the peer links, held to handshakes in memory between certificates of a CA of
 //! tests: a peer is accepted only with a certificate of a trusted CA that carries the expected
 //! node identity, in both directions (SEC-mtls-node-identity-roles §1, §2; Q-3).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::sync::Arc;
 

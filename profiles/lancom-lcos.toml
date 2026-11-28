@@ -2,6 +2,10 @@
 # LANCOM Systems. LCOS-MIB mirrors the menu tree of the configuration rather than tables of the
 # usual form, so the profile runs only the scenarios of the standard MIBs; that LCOS answers them
 # is a guess.
+# Ticket 34: LCOS-SX-PRODUCTS-MIB puts the LCOS SX switches below 1.3.6.1.4.1.2356.16.8, and an
+# older GS-2352 below 2356.800.3 (provisional answer 4), so this profile matches them too. Nothing
+# changes: the profile runs only the scenarios of the standard MIBs, which suit a switch as well,
+# and a profile of their own would rest on a guess until ticket 27 captures an SX switch.
 name = "lancom-lcos"
 scenarios = [
   "system-info",
@@ -25,3 +29,26 @@ device_checks = [
 
 [[match]]
 sys_object_id = ["1.3.6.1.4.1.2356"]
+
+# What public sources say to each device check, by its number from 1, until a walk of a real
+# device confirms or corrects it (ticket 33, 2026-11-25). Every answer is provisional.
+
+[[provisional_answer]]
+check = 1
+answer = "Provisional: yes, likely below 1.3.6.1.4.1.2356.11.8. The unified LCOS-MIB (LCOS 10.94, rev 2026-04-01) roots lcos at 2356.11 and lists 126 product nodes under lcsProducts 2356.11.8.<n> (e.g. L-320agn .101, ISG-5000 .9014). Older per-device MIBs (LCOS 9) root at 2356.500.2.<model>, e.g. 1711+ VPN at 2356.500.2.1712. That these nodes are the reported sysObjectID is inferred; capture must confirm."
+source = "https://raw.githubusercontent.com/netdisco/netdisco-mibs/master/lancom/LC-UNIFIED-LCOS-10-94-REL-OIDS.mib (lcos MODULE-IDENTITY ::= {enterprises 2356 11}; lcsProducts lines 200085ff); https://raw.githubusercontent.com/netdisco/netdisco-mibs/master/lancom/LANCOM_1711+_VPN-V9-00-0275_03-12-2014.mib"
+
+[[provisional_answer]]
+check = 2
+answer = "Provisional: partly yes. LCOS 10.20 RC2 release notes: 'Physical Ethernet ports are now enclosed within the Ifx- and lf-tables of the SNMP-IF-MIB', so ifXTable exists from LCOS 10.20; earlier releases may lack physical ports there. No source says the 64-bit ifHC counters are filled. LANCOM's SNMP reference names v1/v2c/v3 only. Capture must check ifHCInOctets moves on LCOS 10.x."
+source = "https://ftp.lancom.de/Documentation/Release-Notes/LCOS/RN_LCOS-1020-RC2_EN.pdf (General, new features); https://www.lancom-systems.com/docs/LCOS/Refmanual/EN/topics/snmp.html (SNMP versions, no MIB list)"
+
+[[provisional_answer]]
+check = 3
+answer = "Provisional: no public source answers it. Searched LANCOM reference manual SNMP pages, LCOS release notes (10.20 RC2, 10.32 RU8, 10.90 Rel) and the web for ENTITY-MIB with LCOS: no mention found. The unified LCOS-MIB imports no ENTITY-MIB. A capture must walk 1.3.6.1.2.1.47; expect possibly nothing."
+source = "https://ftp.lancom.de/Documentation/Release-Notes/LCOS/RN_LCOS-1020-RC2_EN.pdf, https://www.lancom-systems.com//fileadmin/download/documentation/Release_Notes/RN_LCOS-1032-RU8_EN.pdf, https://ftp.lancom.de/Documentation/Release-Notes/LCOS/RN_LCOS-1090-Rel_EN.pdf (no ENTITY-MIB); netdisco-mibs lancom/LC-UNIFIED-LCOS-10-94-REL-OIDS.mib (IMPORTS)"
+
+[[provisional_answer]]
+check = 4
+answer = "Provisional: same enterprise prefix, different arcs. LCOS-SX-PRODUCTS-MIB puts LCOS SX switches under 1.3.6.1.4.1.2356.16.8 (GS-4530X .4530, XS-5110F .5110 ...); older GS-2352 sits under 2356.800.3.2352. All lie below 2356, so the lancom-lcos match catches them unless a more specific profile exists; they are not LCOS and likely need their own profile. That these are sysObjectIDs is inferred; capture an SX switch."
+source = "https://mibs.observium.org/mib/LCOS-SX-PRODUCTS-MIB/ (lcosSxProducts 1.3.6.1.4.1.2356.16.8 and product nodes); mibs.observium.org/object/LANCOM-GS-2352-MIB/lancomGS2352 (2356.800.3.2352, search excerpt only)"

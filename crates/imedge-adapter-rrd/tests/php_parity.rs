@@ -13,6 +13,7 @@
 //!
 //! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the RRD files of the metric
 //! store, recorded at a running PHP node.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
 
@@ -107,7 +108,7 @@ fn info(dir: &Path, file: &str) -> Value {
     })
 }
 
-// Verifies: API-mixed-operation-compatible, DAT-metrics-stay-local
+// Verifies: API-mixed-operation-compatible, DAT-metrics-stay-local-sensor-excepted
 #[test]
 fn the_same_measurements_give_the_same_files_as_the_php_node() {
     if !available() {

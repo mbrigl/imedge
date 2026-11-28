@@ -9,11 +9,24 @@
 # crates are local path crates, so the cases run without the network and stop before anything
 # compiles; only cargo deny reads its advisory database over the network. Two cases put a cargo
 # of their own first on the PATH: its cargo tree writes a notice on stderr, which is no crate,
-# and fails when asked to, which fails the gate. The workspace as it stands passes in the run of
-# check-build.sh itself.
+# and fails when asked to, which fails the gate. A third cargo passes every step up to the static
+# release and builds the comparison of the shadow operation as a dynamically linked program, which
+# fails that step; a case holds the binaries that step builds to those packaging/build-rpm.sh puts
+# into the RPM. The workspace as it stands passes in the run of check-build.sh itself.
 #
-# Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2
-# Inputs: scripts/check-build.sh deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/
+# The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
+# and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
+# and each case writes its files anew, so clippy checks again only that crate. These cases compile,
+# into a target directory of this run alone inside the one CARGO_TARGET_DIR names, else inside this
+# repository's, removed at the end. Cargo names the units of a path crate by its path below the
+# workspace root, so a copy that shared a target directory with another copy, or with the
+# repository itself, would share their units: a crate another copy checked after this copy last
+# wrote it counts as fresh, and cargo replays that copy's diagnostics instead of linting this one.
+# Their cargo stops the build that follows the lints. Two cases hold the line each step prints when
+# it ends, with the whole seconds it ran.
+#
+# Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
+# Inputs: scripts/check-build.sh packaging/build-rpm.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -25,13 +38,20 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-build.sh"
 
+# The target directory of this run alone; see the header.
+target_base="${CARGO_TARGET_DIR:-$ROOT/target}"
+mkdir -p "$target_base"
+own_target="$(mktemp -d "$target_base/self-test-check-build.XXXXXX")"
+trap 'rm -rf "$work" "$own_target"' EXIT
+export CARGO_TARGET_DIR="$own_target"
+
 # workspace <name> — a copy of the files of the workspace that git tracks or would track, printed
-# as its path.
+# as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds.
 workspace() {
   local dir="$work/$1"
   mkdir -p "$dir"
   (cd "$ROOT" && git ls-files -z -co --exclude-standard -- Cargo.toml Cargo.lock \
-    rust-toolchain.toml deny.toml .cargo crates scripts) \
+    rust-toolchain.toml deny.toml clippy.toml .cargo crates scenarios profiles scripts) \
     | (cd "$ROOT" && xargs -0 tar -cf -) | tar -xf - -C "$dir"
   echo "$dir"
 }
@@ -121,5 +141,161 @@ expect "a failing cargo tree fails the gate" "$dir" "the self-test breaks cargo 
   "Only ring compiles C code failed"
 unset FAKE_TREE_ERROR
 export PATH="$path"
+
+# A cargo that passes every step but the static release, and builds each release binary as a
+# file of its own: a text file, which ldd and readelf read as no dynamic executable, or, for the
+# comparison of the shadow operation, a copy of a dynamically linked program of this host. It
+# logs the package and binary of each release build, so that a case holds them to those that
+# packaging/build-rpm.sh builds.
+dynamic_program="$(type -P true)"
+mkdir -p "$work/static-bin"
+cat > "$work/static-bin/cargo" << FAKE
+#!/usr/bin/env bash
+[[ "\$1" == build && " \$* " == *" --release "* ]] || exit 0
+set -- "\$@" ''
+while (( \$# > 1 )); do
+  case "\$1" in
+    --target) target="\$2" ;;
+    -p) package="\$2" ;;
+    --bin) binary="\$2" ;;
+  esac
+  shift
+done
+echo "-p \$package --bin \$binary" >> "$work/release-builds"
+out="\${CARGO_TARGET_DIR:-target}/\$target/release/\$binary"
+mkdir -p "\$(dirname "\$out")"
+if [[ "\$binary" == imedge-shadow-compare ]]; then
+  cp "$dynamic_program" "\$out"
+else
+  echo "a static binary of the self-test" > "\$out"
+fi
+FAKE
+chmod +x "$work/static-bin/cargo"
+dir="$(workspace static)"
+PATH="$work/static-bin:$path" expect "a shipped binary besides the node that links a shared library fails" \
+  "$dir" "ldd finds shared libraries in" "imedge-shadow-compare" "Static release binaries failed"
+
+# rpm_builds — the package and binary of each release build of packaging/build-rpm.sh, one per
+# line, sorted, its continued lines joined.
+rpm_builds() {
+  sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' "$ROOT/packaging/build-rpm.sh" \
+    | grep -E '^[[:space:]]*cargo build --release' \
+    | sed -E 's/.* -p ([^ ]+)( +--bin +([^ ]+))?.*/-p \1 --bin \3/' | sort -u
+}
+if [[ "$(sort -u "$work/release-builds")" == "$(rpm_builds)" ]] && [[ -n "$(rpm_builds)" ]]; then
+  passed=$((passed + 1))
+else
+  failed=$((failed + 1))
+  echo "FAIL: the static release step builds each binary packaging/build-rpm.sh builds" >&2
+  echo "    check-build.sh built: $(sort -u "$work/release-builds" | paste -sd ';')" >&2
+  echo "    build-rpm.sh builds:  $(rpm_builds | paste -sd ';')" >&2
+fi
+
+# bounds_call <call> — the Rust statement of a call of the table, or exit 2 for an unknown one.
+bounds_call() {
+  case "$1" in
+    unbounded_channel) echo 'let _ = tokio::sync::mpsc::unbounded_channel::<u8>();' ;;
+    channel) echo 'let _ = std::sync::mpsc::channel::<u8>();' ;;
+    read_to_end) echo 'let _ = std::io::Read::read_to_end(&mut std::io::empty(), &mut Vec::new());' ;;
+    read_line) echo 'let _ = std::io::BufRead::read_line(&mut std::io::empty(), &mut String::new());' ;;
+    bounded) echo 'let _ = tokio::sync::mpsc::channel::<u8>(1);' ;;
+    snmp_set)
+      echo 'let _ = |c: async_snmp::Client, o: async_snmp::Oid| async move {'
+      echo '    c.set(&o, async_snmp::Value::Integer(1)).await'
+      echo '};' ;;
+    allowed)
+      echo '#[allow(clippy::disallowed_methods, reason = "bounded by the self-test")]'
+      echo 'let _ = tokio::sync::mpsc::unbounded_channel::<u8>();' ;;
+    *) echo "fixture table: no call '$1'" >&2; exit 2 ;;
+  esac
+}
+
+# bounds_tree <dir> <tree> — the files of crates/bounds in the copy <dir>, written anew from the
+# steps of a case.
+bounds_tree() {
+  local crate="$1/crates/bounds" step file call n=0 body
+  local -A files=([src/lib.rs]="" [src/tests.rs]="" [tests/queue.rs]="")
+  [[ "$2" == - ]] || while IFS= read -r step; do
+    file="${step%% *}" call="${step#* }" n=$((n + 1))
+    [[ -v "files[$file]" ]] || { echo "fixture table: no file '$file'" >&2; exit 2; }
+    body="$(bounds_call "$call")" || exit 2
+    if [[ "$file" == src/lib.rs ]]; then
+      files[$file]+=$'\n'"pub fn call_$n() {"
+    else
+      files[$file]+=$'\n#[test]\n'"fn call_$n() {"
+    fi
+    files[$file]+=$'\n'"    ${body//$'\n'/$'\n'    }"$'\n}\n'
+  done <<< "${2//; /$'\n'}"
+  rm -rf "$crate/src" "$crate/tests"
+  mkdir -p "$crate/src" "$crate/tests"
+  {
+    echo '//! A crate of the self-test.'
+    echo '#![cfg_attr(test, allow(clippy::disallowed_methods))]'
+    printf '\n#[cfg(test)]\nmod tests;\n%s' "${files[src/lib.rs]}"
+  } > "$crate/src/lib.rs"
+  printf '%s' "${files[src/tests.rs]#$'\n'}" > "$crate/src/tests.rs"
+  {
+    echo '//! A test of the self-test.'
+    echo '#![cfg_attr(test, allow(clippy::disallowed_methods))]'
+    printf '%s' "${files[tests/queue.rs]}"
+  } > "$crate/tests/queue.rs"
+}
+
+mkdir -p "$work/bounds-bin"
+cat > "$work/bounds-bin/cargo" << FAKE
+#!/usr/bin/env bash
+if [[ "\$1" == build ]]; then echo "cargo build stopped by the self-test" >&2; exit 1; fi
+exec "$real_cargo" "\$@"
+FAKE
+chmod +x "$work/bounds-bin/cargo"
+dir="$(workspace bounds)"
+(cd "$dir" && cargo fetch --locked --quiet)
+mkdir -p "$dir/crates/bounds"
+printf '%s\n' '[package]' 'name = "bounds"' 'version = "1.0.0"' 'edition = "2024"' \
+  'license = "MIT"' 'publish = false' '' '[dependencies]' \
+  'tokio = { workspace = true, features = ["sync"] }' \
+  'async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }' \
+  '' '[lints]' 'workspace = true' \
+  > "$dir/crates/bounds/Cargo.toml"
+bounds_tree "$dir" -
+(cd "$dir" && cargo update --workspace --offline --quiet)
+
+# seconds_named <output> <field> — for a field of the key build/step:seconds, whether a line that
+# ends in the key holds the step's label and then the whole seconds the step ran, a whole number
+# that stands as a word of its own between the label and the key; the wording around it is free.
+# Any other field holds.
+seconds_named() {
+  local key=build/step:seconds label line rest
+  [[ "$2" == "$key @ "* ]] || return 0
+  label="${2#"$key @ "}"
+  while IFS= read -r line; do
+    [[ "$line" == *"$label"*" [$key]" ]] || continue
+    rest="${line#*"$label"}" rest="${rest%" [$key]"}"
+    [[ " $rest " =~ [[:space:]][0-9]+[[:space:]] ]] && return 0
+  done <<< "$1"
+  return 1
+}
+
+TABLE="$ROOT/scripts/fixtures/check-build.txt"
+while IFS= read -r line; do
+  [[ -n "$line" && "$line" != '#'* ]] || continue
+  IFS=$'\x1f' read -r stop field name tree <<< "${line// | /$'\x1f'}"
+  case "$stop" in
+    clippy) label="Lints (clippy)" ;;
+    build) label="Build" ;;
+    *) echo "fixture table: '$name' stops at no step '$stop'" >&2; exit 2 ;;
+  esac
+  bounds_tree "$dir" "$tree"
+  (cd "$dir" && cargo fmt --all)
+  out="$(PATH="$work/bounds-bin:$path" bash "$CHECK" --root "$dir" 2>&1)"; rc=$?
+  if ((rc == 1)) && [[ "$out" == *"check-build: $label failed"* ]] && table_holds "$out" "$field" \
+    && seconds_named "$out" "$field"; then
+    passed=$((passed + 1))
+    continue
+  fi
+  failed=$((failed + 1))
+  echo "FAIL: $name (expected exit 1 at '$label' with '$field'; got $rc)" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
+done < "$TABLE"
 
 summary "Build script self-test"
