@@ -40,8 +40,9 @@ own, on shared crates.
    `imedge-node` mark the roles, and the configuration names one of them. The hub's crate replaces
    the feature `hub`; then the edge's program refuses a configuration of the role hub.
 
-**Out of scope:** high availability of the hub; whether the edge's program may leave out the
-support of the PHP hub (`docs/backlog/php-hub-support-not-a-feature.md`).
+**Out of scope:** high availability of the hub; the support of the PHP hub, which the Cargo
+feature `php-hub` of `imedge-node` already lets a build leave out, and whether to split its adapter
+(`docs/backlog/php-hub-adapter-split-undecided.md`).
 
 ## Latitude
 

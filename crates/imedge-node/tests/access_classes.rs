@@ -16,6 +16,7 @@
 //!   them. A method that changes its class, or a new method, fails the test until a reviewer
 //!   writes it into the table.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::collections::BTreeMap;
 

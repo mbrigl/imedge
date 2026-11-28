@@ -13,6 +13,7 @@
 //! link.
 //! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's first calls to a node.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

@@ -17,6 +17,7 @@
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods `node.getName`,
 //! `metrics.getStores`, `node.streamDbChanges`, and `node.getDbStream` a hub calls on a node.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;

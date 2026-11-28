@@ -9,6 +9,7 @@
 //! answers as the walk `switch-changed`, in which the location changes, an interface goes down,
 //! and another disappears.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;

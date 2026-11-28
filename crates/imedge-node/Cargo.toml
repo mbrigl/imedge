@@ -13,13 +13,25 @@ path = "src/main.rs"
 
 # The node roles (ARC-roles-by-composition §6): each feature builds the adapters of its role.
 [features]
-default = ["all-in-one"]
+default = ["all-in-one", "php-hub"]
 edge = ["dep:imedge-adapter-tcp", "dep:imedge-adapter-icmp", "dep:imedge-adapter-snmp"]
 hub = []
 all-in-one = ["edge", "hub"]
 # Takes the section [bench] of SNMP targets with a community in plain text, for the benchmark of
 # Q-1 only; no package carries it (Q-4).
 bench = ["edge"]
+# The support of the PHP hub in step 1 (ARC-php-hub-rows-in-adapter): the peer links of the PHP
+# mesh and the trust in its CA, the change stream as the PHP hub's rows, and `imedge migrate-php`.
+# Kept apart from the roles, so that a build without it shows the node needs none of it; in step
+# 1 such a node polls and stores locally but has no peer link, so the crates of the peer links
+# come with the feature.
+php-hub = [
+  "dep:imedge-adapter-php-hub",
+  "dep:imedge-adapter-pki",
+  "dep:imedge-wire",
+  "dep:rustls",
+  "dep:tokio",
+]
 
 [dependencies]
 imedge-domain.workspace = true
@@ -31,19 +43,19 @@ imedge-adapter-snmp = { workspace = true, optional = true }
 imedge-adapter-rrd.workspace = true
 imedge-adapter-store.workspace = true
 imedge-adapter-compat.workspace = true
-imedge-adapter-php-hub.workspace = true
-imedge-adapter-pki.workspace = true
+imedge-adapter-php-hub = { workspace = true, optional = true }
+imedge-adapter-pki = { workspace = true, optional = true }
 # The JSON-RPC forms the compat RPC's handlers answer the peer links in.
-imedge-wire.workspace = true
+imedge-wire = { workspace = true, optional = true }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 # The certificate types the composition root hands from the PKI adapter to the mesh.
-rustls.workspace = true
+rustls = { workspace = true, optional = true }
 # The runtime of the peer links (OPS-crates-chosen-per-port §8).
-tokio = { workspace = true, features = ["net", "rt", "time"] }
+tokio = { workspace = true, optional = true, features = ["net", "rt", "time"] }
 uuid.workspace = true
 
 [dev-dependencies]

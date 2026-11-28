@@ -386,20 +386,25 @@ golden path and the test pattern an agent copies from are named here.
   the adapters of the node role in `composition::run`, and translates the configuration of a PHP
   node (`import-php`). The Cargo features `edge`, `hub`, and `all-in-one` select the roles a build
   carries ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)); the configuration names one
-  of them. It opens the metric stores under `[metric-stores."<dir>"]`, each named and identified by
-  the settings the import of the PHP store carried; the measurements go to the store the setting
-  `metricStore` of the snmp feature names, or to the only one. `[rrd]` names rrdcached, rrdtool, and
-  rrdtool's locale and time zone. The Cargo feature `bench`, which no package carries, lets a
-  configuration hold `[bench]`: SNMP targets with a community in plain text, polled through
-  `SnmpPollCollector` and the SNMP adapter for the benchmark (Q-4 forbids that credential on a
-  node); where it names `credential`, its targets with a UUID go to the node's targets as a hub
-  would hand them, which the contract fixture `rust-node.py` uses. They do not survive a hub that
-  owns the node: its `snmp.setCredentials` and `snmp.setKnownTargets` replace them with the rows
-  its database assigns to the node, so `rust-node.py --mesh` writes those rows first.
-  `snmp_targets.rs` wires the SNMP adapter's port to the application's `SnmpTargets`, which serves
-  the targets an edge node is handed, and its sweep to discovery; when the targets change, the root
-  has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios` limits
-  the node to the scenarios of `generic`. `peer_links.rs` joins the PKI adapter to the
+  of them. The Cargo feature `php-hub`, on by default, alone pulls in `imedge-adapter-php-hub` and
+  the crates of the peer links: `peer_links.rs`, `stream_view.rs`, `migrate_php.rs`, the PHP trust
+  of `[mesh]`, and the commands `migrate-php`, `csr`, `certificate`, and `trust` stand behind it. A
+  build without it refuses a configuration with `[mesh]` at load, naming the feature, opens no peer
+  link, and its compat RPC shows no change stream; in step 1 such an edge node polls and stores
+  locally but talks to no one. It opens the metric stores under `[metric-stores."<dir>"]`, each
+  named and identified by the settings the import of the PHP store carried; the measurements go
+  to the store the setting `metricStore` of the snmp feature names, or to the only one. `[rrd]`
+  names rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo feature `bench`, which no
+  package carries, lets a configuration hold `[bench]`: SNMP targets with a community in plain text,
+  polled through `SnmpPollCollector` and the SNMP adapter for the benchmark (Q-4 forbids that
+  credential on a node); where it names `credential`, its targets with a UUID go to the node's
+  targets as a hub would hand them, which the contract fixture `rust-node.py` uses. They do not
+  survive a hub that owns the node: its `snmp.setCredentials` and `snmp.setKnownTargets` replace
+  them with the rows its database assigns to the node, so `rust-node.py --mesh` writes those rows
+  first. `snmp_targets.rs` wires the SNMP adapter's port to the application's `SnmpTargets`, which
+  serves the targets an edge node is handed, and its sweep to discovery; when the targets change,
+  the root has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios`
+  limits the node to the scenarios of `generic`. `peer_links.rs` joins the PKI adapter to the
   PHP-hub adapter's mesh from `[mesh]`: the trusted CAs, the PHP hub's CA among them
   (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
   at load while the transition mode is on), the node's certificate and key under
@@ -451,8 +456,10 @@ golden path and the test pattern an agent copies from are named here.
   binary the RPM ships (`imedge` and `imedge-shadow-compare`). The ADR
   allows `libsqlite3-sys` with its bundled SQLite as well; both gates refuse it until the hub
   needs SQLite (`docs/backlog/libsqlite3-sys-refused-until-the-hub.md`). It runs
-  the tests of `imedge-node` with the `edge` feature alone and with the feature `bench`; the run
-  with the `hub` feature alone pauses until an adapter sits behind that feature.
+  the tests of `imedge-node` with the `edge` feature and the support of the PHP hub, with the
+  `edge` feature alone, linted too, so that the feature `php-hub` stays one the node can leave out,
+  and with the feature `bench`; the run with the `hub` feature alone pauses until an adapter sits
+  behind that feature.
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container

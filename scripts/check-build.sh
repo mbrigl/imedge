@@ -16,11 +16,14 @@
 #                                              in [build/device:write]
 #   5. cargo build --workspace --locked
 #   6. cargo test --workspace --locked         the tests, the structural test of the shape too
-#   7. cargo test -p imedge-node per role      the edge builds alone
-#                                              (ARC-roles-by-composition), and the build with
-#                                              the feature bench of the benchmark, linted too
-#                                              (no package carries it); the hub alone pauses
-#                                              until an adapter sits behind its feature
+#   7. cargo test -p imedge-node per role      the edge builds alone with the support of the
+#                                              PHP hub (ARC-roles-by-composition), the edge
+#                                              without the feature php-hub, linted too, so that
+#                                              the support stays one the node can leave out, and
+#                                              the build with the feature bench of the
+#                                              benchmark, linted too (no package carries it); the
+#                                              hub alone pauses until an adapter sits behind its
+#                                              feature
 #   8. cargo build --release for the musl targets of x86_64 and aarch64 of each binary the RPM
 #      ships (packaging/build-rpm.sh), and ldd and readelf on each: no shared library, no program
 #      interpreter, and no method node.wait, which only debug builds offer
@@ -123,15 +126,21 @@ lints() {
   return 1
 }
 
-# role_tests — the composition root built for each role alone. The hub alone pauses: no adapter
-# sits behind its feature, so its run tested the default build minus the edge
+# role_tests — the composition root built for each role alone, with the support of the PHP hub
+# as a node of step 1 carries it, and the edge without it, linted and tested. The hub alone
+# pauses: no adapter sits behind its feature, so its run tested the default build minus the edge
 # (docs/backlog/hub-alone-test-run-paused.md brings it back).
 role_tests() {
   local role roles=(edge)
   for role in "${roles[@]}"; do
     echo "--- role $role"
-    cargo test -p imedge-node --locked --no-default-features --features "$role" || return 1
+    cargo test -p imedge-node --locked --no-default-features --features "$role,php-hub" \
+      || return 1
   done
+  echo "--- role edge without the feature php-hub"
+  cargo clippy -p imedge-node --locked --all-targets --no-default-features --features edge \
+    -- -D warnings || return 1
+  cargo test -p imedge-node --locked --no-default-features --features edge || return 1
   echo "--- feature bench"
   cargo clippy -p imedge-node --locked --all-targets --features bench -- -D warnings || return 1
   cargo test -p imedge-node --locked --features bench || return 1

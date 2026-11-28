@@ -5,6 +5,7 @@
 //! The tests need rrdcached and rrdtool on the `PATH`, which the Dev Container and CI install.
 //! Without them they check nothing and say so, but in CI (`CI` set) they fail.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

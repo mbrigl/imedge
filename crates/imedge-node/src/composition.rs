@@ -1,7 +1,8 @@
 //! The wiring of the node: which node roles this build carries, and the adapters each role wires
 //! to the ports of the application crate (ARC-hexagonal-ports-adapters §5,
 //! ARC-roles-by-composition). The adapters of the edge and the hub join here behind
-//! `#[cfg(feature = "edge")]` and `#[cfg(feature = "hub")]` as their tickets add them.
+//! `#[cfg(feature = "edge")]` and `#[cfg(feature = "hub")]` as their tickets add them. The peer
+//! links and the change stream as the PHP hub's rows join behind `#[cfg(feature = "php-hub")]`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,7 +13,7 @@ use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
 use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
-use imedge_app::management::{ChangeStream, MetricStoreInfo, MetricStoreManagement};
+use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
 use imedge_app::ports::StateStore;
@@ -61,6 +62,7 @@ pub enum NodeError {
     StateStore(std::io::Error),
     #[error("the local socket: {0}")]
     Socket(std::io::Error),
+    #[cfg(feature = "php-hub")]
     #[error("the peer links: {0}")]
     PeerLinks(String),
     #[error(transparent)]
@@ -142,7 +144,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
     let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()));
     let snmp = snmp_targets(config, &state, &known, &inventory)?;
-    let info = Arc::new(node_info(config, crate::peer_links::listening(config)));
+    let info = Arc::new(node_info(config, links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
     let written = WriterCounters::default();
     let events = CountingSink {
@@ -152,24 +154,18 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     };
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
-    let peer_links = crate::peer_links::open(config, info.clone()).map_err(NodeError::PeerLinks)?;
-    let links = peer_links
-        .as_ref()
-        .map(|links| links.port() as Arc<dyn imedge_app::node::PeerLinks>);
+    let peer_links = links::open(config, &info)?;
+    let links = peer_links.as_ref().map(links::port);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     // The hub takes the changes of the targets it named alone; a target the node named by a
     // derived UUID stays in the state store.
     let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities));
-    let view = Arc::new(crate::stream_view::HubEntries::new(
-        config.node.uuid,
-        changes.clone(),
-    ));
     let compat = Arc::new(compat_rpc(
-        CompatRpc::new(node).with_change_stream(changes.clone(), view),
+        links::with_hub_rows(CompatRpc::new(node), config, &changes),
         snmp.as_ref(),
     ));
     if let Some(links) = &peer_links {
-        serve_links(config, links, changes, &known, &compat, &stores);
+        links::serve(config, links, changes, &known, &compat, &stores);
     }
 
     let interval = if config.has_bench() {
@@ -242,23 +238,129 @@ impl Drop for StopsRrdcached<'_> {
     }
 }
 
-/// Serves the change stream, the hub's targets, and the compat RPC over the node's peer links,
-/// the methods only the node's own hubs may call to the peers it connects to itself.
-fn serve_links(
-    config: &Config,
-    links: &crate::peer_links::PeerLinks,
-    changes: Arc<ChangeStream>,
-    known: &Arc<KnownTargets>,
-    compat: &Arc<CompatRpc>,
-    stores: &RrdMetricStores,
-) {
-    crate::peer_links::serve(
-        &links.mesh,
-        changes,
-        config.node.role.includes_edge().then(|| known.clone()),
-        compat,
-        &MetricStoreManagement::stores(stores),
-    );
+/// The peer links of the PHP mesh and the change stream as the PHP hub's rows
+/// (ARC-php-hub-rows-in-adapter), which a build with the Cargo feature `php-hub` wires.
+#[cfg(feature = "php-hub")]
+mod links {
+    use std::sync::Arc;
+
+    use imedge_adapter_compat::CompatRpc;
+    use imedge_adapter_rrd::RrdMetricStores;
+    use imedge_app::management::{ChangeStream, MetricStoreManagement};
+    use imedge_app::node::NodeInfo;
+    use imedge_app::targets::KnownTargets;
+
+    pub use crate::peer_links::{PeerLinks, listening};
+
+    use super::NodeError;
+    use crate::config::Config;
+
+    /// The port of the management port that calls other nodes over `links`.
+    pub fn port(links: &PeerLinks) -> Arc<dyn imedge_app::node::PeerLinks> {
+        links.port()
+    }
+
+    /// The peer links of the section [mesh], none without it.
+    pub fn open(config: &Config, info: &Arc<NodeInfo>) -> Result<Option<PeerLinks>, NodeError> {
+        crate::peer_links::open(config, info.clone()).map_err(NodeError::PeerLinks)
+    }
+
+    /// The compat RPC that shows the change stream `changes` as the PHP hub's rows.
+    pub fn with_hub_rows(
+        rpc: CompatRpc,
+        config: &Config,
+        changes: &Arc<ChangeStream>,
+    ) -> CompatRpc {
+        let view = Arc::new(crate::stream_view::HubEntries::new(
+            config.node.uuid,
+            changes.clone(),
+        ));
+        rpc.with_change_stream(changes.clone(), view)
+    }
+
+    /// Serves the change stream, the hub's targets, and the compat RPC over the node's peer
+    /// links, the methods only the node's own hubs may call to the peers it connects to itself.
+    pub fn serve(
+        config: &Config,
+        links: &PeerLinks,
+        changes: Arc<ChangeStream>,
+        known: &Arc<KnownTargets>,
+        compat: &Arc<CompatRpc>,
+        stores: &RrdMetricStores,
+    ) {
+        crate::peer_links::serve(
+            &links.mesh,
+            changes,
+            config.node.role.includes_edge().then(|| known.clone()),
+            compat,
+            &MetricStoreManagement::stores(stores),
+        );
+    }
+}
+
+/// No peer links and no change stream for a hub: a build without the Cargo feature `php-hub`
+/// has no mesh protocol, since the peer links of step 1 are those of the PHP mesh.
+/// `Config::load` has refused the section [mesh].
+#[cfg(not(feature = "php-hub"))]
+mod links {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use imedge_adapter_compat::CompatRpc;
+    use imedge_adapter_rrd::RrdMetricStores;
+    use imedge_app::management::ChangeStream;
+    use imedge_app::node::NodeInfo;
+    use imedge_app::targets::KnownTargets;
+
+    use super::NodeError;
+    use crate::config::Config;
+
+    /// Peer links, of which this build has none.
+    pub enum PeerLinks {}
+
+    impl PeerLinks {
+        pub fn run(self, _: &AtomicBool) {
+            match self {}
+        }
+    }
+
+    pub fn port(links: &PeerLinks) -> Arc<dyn imedge_app::node::PeerLinks> {
+        match *links {}
+    }
+
+    /// No address: the node listens for no peer link.
+    pub fn listening(_: &Config) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// No peer link; the addresses of the section [node] draw a warning, as they do without
+    /// [mesh] in a build with the feature.
+    #[allow(clippy::unnecessary_wraps)] // the signature of the build with the feature
+    pub fn open(config: &Config, _: &Arc<NodeInfo>) -> Result<Option<PeerLinks>, NodeError> {
+        if !config.node.listeners.is_empty() || !config.node.connections.is_empty() {
+            eprintln!(
+                "<4>imedge: built without the feature php-hub, the node opens and accepts no \
+                 peer link"
+            );
+        }
+        Ok(None)
+    }
+
+    /// The compat RPC as it is: it shows no change stream, as a node no hub knows shows none.
+    pub fn with_hub_rows(rpc: CompatRpc, _: &Config, _: &Arc<ChangeStream>) -> CompatRpc {
+        rpc
+    }
+
+    pub fn serve(
+        _: &Config,
+        links: &PeerLinks,
+        _: Arc<ChangeStream>,
+        _: &Arc<KnownTargets>,
+        _: &Arc<CompatRpc>,
+        _: &RrdMetricStores,
+    ) {
+        match *links {}
+    }
 }
 
 /// What follows a change of the hub's targets, the first targets included, before they are

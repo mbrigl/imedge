@@ -10,6 +10,7 @@
 //! node's scenarios polled at times of their own. The value of an update is compared as JSON,
 //! since the PHP node's Lua writes its members in no fixed order.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg(feature = "php-hub")]
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

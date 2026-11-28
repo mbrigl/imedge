@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+#[cfg(feature = "php-hub")]
 use imedge_adapter_pki::testing::{Holder, TestCa};
+#[cfg(feature = "php-hub")]
 use imedge_app::peer::Role;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -176,6 +178,40 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The configuration `text` of a node with peer links, whose methods hold the metric store
+/// beyond the node's stop, its key and certificates written into `dir`.
+#[cfg(feature = "php-hub")]
+fn with_peer_links(dir: &Path, text: String) -> String {
+    let uuid = text
+        .lines()
+        .find_map(|line| line.strip_prefix("uuid = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .and_then(|uuid| uuid.parse().ok())
+        .expect("the node's UUID");
+    let ca = TestCa::new("mesh CA");
+    let issued = ca.issue(&Holder::node(uuid, &[Role::Peer]));
+    std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
+    std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
+    std::fs::write(dir.join("node.key"), &issued.key).unwrap();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = free.local_addr().unwrap();
+    drop(free);
+    text.replace(
+        "[node]\n",
+        &format!("[node]\nlisteners = [\"{listener}\"]\n"),
+    ) + &format!(
+        "\n[mesh]\nca = \"{dir}/ca.pem\"\ncertificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n",
+        dir = dir.display(),
+    )
+}
+
+/// The configuration `text` as it is: a build without the Cargo feature `php-hub` has no peer
+/// links.
+#[cfg(not(feature = "php-hub"))]
+fn with_peer_links(_: &Path, text: String) -> String {
+    text
+}
+
 // A node stopped outside systemd, whose KillMode would stop what the node leaves, stops the
 // rrdcached of its metric store itself, so that it starts again on the same store.
 // Verifies: DAT-metrics-stay-local-sensor-excepted
@@ -191,33 +227,14 @@ fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
     };
     let dir = temp_dir("rrdcached");
     let config = configure(&dir);
-    // A node with peer links, whose methods hold the metric store beyond the node's stop.
-    let text = std::fs::read_to_string(&config).unwrap();
-    let uuid = text
-        .lines()
-        .find_map(|line| line.strip_prefix("uuid = \""))
-        .and_then(|rest| rest.strip_suffix('"'))
-        .and_then(|uuid| uuid.parse().ok())
-        .expect("the node's UUID");
-    let ca = TestCa::new("mesh CA");
-    let issued = ca.issue(&Holder::node(uuid, &[Role::Peer]));
-    std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
-    std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
-    std::fs::write(dir.join("node.key"), &issued.key).unwrap();
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let listener = free.local_addr().unwrap();
-    drop(free);
-    let text = text.replace(
-        "[node]\n",
-        &format!("[node]\nlisteners = [\"{listener}\"]\n"),
-    ) + &format!(
-        "\n[metric-stores.\"{dir}/store\"]\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e1b\"\n\
-         name = \"test\"\n\n[rrd]\nrrdcached = \"{rrdcached}\"\n\n[mesh]\n\
-         ca = \"{dir}/ca.pem\"\ncertificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n",
-        dir = dir.display(),
-        rrdcached = rrdcached.display()
-    );
-    std::fs::write(&config, text).unwrap();
+    let text = std::fs::read_to_string(&config).unwrap()
+        + &format!(
+            "\n[metric-stores.\"{dir}/store\"]\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e1b\"\n\
+             name = \"test\"\n\n[rrd]\nrrdcached = \"{rrdcached}\"\n",
+            dir = dir.display(),
+            rrdcached = rrdcached.display()
+        );
+    std::fs::write(&config, with_peer_links(&dir, text)).unwrap();
     let notify = dir.join("notify.sock");
     let socket = UnixDatagram::bind(&notify).unwrap();
     socket
