@@ -41,8 +41,9 @@ impl TargetMethods {
         TargetMethods { known, hubs }
     }
 
-    /// Answers a call of the hub, and returns the lines of the log it gives rise to.
-    fn answer(&self, request: &Request) -> Result<Vec<String>, String> {
+    /// Answers a call of the hub that came over `link`, and returns the lines of the log it
+    /// gives rise to.
+    fn answer(&self, request: &Request, link: &str) -> Result<Vec<String>, String> {
         match request.method.as_str() {
             SET_CREDENTIALS => {
                 let rows = parameter(&request.params, "credentials")
@@ -67,6 +68,16 @@ impl TargetMethods {
                     .known
                     .set_targets(targets)
                     .map_err(|e| format!("the state store: {e}"))?;
+                // A target outside the allowed networks is held, but never asked with its
+                // credential; it is told once, with the call and the link that handed it.
+                let outside = self.known.untold_outside().into_iter().map(|(uuid, address)| {
+                    format!(
+                        "{} over {link}: the node holds the target {uuid} at {address}, but polls \
+                         it not, since it lies outside the networks the node may send a \
+                         credential to",
+                        request.method
+                    )
+                });
                 // The hub's table allows targets of one address; the node polls one of them.
                 Ok(left_out
                     .into_iter()
@@ -81,6 +92,7 @@ impl TargetMethods {
                             others.join(", ")
                         )
                     })
+                    .chain(outside)
                     .collect())
             }
             other => Err(format!("Method not found: {other}")),
@@ -106,7 +118,7 @@ impl Namespace for TargetMethods {
         if !admitted {
             return refused(request, &peer.node.to_string());
         }
-        match self.answer(request) {
+        match self.answer(request, &format!("the link of {}", peer.node)) {
             Ok(lines) => {
                 for line in lines {
                     eprintln!("<4>imedge: {line}");
@@ -384,7 +396,7 @@ mod tests {
     }
 
     fn call(methods: &TargetMethods, method: &str, params: Value) -> Result<Vec<String>, String> {
-        methods.answer(&Request::new(1, method, params))
+        methods.answer(&Request::new(1, method, params), "the link of the hub")
     }
 
     /// The addresses of the targets the node polls, each with its credential.
@@ -394,6 +406,58 @@ mod tests {
             .iter()
             .map(|(t, _)| t.target.to_string())
             .collect()
+    }
+
+    // Ticket 05 of mesh-hardening, criterion 3 at the hub's call: with allowed networks
+    // 10.0.0.0/8 and 2001:db8::/32, a target at 192.0.2.5 is held but not polled, and told once
+    // with the method and the link; a target at 10.1.2.3 is polled as before.
+    // Verifies: Q-4, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_target_outside_the_allowed_networks_is_held_and_told_once() {
+        let allowed = imedge_domain::AllowedNetworks::only(vec![
+            "10.0.0.0/8".parse().unwrap(),
+            "2001:db8::/32".parse().unwrap(),
+        ])
+        .unwrap();
+        let known = Arc::new(
+            KnownTargets::new(Arc::new(Empty), imedge_app::Identities::default()).allowing(allowed),
+        );
+        let methods = TargetMethods::new(Arc::clone(&known), Vec::new());
+        call(
+            &methods,
+            SET_CREDENTIALS,
+            json!({"credentials": rows("auth-passphrase")}),
+        )
+        .unwrap();
+        let outside = "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a05";
+        let handed = json!({"targets": [
+            {
+                "address": "192.0.2.5:161", "capabilities": [], "credentialUuid": PUBLIC,
+                "identifier": outside, "state": "pending"
+            },
+            {
+                "address": "10.1.2.3:161", "capabilities": [], "credentialUuid": PUBLIC,
+                "identifier": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a06", "state": "pending"
+            }
+        ]});
+        let told = call(&methods, SET_KNOWN_TARGETS, handed.clone()).unwrap();
+        assert_eq!(
+            told,
+            [format!(
+                "snmp.setKnownTargets over the link of the hub: the node holds the target \
+                 {outside} at 192.0.2.5:161, but polls it not, since it lies outside the \
+                 networks the node may send a credential to"
+            )]
+        );
+        assert!(!told[0].contains("public"));
+        assert!(
+            call(&methods, SET_KNOWN_TARGETS, handed)
+                .unwrap()
+                .is_empty(),
+            "told once"
+        );
+        assert_eq!(known.targets().len(), 2);
+        assert_eq!(polled(&known), ["10.1.2.3:161"]);
     }
 
     // Ticket 35: one credential the node cannot use costs only its own targets.

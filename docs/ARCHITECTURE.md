@@ -484,7 +484,8 @@ golden path and the test pattern an agent copies from are named here.
   serves by name beside the namespace `snmp` (`Mesh::serve_snmp_targets`). Of the hub's
   credentials it takes each row it can use and answers `true`; it logs each other row by its
   credential's UUID and the reason, and polls no target that names it, so that the hub goes on to
-  send the targets. The structural test `crates/imedge-node/tests/access_classes.rs` fails on a
+  send the targets. Of the hub's targets it logs each outside the allowed networks once, with the
+  method and the link. The structural test `crates/imedge-node/tests/access_classes.rs` fails on a
   method the adapters answer without a class, and on a method whose class differs from its frozen
   table.
   It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
