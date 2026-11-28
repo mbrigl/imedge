@@ -120,6 +120,7 @@ is the table a session reads.
 | [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | 🟢 accepted |
 | [OPS-rust-stable-cargo](OPS-rust-stable-cargo.md) | Rust stable with Cargo, clippy, rustfmt, and cargo-deny | all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh | 🟢 accepted |
 | [SEC-device-access-read-only](SEC-device-access-read-only.md) | Collectors only read from monitored devices | every collector that talks to a monitored device | 🟢 accepted |
+| [SEC-collectors-only-read](SEC-collectors-only-read.md) | Collectors only read from monitored devices, and the clauses of operational technology wait for its first collector | every collector that talks to a monitored device | 🟡 proposed |
 | [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) | Peer links verify node identity and roles in the certificate | peer links, node certificates, the CA, and every remote procedure call | 🟢 accepted |
 | [SEC-rest-tokens-per-tenant](SEC-rest-tokens-per-tenant.md) | REST clients authenticate with API tokens bound to one tenant | the REST adapter, its authentication, and the storage of API tokens on the hub | 🟡 proposed |
 | [SEC-no-system-libraries](SEC-no-system-libraries.md) | Rust before C, and no system libraries | every dependency in Cargo.toml and Cargo.lock | 🟢 accepted |
