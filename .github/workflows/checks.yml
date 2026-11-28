@@ -20,7 +20,10 @@ name: Checks
 # The build job is the one job of this workflow that installs a toolchain: the Rust toolchain that
 # rust-toolchain.toml pins, through the rustup of the runner image, and cargo-deny
 # (OPS-rust-stable-cargo). It runs scripts/check-build.sh after its self-test, as
-# scripts/check-all.sh does.
+# scripts/check-all.sh does. It runs the self-test of the map script of the normalize skill too:
+# that self-test runs every other self-test again on a copy of the tree, the one of the build
+# script among them, which needs the toolchain and cargo-deny; it runs a hook, so the build job
+# installs nuc as well.
 #
 # Every job is bounded by a timeout — a hung step would otherwise occupy a runner until the
 # platform's own six-hour limit — and every checkout runs with 'persist-credentials: false': the
@@ -81,8 +84,6 @@ jobs:
       # every placeholder left behind; this holds only on the real scaffold, not on a fixture.
       - name: Self-test the template setup against the scaffold
         run: bash scripts/test-template-setup.sh
-      - name: Self-test the map script of the normalize skill
-        run: bash scripts/test-normalize-remap.sh
       - name: Self-test the readiness script of the pull request into main
         run: bash scripts/test-ready-for-main.sh
       - name: Self-test the drop script of a merged branch
@@ -207,6 +208,10 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
+      - name: Install nuc, which the git hooks hand their work to
+        uses: hivevm/nuc-tools@v0
+        with:
+          args: --version
       # The tests of the ICMP collector open an unprivileged ICMP socket where the group of the
       # user is in net.ipv4.ping_group_range, which on the runner image leaves it out. Their
       # fallback, a user namespace in which they hold CAP_NET_RAW, is refused there too: the
@@ -220,6 +225,10 @@ jobs:
         run: bash scripts/test-check-build.sh
       - name: Build, test, and lint the workspace, and check its dependencies
         run: bash scripts/check-build.sh
+      # It runs every other self-test again after a move of every ADR and a cycle of the criteria,
+      # the one of the build script among them; see the header.
+      - name: Self-test the map script of the normalize skill
+        run: bash scripts/test-normalize-remap.sh
       # The baseline benchmark itself runs on a human's instruction (NUC-checks-are-bash §7); its
       # self-test needs the python3 of the runner image.
       - name: Self-test the baseline benchmark
