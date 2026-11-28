@@ -45,9 +45,9 @@ impl MetricFileRecords {
         }
     }
 
-    /// Reports files a store created or found, in two transactions: first the definitions of
-    /// archives and data sources of all the files, then the records of the files, those of one
-    /// target and store together. A reader of the change stream thus finds every definition a
+    /// Reports files a store created or found, in one transaction for the definitions and one
+    /// for each target and store: first the definitions of archives and data sources of all the
+    /// files, then the records of the files, those of one target and store together. A reader of the change stream thus finds every definition a
     /// file names before the file. A record that the state store holds already writes nothing.
     ///
     /// The definitions are shared: they belong to the node, under the owner
