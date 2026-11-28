@@ -6,7 +6,8 @@
 # It runs, in this order, and stops at the first step that fails:
 #   1. cargo fmt --check                       formatting
 #   2. cargo deny check                        advisories, licences, sources, and the banned crates
-#   3. cargo tree -i cc                        only ring compiles C code
+#   3. cargo tree -i cc                        only ring compiles C code, narrower than the ADR
+#                                              until the hub needs SQLite
 #   4. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
 #                                              the calls clippy.toml disallows: a queue or a
 #                                              read without a bound, each named on a line that
@@ -68,7 +69,9 @@ step() {
 }
 
 # only_ring_compiles_c — fails when a crate other than ring depends on cc, the crate that compiles
-# C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes.
+# C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes. The ADR
+# allows libsqlite3-sys with its bundled SQLite as well; the gate refuses it until the hub needs
+# SQLite (docs/backlog/libsqlite3-sys-refused-until-the-hub.md).
 only_ring_compiles_c() {
   local out err rc others crate
   # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
