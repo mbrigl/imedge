@@ -117,10 +117,12 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// to 64 descriptors, under the default soft limit of 1024.
 pub const HANDSHAKES_AT_MOST: usize = 64;
 
-/// How many of the [`HANDSHAKES_AT_MOST`] one source address may run at once, so that a single
-/// host cannot keep every incoming link out by holding all of them. A PHP node opens one link at
-/// a time, and the nodes behind one address translator, a few; eight leave room for them and
-/// take eight hosts to fill the listener.
+/// How many of the [`HANDSHAKES_AT_MOST`] one source may run at once, so that a single host
+/// cannot keep every incoming link out by holding all of them. A source is an IPv4 address, an
+/// IPv4-mapped IPv6 address taken as its IPv4 address, or the /64 of any other IPv6 address, as
+/// one IPv6 host usually holds a whole /64. A PHP node opens one link at a time, and the nodes
+/// behind one address translator, a few; eight leave room for them and take eight hosts to fill
+/// the listener.
 pub const HANDSHAKES_PER_ADDRESS_AT_MOST: usize = 8;
 
 /// How long a new link waits for the answer to its routing message.
@@ -640,22 +642,34 @@ enum Share {
 }
 
 /// A TLS handshake a listener runs: it holds a permit of [`HANDSHAKES_AT_MOST`] and counts
-/// toward the [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of its source address until it is dropped. The
-/// count of each address holds as many entries as handshakes run, at most
-/// [`HANDSHAKES_AT_MOST`].
+/// toward the [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of its source until it is dropped. The count of
+/// each source holds as many entries as handshakes run, at most [`HANDSHAKES_AT_MOST`].
 struct Handshake {
     by_address: Arc<Mutex<HashMap<IpAddr, usize>>>,
     address: IpAddr,
     _all: tokio::sync::OwnedSemaphorePermit,
 }
 
+/// The source a handshake from `address` counts toward: an IPv4 address itself, an IPv4-mapped
+/// IPv6 address as its IPv4 address, and any other IPv6 address as its /64.
+fn source(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6((v6.to_bits() & !u128::from(u64::MAX)).into()),
+        },
+    }
+}
+
 impl Handshake {
-    /// Starts a handshake from `address`, unless that address runs its bound already.
+    /// Starts a handshake from `address`, unless its source runs its bound already.
     fn start(
         by_address: &Arc<Mutex<HashMap<IpAddr, usize>>>,
         address: IpAddr,
         all: tokio::sync::OwnedSemaphorePermit,
     ) -> Option<Self> {
+        let address = source(address);
         let mut counts = lock(by_address);
         let running = counts.entry(address).or_insert(0);
         if *running >= HANDSHAKES_PER_ADDRESS_AT_MOST {
@@ -845,8 +859,8 @@ impl Mesh {
     /// Accepts links on `listener` until the task is dropped, each on a task of its own. A
     /// failed accept is logged and the listener goes on after a short rest. At most
     /// [`HANDSHAKES_AT_MOST`] connections run their TLS handshake at once, and at most
-    /// [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of one source address; one beyond them is dropped at
-    /// once, and the log says so once until a handshake starts again.
+    /// [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of one source, an IPv6 /64 or an IPv4 address; one
+    /// beyond them is dropped at once, and the log says so once until a handshake starts again.
     ///
     /// # Errors
     /// When the node has no TLS.
@@ -874,7 +888,7 @@ impl Mesh {
                     eprintln!(
                         "<4>imedge: a peer link listener drops connections: \
                          {HANDSHAKES_AT_MOST} handshakes run, or {HANDSHAKES_PER_ADDRESS_AT_MOST} \
-                         from one address; the first refused from {address}"
+                         from one address or IPv6 /64; the first refused from {address}"
                     );
                     refusing = true;
                 }
@@ -1392,5 +1406,80 @@ impl PeerLinks for MeshPeerLinks {
             Ok(Err(e)) => Err(RemoteError::Link(e.to_string())),
             Err(_) => Err(RemoteError::Link("the peer links have stopped".into())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Starts handshakes from each of `addresses` on one listener's state, and says which of them
+    /// started; the started ones run until the end of the test.
+    fn start_all(addresses: &[&str]) -> Vec<bool> {
+        let all = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
+        let by_address = Arc::new(Mutex::new(HashMap::new()));
+        let mut running = Vec::new();
+        addresses
+            .iter()
+            .map(|address| {
+                let permit = all.clone().try_acquire_owned().expect("a free handshake");
+                let started = Handshake::start(&by_address, address.parse().unwrap(), permit);
+                let admitted = started.is_some();
+                running.extend(started);
+                admitted
+            })
+            .collect()
+    }
+
+    // Ticket 02 of mesh-hardening: one IPv6 host filled every handshake of a listener from eight
+    // addresses of its /64 each. Distinct addresses of one /64 share its bound.
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn the_handshakes_of_one_ipv6_prefix_are_bounded_together() {
+        let mut addresses: Vec<String> = (1..=HANDSHAKES_PER_ADDRESS_AT_MOST)
+            .map(|i| format!("2001:db8:1:2::{i:x}"))
+            .collect();
+        addresses.push("2001:db8:1:2:ffff:ffff:ffff:ffff".into());
+        let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
+        let started = start_all(&addresses);
+        assert!(started[..HANDSHAKES_PER_ADDRESS_AT_MOST].iter().all(|s| *s));
+        assert!(
+            !started[HANDSHAKES_PER_ADDRESS_AT_MOST],
+            "a ninth from the same /64 is refused"
+        );
+    }
+
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_handshake_from_another_ipv6_prefix_is_admitted() {
+        let mut addresses: Vec<String> = (1..=HANDSHAKES_PER_ADDRESS_AT_MOST)
+            .map(|i| format!("2001:db8:1:2::{i:x}"))
+            .collect();
+        addresses.push("2001:db8:1:3::1".into());
+        let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
+        assert!(start_all(&addresses).iter().all(|s| *s));
+    }
+
+    // An IPv4 source counts by its address, and an IPv4-mapped IPv6 address as that IPv4 address.
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn an_ipv4_source_counts_by_its_address_and_a_mapped_one_as_ipv4() {
+        let mut addresses = vec!["192.0.2.1"; HANDSHAKES_PER_ADDRESS_AT_MOST - 1];
+        addresses.push("::ffff:192.0.2.1");
+        addresses.push("192.0.2.1");
+        addresses.push("::ffff:192.0.2.1");
+        addresses.push("192.0.2.2");
+        let started = start_all(&addresses);
+        let bound = HANDSHAKES_PER_ADDRESS_AT_MOST;
+        assert!(started[..bound].iter().all(|s| *s), "{started:?}");
+        assert!(
+            !started[bound],
+            "the IPv4 address runs its bound: {started:?}"
+        );
+        assert!(!started[bound + 1], "so does its mapped form: {started:?}");
+        assert!(
+            started[bound + 2],
+            "another IPv4 address is admitted: {started:?}"
+        );
     }
 }

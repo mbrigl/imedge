@@ -316,9 +316,10 @@ golden path and the test pattern an agent copies from are named here.
   hub's CA issues every one, by its common name and as the peer role alone, and the link logs a
   warning; off, it is `Strict`. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
   after five seconds) and accepts them (`serve`, with a ten-second handshake, at most
-  `HANDSHAKES_AT_MOST` (64) at once and `HANDSHAKES_PER_ADDRESS_AT_MOST` (8) of one source address,
-  dropping a connection beyond them at once, and resting after a failed accept) on tokio-rustls with
-  the configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming
+  `HANDSHAKES_AT_MOST` (64) at once and `HANDSHAKES_PER_ADDRESS_AT_MOST` (8) of one source, an
+  IPv4 address or the /64 of an IPv6 address, an IPv4-mapped one counted as IPv4, dropping a
+  connection beyond them at once, and resting after a failed accept) on tokio-rustls with the
+  configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming
   link that claims this node, or a node `keep_connected` links to, is refused. Each link reads and
   writes at once, so calls overlap both ways; each side sends the routing message first and learns a
   route to each node one hop beyond the peer, but none to a node it reserves, its own hubs among
