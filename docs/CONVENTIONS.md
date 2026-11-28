@@ -71,3 +71,14 @@ skimmed. The design revision drops what prevented nothing
   as a message, a state, or a barrier, and never for a sleep or a time that passed, so that it
   holds under load. The tests of tickets 08, 09, 31, and 36 failed under load or were sent back
   for waiting on a clock.
+- **A figure is measured** — a size, a cost, or a time that a comment, a document, or a commit
+  message claims for the code is measured on that code, and the hand-off names the measurement, so
+  that no reader trusts an estimate as a bound. A named bound, such as 64 MiB a frame, is a decision
+  and no claim; what it admits, such as the largest message, is a claim. Tickets 04 and 05 of
+  mesh-hardening each had a review send back a figure nobody had measured: the largest message of a
+  link, the milliseconds of a look-ahead, and the cores a sweep keeps busy.
+- **A test of a defence builds the attack** — a test of a bound or a refusal against a peer, a
+  caller, or a file builds the case an attacker would choose, in the attacker's position, such as
+  the caller on the loop, besides the case the criterion names. The test of ticket 03 of
+  mesh-hardening put the caller off the loop it tested, and three reviews of ticket 05 found seeds
+  whose cost the tests never wrote.
