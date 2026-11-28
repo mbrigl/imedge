@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-11-26, due after 50 changes. The revision that took the count
+> **Last design revision:** 2026-11-28, due after 50 changes. The revision that took the count
 > moves the date; the number is this project's to set; a sensor counts the changes outside
 > `docs/` since the commit that set the date and says when the next is due
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
@@ -453,7 +453,11 @@ golden path and the test pattern an agent copies from are named here.
   stored credential to (`AllowedNetworks`); a prefix with bits set beyond its length, an
   IPv4-mapped prefix, or more than 1,024 are refused at load with the reason. Absent, the node
   sends a credential to any address, as the PHP node does, and an edge node warns once at start;
-  an empty list allows no address. `import-php` and `migrate-php` write no such setting.
+  an empty list allows no address. `import-php` and `migrate-php` write no such setting. The
+  allowed networks protect only in part: a node cannot tell who asked a call that its own hub
+  passes on, so any caller the hub admits reaches every address inside them; a check of a call at
+  its origin waits for the protocol of step 2
+  (`docs/backlog/forwarded-call-checked-against-the-relay.md`).
   `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
   CAs, the PHP hub's CA among them
   (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
