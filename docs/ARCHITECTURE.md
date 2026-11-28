@@ -615,8 +615,13 @@ until the ticket of each reads them. Both commands write a new file of mode 0640
 `[mesh]` with the PHP node's certificate, key, and the hub's CA copied into `<home>/pki` and the
 hub's UUID for each connection (`--peer`). `php_node` of the PHP-hub adapter reads the PHP node's
 Redis dumps, each loaded by a Redis server of its own on a copy: the last position of the node's
-change stream, which becomes the state store's floor, the rows the node wrote to the hub, a hash
-per table beside the stream, and each metric store's map from measured instance to file.
+change stream, the rows the node wrote to the hub, a hash per table beside the stream, and each
+metric store's map from measured instance to file. `hub_db` reads the position the hub stored for
+the node, `datanode.db_stream_position`, through the `mysql` client; the migration refuses a hub
+below the PHP node's last position unless `--force`, and the higher of the two becomes the state
+store's floor and its horizon (`RedbStateStore::start_above_lacking`). The node's own hub that
+asks from below the horizon, which a trim also raises, gets one warning in the journal
+(`StreamMethods`), since it misses the entries in between.
 `Translation::adopted` (`rows.rs`) takes each row back into the record of the scenario that
 yields its type, with its values where the translation writes it again byte for byte and with its
 key alone otherwise, and the state store adopts them unconfirmed (`StateStore::adopt_unconfirmed`):

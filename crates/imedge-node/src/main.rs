@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use imedge_adapter_php_hub::hub_db::HubDatabase;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
 use imedge_node::{composition, import_php, migrate_php, peer_links};
@@ -57,7 +58,8 @@ enum Command {
     },
     /// Switch a stopped PHP edge node to this node: import its configuration and certificate,
     /// take over the RRD files of its metric stores, and start the change stream above the
-    /// PHP node's last position. The PHP node's files stay as they are.
+    /// last position the hub stored for the node, which must not lie below the PHP node's last
+    /// position. The PHP node's files stay as they are.
     MigratePhp {
         /// The home directory of the PHP node's user.
         #[arg(long, default_value = import_php::DEFAULT_HOME)]
@@ -80,6 +82,20 @@ enum Command {
         /// The program that loads the PHP node's Redis dumps.
         #[arg(long = "redis-server", default_value = "redis-server")]
         redis_server: PathBuf,
+        /// The `mysql` client that reads the position the hub stored for the node.
+        #[arg(long = "hub-mysql", default_value = "mysql")]
+        hub_mysql: String,
+        /// An argument of that client before its own, such as
+        /// --hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf; repeatable.
+        #[arg(long = "hub-mysql-option", allow_hyphen_values = true)]
+        hub_mysql_options: Vec<String>,
+        /// The hub's database.
+        #[arg(long = "hub-database", default_value = "imedge")]
+        hub_database: String,
+        /// Migrate although the hub's position lies below the PHP node's last position or
+        /// cannot be read; the hub then misses the PHP node's entries in between.
+        #[arg(long)]
+        force: bool,
         #[command(flatten)]
         output: Output,
     },
@@ -186,6 +202,10 @@ fn run(command: Command) -> Result<(), String> {
             peers,
             pki,
             redis_server,
+            hub_mysql,
+            hub_mysql_options,
+            hub_database,
+            force,
             output,
         } => {
             let options = migrate_php::MigrateOptions {
@@ -196,6 +216,12 @@ fn run(command: Command) -> Result<(), String> {
                 peers: peers.into_iter().collect(),
                 pki: pki.unwrap_or_else(|| home.join("pki")),
                 redis_server,
+                hub: HubDatabase {
+                    program: hub_mysql,
+                    options: hub_mysql_options,
+                    database: hub_database,
+                },
+                force,
             };
             migrate(&home, &options, &output)
         }
@@ -276,7 +302,7 @@ fn migrate(
     }
     match migrated.stream_above {
         Some(position) => eprintln!("imedge: the change stream starts above {position}"),
-        None => eprintln!("imedge: the PHP node had no change stream"),
+        None => eprintln!("imedge: the change stream starts above the position the hub asks from"),
     }
     eprintln!(
         "imedge: {} rows the PHP node wrote to the hub are held until the first complete poll \

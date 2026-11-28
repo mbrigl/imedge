@@ -12,8 +12,9 @@ Rust node as the README's runbook does, while the first keeps running PHP:
 1. it asks the hub for its node UUID (`node.getUuid`);
 2. it waits until the hub has read the PHP node's stream to its last position, has the PHP
    node's Redis servers save their data, and stops the PHP node;
-3. it runs `imedge migrate-php` on the PHP node's home directory and starts the Rust node from
-   the configuration the migration wrote.
+3. it runs `imedge migrate-php` on the PHP node's home directory, which reads the hub's
+   position from its database through `mariadb`, and starts the Rust node from the
+   configuration the migration wrote.
 
 After `--rust-wait` seconds it checks that the hub reads the change stream of the Rust node and
 of the first PHP node without error, that no row the hub held for the second node's target is
@@ -329,6 +330,9 @@ def switch(bench, hub, binary, workdir, change=False):
     migrated = subprocess.run(
         [binary, "migrate-php", "--home", bench.home, "--env-file", env_file,
          "--peer", f"{hub.listener}={hub_uuid}", "--output", config,
+         "--hub-mysql", "mariadb", "--hub-mysql-option=--no-defaults",
+         f"--hub-mysql-option=--socket={hub.db}",
+         f"--hub-mysql-option=--user={getpass.getuser()}",
          "--group", subprocess.run(["id", "-gn"], capture_output=True, text=True,
                                    check=True).stdout.strip()],
         capture_output=True, text=True)

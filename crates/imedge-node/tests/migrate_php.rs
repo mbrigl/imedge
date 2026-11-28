@@ -2,7 +2,8 @@
 //! files a stopped PHP edge node leaves, it writes a configuration that loads with the PHP node's
 //! certificate and its hub as peer, takes over the RRD files of the metric store with the PHP
 //! node's UUIDs without reporting them to the hub a second time, starts the change stream above
-//! the PHP node's last position, and leaves the PHP node's files as they were. The switch and
+//! the position the hub stored for the node, refusing a hub behind the PHP node's last position
+//! unless forced, and leaves the PHP node's files as they were. The switch and
 //! rollback of a node against a live PHP hub are `crates/imedge-contract-tests/switch-edge.py`.
 //!
 //! The tests need redis-server, rrdcached, and rrdtool on the `PATH`, which the Dev Container and
@@ -115,7 +116,8 @@ fn dump(dir: &Path, commands: &[&[&str]]) {
 
 /// What a stopped PHP edge node leaves: its configuration, certificate, key, and trusted CA, the
 /// dump of its Redis with its change stream at `last`, and a metric store with one RRD file and
-/// the dump of the store's map.
+/// the dump of the store's map; and a `mysql` client of the hub's database, which holds the
+/// PHP node's last position for it.
 struct PhpNode {
     dir: PathBuf,
     home: PathBuf,
@@ -224,7 +226,11 @@ fn php_node(name: &str, last: StreamPosition) -> PhpNode {
         r#"{{"uuid":"{PHP_FILE}","filename":"{filename}","dsNames":["ifInOctets","ifOutOctets"],"dsMap":{{}}}}"#
     );
     dump(&store, &[&["HSET", "ci", &instance, &file]]);
-    PhpNode { dir, home, store }
+    let node = PhpNode { dir, home, store };
+    // The hub has caught up with the PHP node, as the runbook's step 3 has it.
+    hub_client(&node);
+    hub_holds(&node, Some(last));
+    node
 }
 
 /// Every file below `dir` with its content, the PHP node's state to compare before and after.
@@ -246,10 +252,39 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     found
 }
 
+/// Lets the hub's database hold `position` for the node, as `datanode.db_stream_position`, or
+/// fail to answer where none; the migration reads it through the client [`hub_client`] writes.
+fn hub_holds(node: &PhpNode, position: Option<StreamPosition>) {
+    let file = node.dir.join("hub-position");
+    match position {
+        Some(position) => std::fs::write(file, format!("{position}\tNULL\n")).unwrap(),
+        None => {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// A `mysql` client that prints the row `hub_holds` left, or fails as a client that cannot
+/// reach the database where it left none; `migrate` names it.
+fn hub_client(node: &PhpNode) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = node.dir.join("mysql");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nrow=\"$(dirname \"$0\")/hub-position\"\n[ -f \"$row\" ] || \
+         { echo \"ERROR 2002 (HY000): Can't connect\" >&2; exit 1; }\ncat \"$row\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 fn migrate(node: &PhpNode, extra: &[&str]) -> std::process::Output {
     let (group, _) = common::own_group(&node.dir);
     Command::new(env!("CARGO_BIN_EXE_imedge"))
         .arg("migrate-php")
+        .arg("--hub-mysql")
+        .arg(node.dir.join("mysql"))
+        .args(["--hub-mysql-option", "--no-defaults"])
         .arg("--home")
         .arg(&node.home)
         .arg("--env-file")
@@ -345,11 +380,13 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
 
 /// What the state store of a migrated node holds: the PHP node's file without an entry, its
 /// definitions with theirs, the PHP node's rows without entries, and later entries above the
-/// PHP node's last position `last`.
+/// position `last` the stream started above.
 fn held_by_the_state_store(path: &Path, last: StreamPosition) {
     // The file's records are held without an entry, its definitions with theirs (ticket 37);
     // the stream goes on above the PHP node's.
     let state = RedbStateStore::open(path).unwrap();
+    // A hub that asks from below it misses entries, and the node warns of it.
+    assert_eq!(state.horizon().unwrap(), last);
     let written = state.after(StreamPosition::ZERO, 10).unwrap();
     assert!(!written.is_empty());
     assert!(
@@ -506,5 +543,86 @@ fn a_failed_migration_writes_nothing_and_a_rerun_migrates_the_node() {
     let again = migrate(&node, &["--peer", &peer]);
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("imedge-rrd-inventory.jsonl exists"));
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// The review of the branch, store S1: the stream starts above the last position the hub stored
+// for the node (OPS-edges-switch-one-by-one §2). A hub behind the PHP node's last position would
+// never get the entries in between, so the migration refuses it, and one that cannot read the
+// hub's position, unless --force; a hub ahead lets the stream start above its position.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn the_stream_starts_above_the_hubs_position_and_a_hub_behind_is_refused_unless_forced() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let last = StreamPosition {
+        ms: now_ms() - 10_000,
+        seq: 3,
+    };
+    let node = php_node("hub-behind", last);
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let behind = StreamPosition {
+        ms: last.ms - 2_000,
+        seq: 0,
+    };
+    hub_holds(&node, Some(behind));
+    let before = files(&node.dir);
+    let refused = migrate(&node, &["--peer", &peer]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains(&behind.to_string())
+            && stderr.contains(&last.to_string())
+            && stderr.contains("caught up")
+            && stderr.contains("--force"),
+        "{stderr}"
+    );
+    assert_eq!(files(&node.dir), before, "nothing written");
+
+    hub_holds(&node, None);
+    let before = files(&node.dir);
+    let unread = migrate(&node, &["--peer", &peer]);
+    assert!(!unread.status.success());
+    let stderr = String::from_utf8_lossy(&unread.stderr);
+    assert!(
+        stderr.contains("Can't connect") && stderr.contains("--force"),
+        "{stderr}"
+    );
+    assert_eq!(files(&node.dir), before, "nothing written");
+
+    hub_holds(&node, Some(behind));
+    let forced = migrate(&node, &["--peer", &peer, "--force"]);
+    let stderr = String::from_utf8_lossy(&forced.stderr);
+    assert!(forced.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("WARNING") && stderr.contains(&behind.to_string()),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("the change stream starts above {last}")),
+        "{stderr}"
+    );
+    held_by_the_state_store(&node.home.join("state.redb"), last);
+    std::fs::remove_dir_all(&node.dir).unwrap();
+
+    // A hub ahead of the PHP node's last position: the stream starts above the hub's.
+    let node = php_node("hub-ahead", last);
+    let ahead = StreamPosition {
+        ms: last.ms + 2_000,
+        seq: 1,
+    };
+    hub_holds(&node, Some(ahead));
+    let output = migrate(&node, &["--peer", &peer]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("the change stream starts above {ahead}")),
+        "{stderr}"
+    );
+    held_by_the_state_store(&node.home.join("state.redb"), ahead);
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
