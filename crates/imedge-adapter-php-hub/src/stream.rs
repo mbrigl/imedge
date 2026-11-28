@@ -6,6 +6,7 @@
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::streamDbChanges`, its answer of
 //! Redis's `XREAD COUNT 10000`, and its errors.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use imedge_app::management::ChangeStream;
@@ -43,6 +44,9 @@ pub struct StreamMethods {
     hubs: Vec<Uuid>,
     /// The newest change the last search for the last entry saw, and the entry it found.
     seen: Mutex<Option<Last>>,
+    /// The horizon each of the node's own hubs was warned of, once, for asking below it; one
+    /// for each of `hubs` at most.
+    warned: Mutex<HashMap<Uuid, StreamPosition>>,
 }
 
 /// The newest change a search for the last entry saw, and the entry it found.
@@ -59,6 +63,7 @@ impl StreamMethods {
             floor: Mutex::new(StreamPosition::ZERO),
             hubs,
             seen: Mutex::new(None),
+            warned: Mutex::new(HashMap::new()),
         }
     }
 
@@ -195,8 +200,45 @@ impl StreamMethods {
         Ok(())
     }
 
+    /// The warning for the node's own hub `hub` asking from `position` below the horizon of the
+    /// stream, up to which the stream lacks entries: those of the node this one replaced, or
+    /// those a trim removed. The hub misses the entries in between. Each hub is warned once for
+    /// each horizon, not on each call it repeats every 2 seconds; none for a position at or above
+    /// the horizon, or for `$` and `+`.
+    fn gap(&self, hub: Uuid, position: &str) -> std::io::Result<Option<String>> {
+        let Ok(StreamId::At { ms, seq }) = position.parse() else {
+            return Ok(None);
+        };
+        let asked = StreamPosition {
+            ms,
+            seq: seq.unwrap_or(0),
+        };
+        let horizon = self.stream.horizon()?;
+        if asked >= horizon {
+            return Ok(None);
+        }
+        let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
+        if warned.insert(hub, horizon) == Some(horizon) {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "the hub {hub} asks for the change stream from {asked}, below {horizon}, up to which \
+             the stream lacks entries, those of the PHP node this node replaced or those a trim \
+             removed; the hub misses the entries in between"
+        )))
+    }
+
     fn passed(&self) -> std::sync::MutexGuard<'_, Option<(StreamPosition, StreamPosition)>> {
         self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The parameter `position` of a call of `node.streamDbChanges`, by position or by name.
+fn position(request: &Request) -> Option<&Value> {
+    match &request.params {
+        Value::Array(params) => params.first(),
+        Value::Object(params) => params.get("position"),
+        _ => None,
     }
 }
 
@@ -225,18 +267,26 @@ impl Namespace for StreamMethods {
     /// A call of `peer`, whose position moves the floor only where it is one of the node's own
     /// hubs, so that no other peer can make the stream skip ahead.
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        self.answer(request, self.hubs.contains(&peer.node))
+        let own = self.hubs.contains(&peer.node);
+        let asked = match position(request) {
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(Value::Number(n)) => Some(n.to_string()),
+            _ => None,
+        };
+        if own && let Some(asked) = asked {
+            match self.gap(peer.node, &asked) {
+                Ok(Some(warning)) => eprintln!("<4>imedge: {warning}"),
+                Ok(None) => {}
+                Err(e) => eprintln!("<4>imedge: the horizon of the change stream: {e}"),
+            }
+        }
+        self.answer(request, own)
     }
 }
 
 impl StreamMethods {
     fn answer(&self, request: &Request, moves_floor: bool) -> Response {
-        let position = match &request.params {
-            Value::Array(params) => params.first(),
-            Value::Object(params) => params.get("position"),
-            _ => None,
-        };
-        let position = match position {
+        let position = match position(request) {
             Some(Value::String(text)) => text.clone(),
             Some(Value::Number(n)) => n.to_string(),
             Some(_) => return request.fail(METHOD_FAILED, INVALID_POSITION),
@@ -273,6 +323,8 @@ mod tests {
     struct Stream {
         changes: Mutex<Vec<Change>>,
         floors: Mutex<Vec<StreamPosition>>,
+        /// The position up to which the stream lacks entries.
+        horizon: Mutex<StreamPosition>,
         /// How many changes `before` returned.
         read: std::sync::atomic::AtomicUsize,
     }
@@ -321,7 +373,7 @@ mod tests {
             Ok(())
         }
         fn horizon(&self) -> io::Result<StreamPosition> {
-            Ok(StreamPosition::ZERO)
+            Ok(*self.horizon.lock().unwrap())
         }
     }
 
@@ -668,6 +720,38 @@ mod tests {
         let request = Request::new(1, STREAM_DB_CHANGES, json!([max]));
         methods.call(&request);
         assert_eq!(stream.floors.lock().unwrap().len(), 1);
+    }
+
+    // The review of the branch, store S2: the node's own hub that asks from below the horizon,
+    // as after a migration that started the stream above the hub's position or after a trim
+    // past it, misses entries; the node says so once for each hub and horizon, not on each of
+    // the calls that follow every 2 seconds.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn the_own_hub_that_asks_from_below_the_horizon_is_warned_of_once() {
+        let (methods, stream) = methods(vec![]);
+        assert_eq!(
+            methods.gap(HUB, "0-0").unwrap(),
+            None,
+            "the stream lacks none"
+        );
+        *stream.horizon.lock().unwrap() = StreamPosition { ms: 1_000, seq: 5 };
+        let warning = methods.gap(HUB, "1000-2").unwrap().unwrap();
+        assert!(
+            warning.contains(&HUB.to_string())
+                && warning.contains("1000-2")
+                && warning.contains("1000-5"),
+            "{warning}"
+        );
+        assert_eq!(methods.gap(HUB, "1000-2").unwrap(), None, "said once");
+        assert_eq!(methods.gap(HUB, "1000-5").unwrap(), None, "at the horizon");
+        assert_eq!(methods.gap(HUB, "$").unwrap(), None);
+        let other = Uuid::from_u128(0x40c);
+        assert!(methods.gap(other, "999").unwrap().is_some(), "another hub");
+        // A trim past the hub's position is a new gap.
+        *stream.horizon.lock().unwrap() = StreamPosition { ms: 2_000, seq: 0 };
+        let warning = methods.gap(HUB, "1000-6").unwrap().unwrap();
+        assert!(warning.contains("2000-0"), "{warning}");
     }
 
     // Verifies: API-mixed-operation-compatible
