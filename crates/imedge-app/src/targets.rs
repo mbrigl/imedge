@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use imedge_domain::{Profiles, Quirks, Scenario, ScenarioError, SnmpContext, Target};
@@ -44,8 +43,6 @@ pub struct KnownTargets {
     store: Arc<dyn StateStore>,
     identities: Identities,
     held: RwLock<Held>,
-    /// Counts the changes of the targets and credentials, so that the poller sees one.
-    generation: AtomicU64,
 }
 
 #[derive(Default)]
@@ -54,6 +51,9 @@ struct Held {
     targets: BTreeMap<Uuid, KnownTarget>,
     /// The targets the last call left out for their address.
     left_out: Vec<Duplicate>,
+    /// Counts the changes of the targets and credentials, so that the poller sees one. It
+    /// changes under the same lock as they do, so that a reader takes both as one.
+    generation: u64,
 }
 
 /// Targets of one address the node left out: the address, the UUID it kept, the lowest, and
@@ -73,14 +73,14 @@ impl KnownTargets {
             store,
             identities,
             held: RwLock::new(Held::default()),
-            generation: AtomicU64::new(0),
         }
     }
 
     /// Replaces the credentials.
     pub fn set_credentials(&self, credentials: Vec<NamedCredential>) {
-        self.write().credentials = credentials.into_iter().map(|c| (c.uuid, c)).collect();
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        let mut held = self.write();
+        held.credentials = credentials.into_iter().map(|c| (c.uuid, c)).collect();
+        held.generation += 1;
     }
 
     /// Replaces the targets. A target that was named by another UUID before, its own or one the
@@ -121,9 +121,12 @@ impl KnownTargets {
         for (_, former) in &renamed {
             self.store.forget_target(*former)?;
         }
-        self.write().targets = targets.into_iter().map(|t| (t.uuid, t)).collect();
-        self.identities.replace(by_target);
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        {
+            let mut held = self.write();
+            held.targets = targets.into_iter().map(|t| (t.uuid, t)).collect();
+            self.identities.replace(by_target);
+            held.generation += 1;
+        }
         // A poll in flight may have written under a former name meanwhile.
         for (_, former) in &renamed {
             self.store.forget_target(*former)?;
@@ -154,19 +157,27 @@ impl KnownTargets {
     /// The targets with the credential each names; a target whose credential the node does not
     /// hold is left out.
     pub fn with_credentials(&self) -> Vec<(KnownTarget, Arc<SnmpCredential>)> {
+        self.with_credentials_of_generation().1
+    }
+
+    /// The generation and the targets with their credentials, as [`Self::with_credentials`],
+    /// taken as one, so that the targets are those of that generation.
+    pub fn with_credentials_of_generation(&self) -> (u64, Vec<(KnownTarget, Arc<SnmpCredential>)>) {
         let held = self.read();
-        held.targets
+        let targets = held
+            .targets
             .values()
             .filter_map(|t| {
                 let credential = held.credentials.get(&t.credential)?;
                 Some((t.clone(), Arc::clone(&credential.credential)))
             })
-            .collect()
+            .collect();
+        (held.generation, targets)
     }
 
     /// A number that changes whenever the targets or the credentials change.
     pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+        self.read().generation
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Held> {

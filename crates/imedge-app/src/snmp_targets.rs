@@ -19,6 +19,7 @@ use crate::Answer;
 use crate::collect::{EventStates, Job, poll_targets, run_scenarios_keeping};
 use crate::inventory::Inventory;
 use crate::ports::{EventSink, MetricStore, PollCollector, SnmpPort, StateStore};
+use crate::snmp::SnmpCredential;
 use crate::snmp_collect::SnmpPollCollector;
 use crate::snmp_management::SnmpManagement;
 use crate::targets::{KnownTarget, KnownTargets, Plans, Polled, ScenarioChoice};
@@ -119,18 +120,20 @@ impl SnmpTargets {
             let mut contexts_at = Instant::now();
             let mut unplanned = 0;
             while !stop.load(Ordering::Acquire) {
-                let generation = self.known.generation();
-                let due = targets_new(seen, generation)
+                let due = targets_new(seen, self.known.generation())
                     || (unplanned > 0 && planned_at.elapsed() >= REPLAN)
                     || contexts_at.elapsed() >= CONTEXTS;
                 if due {
+                    // The targets planned are those of the generation `changed` ran for; a
+                    // change after this read waits for the next tick and its own `changed`.
+                    let (generation, known) = self.known.with_credentials_of_generation();
                     if targets_new(seen, generation) {
                         changed();
                     }
                     seen = Some(generation);
                     planned_at = Instant::now();
                     contexts_at = Instant::now();
-                    match self.schedule(inventory, &mut unplanned) {
+                    match self.schedule(&known, inventory, &mut unplanned) {
                         Ok(None) => {}
                         Ok(Some(jobs)) => {
                             if let Some(old) = epoch.take() {
@@ -164,18 +167,18 @@ impl SnmpTargets {
         });
     }
 
-    /// Plans the targets without a plan and returns the jobs of the scenarios to poll; none
-    /// where they poll what the running schedule polls, which then goes on.
+    /// Plans those of the targets `known` without a plan and returns the jobs of the scenarios
+    /// to poll; none where they poll what the running schedule polls, which then goes on.
     fn schedule(
         &self,
+        known: &[(KnownTarget, Arc<SnmpCredential>)],
         inventory: &Inventory,
         unplanned: &mut usize,
     ) -> io::Result<Option<Vec<Job>>> {
-        let known = self.known.with_credentials();
-        *unplanned = self.plans.plan(&known)?;
+        *unplanned = self.plans.plan(known)?;
         let polled = self
             .plans
-            .polled(&known)
+            .polled(known)
             .map_err(|e| io::Error::other(e.to_string()))?;
         let seeds: HashMap<_, _> = known.iter().map(|(t, _)| (t.target, t.health)).collect();
         inventory.check_health_seeded(&polled.scenarios, &seeds)?;
@@ -310,6 +313,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
+    use std::sync::atomic::AtomicUsize;
 
     use imedge_domain::{
         Event, FieldValue, InventoryRecord, Measurement, RecordUpdate, SnmpContext, SnmpRequest,
@@ -452,6 +456,15 @@ mod tests {
         (targets, inventory)
     }
 
+    /// Plans the targets `targets` holds now, as the loop does at a change.
+    fn schedule(
+        targets: &SnmpTargets,
+        inventory: &Inventory,
+        unplanned: &mut usize,
+    ) -> io::Result<Option<Vec<Job>>> {
+        targets.schedule(&targets.known.with_credentials(), inventory, unplanned)
+    }
+
     struct Nothing;
 
     impl MetricStore for Nothing {
@@ -478,7 +491,7 @@ mod tests {
             .known
             .set_targets(vec![target(UPS, "192.0.2.1:161")])
             .unwrap();
-        let first = targets.schedule(&inventory, &mut unplanned).unwrap();
+        let first = schedule(&targets, &inventory, &mut unplanned).unwrap();
         assert_eq!(unplanned, 0);
         let first = first.expect("the first targets start a schedule");
         assert!(!first.is_empty());
@@ -489,14 +502,12 @@ mod tests {
             .set_targets(vec![target(UPS, "192.0.2.1:161")])
             .unwrap();
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_none()
         );
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_none()
         );
@@ -509,7 +520,7 @@ mod tests {
                 target(ROUTER, "192.0.2.2:161"),
             ])
             .unwrap();
-        let second = targets.schedule(&inventory, &mut unplanned).unwrap();
+        let second = schedule(&targets, &inventory, &mut unplanned).unwrap();
         let second = second.expect("a new target starts a schedule");
         let router: Target = "192.0.2.2:161".parse().unwrap();
         assert!(
@@ -518,8 +529,7 @@ mod tests {
                 .any(|j| j.scenario.source.targets.contains(&router))
         );
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_none()
         );
@@ -531,14 +541,12 @@ mod tests {
                 community: Secret::new("private"),
             })]);
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_some()
         );
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_none()
         );
@@ -546,14 +554,12 @@ mod tests {
         // And a target that records an SNMP context.
         store.apply(&context(ROUTER, "vrf-red", "RED")).unwrap();
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_some()
         );
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_none()
         );
@@ -594,8 +600,7 @@ mod tests {
         targets.known.set_targets(vec![ups]).unwrap();
         let mut unplanned = usize::MAX;
         assert!(
-            targets
-                .schedule(&inventory, &mut unplanned)
+            schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_some()
         );
@@ -696,6 +701,63 @@ mod tests {
             assert!(!routed, "the new target changes before it is asked");
         });
         assert!(port.stopped.load(Ordering::Acquire));
+    }
+
+    // Revision 2026-11-26, ticket 07: a change of the targets that lands after the loop saw
+    // their generation and before it planned them waits for its own `changed`. The first
+    // `changed` hands on the router itself, so that the change lands in that window every time;
+    // the schedule planned by then holds the UPS alone, and the router waits for the next.
+    // Verifies: ARC-hexagonal-ports-adapters
+    #[test]
+    fn a_change_while_the_loop_plans_waits_for_its_own_change() {
+        let port = Devices::new(devices());
+        let store = Arc::new(MemoryStore::default());
+        let (targets, inventory) = targets(&port, &store);
+        targets.known.set_credentials(vec![credential(community())]);
+        targets
+            .known
+            .set_targets(vec![target(UPS, "192.0.2.1:161")])
+            .unwrap();
+        let router: Target = "192.0.2.2:161".parse().unwrap();
+        let stop = AtomicBool::new(false);
+        let calls = AtomicUsize::new(0);
+        // Whether the schedule running at the second `changed` polls the router, or why the
+        // loop failed.
+        let (sent, planned) = std::sync::mpsc::channel::<Result<bool, String>>();
+        thread::scope(|s| {
+            s.spawn(|| {
+                let changed = || match calls.fetch_add(1, Ordering::AcqRel) {
+                    0 => {
+                        targets
+                            .known
+                            .set_targets(vec![
+                                target(UPS, "192.0.2.1:161"),
+                                target(ROUTER, "192.0.2.2:161"),
+                            ])
+                            .unwrap();
+                    }
+                    1 => {
+                        let routed = lock(&targets.current)
+                            .as_ref()
+                            .is_some_and(|p| p.credentials.contains_key(&router));
+                        let _ = sent.send(Ok(routed));
+                        stop.store(true, Ordering::Release);
+                    }
+                    _ => {}
+                };
+                let report = |e: &io::Error| {
+                    let _ = sent.send(Err(e.to_string()));
+                    stop.store(true, Ordering::Release);
+                };
+                targets.run(&Nothing, &Nothing, &inventory, &changed, &report, &stop);
+            });
+            let _stops = Stops(&stop);
+            let routed = planned
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the loop runs `changed` twice")
+                .expect("the schedule is planned");
+            assert!(!routed, "the router is planned before its own `changed`");
+        });
     }
 
     /// Sets the flag as it is dropped, a panic included.
