@@ -207,6 +207,14 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
+      # The tests of the ICMP collector open an unprivileged ICMP socket where the group of the
+      # user is in net.ipv4.ping_group_range, which on the runner image leaves it out. Their
+      # fallback, a user namespace in which they hold CAP_NET_RAW, is refused there too: the
+      # AppArmor of the image restricts unprivileged user namespaces
+      # (crates/imedge-adapter-icmp/tests/icmp.rs). The step admits the group of the runner's user
+      # alone, so the tests poll through the socket a node opens first.
+      - name: Admit the runner's user to unprivileged ICMP sockets
+        run: sudo sysctl -w net.ipv4.ping_group_range="$(id -g) $(id -g)"
       # The check's own tests run first: a check that is wrong passes nothing worth trusting.
       - name: Self-test the build script
         run: bash scripts/test-check-build.sh
