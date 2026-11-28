@@ -1,6 +1,6 @@
 # SEC-device-access-read-only: Collectors only read from monitored devices
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-collectors-only-read](SEC-collectors-only-read.md)
 - **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** every collector that talks to a monitored device

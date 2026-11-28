@@ -1,4 +1,4 @@
-//! The SNMP adapter only reads (SEC-device-access-read-only §1): an agent in process records the
+//! The SNMP adapter only reads (SEC-collectors-only-read §1): an agent in process records the
 //! PDU type of every request that reaches it, over every call of the port and the sweep of
 //! discovery. async-snmp is a general client that also sends sets, so only the code of the
 //! adapter keeps a set out, and this test holds it to that.
@@ -32,7 +32,7 @@ fn seen(requests: &Requests) -> HashSet<PduType> {
     requests.lock().unwrap().clone()
 }
 
-// Verifies: SEC-device-access-read-only
+// Verifies: SEC-collectors-only-read
 #[test]
 fn the_port_sends_no_set_on_any_call() {
     let runtime = runtime();
@@ -84,7 +84,7 @@ fn the_port_sends_no_set_on_any_call() {
     assert_eq!(seen(&requests), expected);
 }
 
-// Verifies: SEC-device-access-read-only
+// Verifies: SEC-collectors-only-read
 #[test]
 fn the_sweep_of_discovery_sends_no_set() {
     let runtime = runtime();

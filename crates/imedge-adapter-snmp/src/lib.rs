@@ -1,6 +1,6 @@
 //! The SNMP adapter: it implements the port `SnmpPort` on async-snmp
 //! (OPS-crates-chosen-per-port §1). It only reads: it sends get, getNext, and getBulk, never set
-//! (SEC-device-access-read-only). It delivers variable bindings; a scenario maps them
+//! (SEC-collectors-only-read). It delivers variable bindings; a scenario maps them
 //! (ARC-protocol-neutral-scenarios §2).
 //!
 //! Many targets share a few UDP sockets, one per core by default. Three caches spare the work of

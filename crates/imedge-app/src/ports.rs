@@ -35,7 +35,7 @@ pub trait StopRequest {
 
 /// A collector that obtains raw values on the scheduler's call (ARC-protocol-neutral-scenarios
 /// §4). It only reads: the port has no operation that writes to a device
-/// (SEC-device-access-read-only), and it does no mapping (ARC-protocol-neutral-scenarios §2).
+/// (SEC-collectors-only-read), and it does no mapping (ARC-protocol-neutral-scenarios §2).
 pub trait PollCollector: Send + Sync {
     /// Sends the request to every target and returns, in the order of the targets, the raw
     /// values of each with what the target answered of the request ([`Answer`]). A target
@@ -89,7 +89,7 @@ pub trait EventSink: Send + Sync {
 }
 
 /// The SNMP port: the read operations of SNMP on many targets at once, and the probe of
-/// discovery. It has no set (SEC-device-access-read-only), and it does no mapping
+/// discovery. It has no set (SEC-collectors-only-read), and it does no mapping
 /// (ARC-protocol-neutral-scenarios §2).
 pub trait SnmpPort: Send + Sync {
     /// Sends the operation to every target and returns the answer of each, in the order of the
@@ -156,7 +156,7 @@ pub type Answered = Box<dyn Fn(SocketAddr, Vec<VarBind>) + Send + Sync>;
 
 /// The sweep of discovery: one SNMP get of the objects of discovery to each address, sent without
 /// waiting for answers, at the pace given, from one UDP socket that hears every answer. It only
-/// reads (SEC-device-access-read-only).
+/// reads (SEC-collectors-only-read).
 pub trait DiscoveryPort: Send + Sync {
     /// Starts a sweep of `addresses` with the community `community`, which hands each answer to
     /// `answered`. An address that is an error fails the sweep where it comes.

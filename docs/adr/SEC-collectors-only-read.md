@@ -1,6 +1,6 @@
-# SEC-collectors-only-read: Collectors only read from monitored devices, and the clauses of operational technology wait for its first collector
+# SEC-collectors-only-read: Collectors only read from monitored devices, and the clauses of operational technology wait for an OT collector
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Project maintainer
 - **Applies to:** every collector that talks to a monitored device

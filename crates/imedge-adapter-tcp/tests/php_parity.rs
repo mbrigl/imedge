@@ -129,7 +129,7 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
     }
 }
 
-// Verifies: SEC-device-access-read-only
+// Verifies: SEC-collectors-only-read
 #[test]
 fn the_collector_connects_and_closes_without_sending_a_byte() {
     use std::io::Read;

@@ -1,5 +1,5 @@
 //! The words of the SNMP port: object identifiers, values, credentials, and the operations a
-//! target answers. The port only reads (SEC-device-access-read-only): it has no set.
+//! target answers. The port only reads (SEC-collectors-only-read): it has no set.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};

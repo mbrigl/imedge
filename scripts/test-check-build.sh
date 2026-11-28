@@ -25,7 +25,7 @@
 # Their cargo stops the build that follows the lints. Two cases hold the line each step prints when
 # it ends, with the whole seconds it ran.
 #
-# Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-device-access-read-only
+# Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
 # Inputs: scripts/check-build.sh packaging/build-rpm.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:

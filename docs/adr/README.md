@@ -119,8 +119,7 @@ is the table a session reads.
 | [OPS-edges-switch-one-by-one](OPS-edges-switch-one-by-one.md) | Edge nodes switch one at a time against the PHP hub | the migration command of an edge node, the rollout runbook, the rollback script, and the mixed operation of step 1 | 🟢 accepted |
 | [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | 🟢 accepted |
 | [OPS-rust-stable-cargo](OPS-rust-stable-cargo.md) | Rust stable with Cargo, clippy, rustfmt, and cargo-deny | all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh | 🟢 accepted |
-| [SEC-device-access-read-only](SEC-device-access-read-only.md) | Collectors only read from monitored devices | every collector that talks to a monitored device | 🟢 accepted |
-| [SEC-collectors-only-read](SEC-collectors-only-read.md) | Collectors only read from monitored devices, and the clauses of operational technology wait for its first collector | every collector that talks to a monitored device | 🟡 proposed |
+| [SEC-collectors-only-read](SEC-collectors-only-read.md) | Collectors only read from monitored devices, and the clauses of operational technology wait for an OT collector | every collector that talks to a monitored device | 🟢 accepted |
 | [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) | Peer links verify node identity and roles in the certificate | peer links, node certificates, the CA, and every remote procedure call | 🟢 accepted |
 | [SEC-rest-tokens-per-tenant](SEC-rest-tokens-per-tenant.md) | REST clients authenticate with API tokens bound to one tenant | the REST adapter, its authentication, and the storage of API tokens on the hub | 🟡 proposed |
 | [SEC-no-system-libraries](SEC-no-system-libraries.md) | Rust before C, and no system libraries | every dependency in Cargo.toml and Cargo.lock | 🟢 accepted |
@@ -134,3 +133,4 @@ flips its status.
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
 | [DAT-metrics-stay-local](DAT-metrics-stay-local.md) | Measurements stay on the node that collects them | the measurement path from collectors to the metric store | ⚪ superseded |
+| [SEC-device-access-read-only](SEC-device-access-read-only.md) | Collectors only read from monitored devices | every collector that talks to a monitored device | ⚪ superseded |

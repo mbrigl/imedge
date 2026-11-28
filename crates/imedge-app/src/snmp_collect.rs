@@ -1,6 +1,6 @@
 //! The poll collector of the SNMP scenarios: it asks the SNMP port for the objects of a scenario's
 //! request and returns the raw values of each target, named by object identifier. It maps nothing
-//! (ARC-protocol-neutral-scenarios §2) and only reads (SEC-device-access-read-only).
+//! (ARC-protocol-neutral-scenarios §2) and only reads (SEC-collectors-only-read).
 
 use std::collections::HashMap;
 use std::io;

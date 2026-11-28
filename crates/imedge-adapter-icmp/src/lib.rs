@@ -1,7 +1,7 @@
 //! The ICMP collector: it implements the port `PollCollector` by echo requests to many targets
 //! through one socket. It opens an unprivileged ICMP socket where `net.ipv4.ping_group_range`
 //! admits the group of the node, and a raw socket where the node holds `CAP_NET_RAW` instead. It
-//! sends nothing but echo requests (SEC-device-access-read-only) and delivers raw values; the
+//! sends nothing but echo requests (SEC-collectors-only-read) and delivers raw values; the
 //! scenario maps them (ARC-protocol-neutral-scenarios §2).
 //!
 //! One receiver thread reads every reply from the socket and hands it to the poll that waits for
@@ -458,7 +458,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-device-access-read-only
+    // Verifies: SEC-collectors-only-read
     #[test]
     fn the_collector_sends_only_echo_requests() {
         let packet = echo_request(1, 2, &payload(3, 4, 5, 6));

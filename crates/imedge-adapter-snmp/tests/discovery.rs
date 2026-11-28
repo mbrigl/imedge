@@ -56,7 +56,7 @@ fn sweep(addresses: Vec<IpAddr>, pacing: Pacing) -> (Heard, imedge_app::ports::S
 }
 
 // Ticket 12: a device that answers the sweep is handed on with the objects it answered.
-// Verifies: SEC-device-access-read-only
+// Verifies: SEC-collectors-only-read
 #[test]
 fn a_device_that_answers_a_sweep_is_handed_on_with_its_bindings() {
     let runtime = runtime();
@@ -155,7 +155,7 @@ enum Change {
 // The branch review of 2026-11-27: the sweep hands on only the response to a request it sent,
 // from the address and port it sent it to. A message of another request ID, one that is no
 // response, and one from another port or from an address not swept are each dropped.
-// Verifies: SEC-device-access-read-only
+// Verifies: SEC-collectors-only-read
 #[test]
 fn a_sweep_hands_on_only_the_response_to_its_own_request() {
     use std::net::UdpSocket;

@@ -7,7 +7,7 @@
 #   bound" of docs/CONVENTIONS.md keeps what the lint cannot see, such as a length a peer states
 #   or a file that grows.
 # - The calls of async-snmp that write to a device or send it a notification: a set, a trap, or
-#   an inform (SEC-device-access-read-only §1). The recording agent of
+#   an inform (SEC-collectors-only-read §1). The recording agent of
 #   crates/imedge-adapter-snmp/tests/read_only.rs holds what the adapter sends; the lint also
 #   refuses a set the agent would not see, such as one with no binding.
 #
@@ -48,12 +48,12 @@ disallowed-methods = [
   { path = "tokio::io::AsyncBufReadExt::split", reason = "parts without a bound: read through AsyncReadExt::take, and allow it naming the bound", allow-invalid = true },
   { path = "tokio_util::codec::LinesCodec::new", reason = "frames without a bound: use LinesCodec::new_with_max_length", allow-invalid = true },
   { path = "tokio_util::codec::AnyDelimiterCodec::new", reason = "frames without a bound: use AnyDelimiterCodec::new_with_max_length", allow-invalid = true },
-  # Writes to a device (SEC-device-access-read-only §1)
-  { path = "async_snmp::Client::set", reason = "an SNMP set: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
-  { path = "async_snmp::Client::set_many", reason = "an SNMP set: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
-  { path = "async_snmp::pdu::RequestPdu::set", reason = "the PDU of an SNMP set: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
-  { path = "async_snmp::Client::send_trap", reason = "an SNMP trap: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
-  { path = "async_snmp::Client::send_v1_trap", reason = "an SNMPv1 trap: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
-  { path = "async_snmp::Client::send_inform", reason = "an SNMP inform: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
-  { path = "async_snmp::Client::send_inform_with_metadata", reason = "an SNMP inform: collectors only read from a device (SEC-device-access-read-only)", allow-invalid = true },
+  # Writes to a device (SEC-collectors-only-read §1)
+  { path = "async_snmp::Client::set", reason = "an SNMP set: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
+  { path = "async_snmp::Client::set_many", reason = "an SNMP set: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
+  { path = "async_snmp::pdu::RequestPdu::set", reason = "the PDU of an SNMP set: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
+  { path = "async_snmp::Client::send_trap", reason = "an SNMP trap: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
+  { path = "async_snmp::Client::send_v1_trap", reason = "an SNMPv1 trap: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
+  { path = "async_snmp::Client::send_inform", reason = "an SNMP inform: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
+  { path = "async_snmp::Client::send_inform_with_metadata", reason = "an SNMP inform: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
 ]

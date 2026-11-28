@@ -151,7 +151,7 @@ golden path and the test pattern an agent copies from are named here.
   parameters and results on as JSON text unread; the port `SnmpPort` (`ports.rs`, its words in
   `snmp.rs`): a blocking
   batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
-  no set ([SEC-device-access-read-only](adr/SEC-device-access-read-only.md)); and
+  no set ([SEC-collectors-only-read](adr/SEC-collectors-only-read.md)); and
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
   table with one getBulk per round for all its columns, with the rows per request and the timeout
   of each target's profile (`with_quirks`), and asks a request in contexts of each further SNMP

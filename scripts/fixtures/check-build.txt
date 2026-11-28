@@ -32,7 +32,7 @@
 #   read_line          std::io::BufRead::read_line on a reader
 #   bounded            tokio::sync::mpsc::channel, which has a bound
 #   allowed            tokio::sync::mpsc::unbounded_channel under an #[allow] that names its bound
-#   snmp_set           async_snmp::Client::set, a write to a device (SEC-device-access-read-only)
+#   snmp_set           async_snmp::Client::set, a write to a device (SEC-collectors-only-read §1)
 #
 clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ tokio::sync::mpsc::unbounded_channel | an unbounded tokio queue outside the tests fails clippy, named | src/lib.rs unbounded_channel
 clippy | build/bounds:unbounded @ crates/bounds/src/lib.rs @ std::sync::mpsc::channel | an unbounded std queue outside the tests fails clippy, named | src/lib.rs channel

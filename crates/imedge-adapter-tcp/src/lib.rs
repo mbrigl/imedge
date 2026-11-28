@@ -1,5 +1,5 @@
 //! The TCP collector: it implements the port `PollCollector` by connection attempts and closes
-//! each connection once established, without sending a byte (SEC-device-access-read-only). It
+//! each connection once established, without sending a byte (SEC-collectors-only-read). It
 //! delivers raw values; the scenario maps them (ARC-protocol-neutral-scenarios §2).
 //!
 //! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the attempts of the PHP

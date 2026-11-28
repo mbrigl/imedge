@@ -1,7 +1,7 @@
 //! The management port of the SNMP targets: what anything outside the node may ask of them, such
 //! as the compat RPC for Icinga Web 2 (API-icinga-via-compat-adapter §3). It reads the targets
 //! and their health, runs the request of a scenario once on an address, walks a subtree, and has
-//! a scenario poll a target soon. It only reads (SEC-device-access-read-only).
+//! a scenario poll a target soon. It only reads (SEC-collectors-only-read).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -369,7 +369,7 @@ mod tests {
     // The review of ticket 12: no caller has the node send a stored credential to an address of
     // its choice; an address that is no target is refused as the PHP node refuses it, and a
     // target is asked with its own credential whatever the caller names.
-    // Verifies: Q-4, SEC-device-access-read-only
+    // Verifies: Q-4, SEC-collectors-only-read
     #[test]
     fn a_device_is_asked_only_at_a_known_target_with_its_own_credential() {
         let device = Arc::new(Device::default());

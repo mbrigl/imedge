@@ -53,7 +53,8 @@ RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 # binutils ar archives its objects, since it reads any little-endian ELF.
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
 # The binaries the RPM ships, each as <package>:<binary>, built as packaging/build-rpm.sh builds
-# them; scripts/test-check-build.sh holds the two lists together.
+# them; scripts/test-check-build.sh holds the two lists together. Keep imedge first: the
+# self-test's case of a dynamic comparison binary expects imedge built and checked before it.
 RELEASE_BINARIES=(imedge-node:imedge imedge-adapter-php-hub:imedge-shadow-compare)
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
@@ -105,7 +106,7 @@ only_ring_compiles_c() {
 # lints — clippy over the workspace with -D warnings. When it fails, a second run in short form,
 # which goes on past a crate that fails, names each call of a method clippy.toml disallows on a
 # line of its own that ends in a key: a write of async-snmp to a device
-# (SEC-device-access-read-only), or else a queue or a read without a bound. The second run checks
+# (SEC-collectors-only-read), or else a queue or a read without a bound. The second run checks
 # again only the crates that failed.
 lints() {
   # shellcheck disable=SC2016 # the backticks are clippy's quotes, not a command
