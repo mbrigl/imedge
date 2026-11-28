@@ -20,6 +20,7 @@ use imedge_adapter_php_hub::Translation;
 use imedge_adapter_php_hub::compare::{
     self, Difference, FILE_KEY, FILES, Pair, Report, Row, Rows, Target, Tolerance,
 };
+use imedge_adapter_php_hub::hub_db::HubDatabase;
 use uuid::Uuid;
 
 const USAGE: &str = "usage: imedge-shadow-compare --php-node UUID --rust-node UUID
@@ -143,7 +144,13 @@ fn options(args: Vec<String>) -> Result<Options, String> {
 }
 
 fn run(options: &Options) -> Result<Report, String> {
-    let db = Database { options };
+    let db = Database {
+        client: HubDatabase {
+            program: options.mysql.clone(),
+            options: options.mysql_options.clone(),
+            database: options.database.clone(),
+        },
+    };
     let start = options.end.saturating_sub(options.period);
     let (php, rust) = (db.targets(options.php)?, db.targets(options.rust)?);
     let pairs = compare::pair(&php, &rust);
@@ -305,31 +312,13 @@ fn fetch(options: &Options, row: &Row, start: u64) -> Result<Option<compare::Ser
 }
 
 /// The hub's database, through the `mysql` client.
-struct Database<'a> {
-    options: &'a Options,
+struct Database {
+    client: HubDatabase,
 }
 
-impl Database<'_> {
+impl Database {
     fn query(&self, sql: &str) -> Result<Vec<Vec<Option<String>>>, String> {
-        let output = Command::new(&self.options.mysql)
-            .args(&self.options.mysql_options)
-            .args(["--batch", "--skip-column-names"])
-            .arg(&self.options.database)
-            .arg("-e")
-            .arg(sql)
-            .output()
-            .map_err(|e| format!("{}: {e}", self.options.mysql))?;
-        if !output.status.success() {
-            return Err(format!(
-                "{}: {}",
-                self.options.mysql,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(|line| line.split('\t').map(unescape).collect())
-            .collect())
+        self.client.query(sql)
     }
 
     /// The targets of a node with their addresses.
@@ -410,29 +399,6 @@ impl Database<'_> {
             })
             .collect())
     }
-}
-
-/// A value of the client's batch output: NULL as none, its escapes undone.
-fn unescape(value: &str) -> Option<String> {
-    if value == "NULL" {
-        return None;
-    }
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('0') => out.push('\0'),
-            Some(other) => out.push(other),
-            None => out.push('\\'),
-        }
-    }
-    Some(out)
 }
 
 /// A UUID in hexadecimal of 32 digits as its text with dashes, so that the report reads as the

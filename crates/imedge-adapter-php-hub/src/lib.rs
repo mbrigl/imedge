@@ -8,12 +8,14 @@
 //! `php_node` reads what the migration of a PHP edge node takes over from it, and `rows` takes the
 //! rows it wrote to the hub back into records; `compare` holds
 //! the rows the hub wrote and the RRD files of a PHP and a Rust edge node against each other in
-//! the shadow operation, for the program `imedge-shadow-compare`.
+//! the shadow operation, for the program `imedge-shadow-compare`; `hub_db` reads the hub's
+//! database through the `mysql` client, for that program and for the migration.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::fmt::Write as _;
 
 pub mod compare;
+pub mod hub_db;
 pub mod link;
 pub mod mesh;
 pub mod php_node;
