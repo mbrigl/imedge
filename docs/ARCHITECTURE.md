@@ -87,17 +87,22 @@ golden path and the test pattern an agent copies from are named here.
     written from a MIB under `tests/profiles/mibs/` for tables no public walk holds, and
     excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/` with their licence.
 - **`scenarios/`** — the scenario definitions as TOML files, one per scenario: the TCP and ICMP
-  scenarios and 57 SNMP scenarios, each written from the public MIB it names, or from Datadog's
+  scenarios and 62 SNMP scenarios, each written from the public MIB it names, or from Datadog's
   BSD-licensed profiles where it says so. The scenarios of BGP and VRF map the MIB of each vendor
   into the record types `bgp_peer`, `bgp_peer_address_family`, `vrf`, and `vrf_interface`, keyed
   by the routing instance as text, `default` for the default VRF, and with the AFI and SAFI as
-  names; `cisco-context-mapping` yields `snmp_context` records; `tests/routing.rs` of the domain
+  names; `cisco-context-mapping`, `junos-routing-instances` (a VRF's routing instance), and
+  `fortigate-vdoms` (a VDOM) yield `snmp_context` records; `tests/routing.rs` of the domain
   replays them on a synthetic walk per MIB under `tests/routing/`. The scenarios of LLDP-MIB,
   OSPF-MIB, BFD-STD-MIB, UCD-SNMP-MIB, and Cisco's memory pools yield the record types
   `lldp_neighbour`, `ospf_neighbour`, `ospf_interface`, `bfd_session`, and `memory_pool`, which
   the PHP-hub adapter withholds, and measurements; the OSPF scenarios ask each SNMP context and
   key by the routing instance, like `bgp-peers`, and their records and those of BFD name states
-  by the words of the MIB, their measurements by its numbers. A file names the source, the
+  by the words of the MIB, their measurements by its numbers. `cisco-bfd-sessions` and
+  `juniper-bfd-sessions` read `bfd_session` from the vendors' own copies of the BFD MIB draft on
+  routers without BFD-STD-MIB, and `juniper-operating` reads the components of a Junos chassis
+  from jnxOperatingTable of JUNIPER-MIB as `chassis_component` records and measurements, where
+  ENTITY-MIB is missing. A file names the source, the
   fields with their raw value and conversion, the index of a table, and the metrics, records, and
   events it feeds; a vendor variant names its probe.
 - **`profiles/`** — the device profiles as TOML files, one per device family: `generic`, which
@@ -330,7 +335,10 @@ golden path and the test pattern an agent copies from are named here.
   up to `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (256 MiB). A request beyond either bound is refused with
   -32005 (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification
   dropped, so that no peer ends a link to another node by what it has passed on, nor takes the room
-  of the node's own messages. A request for the node itself, or for a node it answers for
+  of the node's own messages. That share is one budget per link, which the requests and the answers
+  passed on for every peer fill together: a peer that fills it, such as with large answers passed
+  back to the hub, has the other peers' requests to the hub refused as busy, and so delayed, until
+  the hub has read it down. A request for the node itself, or for a node it answers for
   (`Mesh::answer_for`, its metric stores), reaches `Methods` with its `target` unchanged, on a
   thread of the blocking pool, so that a slow method holds up no other call. At most
   `HANDLERS_AT_MOST` (32) run at once; a call beyond them is refused as busy. The reserved peers,
