@@ -1176,3 +1176,111 @@ async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_th
     };
     assert_eq!(name.outcome.unwrap(), json!("node-10"));
 }
+
+/// The node's own hub in the tests of the routes a peer claims.
+const OWN_HUB: Uuid = Uuid::from_u128(0x40b);
+
+/// The answer to the routing message of a peer directly connected to `nodes`.
+fn naming(nodes: &[Uuid]) -> Value {
+    let entries: serde_json::Map<String, Value> = nodes
+        .iter()
+        .map(|node| {
+            let entry = json!({"state": "connected", "peerAddress": node.to_string(),
+                               "peerIdentifier": node.to_string()});
+            (node.to_string(), entry)
+        })
+        .collect();
+    Value::Object(entries)
+}
+
+/// Sends `peer` a call of the node's name and returns the next message it gets, which is the
+/// answer unless the node sent the peer something before it.
+async fn next_after_a_call(
+    peer: &mut Framed<tokio::io::DuplexStream, BoundedNetstringCodec>,
+) -> Message {
+    let asked = Request::new(55, "node.getName", Value::Null);
+    peer.send(Message::Request(asked).to_bytes()).await.unwrap();
+    next_message(peer).await
+}
+
+// Criterion 1 of mesh-hardening ticket 01: while the link to its own hub is down, the node sends
+// no call for the hub to a peer that claims a route to it, and the call finds no route.
+// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it() {
+    use imedge_adapter_php_hub::link::LinkError;
+    let a = node_with_hubs(A, &[OWN_HUB]);
+    let (_, mut peer) = raw_link(&a, B, naming(&[OWN_HUB, A])).await;
+    assert!(
+        !a.routes().iter().any(|r| r.target == OWN_HUB),
+        "{:?}",
+        a.routes()
+    );
+    // The guard of a minute ends a test whose call waits for the peer; it orders nothing.
+    let called = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        a.call(OWN_HUB, "node.getName", Value::Null),
+    )
+    .await
+    .expect("an answer within the guard");
+    assert!(
+        matches!(called, Err(LinkError::NoRoute(t)) if t == OWN_HUB),
+        "{called:?}"
+    );
+    let Message::Response(answer) = next_after_a_call(&mut peer).await else {
+        panic!("the answer to the peer's call, no call for the hub before it");
+    };
+    assert_eq!(answer.id, json!(55));
+}
+
+// Criterion 2 of mesh-hardening ticket 01: a notification another peer passes on for the node's
+// own hub is dropped, and a request for it is answered as for an unreachable target; neither goes
+// to the peer that claims a route to the hub.
+// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn what_a_peer_passes_on_for_the_own_hub_does_not_go_to_a_peer_that_claims_a_route_to_it() {
+    use imedge_wire::jsonrpc::Notification;
+    let a = node_with_hubs(A, &[OWN_HUB]);
+    let (_, mut claiming) = raw_link(&a, B, naming(&[OWN_HUB])).await;
+    let (_, mut other) = raw_link(&a, C, json!([])).await;
+    let mut notification = Notification {
+        method: "node.told".into(),
+        params: Value::Null,
+        extra: serde_json::Map::new(),
+    };
+    notification
+        .extra
+        .insert(TARGET.into(), json!(OWN_HUB.to_string()));
+    other
+        .send(Message::Notification(notification).to_bytes())
+        .await
+        .unwrap();
+    other
+        .send(Message::Request(passed(7, OWN_HUB, 0)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Response(refused) = next_message(&mut other).await else {
+        panic!("a response");
+    };
+    assert_eq!(refused.id, json!(7));
+    let error = refused.outcome.unwrap_err();
+    assert_eq!(error.code, NO_SUCH_TARGET, "{error:?}");
+    let Message::Response(answer) = next_after_a_call(&mut claiming).await else {
+        panic!("the answer to the peer's call, nothing for the hub before it");
+    };
+    assert_eq!(answer.id, json!(55));
+}
+
+// Criteria 3 and 4 of mesh-hardening ticket 01: of the nodes a peer names, the node learns no
+// route to one it links to itself, a peer of `[mesh.peers]` or of its connections, which the
+// composition root reserves; a route to a node beyond is learned as before.
+// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn no_route_is_learned_to_a_node_the_node_links_to_itself() {
+    const LINKED: Uuid = Uuid::from_u128(0x4e);
+    let a = node(A);
+    a.reserve([LINKED]);
+    let (_link, _peer) = raw_link(&a, B, naming(&[LINKED, C, A])).await;
+    let routes: Vec<(Uuid, Uuid)> = a.routes().iter().map(|r| (r.target, r.via)).collect();
+    assert_eq!(routes, [(C, B)]);
+}

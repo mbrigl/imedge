@@ -1049,7 +1049,9 @@ impl Mesh {
     }
 
     /// Asks the peer of a new link for its directly connected nodes, within
-    /// [`ROUTING_TIMEOUT`], and learns the routes beyond it.
+    /// [`ROUTING_TIMEOUT`], and learns the routes beyond it. It learns no route to a node it links
+    /// to itself, its own hubs and its reserved peers: calls for one of them wait for the direct
+    /// link, so that no other peer reads or withholds them.
     async fn exchange_routes(&self, link: &Link) -> Result<(), LinkError> {
         let asked = link.call(Request::new(0, DIRECTLY_CONNECTED_NODES, Value::Null));
         let response = tokio::time::timeout(ROUTING_TIMEOUT, asked)
@@ -1061,7 +1063,11 @@ impl Mesh {
         };
         let connected = response.outcome.map_err(|e| answer(e.message))?;
         let nodes = mesh::directly_connected(&connected).map_err(|e| answer(e.to_string()))?;
-        let learned = mesh::routes_via(link.peer.node, &nodes, self.shared.myself);
+        let mut linked = lock(&self.shared.reserved).clone();
+        linked.extend(self.own_hubs());
+        let learned = mesh::routes_via(link.peer.node, &nodes, self.shared.myself)
+            .into_iter()
+            .filter(|route| !linked.contains(&route.target));
         let mut routes = lock(&self.shared.routes);
         routes.retain(|route| route.via != link.peer.node);
         routes.extend(learned);

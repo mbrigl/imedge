@@ -163,6 +163,8 @@ persisted connection.
   `peerAddress`: the UUID once more for a node over a peer link, or `process:///<pid>` for a
   worker process of the node. A node with no connection answers an empty array. The receiver
   learns a route to each listed node but itself, one hop away through the peer that answered.
+  The Rust node also learns none to its own hubs or a node it links to itself: calls for one of
+  them wait for the direct link.
   `node.getConnections`, which Icinga Web 2 calls, answers in the same form.
 - **`node.getActiveRoutes`**, no parameters. The result lists routes with `target`, `via`, and
   `distance`. The PHP nodes of the analysed commits offer it but call it nowhere.

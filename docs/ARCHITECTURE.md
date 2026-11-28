@@ -321,7 +321,8 @@ golden path and the test pattern an agent copies from are named here.
   the configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming
   link that claims this node, or a node `keep_connected` links to, is refused. Each link reads and
   writes at once, so calls overlap both ways; each side sends the routing message first and learns a
-  route to each node one hop beyond the peer. A link that is replaced, or whose routing exchange
+  route to each node one hop beyond the peer, but none to its own hubs or a node it reserves, whose
+  calls wait for the direct link. A link that is replaced, or whose routing exchange
   fails or times out, ends: its tasks stop and its connection drops. So does a link whose peer sends
   a frame of more than `FRAME_AT_MOST` (256 MiB), refused once its length arrives
   (`BoundedNetstringCodec` of `imedge-wire`), or reads so slowly that more than `QUEUED_AT_MOST`
