@@ -120,7 +120,7 @@ out="$(mktemp -d)"
 labels=() kinds=() running=0
 # stop — on every exit, a signal's included: stop every job the runner still has, the one started
 # an instant before included, wait for them, and remove their files.
-# shellcheck disable=SC2317 # run by the trap
+# shellcheck disable=SC2317,SC2329 # run by the trap
 stop() {
   local running_jobs
   running_jobs="$(jobs -p)"

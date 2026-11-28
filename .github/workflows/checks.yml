@@ -1,10 +1,11 @@
 name: Checks
 
-# Enforces the repository's rules as CI. Pure bash + coreutils — nothing is installed but nuc
-# (ShellCheck, used by the shell job, ships preinstalled on the GitHub-hosted runner
-# image). The git hooks hand their work to nuc, so each job that runs a hook, through the
-# self-test of the hooks or one that runs it again, installs nuc first by the Action of
-# hivevm/nuc-tools, which verifies it against the checksums of its release (NUC-hooks-run-nuc §4).
+# Enforces the repository's rules as CI. Pure bash + coreutils — nothing is installed but nuc and
+# the toolchain of the build job (ShellCheck, used by the shell job, ships preinstalled on the
+# GitHub-hosted runner image). The git hooks hand their work to nuc, so each job that runs a
+# hook, through the self-test of the hooks or one that runs it again, installs nuc first by the
+# Action of hivevm/nuc-tools, which verifies it against the checksums of its release
+# (NUC-hooks-run-nuc §4).
 # scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
 # scripts/check-docs.sh holds its list, the jobs of this workflow, and the required checks
 # named in CONTRIBUTING.md together. Each job runs a check after its own self-test, and each
@@ -226,8 +227,10 @@ jobs:
       - name: Build, test, and lint the workspace, and check its dependencies
         run: bash scripts/check-build.sh
       # It runs every other self-test again after a move of every ADR and a cycle of the criteria,
-      # the one of the build script among them; see the header.
+      # the one of the build script among them; see the header. It runs after a failed build step
+      # too, so the run shows both verdicts.
       - name: Self-test the map script of the normalize skill
+        if: ${{ !cancelled() }}
         run: bash scripts/test-normalize-remap.sh
       # The baseline benchmark itself runs on a human's instruction (NUC-checks-are-bash §7); its
       # self-test needs the python3 of the runner image.
