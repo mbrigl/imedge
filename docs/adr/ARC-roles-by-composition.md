@@ -1,6 +1,6 @@
 # ARC-roles-by-composition: Edge and hub are compositions in crates and programs of their own
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Project maintainer
 - **Applies to:** crates/imedge-node, the composition crate of the hub, and the node configuration

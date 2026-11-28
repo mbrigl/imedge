@@ -1,7 +1,7 @@
 # OPS-actions-by-major-tag: Workflows keep referencing actions by major version tag
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-28
 - **Deciders:** Project maintainer
 - **Applies to:** .github/workflows/
 
