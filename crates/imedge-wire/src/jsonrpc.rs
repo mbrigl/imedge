@@ -30,6 +30,11 @@ pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
 /// The target names no node the receiver is or reaches.
 pub const NO_SUCH_TARGET: i64 = -32004;
+/// The call would send a stored credential to an address outside the networks the operator
+/// allows the node. The node's own code, in the range JSON-RPC 2.0 leaves to the implementation,
+/// which the PHP jsonrpc library passes on unchanged; a PHP node has no such networks and never
+/// sends it.
+pub const ADDRESS_NOT_ALLOWED: i64 = -32006;
 
 /// The code of a failed method as the PHP nodes send it, on the local socket and over the peer
 /// link: [`INTERNAL_ERROR`], but positive, since the PHP jsonrpc library, which Icinga Web 2 and

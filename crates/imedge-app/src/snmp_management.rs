@@ -33,6 +33,9 @@ pub enum SnmpManagementError {
     NoTarget(Uuid),
     #[error("Poller has no target for: {0}")]
     NoTargetAt(SocketAddr),
+    /// The address lies outside the networks the node may send a credential to.
+    #[error("{0} lies outside the networks the node may send a credential to")]
+    NotAllowed(std::net::IpAddr),
     #[error("{0}")]
     Snmp(SnmpError),
 }
@@ -230,7 +233,8 @@ impl SnmpManagement {
     /// Has the scenario poll the target `device` after `delay`, besides its schedule.
     ///
     /// # Errors
-    /// When the node holds no target of that UUID.
+    /// When the node holds no target of that UUID, or the target lies outside the networks the
+    /// node may send a credential to.
     pub fn trigger(
         &self,
         scenario: Scenario,
@@ -241,19 +245,22 @@ impl SnmpManagement {
             .known
             .target(device)
             .ok_or(SnmpManagementError::NoTarget(device))?;
+        self.allowed(target.target.address)?;
         (self.trigger)(scenario, target, delay);
         Ok(())
     }
 
     /// The target at `address`, asked with its own credential, as the PHP node's poller finds
     /// it by its address; the credential the caller names is not sent to any other address, so
-    /// no caller can have the node send a credential to an address of its choice.
+    /// no caller can have the node send a credential to an address of its choice. An address
+    /// outside the allowed networks is refused before any target is looked for.
     fn target(
         &self,
         credential: Uuid,
         address: SocketAddr,
     ) -> Result<(SnmpTarget, usize), SnmpManagementError> {
         let _ = credential;
+        self.allowed(address.ip())?;
         let (known, own) = self
             .known
             .with_credentials()
@@ -277,6 +284,17 @@ impl SnmpManagement {
             timeout: quirks.timeout,
         };
         Ok((target, rows))
+    }
+
+    /// Refuses an address outside the networks the node may send a credential to.
+    fn allowed(&self, address: std::net::IpAddr) -> Result<(), SnmpManagementError> {
+        if self.known.allowed().allows(address) {
+            Ok(())
+        } else {
+            Err(SnmpManagementError::NotAllowed(
+                imedge_domain::networks::judged(address),
+            ))
+        }
     }
 }
 
@@ -336,16 +354,28 @@ mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 
     fn management(device: Arc<Device>) -> SnmpManagement {
+        management_allowing(
+            device,
+            imedge_domain::AllowedNetworks::Every,
+            &[(7, "192.0.2.1:161")],
+        )
+    }
+
+    /// The management port over `device`, of the targets `targets`, each by its number and
+    /// address, sending a credential only inside `allowed`; a triggered scenario is dropped.
+    fn management_allowing(
+        device: Arc<Device>,
+        allowed: imedge_domain::AllowedNetworks,
+        targets: &[(u128, &str)],
+    ) -> SnmpManagement {
         let store = Arc::new(MemoryStore::default());
         let identities = Identities::default();
-        let known = Arc::new(KnownTargets::new(store.clone(), identities.clone()));
+        let known =
+            Arc::new(KnownTargets::new(store.clone(), identities.clone()).allowing(allowed));
         let community = |uuid, text: &str| NamedCredential {
             uuid,
             name: "a credential".into(),
@@ -355,12 +385,17 @@ mod tests {
         };
         known.set_credentials(vec![community(OWN, "own"), community(FOREIGN, "foreign")]);
         known
-            .set_targets(vec![KnownTarget {
-                uuid: Uuid::from_u128(7),
-                target: "192.0.2.1:161".parse().unwrap(),
-                credential: OWN,
-                health: Health::Pending,
-            }])
+            .set_targets(
+                targets
+                    .iter()
+                    .map(|(uuid, address)| KnownTarget {
+                        uuid: Uuid::from_u128(*uuid),
+                        target: address.parse().unwrap(),
+                        credential: OWN,
+                        health: Health::Pending,
+                    })
+                    .collect(),
+            )
             .unwrap();
         let inventory = Arc::new(Inventory::new(store, identities));
         SnmpManagement::new(known, inventory, device, Box::new(|_, _, _| {}))
@@ -391,6 +426,55 @@ mod tests {
             panic!()
         };
         assert_eq!(community.expose(), "own");
+    }
+
+    // Ticket 05 of mesh-hardening, criterion 4 at the use case: a walk, a scenario, or a
+    // triggered scenario of a target outside the allowed networks is refused with the reason
+    // before any request, an IPv4-mapped address of it too; a target inside is asked as before.
+    // Verifies: Q-4
+    #[test]
+    fn a_target_outside_the_allowed_networks_is_refused_before_any_request() {
+        let device = Arc::new(Device::default());
+        let allowed = imedge_domain::AllowedNetworks::only(vec![
+            "10.0.0.0/8".parse().unwrap(),
+            "2001:db8::/32".parse().unwrap(),
+        ])
+        .unwrap();
+        let snmp = management_allowing(
+            device.clone(),
+            allowed,
+            &[(5, "192.0.2.5:161"), (6, "10.1.2.3:161")],
+        );
+        let scenario = Scenario::defined("system-info").unwrap();
+        for outside in ["192.0.2.5:161", "[::ffff:192.0.2.5]:161"] {
+            let outside: SocketAddr = outside.parse().unwrap();
+            let refused = snmp.walk(OWN, outside, arcs(1), None, None).unwrap_err();
+            assert_eq!(
+                refused,
+                SnmpManagementError::NotAllowed("192.0.2.5".parse().unwrap())
+            );
+            assert_eq!(
+                refused.to_string(),
+                "192.0.2.5 lies outside the networks the node may send a credential to"
+            );
+            assert!(matches!(
+                snmp.run(OWN, outside, &scenario),
+                Err(SnmpManagementError::NotAllowed(_))
+            ));
+        }
+        assert!(matches!(
+            snmp.trigger(scenario.clone(), Uuid::from_u128(5), Duration::ZERO),
+            Err(SnmpManagementError::NotAllowed(_))
+        ));
+        assert!(device.0.lock().unwrap().is_empty(), "nothing was sent");
+        let inside: SocketAddr = "10.1.2.3:161".parse().unwrap();
+        snmp.run(OWN, inside, &scenario).unwrap();
+        snmp.walk(OWN, inside, arcs(1), None, None).unwrap();
+        snmp.trigger(scenario, Uuid::from_u128(6), Duration::ZERO)
+            .unwrap();
+        let asked = device.0.lock().unwrap().clone();
+        assert!(!asked.is_empty());
+        assert!(asked.iter().all(|(address, _)| *address == inside));
     }
 
     // The review of ticket 12: a walk is a page of a bounded size, and the next page starts after

@@ -142,7 +142,10 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     // The metric stores report their RRD files to the state store, so that the change stream
     // carries them.
     let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
-    let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()));
+    let known = Arc::new(
+        KnownTargets::new(state.clone(), identities.clone())
+            .allowing(config.snmp.allowed_networks.clone()),
+    );
     let snmp = snmp_targets(config, &state, &known, &inventory)?;
     let info = Arc::new(node_info(config, links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
@@ -397,6 +400,9 @@ fn snmp_targets(
     use imedge_app::targets::ScenarioChoice;
     if !config.node.role.includes_edge() {
         return Ok(None);
+    }
+    if let Some(warning) = config.snmp.start_warning() {
+        eprintln!("<4>imedge: {warning}");
     }
     let choice = if config.snmp.php_scenarios {
         ScenarioChoice::PhpNode

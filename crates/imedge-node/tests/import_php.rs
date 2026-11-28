@@ -321,6 +321,8 @@ fn assert_starts(dir: &Path, config: &Path) {
     );
 }
 
+// Ticket 05 of mesh-hardening, criterion 6 besides: the imported edge node names no allowed
+// networks, so that it sends its credentials as the PHP node did until the operator names them.
 #[test]
 fn without_the_inventory_feature_the_node_is_an_edge_node() {
     let fixture = php_node("edge");
@@ -335,6 +337,8 @@ fn without_the_inventory_feature_the_node_is_an_edge_node() {
     let toml: toml::Table = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
     assert_eq!(toml["node"]["role"].as_str(), Some("edge"));
     assert!(toml["features"].get("inventory").is_none());
+    assert!(toml.get("snmp").is_none(), "{toml:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("allowed-networks"));
 }
 
 // Verifies: ARC-roles-by-composition

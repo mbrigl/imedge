@@ -517,9 +517,6 @@ mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 
@@ -838,9 +835,6 @@ mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 
@@ -1146,9 +1140,6 @@ mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 
@@ -1197,9 +1188,6 @@ mod tests {
                 })
                 .collect();
             targets.iter().map(|_| Ok(bindings.clone())).collect()
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }
@@ -1387,9 +1375,6 @@ mod tests {
                     Ok(bindings)
                 })
                 .collect()
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }

@@ -385,9 +385,6 @@ mod tests {
                 _ => self.agents.query(operation, targets),
             }
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {
             self.stopped.store(true, Ordering::Release);
         }
@@ -562,6 +559,105 @@ mod tests {
             schedule(&targets, &inventory, &mut unplanned)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    // Ticket 05 of mesh-hardening, criterion 3 at the use case: a target outside the allowed
+    // networks is kept and told once, but never planned, polled, or triggered; a target inside is
+    // polled as before.
+    // Verifies: Q-4
+    #[test]
+    fn a_target_outside_the_allowed_networks_is_kept_but_never_polled() {
+        let agents = Agents::default()
+            .device(
+                "192.0.2.5:161",
+                &[("1.3.6.1.2.1.1.2.0", object_id("1.3.6.1.4.1.9.1.1208"))],
+            )
+            .device(
+                "10.1.2.3:161",
+                &[
+                    (
+                        "1.3.6.1.2.1.1.1.0",
+                        text("Cisco IOS Software, C2960 Software"),
+                    ),
+                    ("1.3.6.1.2.1.1.2.0", object_id("1.3.6.1.4.1.9.1.1208")),
+                ],
+            );
+        let port = Devices::new(agents);
+        let store = Arc::new(MemoryStore::default());
+        let identities = Identities::default();
+        let allowed = imedge_domain::AllowedNetworks::only(vec![
+            "10.0.0.0/8".parse().unwrap(),
+            "2001:db8::/32".parse().unwrap(),
+        ])
+        .unwrap();
+        let known =
+            Arc::new(KnownTargets::new(store.clone(), identities.clone()).allowing(allowed));
+        let inventory = Arc::new(Inventory::new(store.clone(), identities));
+        let targets = SnmpTargets::new(
+            port.clone(),
+            store.clone(),
+            known,
+            Arc::clone(&inventory),
+            ScenarioChoice::Profiles,
+        );
+        targets.known.set_credentials(vec![credential(community())]);
+        let handed = vec![
+            KnownTarget {
+                health: Health::Reachable,
+                ..target(UPS, "192.0.2.5:161")
+            },
+            KnownTarget {
+                health: Health::Reachable,
+                ..target(ROUTER, "10.1.2.3:161")
+            },
+        ];
+        targets.known.set_targets(handed.clone()).unwrap();
+        let outside: Target = "192.0.2.5:161".parse().unwrap();
+        assert_eq!(targets.known.untold_outside(), [(UPS, outside)]);
+        targets.known.set_targets(handed.clone()).unwrap();
+        assert!(targets.known.untold_outside().is_empty(), "told once");
+        assert_eq!(targets.known.targets().len(), 2, "both are kept");
+        // One the hub drops and hands again is told again.
+        targets.known.set_targets(handed[1..].to_vec()).unwrap();
+        assert!(targets.known.untold_outside().is_empty());
+        targets.known.set_targets(handed).unwrap();
+        assert_eq!(targets.known.untold_outside(), [(UPS, outside)]);
+
+        let mut unplanned = usize::MAX;
+        let jobs = schedule(&targets, &inventory, &mut unplanned)
+            .unwrap()
+            .expect("the target inside starts a schedule");
+        let inside: Target = "10.1.2.3:161".parse().unwrap();
+        assert!(
+            jobs.iter()
+                .any(|j| j.scenario.source.targets.contains(&inside))
+        );
+        assert!(
+            jobs.iter()
+                .all(|j| !j.scenario.source.targets.contains(&outside))
+        );
+        assert!(
+            targets
+                .management
+                .trigger(
+                    Scenario::defined("system-info").unwrap(),
+                    UPS,
+                    Duration::ZERO
+                )
+                .is_err()
+        );
+        thread::scope(|s| {
+            targets.run_triggered(s, &Nothing, &Nothing, &inventory);
+        });
+        let asked = port.asked.lock().unwrap().clone();
+        assert!(!asked.is_empty(), "the target inside was planned");
+        assert!(
+            asked
+                .iter()
+                .all(|(_, t)| t.address == inside.socket_addr().unwrap()),
+            "{:?}",
+            asked.iter().map(|(_, t)| t.address).collect::<Vec<_>>()
         );
     }
 
@@ -796,9 +892,6 @@ mod tests {
                 })
                 .collect();
             targets.iter().map(|_| Ok(bindings.clone())).collect()
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }

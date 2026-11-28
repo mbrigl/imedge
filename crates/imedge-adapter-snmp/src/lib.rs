@@ -10,8 +10,7 @@
 //! the key extension of Reeder (AES-192C, AES-256C, 3DES) derives with further expansions, are
 //! derived once per target, not per request. A client that meets a changed engine, a wrong
 //! digest, or several timeouts in a row is dropped with its engine, so that a replaced device
-//! recovers on the next request. A probe of discovery uses neither the client nor the engine
-//! cache, so that a sweep crowds no polled target out of them. A tokio runtime of its own drives
+//! recovers on the next request. A tokio runtime of its own drives
 //! the requests; the port stays blocking for the scheduler.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -36,7 +35,7 @@ use async_snmp::{
 };
 use imedge_app::ports::SnmpPort;
 use imedge_app::snmp::{
-    Oid, Security, SnmpCredential, SnmpError, SnmpOperation, SnmpResult, SnmpTarget,
+    Security, SnmpCredential, SnmpError, SnmpOperation, SnmpResult, SnmpTarget,
 };
 use tokio::runtime::Runtime;
 use tokio::sync::{Semaphore, watch};
@@ -58,8 +57,6 @@ pub struct Settings {
     pub timeout: Duration,
     /// How often an unanswered request is sent again.
     pub retries: u32,
-    /// How long a probe waits; a probe is sent once.
-    pub probe_timeout: Duration,
     /// The most variable bindings one walk returns, which bounds its memory.
     pub walk_limit: usize,
     /// The most clients, and SNMPv3 engines, the adapter keeps: at least one per target.
@@ -76,7 +73,6 @@ impl Settings {
             parallel: 4096,
             timeout: Duration::from_secs(5),
             retries: 1,
-            probe_timeout: Duration::from_secs(2),
             walk_limit: 100_000,
             clients: 100_000,
             state_dir,
@@ -103,22 +99,11 @@ struct Inner {
     builds: AtomicUsize,
 }
 
-/// The system group objects a probe asks for: sysDescr.0, sysObjectID.0, sysName.0.
-const PROBE_OIDS: [[u32; 9]; 3] = [
-    [1, 3, 6, 1, 2, 1, 1, 1, 0],
-    [1, 3, 6, 1, 2, 1, 1, 2, 0],
-    [1, 3, 6, 1, 2, 1, 1, 5, 0],
-];
-
-/// What one request may take: the timeout and retries of a query, or the single short try of a
-/// probe.
+/// What one request may take: its timeout and its retries.
 #[derive(Clone, Copy)]
 struct Patience {
     timeout: Duration,
     retries: u32,
-    /// Whether the client goes into the client cache and the engine into the engine cache: yes
-    /// for a query, no for a probe.
-    cached: bool,
 }
 
 impl SnmpCollector {
@@ -161,7 +146,7 @@ impl SnmpCollector {
         self.inner.clients.len()
     }
 
-    /// How many clients the adapter built since it opened, cached or for a probe.
+    /// How many clients the adapter built since it opened.
     pub fn built_clients(&self) -> usize {
         self.inner.builds.load(Ordering::Relaxed)
     }
@@ -214,30 +199,8 @@ impl SnmpPort for SnmpCollector {
         let patience = Patience {
             timeout: self.inner.settings.timeout,
             retries: self.inner.settings.retries,
-            cached: true,
         };
         self.each(operation.clone(), targets.to_vec(), patience)
-    }
-
-    fn probe(&self, addresses: &[SocketAddr], credential: &SnmpCredential) -> Vec<SnmpResult> {
-        let operation =
-            SnmpOperation::Get(PROBE_OIDS.iter().map(|o| Oid::new(o.to_vec())).collect());
-        let credential = Arc::new(credential.clone());
-        let targets = addresses
-            .iter()
-            .map(|address| SnmpTarget {
-                timeout: None,
-                address: *address,
-                credential: Arc::clone(&credential),
-            })
-            .collect();
-        // A sweep of discovery must not crowd the polled targets out of the caches.
-        let patience = Patience {
-            timeout: self.inner.settings.probe_timeout,
-            retries: 0,
-            cached: false,
-        };
-        self.each(operation, targets, patience)
     }
 
     fn stop(&self) {
@@ -287,54 +250,42 @@ impl Inner {
                 operation: "getBulk",
             });
         }
-        // A probe keeps its short timeout; a query waits as long as the target's profile says.
-        let timeout = match target.timeout {
-            Some(timeout) if patience.cached => timeout,
-            _ => patience.timeout,
-        };
+        // A query waits as long as the target's profile says.
+        let timeout = target.timeout.unwrap_or(patience.timeout);
         let key = ClientKey {
             address: target.address,
             credential: Arc::clone(&target.credential),
             timeout,
             retries: patience.retries,
         };
-        let result = match self.send(operation, &key, patience.cached).await {
+        let result = match self.send(operation, &key).await {
             Err((e, Some(des))) if convert::salts_exhausted(&e) => {
                 self.des.advance(&des).map_err(|io| SnmpError::Failed {
                     target: target.address,
                     message: io.to_string(),
                 })?;
-                self.send(operation, &key, patience.cached).await
+                self.send(operation, &key).await
             }
             result => result,
         };
         result.map_err(|(e, _)| convert::error(target.address, &e))
     }
 
-    /// The operation on the cached client of the key, or, for a probe, on a client of its own
-    /// that no cache keeps. An error comes with the DES state the client was built with, if it
-    /// uses DES, so that an exhausted epoch is advanced from that state and only once.
+    /// The operation on the cached client of the key. An error comes with the DES state the
+    /// client was built with, if it uses DES, so that an exhausted epoch is advanced from that
+    /// state and only once.
     async fn send(
         &self,
         operation: &SnmpOperation,
         key: &ClientKey,
-        cached: bool,
     ) -> Result<Vec<imedge_app::snmp::VarBind>, (Box<async_snmp::Error>, Option<DesSaltState>)>
     {
-        if !cached {
-            let des = self.des_state(&key.credential);
-            let client = self
-                .build(key, des.clone(), false)
-                .await
-                .map_err(|e| (e, None))?;
-            return operate(&client, operation).await.map_err(|e| (e, des));
-        }
         let entry = self.clients.entry(key);
         let (client, des) = entry
             .client
             .get_or_try_init(|| async {
                 let des = self.des_state(&key.credential);
-                let client = self.build(key, des.clone(), true).await?;
+                let client = self.build(key, des.clone()).await?;
                 Ok::<_, Box<async_snmp::Error>>((client, des))
             })
             .await
@@ -385,13 +336,11 @@ impl Inner {
             .then(|| self.des.state())
     }
 
-    /// A client for the key on the socket its address hashes to; with the shared engine cache
-    /// when `shared` is set, else with discovery of its own.
+    /// A client for the key on the socket its address hashes to, with the shared engine cache.
     async fn build(
         &self,
         key: &ClientKey,
         des: Option<DesSaltState>,
-        shared: bool,
     ) -> Result<Client<UdpHandle>, Box<async_snmp::Error>> {
         self.builds.fetch_add(1, Ordering::Relaxed);
         let auth: Auth = match key.credential.as_ref() {
@@ -422,15 +371,13 @@ impl Inner {
         let retry = Retry::fixed(key.retries, Duration::ZERO)
             .map_err(|e| async_snmp::Error::Config(e.to_string().into()))?;
         let mut builder = Client::builder(key.address, auth)
+            .engine_cache(Arc::clone(&self.engines))
             .request_timeout(key.timeout)
             .retry(retry)
             .walk_options(WalkOptions {
                 result_limit: Some(self.settings.walk_limit),
                 ..WalkOptions::default()
             });
-        if shared {
-            builder = builder.engine_cache(Arc::clone(&self.engines));
-        }
         if let Some(des) = des {
             builder = builder.des_salt_state(des);
         }

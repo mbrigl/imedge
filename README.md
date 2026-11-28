@@ -119,7 +119,21 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
 - A call the hub relays for another node is checked against the hub's certificate, not the
   caller's ([backlog](docs/backlog/forwarded-call-checked-against-the-relay.md)); only the node's
   own hub, the peers of `[mesh.peers]`, changes a metric store over a link
-  ([backlog](docs/backlog/store-changes-by-the-own-hub.md)).
+  ([backlog](docs/backlog/store-changes-by-the-own-hub.md)). Whoever reaches the hub can thus
+  have the node send a credential it holds to an address of the caller's choice, through a
+  discovery job, a walk, or a target. Name the networks the devices live in, and the node sends a
+  stored credential only inside them:
+
+  ```toml
+  [snmp]
+  allowed-networks = ["10.0.0.0/8", "2001:db8::/32"]
+  ```
+
+  A discovery job then sweeps only the addresses of its seed inside them, and is refused when
+  none is; a walk or a scenario of an address outside is refused with the error -32006; a target
+  outside is held but not polled. Each refusal goes to the journal with the method and the link
+  it came over. Without the setting the node behaves as the PHP node and warns once at start;
+  the import and the migration of a PHP node write none.
 - The PHP hub of the analysed commits ships no credential once its database has migration 15
   ([backlog](docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md)), for PHP and Rust
   nodes alike.

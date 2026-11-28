@@ -10,17 +10,15 @@ call authorised at its origin.
 
 **Where.** `crates/imedge-adapter-php-hub/src/link.rs` (`Mesh::pass_on`, `Methods::dispatch`).
 
-**The methods of the node's own hubs.** The same holds for the methods of
-the class `Access::OwnHubs`, which the adapters declare and `crates/imedge-node/src/peer_links.rs`
-enforces for the compat RPC, and for the hub's `snmp.setCredentials` and
-`snmp.setKnownTargets`: a call that another peer of the PHP hub sends through the hub arrives
-from the hub, one of `[mesh.peers]`, and passes. Since ticket 12 these methods include
-`snmp.scanRanges`, `snmp.triggerScenario`, `snmp.stopDiscoveryJob`, and
-`snmp.deleteDiscoveryJobResults`. Through the hub, any of its peers can thus start a discovery job,
-which sends the community of a credential the node holds, or the user name of an SNMPv3 one, to
-every address of a range the caller chooses. It can equally call `snmp.setKnownTargets` with a
-target at its own address and the UUID of a credential the node holds, and then wait for the
-schedule or call `snmp.scenario` or `snmp.walk`, which ask that target with that credential. The
-limit thus covers every path by which the node sends a stored credential: whoever reaches the hub
-can have the node send any of its credentials to an address of its choice (found in the reviews of
-ticket 12, 2026-11-25; the dispatcher kept it as the known limit of step 1).
+**The methods of the node's own hubs.** The same holds for the methods of the class
+`Access::OwnHubs`, which the adapters declare and `crates/imedge-node/src/peer_links.rs` enforces
+for the compat RPC, and for the hub's `snmp.setCredentials` and `snmp.setKnownTargets`: a call that
+another peer of the PHP hub sends through the hub arrives from the hub, one of `[mesh.peers]`, and
+passes. Through the hub, any of its peers can thus start a discovery job, hand the node a target,
+or ask a walk or a scenario of one, each of which sends a credential the node holds (found in the
+reviews of ticket 12, 2026-11-25). Since ticket 05 of the mesh-hardening plan, the networks of
+`[snmp] allowed-networks` limit what such a call can reach: the node sends a stored credential
+only to an address inside them, refuses a seed, a walk, or a scenario outside, and holds a target
+outside without polling it. Within those networks, and on a node that names none, whoever reaches
+the hub still has the node send any of its credentials to an address of its choice. Step 2 needs
+these calls authorised at their origin as well.

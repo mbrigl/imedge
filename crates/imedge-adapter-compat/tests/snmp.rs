@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -33,7 +33,8 @@ use imedge_app::targets::{KnownTarget, KnownTargets, NamedCredential};
 use imedge_contract_tests::case::{Suite, default_dir};
 use imedge_contract_tests::run;
 use imedge_domain::{
-    Change, Fields, InventoryRecord, NodeIdentity, NodeRole, RecordUpdate, StreamPosition,
+    AllowedNetworks, Change, Fields, InventoryRecord, NodeIdentity, NodeRole, RecordUpdate,
+    StreamPosition,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -126,8 +127,8 @@ impl StateStore for NoRecords {
 }
 
 /// The device of the fixture: the system group and the host's uptime, as snmpsim serves the
-/// sample data; every other address is silent.
-struct Device(BTreeMap<Vec<u32>, SnmpValue>);
+/// sample data; every other address is silent. It counts the targets it was asked.
+struct Device(BTreeMap<Vec<u32>, SnmpValue>, Arc<AtomicUsize>);
 
 fn arcs(text: &str) -> Vec<u32> {
     text.split('.').map(|a| a.parse().unwrap()).collect()
@@ -152,7 +153,10 @@ impl Device {
             ("1.3.6.1.6.3.10.2.1.2.0", SnmpValue::Integer(3)),
             ("1.3.6.1.6.3.10.2.1.4.0", SnmpValue::Integer(1500)),
         ];
-        Device(objects.into_iter().map(|(o, v)| (arcs(o), v)).collect())
+        Device(
+            objects.into_iter().map(|(o, v)| (arcs(o), v)).collect(),
+            Arc::default(),
+        )
     }
 
     fn answer(&self, operation: &SnmpOperation) -> SnmpResult {
@@ -194,6 +198,7 @@ impl Device {
 
 impl SnmpPort for Device {
     fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+        self.1.fetch_add(targets.len(), Ordering::Relaxed);
         targets
             .iter()
             .map(|t| {
@@ -205,14 +210,13 @@ impl SnmpPort for Device {
             })
             .collect()
     }
-    fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-        Vec::new()
-    }
     fn stop(&self) {}
 }
 
-/// A sweep that hears the three responders of the fixture, 127.203.0.1-3, at once.
-struct Responders;
+/// A sweep that hears the three responders of the fixture, 127.203.0.1-3, at once. It counts
+/// the sweeps it started.
+#[derive(Default)]
+struct Responders(AtomicUsize);
 
 struct Done(u64);
 
@@ -243,10 +247,11 @@ impl DiscoveryPort for Responders {
         pacing: Pacing,
         answered: Answered,
     ) -> io::Result<Arc<dyn Sweep>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
         let mut sent = 0;
-        for address in addresses {
+        for address in addresses.filter_map(Result::unwrap) {
             sent += 1;
-            let address: IpAddr = address.unwrap();
+            let address: IpAddr = address;
             let name = VarBind {
                 oid: Oid::new(arcs("1.3.6.1.2.1.1.5.0")),
                 value: SnmpValue::OctetString(b"sw1".to_vec()),
@@ -259,6 +264,23 @@ impl DiscoveryPort for Responders {
 
 /// The compat RPC of the fixture's node, with what each triggered scenario names.
 fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
+    rpc_allowing(triggered, AllowedNetworks::Every, &Asked::default())
+}
+
+/// What the fixture's node sent: the targets its SNMP port was asked, and the sweeps it started.
+#[derive(Default)]
+struct Asked {
+    targets: Arc<AtomicUsize>,
+    sweeps: Arc<Responders>,
+}
+
+/// The compat RPC of the fixture's node, sending a credential only inside `allowed`, counting
+/// what it sends into `asked`.
+fn rpc_allowing(
+    triggered: Arc<Mutex<Vec<String>>>,
+    allowed: AllowedNetworks,
+    asked: &Asked,
+) -> CompatRpc {
     let info = NodeInfo {
         identity: NodeIdentity {
             uuid: NODE,
@@ -276,7 +298,7 @@ fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
     ));
     let store: Arc<dyn StateStore> = Arc::new(NoRecords);
     let identities = Identities::default();
-    let known = Arc::new(KnownTargets::new(store.clone(), identities.clone()));
+    let known = Arc::new(KnownTargets::new(store.clone(), identities.clone()).allowing(allowed));
     known.set_credentials(vec![NamedCredential {
         uuid: CREDENTIAL,
         name: "public".into(),
@@ -297,10 +319,12 @@ fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
         ])
         .unwrap();
     let inventory = Arc::new(Inventory::new(store, identities));
+    let mut device = Device::new();
+    device.1 = asked.targets.clone();
     let snmp = SnmpManagement::new(
         known.clone(),
         inventory,
-        Arc::new(Device::new()),
+        Arc::new(device),
         Box::new(move |scenario, target, _| {
             triggered
                 .lock()
@@ -308,14 +332,16 @@ fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
                 .push(format!("{} {}", scenario.name, target.uuid));
         }),
     );
-    let discovery = Discovery::new(Arc::new(Responders), known, PHP_PACING);
+    let discovery = Discovery::new(asked.sweeps.clone(), known, PHP_PACING);
     CompatRpc::new(node)
         .with_snmp(Arc::new(snmp))
         .with_discovery(Arc::new(discovery))
 }
 
-fn serving(rpc: CompatRpc, test: impl FnOnce(&PathBuf)) {
-    let dir = std::env::temp_dir().join(format!("imedge-compat-snmp-{}", std::process::id()));
+/// Serves `rpc` on a socket of its own, named by `name`, while `test` runs.
+fn serving(rpc: CompatRpc, name: &str, test: impl FnOnce(&PathBuf)) {
+    let dir =
+        std::env::temp_dir().join(format!("imedge-compat-snmp-{name}-{}", std::process::id()));
     let socket = dir.join("node.sock");
     let rpc = Arc::new(rpc);
     let stop = AtomicBool::new(false);
@@ -354,7 +380,7 @@ fn every_snmp_case_passes_as_the_compatibility_contract_records() {
     .map(|(k, v)| (k.to_owned(), Value::String(v)))
     .collect();
     let mut outcomes = Vec::new();
-    serving(rpc(triggered.clone()), |socket| {
+    serving(rpc(triggered.clone()), "contract", |socket| {
         outcomes = run::run(socket, &suite, &fixture);
     });
     let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
@@ -364,4 +390,62 @@ fn every_snmp_case_passes_as_the_compatibility_contract_records() {
         *triggered.lock().unwrap(),
         [format!("system-info {DEVICE}")]
     );
+}
+
+// Ticket 05 of mesh-hardening, criterion 4 over the compat socket: with allowed networks that
+// hold none of the fixture's addresses, a walk, a scenario, a triggered scenario, and a discovery
+// job of them are refused with the node's own code and the reason, before any request; without
+// allowed networks they are answered as the contract records (the test above).
+// Verifies: Q-4, API-icinga-via-compat-adapter
+#[test]
+fn a_call_outside_the_allowed_networks_is_refused_over_the_socket() {
+    let allowed = AllowedNetworks::only(vec![
+        "10.0.0.0/8".parse().unwrap(),
+        "2001:db8::/32".parse().unwrap(),
+    ])
+    .unwrap();
+    let asked = Asked::default();
+    let triggered = Arc::new(Mutex::new(Vec::new()));
+    let rpc = rpc_allowing(triggered.clone(), allowed, &asked);
+    let calls = [
+        (
+            "snmp.walk",
+            serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "1.3.6.1.2.1.1"]),
+            "127.0.0.1 lies outside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.scenario",
+            serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "sysInfo"]),
+            "127.0.0.1 lies outside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.triggerScenario",
+            serde_json::json!(["sysInfo", DEVICE.to_string()]),
+            "127.0.0.1 lies outside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.scanRanges",
+            serde_json::json!([
+                CREDENTIAL.to_string(),
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                {"seed": "192.0.2.0-255"}
+            ]),
+            "No address of the seed lies inside the networks the node may send a credential to",
+        ),
+    ];
+    serving(rpc, "allowed", |socket| {
+        for (method, params, reason) in calls {
+            let error = imedge_adapter_compat::client::call(socket, method, params, None)
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                (error.code, error.message.as_str()),
+                (imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED, reason),
+                "{method}"
+            );
+        }
+    });
+    assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
+    assert_eq!(asked.sweeps.0.load(Ordering::Relaxed), 0, "no sweep");
+    assert!(triggered.lock().unwrap().is_empty());
 }

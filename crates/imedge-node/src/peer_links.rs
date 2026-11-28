@@ -187,7 +187,8 @@ impl CompatNamespace {
             );
             return request.fail(CALL_REFUSED, &refused);
         }
-        self.rpc.answer(request)
+        self.rpc
+            .answer_over(request, &format!("the link of {}", peer.node))
     }
 }
 
@@ -479,6 +480,34 @@ mod tests {
         fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError> {
             Err(ManagementError::NoSuchStore(store))
         }
+    }
+
+    // The review of ticket 05 of mesh-hardening: the handlers of the compat RPC over a link answer
+    // through `answer_over` with the calling peer's link, so that a refusal for the allowed
+    // networks goes to the log with its method and link; `answer` alone logs nothing. The words
+    // searched for are built from parts, so that this test does not find itself.
+    // Verifies: Q-4
+    #[test]
+    fn the_compat_rpc_over_a_link_answers_naming_the_link() {
+        // The code of `CompatNamespace`, without its blanks, so that a line broken otherwise
+        // reads the same.
+        let source = include_str!("peer_links.rs");
+        let start = source.find(concat!("impl ", "CompatNamespace {")).unwrap();
+        let end = source
+            .find(concat!("impl Namespace ", "for CompatNamespace"))
+            .unwrap();
+        let code: String = source[start..end]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(code.contains(concat!(
+            ".answer_",
+            "over(request,&format!(\"thelinkof{}\",peer.node))"
+        )));
+        assert!(
+            !code.contains(concat!(".answer", "(")),
+            "a call of answer logs nothing"
+        );
     }
 
     // Follow-up of ticket 03 of the design revision of 2026-11-26: a call without a peer is

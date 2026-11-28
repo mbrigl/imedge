@@ -16,7 +16,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use imedge_app::discovery::{Discovery, From, JobStatus};
+use imedge_app::discovery::{Discovery, DiscoveryError, From, JobStatus};
 use imedge_app::inventory::Health;
 use imedge_app::peer::Access;
 use imedge_app::ports::SweepState;
@@ -24,7 +24,7 @@ use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
 use imedge_domain::scenario::Conversion;
 use imedge_domain::{Request, Scenario, StreamId, StreamPosition};
-use imedge_wire::jsonrpc::INVALID_POSITION;
+use imedge_wire::jsonrpc::{ADDRESS_NOT_ALLOWED, INVALID_POSITION};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -188,13 +188,16 @@ pub fn discovery_method(
             let credential = p.uuid(0, "credentialUuid")?;
             let generator = p.text(1, "generatorClass")?;
             let seed = match p.get(2, "settings").and_then(|s| s.get("seed")) {
-                Some(Value::String(seed)) => seed.clone(),
+                Some(Value::String(seed)) => seed.as_str(),
                 Some(_) => return Err(Failure::method("Seed must be a string")),
                 None => return Err(Failure::method("Setting 'seed' is required")),
             };
             let id = discovery
-                .scan(credential, &generator, &seed)
-                .map_err(|e| Failure::method(e.to_string()))?;
+                .scan(credential, &generator, seed)
+                .map_err(|e| match e {
+                    DiscoveryError::NotAllowed => not_allowed(e.to_string()),
+                    other => Failure::method(other.to_string()),
+                })?;
             Ok(json!(id))
         }
         "snmp.getDiscoveryJobs" => Ok(Value::Object(
@@ -354,13 +357,23 @@ fn health_name(health: Health) -> &'static str {
 }
 
 /// The failure of a call as the PHP node words it: a target that does not answer as the
-/// timeout of its request.
+/// timeout of its request. An address outside the allowed networks, which the PHP node does not
+/// know, is refused with the node's own code.
 fn failed(error: SnmpManagementError) -> Failure {
     match error {
         SnmpManagementError::Snmp(SnmpError::Timeout { .. }) => {
             Failure::method(format!("Timeout for request id={}", request_id()))
         }
+        refused @ SnmpManagementError::NotAllowed(_) => not_allowed(refused.to_string()),
         other => Failure::method(other.to_string()),
+    }
+}
+
+/// The refusal of a call that would send a stored credential outside the allowed networks.
+fn not_allowed(reason: String) -> Failure {
+    Failure {
+        code: ADDRESS_NOT_ALLOWED,
+        message: reason,
     }
 }
 

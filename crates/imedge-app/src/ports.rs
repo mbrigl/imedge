@@ -14,7 +14,7 @@ use imedge_domain::{
 use uuid::Uuid;
 
 use crate::Answer;
-use crate::snmp::{Secret, SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget, VarBind};
+use crate::snmp::{Secret, SnmpOperation, SnmpResult, SnmpTarget, VarBind};
 
 pub use crate::management::MetricStoreManagement;
 
@@ -88,17 +88,12 @@ pub trait EventSink: Send + Sync {
     fn slot_caught_up(&self, _scenario: &str, _slot: usize, _skipped: u64) {}
 }
 
-/// The SNMP port: the read operations of SNMP on many targets at once, and the probe of
-/// discovery. It has no set (SEC-collectors-only-read), and it does no mapping
-/// (ARC-protocol-neutral-scenarios §2).
+/// The SNMP port: the read operations of SNMP on many targets at once. It has no set
+/// (SEC-collectors-only-read), and it does no mapping (ARC-protocol-neutral-scenarios §2).
 pub trait SnmpPort: Send + Sync {
     /// Sends the operation to every target and returns the answer of each, in the order of the
     /// targets. The targets are queried side by side, up to the limit of the adapter.
     fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult>;
-
-    /// Asks each address once, with the probe timeout and no retry, for the objects that tell a
-    /// device: sysDescr.0, sysObjectID.0, and sysName.0.
-    fn probe(&self, addresses: &[SocketAddr], credential: &SnmpCredential) -> Vec<SnmpResult>;
 
     /// Tells the port that the node stops: a query in flight ends at once, and every target it
     /// did not finish returns `SnmpError::Stopped`.
@@ -148,8 +143,11 @@ pub trait Sweep: Send + Sync {
     fn stop(&self) -> bool;
 }
 
-/// The address a sweep cannot ask, such as a line of a seed that is no address.
-pub type SweepAddress = Result<IpAddr, String>;
+/// What a sweep is handed next: an address to ask, `None` for one it skips, such as an address
+/// outside the networks the node may send a credential to, or an error for an address it cannot
+/// ask, such as a line of a seed that is no address. A skipped address costs the sweep no request
+/// but is handed to it, so that it looks whether it was stopped between any two addresses.
+pub type SweepAddress = Result<Option<IpAddr>, String>;
 
 /// Where a sweep hands the answer of an address: its address and its variable bindings.
 pub type Answered = Box<dyn Fn(SocketAddr, Vec<VarBind>) + Send + Sync>;

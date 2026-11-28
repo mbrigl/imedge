@@ -58,7 +58,10 @@ golden path and the test pattern an agent copies from are named here.
   number. A seed over `SEED_AT_MOST` (1 MiB), a line over `LINE_AT_MOST` (128) bytes or with
   more ranges than its address has places (4, or 8 in an IPv6 line), a number of a range of more
   digits than a place takes (3, or 4 in an IPv6 line), and an IPv4 range past 255 are refused
-  where they come, so one address costs about a microsecond at most. It performs no
+  where they come, so one address costs about a microsecond at most. `networks.rs`
+  holds `AllowedNetworks`, the networks a node may send a stored credential to: every address,
+  or the IPv4 and IPv6 prefixes the operator names, at most `NETWORKS_AT_MOST` (1,024), an
+  IPv4-mapped IPv6 address and one of NAT64's `64:ff9b::/96` judged as IPv4. It performs no
   I/O
   and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
@@ -156,7 +159,7 @@ golden path and the test pattern an agent copies from are named here.
   and the metric stores, and calls other nodes through the port `PeerLinks`, which passes
   parameters and results on as JSON text unread; the port `SnmpPort` (`ports.rs`, its words in
   `snmp.rs`): a blocking
-  batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
+  batch of get, getNext, getBulk, or walk for many targets, and stop, with
   no set ([SEC-collectors-only-read](adr/SEC-collectors-only-read.md)); and
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
   table with one getBulk per round for all its columns, with the rows per request and the timeout
@@ -172,26 +175,43 @@ golden path and the test pattern an agent copies from are named here.
   they change while the node runs; a target without one is named by a UUID derived from its
   address, whose records reach no hub. `targets.rs` holds `KnownTargets`, the targets and
   credentials a node is handed, the credentials in memory alone (Q-4); a target handed its own
-  UUID loses the records of its derived one (`StateStore::forget_target`). `Plans` plans each
+  UUID loses the records of its derived one (`StateStore::forget_target`). It also holds the
+  allowed networks (`KnownTargets::allowing`): a target outside them is held but left out of
+  `with_credentials`, which every poll and every plan reads, and `untold_outside` names each such
+  target once for the log. `Plans` plans each
   target once, again after a minute where it did not answer, pins its variants in the state store
   (`pin_variants`), polls the health scenario on every target, and reads its SNMP contexts from its
   `snmp_context` records; `ScenarioChoice::PhpNode` plans every target on `generic` alone.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
-  so that no caller has a stored credential sent elsewhere. `snmp_targets.rs` holds
+  so that no caller has a stored credential sent elsewhere, and refuses a walk, a scenario, or a
+  triggered scenario of an address outside the allowed networks before any request
+  (`SnmpManagementError::NotAllowed`). `snmp_targets.rs` holds
   `SnmpTargets`, the schedule of the targets a node is handed over an `SnmpPort`: it plans them,
   runs their scenarios on a schedule it starts anew only where what it polls changes, keeping each
   scenario's event state (`EventStates`), polls a triggered scenario besides it with the target's
   quirks and contexts, runs a callback of the composition root whenever the targets change, and
   stops the port as it stops. `discovery.rs` holds the discovery jobs over the port `DiscoveryPort`:
   a sweep of the addresses of a seed at the PHP node's pace (`PHP_PACING`), its candidates by
-  address and as a stream of positions in the form of Redis stream IDs, in memory. A credential
-  hides its secrets from Debug and hands them out only through `Secret::expose`; `in_context` names
-  an SNMP context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an
-  answer into the raw values a scenario's mapping reads. `peer.rs` holds what a peer link knows of
-  its peer ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate
-  roles, the port `NodeCertificates`, which reads a node certificate into `CertificateNames`, an
+  address and as a stream of positions in the form of Redis stream IDs, in memory. A sweep asks
+  only the addresses of the seed inside the allowed networks. Before a job starts, the node looks
+  at up to `LOOKED_AHEAD_AT_MOST` (256, a /24) addresses outside them for one inside or for the
+  end of the seed: a seed that ends there with none, or has a line that is no address before the
+  first, is refused
+  (`DiscoveryError::NotAllowed`, `DiscoveryError::Seed`); one whose allowed part lies further on
+  starts. The look runs only where the node has room for the job. Its sweep is handed each
+  address outside as one it skips (`SweepAddress` `Ok(None)`), so a stopped sweep ends between
+  any two addresses. A seed yields at most `ADDRESSES_PER_JOB_AT_MOST` (2^24, a /8, some 56
+  minutes at the PHP node's pace) addresses, asked and skipped; the next fails the sweep with
+  its reason, so no seed keeps a sweep going for ever. These three checks are every path by which
+  the node sends a stored credential to an address, so the PHP hub's methods, the compat RPC, and
+  the schedule all pass them. A credential hides its secrets from Debug and hands them out only
+  through `Secret::expose`; `in_context` names an SNMP context by the profile's rule or the
+  SNMPv3 context name. `snmp::raw_values` turns an answer into the raw values a scenario's
+  mapping reads. `peer.rs` holds what a peer link knows of its peer
+  ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate roles,
+  the port `NodeCertificates`, which reads a node certificate into `CertificateNames`, an
   `IdentityPolicy` that turns those into a `PeerIdentity` (`Strict` requires the node UUID as a
   URI), and `Grants`, the role each RPC namespace requires, checked before a call. A role grants
   only itself: the admin role does not imply the peer role.
@@ -211,7 +231,7 @@ golden path and the test pattern an agent copies from are named here.
   credential, and a client per target and credential that keeps the localized keys, which the
   key extension of Reeder makes costly to derive. It drops a client and its engine on a changed
   engine, a wrong digest, a decryption error, or three timeouts in a row, so a replaced device is
-  queried again. A probe builds a client of its own outside the caches. A query waits for a
+  queried again. A query waits for a
   target as long as its profile's timeout says, where it names one. The boots epoch of DES and
   3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
@@ -220,7 +240,9 @@ golden path and the test pattern an agent copies from are named here.
   `discovery.rs` implements `DiscoveryPort`: a sweep sends one SNMPv2c get of the objects of
   discovery to each address from a UDP socket of its own on two threads, in bursts with pauses as
   the PHP node's `ScanJob` does, and hands on every answer the socket hears; its number is the
-  socket's port.
+  socket's port. While it skips addresses, those outside the allowed networks and IPv6 ones, it
+  also pauses once it has spent a tenth of its pause since the last (`SKIPPING_PER_PAUSE`), so a
+  skipping sweep keeps at most about 9 % of a core, whatever one skip costs.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
   ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
@@ -283,8 +305,17 @@ golden path and the test pattern an agent copies from are named here.
   members of the result by; a parsed message has none. `snmp.rs` answers the namespace `snmp`
   from `SnmpManagement` and `Discovery`, the PHP node's scenarios by their names there; it takes an
   address as `ip:port` or as the object `{ip, port}` and walks, two defects of the PHP node it
-  fixes as deviations of the contract. Its tests run the contract cases of `node.*` and `snmp.*`
-  against it with ports of tests.
+  fixes as deviations of the contract. A call refused for the allowed networks answers -32006
+  (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and `CompatRpc::answer_over` logs it
+  with its method and the link it came over, the local socket or a peer link, never with its
+  parameters. The PHP node has no such networks, so the contract, recorded without them, records
+  no deviation for it. Nor does it for the seeds of `snmp.scanRanges` the node refuses though
+  the PHP node takes them, deliberately, since no operator writes them and no case holds one: a
+  seed over 1 MiB, a line over 128 bytes, a line with more ranges than its address has places (a
+  chain such as `10.0.0.1-1-1-1-1`, which the PHP node expands into repeated addresses), a number
+  padded past the digits of a place (`10.0.0.0001-0002`), and a seed of more addresses than
+  `ADDRESSES_PER_JOB_AT_MOST` (2^24), whose sweep fails there. Its tests run the contract cases
+  of `node.*` and `snmp.*` against it with ports of tests.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and the error codes and error texts both adapters send, each defined
@@ -417,8 +448,14 @@ golden path and the test pattern an agent copies from are named here.
   first. `snmp_targets.rs` wires the SNMP adapter's port to the application's `SnmpTargets`, which
   serves the targets an edge node is handed, and its sweep to discovery; when the targets change,
   the root has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios`
-  limits the node to the scenarios of `generic`. `peer_links.rs` joins the PKI adapter to the
-  PHP-hub adapter's mesh from `[mesh]`: the trusted CAs, the PHP hub's CA among them
+  limits the node to the scenarios of `generic`. `[snmp] allowed-networks`, a list of IPv4 and
+  IPv6 prefixes such as `["10.0.0.0/8", "2001:db8::/32"]`, names the networks the node may send a
+  stored credential to (`AllowedNetworks`); a prefix with bits set beyond its length, an
+  IPv4-mapped prefix, or more than 1,024 are refused at load with the reason. Absent, the node
+  sends a credential to any address, as the PHP node does, and an edge node warns once at start;
+  an empty list allows no address. `import-php` and `migrate-php` write no such setting.
+  `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
+  CAs, the PHP hub's CA among them
   (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
   at load while the transition mode is on), the node's certificate and key under
   `/var/lib/imedge/pki/` by default, the transition mode, on by default through step 1 and holding

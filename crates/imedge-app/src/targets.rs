@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use imedge_domain::{Profiles, Quirks, Scenario, ScenarioError, SnmpContext, Target};
+use imedge_domain::{
+    AllowedNetworks, Profiles, Quirks, Scenario, ScenarioError, SnmpContext, Target,
+};
 use uuid::Uuid;
 
 use crate::identities::Identities;
@@ -38,10 +40,12 @@ pub struct KnownTarget {
     pub health: Health,
 }
 
-/// The targets and credentials the node holds.
+/// The targets and credentials the node holds, and the networks it may send a credential to: a
+/// target outside them is held, but never asked with its credential.
 pub struct KnownTargets {
     store: Arc<dyn StateStore>,
     identities: Identities,
+    allowed: AllowedNetworks,
     held: RwLock<Held>,
 }
 
@@ -51,6 +55,8 @@ struct Held {
     targets: BTreeMap<Uuid, KnownTarget>,
     /// The targets the last call left out for their address.
     left_out: Vec<Duplicate>,
+    /// The targets outside the allowed networks that were told, each once while it stays so.
+    outside_told: HashSet<(Uuid, Target)>,
     /// Counts the changes of the targets and credentials, so that the poller sees one. It
     /// changes under the same lock as they do, so that a reader takes both as one.
     generation: u64,
@@ -72,8 +78,21 @@ impl KnownTargets {
         KnownTargets {
             store,
             identities,
+            allowed: AllowedNetworks::Every,
             held: RwLock::new(Held::default()),
         }
+    }
+
+    /// The targets sending a credential only to an address inside `allowed`.
+    #[must_use]
+    pub fn allowing(mut self, allowed: AllowedNetworks) -> Self {
+        self.allowed = allowed;
+        self
+    }
+
+    /// The networks the node may send a credential to.
+    pub fn allowed(&self) -> &AllowedNetworks {
+        &self.allowed
     }
 
     /// Replaces the credentials.
@@ -88,7 +107,9 @@ impl KnownTargets {
     /// stream; the hub received none of them under the derived UUID. Of several targets of one
     /// address, the node keeps the one of the lowest UUID, since it names an address by one UUID,
     /// and applies the rest of the list. Returns those it left out, each address with the UUIDs
-    /// left out, where they differ from those of the call before, so that they are told once.
+    /// left out, where they differ from those of the call before, so that they are told once. A
+    /// target outside the allowed networks is held but never polled
+    /// ([`Self::untold_outside`]).
     ///
     /// # Errors
     /// When the state store failed; the node then keeps the targets it held.
@@ -132,11 +153,37 @@ impl KnownTargets {
             self.store.forget_target(*former)?;
         }
         let mut held = self.write();
+        let Held {
+            targets,
+            outside_told,
+            ..
+        } = &mut *held;
+        // A target told outside that the hub no longer hands is told again once it does.
+        outside_told
+            .retain(|(uuid, target)| targets.get(uuid).is_some_and(|t| t.target == *target));
         if held.left_out == left_out {
             return Ok(Vec::new());
         }
         held.left_out.clone_from(&left_out);
         Ok(left_out)
+    }
+
+    /// The targets outside the allowed networks not told yet, each by its UUID and address,
+    /// ordered by UUID: the node holds them, but never asks them with their credential. Each is
+    /// returned once while the node holds it at that address, so that it is told once.
+    pub fn untold_outside(&self) -> Vec<(Uuid, Target)> {
+        let mut held = self.write();
+        let Held {
+            targets,
+            outside_told,
+            ..
+        } = &mut *held;
+        targets
+            .values()
+            .filter(|t| !self.allowed.allows(t.target.address))
+            .map(|t| (t.uuid, t.target))
+            .filter(|t| outside_told.insert(*t))
+            .collect()
     }
 
     /// The credential of that UUID.
@@ -155,7 +202,8 @@ impl KnownTargets {
     }
 
     /// The targets with the credential each names; a target whose credential the node does not
-    /// hold is left out.
+    /// hold, or outside the allowed networks, is left out, so that no poll sends a credential
+    /// there.
     pub fn with_credentials(&self) -> Vec<(KnownTarget, Arc<SnmpCredential>)> {
         self.with_credentials_of_generation().1
     }
@@ -167,6 +215,7 @@ impl KnownTargets {
         let targets = held
             .targets
             .values()
+            .filter(|t| self.allowed.allows(t.target.address))
             .filter_map(|t| {
                 let credential = held.credentials.get(&t.credential)?;
                 Some((t.clone(), Arc::clone(&credential.credential)))
@@ -405,9 +454,6 @@ mod tests {
     impl SnmpPort for Swapped {
         fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
             self.0.lock().unwrap().query(operation, targets)
-        }
-        fn probe(&self, _: &[std::net::SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }

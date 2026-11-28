@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
-use imedge_domain::{NodeIdentity, NodeRole, Protocol, Scenario, ScenarioError, Target};
+use imedge_domain::{
+    AllowedNetworks, NodeIdentity, NodeRole, Protocol, Scenario, ScenarioError, Target,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -190,11 +192,33 @@ pub struct SnmpSection {
     /// a PHP node, such as in a shadow comparison (the maintainer, 2026-11-22).
     #[serde(default, rename = "php-scenarios")]
     pub php_scenarios: bool,
+    /// The networks the node may send a stored credential to, as IPv4 and IPv6 prefixes such as
+    /// `["10.0.0.0/8", "2001:db8::/32"]`, at most `NETWORKS_AT_MOST`. Absent, the node sends a
+    /// credential to any address it is handed, as the PHP node does, and warns at start; an empty
+    /// list allows no address. An IPv4-mapped address, and one of NAT64's `64:ff9b::/96`, is
+    /// judged as the IPv4 address it carries. A discovery job sweeps only the addresses inside,
+    /// a walk or a scenario of an address outside is refused, and a target outside is held but
+    /// not polled.
+    #[serde(
+        default,
+        rename = "allowed-networks",
+        skip_serializing_if = "AllowedNetworks::is_every"
+    )]
+    pub allowed_networks: AllowedNetworks,
 }
 
 impl SnmpSection {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The warning an edge node gives at start where no networks are named: it then sends a
+    /// stored credential to any address whoever reaches its hub names.
+    pub fn start_warning(&self) -> Option<&'static str> {
+        self.allowed_networks.is_every().then_some(
+            "[snmp] allowed-networks names no networks, so the node sends a stored credential to \
+             any address its hub names, through a discovery job, a walk, or a target",
+        )
     }
 }
 
@@ -1071,6 +1095,55 @@ targets = ["192.0.2.1"]
             Config::load(&path),
             Err(ConfigError::Parse { .. })
         ));
+    }
+
+    // Ticket 05 of mesh-hardening: [snmp] allowed-networks names the networks the node may send
+    // a credential to; absent, every address is allowed and the node warns at start; a network
+    // it cannot read is refused with the reason, and so is a list beyond the bound.
+    // Verifies: Q-4
+    #[test]
+    fn the_allowed_networks_are_read_and_a_bad_one_is_refused_with_its_reason() {
+        let role = composition::built_roles()[0];
+        let minimal = MINIMAL.replace("ROLE", role.as_str());
+        let absent = Config::load(&write("networks-absent", &minimal)).unwrap();
+        assert!(absent.snmp.allowed_networks.is_every());
+        assert!(
+            absent
+                .snmp
+                .start_warning()
+                .is_some_and(|w| w.contains("allowed-networks"))
+        );
+        let named =
+            format!("{minimal}\n[snmp]\nallowed-networks = [\"10.0.0.0/8\", \"2001:db8::/32\"]\n");
+        let config = Config::load(&write("networks", &named)).unwrap();
+        let networks = &config.snmp.allowed_networks;
+        assert!(networks.allows("10.1.2.3".parse().unwrap()));
+        assert!(networks.allows("::ffff:10.1.2.3".parse().unwrap()));
+        assert!(!networks.allows("192.0.2.5".parse().unwrap()));
+        assert_eq!(config.snmp.start_warning(), None);
+        let back: Config = toml::from_str(&config.to_toml()).unwrap();
+        assert_eq!(back, config);
+        assert!(config.to_toml().contains("allowed-networks"));
+
+        let bad = format!("{minimal}\n[snmp]\nallowed-networks = [\"10.0.0.1/8\"]\n");
+        let refused = Config::load(&write("networks-bad", &bad)).unwrap_err();
+        assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
+        let message = refused.to_string();
+        assert!(
+            message.contains(
+                "10.0.0.1/8 has bits set beyond its prefix length; write it as 10.0.0.0/8"
+            ),
+            "{message}"
+        );
+        assert!(message.contains("allowed-networks"), "{message}");
+
+        let many = vec!["\"10.0.0.0/8\""; imedge_domain::networks::NETWORKS_AT_MOST + 1];
+        let too_many = format!(
+            "{minimal}\n[snmp]\nallowed-networks = [{}]\n",
+            many.join(", ")
+        );
+        let refused = Config::load(&write("networks-many", &too_many)).unwrap_err();
+        assert!(refused.to_string().contains("1024 at most"), "{refused}");
     }
 
     #[test]

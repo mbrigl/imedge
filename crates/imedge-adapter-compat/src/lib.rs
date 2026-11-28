@@ -145,6 +145,18 @@ impl CompatRpc {
             .map(|(_, access)| access)
     }
 
+    /// The response to a request that came over `link`, such as the local socket or a peer link,
+    /// as [`CompatRpc::answer`] gives it. A call refused because it would send a stored
+    /// credential outside the allowed networks goes to the log with its method and link, never
+    /// with its parameters.
+    pub fn answer_over(&self, request: &Request, link: &str) -> Response {
+        let response = self.answer(request);
+        if let Some(line) = refusal(request, link, &response) {
+            eprintln!("<4>imedge: {line}");
+        }
+        response
+    }
+
     /// The response to a request.
     pub fn answer(&self, request: &Request) -> Response {
         match self.dispatch(request) {
@@ -231,7 +243,9 @@ impl CompatRpc {
         loop {
             while let Some(payload) = netstring::unframe_at_most(&mut buffer, REQUEST_AT_MOST)? {
                 let response = match Message::parse(&payload) {
-                    Ok(Message::Request(request)) => Some(self.answer(&request)),
+                    Ok(Message::Request(request)) => {
+                        Some(self.answer_over(&request, "the local socket"))
+                    }
                     Ok(_) => None,
                     Err(error) => Some(Response {
                         id: Value::Null,
@@ -256,6 +270,14 @@ impl CompatRpc {
             buffer.extend_from_slice(&chunk[..read]);
         }
     }
+}
+
+/// The line of the log for a response that refuses a call outside the allowed networks: the
+/// method, the link it came over, and the reason, which names the address and no credential.
+fn refusal(request: &Request, link: &str, response: &Response) -> Option<String> {
+    let error = response.outcome.as_ref().err()?;
+    (error.code == jsonrpc::ADDRESS_NOT_ALLOWED)
+        .then(|| format!("refused {} over {link}: {}", request.method, error.message))
 }
 
 /// The refusal of a request for a target that is neither this node nor any node it reaches.
@@ -288,4 +310,63 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
     Ok(listener)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ticket 05 of mesh-hardening: a call refused for the allowed networks is logged with its
+    // method and link and the reason, never with its parameters, which name the credential;
+    // another failure is not logged.
+    // Verifies: Q-4
+    #[test]
+    fn a_refusal_for_the_allowed_networks_names_method_and_link_alone() {
+        let credential = "00000000-0000-4000-8000-0000000000c0";
+        let request = Request::new(
+            1,
+            "snmp.walk",
+            serde_json::json!([credential, "192.0.2.5:161", "1.3.6"]),
+        );
+        let reason = "192.0.2.5 lies outside the networks the node may send a credential to";
+        let refused = request.fail(jsonrpc::ADDRESS_NOT_ALLOWED, reason);
+        let line = refusal(
+            &request,
+            "the link of 00000000-0000-0000-0000-000000000001",
+            &refused,
+        )
+        .unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "refused snmp.walk over the link of 00000000-0000-0000-0000-000000000001: {reason}"
+            )
+        );
+        assert!(!line.contains(credential));
+        let failed = request.fail(METHOD_FAILED, "Timeout for request id=1");
+        assert_eq!(refusal(&request, "the local socket", &failed), None);
+        let answered = request.answer(Value::Bool(true));
+        assert_eq!(refusal(&request, "the local socket", &answered), None);
+    }
+
+    // The review of ticket 05 of mesh-hardening: the local socket answers through `answer_over`,
+    // so that a refusal for the allowed networks goes to the log with the socket as its link. The
+    // words searched for are built from parts, so that this test does not find itself.
+    #[test]
+    fn the_local_socket_answers_naming_itself_as_the_link() {
+        // The code of `converse`, without its blanks, so that a line broken otherwise reads the
+        // same.
+        let source = include_str!("lib.rs");
+        let start = source.find(concat!("fn ", "converse(")).unwrap();
+        let end = start + source[start..].find("\n    }\n").unwrap();
+        let code: String = source[start..end]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(code.contains(concat!(".answer_", "over(&request,\"thelocalsocket\")")));
+        assert!(
+            !code.contains(concat!(".answer", "(")),
+            "a call of answer logs nothing"
+        );
+    }
 }

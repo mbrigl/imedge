@@ -285,9 +285,6 @@ pub(crate) mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 

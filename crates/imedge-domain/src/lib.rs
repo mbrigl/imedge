@@ -6,6 +6,7 @@ mod context;
 pub mod discovery;
 pub mod metric_file;
 mod name;
+pub mod networks;
 mod node;
 pub mod profile;
 pub mod record;
@@ -16,6 +17,7 @@ pub mod stream;
 
 pub use context::SnmpContext;
 pub use name::uuid_v5;
+pub use networks::{AllowedNetworks, Network, NetworkError};
 pub use node::{NodeIdentity, NodeRole, UnknownRole};
 pub use profile::{
     ContextRule, DeviceIdentity, Profile, Profiles, ProvisionalAnswer, Quirks, UserRule,
