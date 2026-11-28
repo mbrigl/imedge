@@ -18,3 +18,5 @@ to draft.
 
 **Where.** The docs job of `.github/workflows/checks.yml`; `scripts/test-normalize-remap.sh`, the
 case "passes after a cycle of the real tree"; `scripts/check-shell.sh`.
+
+Drafted: 2026-11-28
