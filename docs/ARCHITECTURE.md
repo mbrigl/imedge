@@ -321,8 +321,8 @@ golden path and the test pattern an agent copies from are named here.
   the configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming
   link that claims this node, or a node `keep_connected` links to, is refused. Each link reads and
   writes at once, so calls overlap both ways; each side sends the routing message first and learns a
-  route to each node one hop beyond the peer, but none to its own hubs or a node it reserves, whose
-  calls wait for the direct link. A link that is replaced, or whose routing exchange
+  route to each node one hop beyond the peer, but none to a node it reserves, its own hubs among
+  them, whose calls wait for the direct link. A link that is replaced, or whose routing exchange
   fails or times out, ends: its tasks stop and its connection drops. So does a link whose peer sends
   a frame of more than `FRAME_AT_MOST` (256 MiB), refused once its length arrives
   (`BoundedNetstringCodec` of `imedge-wire`), or reads so slowly that more than `QUEUED_AT_MOST`
@@ -413,7 +413,9 @@ golden path and the test pattern an agent copies from are named here.
   for the hub's CA alone (`link_tls`), and in `[mesh.peers]` the node UUID each address of
   `node.connections` must present; a connection without one is refused at load, and peers with the
   transition mode off draw a warning there. A peer UUID under two addresses, or the node's own, is
-  refused at load, and the configured peers are reserved before the listeners start. The same module
+  refused at load, and the configured peers are reserved before the listeners start. Unlike a PHP
+  node, the node never reaches a peer of `[mesh.peers]` through another peer: while the direct link
+  is down, its calls for that peer fail as for an unreachable target. The same module
   serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the
   key where it has none, `certificate`, which stores a certificate of this node alone, and `trust`,
   which refuses a second CA while the transition mode is on and `transition-ca` is not set. The

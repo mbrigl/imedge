@@ -1209,7 +1209,9 @@ async fn next_after_a_call(
 #[tokio::test]
 async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it() {
     use imedge_adapter_php_hub::link::LinkError;
+    // As the composition root does, the node's own hubs are its reserved peers too.
     let a = node_with_hubs(A, &[OWN_HUB]);
+    a.reserve([OWN_HUB]);
     let (_, mut peer) = raw_link(&a, B, naming(&[OWN_HUB, A])).await;
     assert!(
         !a.routes().iter().any(|r| r.target == OWN_HUB),
@@ -1241,6 +1243,7 @@ async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it(
 async fn what_a_peer_passes_on_for_the_own_hub_does_not_go_to_a_peer_that_claims_a_route_to_it() {
     use imedge_wire::jsonrpc::Notification;
     let a = node_with_hubs(A, &[OWN_HUB]);
+    a.reserve([OWN_HUB]);
     let (_, mut claiming) = raw_link(&a, B, naming(&[OWN_HUB])).await;
     let (_, mut other) = raw_link(&a, C, json!([])).await;
     let mut notification = Notification {
