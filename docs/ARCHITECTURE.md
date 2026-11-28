@@ -52,7 +52,13 @@ golden path and the test pattern an agent copies from are named here.
   `metric_file.rs` describes an RRD file of a metric store, `MetricFile`, and yields its records:
   the archive set and each archive, the data source list and each data source, keyed by their
   definitions in rrdtool's syntax so that files of one layout share them, and the file itself,
-  in that order. It performs no
+  in that order. `discovery.rs` reads a seed of discovery in the style of NeDi's seed files one
+  address at a time: it keeps the text once and reads a line when it is asked for, and holds a
+  range as its next and last number, so neither its lines nor its ranges take memory of their
+  number. A seed over `SEED_AT_MOST` (1 MiB), a line over `LINE_AT_MOST` (128) bytes or with
+  more ranges than its address has places (4, or 8 in an IPv6 line), a number of a range of more
+  digits than a place takes (3, or 4 in an IPv6 line), and an IPv4 range past 255 are refused
+  where they come, so one address costs about a microsecond at most. It performs no
   I/O
   and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
