@@ -93,16 +93,17 @@ pub const RESERVED_PASSED_ON: usize = 64;
 /// The most bytes of the messages the node passes on for its peers that a link may hold once a
 /// passed-on request or notification enters its queue. Beyond, the request is refused with
 /// [`PASSING_ON_BUSY`] and the notification dropped; the link stays. The PHP hub's own requests
-/// take a few kilobytes. A passed-on answer may take the rest of that share, up to
-/// [`QUEUED_AT_MOST`], see [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
+/// take a few kilobytes. A passed-on answer has a bound of its own on the same share, see
+/// [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
 pub const PASSED_ON_QUEUED_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// The most bytes of the messages the node passes on for its peers that a link may hold once a
-/// passed-on answer enters its queue: [`QUEUED_AT_MOST`], so that an answer of the change stream
-/// of 138 MB passes. Beyond, the answer is replaced by a refusal with [`PASSING_ON_BUSY`]; the
-/// link stays. The passed-on messages wait in a share of their own beside the node's own messages,
-/// so that neither a peer's requests nor its answers can end a link or take the room of the
-/// node's own answers: a link holds at most twice [`QUEUED_AT_MOST`].
+/// passed-on answer enters its queue: [`QUEUED_AT_MOST`], which holds the largest answer of the
+/// change stream several times over, see [`FRAME_AT_MOST`]. Beyond, the answer is replaced by a
+/// refusal with [`PASSING_ON_BUSY`]; the link stays. The passed-on messages wait in a share of
+/// their own beside the node's own messages, so that neither a peer's requests nor its answers
+/// can end a link or take the room of the node's own answers: a link holds at most twice
+/// [`QUEUED_AT_MOST`].
 pub const PASSED_ON_ANSWERS_QUEUED_AT_MOST: usize = QUEUED_AT_MOST;
 
 /// How many passages of the same request may pass through the node at once: the same method,
@@ -152,19 +153,20 @@ pub const HANDSHAKES_PER_ADDRESS_AT_MOST: usize = 8;
 pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most bytes the payload of a frame a peer sends may take; a longer frame ends the link
-/// before its payload is buffered. The largest message of the mesh is an answer of the change
-/// stream, which a node in the middle passes on: 10,000 entries of the widest row take 25 MB
-/// with every text of printable ASCII at its full size, and 138 MB with every character one
-/// that JSON escapes twice, the most a node can send. The PHP hub's own messages take a few
-/// kilobytes and its targets about 250 bytes each.
-pub const FRAME_AT_MOST: usize = 256 * 1024 * 1024;
+/// before its payload is buffered. A Rust node ends an answer of the change stream before the
+/// entry that would take it past `stream::BYTES_AT_MOST` (16 MiB), so with its envelope it takes
+/// about a quarter of this bound; a PHP node caps one by its 10,000 entries alone. The PHP hub's
+/// own messages take a few kilobytes and its targets about 250 bytes each. The results of a
+/// discovery job and a page of a walk have no byte bound: with text of control characters or
+/// binary values they may pass this bound, and such an answer ends the link it would cross.
+pub const FRAME_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// The most bytes of the node's own messages a link holds that wait to be sent to its peer. One
 /// more message ends the link, so that a peer that stops reading costs the node this much at
 /// most, beside a frame it reads and the messages passed on for other peers, which wait in a
 /// share of their own (see [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]). It holds the largest answer of
-/// the change stream, see [`FRAME_AT_MOST`].
-pub const QUEUED_AT_MOST: usize = 256 * 1024 * 1024;
+/// the change stream about four times, see [`FRAME_AT_MOST`].
+pub const QUEUED_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// How long the listener rests after a failed accept, such as one for want of file descriptors.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);

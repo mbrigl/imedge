@@ -793,6 +793,25 @@ async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
     assert!(a.peers().is_empty(), "{:?}", a.peers());
 }
 
+// Ticket 04 of the mesh-hardening plan: an answer of the change stream ends by its size, so a
+// link admits frames of 64 MiB, and holds 64 MiB of the node's own messages and as much of the
+// answers it passes on, down from 256 MiB each.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[test]
+fn a_link_admits_frames_and_queues_of_64_mib() {
+    use imedge_adapter_php_hub::link::{
+        FRAME_AT_MOST, PASSED_ON_ANSWERS_QUEUED_AT_MOST, QUEUED_AT_MOST,
+    };
+    assert_eq!(
+        (
+            FRAME_AT_MOST,
+            QUEUED_AT_MOST,
+            PASSED_ON_ANSWERS_QUEUED_AT_MOST
+        ),
+        (64 << 20, 64 << 20, 64 << 20)
+    );
+}
+
 // A frame whose length exceeds the bound ends the link once its length has arrived, without the
 // payload, so the node never buffers it.
 // Verifies: ARC-php-hub-rows-in-adapter
@@ -1116,7 +1135,8 @@ async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_pas
 // the node entered the hub link's queue as the node's own messages did, so a peer that answered
 // with two of 200 MiB ended the node's link to its hub. A passed-on answer now takes room of its
 // own, up to QUEUED_AT_MOST; one beyond is replaced by a refusal with PASSING_ON_BUSY, and the
-// link stays and keeps room for the node's own answers.
+// link stays and keeps room for the node's own answers. Each answer takes three eighths of the
+// bound, so that two fit and a third does not, within a peer link's frame bound.
 // Verifies: ARC-php-hub-rows-in-adapter
 #[tokio::test]
 async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_the_link_stays() {
@@ -1126,7 +1146,7 @@ async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_th
     a.reserve([HUB]);
     let (hub_link, mut hub) = raw_link(&a, HUB, json!([])).await;
     let (_, mut peer) = raw_link(&a, B, json!([])).await;
-    let size = 96 << 20;
+    let size = QUEUED_AT_MOST / 8 * 3;
     let fits = QUEUED_AT_MOST / size;
     for id in 1..=fits as u64 + 1 {
         let request = passed(id, B, 0);

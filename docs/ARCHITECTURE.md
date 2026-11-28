@@ -326,9 +326,9 @@ golden path and the test pattern an agent copies from are named here.
   route to each node one hop beyond the peer, but none to a node it reserves, its own hubs among
   them, whose calls wait for the direct link. A link that is replaced, or whose routing exchange
   fails or times out, ends: its tasks stop and its connection drops. So does a link whose peer sends
-  a frame of more than `FRAME_AT_MOST` (256 MiB), refused once its length arrives
+  a frame of more than `FRAME_AT_MOST` (64 MiB), refused once its length arrives
   (`BoundedNetstringCodec` of `imedge-wire`), or reads so slowly that more than `QUEUED_AT_MOST`
-  (256 MiB) of its own messages would wait for it; the log names the peer. A request whose `target`
+  (64 MiB) of its own messages would wait for it; the log names the peer. A request whose `target`
   names another node goes on over its link or along a route under an id of that link and comes back
   under its own id, or is answered with -32004; only a peer with the peer role has its requests
   passed on, and never back over the link they came from. The messages carry no hop count, so the
@@ -341,7 +341,7 @@ golden path and the test pattern an agent copies from are named here.
   response at once, the reserved peers with `RESERVED_PASSED_ON` (64) of their own first, and the
   messages passed on wait in a share of each link's queue of their own: a request or notification
   enters it only up to `PASSED_ON_QUEUED_AT_MOST` (64 MiB), an answer up to
-  `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (256 MiB). A request beyond either bound is refused with -32005
+  `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (64 MiB). A request beyond either bound is refused with -32005
   (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification dropped, so
   that no peer ends a link to another node by what it has passed on, nor takes the room of the
   node's own messages. That share is one budget per link, which the requests and the answers passed
@@ -372,9 +372,11 @@ golden path and the test pattern an agent copies from are named here.
   PHP node writes null, and withholds a record whose type has no table, such as those of BGP and VRF
   (`tests/withheld.rs`), and an update that changes no column. `Mesh::serve_change_stream` answers
   the hub's `node.streamDbChanges` to the peer role, before any namespace `node`
-  (`Methods::offer_by_name`): null where no entry follows, at most 10,000 entries otherwise; the
-  position the node's own hub, a peer of `[mesh.peers]`, asks from becomes the stream's floor, and a
-  target without an identity of its own reaches no hub. Its golden test replays the recorded walks
+  (`Methods::offer_by_name`): null where no entry follows, at most 10,000 entries otherwise, ending
+  before the entry that would take its JSON past `BYTES_AT_MOST` (16 MiB), with one entry at least,
+  so that its largest answer takes about a quarter of a frame; the position the node's own hub, a
+  peer of `[mesh.peers]`, asks from becomes the stream's floor, and a target without an identity of
+  its own reaches no hub. Its golden test replays the recorded walks
   through the scenarios and the translation and compares the entries with those the PHP node wrote;
   a test holds the tables and columns to the schema description. Its changes stand in commits of
   their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of

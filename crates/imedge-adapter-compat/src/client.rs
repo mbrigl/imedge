@@ -10,10 +10,11 @@ use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
 
-/// The most bytes the payload of the node's answer may take. The node passes on the answer of
-/// another node over its peer links, whose frames take at most 256 MiB, as the largest answer of
-/// the change stream needs.
-pub const ANSWER_AT_MOST: usize = 256 * 1024 * 1024;
+/// The most bytes the payload of the node's answer may take: the bound of a frame on the node's
+/// peer links, over which it passes on the answer of another node. The node's own answers of a
+/// discovery job's results or of a page of a walk have no byte bound and may pass it with text of
+/// control characters or binary values; the call then fails.
+pub const ANSWER_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// Calls `method` with `params` on the node whose local socket is `socket`, or through it on the
 /// node `target`. The outer error is the socket's; the inner one the response's.

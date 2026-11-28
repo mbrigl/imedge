@@ -244,6 +244,10 @@ members:
 - an array of entries in stream order, at most 10,000. Each entry is an array of its position and
   its fields.
 
+A Rust node also ends an answer before the entry that would take its JSON past 16 MiB, with one
+entry at least, so that it fits a Rust node's frame bound of 64 MiB; the hub reads on from the last
+position it holds, as it does after 10,000 entries. A PHP node caps an answer by its entries alone.
+
 A position has the form of a Redis stream ID, `<milliseconds>-<sequence>`. The fields are a flat
 array of names and values, all strings, in this order:
 
