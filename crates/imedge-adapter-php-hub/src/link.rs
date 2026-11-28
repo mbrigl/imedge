@@ -119,10 +119,10 @@ pub const HANDSHAKES_AT_MOST: usize = 64;
 
 /// How many of the [`HANDSHAKES_AT_MOST`] one source may run at once, so that a single host
 /// cannot keep every incoming link out by holding all of them. A source is an IPv4 address, an
-/// IPv4-mapped IPv6 address taken as its IPv4 address, or the /64 of any other IPv6 address, as
-/// one IPv6 host usually holds a whole /64. A PHP node opens one link at a time, and the nodes
-/// behind one address translator, a few; eight leave room for them and take eight hosts to fill
-/// the listener.
+/// IPv4-mapped or NAT64 IPv6 address taken as its IPv4 address, or the /64 of any other IPv6
+/// address, as one IPv6 host usually holds a whole /64. A PHP node opens one link at a time, and
+/// the nodes behind one address translator, a few; eight leave room for them and take eight hosts
+/// to fill the listener.
 pub const HANDSHAKES_PER_ADDRESS_AT_MOST: usize = 8;
 
 /// How long a new link waits for the answer to its routing message.
@@ -645,40 +645,51 @@ enum Share {
 /// toward the [`HANDSHAKES_PER_ADDRESS_AT_MOST`] of its source until it is dropped. The count of
 /// each source holds as many entries as handshakes run, at most [`HANDSHAKES_AT_MOST`].
 struct Handshake {
-    by_address: Arc<Mutex<HashMap<IpAddr, usize>>>,
-    address: IpAddr,
+    by_source: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    source: IpAddr,
     _all: tokio::sync::OwnedSemaphorePermit,
 }
 
-/// The source a handshake from `address` counts toward: an IPv4 address itself, an IPv4-mapped
-/// IPv6 address as its IPv4 address, and any other IPv6 address as its /64.
+/// The well-known prefix of NAT64 and SIIT, 64:ff9b::/96 (RFC 6052 §2.1), whose addresses
+/// embed the IPv4 address of the peer in their last 32 bits.
+const NAT64_PREFIX: u128 = 0x0064_ff9b_u128 << 96;
+
+/// The source a handshake from `address` counts toward:
+/// - an IPv4 address, itself;
+/// - an IPv4-mapped IPv6 address, or one of [`NAT64_PREFIX`], its embedded IPv4 address;
+/// - any other IPv6 address, its /64.
 fn source(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V4(_) => address,
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => IpAddr::V4(v4),
-            None => IpAddr::V6((v6.to_bits() & !u128::from(u64::MAX)).into()),
-        },
+    let IpAddr::V6(v6) = address else {
+        return address;
+    };
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return IpAddr::V4(v4);
     }
+    let bits = v6.to_bits();
+    if bits & !u128::from(u32::MAX) == NAT64_PREFIX {
+        let [.., a, b, c, d] = v6.octets();
+        return IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d));
+    }
+    IpAddr::V6((bits & !u128::from(u64::MAX)).into())
 }
 
 impl Handshake {
     /// Starts a handshake from `address`, unless its source runs its bound already.
     fn start(
-        by_address: &Arc<Mutex<HashMap<IpAddr, usize>>>,
+        by_source: &Arc<Mutex<HashMap<IpAddr, usize>>>,
         address: IpAddr,
         all: tokio::sync::OwnedSemaphorePermit,
     ) -> Option<Self> {
-        let address = source(address);
-        let mut counts = lock(by_address);
-        let running = counts.entry(address).or_insert(0);
+        let source = source(address);
+        let mut counts = lock(by_source);
+        let running = counts.entry(source).or_insert(0);
         if *running >= HANDSHAKES_PER_ADDRESS_AT_MOST {
             return None;
         }
         *running += 1;
         Some(Handshake {
-            by_address: by_address.clone(),
-            address,
+            by_source: by_source.clone(),
+            source,
             _all: all,
         })
     }
@@ -686,11 +697,11 @@ impl Handshake {
 
 impl Drop for Handshake {
     fn drop(&mut self) {
-        let mut counts = lock(&self.by_address);
-        if let Some(running) = counts.get_mut(&self.address) {
+        let mut counts = lock(&self.by_source);
+        if let Some(running) = counts.get_mut(&self.source) {
             *running -= 1;
             if *running == 0 {
-                counts.remove(&self.address);
+                counts.remove(&self.source);
             }
         }
     }
@@ -867,7 +878,7 @@ impl Mesh {
     pub async fn serve(&self, listener: TcpListener) -> std::io::Result<()> {
         let acceptor = TlsAcceptor::from(self.tls()?.server.clone());
         let handshakes = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
-        let by_address = Arc::new(Mutex::new(HashMap::new()));
+        let by_source = Arc::new(Mutex::new(HashMap::new()));
         let mut refusing = false;
         loop {
             let (tcp, address) = match listener.accept().await {
@@ -882,7 +893,7 @@ impl Mesh {
                 .clone()
                 .try_acquire_owned()
                 .ok()
-                .and_then(|all| Handshake::start(&by_address, address.ip(), all));
+                .and_then(|all| Handshake::start(&by_source, address.ip(), all));
             let Some(handshake) = handshake else {
                 if !refusing {
                     eprintln!(
@@ -1417,13 +1428,13 @@ mod tests {
     /// started; the started ones run until the end of the test.
     fn start_all(addresses: &[&str]) -> Vec<bool> {
         let all = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
-        let by_address = Arc::new(Mutex::new(HashMap::new()));
+        let by_source = Arc::new(Mutex::new(HashMap::new()));
         let mut running = Vec::new();
         addresses
             .iter()
             .map(|address| {
                 let permit = all.clone().try_acquire_owned().expect("a free handshake");
-                let started = Handshake::start(&by_address, address.parse().unwrap(), permit);
+                let started = Handshake::start(&by_source, address.parse().unwrap(), permit);
                 let admitted = started.is_some();
                 running.extend(started);
                 admitted
@@ -1480,6 +1491,51 @@ mod tests {
         assert!(
             started[bound + 2],
             "another IPv4 address is admitted: {started:?}"
+        );
+    }
+
+    // An IPv4 peer that arrives through NAT64 or SIIT, in the well-known prefix 64:ff9b::/96,
+    // counts as its IPv4 address, not with every other IPv4 peer behind the translator.
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_nat64_source_counts_as_its_embedded_ipv4_address() {
+        let mut addresses = vec!["64:ff9b::c000:201"; HANDSHAKES_PER_ADDRESS_AT_MOST];
+        addresses.push("64:ff9b::c000:202");
+        addresses.push("192.0.2.1");
+        let started = start_all(&addresses);
+        let bound = HANDSHAKES_PER_ADDRESS_AT_MOST;
+        assert!(started[..bound].iter().all(|s| *s), "{started:?}");
+        assert!(
+            started[bound],
+            "another IPv4 address behind NAT64 is admitted: {started:?}"
+        );
+        assert!(
+            !started[bound + 1],
+            "the embedded IPv4 address runs its bound: {started:?}"
+        );
+    }
+
+    // A handshake that ends frees its place in the bound of its /64.
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_handshake_that_ends_frees_its_place_in_its_ipv6_prefix() {
+        let all = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
+        let by_source = Arc::new(Mutex::new(HashMap::new()));
+        let start = |address: &str| {
+            let permit = all.clone().try_acquire_owned().expect("a free handshake");
+            Handshake::start(&by_source, address.parse().unwrap(), permit)
+        };
+        let mut running: Vec<Handshake> = (1..=HANDSHAKES_PER_ADDRESS_AT_MOST)
+            .map(|i| start(&format!("2001:db8:1:2::{i:x}")).expect("within the bound"))
+            .collect();
+        assert!(
+            start("2001:db8:1:2::ff").is_none(),
+            "the /64 runs its bound"
+        );
+        drop(running.pop());
+        assert!(
+            start("2001:db8:1:2::ff").is_some(),
+            "another address of the /64 is admitted once one ends"
         );
     }
 }
