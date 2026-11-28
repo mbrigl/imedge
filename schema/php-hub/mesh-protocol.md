@@ -169,7 +169,18 @@ persisted connection.
 - **`node.getActiveRoutes`**, no parameters. The result lists routes with `target`, `via`, and
   `distance`. The PHP nodes of the analysed commits offer it but call it nowhere.
 
-The PHP node declares a limit of 30 hops for a route but enforces none.
+The PHP node declares a limit of 30 hops for a route but enforces none, and the messages carry no
+hop count. The Rust node passes a request on under an id of its own on the next link, so an id
+does not identify a request from node to node. The Rust node bounds what circles by content: the
+method, `params`, and extra properties, `target` among them, whatever the id and the link.
+
+- A request of which 8 passages through the node wait for their response already is answered
+  -32004, `I am not <target>, and the same request already passes through me 8 times, …`. A
+  request that circles adds a passage per lap, so the loop ends after a few laps. The passages of
+  the node's own hubs count apart from those of other peers.
+- A notification of the same content as one it passed on within 2 seconds is dropped.
+
+Nothing on the wire changes.
 
 ## Peer types
 

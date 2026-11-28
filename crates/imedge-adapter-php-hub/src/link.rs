@@ -6,7 +6,10 @@
 //!   to each one hop beyond that peer, as a PHP node does.
 //! - A request whose `target` names another node goes on to that node, over its link or along a
 //!   route, and its response comes back under the id it arrived with. Only a peer that holds the
-//!   peer role has its messages passed on, and never back over the link they came from.
+//!   peer role has its messages passed on, and never back over the link they came from. As the
+//!   messages carry no hop count, the node bounds what circles along stale routes by content: a
+//!   request of which [`PASSED_ON_SAME_AT_MOST`] passages wait already is answered -32004, and a
+//!   notification it passed on within [`NOTIFIED_REMEMBERED_FOR`] is dropped.
 //! - A link to a node the configuration names, which the node opens itself, cannot be taken
 //!   over by an incoming link that claims the same node, nor can a peer claim this node.
 //! - A request for the node itself, or for a node it answers for, such as one of its metric
@@ -23,11 +26,12 @@
 //! routing messages, and the routing of a message by its target, rebuilt from
 //! `schema/php-hub/mesh-protocol.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
@@ -100,6 +104,25 @@ pub const PASSED_ON_QUEUED_AT_MOST: usize = 64 * 1024 * 1024;
 /// so that neither a peer's requests nor its answers can end a link or take the room of the
 /// node's own answers: a link holds at most twice [`QUEUED_AT_MOST`].
 pub const PASSED_ON_ANSWERS_QUEUED_AT_MOST: usize = QUEUED_AT_MOST;
+
+/// How many passages of the same request may pass through the node at once: the same method,
+/// parameters, and extra properties, its target among them, whatever its id and the peer it comes
+/// from. One beyond is answered -32004, as for an unreachable target. The PHP mesh's messages carry
+/// no hop count, and a request that circles along stale routes adds one passage per lap, as the
+/// earlier laps wait for an answer that never comes; so a loop ends after this many laps, whether
+/// or not its caller sits on the cycle. Eight leave room for the same call of several callers at
+/// once, such as two hubs or two users of Icinga Web 2 asking the same node the same thing.
+pub const PASSED_ON_SAME_AT_MOST: usize = 8;
+
+/// How long the node remembers a notification it passed on, so that it drops the same
+/// notification, the same method, parameters, and extra properties, should it pass through again,
+/// over whichever link. A lap of a loop takes a few hops, milliseconds; a notification has no
+/// answer that would end its passage, as a request has.
+pub const NOTIFIED_REMEMBERED_FOR: Duration = Duration::from_secs(2);
+
+/// How many of the notifications of the last [`NOTIFIED_REMEMBERED_FOR`] the node remembers at
+/// once; beyond, the oldest goes first. An entry takes 24 bytes.
+pub const NOTIFIED_REMEMBERED_AT_MOST: usize = 1024;
 
 /// How long the node waits for the response to a call, as long as a PHP node waits.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -484,6 +507,135 @@ struct Shared {
     routes: Mutex<Vec<Route>>,
     /// The nodes the node links to itself; no incoming link may claim them.
     reserved: Mutex<HashSet<Uuid>>,
+    /// The key of the hash of a message's content (see [`content`]), chosen for this process.
+    content_keys: RandomState,
+    /// The passages of each request content that wait for their response, see [`Passage`].
+    passing: Passing,
+    /// The notifications passed on lately.
+    notified: Mutex<Notified>,
+}
+
+/// Whether a message passed on is a request or a notification, which [`content`] keeps apart.
+#[derive(Debug, Clone, Copy)]
+enum Passed {
+    Request,
+    Notification,
+}
+
+/// Feeds what is written to it to a hasher.
+struct HashWriter<'a, H>(&'a mut H);
+
+impl<H: Hasher> std::io::Write for HashWriter<'_, H> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The hash, under `keys`, of what a message keeps from node to node: its kind, method,
+/// parameters, and extra properties, its target among them, but not its id, which each Rust node
+/// replaces by one of the next link, and which two callers may choose alike. A peer cannot choose
+/// contents that collide, as it does not know the key.
+fn content(
+    keys: &RandomState,
+    kind: Passed,
+    method: &str,
+    params: &Value,
+    extra: &Map<String, Value>,
+) -> u64 {
+    let mut hasher = keys.build_hasher();
+    hasher.write_u8(match kind {
+        Passed::Request => 0,
+        Passed::Notification => 1,
+    });
+    // Writing to a hasher does not fail, nor does serializing a JSON value.
+    let _ = serde_json::to_writer(HashWriter(&mut hasher), &(method, params, extra));
+    hasher.finish()
+}
+
+/// The passages that wait for their response, by the hash of their [`content`] and whether a
+/// reserved peer sent them, see [`Passage`].
+type Passing = Arc<Mutex<HashMap<(u64, bool), usize>>>;
+
+/// A passage of a request through the node, counted toward [`PASSED_ON_SAME_AT_MOST`] of its
+/// content until it is dropped, once its response, its timeout, or the loss of a link ends it.
+/// The passages of the reserved peers, the node's own hub, count apart from the others', as they
+/// take permits of their own: another peer cannot take the hub's share of a call, and a loop
+/// through the hub still counts on the hub's side. Each passage holds a permit of
+/// [`PASSED_ON_AT_MOST`] or [`RESERVED_PASSED_ON`], so the counts hold as many entries as those
+/// at most, each for [`CALL_TIMEOUT`] at most.
+struct Passage {
+    passing: Passing,
+    content: (u64, bool),
+}
+
+impl Passage {
+    /// Counts a passage of `content`, the hash and whether a reserved peer sent it, or returns
+    /// none where [`PASSED_ON_SAME_AT_MOST`] of it pass already.
+    fn enter(passing: &Passing, content: (u64, bool)) -> Option<Self> {
+        let mut counts = lock(passing);
+        let count = counts.entry(content).or_insert(0);
+        if *count >= PASSED_ON_SAME_AT_MOST {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            passing: passing.clone(),
+            content,
+        })
+    }
+}
+
+impl Drop for Passage {
+    fn drop(&mut self) {
+        let mut counts = lock(&self.passing);
+        if let Some(count) = counts.get_mut(&self.content) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.content);
+            }
+        }
+    }
+}
+
+/// The notifications the node passed on in the last [`NOTIFIED_REMEMBERED_FOR`], at most
+/// [`NOTIFIED_REMEMBERED_AT_MOST`], oldest first, by the hash of their [`content`].
+struct Notified {
+    entries: VecDeque<(u64, Instant)>,
+}
+
+impl Notified {
+    fn new() -> Self {
+        Self {
+            entries: VecDeque::new(),
+        }
+    }
+
+    /// Whether the node passed a notification of `content` on within [`NOTIFIED_REMEMBERED_FOR`]
+    /// before `now`; then it goes on no more. Forgets the entries of their age first.
+    fn seen(&mut self, content: u64, now: Instant) -> bool {
+        while self
+            .entries
+            .front()
+            .is_some_and(|(_, at)| now.saturating_duration_since(*at) >= NOTIFIED_REMEMBERED_FOR)
+        {
+            self.entries.pop_front();
+        }
+        self.entries.iter().any(|(seen, _)| *seen == content)
+    }
+
+    /// Remembers a notification of `content` the node passed on at `now`, the oldest entry going
+    /// first where the memory is full.
+    fn remember(&mut self, content: u64, now: Instant) {
+        while self.entries.len() >= NOTIFIED_REMEMBERED_AT_MOST {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((content, now));
+    }
 }
 
 /// One open link to a peer.
@@ -736,6 +888,9 @@ impl Mesh {
                 links: Mutex::new(HashMap::new()),
                 routes: Mutex::new(Vec::new()),
                 reserved: Mutex::new(HashSet::new()),
+                content_keys: RandomState::new(),
+                passing: Arc::new(Mutex::new(HashMap::new())),
+                notified: Mutex::new(Notified::new()),
             }),
         }
     }
@@ -1148,15 +1303,35 @@ impl Mesh {
                     .and_then(|t| self.next_hop(t))
                     .filter(|next| next.peer.node != link.peer.node)
                 {
-                    let frame = Message::Notification(notification).to_bytes();
-                    if let Err(Unqueued::Full { before }) =
-                        next.queue(frame, Share::PassedOn(PASSED_ON_QUEUED_AT_MOST))
-                    {
+                    let from = link.peer.node;
+                    let keys = &self.shared.content_keys;
+                    let (method, params) = (&notification.method, &notification.params);
+                    let told = content(
+                        keys,
+                        Passed::Notification,
+                        method,
+                        params,
+                        &notification.extra,
+                    );
+                    if lock(&self.shared.notified).seen(told, Instant::now()) {
                         eprintln!(
-                            "<4>imedge: dropped a notification of the peer {} for {}: {before} \
-                             bytes wait for that link",
-                            link.peer.node, next.peer.node
+                            "<4>imedge: dropped a notification {method} of the peer {from} for \
+                             {}: the node passed the same on within {NOTIFIED_REMEMBERED_FOR:?}, \
+                             as along a route that runs in a loop",
+                            next.peer.node
                         );
+                        return;
+                    }
+                    let frame = Message::Notification(notification).to_bytes();
+                    match next.queue(frame, Share::PassedOn(PASSED_ON_QUEUED_AT_MOST)) {
+                        // Remembered once passed on, so that one dropped may be sent again.
+                        Ok(()) => lock(&self.shared.notified).remember(told, Instant::now()),
+                        Err(Unqueued::Closed) => {}
+                        Err(Unqueued::Full { before }) => eprintln!(
+                            "<4>imedge: dropped a notification of the peer {from} for {}: \
+                             {before} bytes wait for that link",
+                            next.peer.node
+                        ),
                     }
                 }
             }
@@ -1236,8 +1411,10 @@ impl Mesh {
 
     /// Passes a request of the peer of `link` on toward `target`, unchanged but for its id on the
     /// next link, and answers with the target's response under the request's own id. Only a peer
-    /// that holds the peer role has its requests passed on, and never back to itself: the PHP
-    /// mesh's wire format carries no hop count to end a loop by.
+    /// that holds the peer role has its requests passed on, and never back to itself. The PHP
+    /// mesh's wire format carries no hop count to end a loop by: a request of which
+    /// [`PASSED_ON_SAME_AT_MOST`] passages wait already is answered with [`NO_SUCH_TARGET`], as for
+    /// an unreachable target (see [`Passage`]).
     ///
     /// The checks and the queueing run before the reader of `link` takes the next message, so
     /// that a refused request is dropped at once: one beyond [`PASSED_ON_AT_MOST`], or one that
@@ -1272,22 +1449,8 @@ impl Mesh {
             };
             return refuse(NO_SUCH_TARGET, &message);
         };
-        // A reserved peer, the node's own hub, takes from permits of its own first.
         let reserved = lock(&self.shared.reserved).contains(&from.node);
-        let own = reserved
-            .then(|| {
-                self.shared
-                    .reserved_passed_on
-                    .clone()
-                    .try_acquire_owned()
-                    .ok()
-            })
-            .flatten();
-        let permit = match own {
-            Some(permit) => Ok(permit),
-            None => self.shared.passed_on.clone().try_acquire_owned(),
-        };
-        let Ok(permit) = permit else {
+        let Some(permit) = self.passing_permit(reserved) else {
             return refuse(
                 PASSING_ON_BUSY,
                 &format!("passing a request on to {target}: busy"),
@@ -1299,24 +1462,49 @@ impl Mesh {
             params: Value::Null,
             extra: Map::new(),
         };
+        let (method, params) = (&request.method, &request.params);
+        let keys = &self.shared.content_keys;
+        let asked = content(keys, Passed::Request, method, params, &request.extra);
+        let Some(passage) = Passage::enter(&self.shared.passing, (asked, reserved)) else {
+            eprintln!(
+                "<4>imedge: refused a request {method} of the peer {} for {target}: the same \
+                 passes through the node {PASSED_ON_SAME_AT_MOST} times already, as along a route \
+                 that runs in a loop",
+                from.node
+            );
+            return refuse(
+                NO_SUCH_TARGET,
+                &format!(
+                    "I am not {target}, and the same request already passes through me \
+                     {PASSED_ON_SAME_AT_MOST} times, as it would along a route that runs in a loop"
+                ),
+            );
+        };
         let (id, response) = match next.pass(request) {
             Ok(asked) => asked,
-            Err(Unqueued::Full { before }) => {
-                let message = format!(
-                    "passing a request on to {target}: busy, {before} bytes wait for {}",
-                    next.peer.node
-                );
-                return link.send(&Message::Response(failed.fail(PASSING_ON_BUSY, &message)));
-            }
-            Err(Unqueued::Closed) => {
-                let message = format!("{target}: {}", LinkError::Closed);
-                return link.send(&Message::Response(failed.fail(NO_SUCH_TARGET, &message)));
+            Err(why) => {
+                return link.send(&Message::Response(match why {
+                    Unqueued::Full { before } => {
+                        let message = format!(
+                            "passing a request on to {target}: busy, {before} bytes wait for {}",
+                            next.peer.node
+                        );
+                        failed.fail(PASSING_ON_BUSY, &message)
+                    }
+                    Unqueued::Closed => {
+                        failed.fail(NO_SUCH_TARGET, &format!("{target}: {}", LinkError::Closed))
+                    }
+                }));
             }
         };
         let (link, target) = (link.clone(), target.to_owned());
         tokio::spawn(async move {
             let _permit = permit;
-            let response = match next.wait(id, response).await {
+            let waited = next.wait(id, response).await;
+            // The passage ends before the answer goes back, so that the caller's next request of
+            // the same content finds it ended.
+            drop(passage);
+            let response = match waited {
                 Ok(mut response) => {
                     response.id = failed.id.clone();
                     response
@@ -1337,6 +1525,21 @@ impl Mesh {
                 link.send(&Message::Response(failed.fail(PASSING_ON_BUSY, &message)));
             }
         });
+    }
+
+    /// A permit of [`PASSED_ON_AT_MOST`] for a request, if one is free; a request of a `reserved`
+    /// peer, the node's own hub, takes from the permits of [`RESERVED_PASSED_ON`] first.
+    fn passing_permit(&self, reserved: bool) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let own = reserved
+            .then(|| {
+                self.shared
+                    .reserved_passed_on
+                    .clone()
+                    .try_acquire_owned()
+                    .ok()
+            })
+            .flatten();
+        own.or_else(|| self.shared.passed_on.clone().try_acquire_owned().ok())
     }
 
     /// The link a message for `target` leaves on: the link to the target, or to the peer the
@@ -1423,6 +1626,96 @@ impl PeerLinks for MeshPeerLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether `notified` lets a notification of `content` go on at `now`, as the mesh asks it,
+    /// and remembers it passed on where it does.
+    fn first(notified: &mut Notified, content: u64, now: Instant) -> bool {
+        let new = !notified.seen(content, now);
+        if new {
+            notified.remember(content, now);
+        }
+        new
+    }
+
+    /// The content of a request of tests `m` whose parameter is `i`.
+    fn request_content(keys: &RandomState, i: usize) -> u64 {
+        content(keys, Passed::Request, "m", &Value::from(i), &Map::new())
+    }
+
+    // Criterion 3 of mesh-hardening ticket 03: with the memory of notifications full, each
+    // notification the node passes on takes the place of the oldest, and the memory stays within
+    // its bound.
+    // Verifies: ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_full_memory_of_notifications_forgets_the_oldest_first() {
+        let (keys, mut notified, now) = (RandomState::new(), Notified::new(), Instant::now());
+        let all: Vec<u64> = (0..NOTIFIED_REMEMBERED_AT_MOST + 2)
+            .map(|i| request_content(&keys, i))
+            .collect();
+        for told in &all {
+            assert!(first(&mut notified, *told, now));
+            assert!(notified.entries.len() <= NOTIFIED_REMEMBERED_AT_MOST);
+        }
+        assert_eq!(notified.entries.len(), NOTIFIED_REMEMBERED_AT_MOST);
+        assert!(first(&mut notified, all[0], now), "the oldest went first");
+        assert!(first(&mut notified, all[1], now), "the second oldest next");
+        assert!(
+            !first(&mut notified, all[all.len() - 1], now),
+            "the youngest stays"
+        );
+    }
+
+    // Criterion 3 of mesh-hardening ticket 03: a notification older than its age is forgotten
+    // when the next one arrives, and a younger one stays.
+    // Verifies: ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_notification_is_forgotten_after_its_age() {
+        let (keys, mut notified, start) = (RandomState::new(), Notified::new(), Instant::now());
+        let (old, young) = (request_content(&keys, 1), request_content(&keys, 2));
+        assert!(first(&mut notified, old, start));
+        assert!(first(
+            &mut notified,
+            young,
+            start + NOTIFIED_REMEMBERED_FOR / 2
+        ));
+        let aged = start + NOTIFIED_REMEMBERED_FOR;
+        assert!(!first(&mut notified, young, aged), "a younger one stays");
+        assert!(first(&mut notified, old, aged), "forgotten at its age");
+        assert_eq!(notified.entries.len(), 2);
+    }
+
+    // Criterion 3 of mesh-hardening ticket 03, for requests: at most PASSED_ON_SAME_AT_MOST
+    // passages of one content at once, another content and the reserved peers' share beside them,
+    // and an ended passage makes room and leaves no entry behind.
+    // Verifies: ARC-php-hub-rows-in-adapter
+    #[test]
+    fn the_passages_of_one_request_are_bounded_and_end_with_their_wait() {
+        let keys = RandomState::new();
+        let passing = Arc::new(Mutex::new(HashMap::new()));
+        let (same, other) = (request_content(&keys, 1), request_content(&keys, 2));
+        let told = content(
+            &keys,
+            Passed::Notification,
+            "m",
+            &Value::from(1),
+            &Map::new(),
+        );
+        assert_ne!(same, told, "a request and a notification are two contents");
+        let (same, other) = ((same, false), (other, false));
+        let mut passages: Vec<Passage> = (0..PASSED_ON_SAME_AT_MOST)
+            .map(|_| Passage::enter(&passing, same).expect("within the bound"))
+            .collect();
+        assert!(Passage::enter(&passing, same).is_none(), "one beyond");
+        let beside = Passage::enter(&passing, other).expect("another content");
+        let hubs = Passage::enter(&passing, (same.0, true)).expect("the reserved peers' share");
+        passages.pop();
+        assert!(
+            Passage::enter(&passing, same).is_some(),
+            "an ended passage makes room"
+        );
+        drop((passages, beside, hubs));
+        assert!(lock(&passing).is_empty());
+    }
 
     /// Starts handshakes from each of `addresses` on one listener's state, and says which of them
     /// started; the started ones run until the end of the test.

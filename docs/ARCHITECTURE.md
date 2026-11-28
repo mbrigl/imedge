@@ -331,59 +331,61 @@ golden path and the test pattern an agent copies from are named here.
   (256 MiB) of its own messages would wait for it; the log names the peer. A request whose `target`
   names another node goes on over its link or along a route under an id of that link and comes back
   under its own id, or is answered with -32004; only a peer with the peer role has its requests
-  passed on, and never back over the link they came from. At most `PASSED_ON_AT_MOST` (256)
-  passed-on requests wait for their response at once, the reserved peers with `RESERVED_PASSED_ON`
-  (64) of their own first, and the messages passed on wait in a share of each link's queue of their
-  own: a request or notification enters it only up to `PASSED_ON_QUEUED_AT_MOST` (64 MiB), an answer
-  up to `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (256 MiB). A request beyond either bound is refused with
-  -32005 (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification
-  dropped, so that no peer ends a link to another node by what it has passed on, nor takes the room
-  of the node's own messages. That share is one budget per link, which the requests and the answers
-  passed on for every peer fill together: a peer that fills it, such as with large answers passed
-  back to the hub, has the other peers' requests to the hub refused as busy, and so delayed, until
-  the hub has read it down. A request for the node itself, or for a node it answers for
-  (`Mesh::answer_for`, its metric stores), reaches `Methods` with its `target` unchanged, on a
-  thread of the blocking pool, so that a slow method holds up no other call. At most
-  `HANDLERS_AT_MOST` (32) run at once; a call beyond them is refused as busy. The reserved peers,
-  the node's own hub, have `RESERVED_HANDLERS` (8) of their own first. `Methods` check the role of
-  the namespace first and refuse with
-  -32003. They then apply the access class the namespace declares for the method
+  passed on, and never back over the link they came from. The messages carry no hop count, so the
+  node bounds what circles along stale routes by its content, all but the id, over whichever link it
+  comes: a request of which `PASSED_ON_SAME_AT_MOST` (8) passages wait for their response already,
+  the reserved peers' counted apart from the others' as with the permits, is answered -32004, so
+  that a loop ends after a few laps even where its caller sits on it, and a notification the node
+  passed on within `NOTIFIED_REMEMBERED_FOR` (2 s, at most `NOTIFIED_REMEMBERED_AT_MOST` (1024)
+  remembered) is dropped. At most `PASSED_ON_AT_MOST` (256) passed-on requests wait for their
+  response at once, the reserved peers with `RESERVED_PASSED_ON` (64) of their own first, and the
+  messages passed on wait in a share of each link's queue of their own: a request or notification
+  enters it only up to `PASSED_ON_QUEUED_AT_MOST` (64 MiB), an answer up to
+  `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (256 MiB). A request beyond either bound is refused with -32005
+  (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification dropped, so
+  that no peer ends a link to another node by what it has passed on, nor takes the room of the
+  node's own messages. That share is one budget per link, which the requests and the answers passed
+  on for every peer fill together: a peer that fills it, such as with large answers passed back to
+  the hub, has the other peers' requests to the hub refused as busy, and so delayed, until the hub
+  has read it down. A request for the node itself, or for a node it answers for (`Mesh::answer_for`,
+  its metric stores), reaches `Methods` with its `target` unchanged, on a thread of the blocking
+  pool, so that a slow method holds up no other call. At most `HANDLERS_AT_MOST` (32) run at once; a
+  call beyond them is refused as busy. The reserved peers, the node's own hub, have
+  `RESERVED_HANDLERS` (8) of their own first. `Methods` check the role of the namespace first and
+  refuse with -32003. They then apply the access class the namespace declares for the method
   (`Namespace::classes`): a method it does not name, or a local one, is not found, and one of the
-  class `OwnHubs` is refused with -32003 to every peer but the node's own hubs, which `Methods`
-  hold (`Methods::with_own_hubs`). A namespace may check the peer again in `call_from`. The
-  routing answer names the nodes the mesh answers for beside its peers, as a PHP edge node names
-  its worker processes, so that the hub routes their requests here. On its own the
-  adapter grants `node.getName` and `node.getAvailableMethods` to the peer role and answers the
-  name from the node's `NodeInfo`; `Mesh::offer` takes the namespaces the composition root hands
-  in once the mesh is built, and returns the one it replaces. A namespace learns the calling peer
+  class `OwnHubs` is refused with -32003 to every peer but the node's own hubs, which `Methods` hold
+  (`Methods::with_own_hubs`). A namespace may check the peer again in `call_from`. The routing
+  answer names the nodes the mesh answers for beside its peers, as a PHP edge node names its worker
+  processes, so that the hub routes their requests here. On its own the adapter grants
+  `node.getName` and `node.getAvailableMethods` to the peer role and answers the name from the
+  node's `NodeInfo`; `Mesh::offer` takes the namespaces the composition root hands in once the mesh
+  is built, and returns the one it replaces. A namespace learns the calling peer
   (`Namespace::call_from`). `node.getAvailableMethods` lists each namespace's methods with their
   descriptions. `MeshPeerLinks` serves the port `PeerLinks` over the mesh: a call from a thread of
-  the compat RPC runs on the mesh's runtime and waits for its answer.
-  `tests/links.rs`
-  holds the routing and the role check to nodes joined in memory. `translation.toml` maps each
-  record type to its table, each field to its column with its JSON encoding, and the key to the key
-  properties; `Translation::entry` writes the entry of a change as the PHP node's Redis tables
-  do, a create with the row as the PHP node's JSON and its SHA-1 checksum, an update with the
-  columns that changed and the key properties, a delete with the key; it writes the default of a
-  NOT NULL column where the PHP node writes null, and withholds a record whose type has no table,
-  such as those of BGP and VRF (`tests/withheld.rs`), and an update that changes no column.
-  `Mesh::serve_change_stream` answers the hub's `node.streamDbChanges` to the peer role, before
-  any namespace `node` (`Methods::offer_by_name`): null where no entry follows, at most 10,000
-  entries otherwise; the position the node's own hub, a peer of `[mesh.peers]`, asks from becomes
-  the stream's floor, and a target without an identity of its own reaches no hub. Its golden test
-  replays the recorded walks through the scenarios and the
-  translation and compares the entries with those the PHP node wrote; a test holds the tables and
-  columns to the schema description. Its changes stand in commits of their own
-  (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of another
-  crate, or a scenario, names a table of the schema, a method only the hub calls, or a routing
-  message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code in
-  `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
+  the compat RPC runs on the mesh's runtime and waits for its answer. `tests/links.rs` holds the
+  routing and the role check to nodes joined in memory. `translation.toml` maps each record type to
+  its table, each field to its column with its JSON encoding, and the key to the key properties;
+  `Translation::entry` writes the entry of a change as the PHP node's Redis tables do, a create with
+  the row as the PHP node's JSON and its SHA-1 checksum, an update with the columns that changed and
+  the key properties, a delete with the key; it writes the default of a NOT NULL column where the
+  PHP node writes null, and withholds a record whose type has no table, such as those of BGP and VRF
+  (`tests/withheld.rs`), and an update that changes no column. `Mesh::serve_change_stream` answers
+  the hub's `node.streamDbChanges` to the peer role, before any namespace `node`
+  (`Methods::offer_by_name`): null where no entry follows, at most 10,000 entries otherwise; the
+  position the node's own hub, a peer of `[mesh.peers]`, asks from becomes the stream's floor, and a
+  target without an identity of its own reaches no hub. Its golden test replays the recorded walks
+  through the scenarios and the translation and compares the entries with those the PHP node wrote;
+  a test holds the tables and columns to the schema description. Its changes stand in commits of
+  their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of
+  another crate, or a scenario, names a table of the schema, a method only the hub calls, or a
+  routing message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code
+  in `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
   through the framing, the forms, and the routing messages, and, against a PHP node of
   `php-mesh.py`, runs a test client built from the protocol description. `php_node.rs` reads what
-  the migration takes over from a PHP edge node, `rows.rs` takes the rows that node wrote to the
-  hub back into records, and `compare.rs` with the program
-  `imedge-shadow-compare` compares a PHP and a Rust edge node in the shadow operation (*How it
-  runs*).
+  the migration takes over from a PHP edge node, `rows.rs` takes the rows that node wrote to the hub
+  back into records, and `compare.rs` with the program `imedge-shadow-compare` compares a PHP and a
+  Rust edge node in the shadow operation (*How it runs*).
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings, wires
   the adapters of the node role in `composition::run`, and translates the configuration of a PHP

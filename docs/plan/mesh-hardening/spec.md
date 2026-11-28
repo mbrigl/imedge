@@ -83,9 +83,14 @@ golden entries of the change stream, and the compatibility contract of the local
   the log. The check sits in the application, so that every caller passes it: the PHP hub's
   methods, the compat RPC, and the schedule. The refusal is a JSON-RPC error of the node's own
   range with its reason.
-- Loops: a node remembers, for a short time, the requests it passed on, by the link they came
-  from, their id, and their target, and answers one that arrives again -32004, as for an
-  unreachable target. The memory is bounded by entries and age.
+- Loops: a node knows the same message by its content: method, parameters, and extra properties, the
+  target among them, but neither its id, which a Rust node replaces on each link, nor the link it
+  came from, as a loop through its caller arrives over the same link each lap. It answers -32004, as
+  for an unreachable target, a request of which a small named number of passages wait for their
+  response already, its own hubs' counted apart from other peers', and drops a notification it
+  passed on within a short named window. The passages are bounded by the permits of passing on and
+  the call timeout, the window by entries and age. (Corrected by ticket 03 and its review: the first
+  wording keyed by link, id, and target.)
 - Handshakes: an IPv6 source counts by its /64, an IPv4 source by its address; an IPv4-mapped IPv6
   address counts as IPv4.
 - The change stream: an answer also ends before the entry that would take it past a byte bound of
