@@ -18,7 +18,7 @@ adapter is of no use: without the mesh protocol, the change stream for the hub, 
 `scripts/check-build.sh` (`role_tests`), `crates/imedge-adapter-php-hub`.
 
 **When it is due.** In step 2, once a Rust hub speaks a protocol of its own
-(ARC-roles-by-composition):
+(ARC-roles-by-composition §5, in the edge's crate `imedge-node`):
 
 1. Add a feature `php-hub`, `dep:imedge-adapter-php-hub`, on by default, and put the five modules
    behind `cfg(feature = "php-hub")`. Without it, `migrate-php` and the PHP trust section go.

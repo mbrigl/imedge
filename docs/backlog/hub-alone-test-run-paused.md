@@ -11,6 +11,7 @@ it. The tests that already ask `built_roles()` keep doing so.
 **Where.** `scripts/check-build.sh` (`role_tests`), `docs/CONVENTIONS.md`, `docs/ARCHITECTURE.md`
 (*Build script*), `crates/imedge-node/Cargo.toml` (`[features]`).
 
-**When it returns.** The change that puts the first adapter behind `cfg(feature = "hub")`
-(ARC-roles-by-composition §5) must add `hub` to the roles of `role_tests` again, lift the pause of
-the convention, and delete this entry.
+**When it returns.** The hub becomes a composition crate of its own, and the feature `hub` goes
+(ARC-roles-by-composition §5 and §6). The change that makes that crate must test and build it in
+`scripts/check-build.sh` in place of the paused run, lift the pause of the convention or replace it,
+and delete this entry.

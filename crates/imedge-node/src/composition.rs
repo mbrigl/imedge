@@ -24,7 +24,7 @@ use imedge_domain::{NodeRole, Schedule};
 
 use crate::config::Config;
 
-/// The node roles the Cargo features of this build carry (ARC-roles-by-composition §5).
+/// The node roles the Cargo features of this build carry (ARC-roles-by-composition §6).
 pub fn built_roles() -> Vec<NodeRole> {
     let edge = cfg!(feature = "edge");
     let hub = cfg!(feature = "hub");

@@ -11,7 +11,7 @@ publish.workspace = true
 name = "imedge"
 path = "src/main.rs"
 
-# The node roles (ARC-roles-by-composition §5): each feature builds the adapters of its role.
+# The node roles (ARC-roles-by-composition §6): each feature builds the adapters of its role.
 [features]
 default = ["all-in-one"]
 edge = ["dep:imedge-adapter-tcp", "dep:imedge-adapter-icmp", "dep:imedge-adapter-snmp"]
