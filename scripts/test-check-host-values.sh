@@ -55,7 +55,7 @@ searched_name() {
 searched_name "${host[hostname]}" || host[hostname]=""
 
 # lacks <output> <value>... — whether the output holds none of the values, in any case.
-# shellcheck disable=SC2317 # run by check
+# shellcheck disable=SC2317,SC2329 # run by check
 lacks() {
   local out="${1,,}" v
   shift
