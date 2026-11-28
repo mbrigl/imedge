@@ -439,7 +439,8 @@ golden path and the test pattern an agent copies from are named here.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
-  on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library. The ADR
+  on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library, each
+  binary the RPM ships (`imedge` and `imedge-shadow-compare`). The ADR
   allows `libsqlite3-sys` with its bundled SQLite as well; both gates refuse it until the hub
   needs SQLite (`docs/backlog/libsqlite3-sys-refused-until-the-hub.md`). It runs
   the tests of `imedge-node` with the `edge` feature alone and with the feature `bench`; the run

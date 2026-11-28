@@ -21,9 +21,10 @@
 #                                              the feature bench of the benchmark, linted too
 #                                              (no package carries it); the hub alone pauses
 #                                              until an adapter sits behind its feature
-#   8. cargo build --release for the musl targets of x86_64 and aarch64, and ldd and readelf on
-#      each binary: no shared library, no program interpreter, and no method node.wait, which
-#      only debug builds offer (API-icinga-via-compat-adapter §5)
+#   8. cargo build --release for the musl targets of x86_64 and aarch64 of each binary the RPM
+#      ships (packaging/build-rpm.sh), and ldd and readelf on each: no shared library, no program
+#      interpreter, and no method node.wait, which only debug builds offer
+#      (API-icinga-via-compat-adapter §5)
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
 # it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
 #
@@ -51,7 +52,9 @@ RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 # ring compiles C code; for aarch64 musl, clang cross-compiles it (.cargo/config.toml). The
 # binutils ar archives its objects, since it reads any little-endian ELF.
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
-BINARY=imedge
+# The binaries the RPM ships, each as <package>:<binary>, built as packaging/build-rpm.sh builds
+# them; scripts/test-check-build.sh holds the two lists together.
+RELEASE_BINARIES=(imedge-node:imedge imedge-adapter-php-hub:imedge-shadow-compare)
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key
@@ -133,31 +136,41 @@ role_tests() {
   cargo test -p imedge-node --locked --features bench || return 1
 }
 
-# static_release — the release binary of each musl target links no shared library
-# (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64 binary;
-# readelf reads both, since ldd cannot run a binary of another architecture.
+# static_release — each release binary the RPM ships, for each musl target, links no shared
+# library (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64
+# binaries; readelf reads all, since ldd cannot run a binary of another architecture.
 static_release() {
-  local target bin dynamic
+  local target entry bin dynamic
   for target in "${RELEASE_TARGETS[@]}"; do
-    cargo build --release --locked --target "$target" -p imedge-node || return 1
-    bin="${CARGO_TARGET_DIR:-target}/$target/release/$BINARY"
-    dynamic="$(ldd "$bin" 2>&1)"
-    if ! grep -qE 'statically linked|not a dynamic executable' <<< "$dynamic"; then
-      echo "check-build: ldd finds shared libraries in $bin:" >&2
-      echo "$dynamic" >&2
-      return 1
-    fi
-    if grep -q '(NEEDED)' <<< "$(readelf -d "$bin")" \
-      || grep -q 'INTERP' <<< "$(readelf -lW "$bin")"; then
-      echo "check-build: $bin names a shared library or a program interpreter" >&2
-      return 1
-    fi
-    if grep -qaF 'node.wait' "$bin"; then
-      echo "check-build: $bin offers node.wait, which only debug builds offer" >&2
-      return 1
-    fi
-    echo "$bin links no shared library and offers no node.wait"
+    for entry in "${RELEASE_BINARIES[@]}"; do
+      cargo build --release --locked --target "$target" -p "${entry%%:*}" --bin "${entry#*:}" \
+        || return 1
+      bin="${CARGO_TARGET_DIR:-target}/$target/release/${entry#*:}"
+      static_binary "$bin" || return 1
+    done
   done
+}
+
+# static_binary <path> — the binary links no shared library, names no program interpreter, and
+# offers no node.wait.
+static_binary() {
+  local bin="$1" dynamic
+  dynamic="$(ldd "$bin" 2>&1)"
+  if ! grep -qE 'statically linked|not a dynamic executable' <<< "$dynamic"; then
+    echo "check-build: ldd finds shared libraries in $bin:" >&2
+    echo "$dynamic" >&2
+    return 1
+  fi
+  if grep -q '(NEEDED)' <<< "$(readelf -d "$bin")" \
+    || grep -q 'INTERP' <<< "$(readelf -lW "$bin")"; then
+    echo "check-build: $bin names a shared library or a program interpreter" >&2
+    return 1
+  fi
+  if grep -qaF 'node.wait' "$bin"; then
+    echo "check-build: $bin offers node.wait, which only debug builds offer" >&2
+    return 1
+  fi
+  echo "$bin links no shared library and offers no node.wait"
 }
 
 step "Formatting" cargo fmt --all --check

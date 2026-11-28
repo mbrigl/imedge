@@ -9,8 +9,10 @@
 # crates are local path crates, so the cases run without the network and stop before anything
 # compiles; only cargo deny reads its advisory database over the network. Two cases put a cargo
 # of their own first on the PATH: its cargo tree writes a notice on stderr, which is no crate,
-# and fails when asked to, which fails the gate. The workspace as it stands passes in the run of
-# check-build.sh itself.
+# and fails when asked to, which fails the gate. A third cargo passes every step up to the static
+# release and builds the comparison of the shadow operation as a dynamically linked program, which
+# fails that step; a case holds the binaries that step builds to those packaging/build-rpm.sh puts
+# into the RPM. The workspace as it stands passes in the run of check-build.sh itself.
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
 # and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
@@ -24,7 +26,7 @@
 # it ends, with the whole seconds it ran.
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-device-access-read-only
-# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
+# Inputs: scripts/check-build.sh packaging/build-rpm.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -139,6 +141,55 @@ expect "a failing cargo tree fails the gate" "$dir" "the self-test breaks cargo 
   "Only ring compiles C code failed"
 unset FAKE_TREE_ERROR
 export PATH="$path"
+
+# A cargo that passes every step but the static release, and builds each release binary as a
+# file of its own: a text file, which ldd and readelf read as no dynamic executable, or, for the
+# comparison of the shadow operation, a copy of a dynamically linked program of this host. It
+# logs the package and binary of each release build, so that a case holds them to those that
+# packaging/build-rpm.sh builds.
+dynamic_program="$(type -P true)"
+mkdir -p "$work/static-bin"
+cat > "$work/static-bin/cargo" << FAKE
+#!/usr/bin/env bash
+[[ "\$1" == build && " \$* " == *" --release "* ]] || exit 0
+set -- "\$@" ''
+while (( \$# > 1 )); do
+  case "\$1" in
+    --target) target="\$2" ;;
+    -p) package="\$2" ;;
+    --bin) binary="\$2" ;;
+  esac
+  shift
+done
+echo "-p \$package --bin \$binary" >> "$work/release-builds"
+out="\${CARGO_TARGET_DIR:-target}/\$target/release/\$binary"
+mkdir -p "\$(dirname "\$out")"
+if [[ "\$binary" == imedge-shadow-compare ]]; then
+  cp "$dynamic_program" "\$out"
+else
+  echo "a static binary of the self-test" > "\$out"
+fi
+FAKE
+chmod +x "$work/static-bin/cargo"
+dir="$(workspace static)"
+PATH="$work/static-bin:$path" expect "a shipped binary besides the node that links a shared library fails" \
+  "$dir" "ldd finds shared libraries in" "imedge-shadow-compare" "Static release binaries failed"
+
+# rpm_builds — the package and binary of each release build of packaging/build-rpm.sh, one per
+# line, sorted, its continued lines joined.
+rpm_builds() {
+  sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' "$ROOT/packaging/build-rpm.sh" \
+    | grep -E '^[[:space:]]*cargo build --release' \
+    | sed -E 's/.* -p ([^ ]+)( +--bin +([^ ]+))?.*/-p \1 --bin \3/' | sort -u
+}
+if [[ "$(sort -u "$work/release-builds")" == "$(rpm_builds)" ]] && [[ -n "$(rpm_builds)" ]]; then
+  passed=$((passed + 1))
+else
+  failed=$((failed + 1))
+  echo "FAIL: the static release step builds each binary packaging/build-rpm.sh builds" >&2
+  echo "    check-build.sh built: $(sort -u "$work/release-builds" | paste -sd ';')" >&2
+  echo "    build-rpm.sh builds:  $(rpm_builds | paste -sd ';')" >&2
+fi
 
 # bounds_call <call> — the Rust statement of a call of the table, or exit 2 for an unknown one.
 bounds_call() {
