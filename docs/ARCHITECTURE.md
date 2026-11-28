@@ -617,7 +617,8 @@ hub's UUID for each connection (`--peer`). `php_node` of the PHP-hub adapter rea
 Redis dumps, each loaded by a Redis server of its own on a copy: the last position of the node's
 change stream, the rows the node wrote to the hub, a hash per table beside the stream, and each
 metric store's map from measured instance to file. `hub_db` reads the position the hub stored for
-the node, `datanode.db_stream_position`, through the `mysql` client; the migration refuses a hub
+the node, `datanode.db_stream_position`, through the `mysql` client, unless the operator names
+it with `--hub-position` (`HubSource`); the migration refuses a hub
 below the PHP node's last position unless `--force`, and the higher of the two becomes the state
 store's floor and its horizon (`RedbStateStore::start_above_lacking`). The node's own hub that
 asks from below the horizon, which a trim also raises, gets one warning in the journal

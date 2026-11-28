@@ -5,14 +5,16 @@
 //! node's files and copies of its Redis dumps only, so the PHP node and its data stay as they were
 //! and the rollback script can start it again.
 //!
-//! The hub's position is the one the hub's database holds for the node, which the migration
-//! reads through the `mysql` client, as `imedge-shadow-compare` does
-//! (`imedge_adapter_php_hub::hub_db`). The hub offers no call over the peer link that tells a node
-//! its position; it only asks the node from there, once the node runs. The migration refuses a hub
-//! whose position lies below the PHP node's last one, since the hub would never get the entries
-//! in between, and a hub's position it cannot read; `--force` migrates anyway and warns. The
-//! stream starts above the higher of the hub's position and the PHP node's last one, so that no
-//! entry of this node lies at a position the hub or the PHP node used.
+//! The hub's position comes one of two ways. The migration reads the one the hub's database holds
+//! for the node through the `mysql` client, as `imedge-shadow-compare` does
+//! (`imedge_adapter_php_hub::hub_db`), or the operator names it with `--hub-position`, as read at
+//! the hub; that is exact once the PHP node has stopped, since the hub then reads nothing more of
+//! it. The hub offers no call over the peer link that tells a node its position; it only asks the
+//! node from there, once the node runs. The migration refuses a hub whose position lies below the
+//! PHP node's last one, since the hub would never get the entries in between, and a hub's
+//! position it is not given or cannot read; `--force` migrates anyway and warns. The stream
+//! starts above the higher of the hub's position and the PHP node's last one, so that no entry of
+//! this node lies at a position the hub or the PHP node used.
 //!
 //! The PHP node must be stopped first, so that its Redis has dumped its data and its metric
 //! stores' rrdcached have written their files and freed their sockets.
@@ -23,7 +25,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use imedge_adapter_php_hub::hub_db::HubDatabase;
+use imedge_adapter_php_hub::hub_db::{HubDatabase, HubPosition};
 use imedge_adapter_php_hub::rows::Adopted;
 use imedge_adapter_php_hub::{Translation, php_node};
 use imedge_adapter_rrd::{Entry, INVENTORY_FILE, Instance};
@@ -51,11 +53,44 @@ pub struct MigrateOptions {
     pub pki: PathBuf,
     /// The program that loads the PHP node's Redis dumps.
     pub redis_server: PathBuf,
-    /// How the `mysql` client reaches the hub's database, which holds the hub's position.
-    pub hub: HubDatabase,
+    /// Where the hub's position comes from.
+    pub hub: HubSource,
     /// Whether the migration goes on, with a warning, where the hub's position lies below the
     /// PHP node's last one or cannot be read.
     pub force: bool,
+}
+
+/// Where the migration learns the position the hub stored for the node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubSource {
+    /// Read from the hub's database through the `mysql` client.
+    Database(HubDatabase),
+    /// Named by the operator, as read at the hub once the PHP node stopped.
+    Named(StreamPosition),
+    /// Neither: the migration refuses, but with `force`.
+    Unnamed,
+}
+
+impl HubSource {
+    /// The source of the flags: a client of the hub's database, a named position, or neither.
+    ///
+    /// # Errors
+    /// When both are given, which leaves open which one holds.
+    pub fn of(
+        database: Option<HubDatabase>,
+        named: Option<StreamPosition>,
+    ) -> Result<Self, String> {
+        match (database, named) {
+            (Some(_), Some(_)) => Err(
+                "name the hub's position either with --hub-position or by the client of its \
+                 database (--hub-mysql, --hub-mysql-option, --hub-database), not both"
+                    .into(),
+            ),
+            (Some(database), None) => Ok(HubSource::Database(database)),
+            (None, Some(position)) => Ok(HubSource::Named(position)),
+            (None, None) => Ok(HubSource::Unnamed),
+        }
+    }
 }
 
 /// What the migration took over.
@@ -314,7 +349,24 @@ fn hub_position(
             Err(why)
         }
     };
-    let held = match options.hub.stream_position(node) {
+    let read = match &options.hub {
+        HubSource::Database(database) => database.stream_position(node),
+        HubSource::Named(position) => Ok(Some(HubPosition {
+            position: *position,
+            error: None,
+        })),
+        HubSource::Unnamed => {
+            return refuse(format!(
+                "the migration needs the position the hub stored for the node {node}: name it \
+                 with --hub-position <ms-seq>, as the hub's database shows it once the PHP node \
+                 has stopped (README, step 3 of the switch), or have the migration read it with \
+                 --hub-mysql and --hub-mysql-option, such as \
+                 --hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf; --force goes on \
+                 without it"
+            ));
+        }
+    };
+    let held = match read {
         Ok(Some(held)) => held,
         Ok(None) => {
             return refuse(format!(
@@ -343,7 +395,9 @@ fn hub_position(
         refuse(format!(
             "the hub stored the position {} for the node, below the PHP node's last position \
              {last}: the hub has not read the PHP node's entries in between, and would never get \
-             them.{stopped} Start the PHP node again (imedge-rollback-php), wait until the hub \
+             them.{stopped} If the hub's position still moves, migrate again in a few seconds: \
+             the hub's database may lag a moment behind the hub's own copy of the stream. \
+             Otherwise start the PHP node again (imedge-rollback-php), wait until the hub \
              has caught up to {last} (README, step 3 of the switch), stop it, and migrate again; \
              --force migrates now, and the hub keeps the rows those entries created, changed, or \
              deleted as they were until they change again",

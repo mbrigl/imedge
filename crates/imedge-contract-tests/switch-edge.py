@@ -2,7 +2,7 @@
 
     python3 crates/imedge-contract-tests/switch-edge.py [--workdir DIR] [--binary PATH]
         [--php-wait SECONDS] [--rust-wait SECONDS] [--back-wait SECONDS] [--compare PATH]
-        [--change]
+        [--change] [--hub-position]
 
 Ticket 21: the PHP hub of `php-mesh.py`, with its MariaDB, serves its PHP edge node, the first,
 and a second PHP edge node this script starts, which polls a target of its own at the address of
@@ -13,8 +13,9 @@ Rust node as the README's runbook does, while the first keeps running PHP:
 2. it waits until the hub has read the PHP node's stream to its last position, has the PHP
    node's Redis servers save their data, and stops the PHP node;
 3. it runs `imedge migrate-php` on the PHP node's home directory, which reads the hub's
-   position from its database through `mariadb`, and starts the Rust node from the
-   configuration the migration wrote.
+   position from its database through `mariadb`, or with `--hub-position` takes the position
+   the script read at the hub after the stop, and starts the Rust node from the configuration
+   the migration wrote.
 
 After `--rust-wait` seconds it checks that the hub reads the change stream of the Rust node and
 of the first PHP node without error, that no row the hub held for the second node's target is
@@ -296,7 +297,7 @@ def start_second_edge(bench, hub):
     return node
 
 
-def switch(bench, hub, binary, workdir, change=False):
+def switch(bench, hub, binary, workdir, change=False, named=False):
     """The runbook's switch of the PHP node of `bench` to the Rust node, with the device changed
     while neither node polls it where `change`; returns the Rust node's process and its
     configuration."""
@@ -327,12 +328,17 @@ def switch(bench, hub, binary, workdir, change=False):
     with open(env_file, "w", encoding="ascii") as handle:
         handle.write(f"IMEDGE_SOCKET={bench.control}\n")
     config = os.path.join(workdir, "node.toml")
+    # The runbook's step 6: the hub's position named as read at the hub, or read by the migration.
+    if named:
+        hub_position = ["--hub-position", hub.position(node)[0]]
+    else:
+        hub_position = ["--hub-mysql", "mariadb", "--hub-mysql-option=--no-defaults",
+                        f"--hub-mysql-option=--socket={hub.db}",
+                        f"--hub-mysql-option=--user={getpass.getuser()}"]
     migrated = subprocess.run(
         [binary, "migrate-php", "--home", bench.home, "--env-file", env_file,
          "--peer", f"{hub.listener}={hub_uuid}", "--output", config,
-         "--hub-mysql", "mariadb", "--hub-mysql-option=--no-defaults",
-         f"--hub-mysql-option=--socket={hub.db}",
-         f"--hub-mysql-option=--user={getpass.getuser()}",
+         *hub_position,
          "--group", subprocess.run(["id", "-gn"], capture_output=True, text=True,
                                    check=True).stdout.strip()],
         capture_output=True, text=True)
@@ -398,6 +404,9 @@ def main():
     parser.add_argument("--php-wait", type=int, default=960)
     parser.add_argument("--rust-wait", type=int, default=960)
     parser.add_argument("--back-wait", type=int, default=300)
+    parser.add_argument("--hub-position", action="store_true",
+                        help="name the hub's position to the migration instead of having it "
+                             "read the hub's database")
     parser.add_argument("--change", action="store_true",
                         help="change the device between the PHP node's stop and the Rust "
                              "node's start (ticket 37)")
@@ -436,7 +445,8 @@ def main():
         print(f"before the switch: {sum(len(k) for k in before['tables'].values())} rows, "
               f"{len(before['files'])} RRD files of {TARGET}", flush=True)
 
-        node, config, migrated = switch(bench, hub, binary, args.workdir, args.change)
+        node, config, migrated = switch(bench, hub, binary, args.workdir, args.change,
+                                         args.hub_position)
         report["migration"] = migrated
         switched_at = time.time()
         wait(args.rust_wait, [(node, "the Rust node")], "Rust polled")

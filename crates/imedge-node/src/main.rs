@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use imedge_adapter_php_hub::hub_db::HubDatabase;
-use imedge_domain::{NodeIdentity, NodeRole};
+use imedge_domain::{NodeIdentity, NodeRole, StreamPosition};
 use imedge_node::config::{self, Config};
 use imedge_node::{composition, import_php, migrate_php, peer_links};
 
@@ -82,18 +82,23 @@ enum Command {
         /// The program that loads the PHP node's Redis dumps.
         #[arg(long = "redis-server", default_value = "redis-server")]
         redis_server: PathBuf,
-        /// The `mysql` client that reads the position the hub stored for the node.
-        #[arg(long = "hub-mysql", default_value = "mysql")]
-        hub_mysql: String,
+        /// The position the hub stored for the node, as <ms>-<seq>, read at the hub once the
+        /// PHP node has stopped; or the migration reads it with the client of --hub-mysql.
+        #[arg(long = "hub-position", value_parser = parse_position)]
+        hub_position: Option<StreamPosition>,
+        /// The `mysql` client that reads the position the hub stored for the node from the
+        /// hub's database; `mysql` where only --hub-mysql-option or --hub-database is given.
+        #[arg(long = "hub-mysql")]
+        hub_mysql: Option<String>,
         /// An argument of that client before its own, such as
         /// --hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf; repeatable.
         #[arg(long = "hub-mysql-option", allow_hyphen_values = true)]
         hub_mysql_options: Vec<String>,
-        /// The hub's database.
-        #[arg(long = "hub-database", default_value = "imedge")]
-        hub_database: String,
-        /// Migrate although the hub's position lies below the PHP node's last position or
-        /// cannot be read; the hub then misses the PHP node's entries in between.
+        /// The hub's database; `imedge` by default.
+        #[arg(long = "hub-database")]
+        hub_database: Option<String>,
+        /// Migrate although the hub's position lies below the PHP node's last position, is not
+        /// given, or cannot be read; the hub then misses the PHP node's entries in between.
         #[arg(long)]
         force: bool,
         #[command(flatten)]
@@ -202,6 +207,7 @@ fn run(command: Command) -> Result<(), String> {
             peers,
             pki,
             redis_server,
+            hub_position,
             hub_mysql,
             hub_mysql_options,
             hub_database,
@@ -216,11 +222,10 @@ fn run(command: Command) -> Result<(), String> {
                 peers: peers.into_iter().collect(),
                 pki: pki.unwrap_or_else(|| home.join("pki")),
                 redis_server,
-                hub: HubDatabase {
-                    program: hub_mysql,
-                    options: hub_mysql_options,
-                    database: hub_database,
-                },
+                hub: migrate_php::HubSource::of(
+                    hub_database_client(hub_mysql, hub_mysql_options, hub_database),
+                    hub_position,
+                )?,
                 force,
             };
             migrate(&home, &options, &output)
@@ -265,6 +270,29 @@ fn env_files_or_default(env_files: Vec<PathBuf>) -> Vec<PathBuf> {
     } else {
         env_files
     }
+}
+
+/// The client of the hub's database the flags name, where any of them is given.
+fn hub_database_client(
+    program: Option<String>,
+    options: Vec<String>,
+    database: Option<String>,
+) -> Option<HubDatabase> {
+    if program.is_none() && options.is_empty() && database.is_none() {
+        return None;
+    }
+    let default = HubDatabase::default();
+    Some(HubDatabase {
+        program: program.unwrap_or(default.program),
+        options,
+        database: database.unwrap_or(default.database),
+    })
+}
+
+/// A stream position from <ms>-<seq>, or <ms> alone.
+fn parse_position(text: &str) -> Result<StreamPosition, String> {
+    text.parse()
+        .map_err(|_| format!("'{text}' is no stream position <ms>-<seq>"))
 }
 
 /// An address and the node UUID of the hub there, from ADDRESS=UUID.

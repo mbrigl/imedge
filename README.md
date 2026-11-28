@@ -185,8 +185,10 @@ metric store of its own, and a daily comparison holds both against each other:
    '-', ''))` in the hub's database. The hub reads every 2 s; once both are equal, go on at once.
    The migration of step 6 compares both again and refuses while the hub's lies below the PHP
    node's. An entry the PHP node writes after this check and before `systemctl stop` of step 4
-   then shows as such a refusal: start the PHP node again with `imedge-rollback-php`, which
-   finds nothing of the refused migration to move aside, and repeat from here. `--force`
+   then shows as such a refusal. Where the hub's position still moves, migrate again in a few
+   seconds: the hub's database may lag a moment behind the hub's own copy of the stream.
+   Otherwise start the PHP node again with `imedge-rollback-php`, which finds nothing of the
+   refused migration to move aside, and repeat from here. `--force`
    migrates anyway and warns: the migration takes the PHP node's rows over as they are then, so
    the hub keeps the row that entry changed, created, or deleted as it was until it changes again.
 4. Have each Redis of the PHP node save its data, the node's and each metric store's:
@@ -197,23 +199,27 @@ metric store of its own, and a daily comparison holds both against each other:
    node: `systemctl stop imedge`.
 5. Replace the package: `dnf swap imedge-node imedge-node-rust`. The PHP node's files under
    `/var/lib/imedge` and its metric stores stay.
-6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID>
-   --hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf --output /etc/imedge/node.toml`,
-   one `--peer` for each address the PHP node connects to. The migration reads the position the
-   hub stored for the node with the `mysql` client (`--hub-mysql`, `--hub-database`, by default
-   `mysql` and `imedge`) from a defaults file as the comparison's of step 1, of a user that may
-   read `datanode`; the edge node needs the client and a route to the hub's database for it. It
-   first reads everything and writes nothing: it refuses a field it has no place for, a file of
-   an earlier migration (`pki`, the state store, a store's inventory), a missing `redis-server`
-   or dump, and a hub's position it cannot read or that lies below the PHP node's last position,
-   naming both. `--force` goes on past the hub's position with a warning. Then it imports the
-   configuration, copies the PHP node's certificate, key, and the hub's CA into
-   `/var/lib/imedge/pki`, takes over the RRD files of each metric store with the PHP node's UUIDs
-   and the rows the PHP node wrote to the hub, and starts the change stream above the higher of
-   the hub's position and the PHP node's last one, warning where that lies more than a minute
-   ahead of the clock. Once running, the node warns in the journal when its hub asks from below
-   that position, as after `--force`: the hub misses the entries in between. It runs as root
-   and starts each store's rrdcached, so then
+6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID> --hub-position <position>
+   --output /etc/imedge/node.toml`, one `--peer` for each address the PHP node connects to. The
+   migration needs the position the hub stored for the node, one of two ways:
+   - `--hub-position`: the hub's position of step 3, read again at the hub now that the PHP node
+     has stopped; the hub reads nothing more of a stopped node, so the value is exact.
+   - `--hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf` in its place: the migration
+     reads the position with the `mysql` client (`--hub-mysql`, `--hub-database`, by default
+     `mysql` and `imedge`) from a defaults file as the comparison's of step 1, of a user that
+     may read `datanode`; the edge node needs the client and a route to the hub's database.
+
+   The migration first reads everything and writes nothing: it refuses neither way or both of them,
+   a field it has no place for, a file of an earlier migration (`pki`, the state store, a store's
+   inventory), a missing `redis-server` or dump, and a hub's position it cannot read or that lies
+   below the PHP node's last position, naming both positions. `--force` goes on past the hub's
+   position with a warning. Then it imports the configuration, copies the PHP node's certificate,
+   key, and the hub's CA into `/var/lib/imedge/pki`, takes over the RRD files of each metric store
+   with the PHP node's UUIDs and the rows the PHP node wrote to the hub, and starts the change
+   stream above the higher of the hub's position and the PHP node's last one, warning where that
+   lies more than a minute ahead of the clock. Once running, the node warns in the journal when its
+   hub asks from below that position, as after `--force`: the hub misses the entries in between. It
+   runs as root and starts each store's rrdcached, so then
    `chown -R imedge:imedge /var/lib/imedge/pki /var/lib/imedge/state.redb`, and for each store
    its `imedge-rrd-inventory.jsonl` and `rrdcached/journal`.
 7. Start the node: `systemctl enable --now imedge`.
@@ -257,7 +263,9 @@ first, PHP node against the Rust node, which is the shadow operation of the two,
 `systemctl`, which the Dev Container lacks. With `--change` the device changes between the stop
 of the PHP node and the start of the Rust node, and the script checks that the hub's rows of the
 Rust node's target follow the device as the first, PHP node's rows do; the device stays changed
-until `php-mesh.py` stops. `crates/imedge-contract-tests/hub-rows.py` holds the
+until `php-mesh.py` stops. With `--hub-position` the script names the hub's position to the
+migration, as read at the hub after the stop, instead of the migration reading it through
+`mariadb`. `crates/imedge-contract-tests/hub-rows.py` holds the
 rows a Rust and a PHP node write for one walk against each other in the same mesh.
 
 The checks of Icinga Web 2 run in the Dev Container too. `bash bench/icingaweb2.sh install`

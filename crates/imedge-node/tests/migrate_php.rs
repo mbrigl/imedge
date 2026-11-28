@@ -278,13 +278,25 @@ fn hub_client(node: &PhpNode) {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Migrates `node`, reading the hub's position through the client of [`hub_client`].
 fn migrate(node: &PhpNode, extra: &[&str]) -> std::process::Output {
+    let client = node.dir.join("mysql");
+    let mut args = vec![
+        "--hub-mysql",
+        client.to_str().unwrap(),
+        "--hub-mysql-option",
+        "--no-defaults",
+    ];
+    args.extend(extra);
+    migrate_naming(node, &args)
+}
+
+/// Migrates `node` with `args`, which say themselves how the migration learns the hub's
+/// position.
+fn migrate_naming(node: &PhpNode, args: &[&str]) -> std::process::Output {
     let (group, _) = common::own_group(&node.dir);
     Command::new(env!("CARGO_BIN_EXE_imedge"))
         .arg("migrate-php")
-        .arg("--hub-mysql")
-        .arg(node.dir.join("mysql"))
-        .args(["--hub-mysql-option", "--no-defaults"])
         .arg("--home")
         .arg(&node.home)
         .arg("--env-file")
@@ -292,7 +304,7 @@ fn migrate(node: &PhpNode, extra: &[&str]) -> std::process::Output {
         .arg("--output")
         .arg(node.dir.join("node.toml"))
         .args(["--group", &group])
-        .args(extra)
+        .args(args)
         .output()
         .unwrap()
 }
@@ -578,6 +590,7 @@ fn the_stream_starts_above_the_hubs_position_and_a_hub_behind_is_refused_unless_
         stderr.contains(&behind.to_string())
             && stderr.contains(&last.to_string())
             && stderr.contains("caught up")
+            && stderr.contains("a few seconds")
             && stderr.contains("--force"),
         "{stderr}"
     );
@@ -617,6 +630,89 @@ fn the_stream_starts_above_the_hubs_position_and_a_hub_behind_is_refused_unless_
     };
     hub_holds(&node, Some(ahead));
     let output = migrate(&node, &["--peer", &peer]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("the change stream starts above {ahead}")),
+        "{stderr}"
+    );
+    held_by_the_state_store(&node.home.join("state.redb"), ahead);
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// The maintainer, after the review of group C: the operator may name the hub's position instead
+// of the migration reading it, which is exact once the PHP node has stopped; with neither way
+// or both, the migration refuses before it writes anything.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn the_hubs_position_is_read_or_named_but_never_neither_nor_both() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let last = StreamPosition {
+        ms: now_ms() - 10_000,
+        seq: 3,
+    };
+    let node = php_node("hub-named", last);
+    // No client reaches the hub's database: only the named position counts.
+    hub_holds(&node, None);
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let before = files(&node.dir);
+
+    let neither = migrate_naming(&node, &["--peer", &peer]);
+    assert!(!neither.status.success());
+    let stderr = String::from_utf8_lossy(&neither.stderr);
+    assert!(
+        stderr.contains("--hub-position") && stderr.contains("--hub-mysql"),
+        "{stderr}"
+    );
+    assert_eq!(files(&node.dir), before, "nothing written");
+
+    let client = node.dir.join("mysql");
+    let both = migrate_naming(
+        &node,
+        &[
+            "--peer",
+            &peer,
+            "--hub-position",
+            &last.to_string(),
+            "--hub-mysql",
+            client.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert!(!both.status.success());
+    let stderr = String::from_utf8_lossy(&both.stderr);
+    assert!(stderr.contains("either"), "{stderr}");
+    assert_eq!(files(&node.dir), before, "nothing written");
+
+    let behind = StreamPosition {
+        ms: last.ms - 1,
+        seq: 0,
+    };
+    let refused = migrate_naming(
+        &node,
+        &["--peer", &peer, "--hub-position", &behind.to_string()],
+    );
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains(&behind.to_string()) && stderr.contains(&last.to_string()),
+        "{stderr}"
+    );
+    assert_eq!(files(&node.dir), before, "nothing written");
+
+    let ahead = StreamPosition {
+        ms: last.ms + 500,
+        seq: 2,
+    };
+    let output = migrate_naming(
+        &node,
+        &["--peer", &peer, "--hub-position", &ahead.to_string()],
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(
