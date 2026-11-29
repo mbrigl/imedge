@@ -142,7 +142,7 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   afterwards; an installation with Icinga Web 2 runs the hub in MySQL mode.
 - The local socket stays at `/run/imedge/node.sock`, the service name stays `imedge`.
 - rrdcached and rrdtool remain the store and the graph renderer for measurements.
-- Target platforms are RHEL, Alma Linux, and Rocky Linux 8 and 9, packaged as RPM.
+- Target platforms are RHEL, Alma Linux, and Rocky Linux 8 and 9.
 - The project is meant as a contribution to the upstream IMEdge project. The licence of the PHP
   repositories `node`, `snmp-feature`, `metrics-feature`, and `inventory-feature` is unclear;
   nothing from them is copied before the licence is settled with the upstream author. Until then,
