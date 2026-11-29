@@ -318,14 +318,35 @@ golden path and the test pattern an agent copies from are named here.
   asks on from its last OID with `nextOid`, as after a page of `limit` bindings. A call refused for
   the allowed networks answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
   `CompatRpc::answer_over` logs it with its method and the link it came over, the local socket or a
-  peer link, never with its parameters. The PHP node has no such networks, so the contract, recorded
-  without them, records no deviation for it. Nor does it for the seeds of `snmp.scanRanges` the node
-  refuses though the PHP node takes them, deliberately, since no operator writes them and no case
-  holds one: a seed over 1 MiB, a line over 128 bytes, a line with more ranges than its address has
-  places (a chain such as `10.0.0.1-1-1-1-1`, which the PHP node expands into repeated addresses), a
-  number padded past the digits of a place (`10.0.0.0001-0002`), and a seed of more addresses than
-  `ADDRESSES_PER_JOB_AT_MOST` (2^24), whose sweep fails there. Its tests run the contract cases of
-  `node.*` and `snmp.*` against it with ports of tests.
+  peer link, never with its parameters. `refusals.rs` bounds the rate of those lines: a key of
+  method, link, and reason is told once within `REFUSALS_TOLD_FOR` (60 s); within such a window at
+  most `REFUSAL_LINES_PER_LINK_AT_MOST` (10) lines go out for one link, the local socket counted as
+  one, and at most `REFUSAL_LINES_AT_MOST` (100) over all links, so a peer that floods takes a tenth
+  of the lines and another link's first refusal of the window is told with its link and its reason,
+  unless ten other links were told before it (the maintainer's decision on the review of ticket 17
+  of revision-2026-11-28). A refusal that another node answered to a call the node forwarded to it
+  counts toward the share of that node's link (`link_of`), not of the link the call came over, so a
+  node certificate takes one share, whether its holder calls the node or answers its forwarded
+  calls. Two limits remain, since a message of the mesh names no peer it came from: a request a
+  hub passes on counts toward the hub's link, so one peer behind a hub can take the hub's share;
+  and a hub on the route to a target can answer in place of the targets behind it and take the
+  share of each. A refusal left out over a cap starts no window of its key. The node
+  remembers at most `REFUSALS_REMEMBERED_AT_MOST` (1,024) keys and the links of the open window. The
+  operator sees a line `refused <method> over <link>: <reason>`, with `, answered by <node>` after
+  the link for a forwarded call, followed, where the node left refusals out, by `(N like it left
+  out)` for that key and `(N refusals left out over the caps of 10 lines a link and 100 lines in
+  60 s)` for all keys. Each part is cut to `REFUSAL_PART_BYTES_AT_MOST` (256) bytes with its
+  control characters, backslashes, separators of lines, and controls of the direction of text
+  escaped, since the reason of a call passed on to another node is that node's free text: a peer
+  neither fills the memory, at most 937,380 bytes by capacity as measured, nor writes a journal
+  line of its own. The PHP node has no such
+  networks, so the contract, recorded without them, records no deviation for it. Nor does it for the
+  seeds of `snmp.scanRanges` the node refuses though the PHP node takes them, deliberately, since no
+  operator writes them and no case holds one: a seed over 1 MiB, a line over 128 bytes, a line with
+  more ranges than its address has places (a chain such as `10.0.0.1-1-1-1-1`, which the PHP node
+  expands into repeated addresses), a number padded past the digits of a place (`10.0.0.0001-0002`),
+  and a seed of more addresses than `ADDRESSES_PER_JOB_AT_MOST` (2^24), whose sweep fails there. Its
+  tests run the contract cases of `node.*` and `snmp.*` against it with ports of tests.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and the error codes and error texts both adapters send, each defined

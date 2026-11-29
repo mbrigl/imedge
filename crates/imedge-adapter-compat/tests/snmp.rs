@@ -19,7 +19,7 @@ use imedge_app::inventory::{Health, Inventory};
 use imedge_app::management::{
     ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
 };
-use imedge_app::node::{NodeInfo, NodeManagement};
+use imedge_app::node::{NodeInfo, NodeManagement, PeerLinks, RemoteError};
 use imedge_app::ports::{
     Answered, DiscoveryPort, MetricStoreManagement, Pacing, SnmpPort, StateStore, Sweep,
     SweepAddress, SweepProgress, SweepState,
@@ -292,7 +292,18 @@ fn rpc_allowing(
     triggered: Arc<Mutex<Vec<String>>>,
     allowed: AllowedNetworks,
     asked: &Asked,
+    device: Device,
+) -> CompatRpc {
+    rpc_linked(triggered, allowed, asked, device, None)
+}
+
+/// The compat RPC of [`rpc_allowing`], forwarding a call for another node over `links`.
+fn rpc_linked(
+    triggered: Arc<Mutex<Vec<String>>>,
+    allowed: AllowedNetworks,
+    asked: &Asked,
     mut device: Device,
+    links: Option<Arc<dyn PeerLinks>>,
 ) -> CompatRpc {
     let info = NodeInfo {
         identity: NodeIdentity {
@@ -307,7 +318,7 @@ fn rpc_allowing(
     let node = Arc::new(NodeManagement::new(
         Arc::new(info),
         Arc::new(NoStores),
-        None,
+        links,
     ));
     let store: Arc<dyn StateStore> = Arc::new(NoRecords);
     let identities = Identities::default();
@@ -466,6 +477,127 @@ fn a_call_outside_the_allowed_networks_is_refused_over_the_socket() {
     assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
     assert_eq!(asked.sweeps.0.load(Ordering::Relaxed), 0, "no sweep");
     assert!(triggered.lock().unwrap().is_empty());
+}
+
+// Ticket 17 of revision-2026-11-28, criterion 1: the refusals of a loop are told to the log once
+// through `answer_over`, and each caller still receives -32006 with the reason, before any
+// request.
+// Verifies: Q-4
+#[test]
+fn every_refusal_of_a_loop_is_answered_though_the_log_tells_it_once() {
+    let allowed = AllowedNetworks::only(vec!["10.0.0.0/8".parse().unwrap()]).unwrap();
+    let asked = Asked::default();
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let rpc = rpc_allowing(Arc::default(), allowed, &asked, Device::new())
+        .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    let request = imedge_wire::jsonrpc::Request::new(
+        1,
+        "snmp.walk",
+        serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "1.3.6.1.2.1.1"]),
+    );
+    for _ in 0..10_000 {
+        let response = rpc.answer_over(&request, "the link of a test");
+        let error = response.outcome.unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (
+                imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED,
+                "127.0.0.1 lies outside the networks the node may send a credential to"
+            )
+        );
+    }
+    assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
+    assert_eq!(
+        *lines.lock().unwrap(),
+        ["refused snmp.walk over the link of a test: \
+          127.0.0.1 lies outside the networks the node may send a credential to"]
+    );
+}
+
+/// A node the node forwards calls to, hostile: it answers each with -32006 and a reason of its
+/// own, counting them.
+struct Flooding(AtomicUsize);
+
+const FLOODING: Uuid = Uuid::from_u128(0x14);
+
+impl PeerLinks for Flooding {
+    fn linked(&self) -> Vec<Uuid> {
+        vec![FLOODING]
+    }
+
+    fn call(&self, _: Uuid, _: &str, _: &str) -> Result<String, RemoteError> {
+        let i = self.0.fetch_add(1, Ordering::Relaxed);
+        Err(RemoteError::Failed {
+            code: imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED,
+            message: format!(
+                "10.9.{}.{} lies outside the networks",
+                i >> 8 & 255,
+                i & 255
+            ),
+        })
+    }
+}
+
+// The re-review of ticket 17 of revision-2026-11-28, finding 1: a hostile node the node forwards
+// the calls of the local socket to answers each with -32006 and a reason of its own. Its
+// refusals take the share of its own link, so the node's own refusal of another address over
+// the local socket is still told, while a refusal over that node's link is left out with them.
+// Verifies: Q-4
+#[test]
+fn a_forward_target_flooding_refusals_hides_no_refusal_of_the_local_socket() {
+    let allowed = AllowedNetworks::only(vec!["10.0.0.0/8".parse().unwrap()]).unwrap();
+    let asked = Asked::default();
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let flooding = Arc::new(Flooding(AtomicUsize::new(0)));
+    let rpc = rpc_linked(
+        Arc::default(),
+        allowed,
+        &asked,
+        Device::new(),
+        Some(flooding.clone()),
+    )
+    .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    let walk = |id| {
+        imedge_wire::jsonrpc::Request::new(
+            id,
+            "snmp.walk",
+            serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "1.3.6.1.2.1.1"]),
+        )
+    };
+    let mut forwarded = walk(1);
+    forwarded
+        .extra
+        .insert("target".into(), Value::String(FLOODING.to_string()));
+    for _ in 0..1_000 {
+        let error = rpc
+            .answer_over(&forwarded, "the local socket")
+            .outcome
+            .unwrap_err();
+        assert_eq!(error.code, imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED);
+    }
+    assert_eq!(flooding.0.load(Ordering::Relaxed), 1_000, "each forwarded");
+    let over_its_link = rpc.answer_over(&walk(2), &imedge_adapter_compat::link_of(FLOODING));
+    assert!(over_its_link.outcome.is_err());
+    rpc.answer_over(&walk(3), "the local socket");
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 11, "{lines:#?}");
+    let hostile = format!("refused snmp.walk over the local socket, answered by {FLOODING}: 10.9.");
+    assert!(
+        lines[..10].iter().all(|l| l.starts_with(&hostile)),
+        "{lines:#?}"
+    );
+    assert!(
+        lines[10].starts_with(
+            "refused snmp.walk over the local socket: \
+             127.0.0.1 lies outside the networks the node may send a credential to (991 refusals \
+             left out"
+        ),
+        "{}",
+        lines[10]
+    );
+    assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
 }
 
 /// The most bytes the JSON of an answer of a walk takes where it holds more than one binding, as

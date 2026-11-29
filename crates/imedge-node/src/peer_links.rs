@@ -181,7 +181,7 @@ impl CompatNamespace {
             return request.fail(CALL_REFUSED, &refused);
         };
         self.rpc
-            .answer_over(request, &format!("the link of {}", peer.node))
+            .answer_over(request, &imedge_adapter_compat::link_of(peer.node))
     }
 }
 
@@ -474,7 +474,8 @@ mod tests {
     }
 
     // The review of ticket 05 of mesh-hardening: the handlers of the compat RPC over a link answer
-    // through `answer_over` with the calling peer's link, so that a refusal for the allowed
+    // through `answer_over` with the calling peer's link, named by `link_of` as the share of the
+    // refusals that peer answers to forwarded calls is, so that a refusal for the allowed
     // networks goes to the log with its method and link; `answer` alone logs nothing. The words
     // searched for are built from parts, so that this test does not find itself.
     #[test]
@@ -492,7 +493,7 @@ mod tests {
             .collect();
         assert!(code.contains(concat!(
             ".answer_",
-            "over(request,&format!(\"thelinkof{}\",peer.node))"
+            "over(request,&imedge_adapter_compat::link_of(peer.node))"
         )));
         assert!(
             !code.contains(concat!(".answer", "(")),

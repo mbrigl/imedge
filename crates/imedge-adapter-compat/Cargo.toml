@@ -14,7 +14,13 @@ imedge-wire.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
+[features]
+# The hooks for tests, `CompatRpc::logging_to`, for the tests of this crate; a build without it
+# offers none of them.
+testing = []
+
 [dev-dependencies]
+imedge-adapter-compat = { workspace = true, features = ["testing"] }
 imedge-contract-tests.workspace = true
 
 [lints]

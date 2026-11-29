@@ -477,6 +477,7 @@ dependencies = [
 name = "imedge-adapter-compat"
 version = "0.1.0"
 dependencies = [
+ "imedge-adapter-compat",
  "imedge-app",
  "imedge-contract-tests",
  "imedge-domain",
