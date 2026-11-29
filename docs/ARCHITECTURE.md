@@ -198,15 +198,14 @@ golden path and the test pattern an agent copies from are named here.
   quirks and contexts, runs a callback of the composition root whenever the targets change, and
   stops the port as it stops. `discovery.rs` holds the discovery jobs over the port `DiscoveryPort`:
   a sweep of the addresses of a seed at the PHP node's pace (`PHP_PACING`), its candidates by
-  address and as a stream of positions in the form of Redis stream IDs, in memory. A sweep asks
-  only the addresses of the seed inside the allowed networks. Before a job starts, the node looks
-  at up to `LOOKED_AHEAD_AT_MOST` (256, a /24) addresses outside them for one inside or for the
-  end of the seed: a seed that ends there with none, or has a line that is no address before the
-  first, is refused
-  (`DiscoveryError::NotAllowed`, `DiscoveryError::Seed`); one whose allowed part lies further on
-  starts. The look runs only where the node has room for the job. Its sweep is handed each
-  address outside as one it skips (`SweepAddress` `Ok(None)`), so a stopped sweep ends between
-  any two addresses. A seed yields at most `ADDRESSES_PER_JOB_AT_MOST` (2^24, a /8, some 56
+  address and as a stream of its last 1,000 positions in the form of Redis stream IDs, in memory. A
+  sweep asks only the addresses of the seed inside the allowed networks. Before a job starts, the
+  node looks at up to `LOOKED_AHEAD_AT_MOST` (256, a /24) addresses outside them for one inside or
+  for the end of the seed: a seed that ends there with none, or has a line that is no address before
+  the first, is refused (`DiscoveryError::NotAllowed`, `DiscoveryError::Seed`); one whose allowed
+  part lies further on starts. The look runs only where the node has room for the job. Its sweep is
+  handed each address outside as one it skips (`SweepAddress` `Ok(None)`), so a stopped sweep ends
+  between any two addresses. A seed yields at most `ADDRESSES_PER_JOB_AT_MOST` (2^24, a /8, some 56
   minutes at the PHP node's pace) addresses, asked and skipped; the next fails the sweep with
   its reason, so no seed keeps a sweep going for ever. These three checks are every path by which
   the node sends a stored credential to an address, so the PHP hub's methods, the compat RPC, and
@@ -315,8 +314,11 @@ golden path and the test pattern an agent copies from are named here.
   address as `ip:port` or as the object `{ip, port}` and walks, two defects of the PHP node it
   fixes as deviations of the contract. A page of a walk ends before the binding that would take its
   JSON past `BYTES_AT_MOST` of `imedge-wire` (16 MiB), with one binding at least, and the client
-  asks on from its last OID with `nextOid`, as after a page of `limit` bindings. A call refused for
-  the allowed networks answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
+  asks on from its last OID with `nextOid`, as after a page of `limit` bindings. The results of a
+  discovery job end the same way, by address; with no continuation of that method, the node logs
+  once per job that the answer was cut (`Discovery::first_cut`), and the stream of a job, which
+  keeps its last 1,000 candidates, stays under the bound. A call refused for the allowed networks
+  answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
   `CompatRpc::answer_over` logs it with its method and the link it came over, the local socket or a
   peer link, never with its parameters. `refusals.rs` bounds the rate of those lines: a key of
   method, link, and reason is told once within `REFUSALS_TOLD_FOR` (60 s); within such a window at
@@ -354,8 +356,8 @@ golden path and the test pattern an agent copies from are named here.
   `-`, `+`, or `<ms>[-<n>]`, which the compat RPC and `node.streamDbChanges` read; the `$` that
   only the PHP hub asks `node.streamDbChanges` from is the PHP-hub adapter's (`stream_id.rs`);
   the bound in bytes of an answer that holds a list, `BYTES_AT_MOST` (16 MiB), and its count,
-  `within` and `json_size`, by which the change stream's answer and a page of a walk end
-  (`answer.rs`); and the framing as a codec of
+  `within` and `json_size`, by which the change stream's answer, a page of a walk, and the
+  results of a discovery job end (`answer.rs`); and the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it

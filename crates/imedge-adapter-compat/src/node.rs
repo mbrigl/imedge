@@ -168,7 +168,9 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
         refuse_unknown_names(known, params)?;
         if crate::snmp::DISCOVERY.contains(&method) {
             return match &rpc.discovery {
-                Some(discovery) => crate::snmp::discovery_method(discovery, method, params),
+                Some(discovery) => {
+                    crate::snmp::discovery_method(discovery, method, params, &*rpc.log)
+                }
                 None => Err(Failure::method("The node discovers no SNMP targets")),
             };
         }

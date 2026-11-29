@@ -39,7 +39,10 @@ pub const PHP_PACING: Pacing = Pacing {
 /// The longest a reader of a job's stream waits for an entry, whatever it asks.
 pub const BLOCK_MOST: Duration = Duration::from_secs(60);
 
-/// The most entries the stream of a job keeps, as the PHP node's `MAXLEN ~ 1000`.
+/// The most entries the stream of a job keeps, as the PHP node's `MAXLEN ~ 1000`. A candidate's
+/// label holds at most twice [`DISPLAY_STRING_BYTES`], so an answer of the stream stays far below
+/// the byte bound of an answer (16 MiB): about 3.2 MB with labels of control bytes, each of which
+/// JSON writes in 6 bytes.
 const STREAM_ENTRIES: usize = 1_000;
 
 /// The most candidates a job keeps: every host of a /16, the largest network a seed of one site
@@ -138,6 +141,8 @@ struct Found {
     last: StreamPosition,
     /// Whether a device was dropped at [`CANDIDATES_PER_JOB`], which is told once.
     dropped: bool,
+    /// Whether an answer of the job's results was told as cut, which is told once.
+    cut_told: bool,
 }
 
 /// What a job found, and the condition its readers wait on for more.
@@ -289,6 +294,14 @@ impl Discovery {
             let found = lock(&found.0);
             found.candidates.values().cloned().collect()
         })
+    }
+
+    /// Whether an answer of the results of the job `id` that a caller cut is to be told: true the
+    /// first time for each job, so that a caller that asks again and again logs the cut once;
+    /// false after it, and for an unknown job.
+    pub fn first_cut(&self, id: u32) -> bool {
+        let found = self.lock().get(&id).map(|j| Arc::clone(&j.found));
+        found.is_some_and(|found| !std::mem::replace(&mut lock(&found.0).cut_told, true))
     }
 
     /// The candidates of a job's stream from `from`, waiting up to `block` for one where there

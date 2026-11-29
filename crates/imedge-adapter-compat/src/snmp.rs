@@ -172,11 +172,12 @@ pub const DISCOVERY: &[&str] = &[
     "snmp.deleteDiscoveryJobResults",
 ];
 
-/// A method of discovery.
+/// A method of discovery, handing a line for the log, such as that an answer was cut, to `log`.
 pub fn discovery_method(
     discovery: &Discovery,
     method: &str,
     params: &Value,
+    log: &dyn Fn(&str),
 ) -> Result<Value, Failure> {
     let p = Params(params);
     let job = || -> Result<u32, Failure> {
@@ -209,20 +210,13 @@ pub fn discovery_method(
                 .map(|(id, status)| (id.to_string(), job_status(&status)))
                 .collect(),
         )),
-        "snmp.getDiscoveryJobResults" => Ok(Value::Object(
-            discovery
-                .results(job()?)
-                .into_iter()
-                .map(|c| {
-                    let candidate = json!({
-                        "label": c.label,
-                        "peer": c.peer,
-                        "credential": c.credential.to_string(),
-                    });
-                    (c.peer, candidate)
-                })
-                .collect(),
-        )),
+        "snmp.getDiscoveryJobResults" => {
+            let (results, cut) = job_results(discovery, job()?);
+            if let Some(line) = cut {
+                log(&line);
+            }
+            Ok(results)
+        }
         "snmp.streamDiscoveryJobResults" => {
             let id = job()?;
             let block = p.get(1, "blockMs").and_then(Value::as_u64).unwrap_or(0);
@@ -268,6 +262,38 @@ pub fn discovery_method(
         }
         _ => Err(crate::metrics::no_such_method(method)),
     }
+}
+
+/// The candidates of the job `id` by address, up to the one that would take the JSON of the
+/// answer past `BYTES_AT_MOST`, but at least one, and the line that tells the log the answer was
+/// cut, once for each job. The PHP protocol has no continuation of this answer, and the stream of
+/// a job keeps only its last 1,000 candidates, so a client of a job this large sees the first of
+/// its candidates.
+fn job_results(discovery: &Discovery, id: u32) -> (Value, Option<String>) {
+    let candidates = discovery.results(id);
+    let all = candidates.len();
+    let sized = candidates.into_iter().map(|c| {
+        let candidate = json!({
+            "label": c.label,
+            "peer": c.peer,
+            "credential": c.credential.to_string(),
+        });
+        // A member of the object: its name, its colon, and its value.
+        let bytes = json_size(&Value::String(c.peer.clone()))
+            .saturating_add(1)
+            .saturating_add(json_size(&candidate));
+        (bytes, (c.peer, candidate))
+    });
+    // The answer `{...}`: its braces.
+    let (held, _) = within(2, sized);
+    let cut = (held.len() < all && discovery.first_cut(id)).then(|| {
+        format!(
+            "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at the \
+             bound of an answer: it holds the first {} of {all} candidates, by address",
+            held.len()
+        )
+    });
+    (Value::Object(held.into_iter().collect()), cut)
 }
 
 /// A discovery job as the PHP node lists it.
@@ -603,6 +629,7 @@ mod tests {
             &discovery,
             "snmp.streamDiscoveryJobResults",
             &json!([1, 0, "$"]),
+            &|_| {},
         )
         .unwrap_err();
         assert_eq!(
@@ -611,6 +638,92 @@ mod tests {
                 code: METHOD_FAILED,
                 message: INVALID_POSITION.to_owned(),
             }
+        );
+    }
+
+    /// A discovery port whose sweep hears each address of its seed at once, with a sysName and a
+    /// sysDescr of 300 control bytes.
+    struct Heavy;
+
+    struct Done;
+
+    impl Sweep for Done {
+        fn id(&self) -> u32 {
+            7
+        }
+        fn progress(&self) -> imedge_app::ports::SweepProgress {
+            imedge_app::ports::SweepProgress {
+                state: SweepState::Finished,
+                started_ms: None,
+                ended_ms: None,
+                duration_ms: 0,
+                sent: 0,
+                bytes: 0,
+            }
+        }
+        fn stop(&self) -> bool {
+            false
+        }
+    }
+
+    impl DiscoveryPort for Heavy {
+        fn sweep(
+            &self,
+            _: &Secret,
+            addresses: Box<dyn Iterator<Item = SweepAddress> + Send>,
+            pacing: Pacing,
+            answered: Answered,
+        ) -> io::Result<Arc<dyn Sweep>> {
+            for address in addresses.filter_map(Result::ok).flatten() {
+                let answer = [[1, 3, 6, 1, 2, 1, 1, 5, 0], [1, 3, 6, 1, 2, 1, 1, 1, 0]]
+                    .map(|arcs| VarBind {
+                        oid: Oid::new(arcs.to_vec()),
+                        value: SnmpValue::OctetString(vec![1; 300]),
+                    })
+                    .into();
+                answered(SocketAddr::new(address, pacing.port), answer);
+            }
+            Ok(Arc::new(Done))
+        }
+    }
+
+    // Ticket 16 of revision-2026-11-28, criterion 1, the log: the answer of a job whose results
+    // take more than the bound is cut, and the line that says so is told once for the job,
+    // however often the method is asked; the socket test holds the answer to the bound.
+    // Verifies: API-icinga-via-compat-adapter
+    #[test]
+    fn a_cut_answer_of_the_results_of_a_job_is_told_once() {
+        let known = Arc::new(KnownTargets::new(Arc::new(Empty), Identities::default()));
+        let credential = Uuid::from_u128(1);
+        known.set_credentials(vec![imedge_app::targets::NamedCredential {
+            uuid: credential,
+            name: "public".into(),
+            credential: Arc::new(imedge_app::snmp::SnmpCredential::V2c {
+                community: Secret::new("public"),
+            }),
+        }]);
+        let discovery = Discovery::new(Arc::new(Heavy), known, PHP_PACING);
+        let id = discovery
+            .scan(
+                credential,
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                "10.0.0-23.0-255",
+            )
+            .unwrap();
+        let mut told = Vec::new();
+        for _ in 0..5 {
+            let (results, cut) = job_results(&discovery, id);
+            let held = results.as_object().unwrap().len();
+            assert!(held > 0 && held < 6_144, "{held} candidates");
+            told.extend(cut);
+        }
+        let held = job_results(&discovery, id).0.as_object().unwrap().len();
+        assert_eq!(
+            told,
+            [format!(
+                "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at \
+                 the bound of an answer: it holds the first {held} of 6144 candidates, by address"
+            )]
         );
     }
 

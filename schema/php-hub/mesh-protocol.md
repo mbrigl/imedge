@@ -99,8 +99,13 @@ A Rust node ends a page of `snmp.walk` before the binding that would take the JS
 past 16 MiB, with one binding at least, as it ends an answer of the change stream, so that the
 answer fits a Rust node's frame bound of 64 MiB where it crosses a peer link. Such a page holds
 fewer bindings than its `limit`, and the client asks for the next page with `nextOid` set to the
-last OID of the page, as after a full page. The answers of `snmp.getDiscoveryJobResults` and
-`snmp.streamDiscoveryJobResults` have no bound in bytes.
+last OID of the page, as after a full page. It ends an answer of `snmp.getDiscoveryJobResults`
+the same way, before the candidate, by address, that would pass 16 MiB. That method has no
+continuation, so the client of such a job gets its first candidates, and the node logs once per job
+that the answer was cut. An answer of `snmp.streamDiscoveryJobResults` stays under the bound, since
+the stream of a job keeps its last 1,000 candidates, as the PHP node's does. An answer of
+`snmp.scenario` alone has no bound in bytes: a table scenario walks each of its columns up to
+10,000 rows, so such an answer may pass 64 MiB and end the link it would cross.
 
 ## Connection set-up
 

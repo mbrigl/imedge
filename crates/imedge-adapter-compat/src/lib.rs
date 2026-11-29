@@ -61,8 +61,9 @@ pub struct CompatRpc {
     snmp: Option<Arc<SnmpManagement>>,
     discovery: Option<Arc<Discovery>>,
     refusals: refusals::Refusals,
-    /// Where a refusal line goes: the log on stderr, with the priority `<4>` journald reads; a
-    /// test hands in its own (`CompatRpc::logging_to`).
+    /// Where a line of the log goes, a refusal or a cut answer of a discovery job: the log on
+    /// stderr, with the priority `<4>` journald reads; a test hands in its own
+    /// (`CompatRpc::logging_to`).
     log: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -95,8 +96,9 @@ impl CompatRpc {
         }
     }
 
-    /// The compat RPC handing each refusal line to `log` instead of the log on stderr: a hook of
-    /// the tests, which a build without the feature `testing` does not offer.
+    /// The compat RPC handing each line of the log, a refusal or a cut answer of a discovery job,
+    /// to `log` instead of the log on stderr: a hook of the tests, which a build without the
+    /// feature `testing` does not offer.
     #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn logging_to(mut self, log: impl Fn(&str) + Send + Sync + 'static) -> Self {

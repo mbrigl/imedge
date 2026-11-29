@@ -220,10 +220,11 @@ impl SnmpPort for Device {
     fn stop(&self) {}
 }
 
-/// A sweep that hears the three responders of the fixture, 127.203.0.1-3, at once. It counts
-/// the sweeps it started.
+/// A sweep that hears each address of its seed at once, as the three responders of the fixture,
+/// 127.203.0.1-3: with the sysName `sw1`, or, given a text, with it as sysName and sysDescr. It
+/// counts the sweeps it started.
 #[derive(Default)]
-struct Responders(AtomicUsize);
+struct Responders(AtomicUsize, Option<Vec<u8>>);
 
 struct Done(u64);
 
@@ -259,11 +260,19 @@ impl DiscoveryPort for Responders {
         for address in addresses.filter_map(Result::unwrap) {
             sent += 1;
             let address: IpAddr = address;
-            let name = VarBind {
-                oid: Oid::new(arcs("1.3.6.1.2.1.1.5.0")),
-                value: SnmpValue::OctetString(b"sw1".to_vec()),
+            let answer = match &self.1 {
+                None => vec![VarBind {
+                    oid: Oid::new(arcs("1.3.6.1.2.1.1.5.0")),
+                    value: SnmpValue::OctetString(b"sw1".to_vec()),
+                }],
+                Some(text) => ["1.3.6.1.2.1.1.5.0", "1.3.6.1.2.1.1.1.0"]
+                    .map(|oid| VarBind {
+                        oid: Oid::new(arcs(oid)),
+                        value: SnmpValue::OctetString(text.clone()),
+                    })
+                    .into(),
             };
-            answered(SocketAddr::new(address, pacing.port), vec![name]);
+            answered(SocketAddr::new(address, pacing.port), answer);
         }
         Ok(Arc::new(Done(sent)))
     }
@@ -725,5 +734,153 @@ fn a_binding_larger_than_the_bound_goes_out_alone() {
             bounded_oids(&pages),
             [1, 2, 3].map(|i| format!("{root}.{i}"))
         );
+    });
+}
+
+/// Serves, as `name`, the answers of a finished discovery job of 6,144 responders,
+/// 10.0.0-23.0-255, each with a sysName and a sysDescr of 300 control bytes, of which the label
+/// keeps 255 each: about 3.2 kB of JSON a candidate, 19,466,081 bytes in all (measured). Returns
+/// the lines the node logged meanwhile.
+fn heavy_job(name: &str, test: impl FnOnce(&PathBuf, &Value)) -> Vec<String> {
+    let asked = Asked {
+        targets: Arc::default(),
+        sweeps: Arc::new(Responders(AtomicUsize::new(0), Some(vec![1_u8; 300]))),
+    };
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &asked,
+        Device::new(),
+    )
+    .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    serving(rpc, name, |socket| {
+        let id = imedge_adapter_compat::client::call(
+            socket,
+            "snmp.scanRanges",
+            serde_json::json!([
+                CREDENTIAL.to_string(),
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                {"seed": "10.0.0-23.0-255"}
+            ]),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        test(socket, &id);
+    });
+    lines.lock().unwrap().clone()
+}
+
+/// The addresses of the heavy job's responders, in the order of its seed.
+fn heavy_peers() -> Vec<String> {
+    (0..24)
+        .flat_map(|c| (0..=255).map(move |d| format!("10.0.{c}.{d}:161")))
+        .collect()
+}
+
+/// A candidate of the heavy job as `snmp.getDiscoveryJobResults` writes it.
+fn heavy_candidate(peer: &str) -> Value {
+    let text = "\u{1}".repeat(255);
+    serde_json::json!({
+        "label": format!("{text}: {text}"),
+        "peer": peer,
+        "credential": CREDENTIAL.to_string(),
+    })
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 1 over the socket: the results of a finished job
+// that take more than 16 MiB of JSON end before the candidate, by address, that would pass the
+// bound, with one at least, each time they are asked, and the node's log holds one line that says
+// so for the job, however often it is asked.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn the_results_of_a_discovery_job_end_by_their_size() {
+    let mut by_address = heavy_peers();
+    by_address.sort();
+    let whole: usize = by_address
+        .iter()
+        .map(|p| json_bytes(&Value::String(p.clone())) + 1 + json_bytes(&heavy_candidate(p)) + 1)
+        .sum();
+    assert!(whole > ANSWER_BYTES_AT_MOST, "the job takes {whole} bytes");
+    let mut cut = (Value::Null, 0);
+    let logged = heavy_job("discovery-results", |socket, id| {
+        for _ in 0..3 {
+            let results = imedge_adapter_compat::client::call(
+                socket,
+                "snmp.getDiscoveryJobResults",
+                serde_json::json!([id]),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            let bytes = json_bytes(&results);
+            let held = results.as_object().unwrap();
+            assert!(bytes <= ANSWER_BYTES_AT_MOST, "{bytes} bytes");
+            assert!(!held.is_empty());
+            let peers: Vec<&String> = held.keys().collect();
+            assert_eq!(
+                peers,
+                by_address.iter().take(held.len()).collect::<Vec<_>>()
+            );
+            for (peer, candidate) in held {
+                assert_eq!(*candidate, heavy_candidate(peer));
+            }
+            let next = &by_address[held.len()];
+            let more =
+                json_bytes(&Value::String(next.clone())) + 1 + json_bytes(&heavy_candidate(next));
+            assert!(
+                bytes + 1 + more > ANSWER_BYTES_AT_MOST,
+                "ends before a candidate that fits"
+            );
+            cut = (id.clone(), held.len());
+        }
+    });
+    let (id, held) = cut;
+    assert_eq!(
+        logged,
+        [format!(
+            "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at the \
+             bound of an answer: it holds the first {held} of 6144 candidates, by address"
+        )]
+    );
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 2 as the maintainer decided it on 2026-11-29: read
+// from `0-0` and on from each answer's `offset` until `results` is empty, each answer of the
+// stream of the heavy job takes at most the bound. The stream keeps the last 1,000 candidates, as
+// the PHP node's `MAXLEN ~ 1000`, which keeps an answer under the bound.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn each_answer_of_the_stream_of_a_discovery_job_takes_at_most_the_bound() {
+    heavy_job("discovery-stream", |socket, id| {
+        let mut offset = "0-0".to_owned();
+        let mut streamed = Vec::new();
+        loop {
+            let answer = imedge_adapter_compat::client::call(
+                socket,
+                "snmp.streamDiscoveryJobResults",
+                serde_json::json!([id, 0, offset]),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            let bytes = json_bytes(&answer);
+            assert!(bytes <= ANSWER_BYTES_AT_MOST, "{bytes} bytes");
+            let results = answer["results"].as_array().unwrap();
+            if results.is_empty() {
+                break;
+            }
+            assert!(streamed.len() < 6_144, "the stream ends");
+            streamed.extend(
+                results
+                    .iter()
+                    .map(|r| r["peer"].as_str().unwrap().to_owned()),
+            );
+            offset = answer["offset"].as_str().unwrap().to_owned();
+        }
+        let peers = heavy_peers();
+        assert_eq!(streamed, peers[peers.len() - 1_000..]);
     });
 }

@@ -17,10 +17,7 @@ pub const BYTES_AT_MOST: usize = 16 * 1024 * 1024;
 /// bytes the answer of them takes. Each item after the first adds its comma. The sizes add up
 /// saturating, so an item counted as `usize::MAX` ends the answer before it, or goes out alone,
 /// as any item too large does. `sized` is read no further than the item that ends the answer.
-pub fn within(
-    mut size: usize,
-    sized: impl IntoIterator<Item = (usize, Value)>,
-) -> (Vec<Value>, usize) {
+pub fn within<T>(mut size: usize, sized: impl IntoIterator<Item = (usize, T)>) -> (Vec<T>, usize) {
     let mut items = Vec::new();
     for (bytes, item) in sized {
         let more = bytes.saturating_add(usize::from(!items.is_empty()));
