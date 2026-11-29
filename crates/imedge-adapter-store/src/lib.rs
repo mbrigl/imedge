@@ -76,6 +76,24 @@ impl RedbStateStore {
             std::fs::create_dir_all(parent)?;
         }
         let db = Database::create(path).map_err(|e| failed(path.display(), e))?;
+        Self::init(db, path)
+    }
+
+    /// Opens the store in `file`, which is empty or holds one, as `path` names it: for a caller
+    /// that opened the file itself, such as one that follows no link to it.
+    ///
+    /// # Errors
+    /// When the file holds no store, or another process holds it.
+    pub fn open_file(file: std::fs::File, path: &Path) -> io::Result<Self> {
+        let db = redb::Builder::new()
+            .create_file(file)
+            .map_err(|e| failed(path.display(), e))?;
+        Self::init(db, path)
+    }
+
+    /// Creates the tables of the store `db` in the file `path` where it lacks them, and checks
+    /// its format.
+    fn init(db: Database, path: &Path) -> io::Result<Self> {
         let txn = db.begin_write().map_err(io_error)?;
         {
             txn.open_table(RECORDS).map_err(io_error)?;
