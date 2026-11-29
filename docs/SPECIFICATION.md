@@ -107,13 +107,16 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   `libsqlite3-sys` compile C code.
 - **Q-3** — Security: a peer is accepted only with a certificate of a trusted CA that carries the
   expected node identity, and administrative calls require the admin role in that certificate.
-- **Q-4** — Confidentiality of credentials: SNMP credentials never appear in logs and are never
-  stored in plain text on a node.
+- **Q-4** — Confidentiality of credentials: SNMP credentials never appear in logs, are never
+  stored in plain text on a node, and, once an operator names the allowed networks of a node, are
+  sent to no address outside them.
 - **Q-5** — Compatibility: the compatibility contract suite, recorded against the PHP node, passes
   against the Rust node in every release until the hub has switched in step 2.
 - **Q-6** — Scale: an edge node polls 2,000 targets, a hub serves 100 edge nodes and stores 1,000
-  changes per second in the central database, and an edge node buffers 72 hours of changes while
-  its hub is unreachable.
+  changes per second in the central database, an edge node buffers 72 hours of changes while its
+  hub is unreachable, and one peer link of an edge node holds at most 64 MiB in a frame it
+  receives, 64 MiB of its own messages waiting to be sent, and 64 MiB of the messages it passes on
+  for other peers.
 
 ## Non-Goals
 
