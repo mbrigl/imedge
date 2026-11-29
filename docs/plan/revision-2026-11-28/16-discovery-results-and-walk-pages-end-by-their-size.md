@@ -103,3 +103,34 @@ replay. Stop and hand off in either of these cases:
 - The MIB browser of the Icinga Web 2 module ends a walk on a page shorter than its `limit`, once
   its source is at hand; the maintainer then decides.
 - A contract case of these three methods would change.
+
+## Where it stands (2026-11-29)
+
+The session stopped before the discovery answers: a decision belongs to the maintainer.
+
+**Landed.** A page of `snmp.walk` ends by its size, and the bound and its count are shared in
+`imedge-wire` (`answer.rs`: `BYTES_AT_MOST`, `within`, `json_size`), which `stream.rs` now uses.
+Criteria 3 and 5 hold, criterion 4 holds for a binding, and the tests of `stream.rs` pass unchanged.
+The doc comment of `FRAME_AT_MOST`, `schema/php-hub/mesh-protocol.md`, and `docs/ARCHITECTURE.md`
+say the bound of a walk's page. The MIB browser (`Thomas-Gelf/icingaweb2-module-mibs`, `WalkForm`,
+read on 2026-11-29 at `3815095`) asks one page without `limit` or `nextOid` and shows it; it pages
+by no rule, so the first stop of the *Mode* does not apply.
+
+**Open: the discovery answers.** The ticket assumes that `snmp.streamDiscoveryJobResults` from
+`0-0` gives every candidate of a job. It does not. The stream of a job keeps at most
+`STREAM_ENTRIES` (1,000) entries, as the PHP node's `MAXLEN ~ 1000`
+(`crates/imedge-app/src/discovery.rs`, where a candidate is added). So:
+
+- an answer of `snmp.streamDiscoveryJobResults` holds at most 1,000 candidates of about 3.2 kB of
+  JSON each with labels of control bytes, about 3.2 MB, and never reaches the 16 MiB bound;
+- a job whose candidates take more than 16 MiB holds more than about 5,000 candidates, so the
+  stream from `0-0` gives only its last 1,000 or so; criterion 2 cannot hold as written;
+- the log line of criterion 1, that the stream from `0-0` gives every candidate, would be false.
+
+The maintainer decides one of these before criteria 1, 2, and 4 for a candidate are worked:
+
+- The stream of a job keeps every candidate, up to `CANDIDATES_PER_JOB`, a deviation from the PHP
+  node's `MAXLEN ~ 1000` that holds each candidate twice in memory. The ticket then holds as it is.
+- The stream keeps its 1,000 entries. A cut answer of `snmp.getDiscoveryJobResults` logs only that
+  it was cut at the bound; criterion 2 becomes "each answer takes at most the bound", which no
+  candidate the node keeps reaches, so the stream's bound is a guard that a test feeds itself.
