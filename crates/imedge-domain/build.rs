@@ -3,6 +3,10 @@
 //! definition of `scenarios/` into the crate as `catalog.rs` and every profile of `profiles/` as
 //! `profiles.rs`. `IMEDGE_SCENARIOS_DIR` and `IMEDGE_PROFILES_DIR` name other directories, for
 //! the tests that a file with an error fails the build and that a new profile file is recognised.
+//!
+//! The text of each file stands in the generated source, under `OUT_DIR`, and the directories are
+//! found when the script runs: neither holds the path of the worktree that built them, so a target
+//! directory that several worktrees share builds from each, one of them removed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,7 +25,7 @@ fn directory(variable: &str, default: &str) -> PathBuf {
     println!("cargo::rerun-if-env-changed={variable}");
     let dir = env::var_os(variable).map_or_else(
         || {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
+            Path::new(&env::var_os("CARGO_MANIFEST_DIR").unwrap())
                 .join("../..")
                 .join(default)
         },
@@ -45,7 +49,7 @@ fn files(dir: &Path) -> Vec<(String, PathBuf, String)> {
             println!("cargo::rerun-if-changed={}", path.display());
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             let text = fs::read_to_string(&path).unwrap();
-            (name, fs::canonicalize(&path).unwrap(), text)
+            (name, path, text)
         })
         .collect()
 }
@@ -54,8 +58,8 @@ fn files(dir: &Path) -> Vec<(String, PathBuf, String)> {
 fn embedded(what: &str, files: &[(String, PathBuf, String)]) -> String {
     let mut source = format!("/// Every {what}, by name.\n");
     source.push_str("pub const DEFINITIONS: &[(&str, &str)] = &[\n");
-    for (name, path, _) in files {
-        source.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
+    for (name, _, text) in files {
+        source.push_str(&format!("    ({name:?}, {text:?}),\n"));
     }
     source.push_str("];\n");
     source

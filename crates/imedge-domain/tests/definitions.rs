@@ -3,6 +3,7 @@
 //! crate, and the failure names the scenario.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+use std::path::Path;
 use std::process::Command;
 
 use imedge_domain::MetricKind;
@@ -37,6 +38,145 @@ fn a_definition_with_an_error_fails_the_build_naming_the_scenario() {
         ),
         "{stderr}"
     );
+}
+
+/// Copies the files of `from` into `to`, the directories below it too.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A copy of the workspace under `dir`, as a worktree holds it: the manifests, the crates, the
+/// scenario definitions, and the device profiles.
+fn worktree(dir: &Path) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    for file in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
+        std::fs::copy(root.join(file), dir.join(file)).unwrap();
+    }
+    for tree in [".cargo", "crates", "scenarios", "profiles"] {
+        copy_tree(&root.join(tree), &dir.join(tree));
+    }
+}
+
+/// Runs cargo with `args` in the worktree `dir` against the target directory `target`, and
+/// returns whether it passed and what it printed.
+fn cargo(dir: &Path, target: &Path, args: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO"))
+        .args(args)
+        .env_remove("IMEDGE_SCENARIOS_DIR")
+        .env_remove("IMEDGE_PROFILES_DIR")
+        .env("CARGO_TARGET_DIR", target)
+        .env("IMEDGE_SHOW", "tcp")
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.success(), text)
+}
+
+// A target directory that several worktrees share keeps the output of the build script after a
+// worktree is removed; the build from another worktree reads the catalogue from that output, not
+// from the removed worktree. Both worktrees exist before the first build, so the files of the
+// second are no newer than that build, as with worktrees made side by side.
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn a_target_directory_shared_by_worktrees_builds_from_each() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("worktrees");
+    let (first, second, target) = (base.join("first"), base.join("second"), base.join("target"));
+    worktree(&first);
+    worktree(&second);
+    let build = ["build", "--quiet", "--locked", "-p", "imedge-domain"];
+    let (passed, text) = cargo(&first, &target, &build);
+    assert!(passed, "the first worktree: {text}");
+    std::fs::remove_dir_all(&first).unwrap();
+    let (passed, text) = cargo(&second, &target, &build);
+    assert!(passed, "the second worktree, the first removed: {text}");
+    for worktree in [&first, &second] {
+        let path = worktree.to_str().unwrap();
+        for file in generated(&target) {
+            let source = std::fs::read_to_string(&file).unwrap();
+            assert!(!source.contains(path), "{} names {path}", file.display());
+        }
+    }
+
+    // A changed definition is in the catalogue the next build embeds.
+    let tcp = second.join("scenarios/tcp.toml");
+    let text = std::fs::read_to_string(&tcp).unwrap();
+    let changed = text.replace("connect_timeout = 5", "connect_timeout = 9");
+    assert_ne!(changed, text);
+    std::fs::write(&tcp, &changed).unwrap();
+    let show = [
+        "test",
+        "--quiet",
+        "--locked",
+        "-p",
+        "imedge-domain",
+        "--test",
+        "definitions",
+        "--",
+        "--ignored",
+        "--exact",
+        "shown",
+        "--nocapture",
+    ];
+    let (passed, text) = cargo(&second, &target, &show);
+    assert!(passed && text.contains("connect_timeout: 9s"), "{text}");
+
+    // A definition with an error still fails the build, naming the scenario.
+    let broken = changed.replace("field = \"reachable\"", "field = \"reachble\"");
+    assert_ne!(broken, changed);
+    std::fs::write(&tcp, broken).unwrap();
+    let (passed, text) = cargo(&second, &target, &build);
+    assert!(!passed, "the build passed: {text}");
+    assert!(
+        text.contains("the scenario tcp: the metric tcp names the unknown field `reachble`"),
+        "{text}"
+    );
+}
+
+/// The sources the build script of the domain crate wrote under its `OUT_DIR` in `target`, in the
+/// layout of the build directory with one directory per package or with its hash in the name.
+fn generated(target: &Path) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, files);
+            } else if path.parent().is_some_and(|p| p.ends_with("out"))
+                && path.extension().is_some_and(|e| e == "rs")
+                && path.to_string_lossy().contains("imedge-domain")
+            {
+                files.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&target.join("debug/build"), &mut files);
+    assert!(!files.is_empty(), "no output of the build script");
+    files
+}
+
+/// Run by `a_target_directory_shared_by_worktrees_builds_from_each` only: prints the scenario
+/// that `IMEDGE_SHOW` names, as the catalogue of the build holds it.
+#[test]
+#[ignore = "run through cargo by another test, in a worktree of its own"]
+fn shown() {
+    let name = std::env::var("IMEDGE_SHOW").unwrap();
+    println!("{:?}", imedge_domain::Scenario::defined(&name).unwrap());
 }
 
 #[test]
