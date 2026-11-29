@@ -523,14 +523,17 @@ golden path and the test pattern an agent copies from are named here.
   own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
   build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
-- **`packaging/`** — the RPM `imedge-node-rust`: the static binary as `/usr/bin/imedge`, the
-  service `imedge` of type notify, the socket directory `/run/imedge`, the comparison
-  `/usr/bin/imedge-shadow-compare`, and the rollback script `/usr/sbin/imedge-rollback-php`.
+- **`packaging/`** — the files an installation puts in place beside the static binaries
+  `/usr/bin/imedge` and `/usr/bin/imedge-shadow-compare`: the unit of the service `imedge` of
+  type notify, the tmpfiles entry of the socket directory `/run/imedge`, and the rollback script
+  `/usr/sbin/imedge-rollback-php`. No package carries them; the README's *Installing the node*
+  installs them by hand, the unit and the tmpfiles entry at the paths of the PHP node's package
+  under `/usr/lib`.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
   on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library, each
-  binary the RPM ships (`imedge` and `imedge-shadow-compare`). The ADR
+  binary an installation runs (`imedge` and `imedge-shadow-compare`). The ADR
   allows `libsqlite3-sys` with its bundled SQLite as well; both gates refuse it until the hub
   needs SQLite (`docs/backlog/libsqlite3-sys-refused-until-the-hub.md`). It runs
   the tests of `imedge-node` with the `edge` feature and the support of the PHP hub, with the
@@ -697,7 +700,7 @@ edge node the SNMP adapter polls the targets its hub hands it by their plans; `[
 `credential` polls the scenarios it names on every target without device profiles. A schedule's
 collector leaves the adapter running for the next one; the node stops the adapter as it stops.
 
-The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
+The configuration comes from `imedge init`, which the operator runs on a new host, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links
 under `.imedge/features-enabled/`, the settings under `.imedge/feature/`, each registered metric
 store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the PHP features and
@@ -730,7 +733,11 @@ target by the hub's UUID until the hub hands the target; `RrdStore::readdress` t
 address, before the target's first poll. The migration reads and checks everything first and
 writes only then, so a failed run leaves nothing a rerun trips over; it writes none of the PHP
 node's files, so `packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a
-node back by stopping the Rust node, moving its own files aside, and starting the PHP node again.
+node back by installing again the PHP packages the switch recorded, moving the Rust node's own
+files aside, and starting the PHP node again. The package list, the list of the metric stores, and
+the files moved aside live in `/var/lib/imedge-rollback`, a directory of root's alone: root
+installs what the list names, so the script refuses a list that the service user could have
+written, and a name other than `imedge-<lower-case letters, digits, and hyphens>`.
 
 `imedge-shadow-compare`, a program of the PHP-hub adapter because it names the hub's tables, holds
 the rows the hub wrote for the targets of a PHP and a Rust edge node, paired by address, and the

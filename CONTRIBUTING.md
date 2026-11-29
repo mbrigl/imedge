@@ -83,7 +83,8 @@ crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<n
 scenarios/            # the scenario definitions, checked when the domain crate builds
 profiles/             # the device profiles, checked against the scenarios when the domain crate
                       # builds
-packaging/            # the RPM: spec file, systemd unit, tmpfiles entry, and its build script
+packaging/            # the files an installation puts in place: the systemd unit, the tmpfiles
+                      # entry, and the rollback script
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it
 tools/walks/          # the capture and anonymisation of SNMP walks of devices (walks.py), its

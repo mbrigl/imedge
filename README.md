@@ -73,8 +73,12 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   `cargo deny check`
 - **Run:** `cargo run -p imedge-node -- run --config <file>`; a configuration comes from
   `imedge init` or `imedge import-php`
-- **Package:** `packaging/build-rpm.sh x86_64` or `packaging/build-rpm.sh aarch64` builds the RPM
-  into `target/rpm/`
+- **Release binaries:** `cargo build --release --locked --target <arch>-unknown-linux-musl` with
+  `-p imedge-node --bin imedge` and with `-p imedge-adapter-php-hub --bin imedge-shadow-compare`,
+  `<arch>` being `x86_64` or `aarch64`, into `target/<arch>-unknown-linux-musl/release/`. The C
+  code of ring needs a compiler for the target: `musl-gcc` (musl-tools) for x86_64, and
+  `CC_aarch64_unknown_linux_musl=clang` for aarch64. No package carries the binaries:
+  [Installing the node](#installing-the-node) puts them in place
 - **Benchmark:** `scripts/bench-baseline.sh` measures the baseline of the PHP node, every figure of
   Q-1, inside the Dev Container: two runs back to back on one boot of the host, compared figure by
   figure, in about 3–4 hours and with about 930 GiB free under `/var/tmp`.
@@ -84,8 +88,9 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 ## Usage
 
 The program `imedge` runs the node as the service `imedge`, configured by one TOML file,
-`/etc/imedge/node.toml`. The RPM creates that file with a new UUID on its first installation,
-unless the configuration of a PHP node is present. Then the operator imports it:
+`/etc/imedge/node.toml`. On a new host the operator writes that file with a new UUID,
+`imedge init --output /etc/imedge/node.toml`. Where the configuration of a PHP node is present,
+the operator imports it:
 
 ```console
 $ imedge import-php --home /var/lib/imedge --output /etc/imedge/node.toml
@@ -99,6 +104,34 @@ settings, the node is all-in-one, otherwise edge; `--role` overrides it, and an 
 would hold the inventory's database credentials is refused. `--output` writes a new file readable
 by the group `imedge` of the service; `--group` names another. `imedge run` reports readiness to
 systemd and stops on SIGTERM.
+
+### Installing the node
+
+No package installs the node. As root on the host, in a copy of this repository with the two
+release binaries of [Build, Test & Run](#build-test--run) built for the host's architecture, the
+operator puts in place the program, the comparison of the shadow operation, the rollback script,
+the service `imedge`, and its socket directory `/run/imedge`. The node runs `rrdcached` and
+`rrdtool` of the system for its metric stores. The service user `imedge` and its home exist
+already on a host of a PHP node; `useradd` and the home are for a new host:
+
+```console
+# dnf install rrdtool
+# useradd -r -U -d /var/lib/imedge -s /sbin/nologin imedge
+# install -d -o imedge -g imedge -m 0750 /var/lib/imedge
+# install -d -m 0755 /etc/imedge
+# release=target/$(uname -m)-unknown-linux-musl/release
+# install -m 0755 "$release/imedge" "$release/imedge-shadow-compare" /usr/bin/
+# install -m 0755 packaging/imedge-rollback-php.sh /usr/sbin/imedge-rollback-php
+# install -m 0644 packaging/imedge.service /usr/lib/systemd/system/imedge.service
+# install -m 0644 packaging/imedge.tmpfiles /usr/lib/tmpfiles.d/imedge.conf
+# systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf
+# systemctl daemon-reload
+```
+
+The program, the service, and the tmpfiles entry carry the names and paths of the PHP node's
+package `imedge-node`, so the two never share a host: the PHP node's package goes first. The same
+paths keep the link of `systemctl enable` valid for either node, and in a rollback the PHP node's
+package replaces these files in place, as rpm replaces a file no package owns.
 
 ### Switching an edge node from PHP to Rust
 
@@ -145,8 +178,9 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
 **1. Shadow operation.** A Rust edge node polls the devices of a PHP edge node beside it, into a
 metric store of its own, and a daily comparison holds both against each other:
 
-1. Install the RPM on a host of its own beside the PHP edge node; the package conflicts with the
-   PHP node's. Write a configuration with `imedge init --output /etc/imedge/node.toml`, and add a
+1. Install the node on a host of its own beside the PHP edge node
+   ([Installing the node](#installing-the-node)); it takes the PHP node's program and service
+   names. Write a configuration with `imedge init --output /etc/imedge/node.toml`, and add a
    metric store, `[metric-stores."/var/lib/imedge/metrics"]` with a `name` and a new `uuid`, and
    `[snmp] php-scenarios = true`, so that the node polls the scenarios the PHP node polls.
 2. Have the hub's CA sign the node's certificate: `imedge csr` on the node, `imedge sign` with
@@ -185,11 +219,11 @@ metric store of its own, and a daily comparison holds both against each other:
 
 1. Note the hub's node UUID: `imedge rpc --command node.getUuid` on the hub.
 2. Keep Redis installed: the migration loads the PHP node's Redis dumps with `redis-server`, and
-   the Rust node's package does not require it, so `dnf mark install redis` (dnf 4) or
-   `dnf mark user redis` (dnf 5) before the swap keeps it when the PHP node's package goes. Newer
-   Fedora and RHEL 10 ship `valkey` instead of `redis`; mark the package that provides the
-   server there, and pass `--redis-server /usr/bin/valkey-server` to the migration where no
-   `redis-server` is on the `PATH`. `imedge migrate-php` checks for `redis-server`, or for the
+   the Rust node does not need it, so `dnf mark install redis` (dnf 4) or `dnf mark user redis`
+   (dnf 5) before step 5 keeps it when the PHP node's package goes. Newer Fedora and RHEL 10 ship
+   `valkey` instead of `redis`; mark the package that provides the server there, and pass
+   `--redis-server /usr/bin/valkey-server` to the migration where no `redis-server` is on the
+   `PATH`. `imedge migrate-php` checks for `redis-server`, or for the
    program `--redis-server` names, before it writes anything.
 3. Let the hub catch up: the Rust node's change stream starts above the last position the hub
    stored for the node, and an entry of the PHP node above it never reaches the hub. Compare the
@@ -211,8 +245,16 @@ metric store of its own, and a daily comparison holds both against each other:
    where the stop of the PHP node reaches it as a clean shutdown; SAVE makes the dumps current
    either way. The migration refuses a store that holds RRD files but no dump. Stop the PHP
    node: `systemctl stop imedge`.
-5. Replace the package: `dnf swap imedge-node imedge-node-rust`. The PHP node's files under
-   `/var/lib/imedge` and its metric stores stay.
+5. Replace the PHP node. First record its packages, the PHP features with it, for the rollback
+   of **4.**, in a directory of root's alone, since root installs what the list names:
+   `install -d -m 0700 -o root -g root /var/lib/imedge-rollback`, then
+   `rpm -qa --qf '%{NAME}\n' 'imedge-*' > /var/lib/imedge-rollback/php-packages`. The home of
+   the service user is no place for it: the user `imedge` could change the list, or plant a
+   symlink where root writes it.
+   Then remove the enable link of its service, `systemctl disable imedge`: removing the package
+   leaves the link behind. Then `dnf remove imedge-node`, which removes the PHP features
+   with it, and install the Rust node ([Installing the node](#installing-the-node)). The PHP
+   node's files under `/var/lib/imedge` and its metric stores stay.
 6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID> --hub-position <position>
    --output /etc/imedge/node.toml`, one `--peer` for each address the PHP node connects to. The
    migration needs the position the hub stored for the node, one of two ways:
@@ -253,11 +295,30 @@ hub and on the edge node:
 - Discovery views: start a discovery job of a small range, see it in the list, follow its
   results as they come, stop it, and delete it.
 
-**4. Roll back.** `imedge-rollback-php` on the edge node stops the Rust node, moves its own files
-aside to `/var/lib/imedge/rolled-back-<date>` (the configuration, state store, `pki`, and the
-stores' inventories), runs `dnf -y swap imedge-node-rust imedge-node`, and starts the PHP node
-with `systemctl enable --now imedge`. It touches neither the hub nor its database. Check as in
-step 3 that the hub reads the PHP node's stream again.
+**4. Roll back.** `imedge-rollback-php` on the edge node reads the PHP node's packages that
+step 5 recorded in `/var/lib/imedge-rollback/php-packages`. It refuses before it changes
+anything:
+
+- without that list, or without `imedge-node` in it;
+- where the list or `/var/lib/imedge-rollback` is a symlink, is not owned by root, or may be
+  written by group or others;
+- where a line of the list is not a name `imedge-<lower-case letters, digits, and hyphens>`:
+  no version, no `.rpm` file, and no other package.
+
+It downloads them first (`dnf install --downloadonly`) and stops at once where it cannot, the Rust
+node untouched. Then it stops the Rust node and removes its enable link
+(`systemctl disable --now imedge`). It installs exactly the recorded packages, whose files
+replace the program, service, and tmpfiles entry of
+[Installing the node](#installing-the-node). Where that install fails, the Rust node's program
+and files stay in place, and `systemctl enable --now imedge` starts it again. An rpm transaction
+that got part way may have replaced some of them already, though: `rpm -qf /usr/bin/imedge`
+names a package then, and `dnf history info` shows the install; a rerun of the rollback then
+completes it. Then it moves the Rust node's own files aside to
+`/var/lib/imedge-rollback/rolled-back-<date>` (the configuration, state store, `pki`, and the
+stores' inventories), and starts the PHP node with `systemctl enable --now imedge`; the package
+list then goes aside too. It leaves itself and `imedge-shadow-compare` in place, names no package
+owns. It touches neither the hub nor its database. Check as in step 3 that the hub reads the PHP
+node's stream again.
 
 **In the Dev Container.** The whole procedure runs against a PHP hub with MariaDB and two PHP
 edge nodes, after `bench/setup.sh` once:
@@ -270,17 +331,17 @@ $ python3 crates/imedge-contract-tests/switch-edge.py --binary target/debug/imed
     --compare target/debug/imedge-shadow-compare
 ```
 
-`switch-edge.py` starts a second PHP edge node whose target shares the address of the first
-node's, switches it to Rust by the steps of **2.** but the package's, runs the comparison of the
-first, PHP node against the Rust node, which is the shadow operation of the two, checks what
-**3.** names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and
-`systemctl`, which the Dev Container lacks. With `--change` the device changes between the stop
-of the PHP node and the start of the Rust node, and the script checks that the hub's rows of the
-Rust node's target follow the device as the first, PHP node's rows do; the device stays changed
-until `php-mesh.py` stops. With `--hub-position` the script names the hub's position to the
-migration, as read at the hub after the stop, instead of the migration reading it through
-`mariadb`. `crates/imedge-contract-tests/hub-rows.py` holds the
-rows a Rust and a PHP node write for one walk against each other in the same mesh.
+`switch-edge.py` starts a second PHP edge node whose target shares the address of the first node's,
+switches it to Rust by the steps of **2.** but the replacement of step 5, runs the comparison of the
+first, PHP node against the Rust node, which is the shadow operation of the two, checks what **3.**
+names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and `systemctl`, which
+the Dev Container lacks. With `--change` the device changes between the stop of the PHP node and the
+start of the Rust node, and the script checks that the hub's rows of the Rust node's target follow
+the device as the first, PHP node's rows do; the device stays changed until `php-mesh.py` stops.
+With `--hub-position` the script names the hub's position to the migration, as read at the hub after
+the stop, instead of the migration reading it through `mariadb`.
+`crates/imedge-contract-tests/hub-rows.py` holds the rows a Rust and a PHP node write for one walk
+against each other in the same mesh.
 
 The checks of Icinga Web 2 run in the Dev Container too. `bash bench/icingaweb2.sh install`
 fetches releases of Icinga Web 2, its libraries, and the IMEdge module into

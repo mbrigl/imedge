@@ -360,9 +360,21 @@ def rollback(bench, node, config):
     # The process stays a zombie of this script until it is reaped, so the wait reads its state.
     stop = (f"kill -TERM {node.pid}; while [ -e /proc/{node.pid} ] && ! grep -q '^State:.*Z' "
             f"/proc/{node.pid}/status; do sleep 0.2; done")
+    # The rollback's own directory, mode 0700, with the list of the PHP node's packages that
+    # step 5 records with rpm; the swap stands in for installing them. The harness runs as its
+    # own user, so that user owns them in place of root.
+    state = os.path.join(bench.work, "rollback")
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    os.chmod(state, 0o700)
+    packages = os.path.join(state, "php-packages")
+    with open(packages, "w") as listing:
+        listing.write("imedge-node\nimedge-feature-snmp\nimedge-feature-metrics\n")
+    os.chmod(packages, 0o644)
     script = os.path.join(REPO, "packaging", "imedge-rollback-php.sh")
     result = subprocess.run([script, "--config", config, "--home", bench.home,
-                             "--stop", stop, "--swap", "true", "--start", "true"],
+                             "--state", state, "--owner", str(os.getuid()),
+                             "--fetch", "true", "--stop", stop,
+                             "--swap", "true", "--start", "true"],
                             capture_output=True, text=True)
     sys.stdout.write(result.stderr)
     sys.stdout.flush()
