@@ -11,7 +11,6 @@ use imedge_adapter_php_hub::link::{
     CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
 };
 use imedge_adapter_php_hub::mesh::DIRECTLY_CONNECTED_NODES;
-use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
@@ -69,7 +68,6 @@ fn node_with_hubs(myself: Uuid, hubs: &[Uuid]) -> Mesh {
     Mesh::new(MeshSettings {
         myself,
         tls: None,
-        policy: TransitionMode::new(false),
         methods,
     })
 }
@@ -289,7 +287,6 @@ async fn a_second_link_for_one_node_replaces_and_ends_the_first() {
     let second = Mesh::new(MeshSettings {
         myself: B,
         tls: None,
-        policy: TransitionMode::new(false),
         methods: second_methods,
     });
     let (one, other) = tokio::io::duplex(64 * 1024);
@@ -753,7 +750,6 @@ async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
     let a = Mesh::new(MeshSettings {
         myself: A,
         tls: None,
-        policy: TransitionMode::new(false),
         methods,
     });
     let (one, other) = tokio::io::duplex(64 * 1024);

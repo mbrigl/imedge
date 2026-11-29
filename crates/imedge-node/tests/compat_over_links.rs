@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods};
-use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::management::{
     ChangeStream, ManagementError, MetricStoreInfo, MetricStoreManagement, RrdFileEntry,
     RrdtoolOutput, Summary,
@@ -162,7 +161,6 @@ fn mesh(myself: Uuid, name: &str, hubs: &[Uuid]) -> Mesh {
     Mesh::new(MeshSettings {
         myself,
         tls: None,
-        policy: TransitionMode::new(true),
         methods: Methods::for_node(info(myself, name)).with_own_hubs(hubs.iter().copied()),
     })
 }

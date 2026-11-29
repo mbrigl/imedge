@@ -36,10 +36,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
-use imedge_app::peer::{
-    Access, CallRefused, Grants, IdentityError, IdentityPolicy, NodeCertificates, PeerIdentity,
-    Role,
-};
+use imedge_app::peer::{Access, CallRefused, Grants, PeerIdentity, Role, VerifiedPeers};
 use imedge_wire::codec::BoundedNetstringCodec;
 use imedge_wire::jsonrpc::{
     Error, METHOD_FAILED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request,
@@ -57,7 +54,6 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 use uuid::Uuid;
 
 use crate::mesh::{self, CONNECTED, ConnectedNode, DIRECTLY_CONNECTED_NODES, Route};
-use crate::trust::TransitionMode;
 
 /// The error code of a call the dispatcher refused for want of a role. JSON-RPC leaves the codes
 /// from -32000 to -32099 to the implementation; the PHP nodes refuse no call, and only a peer link
@@ -177,10 +173,12 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 pub enum LinkError {
     #[error("the link: {0}")]
     Io(#[from] std::io::Error),
-    #[error("the peer's certificate: {0}")]
-    Identity(#[from] IdentityError),
     #[error("the peer presented no certificate")]
     NoCertificate,
+    #[error("the TLS verifier gave the peer's certificate no identity")]
+    Unverified,
+    #[error("the link opened for {expected} reached {found}")]
+    NotThePeer { expected: Uuid, found: Uuid },
     #[error("the peer sent no valid message: {0}")]
     Protocol(#[from] ProtocolError),
     #[error("the peer's answer to {method}: {reason}")]
@@ -470,8 +468,9 @@ pub struct LinkTls {
     pub client: Arc<ClientConfig>,
     /// The TLS configuration of the links the node accepts.
     pub server: Arc<ServerConfig>,
-    /// The port that reads the peer's certificate.
-    pub certificates: Arc<dyn NodeCertificates>,
+    /// The identities the verifier of `client` and `server` gave the peers it accepted, by
+    /// which a link knows its peer.
+    pub verified: Arc<dyn VerifiedPeers>,
     /// The server name under which a link the node opens expects the node it names, from the
     /// PKI adapter, whose verifier reads the expected node from it.
     pub server_name: fn(Uuid) -> ServerName<'static>,
@@ -483,8 +482,6 @@ pub struct MeshSettings {
     pub myself: Uuid,
     /// The TLS of its links; without it, the node joins only links whose TLS is up already.
     pub tls: Option<LinkTls>,
-    /// The policy the TLS configurations verify with, which names the peer of a link.
-    pub policy: TransitionMode,
     pub methods: Methods,
 }
 
@@ -497,7 +494,6 @@ pub struct Mesh {
 struct Shared {
     myself: Uuid,
     tls: Option<LinkTls>,
-    policy: TransitionMode,
     methods: RwLock<Methods>,
     /// The nodes the node answers for besides itself, such as its metric stores.
     answered: RwLock<Vec<ConnectedNode>>,
@@ -880,7 +876,6 @@ impl Mesh {
             shared: Arc::new(Shared {
                 myself: settings.myself,
                 tls: settings.tls,
-                policy: settings.policy,
                 methods: RwLock::new(settings.methods),
                 answered: RwLock::new(Vec::new()),
                 handlers: Arc::new(Semaphore::new(HANDLERS_AT_MOST)),
@@ -977,11 +972,13 @@ impl Mesh {
     }
 
     /// Opens a link to the node `peer` at `address`. The TLS configuration refuses a peer that
-    /// is not `peer`, or whose certificate the policy does not accept. Returns once the routing
-    /// messages are exchanged.
+    /// is not `peer`, or whose certificate its policy does not accept; the link refuses, too, a
+    /// peer the verifier identified as another node, whatever server name it was given. Returns
+    /// once the routing messages are exchanged.
     ///
     /// # Errors
-    /// When the connection or TLS fails, or the peer answers the routing message out of form.
+    /// When the connection or TLS fails, the verifier identified another node than `peer`, or
+    /// the peer answers the routing message out of form.
     pub async fn connect(&self, address: &str, peer: Uuid) -> Result<Arc<Link>, LinkError> {
         let tls = self.tls()?;
         let tcp = TcpStream::connect(address).await?;
@@ -989,6 +986,14 @@ impl Mesh {
             .connect((tls.server_name)(peer), tcp)
             .await?;
         let identity = self.identify(stream.get_ref().1.peer_certificates(), address)?;
+        if identity.node != peer {
+            let refused = LinkError::NotThePeer {
+                expected: peer,
+                found: identity.node,
+            };
+            eprintln!("<4>imedge: refused the peer link to {address}: {refused}");
+            return Err(refused);
+        }
         self.join(stream, identity).await
     }
 
@@ -1084,7 +1089,8 @@ impl Mesh {
         })
     }
 
-    /// The identity of the peer of a link whose TLS verified `certificates`, by the same policy.
+    /// The identity of the peer of a link whose TLS verified `certificates`: the one the
+    /// verifier gave it. The link reads nothing of the certificate itself.
     fn identify(
         &self,
         certificates: Option<&[CertificateDer<'_>]>,
@@ -1093,16 +1099,19 @@ impl Mesh {
         let end_entity = certificates
             .and_then(<[_]>::first)
             .ok_or(LinkError::NoCertificate)?;
-        let names = self.tls()?.certificates.names(end_entity)?;
-        let identity = self.shared.policy.identify(&names)?;
-        if self.shared.policy.takes_as_transitional(&names) {
+        let verified = self
+            .tls()?
+            .verified
+            .verified(end_entity)
+            .ok_or(LinkError::Unverified)?;
+        if verified.transitional {
             eprintln!(
                 "<4>imedge: the peer {} at {address} holds a certificate without its node UUID \
                  and roles; the transition mode accepts it as peer only",
-                identity.node
+                verified.identity.node
             );
         }
-        Ok(identity)
+        Ok(verified.identity)
     }
 
     /// Runs a link to `peer` on `stream`, a connection whose TLS is up: answers the peer's

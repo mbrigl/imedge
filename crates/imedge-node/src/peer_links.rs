@@ -17,7 +17,7 @@ use imedge_adapter_php_hub::link::{
     CALL_REFUSED, LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
 };
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
-use imedge_adapter_pki::names::{CertificateReader, read_names};
+use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
@@ -82,10 +82,9 @@ pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, S
         tls: Some(LinkTls {
             client: tls.client,
             server: tls.server,
-            certificates: Arc::new(CertificateReader),
+            verified: tls.verified,
             server_name,
         }),
-        policy,
         methods: Methods::for_node(node).with_own_hubs(section.peers.values().copied()),
     });
     let listeners = config

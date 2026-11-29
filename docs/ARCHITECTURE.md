@@ -215,10 +215,11 @@ golden path and the test pattern an agent copies from are named here.
   SNMPv3 context name. `snmp::raw_values` turns an answer into the raw values a scenario's
   mapping reads. `peer.rs` holds what a peer link knows of its peer
   ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate roles,
-  the port `NodeCertificates`, which reads a node certificate into `CertificateNames`, an
-  `IdentityPolicy` that turns those into a `PeerIdentity` (`Strict` requires the node UUID as a
-  URI), and `Grants`, the role each RPC namespace requires, checked before a call. A role grants
-  only itself: the admin role does not imply the peer role.
+  the `CertificateNames` of a node certificate, an `IdentityPolicy` that turns those into a
+  `PeerIdentity` (`Strict` requires the node UUID as a URI) and says whether it took them by a
+  transition mode, the port `VerifiedPeers`, by which a link knows its peer by the identity the
+  TLS verifier gave it, and `Grants`, the role each RPC namespace requires, checked before a
+  call. A role grants only itself: the admin role does not imply the peer role.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. Every further adapter is a
@@ -337,14 +338,17 @@ golden path and the test pattern an agent copies from are named here.
   ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): a new ECDSA P-256 key, a
   certificate signing request that names the node's UUID as common name and as a `urn:uuid:` URI,
   the node's credentials read from PEM, and the crypto provider of rustls, `ring`. `names.rs`
-  implements the port `NodeCertificates`: the URI, the common name, and the roles extension
+  reads the names of a node certificate: the URI, the common name, and the roles extension
   `1.3.6.1.4.1.26840.5670.509.2`, provisional, a SEQUENCE OF UTF8String. `tls.rs` holds
   `PeerVerifier`, one verifier for both directions: the chain against the trusted CAs, then the
   names through the identity policy of the trust domain the chain leads to, and on an outgoing
   link the node UUID given as the server name, which `server_name` alone builds; `peer_tls_with`
   builds the client and server configurations from trust domains, TLS 1.3 first and TLS 1.2 with
-  safe suites. The feature `testing` brings `TestCa`, a CA of tests that issues certificates of
-  any shape; `tests/peer_tls.rs` runs handshakes in memory with it.
+  safe suites. The verifier keeps the identity it gave each certificate it accepted in `Verified`,
+  which implements the port `VerifiedPeers`: rustls hands nothing from a verifier to its
+  connection, so a link finds its peer's identity by the certificate the connection holds. The
+  feature `testing` brings `TestCa`, a CA of tests that issues certificates of any shape;
+  `tests/peer_tls.rs` runs handshakes in memory with it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the records of RRD files into
@@ -356,7 +360,9 @@ golden path and the test pattern an agent copies from are named here.
   them, the PHP hub's CA, named by a document of its own or as the only CA. `TransitionMode` is the
   identity policy of the mesh: on, it takes a certificate without the node UUID as a URI, as the
   hub's CA issues every one, by its common name and as the peer role alone, and the link logs a
-  warning; off, it is `Strict`. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
+  warning; off, it is `Strict`. A link computes no identity of its own: it knows its peer by what
+  the verifier handed on, and an outgoing link refuses a peer identified as another node than the
+  one it opened for. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
   after five seconds) and accepts them (`serve`, with a ten-second handshake, at most
   `HANDSHAKES_AT_MOST` (64) at once and `HANDSHAKES_PER_ADDRESS_AT_MOST` (8) of one source
   [an IPv4 address, or the /64 of an IPv6 address; an IPv4-mapped or NAT64 one counts as IPv4],

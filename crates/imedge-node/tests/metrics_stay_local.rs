@@ -28,7 +28,6 @@ use std::thread;
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_php_hub::link::{Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace};
-use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, Settings};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
@@ -284,7 +283,6 @@ fn mesh(myself: Uuid, name: &str, hubs: &[Uuid]) -> Mesh {
     Mesh::new(MeshSettings {
         myself,
         tls: None,
-        policy: TransitionMode::new(true),
         methods: Methods::for_node(info(myself, name)).with_own_hubs(hubs.iter().copied()),
     })
 }

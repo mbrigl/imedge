@@ -9,10 +9,15 @@
 //!
 //! An outgoing link names the node it expects as the server name: the node's UUID as a DNS name.
 //! The verifier compares that UUID with the identity of the certificate, and checks no DNS name.
+//!
+//! The verifier keeps the identity it gave each certificate it accepted, and hands it on to the
+//! links through the port `VerifiedPeers`: rustls carries nothing from a verifier to its
+//! connection, so the links find the identity by the certificate the connection holds.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use imedge_app::peer::{IdentityError, IdentityPolicy, PeerIdentity};
+use imedge_app::peer::{IdentityError, IdentityPolicy, VerifiedPeer, VerifiedPeers};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::verify_server_cert_signed_by_trust_anchor;
 use rustls::crypto::{
@@ -31,11 +36,13 @@ use crate::PkiError;
 use crate::names::read_names;
 
 /// The TLS configurations of the node's peer links: `client` for the links it opens, `server`
-/// for those it accepts. Both present the node's certificate and require the peer's.
+/// for those it accepts. Both present the node's certificate and require the peer's. `verified`
+/// holds the identities their verifier gave the peers it accepted.
 #[derive(Debug, Clone)]
 pub struct PeerTls {
     pub client: Arc<ClientConfig>,
     pub server: Arc<ServerConfig>,
+    pub verified: Arc<Verified>,
 }
 
 /// CAs of the peer links that share one identity policy.
@@ -81,6 +88,7 @@ pub fn peer_tls_with(
 ) -> Result<PeerTls, PkiError> {
     let tls = |e: &dyn std::fmt::Display| PkiError::Tls(e.to_string());
     let verifier = Arc::new(PeerVerifier::with_domains(provider.clone(), domains)?);
+    let verified = verifier.verified();
     let client = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| tls(&e))?
@@ -97,6 +105,7 @@ pub fn peer_tls_with(
     Ok(PeerTls {
         client: Arc::new(client),
         server: Arc::new(server),
+        verified,
     })
 }
 
@@ -109,12 +118,42 @@ pub fn server_name(node: Uuid) -> ServerName<'static> {
     ServerName::try_from(node.to_string()).expect("a UUID is a DNS name")
 }
 
+/// The identities a [`PeerVerifier`] gave the peers it accepted, by their end-entity certificate.
+///
+/// An identity follows from the certificate and the fixed policies of the verifier alone, so an
+/// entry never goes stale and stays for the verifier's life: a resumed TLS session presents a
+/// certificate the verifier accepted earlier without a new verification. Only a certificate that
+/// chains to a trusted CA and that its policy accepts gets an entry, so the trusted CAs bound how
+/// many there are.
+#[derive(Debug, Default)]
+pub struct Verified(Mutex<HashMap<Vec<u8>, VerifiedPeer>>);
+
+impl Verified {
+    fn keep(&self, end_entity: &CertificateDer<'_>, peer: VerifiedPeer) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(end_entity.to_vec(), peer);
+    }
+}
+
+impl VerifiedPeers for Verified {
+    fn verified(&self, der: &[u8]) -> Option<VerifiedPeer> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(der)
+            .copied()
+    }
+}
+
 /// The verifier of a peer's certificate, in both directions.
 #[derive(Debug)]
 pub struct PeerVerifier {
     domains: Vec<Domain>,
     hints: Vec<DistinguishedName>,
     algorithms: WebPkiSupportedAlgorithms,
+    verified: Arc<Verified>,
 }
 
 /// A trust domain, ready to verify with.
@@ -178,18 +217,28 @@ impl PeerVerifier {
             domains: ready,
             hints,
             algorithms: provider.signature_verification_algorithms,
+            verified: Arc::default(),
         })
+    }
+
+    /// The identities this verifier gave the peers it accepted.
+    pub fn verified(&self) -> Arc<Verified> {
+        self.verified.clone()
     }
 }
 
-/// The identity of the holder of `end_entity` by the policy of `domain`.
+/// The identity of the holder of `end_entity` by the policy of `domain`, and whether the policy
+/// took it by a transition mode.
 fn identify(
     domain: &Domain,
     end_entity: &CertificateDer<'_>,
-) -> Result<PeerIdentity, rustls::Error> {
-    read_names(end_entity)
-        .and_then(|names| domain.policy.identify(&names))
-        .map_err(refused)
+) -> Result<VerifiedPeer, rustls::Error> {
+    let names = read_names(end_entity).map_err(refused)?;
+    let identity = domain.policy.identify(&names).map_err(refused)?;
+    Ok(VerifiedPeer {
+        identity,
+        transitional: domain.policy.takes_as_transitional(&names),
+    })
 }
 
 /// A refusal of the identity as a TLS error, sent to the peer as a bad certificate alert.
@@ -227,7 +276,7 @@ impl ServerCertVerifier for PeerVerifier {
         let Some(domain) = verified else {
             return Err(refusal.unwrap_or(rustls::Error::General("no trusted CA".into())));
         };
-        let identity = identify(domain, end_entity)?;
+        let peer = identify(domain, end_entity)?;
         let expected = match server_name {
             ServerName::DnsName(name) => Uuid::parse_str(name.as_ref()).ok(),
             _ => None,
@@ -235,12 +284,13 @@ impl ServerCertVerifier for PeerVerifier {
         .ok_or_else(|| {
             rustls::Error::General(format!("the server name {server_name:?} is no node UUID"))
         })?;
-        if identity.node != expected {
+        if peer.identity.node != expected {
             return Err(refused(IdentityError::WrongNode {
                 expected,
-                found: identity.node,
+                found: peer.identity.node,
             }));
         }
+        self.verified.keep(end_entity, peer);
         Ok(ServerCertVerified::assertion())
     }
 
@@ -285,7 +335,8 @@ impl ClientCertVerifier for PeerVerifier {
                 .verify_client_cert(end_entity, intermediates, now)
             {
                 Ok(_) => {
-                    identify(domain, end_entity)?;
+                    let peer = identify(domain, end_entity)?;
+                    self.verified.keep(end_entity, peer);
                     return Ok(ClientCertVerified::assertion());
                 }
                 Err(e) => refusal = refusal.or(Some(e)),
