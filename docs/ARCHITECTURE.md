@@ -330,7 +330,9 @@ golden path and the test pattern an agent copies from are named here.
   once (`jsonrpc.rs`), the `StreamId` by which a reader names a stream position in a command,
   `-`, `+`, or `<ms>[-<n>]`, which the compat RPC and `node.streamDbChanges` read; the `$` that
   only the PHP hub asks `node.streamDbChanges` from is the PHP-hub adapter's (`stream_id.rs`);
-  and the framing as a codec of
+  the bound in bytes of an answer that holds a list, `BYTES_AT_MOST` (16 MiB), and its count,
+  `within` and `json_size`, by which the change stream's answer ends (`answer.rs`); and
+  the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it
@@ -430,10 +432,10 @@ golden path and the test pattern an agent copies from are named here.
   (`tests/withheld.rs`), and an update that changes no column. `Mesh::serve_change_stream` answers
   the hub's `node.streamDbChanges` to the peer role, before any namespace `node`
   (`Methods::offer_by_name`): null where no entry follows, at most 10,000 entries otherwise, ending
-  before the entry that would take its JSON past `BYTES_AT_MOST` (16 MiB), with one entry at least,
-  so that its largest answer takes about a quarter of a frame; the position the node's own hub, a
-  peer of `[mesh.peers]`, asks from becomes the stream's floor, and a target without an identity of
-  its own reaches no hub. Its golden test replays the recorded walks
+  before the entry that would take its JSON past `BYTES_AT_MOST` of `imedge-wire` (16 MiB), with
+  one entry at least, so that its largest answer takes about a quarter of a frame; the position
+  the node's own hub, a peer of `[mesh.peers]`, asks from becomes the stream's floor, and a target
+  without an identity of its own reaches no hub. Its golden test replays the recorded walks
   through the scenarios and the translation and compares the entries with those the PHP node wrote;
   a test holds the tables and columns to the schema description. Its changes stand in commits of
   their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of

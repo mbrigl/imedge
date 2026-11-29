@@ -17,6 +17,7 @@ use imedge_app::management::ChangeStream;
 use imedge_app::peer::{Access, PeerIdentity};
 use imedge_app::sync::lock;
 use imedge_domain::{Change, StreamPosition};
+use imedge_wire::answer::{json_size, within};
 use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
 use imedge_wire::stream_id::StreamId;
 use serde_json::Value;
@@ -24,6 +25,8 @@ use uuid::Uuid;
 
 use crate::Translation;
 use crate::link::{Namespace, listed};
+#[cfg(test)]
+use imedge_wire::answer::BYTES_AT_MOST;
 
 /// The method the hub calls.
 pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
@@ -32,16 +35,12 @@ pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
 /// stream, and only the node's own hubs move its floor (`StreamMethods::call_from_own_hub`).
 pub const METHODS: &[(&str, Access)] = &[(STREAM_DB_CHANGES, Access::PeerRole)];
 
-/// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`.
+/// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`. An entry of the
+/// widest row takes about 2.5 kB with printable text and 14 kB with every character one that JSON
+/// escapes twice, so 10,000 of them took up to 138 MB; an answer also ends by its size, at
+/// [`BYTES_AT_MOST`](imedge_wire::answer::BYTES_AT_MOST), and the hub reads on from the last
+/// position it holds.
 pub const ENTRIES_AT_MOST: usize = 10_000;
-
-/// The most bytes the JSON of one answer takes, where it holds more than one entry: an answer
-/// ends before the entry that would take it past, and the hub reads on from the last position it
-/// holds, as it does after [`ENTRIES_AT_MOST`]. An entry of the widest row takes about 2.5 kB
-/// with printable text and 14 kB with every character one that JSON escapes twice, so 10,000 of
-/// them took up to 138 MB; 16 MiB keep an answer to about a quarter of a peer link's frame bound
-/// (`link::FRAME_AT_MOST`). An entry larger than the bound goes out alone.
-pub const BYTES_AT_MOST: usize = 16 * 1024 * 1024;
 
 /// Redis's `$`, the position of the last entry, for the entries still to come after it: the hub
 /// may ask from it, where the compat RPC refuses it.
@@ -85,8 +84,8 @@ impl StreamMethods {
     /// The answer to the hub asking for the entries after `position`: null where none follows,
     /// never an empty array, on which the PHP hub would ask again at once; otherwise the stream's
     /// name and at most [`ENTRIES_AT_MOST`] entries, each its position and its fields, within
-    /// [`BYTES_AT_MOST`] but at least one. Where `moves_floor`, the position becomes the floor of
-    /// the stream, as the node's own hub's does.
+    /// [`BYTES_AT_MOST`](imedge_wire::answer::BYTES_AT_MOST) but at least one. Where
+    /// `moves_floor`, the position becomes the floor of the stream, as the node's own hub's does.
     ///
     /// # Errors
     /// The text of the error the hub gets: a position Redis cannot read, or a failed read.
@@ -123,9 +122,9 @@ impl StreamMethods {
     }
 
     /// The entries of `found` in order, each its position and its fields, up to the one that
-    /// would take the answer past [`BYTES_AT_MOST`], but at least one, and the bytes the JSON of
-    /// the answer of them takes. `found` is read no further, so the changes past the bound are
-    /// not translated.
+    /// would take the answer past [`BYTES_AT_MOST`](imedge_wire::answer::BYTES_AT_MOST), but at
+    /// least one, and the bytes the JSON of the answer of them takes. `found` is read no further,
+    /// so the changes past the bound are not translated.
     fn bounded(
         &self,
         found: impl IntoIterator<Item = (StreamPosition, Vec<String>)>,
@@ -262,45 +261,6 @@ fn position(request: &Request) -> Option<&Value> {
         Value::Array(params) => params.first(),
         Value::Object(params) => params.get("position"),
         _ => None,
-    }
-}
-
-/// The entries of `sized`, each with the bytes its JSON takes, in order up to the one that would
-/// take an answer of `size` bytes without them past [`BYTES_AT_MOST`], but at least one, and the
-/// bytes the answer of them takes. The sizes add up saturating, so an entry counted as
-/// `usize::MAX` ends the answer before it, or goes out alone, as any entry too large does.
-fn within(mut size: usize, sized: impl IntoIterator<Item = (usize, Value)>) -> (Vec<Value>, usize) {
-    let mut entries = Vec::new();
-    for (bytes, entry) in sized {
-        let more = bytes.saturating_add(usize::from(!entries.is_empty()));
-        if !entries.is_empty() && size.saturating_add(more) > BYTES_AT_MOST {
-            break;
-        }
-        size = size.saturating_add(more);
-        entries.push(entry);
-    }
-    (entries, size)
-}
-
-/// The bytes the JSON of `value` takes, counted as it is written, without a copy.
-fn json_size(value: &Value) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 = self.0.saturating_add(bytes.len());
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    // Neither the counter nor the serialization of a `Value` fails; were one to, the entry would
-    // count as too large, ending the answer before it or going out alone, as the sizes add up
-    // saturating.
-    match serde_json::to_writer(&mut count, value) {
-        Ok(()) => count.0,
-        Err(_) => usize::MAX,
     }
 }
 

@@ -155,11 +155,12 @@ pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most bytes the payload of a frame a peer sends may take; a longer frame ends the link
 /// before its payload is buffered. A Rust node ends an answer of the change stream before the
-/// entry that would take it past `stream::BYTES_AT_MOST` (16 MiB), so with its envelope it takes
-/// about a quarter of this bound; a PHP node caps one by its 10,000 entries alone. The PHP hub's
-/// own messages take a few kilobytes and its targets about 250 bytes each. The results of a
-/// discovery job and a page of a walk have no byte bound: with text of control characters or
-/// binary values they may pass this bound, and such an answer ends the link it would cross.
+/// entry that would take it past `imedge_wire::answer::BYTES_AT_MOST` (16 MiB), so with its
+/// envelope it takes about a quarter of this bound; a PHP node caps one by its 10,000 entries
+/// alone. The PHP hub's own messages take a few kilobytes and its targets about 250 bytes each.
+/// The results of a discovery job and a page of a walk have no byte bound: with text of control
+/// characters or binary values they may pass this bound, and such an answer ends the link it
+/// would cross.
 pub const FRAME_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// The most bytes of the node's own messages a link holds that wait to be sent to its peer. One

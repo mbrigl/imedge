@@ -1,6 +1,7 @@
 //! The wire form the node shares between its peer link and its local socket: JSON-RPC 2.0
 //! messages, each framed as a netstring, as `schema/php-hub/mesh-protocol.md` describes, and the
-//! stream positions those messages name in the form of Redis stream IDs.
+//! stream positions those messages name in the form of Redis stream IDs, and the bound in bytes of
+//! an answer that holds a list.
 //!
 //! The compat RPC frames the local socket for Icinga Web 2 this way, and the PHP-hub adapter
 //! frames its peer link to the PHP hub the same way, so the code is shared
@@ -16,6 +17,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod answer;
 pub mod codec;
 pub mod jsonrpc;
 pub mod netstring;
