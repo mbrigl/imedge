@@ -2,7 +2,7 @@
 //! operator names, or every address where it names none. An IPv4-mapped IPv6 address, and one of
 //! the well-known prefix of NAT64 and SIIT, `64:ff9b::/96` (RFC 6052 §2.1), are judged as the
 //! IPv4 address they carry, so that neither `::ffff:192.0.2.5` nor `64:ff9b::c000:205` reaches
-//! 192.0.2.5 past a list of IPv4 networks, as the handshake bound of the peer links judges them.
+//! 192.0.2.5 past a list of IPv4 networks.
 
 use std::fmt;
 use std::net::IpAddr;

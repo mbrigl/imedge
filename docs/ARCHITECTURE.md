@@ -370,7 +370,8 @@ golden path and the test pattern an agent copies from are named here.
   one it opened for. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
   after five seconds) and accepts them (`serve`, with a ten-second handshake, at most
   `HANDSHAKES_AT_MOST` (64) at once and `HANDSHAKES_PER_ADDRESS_AT_MOST` (8) of one source
-  [an IPv4 address, or the /64 of an IPv6 address; an IPv4-mapped or NAT64 one counts as IPv4],
+  [an IPv4 address, or the /64 of an IPv6 address; an IPv4-mapped or NAT64 one counts as
+  the IPv4 address the domain's `networks::judged` gives],
   dropping a connection beyond them at once, and resting after a failed accept) on tokio-rustls
   with the
   configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming

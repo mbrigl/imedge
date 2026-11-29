@@ -814,27 +814,16 @@ struct Handshake {
     _all: tokio::sync::OwnedSemaphorePermit,
 }
 
-/// The well-known prefix of NAT64 and SIIT, 64:ff9b::/96 (RFC 6052 §2.1), whose addresses
-/// embed the IPv4 address of the peer in their last 32 bits.
-const NAT64_PREFIX: u128 = 0x0064_ff9b_u128 << 96;
-
 /// The source a handshake from `address` counts toward:
 /// - an IPv4 address, itself;
-/// - an IPv4-mapped IPv6 address, or one of [`NAT64_PREFIX`], its embedded IPv4 address;
+/// - an IPv4-mapped IPv6 address, or one of NAT64's `64:ff9b::/96`, the IPv4 address the allowed
+///   networks judge it as ([`imedge_domain::networks::judged`]);
 /// - any other IPv6 address, its /64.
 fn source(address: IpAddr) -> IpAddr {
-    let IpAddr::V6(v6) = address else {
-        return address;
-    };
-    if let Some(v4) = v6.to_ipv4_mapped() {
-        return IpAddr::V4(v4);
+    match imedge_domain::networks::judged(address) {
+        IpAddr::V6(v6) => IpAddr::V6((v6.to_bits() & !u128::from(u64::MAX)).into()),
+        v4 => v4,
     }
-    let bits = v6.to_bits();
-    if bits & !u128::from(u32::MAX) == NAT64_PREFIX {
-        let [.., a, b, c, d] = v6.octets();
-        return IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d));
-    }
-    IpAddr::V6((bits & !u128::from(u64::MAX)).into())
 }
 
 impl Handshake {
