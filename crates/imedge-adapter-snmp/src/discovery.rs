@@ -4,14 +4,14 @@
 //! hands on when it answers a request of the sweep. A sweep runs on threads of its own, apart from the runtime of the polled targets, so
 //! that it crowds none of them out. It only reads (SEC-collectors-only-read).
 
-use imedge_app::sync::lock;
+use imedge_app::clock::now_ms;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use async_snmp::message::CommunityMessage;
 use async_snmp::pdu::{PduType, RequestPdu};
@@ -20,6 +20,7 @@ use imedge_app::ports::{
     Answered, DiscoveryPort, Pacing, Sweep, SweepAddress, SweepProgress, SweepState,
 };
 use imedge_app::snmp::Secret;
+use imedge_app::sync::lock;
 use imedge_domain::discovery::DISCOVERY_OIDS;
 
 use crate::convert;
@@ -386,12 +387,6 @@ fn receive(socket: &UdpSocket, shared: &Shared, answered: &Answered) {
             }
         }
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

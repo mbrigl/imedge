@@ -18,8 +18,8 @@
 
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use imedge_app::clock::now_ms;
 use imedge_app::ports::StateStore;
 use imedge_domain::{
     Change, ChangeAction, FieldValue, Fields, InventoryRecord, RecordUpdate, StreamPosition,
@@ -588,12 +588,6 @@ fn ceiling() -> StreamPosition {
         ms: now_ms().saturating_add(FLOOR_AHEAD_MS),
         seq: 0,
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The key of a record in the table `records`: the target, the record type, the scenario, and

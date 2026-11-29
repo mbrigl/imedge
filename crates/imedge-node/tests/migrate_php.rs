@@ -18,11 +18,12 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use imedge_adapter_pki::testing::{Holder, TestCa};
 use imedge_adapter_rrd::Layout;
 use imedge_adapter_store::RedbStateStore;
+use imedge_app::clock::now_ms;
 use imedge_app::ports::StateStore;
 use imedge_domain::metric_file;
 use imedge_domain::{FieldValue, InventoryRecord, RecordUpdate, StreamPosition};
@@ -57,16 +58,6 @@ fn available() -> bool {
         eprintln!("redis-server, rrdcached, or rrdtool is not installed: this test checks nothing");
     }
     found
-}
-
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
 }
 
 fn send(writer: &mut UnixStream, words: &[&str]) {

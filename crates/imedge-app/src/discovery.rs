@@ -4,12 +4,12 @@
 //! the form of Redis stream IDs, and deleted; a running job can be stopped. The jobs stay in
 //! memory: a node that restarts has none.
 
-use crate::sync::lock;
+use crate::clock::now_ms;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use imedge_domain::discovery::{Seed, label};
 use imedge_domain::{AllowedNetworks, StreamPosition};
@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::ports::{DiscoveryPort, Pacing, Sweep, SweepAddress, SweepProgress, SweepState};
 use crate::snmp::{Secret, SnmpCredential, SnmpValue, VarBind};
+use crate::sync::lock;
 use crate::targets::KnownTargets;
 
 /// The pace of the PHP node's discovery: 250 requests, then 50 ms, so at most 5,000 addresses
@@ -472,12 +473,6 @@ fn label_of(bindings: &[VarBind]) -> String {
         text(&[1, 3, 6, 1, 2, 1, 1, 5, 0]).as_deref(),
         text(&[1, 3, 6, 1, 2, 1, 1, 1, 0]).as_deref(),
     )
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]
