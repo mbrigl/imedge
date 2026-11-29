@@ -100,7 +100,8 @@ pub fn peer_tls_with(
     })
 }
 
-/// The server name under which an outgoing link expects the node `node`.
+/// The server name under which an outgoing link expects the node `node`: the one place that
+/// writes a node as a server name, which the composition hands to the links of the PHP-hub adapter.
 ///
 /// # Panics
 /// Never: the hyphens of a UUID keep every label from being all digits.

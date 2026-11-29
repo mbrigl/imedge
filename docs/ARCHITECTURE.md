@@ -341,10 +341,10 @@ golden path and the test pattern an agent copies from are named here.
   `1.3.6.1.4.1.26840.5670.509.2`, provisional, a SEQUENCE OF UTF8String. `tls.rs` holds
   `PeerVerifier`, one verifier for both directions: the chain against the trusted CAs, then the
   names through the identity policy of the trust domain the chain leads to, and on an outgoing
-  link the node UUID given as the server name; `peer_tls_with` builds the client and server
-  configurations from trust domains, TLS 1.3 first and TLS 1.2 with safe suites. The
-  feature `testing` brings `TestCa`, a CA of tests that issues certificates of any shape;
-  `tests/peer_tls.rs` runs handshakes in memory with it.
+  link the node UUID given as the server name, which `server_name` alone builds; `peer_tls_with`
+  builds the client and server configurations from trust domains, TLS 1.3 first and TLS 1.2 with
+  safe suites. The feature `testing` brings `TestCa`, a CA of tests that issues certificates of
+  any shape; `tests/peer_tls.rs` runs handshakes in memory with it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the records of RRD files into
@@ -468,7 +468,8 @@ golden path and the test pattern an agent copies from are named here.
   (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
   at load while the transition mode is on), the node's certificate and key under
   `/var/lib/imedge/pki/` by default, the transition mode, on by default through step 1 and holding
-  for the hub's CA alone (`link_tls`), and in `[mesh.peers]` the node UUID each address of
+  for the hub's CA alone (`link_tls`), the PKI adapter's `server_name` for the links the node
+  opens, and in `[mesh.peers]` the node UUID each address of
   `node.connections` must present; a connection without one is refused at load, and peers with the
   transition mode off draw a warning there. A peer UUID under two addresses, or the node's own, is
   refused at load, and the configured peers are reserved before the listeners start. Unlike a PHP

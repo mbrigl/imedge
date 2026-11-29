@@ -25,6 +25,7 @@ use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshSettings, Methods, Namespa
 use imedge_adapter_php_hub::mesh::{self, DIRECTLY_CONNECTED_NODES};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::CertificateReader;
+use imedge_adapter_pki::tls::server_name;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, new_key};
 use imedge_app::peer::{Access, Role};
 use imedge_node::peer_links::link_tls;
@@ -148,6 +149,7 @@ fn a_rust_node_joins_a_mesh_of_two_php_nodes() {
             client: tls.client,
             server: tls.server,
             certificates: Arc::new(CertificateReader),
+            server_name,
         }),
         policy,
         methods,

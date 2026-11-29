@@ -18,7 +18,7 @@ use imedge_adapter_php_hub::link::{
 };
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::names::{CertificateReader, read_names};
-use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with};
+use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
 };
@@ -83,6 +83,7 @@ pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, S
             client: tls.client,
             server: tls.server,
             certificates: Arc::new(CertificateReader),
+            server_name,
         }),
         policy,
         methods: Methods::for_node(node).with_own_hubs(section.peers.values().copied()),

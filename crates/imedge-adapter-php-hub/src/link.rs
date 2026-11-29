@@ -472,6 +472,9 @@ pub struct LinkTls {
     pub server: Arc<ServerConfig>,
     /// The port that reads the peer's certificate.
     pub certificates: Arc<dyn NodeCertificates>,
+    /// The server name under which a link the node opens expects the node it names, from the
+    /// PKI adapter, whose verifier reads the expected node from it.
+    pub server_name: fn(Uuid) -> ServerName<'static>,
 }
 
 /// What the node needs to hold peer links.
@@ -982,11 +985,8 @@ impl Mesh {
     pub async fn connect(&self, address: &str, peer: Uuid) -> Result<Arc<Link>, LinkError> {
         let tls = self.tls()?;
         let tcp = TcpStream::connect(address).await?;
-        // The PKI adapter's verifier reads the expected node from the server name.
-        let name = ServerName::try_from(peer.to_string())
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
         let stream = TlsConnector::from(tls.client.clone())
-            .connect(name, tcp)
+            .connect((tls.server_name)(peer), tcp)
             .await?;
         let identity = self.identify(stream.get_ref().1.peer_certificates(), address)?;
         self.join(stream, identity).await

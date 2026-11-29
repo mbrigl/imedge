@@ -76,6 +76,7 @@ fn node(myself: Uuid, issued: &Issued, roots: &[&TestCa], transition: bool) -> M
             client: tls.client,
             server: tls.server,
             certificates: Arc::new(CertificateReader),
+            server_name,
         }),
         policy,
         methods,
