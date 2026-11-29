@@ -33,7 +33,9 @@ impl MetricQueue {
         }
     }
 
-    /// The measurements queued now, oldest first, without taking them.
+    /// The measurements queued now, oldest first, without taking them; a hook for tests, which
+    /// only the unit tests of this crate (`cfg(test)`) and the feature `testing` bring.
+    #[cfg(any(test, feature = "testing"))]
     pub fn measurements(&self) -> Vec<Measurement> {
         self.lock().iter().cloned().collect()
     }

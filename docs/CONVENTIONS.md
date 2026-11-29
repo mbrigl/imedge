@@ -82,3 +82,8 @@ skimmed. The design revision drops what prevented nothing
   the caller on the loop, besides the case the criterion names. The test of ticket 03 of
   mesh-hardening put the caller off the loop it tested, and three reviews of ticket 05 found seeds
   whose cost the tests never wrote.
+- **A hook for tests stays out of the public API** — a hook that only tests call stands behind a
+  feature `testing` of its crate or in a test-support module, never in the public API, so that
+  production code cannot call it. A build without the feature offers no hook, as `TestCa` of
+  `imedge-adapter-pki` shows. A store review of 2026-11-27 found `RedbStateStore::keeping` and
+  `MetricQueue::measurements` public, and ticket 11 of the design revision of 2026-11-28 moved them.

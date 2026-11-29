@@ -111,7 +111,8 @@ impl RedbStateStore {
     }
 
     /// The store keeping at most about `entries` entries of the stream instead of
-    /// [`MAX_ENTRIES`].
+    /// [`MAX_ENTRIES`]; a hook for tests, which only the feature `testing` brings.
+    #[cfg(feature = "testing")]
     #[must_use]
     pub fn keeping(mut self, entries: u64) -> Self {
         self.keep = entries;

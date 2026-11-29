@@ -138,7 +138,9 @@ golden path and the test pattern an agent copies from are named here.
   `MetricQueue`, the bounded channel that implements `MetricStore`, drops and counts on overload,
   never blocks a collector, and keeps the values of one measured instance at one time in one batch,
   and
-  `write_measurements`, which takes batches from it to the port `MetricWriter`; the management
+  `write_measurements`, which takes batches from it to the port `MetricWriter`, the feature
+  `testing` bringing `MetricQueue::measurements`, which copies what the queue holds, for tests
+  only; the management
   port of the metric stores, `MetricStoreManagement` (`management.rs`), in the words of
   rrdcached and rrdtool; the management port of the change stream, `ChangeStream`, which reads it
   forwards and backwards; the port `StateStore` and the use case `Inventory` (`inventory.rs`),
@@ -284,7 +286,8 @@ golden path and the test pattern an agent copies from are named here.
   below the last one or the floor a reader set (`start_above`), which lies at most a minute ahead
   of the clock, and the stream keeps about 500,000 entries, as the PHP node's Redis stream, and
   every entry of the definitions of RRD files besides, so that a reader from the start finds each
-  before the files that name it. `tests/store.rs` kills a writing process and finds every
+  before the files that name it. The feature `testing` brings `RedbStateStore::keeping`, which
+  keeps fewer entries, for tests only. `tests/store.rs` kills a writing process and finds every
   acknowledged change.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,

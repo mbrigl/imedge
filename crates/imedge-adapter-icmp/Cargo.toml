@@ -12,5 +12,8 @@ imedge-domain.workspace = true
 imedge-app.workspace = true
 socket2.workspace = true
 
+[dev-dependencies]
+imedge-app = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

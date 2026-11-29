@@ -12,6 +12,7 @@ imedge-domain.workspace = true
 imedge-app.workspace = true
 
 [dev-dependencies]
+imedge-app = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 
 [lints]

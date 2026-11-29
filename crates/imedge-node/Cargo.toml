@@ -60,6 +60,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
+imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-contract-tests.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
