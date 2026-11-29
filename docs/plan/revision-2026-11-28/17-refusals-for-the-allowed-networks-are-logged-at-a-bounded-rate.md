@@ -16,14 +16,16 @@ The refusals are told at a bounded rate, the way the node already tells a repeat
 - A refusal is told once per method, link, and address within a window of 60 seconds. The node
   counts the further ones of that key, and the first line of that key after the window says how
   many it left out.
-- Over all keys, at most 100 refusal lines go to the log within a window. The node counts the
-  refusals beyond, and the first line after the window says how many it left out.
+- Over all keys, at most 100 refusal lines go to the log within a window of 60 seconds, which
+  opens with the first line after the last window closed. The node counts the refusals beyond,
+  and the first line after the window says how many it left out.
 - The node remembers at most 1,024 keys, the oldest forgotten first, as the mesh bounds the
   notifications it remembers (`NOTIFIED_REMEMBERED_AT_MOST` and `NOTIFIED_REMEMBERED_FOR` in
   `crates/imedge-adapter-php-hub/src/link.rs`). A refusal of a forgotten key is told again, within
   the cap over all keys.
 
-The pattern to reuse is the "told once" set of `KnownTargets` (`untold_outside` and its
+The address of a key is the reason of the refusal, which names the address where the call has
+one. The pattern to reuse is the "told once" set of `KnownTargets` (`untold_outside` and its
 `outside_told` in `crates/imedge-app/src/targets.rs`), with an age and a bound added. The line of
 a refusal keeps its form: method, link, and reason, never the parameters. The refusal itself, its
 code -32006 and its reason to the caller, stays as it is. The windows read a clock the tests can
@@ -40,8 +42,8 @@ backlog entry.
 - [ ] Given refusals of another method, another link, or another address within the window, when
       they are answered, then each key gets a line of its own.
 - [ ] Given 10,000 refusals of 10,000 distinct outside addresses within one window, when they are
-      answered, then the log holds at most 100 refusal lines, and the first line after the window
-      says how many were left out.
+      answered, then the log holds 100 refusal lines, and the first line after the window says
+      that 9,900 were left out.
 - [ ] Given 2,000 distinct keys refused within one window, when the unit test counts the keys the
       limiter remembers, then it holds at most 1,024, the latest ones.
 - [ ] Given a refusal line, when it is written, then it names the method, the link, and the reason
