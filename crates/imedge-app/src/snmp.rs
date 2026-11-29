@@ -412,6 +412,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_texts_of_the_ticket_read_as_pinned() {
+        let read = |text: &str| text.parse::<Oid>().ok().map(|o| o.arcs().to_vec());
+        assert_eq!(read("1.3.6.1"), Some(vec![1, 3, 6, 1]));
+        assert_eq!(read(".1.3.6.1"), Some(vec![1, 3, 6, 1]));
+        for refused in ["", "1..3", "1.3.x", "1"] {
+            assert_eq!(read(refused), None, "{refused}");
+        }
+    }
+
     // Verifies: Q-4
     #[test]
     fn a_credential_shows_no_secret_when_formatted() {

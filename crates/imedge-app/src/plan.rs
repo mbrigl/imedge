@@ -306,6 +306,18 @@ pub(crate) mod tests {
             .collect()
     }
 
+    #[test]
+    fn the_texts_of_the_ticket_read_as_pinned() {
+        assert_eq!(oid("1.3.6.1"), [1, 3, 6, 1]);
+        assert_eq!(oid("1"), [1]);
+        for refused in [".1.3.6.1", "", "1..3", "1.3.x"] {
+            assert!(
+                std::panic::catch_unwind(|| oid(refused)).is_err(),
+                "{refused}"
+            );
+        }
+    }
+
     // Verifies: ARC-protocol-neutral-scenarios
     #[test]
     fn a_target_runs_the_scenarios_of_its_profile_and_the_variant_it_answers() {

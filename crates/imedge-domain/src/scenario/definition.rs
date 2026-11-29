@@ -608,3 +608,17 @@ impl Definition {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_texts_of_the_ticket_read_as_pinned() {
+        assert_eq!(oid_arcs("1.3.6.1"), Some(vec![1, 3, 6, 1]));
+        assert_eq!(oid_arcs(".1.3.6.1"), Some(vec![1, 3, 6, 1]));
+        for refused in ["", "1..3", "1.3.x", "1"] {
+            assert_eq!(oid_arcs(refused), None, "{refused}");
+        }
+    }
+}

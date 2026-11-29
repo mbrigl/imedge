@@ -135,6 +135,16 @@ mod tests {
     }
 
     #[test]
+    fn the_texts_of_the_ticket_read_as_pinned() {
+        assert_eq!(arcs("1.3.6.1"), Some(vec![1, 3, 6, 1]));
+        assert_eq!(arcs(".1.3.6.1"), None);
+        assert_eq!(arcs("1"), Some(vec![1]));
+        for refused in ["", "1..3", "1.3.x"] {
+            assert_eq!(arcs(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
     fn a_variation_module_is_refused() {
         let error = RecordedWalk::parse("1.3.6.1.2.1.1.3.0|67:numeric|rate=100").unwrap_err();
         assert_eq!(error.line, 1);
