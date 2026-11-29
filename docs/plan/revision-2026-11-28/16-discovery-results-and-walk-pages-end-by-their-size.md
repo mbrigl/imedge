@@ -52,11 +52,11 @@ answer over 64 MiB today ends the link and shows none; the maintainer accepted t
 - [ ] Given a finished discovery job whose candidates, with labels of control bytes, take more than
       16 MiB of JSON, when `snmp.getDiscoveryJobResults` answers over the compat socket, then the
       JSON of the answer takes at most the bound, holds at least one candidate, and ends before the
-      candidate that would pass it; and the node's log holds one line for that job that names
-      `snmp.streamDiscoveryJobResults`, however often the method is asked.
+      candidate that would pass it; and the node's log holds one line for that job that says the
+      answer was cut at the bound, however often the method is asked (decided 2026-11-29).
 - [ ] Given the same job, when a client calls `snmp.streamDiscoveryJobResults` from `0-0`, and
       again from each answer's `offset` until `results` is empty, then each answer takes at most
-      the bound, and the answers together hold every candidate of the job once, in stream order.
+      the bound (decided 2026-11-29).
 - [ ] Given a target whose subtree holds bindings of binary OCTET STRINGs of which a page of
       `limit` 10,000 would take more than 16 MiB of JSON, when `snmp.walk` answers with that
       `limit`, then the page takes at most the bound, holds at least one binding, and ends before
@@ -134,3 +134,9 @@ The maintainer decides one of these before criteria 1, 2, and 4 for a candidate 
 - The stream keeps its 1,000 entries. A cut answer of `snmp.getDiscoveryJobResults` logs only that
   it was cut at the bound; criterion 2 becomes "each answer takes at most the bound", which no
   candidate the node keeps reaches, so the stream's bound is a guard that a test feeds itself.
+
+**Decided by the maintainer on 2026-11-29: the second way.** The stream of a job keeps its 1,000
+entries, as the PHP node does. An answer of `snmp.getDiscoveryJobResults` that ends by its size
+holds the candidates up to the bound, by address, and the node logs once per job only that the
+answer was cut, with no claim that the stream gives the rest. Criterion 2 shrinks to the bound of
+each answer of `snmp.streamDiscoveryJobResults`, which the 1,000 entries already keep.
