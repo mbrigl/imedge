@@ -225,6 +225,12 @@ pub trait Namespace: Send + Sync {
         let _ = peer;
         self.call(request)
     }
+
+    /// Answers a call as [`Namespace::call_from`] does, where `peer` is one of the node's own
+    /// hubs, as the dispatcher knows from the mesh; by default as [`Namespace::call_from`].
+    fn call_from_own_hub(&self, peer: &PeerIdentity, request: &Request) -> Response {
+        self.call_from(peer, request)
+    }
 }
 
 /// The description of `method` in the PHP node's form, which names the method alone.
@@ -242,8 +248,10 @@ fn described(method: &str) -> Value {
 
 /// The methods the node offers its peers, by namespace, each namespace with the role it requires,
 /// and the node's own hubs, the peers of `[mesh.peers]`, whom the class [`Access::OwnHubs`]
-/// admits. A method offered by its name alone goes before the namespace it belongs to, so that
-/// two adapters may serve methods of one namespace.
+/// admits. They are the one holder of the own hubs: the mesh asks them, and the dispatcher tells
+/// a namespace that an own hub calls (see [`Namespace::call_from_own_hub`]). A method offered by
+/// its name alone goes before the namespace it belongs to, so that two adapters may serve methods
+/// of one namespace.
 #[derive(Default)]
 pub struct Methods {
     grants: Grants,
@@ -263,16 +271,17 @@ impl Methods {
         methods
     }
 
-    /// These methods, with `hubs` as the node's own hubs, the peers of `[mesh.peers]`.
+    /// These methods, with `hubs` as the node's own hubs, the peers of `[mesh.peers]`. The mesh
+    /// that holds them reserves the own hubs (see `Mesh::reserves`).
     #[must_use]
     pub fn with_own_hubs(mut self, hubs: impl IntoIterator<Item = Uuid>) -> Self {
         self.own_hubs = hubs.into_iter().collect();
         self
     }
 
-    /// The node's own hubs, the peers of `[mesh.peers]`.
-    pub fn own_hubs(&self) -> &[Uuid] {
-        &self.own_hubs
+    /// Whether `node` is one of the node's own hubs.
+    fn is_own_hub(&self, node: Uuid) -> bool {
+        self.own_hubs.contains(&node)
     }
 
     /// Every method a link reaches, each with its class, as the namespaces offered declare
@@ -389,8 +398,7 @@ impl Methods {
         else {
             return request.fail(METHOD_NOT_FOUND, &request.method);
         };
-        // The class the namespace declares is the enforcement; a namespace's own check of the
-        // peer comes on top of it.
+        // The class the namespace declares is the enforcement, checked here alone.
         match class_of(&**methods, &request.method) {
             None | Some(Access::Local) => request.fail(
                 METHOD_NOT_FOUND,
@@ -403,6 +411,7 @@ impl Methods {
                 );
                 request.fail(CALL_REFUSED, &refused)
             }
+            Some(_) if self.is_own_hub(peer.node) => methods.call_from_own_hub(peer, request),
             Some(_) => methods.call_from(peer, request),
         }
     }
@@ -507,7 +516,8 @@ struct Shared {
     reserved_passed_on: Arc<Semaphore>,
     links: Mutex<HashMap<Uuid, Arc<Link>>>,
     routes: Mutex<Vec<Route>>,
-    /// The nodes the node links to itself; no incoming link may claim them.
+    /// The nodes the node links to itself besides its own hubs, which its [`Methods`] hold; no
+    /// incoming link may claim one of either (see [`Mesh::reserves`]).
     reserved: Mutex<HashSet<Uuid>>,
     /// The key of the hash of a message's content (see [`content`]), chosen for this process.
     content_keys: RandomState,
@@ -909,11 +919,6 @@ impl Mesh {
         write(&self.shared.methods).offer(namespace, role, methods)
     }
 
-    /// The node's own hubs, the peers of `[mesh.peers]`, as its [`Methods`] hold them.
-    pub fn own_hubs(&self) -> Vec<Uuid> {
-        read(&self.shared.methods).own_hubs().to_vec()
-    }
-
     /// Every method a link reaches, each with its class (see [`Methods::offered`]).
     pub fn offered(&self) -> std::collections::BTreeMap<String, Access> {
         read(&self.shared.methods).offered()
@@ -924,8 +929,7 @@ impl Mesh {
     /// of the node's own hubs move the stream's floor. The method goes before any namespace
     /// `node` offered, the compat RPC's included.
     pub fn serve_change_stream(&self, stream: Arc<imedge_app::management::ChangeStream>) {
-        let methods =
-            crate::stream::StreamMethods::new(stream, self.shared.myself, self.own_hubs());
+        let methods = crate::stream::StreamMethods::new(stream, self.shared.myself);
         write(&self.shared.methods).offer_by_name(Role::Peer, Arc::new(methods));
     }
 
@@ -933,7 +937,7 @@ impl Mesh {
     /// the node's own hubs alone (ARC-php-hub-rows-in-adapter §5). The methods go before any
     /// namespace `snmp` offered, the compat RPC's included.
     pub fn serve_snmp_targets(&self, known: Arc<imedge_app::targets::KnownTargets>) {
-        let methods = crate::targets::TargetMethods::new(known, self.own_hubs());
+        let methods = crate::targets::TargetMethods::new(known);
         write(&self.shared.methods).offer_by_name(Role::Peer, Arc::new(methods));
     }
 
@@ -1045,9 +1049,7 @@ impl Mesh {
                     let stream = shaken.map_err(|_| LinkError::Timeout(HANDSHAKE_TIMEOUT))??;
                     let identity = mesh
                         .identify(stream.get_ref().1.peer_certificates(), &address.to_string())?;
-                    if identity.node == mesh.shared.myself
-                        || lock(&mesh.shared.reserved).contains(&identity.node)
-                    {
+                    if identity.node == mesh.shared.myself || mesh.reserves(identity.node) {
                         return Err(LinkError::Claimed(identity.node));
                     }
                     mesh.join(stream, identity).await
@@ -1060,10 +1062,23 @@ impl Mesh {
     }
 
     /// Reserves the nodes `peers`, which the node links to itself: from now on it accepts no
-    /// incoming link that claims one of them. The composition root reserves its configured peers
-    /// before any listener starts.
+    /// incoming link that claims one of them. The node's own hubs are reserved from the start, as
+    /// its [`Methods`] hold them, and are not held again here.
     pub fn reserve(&self, peers: impl IntoIterator<Item = Uuid>) {
-        lock(&self.shared.reserved).extend(peers);
+        let others: Vec<Uuid> = {
+            let methods = read(&self.shared.methods);
+            peers
+                .into_iter()
+                .filter(|peer| !methods.is_own_hub(*peer))
+                .collect()
+        };
+        lock(&self.shared.reserved).extend(others);
+    }
+
+    /// Whether the node reserves `node`: one of its own hubs, or a node it links to itself.
+    fn reserves(&self, node: Uuid) -> bool {
+        let own = read(&self.shared.methods).is_own_hub(node);
+        own || lock(&self.shared.reserved).contains(&node)
     }
 
     /// Holds a link to the node `peer` at `address`: opens it, and opens it again after
@@ -1071,7 +1086,7 @@ impl Mesh {
     /// connection, and logs each attempt that fails. Runs until the task is dropped. From then on
     /// the node accepts no incoming link that claims to be `peer`.
     pub async fn keep_connected(&self, address: String, peer: Uuid) {
-        lock(&self.shared.reserved).insert(peer);
+        self.reserve([peer]);
         loop {
             match self.connect(&address, peer).await {
                 Ok(link) => link.closed().await,
@@ -1220,10 +1235,10 @@ impl Mesh {
         };
         let connected = response.outcome.map_err(|e| answer(e.message))?;
         let nodes = mesh::directly_connected(&connected).map_err(|e| answer(e.to_string()))?;
-        let linked = lock(&self.shared.reserved).clone();
-        let learned = mesh::routes_via(link.peer.node, &nodes, self.shared.myself)
+        let learned: Vec<Route> = mesh::routes_via(link.peer.node, &nodes, self.shared.myself)
             .into_iter()
-            .filter(|route| !linked.contains(&route.target));
+            .filter(|route| !self.reserves(route.target))
+            .collect();
         let mut routes = lock(&self.shared.routes);
         routes.retain(|route| route.via != link.peer.node);
         routes.extend(learned);
@@ -1343,7 +1358,7 @@ impl Mesh {
         // A method may block, such as on rrdtool; the link goes on meanwhile. At most
         // HANDLERS_AT_MOST run at once, and a call beyond them is refused, not queued.
         // A reserved peer, the node's own hub, takes from permits of its own first.
-        let reserved = lock(&self.shared.reserved).contains(&peer.node);
+        let reserved = self.reserves(peer.node);
         let own = reserved
             .then(|| {
                 self.shared
@@ -1415,7 +1430,7 @@ impl Mesh {
             };
             return refuse(NO_SUCH_TARGET, &message);
         };
-        let reserved = lock(&self.shared.reserved).contains(&from.node);
+        let reserved = self.reserves(from.node);
         let Some(permit) = self.passing_permit(reserved) else {
             return refuse(
                 PASSING_ON_BUSY,

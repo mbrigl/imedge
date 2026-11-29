@@ -240,7 +240,7 @@ fn a_switched_node_brings_the_hub_to_the_device_and_a_silent_target_keeps_its_ro
     let every: HashSet<Uuid> = scenarios.iter().map(|s| s.uuid).collect();
     inventory.expect_polls(HashMap::from([(device, every.clone()), (silent, every)]));
     let changes = ChangeStream::new(store.clone()).identifying([target_uuid, SILENT]);
-    let methods = StreamMethods::new(Arc::new(changes), node, Vec::new());
+    let methods = StreamMethods::new(Arc::new(changes), node);
     let mut skipped = Skipped::default();
     read(&methods, &mut hub, &mut position, &mut skipped);
     assert!(skipped.duplicates.is_empty() && skipped.missing.is_empty());

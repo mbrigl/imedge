@@ -97,8 +97,7 @@ pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, S
                 .map_err(|e| format!("cannot listen on {address}: {e}"))
         })
         .collect::<Result<_, _>>()?;
-    // The configured peers are reserved before any listener starts.
-    mesh.reserve(section.peers.values().copied());
+    // The configured peers, the node's own hubs, are reserved from the start, by its methods.
     // Config::load has checked that each connection names its node.
     let connections = config
         .node
@@ -149,12 +148,12 @@ pub fn link_tls(
 
 /// The handlers of one namespace of the compat RPC, as a namespace of the mesh: its methods of
 /// the class [`Access::PeerRole`] to every peer of the peer role, those of [`Access::OwnHubs`] to
-/// the node's own hubs alone, and none of [`Access::Local`]. The compat RPC declares each method's class; a
-/// method it gains later, such as an administrative one, reaches the links only by its class.
+/// the node's own hubs alone, and none of [`Access::Local`]. The compat RPC declares each method's
+/// class, and the mesh's dispatcher checks it before the call; a method the compat RPC gains
+/// later, such as an administrative one, reaches the links only by its class.
 struct CompatNamespace {
     rpc: Arc<CompatRpc>,
     namespace: &'static str,
-    hubs: Vec<Uuid>,
 }
 
 impl CompatNamespace {
@@ -166,13 +165,14 @@ impl CompatNamespace {
         CompatRpc::access(method).filter(|access| mine && *access != Access::Local)
     }
 
-    /// Answers `request` of `peer`. Without a peer every method is refused, since no class can
-    /// be checked; the dispatcher always names the peer.
+    /// Answers `request` of `peer`, whose admission by the method's class the dispatcher has
+    /// checked. Without a peer every method is refused, since no dispatcher checked a class; the
+    /// dispatcher always names the peer.
     fn answer(&self, peer: Option<&PeerIdentity>, request: &Request) -> Response {
-        let Some(access) = self.access(&request.method) else {
+        if self.access(&request.method).is_none() {
             let message = format!("Method not found: {}", request.method);
             return request.fail(METHOD_NOT_FOUND, &message);
-        };
+        }
         let Some(peer) = peer else {
             let refused = format!(
                 "{} needs the calling peer, which the link did not name",
@@ -180,13 +180,6 @@ impl CompatNamespace {
             );
             return request.fail(CALL_REFUSED, &refused);
         };
-        if !access.admits(peer, &self.hubs) {
-            let refused = format!(
-                "{} is the node's own hub's alone, which {} is not",
-                request.method, peer.node
-            );
-            return request.fail(CALL_REFUSED, &refused);
-        }
         self.rpc
             .answer_over(request, &format!("the link of {}", peer.node))
     }
@@ -236,7 +229,6 @@ impl Namespace for CompatNamespace {
 /// When a namespace other than the PHP-hub adapter's own `node` stood under one of these names
 /// already: two adapters would then share a namespace, and one would silently lose its methods.
 pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo]) {
-    let hubs = mesh.own_hubs();
     let namespaces: std::collections::BTreeSet<&'static str> = CompatRpc::classes()
         .into_iter()
         .filter(|(_, access)| *access != Access::Local)
@@ -246,7 +238,6 @@ pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo
         let handlers = CompatNamespace {
             rpc: rpc.clone(),
             namespace,
-            hubs: hubs.clone(),
         };
         let replaced = mesh.offer(namespace, Role::Peer, Arc::new(handlers));
         assert!(
@@ -529,7 +520,6 @@ mod tests {
         let namespace = CompatNamespace {
             rpc: Arc::new(rpc),
             namespace: "node",
-            hubs: Vec::new(),
         };
         let refused = namespace.call(&Request::new(1, "node.getName", Value::Null));
         let error = refused.outcome.unwrap_err();

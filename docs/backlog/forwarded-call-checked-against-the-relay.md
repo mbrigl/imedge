@@ -11,8 +11,8 @@ call authorised at its origin.
 **Where.** `crates/imedge-adapter-php-hub/src/link.rs` (`Mesh::pass_on`, `Methods::dispatch`).
 
 **The methods of the node's own hubs.** The same holds for the methods of the class
-`Access::OwnHubs`, which the adapters declare and `crates/imedge-node/src/peer_links.rs` enforces
-for the compat RPC, and for the hub's `snmp.setCredentials` and `snmp.setKnownTargets`: a call that
+`Access::OwnHubs`, which the adapters declare and `Methods::dispatch` enforces for the compat RPC,
+and for the hub's `snmp.setCredentials` and `snmp.setKnownTargets`: a call that
 another peer of the PHP hub sends through the hub arrives from the hub, one of `[mesh.peers]`, and
 passes. Through the hub, any of its peers can thus start a discovery job, hand the node a target,
 or ask a walk or a scenario of one, each of which sends a credential the node holds (found in the

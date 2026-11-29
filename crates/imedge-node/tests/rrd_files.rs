@@ -186,7 +186,7 @@ fn the_files_a_store_held_before_it_reported_them_are_reported_once() {
 /// table, action, key, and value.
 fn hub_entries(state: &Arc<dyn StateStore>) -> Vec<(String, String, String, Option<String>)> {
     let changes = ChangeStream::new(state.clone()).identifying([TARGET]);
-    let methods = StreamMethods::new(Arc::new(changes), NODE, Vec::new());
+    let methods = StreamMethods::new(Arc::new(changes), NODE);
     let answer = methods.changes_after("0-0", false).unwrap();
     let Value::Array(answer) = answer else {
         return Vec::new();
@@ -379,7 +379,7 @@ fn every_definition_a_file_names_reaches_the_hub_before_the_file() {
     ]);
     let read = |state: &Arc<dyn StateStore>| {
         let changes = ChangeStream::new(state.clone()).identifying([TARGET, other]);
-        let methods = StreamMethods::new(Arc::new(changes), NODE, Vec::new());
+        let methods = StreamMethods::new(Arc::new(changes), NODE);
         let answer = methods.changes_after("0-0", false).unwrap();
         answer[1]
             .as_array()

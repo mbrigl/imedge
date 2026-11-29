@@ -405,7 +405,8 @@ golden path and the test pattern an agent copies from are named here.
   refuse with -32003. They then apply the access class the namespace declares for the method
   (`Namespace::classes`): a method it does not name, or a local one, is not found, and one of the
   class `OwnHubs` is refused with -32003 to every peer but the node's own hubs, which `Methods` hold
-  (`Methods::with_own_hubs`). A namespace may check the peer again in `call_from`. The routing
+  (`Methods::with_own_hubs`) and the mesh asks. No namespace checks the class again; one learns
+  that its caller is an own hub from `call_from_own_hub`, as the change stream does. The routing
   answer names the nodes the mesh answers for beside its peers, as a PHP edge node names its worker
   processes, so that the hub routes their requests here. On its own the adapter grants
   `node.getName` and `node.getAvailableMethods` to the peer role and answers the name from the
@@ -480,7 +481,8 @@ golden path and the test pattern an agent copies from are named here.
   opens, and in `[mesh.peers]` the node UUID each address of
   `node.connections` must present; a connection without one is refused at load, and peers with the
   transition mode off draw a warning there. A peer UUID under two addresses, or the node's own, is
-  refused at load, and the configured peers are reserved before the listeners start. Unlike a PHP
+  refused at load, and the configured peers, the node's own hubs, are reserved from the start, as
+  `Methods` hold them. Unlike a PHP
   node, the node never reaches a peer of `[mesh.peers]` through another peer: while the direct link
   is down, its calls for that peer fail as for an unreachable target. The same module
   serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the

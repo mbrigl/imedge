@@ -30,15 +30,15 @@ pub const METHODS: &[(&str, Access)] = &[
     (SET_KNOWN_TARGETS, Access::OwnHubs),
 ];
 
-/// The handlers of the two methods, for the node's own hubs `hubs`.
+/// The handlers of the two methods, of the class [`Access::OwnHubs`], which the dispatcher checks
+/// before the call.
 pub struct TargetMethods {
     known: Arc<KnownTargets>,
-    hubs: Vec<Uuid>,
 }
 
 impl TargetMethods {
-    pub fn new(known: Arc<KnownTargets>, hubs: Vec<Uuid>) -> Self {
-        TargetMethods { known, hubs }
+    pub fn new(known: Arc<KnownTargets>) -> Self {
+        TargetMethods { known }
     }
 
     /// Answers a call of the hub that came over `link`, and returns the lines of the log it
@@ -107,17 +107,16 @@ impl Namespace for TargetMethods {
 
     /// A call of an unknown peer, which is not one of the node's own hubs.
     fn call(&self, request: &Request) -> Response {
-        refused(request, "an unknown peer")
+        let why = format!(
+            "{} is the node's own hub's alone, which an unknown peer is not",
+            request.method
+        );
+        request.fail(CALL_REFUSED, &why)
     }
 
+    /// A call of `peer`, one of the node's own hubs, as the dispatcher admitted it by the class
+    /// of the method.
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        let admitted = METHODS
-            .iter()
-            .find(|(name, _)| *name == request.method)
-            .is_some_and(|(_, access)| access.admits(peer, &self.hubs));
-        if !admitted {
-            return refused(request, &peer.node.to_string());
-        }
         match self.answer(request, &format!("the link of {}", peer.node)) {
             Ok(lines) => {
                 for line in lines {
@@ -128,14 +127,6 @@ impl Namespace for TargetMethods {
             Err(why) => request.fail(METHOD_FAILED, &why),
         }
     }
-}
-
-fn refused(request: &Request, peer: &str) -> Response {
-    let why = format!(
-        "{} is the node's own hub's alone, which {peer} is not",
-        request.method
-    );
-    request.fail(CALL_REFUSED, &why)
 }
 
 /// A parameter by its name, or the first of a list.
@@ -392,7 +383,7 @@ mod tests {
             Arc::new(Empty),
             imedge_app::Identities::default(),
         ));
-        (TargetMethods::new(Arc::clone(&known), Vec::new()), known)
+        (TargetMethods::new(Arc::clone(&known)), known)
     }
 
     fn call(methods: &TargetMethods, method: &str, params: Value) -> Result<Vec<String>, String> {
@@ -422,7 +413,7 @@ mod tests {
         let known = Arc::new(
             KnownTargets::new(Arc::new(Empty), imedge_app::Identities::default()).allowing(allowed),
         );
-        let methods = TargetMethods::new(Arc::clone(&known), Vec::new());
+        let methods = TargetMethods::new(Arc::clone(&known));
         call(
             &methods,
             SET_CREDENTIALS,
@@ -523,7 +514,7 @@ mod tests {
             Arc::new(Empty),
             imedge_app::Identities::default(),
         ));
-        let methods = TargetMethods::new(Arc::clone(&known), vec![hub.node]);
+        let methods = TargetMethods::new(Arc::clone(&known));
         let messages = case["messages"].as_array().unwrap();
         for pair in messages.chunks(2) {
             assert_eq!(

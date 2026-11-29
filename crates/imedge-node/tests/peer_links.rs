@@ -94,6 +94,12 @@ fn peer_tls(issued: &Issued, roots: &[&TestCa], transition: bool) -> PeerTls {
 
 /// The node `myself` as [`node`] builds it, with the TLS `tls`.
 fn mesh(myself: Uuid, tls: LinkTls) -> Mesh {
+    mesh_with_hubs(myself, tls, &[])
+}
+
+/// The node `myself` as [`mesh`] builds it, whose own hubs, the peers of `[mesh.peers]`, are
+/// `hubs`, as the composition root hands them on.
+fn mesh_with_hubs(myself: Uuid, tls: LinkTls, hubs: &[Uuid]) -> Mesh {
     let mut methods = Methods::for_node(Arc::new(NodeInfo {
         identity: NodeIdentity {
             uuid: myself,
@@ -103,7 +109,8 @@ fn mesh(myself: Uuid, tls: LinkTls) -> Mesh {
         role: NodeRole::Edge,
         listeners: Vec::new(),
         connections: Vec::new(),
-    }));
+    }))
+    .with_own_hubs(hubs.iter().copied());
     methods.offer("admin", Role::Admin, Arc::new(Admin));
     Mesh::new(MeshSettings {
         myself,
@@ -588,6 +595,30 @@ async fn a_peer_reserved_before_the_listener_starts_is_refused_on_it() {
     let ca = TestCa::new("mesh CA");
     let a = node(A, &ca.issue(&Holder::node(A, &[Role::Peer])), &[&ca], false);
     a.reserve([B]);
+    let at_a = listen(&a).await;
+    let impostor = node(B, &ca.issue(&Holder::node(B, &Role::ALL)), &[&ca], false);
+    assert!(impostor.connect(&at_a, A).await.is_err());
+    assert!(a.peers().is_empty(), "{:?}", a.peers());
+}
+
+// Ticket 09 of the design revision of 2026-11-28: an own hub is reserved by being one, so an
+// incoming link that claims it is refused before the node links to it, with nothing reserved
+// besides.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn an_incoming_link_cannot_claim_an_own_hub() {
+    let ca = TestCa::new("mesh CA");
+    let tls = peer_tls(&ca.issue(&Holder::node(A, &[Role::Peer])), &[&ca], false);
+    let a = mesh_with_hubs(
+        A,
+        LinkTls {
+            client: tls.client,
+            server: tls.server,
+            verified: tls.verified,
+            server_name,
+        },
+        &[B],
+    );
     let at_a = listen(&a).await;
     let impostor = node(B, &ca.issue(&Holder::node(B, &Role::ALL)), &[&ca], false);
     assert!(impostor.connect(&at_a, A).await.is_err());

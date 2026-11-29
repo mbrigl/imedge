@@ -632,6 +632,79 @@ async fn the_change_stream_is_served_beside_another_namespace_node() {
     assert_eq!(refused.unwrap_err().code, CALL_REFUSED);
 }
 
+// The review of revision-2026-11-28/09: the dispatcher alone decides that the node's own hub
+// moves the change stream's floor. Another peer that asks from the highest position moves none,
+// so it cannot make the stream skip what the hub has not read.
+// Verifies: API-mixed-operation-compatible, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_dispatcher_lets_the_nodes_own_hub_alone_move_the_floor_of_the_change_stream() {
+    use std::sync::Mutex;
+
+    use imedge_app::management::ChangeStream;
+    use imedge_app::ports::StateStore;
+    use imedge_domain::{Change, Fields, InventoryRecord, RecordUpdate, StreamPosition};
+
+    /// An empty change stream that records the floors it was given.
+    #[derive(Default)]
+    struct Floors(Mutex<Vec<StreamPosition>>);
+    impl StateStore for Floors {
+        fn apply(&self, _: &RecordUpdate) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn after(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn before(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &Fields,
+        ) -> std::io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, position: StreamPosition) -> std::io::Result<()> {
+            self.0.lock().unwrap().push(position);
+            Ok(())
+        }
+        fn horizon(&self) -> std::io::Result<StreamPosition> {
+            Ok(StreamPosition::ZERO)
+        }
+    }
+
+    let floors = Arc::new(Floors::default());
+    let (a, b, c) = (node_with_hubs(A, &[B]), node(B), node(C));
+    a.serve_change_stream(Arc::new(ChangeStream::new(floors.clone())));
+    join(&a, &b, &[Role::Peer]).await;
+    join(&a, &c, &[Role::Peer]).await;
+    let max = format!("{}-{}", u64::MAX, u64::MAX);
+    let read = c
+        .call(A, "node.streamDbChanges", json!([max]))
+        .await
+        .unwrap();
+    assert_eq!(read.unwrap(), Value::Null, "the other peer reads");
+    assert!(
+        floors.0.lock().unwrap().is_empty(),
+        "the other peer moves no floor"
+    );
+    let read = b
+        .call(A, "node.streamDbChanges", json!(["1795293387319-4"]))
+        .await
+        .unwrap();
+    assert_eq!(read.unwrap(), Value::Null);
+    assert_eq!(
+        *floors.0.lock().unwrap(),
+        [StreamPosition {
+            ms: 1_795_293_387_319,
+            seq: 4
+        }],
+        "the node's own hub moves the floor"
+    );
+}
+
 // Ticket 12: the hub hands the node its credentials and targets over the link, beside another
 // adapter's namespace `snmp`; a peer that is not one of the node's own hubs is refused them.
 // Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
@@ -1228,9 +1301,8 @@ async fn next_after_a_call(
 #[tokio::test]
 async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it() {
     use imedge_adapter_php_hub::link::LinkError;
-    // As the composition root does, the node's own hubs are its reserved peers too.
+    // The own hub is reserved by being an own hub; nothing reserves it besides.
     let a = node_with_hubs(A, &[OWN_HUB]);
-    a.reserve([OWN_HUB]);
     let (_, mut peer) = raw_link(&a, B, naming(&[OWN_HUB, A])).await;
     assert!(
         !a.routes().iter().any(|r| r.target == OWN_HUB),
@@ -1262,7 +1334,6 @@ async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it(
 async fn what_a_peer_passes_on_for_the_own_hub_does_not_go_to_a_peer_that_claims_a_route_to_it() {
     use imedge_wire::jsonrpc::Notification;
     let a = node_with_hubs(A, &[OWN_HUB]);
-    a.reserve([OWN_HUB]);
     let (_, mut claiming) = raw_link(&a, B, naming(&[OWN_HUB])).await;
     let (_, mut other) = raw_link(&a, C, json!([])).await;
     let mut notification = Notification {
@@ -1294,8 +1365,8 @@ async fn what_a_peer_passes_on_for_the_own_hub_does_not_go_to_a_peer_that_claims
 }
 
 // Criteria 3 and 4 of mesh-hardening ticket 01: of the nodes a peer names, the node learns no
-// route to one it links to itself, a peer of `[mesh.peers]` or of its connections, which the
-// composition root reserves; a route to a node beyond is learned as before.
+// route to one it links to itself, a peer of `[mesh.peers]`, its own hub, or one it reserves;
+// a route to a node beyond is learned as before.
 // Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
 #[tokio::test]
 async fn no_route_is_learned_to_a_node_the_node_links_to_itself() {

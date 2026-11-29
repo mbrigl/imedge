@@ -24,7 +24,7 @@ use crate::link::{Namespace, listed};
 pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
 
 /// The method of the change stream with its access class: every peer of the peer role reads the
-/// stream, and only the node's own hubs move its floor (`StreamMethods::call_from`).
+/// stream, and only the node's own hubs move its floor (`StreamMethods::call_from_own_hub`).
 pub const METHODS: &[(&str, Access)] = &[(STREAM_DB_CHANGES, Access::PeerRole)];
 
 /// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`.
@@ -49,12 +49,10 @@ pub struct StreamMethods {
     passed: Mutex<Option<(StreamPosition, StreamPosition)>>,
     /// The highest position the hub asked from, which the stream starts above.
     floor: Mutex<StreamPosition>,
-    /// The node's own hubs, the peers of `[mesh.peers]`: only their positions move the floor.
-    hubs: Vec<Uuid>,
     /// The newest change the last search for the last entry saw, and the entry it found.
     seen: Mutex<Option<Last>>,
     /// The horizon each of the node's own hubs was warned of, once, for asking below it; one
-    /// for each of `hubs` at most.
+    /// for each own hub at most, as only an own hub's call is warned.
     warned: Mutex<HashMap<Uuid, StreamPosition>>,
 }
 
@@ -62,15 +60,14 @@ pub struct StreamMethods {
 type Last = (StreamPosition, Option<(StreamPosition, Vec<String>)>);
 
 impl StreamMethods {
-    /// The handler for the node `node`, whose own hubs are `hubs`.
-    pub fn new(stream: Arc<ChangeStream>, node: Uuid, hubs: Vec<Uuid>) -> Self {
+    /// The handler for the node `node`.
+    pub fn new(stream: Arc<ChangeStream>, node: Uuid) -> Self {
         StreamMethods {
             stream,
             translation: Translation::php_hub(),
             node,
             passed: Mutex::new(None),
             floor: Mutex::new(StreamPosition::ZERO),
-            hubs,
             seen: Mutex::new(None),
             warned: Mutex::new(HashMap::new()),
         }
@@ -303,28 +300,28 @@ impl Namespace for StreamMethods {
         listed(METHODS)
     }
 
-    /// A call of an unknown peer: its position moves no floor.
+    /// A call of a peer that is none of the node's own hubs, or of an unknown one: its position
+    /// moves no floor, so that no other peer can make the stream skip ahead.
     fn call(&self, request: &Request) -> Response {
         self.answer(request, false)
     }
 
-    /// A call of `peer`, whose position moves the floor only where it is one of the node's own
-    /// hubs, so that no other peer can make the stream skip ahead.
-    fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        let own = self.hubs.contains(&peer.node);
+    /// A call of `peer`, one of the node's own hubs, as the mesh knows them: its position moves
+    /// the floor, and one below the horizon is warned of once.
+    fn call_from_own_hub(&self, peer: &PeerIdentity, request: &Request) -> Response {
         let asked = match position(request) {
             Some(Value::String(text)) => Some(text.clone()),
             Some(Value::Number(n)) => Some(n.to_string()),
             _ => None,
         };
-        if own && let Some(asked) = asked {
+        if let Some(asked) = asked {
             match self.gap(peer.node, &asked) {
                 Ok(Some(warning)) => eprintln!("<4>imedge: {warning}"),
                 Ok(None) => {}
                 Err(e) => eprintln!("<4>imedge: the horizon of the change stream: {e}"),
             }
         }
-        self.answer(request, own)
+        self.answer(request, true)
     }
 }
 
@@ -461,7 +458,6 @@ mod tests {
             StreamMethods::new(
                 Arc::new(ChangeStream::new(port).identifying([TARGET])),
                 NODE,
-                vec![HUB],
             ),
             stream,
         )
@@ -470,17 +466,30 @@ mod tests {
     /// The node's own hub.
     const HUB: Uuid = Uuid::from_u128(0x40b);
 
+    /// The answer to the node's own hub, whose calls the dispatcher hands to
+    /// `call_from_own_hub`. Which peer is an own hub, the dispatcher decides; the links tests
+    /// hold it to that.
     fn call(methods: &StreamMethods, params: Value) -> Value {
-        call_by(methods, HUB, params)
+        let request = Request::new(1, STREAM_DB_CHANGES, params);
+        answer(methods.call_from_own_hub(&peer(HUB), &request))
     }
 
-    fn call_by(methods: &StreamMethods, peer: Uuid, params: Value) -> Value {
+    /// The answer to the peer `other`, not an own hub, whose calls the dispatcher hands to
+    /// `call_from`.
+    fn call_from_other(methods: &StreamMethods, other: Uuid, params: Value) -> Value {
         let request = Request::new(1, STREAM_DB_CHANGES, params);
-        let peer = PeerIdentity {
-            node: peer,
+        answer(methods.call_from(&peer(other), &request))
+    }
+
+    fn peer(node: Uuid) -> PeerIdentity {
+        PeerIdentity {
+            node,
             roles: imedge_app::peer::Roles::of(&[imedge_app::peer::Role::Peer]),
-        };
-        match methods.call_from(&peer, &request).outcome {
+        }
+    }
+
+    fn answer(response: Response) -> Value {
+        match response.outcome {
             Ok(result) => json!({ "result": result }),
             Err(error) => json!({ "error": error.to_value() }),
         }
@@ -741,7 +750,7 @@ mod tests {
             node: HUB,
             roles: imedge_app::peer::Roles::of(&[imedge_app::peer::Role::Peer]),
         };
-        let response = answering.call_from(&peer, &request);
+        let response = answering.call_from_own_hub(&peer, &request);
         let framed = frame(&Message::Response(response).to_bytes());
         assert!(
             framed.len() * 3 <= crate::link::FRAME_AT_MOST,
@@ -864,11 +873,11 @@ mod tests {
         let other = Uuid::from_u128(0xbad);
         let max = format!("{}-{}", u64::MAX, u64::MAX);
         assert_eq!(
-            call_by(&methods, other, json!([max]))["result"],
+            call_from_other(&methods, other, json!([max]))["result"],
             Value::Null
         );
         assert_eq!(
-            call_by(&methods, other, json!(["0-0"]))["result"],
+            call_from_other(&methods, other, json!(["0-0"]))["result"],
             Value::Null
         );
         let request = Request::new(1, STREAM_DB_CHANGES, json!([max]));
