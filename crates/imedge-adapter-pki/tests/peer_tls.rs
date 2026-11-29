@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
-use imedge_adapter_pki::tls::{PeerTls, peer_tls, server_name};
+use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::peer::{IdentityPolicy, Role, Roles, Strict};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConnection, ServerConnection};
 use uuid::Uuid;
 
@@ -40,7 +41,18 @@ fn tls(ca: &TestCa, issued: &Issued, policy: Arc<dyn IdentityPolicy>) -> PeerTls
         NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
             .unwrap()
             .into_parts();
-    peer_tls(crypto_provider(), &roots, chain, key, policy).unwrap()
+    one_domain(roots, chain, key, policy)
+}
+
+/// The TLS configurations of a node that trusts the CAs `roots` under the policy `policy` alone.
+fn one_domain(
+    roots: Vec<CertificateDer<'static>>,
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+    policy: Arc<dyn IdentityPolicy>,
+) -> PeerTls {
+    let domain = TrustDomain { roots, policy };
+    peer_tls_with(crypto_provider(), &[domain], chain, key).unwrap()
 }
 
 /// Runs a handshake of `client`, which expects the node `expected`, with `server`.
@@ -106,7 +118,7 @@ fn a_certificate_of_a_foreign_ca_is_refused_both_ways() {
     )
     .unwrap()
     .into_parts();
-    let stranger = peer_tls(crypto_provider(), &roots, chain, key, strict()).unwrap();
+    let stranger = one_domain(roots, chain, key, strict());
     // The foreign CA bears the same name, so the chain fails at its signature.
     let incoming = handshake(&stranger, &trusted, SERVER).unwrap_err();
     assert!(
@@ -208,8 +220,6 @@ impl IdentityPolicy for ByCommonName {
 // Verifies: SEC-mtls-node-identity-roles
 #[test]
 fn a_lenient_policy_holds_for_its_own_trust_domain_alone() {
-    use imedge_adapter_pki::tls::{TrustDomain, peer_tls_with};
-
     let lenient_ca = TestCa::new("lenient CA");
     let strict_ca = TestCa::new("strict CA");
     let domains = [

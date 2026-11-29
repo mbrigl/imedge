@@ -15,12 +15,10 @@ use std::time::Duration;
 use imedge_adapter_php_hub::link::{CALL_REFUSED, LinkTls, Mesh, MeshSettings, Methods, Namespace};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
-use imedge_adapter_pki::tls::{PeerVerifier, Verified, server_name};
+use imedge_adapter_pki::tls::{PeerVerifier, TrustDomain, Verified, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::node::NodeInfo;
-use imedge_app::peer::{
-    Access, IdentityPolicy, PeerIdentity, Role, Roles, VerifiedPeer, VerifiedPeers,
-};
+use imedge_app::peer::{Access, PeerIdentity, Role, Roles, VerifiedPeer, VerifiedPeers};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{Request, Response};
@@ -494,8 +492,11 @@ fn verify_php_hub(
     policy: TransitionMode,
 ) -> Result<(), rustls::Error> {
     let trust = HubTrust::new(roots).unwrap();
-    let policy: Arc<dyn IdentityPolicy> = Arc::new(policy);
-    let verifier = PeerVerifier::new(crypto_provider(), trust.roots(), policy).unwrap();
+    let domain = TrustDomain {
+        roots: trust.roots().to_vec(),
+        policy: Arc::new(policy),
+    };
+    let verifier = PeerVerifier::with_domains(crypto_provider(), &[domain]).unwrap();
     let hub = certificates(PHP_HUB, "the hub").unwrap();
     verifier
         .verify_server_cert(

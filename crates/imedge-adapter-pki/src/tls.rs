@@ -52,26 +52,6 @@ pub struct TrustDomain {
     pub policy: Arc<dyn IdentityPolicy>,
 }
 
-/// The TLS configurations of the peer links of a node that trusts the CAs `roots`, presents the
-/// certificate chain and key `chain` and `key`, and accepts the peers `policy` identifies: one
-/// trust domain, see [`peer_tls_with`].
-///
-/// # Errors
-/// When a root cannot serve as a trust anchor, or the key does not fit the certificate.
-pub fn peer_tls(
-    provider: Arc<CryptoProvider>,
-    roots: &[CertificateDer<'static>],
-    chain: Vec<CertificateDer<'static>>,
-    key: PrivateKeyDer<'static>,
-    policy: Arc<dyn IdentityPolicy>,
-) -> Result<PeerTls, PkiError> {
-    let domain = TrustDomain {
-        roots: roots.to_vec(),
-        policy,
-    };
-    peer_tls_with(provider, &[domain], chain, key)
-}
-
 /// The TLS configurations of the peer links of a node that trusts the CAs of `domains`, each
 /// under its identity policy, and presents the certificate chain and key `chain` and `key`. The
 /// protocol versions are the safe defaults of rustls: TLS 1.3 first, TLS 1.2 with its safe cipher
@@ -165,23 +145,12 @@ struct Domain {
 }
 
 impl PeerVerifier {
-    /// The verifier for the CAs `roots` and the identity policy `policy`: one trust domain.
-    ///
-    /// # Errors
-    /// When a root cannot serve as a trust anchor, or no root is given.
-    pub fn new(
-        provider: Arc<CryptoProvider>,
-        roots: &[CertificateDer<'static>],
-        policy: Arc<dyn IdentityPolicy>,
-    ) -> Result<Self, PkiError> {
-        let domain = TrustDomain {
-            roots: roots.to_vec(),
-            policy,
-        };
-        Self::with_domains(provider, &[domain])
-    }
-
     /// The verifier for the trust domains `domains`, tried in their order.
+    ///
+    /// The policies of the domains must agree on the identity of a certificate that chains to more
+    /// than one of them. Otherwise the identity of its first verification stays ([`Verified`]), and
+    /// a peer that has seen the victim's certificate can present it with a chain to another domain
+    /// first and so block it until it expires.
     ///
     /// # Errors
     /// When a root cannot serve as a trust anchor, or a domain holds no root.
