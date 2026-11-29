@@ -150,11 +150,10 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   Enterprise and openSUSE Leap 15. What rests on the PHP node, the switch from it, the rollback to
   it, and the comparison of the two, runs on RHEL, Alma Linux, and Rocky Linux 8 and 9 alone,
   where the PHP node's packages exist.
-- The project is meant as a contribution to the upstream IMEdge project. The licence of the PHP
-  repositories `node`, `snmp-feature`, `metrics-feature`, and `inventory-feature` is unclear;
-  nothing from them is copied before the licence is settled with the upstream author. Until then,
-  work that rests on reading them carries a marker, and content translated from them is rewritten
-  from public sources before a release.
+- The project is meant as a contribution to the upstream IMEdge project. The PHP repositories
+  `node`, `snmp-feature`, `metrics-feature`, `inventory-feature`, and `tcp-feature` are under the
+  MIT License, as the maintainer settled on 2026-11-29. Content derived from them carries their
+  copyright notice and licence text, which `THIRD-PARTY-NOTICES.md` holds.
 - The release binaries build with the current stable Rust toolchain through rustup; the minimum
   supported Rust version is that release minus two.
 
