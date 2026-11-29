@@ -97,24 +97,25 @@ golden path and the test pattern an agent copies from are named here.
     written from a MIB under `tests/profiles/mibs/` for tables no public walk holds, and
     excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/` with their licence.
 - **`scenarios/`** — the scenario definitions as TOML files, one per scenario: the TCP and ICMP
-  scenarios and 62 SNMP scenarios, each written from the public MIB it names, or from Datadog's
-  BSD-licensed profiles where it says so. The scenarios of BGP and VRF map the MIB of each vendor
-  into the record types `bgp_peer`, `bgp_peer_address_family`, `vrf`, and `vrf_interface`, keyed
-  by the routing instance as text, `default` for the default VRF, and with the AFI and SAFI as
-  names; `cisco-context-mapping`, `junos-routing-instances` (a VRF's routing instance), and
-  `fortigate-vdoms` (a VDOM) yield `snmp_context` records; `tests/routing.rs` of the domain
-  replays them on a synthetic walk per MIB under `tests/routing/`. The scenarios of LLDP-MIB,
-  OSPF-MIB, BFD-STD-MIB, UCD-SNMP-MIB, and Cisco's memory pools yield the record types
-  `lldp_neighbour`, `ospf_neighbour`, `ospf_interface`, `bfd_session`, and `memory_pool`, which
-  the PHP-hub adapter withholds, and measurements; the OSPF scenarios ask each SNMP context and
-  key by the routing instance, like `bgp-peers`, and their records and those of BFD name states
-  by the words of the MIB, their measurements by its numbers. `cisco-bfd-sessions` and
-  `juniper-bfd-sessions` read `bfd_session` from the vendors' own copies of the BFD MIB draft on
-  routers without BFD-STD-MIB, and `juniper-operating` reads the components of a Junos chassis
-  from jnxOperatingTable of JUNIPER-MIB as `chassis_component` records and measurements, where
-  ENTITY-MIB is missing. A file names the source, the
-  fields with their raw value and conversion, the index of a table, and the metrics, records, and
-  events it feeds; a vendor variant names its probe.
+  scenarios and 65 SNMP scenarios, written from the public MIB each names or from Datadog's
+  BSD-licensed profiles where it says so, and, where `scenarios/NOTICE.md` says so, held to or
+  derived from the PHP node's scenario classes, as the three of Icom, whose MIB is not public. The
+  scenarios of BGP and VRF map the MIB of each vendor into the record types `bgp_peer`,
+  `bgp_peer_address_family`, `vrf`, and `vrf_interface`, keyed by the routing instance as text,
+  `default` for the default VRF, and with the AFI and SAFI as names; `cisco-context-mapping`,
+  `junos-routing-instances` (a VRF's routing instance), and `fortigate-vdoms` (a VDOM) yield
+  `snmp_context` records; `tests/routing.rs` of the domain replays them on a synthetic walk per MIB
+  under `tests/routing/`. The scenarios of LLDP-MIB, OSPF-MIB, BFD-STD-MIB, UCD-SNMP-MIB, and
+  Cisco's memory pools yield the record types `lldp_neighbour`, `ospf_neighbour`, `ospf_interface`,
+  `bfd_session`, and `memory_pool`, which the PHP-hub adapter withholds, and measurements; the OSPF
+  scenarios ask each SNMP context and key by the routing instance, like `bgp-peers`, and their
+  records and those of BFD name states by the words of the MIB, their measurements by its numbers.
+  `cisco-bfd-sessions` and `juniper-bfd-sessions` read `bfd_session` from the vendors' own copies of
+  the BFD MIB draft on routers without BFD-STD-MIB, and `juniper-operating` reads the components of
+  a Junos chassis from jnxOperatingTable of JUNIPER-MIB as `chassis_component` records and
+  measurements, where ENTITY-MIB is missing. A file names the source, the fields with their raw
+  value and conversion, the index of a table, and the metrics, records, and events it feeds; a
+  vendor variant names its probe.
 - **`profiles/`** — the device profiles as TOML files, one per device family: `generic`, which
   runs the scenarios the PHP node runs on every target, and the families of Cisco IOS, IOS-XE,
   and NX-OS, Juniper Junos, Arista EOS, Huawei VRP, HPE Aruba AOS-CX, Fortinet FortiOS, LANCOM

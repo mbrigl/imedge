@@ -298,6 +298,12 @@ const WITHHELD: &[&str] = &[
     "cisco_entity_sensor",
     "fan_sensor",
     "filesystem",
+    "icom_bs_ts_config",
+    "icom_bs_ts_status",
+    // By choice: inventory_physical_entity_sensor could hold it, as the PHP node's scenario
+    // icomSensors names that table, but its key (device_uuid, entity_index) would collide with
+    // the rows of entity_sensor.
+    "icom_sensor",
     "installed_software",
     "interface_stack",
     "ip_address",

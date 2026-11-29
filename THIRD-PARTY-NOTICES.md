@@ -23,7 +23,8 @@ follows.
 - A directory of data that rests on them carries a `NOTICE.md` that says what each file holds and
   points here: [`scenarios/`](scenarios/NOTICE.md), [`profiles/`](profiles/NOTICE.md), and the
   test data of
-  [`imedge-domain`](crates/imedge-domain/tests/golden/NOTICE.md),
+  [`imedge-domain`](crates/imedge-domain/tests/golden/NOTICE.md) (and its
+  [walk of Icom](crates/imedge-domain/tests/icom/NOTICE.md)),
   [`imedge-adapter-php-hub`](crates/imedge-adapter-php-hub/tests/golden/NOTICE.md),
   [`imedge-adapter-rrd`](crates/imedge-adapter-rrd/tests/golden/NOTICE.md),
   [`imedge-adapter-tcp`](crates/imedge-adapter-tcp/tests/golden/NOTICE.md), and

@@ -2,9 +2,9 @@
 
 The scenario definitions in this directory are written from the public MIBs each names, not from
 the scenario files of the PHP node, except where this notice says otherwise. One part rests on
-`tcp-feature`, by running the PHP node. Two parts rest on `snmp-feature`: the first on running
+`tcp-feature`, by running the PHP node. Three parts rest on `snmp-feature`: the first on running
 the PHP node, the second on reading its scenario classes and, for most of its scenarios, on running
-it too.
+it too, the third on reading its scenario classes alone.
 
 Mirrors im-edge/tcp-feature@c069774: `tcp.toml`: the connect timeout and the retries of the PHP
 `tcp.check`, rebuilt from running it.
@@ -30,6 +30,13 @@ reading, in own words: the intervals of `cdp-config`, `filesystems`, `ip-address
 `cdp-config`. Of these, the thirteen the PHP node offers by `snmp.scenario` also rest on running
 it: `crates/imedge-domain/tests/golden/` and `crates/imedge-adapter-php-hub/tests/golden/` hold
 what it wrote.
+
+Derived from im-edge/snmp-feature@e264775: `icom-bs-ts-config`, `icom-bs-ts-status`, and
+`icom-sensors`, from the scenario classes `PollIcomBsTsConfig`, `PollIcomBsTsStatus`, and
+`PollIcomSensors` and their entries in `data/scenarios.json`: the objects each reads, its index,
+its interval, and the labels of its numbers, in own words. Icom's MIB is not public, and the PHP
+node runs none of them, so nothing else holds them; `crates/imedge-domain/tests/icom/` holds the
+walk they are tested on.
 
 The other scenarios rest on their MIB alone; the PHP node does not run them.
 

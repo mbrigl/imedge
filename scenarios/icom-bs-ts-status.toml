@@ -1,0 +1,66 @@
+# The current status of each terminal station (TS) a base station (BS) of an Icom wireless MAC
+# serves, from the status table of Icom's vendor MIB below 1.3.6.1.4.1.1807.112.1.4.1, by base
+# station and terminal station. Icom's MIB is not public: the objects, the index, the interval,
+# and the labels, in own words, are those of the PHP node's scenario icomBsTsStatus (NOTICE.md).
+# Like it, this keeps no uptime, which the PHP node reads but stores nowhere.
+name = "icom-bs-ts-status"
+index = [{ name = "bs_id", kind = "integer" }, { name = "bs_ts_id", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 180
+request = "table"
+
+[[fields]]
+name = "connectivity"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.1" # icomWmacBsTsStatusConnectivity
+conversion = "label"
+labels = { 1 = "disconnected", 2 = "ranging", 3 = "ranged", 4 = "removing", 5 = "connected", 6 = "connected-below-modulation", 7 = "invalid" }
+
+[[fields]]
+name = "downlink_modulation"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.5" # icomWmacBsTsStatusDiuc, the downlink interval usage code
+conversion = "label"
+labels = { 1 = "4-QAM low", 2 = "4-QAM med", 3 = "4-QAM high", 4 = "16-QAM low", 5 = "16-QAM high", 6 = "64-QAM", 7 = "128-QAM", 8 = "256-QAM", 9 = "512-QAM", 10 = "1024-QAM low", 11 = "1024-QAM high" }
+
+[[fields]]
+name = "uplink_modulation"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.6" # icomWmacBsTsStatusUiuc, the uplink interval usage code
+conversion = "label"
+labels = { 1 = "4-QAM low", 2 = "4-QAM med", 3 = "4-QAM high", 4 = "16-QAM low", 5 = "16-QAM high", 6 = "64-QAM", 7 = "128-QAM", 8 = "256-QAM", 9 = "512-QAM", 10 = "1024-QAM low", 11 = "1024-QAM high" }
+
+[[fields]]
+name = "downlink_rssi"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.9" # icomWmacBsTsStatusDlRssi, while connected
+conversion = "integer"
+
+[[fields]]
+name = "downlink_snr"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.10" # icomWmacBsTsStatusDlSnr
+conversion = "integer"
+
+[[fields]]
+name = "downlink_fec_stress"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.11" # icomWmacBsTsStatusDlFecStress, while connected
+conversion = "integer"
+
+# The PHP node reads the uplink RSSI as text, the downlink RSSI as a number.
+[[fields]]
+name = "uplink_rssi"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.12" # icomWmacBsTsStatusUlRssi, while connected
+conversion = "text"
+
+[[fields]]
+name = "uplink_snr"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.13" # icomWmacBsTsStatusUlSnr
+conversion = "integer"
+
+[[fields]]
+name = "uplink_fec_stress"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.14" # icomWmacBsTsStatusUlFecStress, while connected
+conversion = "integer"
+
+[[records]]
+type = "icom_bs_ts_status"
+key = ["bs_id", "bs_ts_id"]
+fields = ["connectivity", "downlink_modulation", "uplink_modulation", "downlink_rssi", "downlink_snr", "downlink_fec_stress", "uplink_rssi", "uplink_snr", "uplink_fec_stress"]

@@ -1,0 +1,33 @@
+# The configuration of each terminal station (TS) a base station (BS) of an Icom wireless MAC
+# serves, from icomWmacBsTsCfgTable of Icom's vendor MIB, by base station and terminal station.
+# Icom's MIB is not public: the objects, the index, the interval, and the labels, in own words,
+# are those of the PHP node's scenario icomBsTsConfig (NOTICE.md).
+name = "icom-bs-ts-config"
+index = [{ name = "bs_id", kind = "integer" }, { name = "bs_ts_id", kind = "integer" }]
+
+[source]
+protocol = "snmp"
+interval = 180
+request = "table"
+
+[[fields]]
+name = "admin_status"
+raw = "1.3.6.1.4.1.1807.112.1.3.1.2" # icomWmacBsTsCfgAdminStatus
+conversion = "label"
+labels = { 1 = "down", 2 = "up" }
+
+[[fields]]
+name = "mac_address"
+raw = "1.3.6.1.4.1.1807.112.1.3.1.3" # the configured MAC address of the terminal station
+conversion = "mac-address"
+
+# The PHP node reads the address from the status table, as text, and stores its octets.
+[[fields]]
+name = "ip_address"
+raw = "1.3.6.1.4.1.1807.112.1.4.1.17" # the terminal station's IP address, as text
+conversion = "text"
+
+[[records]]
+type = "icom_bs_ts_config"
+key = ["bs_id", "bs_ts_id"]
+fields = ["admin_status", "mac_address", "ip_address"]
