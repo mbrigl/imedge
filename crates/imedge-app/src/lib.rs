@@ -22,6 +22,7 @@ pub mod snmp_management;
 pub mod snmp_targets;
 pub mod sync;
 pub mod targets;
+pub mod text;
 
 pub use answer::Answer;
 pub use collect::{
