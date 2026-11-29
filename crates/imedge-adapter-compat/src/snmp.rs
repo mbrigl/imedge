@@ -23,8 +23,9 @@ use imedge_app::ports::SweepState;
 use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
 use imedge_domain::scenario::Conversion;
-use imedge_domain::{Request, Scenario, StreamId, StreamPosition};
+use imedge_domain::{Request, Scenario, StreamPosition};
 use imedge_wire::jsonrpc::{ADDRESS_NOT_ALLOWED, INVALID_POSITION};
+use imedge_wire::stream_id::StreamId;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -232,7 +233,7 @@ pub fn discovery_method(
                     ms,
                     seq: seq.unwrap_or(0),
                 }),
-                Ok(StreamId::First | StreamId::New) | Err(_) => {
+                Ok(StreamId::First) | Err(_) => {
                     return Err(Failure::method(INVALID_POSITION));
                 }
             };

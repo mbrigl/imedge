@@ -7,8 +7,9 @@
 //! Redis's `XREVRANGE <formerPos> - COUNT 1000`, and its errors.
 
 use imedge_app::management::ChangeStream;
-use imedge_domain::{Change, StreamId, StreamPosition};
+use imedge_domain::{Change, StreamPosition};
 use imedge_wire::jsonrpc::INVALID_POSITION;
+use imedge_wire::stream_id::StreamId;
 use serde_json::{Map, Value};
 
 use crate::Failure;
@@ -57,7 +58,7 @@ pub fn entries_before(
             ms,
             seq: seq.unwrap_or(u64::MAX),
         }),
-        Ok(StreamId::New) | Err(_) => return Err(Failure::method(INVALID_POSITION)),
+        Err(_) => return Err(Failure::method(INVALID_POSITION)),
     };
     // As the PHP node's XREVRANGE … COUNT 1000: the 1,000 changes at or before the position, of
     // which those the view shows; a call reads no more, however few it shows.
