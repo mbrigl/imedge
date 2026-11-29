@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex};
 
 use imedge_app::management::ChangeStream;
 use imedge_app::peer::{Access, PeerIdentity};
-use imedge_domain::{Change, StreamId, StreamPosition};
+use imedge_domain::{Change, StreamPosition};
 use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
+use imedge_wire::stream_id::StreamId;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -37,6 +38,10 @@ pub const ENTRIES_AT_MOST: usize = 10_000;
 /// them took up to 138 MB; 16 MiB keep an answer to about a quarter of a peer link's frame bound
 /// (`link::FRAME_AT_MOST`). An entry larger than the bound goes out alone.
 pub const BYTES_AT_MOST: usize = 16 * 1024 * 1024;
+
+/// Redis's `$`, the position of the last entry, for the entries still to come after it: the hub
+/// may ask from it, where the compat RPC refuses it.
+const NEW_ENTRIES: &str = "$";
 
 /// The handler of `node.streamDbChanges` for the node `node`.
 pub struct StreamMethods {
@@ -82,10 +87,12 @@ impl StreamMethods {
     /// # Errors
     /// The text of the error the hub gets: a position Redis cannot read, or a failed read.
     pub fn changes_after(&self, position: &str, moves_floor: bool) -> Result<Value, String> {
+        // Redis's XREAD with `$` waits for an entry newer than the last; the PHP node waits 1 ms,
+        // so it finds none.
+        if position == NEW_ENTRIES {
+            return Ok(Value::Null);
+        }
         let entries = match position.parse() {
-            // Redis's XREAD with `$` waits for an entry newer than the last; the PHP node waits
-            // 1 ms, so it finds none.
-            Ok(StreamId::New) => Vec::new(),
             Ok(StreamId::Last) => self.bounded(self.last().map_err(|e| e.to_string())?).0,
             Ok(StreamId::First) | Err(_) => return Err(INVALID_POSITION.to_owned()),
             // As Redis's XREAD, an ID without a sequence number takes the first of its millisecond.
