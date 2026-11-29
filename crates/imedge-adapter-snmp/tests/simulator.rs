@@ -136,40 +136,6 @@ fn get_next_get_bulk_and_walk_read_the_table() {
 }
 
 #[test]
-fn a_probe_tells_a_device_from_an_address_without_one() {
-    let Some(simulator) = Simulator::start("probe") else {
-        return;
-    };
-    let silent = Silent::new();
-    let dir = scratch("probe");
-    let collector = collector(&dir, |s| s.probe_timeout = Duration::from_millis(500));
-    let credential = SnmpCredential::V2c {
-        community: Secret::new(COMMUNITY),
-    };
-    let answers = collector.probe(&[simulator.address, silent.address], &credential);
-    let found: Vec<String> = answers[0]
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|v| v.oid.to_string())
-        .collect();
-    assert_eq!(
-        found,
-        [
-            "1.3.6.1.2.1.1.1.0",
-            "1.3.6.1.2.1.1.2.0",
-            "1.3.6.1.2.1.1.5.0"
-        ]
-    );
-    assert_eq!(
-        answers[1],
-        Err(SnmpError::Timeout {
-            target: silent.address
-        })
-    );
-}
-
-#[test]
 fn a_wrong_credential_is_told_apart_from_silence() {
     let Some(simulator) = Simulator::start("wrong") else {
         return;

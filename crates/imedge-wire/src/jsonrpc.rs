@@ -30,13 +30,18 @@ pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
 /// The target names no node the receiver is or reaches.
 pub const NO_SUCH_TARGET: i64 = -32004;
+/// The call would send a stored credential to an address outside the networks the operator
+/// allows the node. The node's own code, in the range JSON-RPC 2.0 leaves to the implementation,
+/// which the PHP jsonrpc library passes on unchanged; a PHP node has no such networks and never
+/// sends it.
+pub const ADDRESS_NOT_ALLOWED: i64 = -32006;
 
 /// The code of a failed method as the PHP nodes send it, on the local socket and over the peer
 /// link: [`INTERNAL_ERROR`], but positive, since the PHP jsonrpc library, which Icinga Web 2 and
 /// the PHP hub read answers with, refuses -32603 (the maintainer, 2026-11-24;
 /// `docs/backlog/php-error-codes-on-the-wire.md`).
 ///
-/// LICENSE-PENDING(im-edge/node@65f829b): interface — the error code of a failed method.
+/// Mirrors im-edge/node@65f829b: the error code of a failed method.
 pub const METHOD_FAILED: i64 = 32603;
 /// Redis's error for a stream position it cannot read, which the PHP node passes on with
 /// [`METHOD_FAILED`].

@@ -29,6 +29,9 @@ use x509_cert::time::Validity;
 
 use crate::names::{NODE_URI_PREFIX, ROLES_EXTENSION, roles_extension_value};
 
+/// How long a certificate of [`TestCa::issue`] and the CA's own are valid.
+const YEAR: Duration = Duration::from_secs(365 * 24 * 3600);
+
 /// The shape of a node certificate to issue.
 #[derive(Debug, Clone, Default)]
 pub struct Holder {
@@ -101,7 +104,7 @@ impl TestCa {
                 true,
             )],
         };
-        let certificate = build(profile, 1, spki, &key);
+        let certificate = build(profile, 1, YEAR, spki, &key);
         TestCa {
             key,
             name,
@@ -115,11 +118,19 @@ impl TestCa {
         &self.certificate
     }
 
-    /// Issues a certificate of the shape `holder` for a new P-256 key.
+    /// Issues a certificate of the shape `holder` for a new P-256 key, valid for a year.
     ///
     /// # Panics
     /// When the system has no randomness, or the common name is no distinguished name.
     pub fn issue(&self, holder: &Holder) -> Issued {
+        self.issue_valid_for(holder, YEAR)
+    }
+
+    /// Issues a certificate as [`TestCa::issue`] does, valid from now for `validity`.
+    ///
+    /// # Panics
+    /// As [`TestCa::issue`].
+    pub fn issue_valid_for(&self, holder: &Holder, validity: Duration) -> Issued {
         let key = SigningKey::try_generate().expect("randomness");
         let spki = SubjectPublicKeyInfo::from_key(key.verifying_key()).expect("a key");
         let mut names = Vec::new();
@@ -163,7 +174,7 @@ impl TestCa {
         };
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         Issued {
-            certificate: build(profile, serial, spki, &self.key),
+            certificate: build(profile, serial, validity, spki, &self.key),
             key: key
                 .to_pkcs8_pem(LineEnding::LF)
                 .expect("a key")
@@ -208,8 +219,14 @@ fn extension<E: Encode + AssociatedOid>(value: &E, critical: bool) -> Extension 
     }
 }
 
-fn build(profile: Profile, serial: u8, spki: SubjectPublicKeyInfo, key: &SigningKey) -> String {
-    let validity = Validity::from_now(Duration::from_secs(365 * 24 * 3600)).expect("a validity");
+fn build(
+    profile: Profile,
+    serial: u8,
+    validity: Duration,
+    spki: SubjectPublicKeyInfo,
+    key: &SigningKey,
+) -> String {
+    let validity = Validity::from_now(validity).expect("a validity");
     let builder = CertificateBuilder::new(
         profile,
         SerialNumber::new(&[serial]).expect("a serial"),

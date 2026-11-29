@@ -2,10 +2,11 @@
 //! of any CA (ARC-php-hub-rows-in-adapter §4, SEC-mtls-node-identity-roles).
 //!
 //! A node makes its own key, asks a CA for a certificate with a certificate signing request, and
-//! loads the key and the signed certificate to open a peer link. It implements the port
-//! `NodeCertificates` of the application crate (`names`), and builds the mutual TLS of the peer
-//! links, with the identity check of a policy (`tls`). Which CAs a link trusts and which policy it
-//! applies are for the adapter of the mesh, joined in the composition root.
+//! loads the key and the signed certificate to open a peer link. It reads the names of a node
+//! certificate (`names`), and builds the mutual TLS of the peer links, with the identity check of
+//! a policy, whose verifier implements the port `VerifiedPeers` of the application crate (`tls`).
+//! Which CAs a link trusts and which policy it applies are for the adapter of the mesh, joined in
+//! the composition root.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod names;

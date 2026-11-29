@@ -62,59 +62,24 @@ impl FromStr for StreamPosition {
     /// Reads `<ms>-<n>`, or `<ms>` alone as `<ms>-0`, each number a decimal of 64 bits, as Redis
     /// reads a stream ID.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text.parse()? {
-            StreamId::At { ms, seq } => Ok(StreamPosition {
-                ms,
-                seq: seq.unwrap_or(0),
-            }),
-            _ => Err(BadPosition(text.to_owned())),
-        }
-    }
-}
-
-/// A stream position as a reader of a Redis stream names it in a command: the readers of a PHP
-/// node name positions so on the local socket and the peer link. Which of them a command takes,
-/// and the sequence number it fills in for an ID without one, is the command's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StreamId {
-    /// `-`: the lowest position.
-    First,
-    /// `+`: the highest position.
-    Last,
-    /// `$`: the position of the last entry, for the entries still to come after it.
-    New,
-    /// `<ms>-<n>`, or `<ms>` alone, without a sequence number.
-    At { ms: u64, seq: Option<u64> },
-}
-
-impl FromStr for StreamId {
-    type Err = BadPosition;
-
-    /// Reads `-`, `+`, `$`, `<ms>-<n>`, or `<ms>`, each number a decimal of 64 bits, as Redis
-    /// reads a stream ID.
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let bad = || BadPosition(text.to_owned());
+        // `FromStr for StreamId` in crates/imedge-wire/src/stream_id.rs reads a number the same way:
+        // a change of the rule changes both copies.
         let number = |part: &str| -> Result<u64, BadPosition> {
             let part = part.trim_start();
             if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(bad());
+                return Err(BadPosition(text.to_owned()));
             }
-            part.parse().map_err(|_| bad())
+            part.parse().map_err(|_| BadPosition(text.to_owned()))
         };
-        match text {
-            "-" => Ok(StreamId::First),
-            "+" => Ok(StreamId::Last),
-            "$" => Ok(StreamId::New),
-            _ => match text.split_once('-') {
-                Some((ms, seq)) => Ok(StreamId::At {
-                    ms: number(ms)?,
-                    seq: Some(number(seq)?),
-                }),
-                None => Ok(StreamId::At {
-                    ms: number(text)?,
-                    seq: None,
-                }),
-            },
+        match text.split_once('-') {
+            Some((ms, seq)) => Ok(StreamPosition {
+                ms: number(ms)?,
+                seq: number(seq)?,
+            }),
+            None => Ok(StreamPosition {
+                ms: number(text)?,
+                seq: 0,
+            }),
         }
     }
 }
@@ -216,33 +181,6 @@ mod tests {
             "18446744073709551616-0",
         ] {
             assert!(bad.parse::<StreamPosition>().is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_stream_id_names_the_ends_the_new_entries_or_a_position() {
-        assert_eq!("-".parse(), Ok(StreamId::First));
-        assert_eq!("+".parse(), Ok(StreamId::Last));
-        assert_eq!("$".parse(), Ok(StreamId::New));
-        assert_eq!(
-            "05-1".parse(),
-            Ok(StreamId::At {
-                ms: 5,
-                seq: Some(1)
-            })
-        );
-        assert_eq!("5".parse(), Ok(StreamId::At { ms: 5, seq: None }));
-        for bad in [
-            "",
-            " -",
-            "+ ",
-            "x",
-            "5-",
-            "-1",
-            "5-x",
-            "18446744073709551616",
-        ] {
-            assert!(bad.parse::<StreamId>().is_err(), "{bad}");
         }
     }
 

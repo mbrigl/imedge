@@ -6,8 +6,10 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+use imedge_app::text::printable;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -41,6 +43,16 @@ enum Line {
     Deleted { deleted: String },
 }
 
+/// Where [`Inventory::open`] lets go of a path between two calls, so that another process, such
+/// as the service user's, may put a link there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// The temporary copy is removed and not made yet.
+    CopyRemoved,
+    /// The copy is renamed to the inventory, which is not opened for appending yet.
+    Renamed,
+}
+
 /// The inventory of one metric store.
 pub struct Inventory {
     file: File,
@@ -49,10 +61,22 @@ pub struct Inventory {
 
 impl Inventory {
     /// Opens the inventory at `path`, creating it where it does not exist, and rewrites it with
-    /// the files it holds now.
+    /// the files it holds now. It follows no link in place of the file or of its temporary copy:
+    /// the migration runs as root in the store of the service user, which could put one there
+    /// (OPS-edges-switch-one-by-one §2).
     pub fn open(path: &Path) -> io::Result<Self> {
+        Inventory::open_between(path, &mut |_| {})
+    }
+
+    /// [`Inventory::open`], calling `between` at each [`Step`], where another process may act.
+    fn open_between(path: &Path, between: &mut dyn FnMut(Step)) -> io::Result<Self> {
         let mut entries = HashMap::new();
-        match File::open(path) {
+        let nofollow = nix::libc::O_NOFOLLOW;
+        match OpenOptions::new()
+            .read(true)
+            .custom_flags(nofollow)
+            .open(path)
+        {
             Ok(file) => {
                 // No outside input: the node alone writes this file, and rewrites it below with
                 // one line per file of the store, so it holds those and the changes since.
@@ -73,11 +97,7 @@ impl Inventory {
                         // A node that stopped while it wrote leaves a part of its last line;
                         // the file of that line is found again by its name on its next update.
                         Err(e) if number == last => {
-                            eprintln!(
-                                "<4>imedge: {}:{}: a partly written last line is dropped: {e}",
-                                path.display(),
-                                number + 1
-                            );
+                            eprintln!("{}", dropped_warning(path, number + 1, &e));
                             continue;
                         }
                         Err(e) => {
@@ -100,14 +120,27 @@ impl Inventory {
         }
         let compacted = path.with_extension("tmp");
         {
-            let mut out = File::create(&compacted)?;
+            // A copy left behind is removed, a link too, and the new one is made afresh.
+            match fs::remove_file(&compacted) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            between(Step::CopyRemoved);
+            let mut out = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&compacted)?;
             for entry in entries.values() {
                 out.write_all(to_line(&Line::Written(entry.clone()))?.as_bytes())?;
             }
             out.sync_all()?;
         }
         fs::rename(&compacted, path)?;
-        let file = OpenOptions::new().append(true).open(path)?;
+        between(Step::Renamed);
+        let file = OpenOptions::new()
+            .append(true)
+            .custom_flags(nofollow)
+            .open(path)?;
         Ok(Inventory { file, entries })
     }
 
@@ -191,9 +224,36 @@ fn to_line(line: &Line) -> io::Result<String> {
     Ok(text)
 }
 
+/// The warning that the partly written line `number` of the inventory at `path` is dropped. The
+/// migration opens the inventory as root in a store the service user registered, so the path
+/// goes through [`printable`] before it reaches root's terminal.
+fn dropped_warning(path: &Path, number: usize, error: &serde_json::Error) -> String {
+    printable(&format!(
+        "<4>imedge: {}:{number}: a partly written last line is dropped: {error}",
+        path.display()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Review 6 of 2026-11-29, should-fix 1, its "other output in the migration path": the
+    // migration opens the inventory of a store the service user registered, so the warning of a
+    // partly written last line writes the escape sequences of its path out.
+    #[test]
+    fn the_warning_of_a_dropped_line_writes_out_control_characters() {
+        let path = Path::new("/var/lib/imedge/s\u{1b}]52;c;cm0gLXJmIC8K\u{7}\u{9b}2J/inventory");
+        let error = serde_json::from_str::<serde_json::Value>("{\"uuid").unwrap_err();
+        let warning = dropped_warning(path, 3, &error);
+        assert!(
+            warning.starts_with(
+                "<4>imedge: /var/lib/imedge/s\\x1b]52;c;cm0gLXJmIC8K\\x07\\x9b2J/inventory:3: a partly"
+            ),
+            "{warning:?}"
+        );
+        assert!(!warning.chars().any(|c| c.is_control()), "{warning:?}");
+    }
 
     fn entry(n: u8) -> Entry {
         Entry {
@@ -233,6 +293,74 @@ mod tests {
         assert_eq!(Inventory::open(&path).unwrap().len(), 1);
         fs::write(&path, "{broken\n{}\n").unwrap();
         assert!(Inventory::open(&path).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The review of 2026-11-29: the migration opens the inventory as root in the store of the
+    // service user, which could put a link in place of the inventory or of its temporary copy.
+    // The inventory follows neither: it refuses a link in place of itself, and makes its copy
+    // afresh where a link stands, so the file the link names keeps its content.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn the_inventory_follows_no_link_in_place_of_itself_or_its_copy() {
+        let dir =
+            std::env::temp_dir().join(format!("imedge-inventory-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("inventory.jsonl");
+        let elsewhere = dir.join("elsewhere");
+        fs::write(&elsewhere, "kept\n").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, path.with_extension("tmp")).unwrap();
+        let mut inventory = Inventory::open(&path).unwrap();
+        inventory.insert(entry(1)).unwrap();
+        drop(inventory);
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "kept\n");
+        assert_eq!(Inventory::open(&path).unwrap().len(), 1);
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(Inventory::open(&path).is_err());
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "kept\n");
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The re-review of 2026-11-29, finding 8: the service user may put a link in place of the
+    // temporary copy after it was removed, or in place of the inventory after the copy was
+    // renamed to it. The copy is made new, and the inventory opened without following a link,
+    // so the file a link names keeps its content.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn a_link_put_in_place_while_the_inventory_opens_is_not_followed() {
+        let dir =
+            std::env::temp_dir().join(format!("imedge-inventory-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("inventory.jsonl");
+        let elsewhere = dir.join("elsewhere");
+        fs::write(&elsewhere, "kept\n").unwrap();
+        for at in [Step::CopyRemoved, Step::Renamed] {
+            let mut plant = |step| {
+                if step == at {
+                    let link = match step {
+                        Step::CopyRemoved => path.with_extension("tmp"),
+                        Step::Renamed => path.clone(),
+                    };
+                    let _ = fs::remove_file(&link);
+                    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+                }
+            };
+            if let Ok(mut inventory) = Inventory::open_between(&path, &mut plant) {
+                let _ = inventory.insert(entry(1));
+            }
+            assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "kept\n", "{at:?}");
+            let _ = fs::remove_file(path.with_extension("tmp"));
+            let _ = fs::remove_file(&path);
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

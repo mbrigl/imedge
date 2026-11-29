@@ -1,0 +1,252 @@
+//! Paths opened from `/` one directory at a time, none through a link or a `..`. The import and
+//! the migration of a PHP node run as root in directories the service user owns, which could
+//! swap a directory or a file for a link to one of root's while they run; opening each directory
+//! by itself with `O_NOFOLLOW`, and the file below the last one, leads such a link nowhere.
+//!
+//! The Redis dumps read here are loaded by a `redis-server` that the migration runs as the
+//! service user (`migrate_php`), not by root.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+
+use nix::dir::Dir;
+use nix::errno::Errno;
+use nix::fcntl::{AtFlags, OFlag, openat};
+use nix::sys::stat::{Mode, SFlag, fchmod, fstatat, mkdirat};
+
+/// The names of `path`, made absolute, below `/`. A `..` would lead from a directory opened
+/// without following a link to its real parent, wherever that lies, so it is refused.
+pub(crate) fn names(path: &Path) -> Result<Vec<OsString>, String> {
+    let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut names = Vec::new();
+    for component in absolute.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => names.push(name.to_owned()),
+            _ => {
+                return Err(format!(
+                    "{} holds '..'; the migration follows no such path",
+                    path.display()
+                ));
+            }
+        }
+    }
+    if names.is_empty() {
+        return Err(format!("{} names no file", path.display()));
+    }
+    Ok(names)
+}
+
+/// The mode of a directory [`walk_visiting`] makes: its maker's, which others may enter and read.
+const DIRECTORY_MODE: Mode = Mode::from_bits_truncate(0o755);
+
+/// Opens the directories `names` from `/`, each by itself and none through a link, and returns
+/// the last. With `create`, it makes each one missing, of [`DIRECTORY_MODE`]; without, it
+/// returns `None` at the first one missing. It shows `visit` each directory it opened, `/` first, with its path.
+pub(crate) fn walk_visiting(
+    names: &[OsString],
+    create: bool,
+    visit: &mut dyn FnMut(&Path, &OwnedFd) -> Result<(), String>,
+) -> Result<Option<OwnedFd>, String> {
+    let mut dir = OwnedFd::from(File::open("/").map_err(|e| format!("cannot open /: {e}"))?);
+    let mut walked = PathBuf::from("/");
+    visit(&walked, &dir)?;
+    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW;
+    for name in names {
+        walked.push(name);
+        let at = |e: String| format!("{} {e}", walked.display());
+        dir = match openat(
+            &dir,
+            name.as_os_str(),
+            flags | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(next) => next,
+            Err(Errno::ENOENT) if create => {
+                let made = match mkdirat(&dir, name.as_os_str(), DIRECTORY_MODE) {
+                    Ok(()) => true,
+                    Err(Errno::EEXIST) => false,
+                    Err(e) => return Err(at(format!("cannot be made: {e}"))),
+                };
+                let next = open(&dir, name, flags).map_err(at)?;
+                // Whatever the umask, so that the service user can pass through.
+                if made {
+                    fchmod(&next, DIRECTORY_MODE)
+                        .map_err(|e| at(format!("cannot be given its mode: {e}")))?;
+                }
+                next
+            }
+            Err(Errno::ENOENT) => return Ok(None),
+            Err(e) => return Err(at(why(e))),
+        };
+        visit(&walked, &dir)?;
+    }
+    Ok(Some(dir))
+}
+
+/// [`walk_visiting`] without a visit.
+pub(crate) fn walk(names: &[OsString], create: bool) -> Result<Option<OwnedFd>, String> {
+    walk_visiting(names, create, &mut |_, _| Ok(()))
+}
+
+/// Opens the directory of `path` from `/`, each directory on the way by itself and none through
+/// a link, and returns it with the last name of `path`; `None` where a directory on the way is
+/// missing.
+pub(crate) fn find_parent(path: &Path) -> Result<Option<(OwnedFd, OsString)>, String> {
+    let mut names = names(path)?;
+    let name = names.pop().unwrap_or_default();
+    Ok(walk(&names, false)?.map(|dir| (dir, name)))
+}
+
+/// Opens `name` in `dir` with `flags`, and says why not as the end of a sentence that names it.
+pub(crate) fn open(dir: &OwnedFd, name: &OsStr, flags: OFlag) -> Result<OwnedFd, String> {
+    openat(dir, name, flags | OFlag::O_CLOEXEC, Mode::empty()).map_err(why)
+}
+
+/// Why `openat` failed, as the end of a sentence that names the path.
+pub(crate) fn why(e: Errno) -> String {
+    match e {
+        Errno::ELOOP | Errno::ENOTDIR => "is a symbolic link or no directory; the import and the \
+                                          migration follow no link on the way to what they read, \
+                                          write, or give to the service user"
+            .to_owned(),
+        e => format!("cannot be opened: {e}"),
+    }
+}
+
+/// The kind of the entry `name` of `dir`, a link not followed.
+pub(crate) fn kind_at(dir: &OwnedFd, name: &OsStr) -> Result<SFlag, Errno> {
+    fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW)
+        .map(|stat| SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT)
+}
+
+/// Opens the regular file `path` for reading, from `/` and none of it through a link; `None`
+/// where it or a directory on the way does not exist. It refuses a link or a `..` on the way or
+/// in place of the file, an entry that is no regular file, and a file with a second hard link,
+/// which may name a file of root's elsewhere.
+pub(crate) fn read_file(path: &Path) -> io::Result<Option<File>> {
+    let refused = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
+    let Some((dir, name)) = find_parent(path).map_err(refused)? else {
+        return Ok(None);
+    };
+    let refuse = |why: &str| refused(format!("{} {why}", path.display()));
+    // A first look without opening it: a link, a device, or a pipe is never opened.
+    match kind_at(&dir, &name) {
+        Ok(kind) if kind == SFlag::S_IFREG => {}
+        Ok(_) => {
+            return Err(refuse(
+                "is a symbolic link or no regular file; the import and the migration follow no \
+                 link and read nothing but files",
+            ));
+        }
+        Err(Errno::ENOENT) => return Ok(None),
+        Err(e) => return Err(refuse(&format!("cannot be read: {e}"))),
+    }
+    let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_NOCTTY;
+    let file = File::from(open(&dir, &name, flags).map_err(|e| refuse(&e))?);
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(refuse("was replaced while the migration opened it"));
+    }
+    if meta.nlink() != 1 {
+        return Err(refuse(
+            "has a second hard link, which may name a file of root's elsewhere; the import and \
+             the migration read no such file",
+        ));
+    }
+    Ok(Some(file))
+}
+
+/// The names of the entries of the directory `path`, each with its kind, a link not followed,
+/// the directory opened from `/` and none of it through a link; `None` where it or a directory
+/// on the way does not exist.
+pub(crate) fn list(path: &Path) -> io::Result<Option<Vec<(OsString, SFlag)>>> {
+    let refused = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
+    let Some(dir) = walk(&names(path).map_err(refused)?, false).map_err(refused)? else {
+        return Ok(None);
+    };
+    let listing = dir.try_clone()?;
+    let mut listing = Dir::from_fd(listing)?;
+    let mut listed = Vec::new();
+    for entry in listing.iter() {
+        let entry = entry?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name == "." || name == ".." {
+            continue;
+        }
+        let kind = match kind_at(&dir, name) {
+            Ok(kind) => kind,
+            // Removed since the listing.
+            Err(Errno::ENOENT) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        listed.push((name.to_owned(), kind));
+    }
+    Ok(Some(listed))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("imedge-nofollow-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // The re-review of 2026-11-29, finding 1: the service user puts a link to a file of root's,
+    // such as /etc/shadow, in place of a file root reads, or a link to a directory of root's in
+    // place of a directory on the way, or a second hard link. None is read.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn a_read_follows_no_link_on_the_way_or_in_place_of_the_file() {
+        let dir = scratch("read");
+        std::fs::create_dir_all(dir.join("secret")).unwrap();
+        std::fs::write(dir.join("secret/shadow"), "secret").unwrap();
+        std::fs::create_dir_all(dir.join("home/ssl")).unwrap();
+        symlink(dir.join("secret/shadow"), dir.join("home/ssl/key.pem")).unwrap();
+        let why = read_file(&dir.join("home/ssl/key.pem")).unwrap_err();
+        assert!(why.to_string().contains("is a symbolic link"), "{why}");
+        symlink(dir.join("secret"), dir.join("home/trust")).unwrap();
+        let why = read_file(&dir.join("home/trust/shadow")).unwrap_err();
+        assert!(why.to_string().contains("is a symbolic link"), "{why}");
+        let why = list(&dir.join("home/trust")).unwrap_err();
+        assert!(why.to_string().contains("is a symbolic link"), "{why}");
+        std::fs::hard_link(dir.join("secret/shadow"), dir.join("home/ssl/hard.pem")).unwrap();
+        let why = read_file(&dir.join("home/ssl/hard.pem")).unwrap_err();
+        assert!(why.to_string().contains("second hard link"), "{why}");
+        // A plain file is read, a missing one is none, and a listing names links as links.
+        std::fs::write(dir.join("home/ssl/cert.pem"), "cert").unwrap();
+        let mut text = String::new();
+        read_file(&dir.join("home/ssl/cert.pem"))
+            .unwrap()
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "cert");
+        assert!(read_file(&dir.join("home/ssl/none.pem")).unwrap().is_none());
+        assert!(read_file(&dir.join("home/none/x.pem")).unwrap().is_none());
+        let mut listed = list(&dir.join("home/ssl")).unwrap().unwrap();
+        listed.sort();
+        assert_eq!(
+            listed,
+            [
+                (OsString::from("cert.pem"), SFlag::S_IFREG),
+                (OsString::from("hard.pem"), SFlag::S_IFREG),
+                (OsString::from("key.pem"), SFlag::S_IFLNK),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

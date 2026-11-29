@@ -15,7 +15,7 @@
 //! - The program `imedge-contract` runs the suite against a socket (`run`), or records the
 //!   answers of a node into the case files (`record`).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the JSON-RPC methods of the node and their
+//! Mirrors im-edge/node@65f829b: the JSON-RPC methods of the node and their
 //! answers, recorded at a running PHP node.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

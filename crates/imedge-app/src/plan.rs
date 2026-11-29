@@ -211,7 +211,7 @@ pub(crate) mod tests {
     }
 
     fn oid(text: &str) -> Vec<u32> {
-        text.split('.').map(|a| a.parse().unwrap()).collect()
+        imedge_domain::oid::arcs(text).unwrap()
     }
 
     impl Agents {
@@ -284,9 +284,6 @@ pub(crate) mod tests {
                     None => Err(SnmpError::Timeout { target: t.address }),
                 })
                 .collect()
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }

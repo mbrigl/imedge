@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+#
+# Installs the edge node on a host of one of the distributions the specification names: RHEL,
+# Alma Linux, and Rocky Linux 8 and 9 (dnf), Debian 12 and Ubuntu 22.04 and 24.04 (apt), and
+# SUSE Linux Enterprise and openSUSE Leap 15 (zypper). The README's "Installing the node" runs it,
+# and the install job of CI runs it in a container of each (scripts/check-install.sh), so the
+# README and the check cannot drift apart.
+#
+# On the dnf family it first refuses a host where the PHP node's package imedge-node is installed
+# ('rpm -q imedge-node'): its files have the same paths. The switch of the README removes the
+# package in step 5 of 2. before it runs this script.
+#
+# It puts in place, in this order:
+#   1. rrdtool and rrdcached from the distribution's packages, which the node runs for its metric
+#      stores: 'dnf install rrdtool', 'apt-get install rrdtool rrdcached', or
+#      'zypper install rrdtool rrdtool-cached'; it fails when either program is not on the PATH
+#      afterwards;
+#   2. the service user imedge with a group of its name and the home /var/lib/imedge, mode 0750,
+#      where neither exists yet; a host of a PHP node has both, and keeps them as they are; a
+#      group imedge without the user gets the user, and the user without the group gets the group;
+#   3. the directory /etc/imedge, where it does not exist yet;
+#   4. the program /usr/bin/imedge; on the dnf family alone the comparison of the shadow operation
+#      /usr/bin/imedge-shadow-compare and the rollback /usr/sbin/imedge-rollback-php, since the
+#      switch from a PHP node, its rollback, and the comparison run there alone, where the PHP
+#      node's packages exist; with them, on every family, the licence of the repository and its
+#      third-party notices, /usr/share/doc/imedge/LICENSE and THIRD-PARTY-NOTICES.md, which the
+#      MIT License asks to come with copies of the work; Debian and Ubuntu keep a program's
+#      licence in /usr/share/doc/<name>, RHEL and SUSE under /usr/share/licenses, which Debian and
+#      Ubuntu do not use, while all of them keep a program's documents under /usr/share/doc;
+#   5. the unit /usr/lib/systemd/system/imedge.service and the tmpfiles entry
+#      /usr/lib/tmpfiles.d/imedge.conf, at the paths of the PHP node's package, which systemd
+#      reads on every named distribution; an operator's change goes to /etc by 'systemctl edit
+#      imedge' and outlives a new installation;
+#   6. the socket directory /run/imedge, by systemd-tmpfiles from that entry, and a daemon-reload
+#      of systemd where systemd runs (/run/systemd/system exists);
+#   7. ICMP without a capability: where net.ipv4.ping_group_range leaves the gid of the group
+#      imedge out, the file /etc/sysctl.d/60-imedge-ping.conf with the range that covers both the
+#      current one and the gid, or the gid alone where the current range is empty ('1 0', the
+#      kernel's default, which Debian and Ubuntu keep), applied by 'sysctl -p <file>'. It never
+#      narrows a range, and writes nothing where the range admits the gid already.
+#
+# Usage, as root, from a copy of this repository:
+#     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply]
+#
+#   --release          the directory of the release binaries
+#                      (target/<arch>-unknown-linux-musl/release, <arch> of uname -m)
+#   --dest             the directory the files go below instead of /, for
+#                      scripts/test-check-install.sh; systemd-tmpfiles gets it as --root; the
+#                      package manager, rpm, useradd, groupadd, chown, sysctl, and systemctl still
+#                      run as found on the PATH, where that test puts stand-ins
+#   --no-sysctl-apply  writes the sysctl file of step 7 but applies it not, for a container,
+#                      whose /proc/sys is read-only (scripts/check-install.sh)
+#
+# Exit code 0 once everything is in place, 1 when a step fails, 2 on an unknown argument.
+
+set -euo pipefail
+
+usage="packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply]"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+release="$here/../target/$(uname -m)-unknown-linux-musl/release"
+dest="" apply_sysctl=1
+while (($#)); do
+  case "$1" in
+    --release) (($# >= 2)) || { echo "install.sh: '--release' needs a directory — usage: $usage" >&2; exit 2; }
+      release="$2"; shift 2 ;;
+    --dest) (($# >= 2)) || { echo "install.sh: '--dest' needs a directory — usage: $usage" >&2; exit 2; }
+      dest="$2"; shift 2 ;;
+    --no-sysctl-apply) apply_sysctl=0; shift ;;
+    *) echo "install.sh: unknown argument '$1' — usage: $usage" >&2; exit 2 ;;
+  esac
+done
+
+fail() { echo "install.sh: $*" >&2; exit 1; }
+
+for bin in imedge imedge-shadow-compare; do
+  [[ -f "$release/$bin" ]] || fail "no release binary $release/$bin — build it first (README, Build, Test & Run)"
+done
+
+# 1. rrdtool and rrdcached.
+if command -v dnf > /dev/null; then
+  family=dnf
+  if rpm -q imedge-node > /dev/null 2>&1; then
+    fail "the PHP node's package imedge-node is installed, whose files have the same paths; remove it first (README, Switching an edge node from PHP to Rust, 2., step 5)"
+  fi
+  dnf -y install rrdtool
+elif command -v apt-get > /dev/null; then
+  family=apt
+  apt-get update -q
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends rrdtool rrdcached
+elif command -v zypper > /dev/null; then
+  family=zypper
+  zypper --non-interactive install rrdtool rrdtool-cached
+else
+  fail "found neither dnf, apt-get, nor zypper; install rrdtool and rrdcached by hand and the rest as this script does"
+fi
+for program in rrdtool rrdcached; do
+  command -v "$program" > /dev/null || fail "the packages of $family put no $program on the PATH"
+done
+
+# 2. The service user and its home.
+if ! id imedge > /dev/null 2>&1; then
+  nologin=/sbin/nologin
+  [[ -x /usr/sbin/nologin ]] && nologin=/usr/sbin/nologin
+  if getent group imedge > /dev/null; then
+    useradd -r -g imedge -d /var/lib/imedge -s "$nologin" imedge
+  else
+    useradd -r -U -d /var/lib/imedge -s "$nologin" imedge
+  fi
+elif ! getent group imedge > /dev/null; then
+  groupadd -r imedge
+fi
+if [[ ! -d "$dest/var/lib/imedge" ]]; then
+  install -d -m 0750 "$dest/var/lib/imedge"
+  chown imedge:imedge "$dest/var/lib/imedge"
+fi
+
+# 3. The directory of the configuration.
+[[ -d "$dest/etc/imedge" ]] || install -d -m 0755 "$dest/etc/imedge"
+
+# 4. The programs, and the licence that comes with them.
+install -D -m 0755 "$release/imedge" "$dest/usr/bin/imedge"
+install -D -m 0644 "$here/../LICENSE" "$dest/usr/share/doc/imedge/LICENSE"
+install -D -m 0644 "$here/../THIRD-PARTY-NOTICES.md" "$dest/usr/share/doc/imedge/THIRD-PARTY-NOTICES.md"
+if [[ "$family" == dnf ]]; then
+  install -D -m 0755 "$release/imedge-shadow-compare" "$dest/usr/bin/imedge-shadow-compare"
+  install -D -m 0755 "$here/imedge-rollback-php.sh" "$dest/usr/sbin/imedge-rollback-php"
+fi
+
+# 5. The unit and the tmpfiles entry.
+install -D -m 0644 "$here/imedge.service" "$dest/usr/lib/systemd/system/imedge.service"
+install -D -m 0644 "$here/imedge.tmpfiles" "$dest/usr/lib/tmpfiles.d/imedge.conf"
+
+# 6. The socket directory, and systemd told of the unit.
+if [[ -n "$dest" ]]; then
+  systemd-tmpfiles --root "$dest" --create --prefix /run/imedge
+else
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf
+fi
+if [[ -d "$dest/run/systemd/system" ]]; then
+  systemctl daemon-reload
+fi
+
+# 7. The group admitted to unprivileged ICMP sockets.
+gid="$(getent group imedge | cut -d: -f3)"
+[[ "$gid" =~ ^[0-9]+$ ]] || fail "found no gid of the group imedge"
+read -r low high < <(sysctl -n net.ipv4.ping_group_range) \
+  || fail "cannot read net.ipv4.ping_group_range"
+[[ "$low" =~ ^[0-9]+$ && "$high" =~ ^[0-9]+$ ]] \
+  || fail "net.ipv4.ping_group_range is '$low $high', not two numbers"
+if ((low <= gid && gid <= high)); then
+  echo "install.sh: net.ipv4.ping_group_range '$low $high' admits the group imedge ($gid)"
+else
+  if ((low > high)); then
+    low=$gid high=$gid
+  else
+    if ((gid < low)); then low=$gid; fi
+    if ((gid > high)); then high=$gid; fi
+  fi
+  sysctl_file="$dest/etc/sysctl.d/60-imedge-ping.conf"
+  install -d -m 0755 "$dest/etc/sysctl.d"
+  printf '%s\n' "# Written by packaging/install.sh of the IMEdge node: admits the group imedge ($gid) to" \
+    "# unprivileged ICMP sockets, keeping every group the range admitted before." \
+    "net.ipv4.ping_group_range = $low $high" > "$sysctl_file"
+  chmod 0644 "$sysctl_file"
+  if ((apply_sysctl)); then
+    sysctl -p "$sysctl_file"
+  fi
+  echo "install.sh: net.ipv4.ping_group_range '$low $high' from $sysctl_file"
+fi
+echo "install.sh: the node is installed ($family); write its configuration with imedge init or imedge import-php"

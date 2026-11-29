@@ -145,8 +145,6 @@ fn no_credential_reaches_a_log() {
             }
         }
     }
-    let probe = collector.probe(&[agent, silent.address], &targets[1].credential);
-    text.push_str(&format!("{probe:?}\n"));
     text.push_str(&format!("{targets:?}\n"));
 
     let traced = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();

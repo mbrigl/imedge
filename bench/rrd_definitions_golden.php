@@ -12,7 +12,7 @@
  * prints, for each measurement, the data sources and archives as `RrdInfo` holds them, the texts,
  * the UUIDs, and the definition of each archive.
  *
- * LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the classes of the metrics
+ * Mirrors im-edge/metrics-feature@46e7280: the classes of the metrics
  * feature this script calls, and the namespace of its UUIDs; it copies no code of them.
  */
 

@@ -4,10 +4,11 @@
 //! and 3DES with a short hash the key extension of Reeder runs the expansion of a megabyte again
 //! per step. The client cache (`clients`) keeps the client, so that this happens once per target.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use async_snmp::MasterKeys;
 use imedge_app::snmp::{AuthProtocol, PrivProtocol, Secret, Security};
+use imedge_app::sync::lock;
 use tokio::sync::OnceCell;
 
 use crate::convert;
@@ -53,7 +54,7 @@ impl KeyCache {
             ),
         };
         let cell = {
-            let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut cells = lock(&self.cells);
             if cells.len() >= CAPACITY && !cells.contains_key(&key) {
                 cells.clear();
             }

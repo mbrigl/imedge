@@ -18,8 +18,8 @@
 
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use imedge_app::clock::now_ms;
 use imedge_app::ports::StateStore;
 use imedge_domain::{
     Change, ChangeAction, FieldValue, Fields, InventoryRecord, RecordUpdate, StreamPosition,
@@ -76,6 +76,24 @@ impl RedbStateStore {
             std::fs::create_dir_all(parent)?;
         }
         let db = Database::create(path).map_err(|e| failed(path.display(), e))?;
+        Self::init(db, path)
+    }
+
+    /// Opens the store in `file`, which is empty or holds one, as `path` names it: for a caller
+    /// that opened the file itself, such as one that follows no link to it.
+    ///
+    /// # Errors
+    /// When the file holds no store, or another process holds it.
+    pub fn open_file(file: std::fs::File, path: &Path) -> io::Result<Self> {
+        let db = redb::Builder::new()
+            .create_file(file)
+            .map_err(|e| failed(path.display(), e))?;
+        Self::init(db, path)
+    }
+
+    /// Creates the tables of the store `db` in the file `path` where it lacks them, and checks
+    /// its format.
+    fn init(db: Database, path: &Path) -> io::Result<Self> {
         let txn = db.begin_write().map_err(io_error)?;
         {
             txn.open_table(RECORDS).map_err(io_error)?;
@@ -111,7 +129,8 @@ impl RedbStateStore {
     }
 
     /// The store keeping at most about `entries` entries of the stream instead of
-    /// [`MAX_ENTRIES`].
+    /// [`MAX_ENTRIES`]; a hook for tests, which only the feature `testing` brings.
+    #[cfg(feature = "testing")]
     #[must_use]
     pub fn keeping(mut self, entries: u64) -> Self {
         self.keep = entries;
@@ -588,12 +607,6 @@ fn ceiling() -> StreamPosition {
         ms: now_ms().saturating_add(FLOOR_AHEAD_MS),
         seq: 0,
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The key of a record in the table `records`: the target, the record type, the scenario, and

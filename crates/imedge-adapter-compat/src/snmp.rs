@@ -9,22 +9,24 @@
 //! node, it asks only an address that is one of its targets, with that target's own credential,
 //! so that no caller has it send a stored credential elsewhere.
 //!
-//! LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the methods of the namespace `snmp`,
+//! Mirrors im-edge/snmp-feature@e264775: the methods of the namespace `snmp`,
 //! their parameters, the form of their answers and errors, and the names of the PHP node's
 //! scenarios, as the compatibility contract recorded them.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use imedge_app::discovery::{Discovery, From, JobStatus};
+use imedge_app::discovery::{Discovery, DiscoveryError, From, JobStatus};
 use imedge_app::inventory::Health;
 use imedge_app::peer::Access;
 use imedge_app::ports::SweepState;
 use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
 use imedge_domain::scenario::Conversion;
-use imedge_domain::{Request, Scenario, StreamId, StreamPosition};
-use imedge_wire::jsonrpc::INVALID_POSITION;
+use imedge_domain::{Request, Scenario, StreamPosition};
+use imedge_wire::answer::{json_size, within};
+use imedge_wire::jsonrpc::{ADDRESS_NOT_ALLOWED, INVALID_POSITION};
+use imedge_wire::stream_id::StreamId;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -170,11 +172,12 @@ pub const DISCOVERY: &[&str] = &[
     "snmp.deleteDiscoveryJobResults",
 ];
 
-/// A method of discovery.
+/// A method of discovery, handing a line for the log, such as that an answer was cut, to `log`.
 pub fn discovery_method(
     discovery: &Discovery,
     method: &str,
     params: &Value,
+    log: &dyn Fn(&str),
 ) -> Result<Value, Failure> {
     let p = Params(params);
     let job = || -> Result<u32, Failure> {
@@ -188,13 +191,16 @@ pub fn discovery_method(
             let credential = p.uuid(0, "credentialUuid")?;
             let generator = p.text(1, "generatorClass")?;
             let seed = match p.get(2, "settings").and_then(|s| s.get("seed")) {
-                Some(Value::String(seed)) => seed.clone(),
+                Some(Value::String(seed)) => seed.as_str(),
                 Some(_) => return Err(Failure::method("Seed must be a string")),
                 None => return Err(Failure::method("Setting 'seed' is required")),
             };
             let id = discovery
-                .scan(credential, &generator, &seed)
-                .map_err(|e| Failure::method(e.to_string()))?;
+                .scan(credential, &generator, seed)
+                .map_err(|e| match e {
+                    DiscoveryError::NotAllowed => not_allowed(e.to_string()),
+                    other => Failure::method(other.to_string()),
+                })?;
             Ok(json!(id))
         }
         "snmp.getDiscoveryJobs" => Ok(Value::Object(
@@ -204,20 +210,13 @@ pub fn discovery_method(
                 .map(|(id, status)| (id.to_string(), job_status(&status)))
                 .collect(),
         )),
-        "snmp.getDiscoveryJobResults" => Ok(Value::Object(
-            discovery
-                .results(job()?)
-                .into_iter()
-                .map(|c| {
-                    let candidate = json!({
-                        "label": c.label,
-                        "peer": c.peer,
-                        "credential": c.credential.to_string(),
-                    });
-                    (c.peer, candidate)
-                })
-                .collect(),
-        )),
+        "snmp.getDiscoveryJobResults" => {
+            let (results, cut) = job_results(discovery, job()?);
+            if let Some(line) = cut {
+                log(&line);
+            }
+            Ok(results)
+        }
         "snmp.streamDiscoveryJobResults" => {
             let id = job()?;
             let block = p.get(1, "blockMs").and_then(Value::as_u64).unwrap_or(0);
@@ -229,7 +228,7 @@ pub fn discovery_method(
                     ms,
                     seq: seq.unwrap_or(0),
                 }),
-                Ok(StreamId::First | StreamId::New) | Err(_) => {
+                Ok(StreamId::First) | Err(_) => {
                     return Err(Failure::method(INVALID_POSITION));
                 }
             };
@@ -263,6 +262,38 @@ pub fn discovery_method(
         }
         _ => Err(crate::metrics::no_such_method(method)),
     }
+}
+
+/// The candidates of the job `id` by address, up to the one that would take the JSON of the
+/// answer past `BYTES_AT_MOST`, but at least one, and the line that tells the log the answer was
+/// cut, once for each job. The PHP protocol has no continuation of this answer, and the stream of
+/// a job keeps only its last 1,000 candidates, so a client of a job this large sees the first of
+/// its candidates.
+fn job_results(discovery: &Discovery, id: u32) -> (Value, Option<String>) {
+    let candidates = discovery.results(id);
+    let all = candidates.len();
+    let sized = candidates.into_iter().map(|c| {
+        let candidate = json!({
+            "label": c.label,
+            "peer": c.peer,
+            "credential": c.credential.to_string(),
+        });
+        // A member of the object: its name, its colon, and its value.
+        let bytes = json_size(&Value::String(c.peer.clone()))
+            .saturating_add(1)
+            .saturating_add(json_size(&candidate));
+        (bytes, (c.peer, candidate))
+    });
+    // The answer `{...}`: its braces.
+    let (held, _) = within(2, sized);
+    let cut = (held.len() < all && discovery.first_cut(id)).then(|| {
+        format!(
+            "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at the \
+             bound of an answer: it holds the first {} of {all} candidates, by address",
+            held.len()
+        )
+    });
+    (Value::Object(held.into_iter().collect()), cut)
 }
 
 /// A discovery job as the PHP node lists it.
@@ -339,7 +370,7 @@ pub fn method(snmp: &SnmpManagement, method: &str, params: &Value) -> Result<Val
             let (bindings, took) = snmp
                 .walk(credential, address, oid, after, limit)
                 .map_err(failed)?;
-            Ok(response(address, &bindings, took))
+            Ok(page(address, &bindings, took))
         }
         _ => Err(crate::metrics::no_such_method(method)),
     }
@@ -354,13 +385,23 @@ fn health_name(health: Health) -> &'static str {
 }
 
 /// The failure of a call as the PHP node words it: a target that does not answer as the
-/// timeout of its request.
+/// timeout of its request. An address outside the allowed networks, which the PHP node does not
+/// know, is refused with the node's own code.
 fn failed(error: SnmpManagementError) -> Failure {
     match error {
         SnmpManagementError::Snmp(SnmpError::Timeout { .. }) => {
             Failure::method(format!("Timeout for request id={}", request_id()))
         }
+        refused @ SnmpManagementError::NotAllowed(_) => not_allowed(refused.to_string()),
         other => Failure::method(other.to_string()),
+    }
+}
+
+/// The refusal of a call that would send a stored credential outside the allowed networks.
+fn not_allowed(reason: String) -> Failure {
+    Failure {
+        code: ADDRESS_NOT_ALLOWED,
+        message: reason,
     }
 }
 
@@ -426,13 +467,29 @@ fn property_type(conversion: &Conversion) -> &'static str {
 
 /// The answer of a request in the PHP node's form of an SNMP response.
 fn response(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
-    let bindings: Vec<Value> = bindings
-        .iter()
-        .map(|b| {
-            let (kind, value) = typed(&b.value);
-            json!([b.oid.to_string(), {"type": kind, "value": value}])
-        })
-        .collect();
+    envelope(address, bindings.iter().map(binding).collect(), took)
+}
+
+/// A page of a walk in the PHP node's form of an SNMP response: the bindings of `bindings` up to
+/// the one that would take the JSON of the answer past `BYTES_AT_MOST`, but at least one. The
+/// client asks for the next page after the last OID of this one, as after a page of `limit`
+/// bindings, so a page that ends by its size holds fewer.
+fn page(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
+    let mut answer = envelope(address, Vec::new(), took);
+    let sized = bindings.iter().map(binding).map(|b| (json_size(&b), b));
+    let (held, _) = within(json_size(&answer), sized);
+    answer["result"]["varBinds"] = Value::Array(held);
+    answer
+}
+
+/// A binding as the PHP node writes it, its OID and its typed value.
+fn binding(binding: &VarBind) -> Value {
+    let (kind, value) = typed(&binding.value);
+    json!([binding.oid.to_string(), {"type": kind, "value": value}])
+}
+
+/// The PHP node's form of an SNMP response, of the bindings `bindings`.
+fn envelope(address: SocketAddr, bindings: Vec<Value>, took: Duration) -> Value {
     json!({
         "duration": u64::try_from(took.as_nanos()).unwrap_or(u64::MAX),
         "result": {
@@ -572,6 +629,7 @@ mod tests {
             &discovery,
             "snmp.streamDiscoveryJobResults",
             &json!([1, 0, "$"]),
+            &|_| {},
         )
         .unwrap_err();
         assert_eq!(
@@ -580,6 +638,92 @@ mod tests {
                 code: METHOD_FAILED,
                 message: INVALID_POSITION.to_owned(),
             }
+        );
+    }
+
+    /// A discovery port whose sweep hears each address of its seed at once, with a sysName and a
+    /// sysDescr of 300 control bytes.
+    struct Heavy;
+
+    struct Done;
+
+    impl Sweep for Done {
+        fn id(&self) -> u32 {
+            7
+        }
+        fn progress(&self) -> imedge_app::ports::SweepProgress {
+            imedge_app::ports::SweepProgress {
+                state: SweepState::Finished,
+                started_ms: None,
+                ended_ms: None,
+                duration_ms: 0,
+                sent: 0,
+                bytes: 0,
+            }
+        }
+        fn stop(&self) -> bool {
+            false
+        }
+    }
+
+    impl DiscoveryPort for Heavy {
+        fn sweep(
+            &self,
+            _: &Secret,
+            addresses: Box<dyn Iterator<Item = SweepAddress> + Send>,
+            pacing: Pacing,
+            answered: Answered,
+        ) -> io::Result<Arc<dyn Sweep>> {
+            for address in addresses.filter_map(Result::ok).flatten() {
+                let answer = [[1, 3, 6, 1, 2, 1, 1, 5, 0], [1, 3, 6, 1, 2, 1, 1, 1, 0]]
+                    .map(|arcs| VarBind {
+                        oid: Oid::new(arcs.to_vec()),
+                        value: SnmpValue::OctetString(vec![1; 300]),
+                    })
+                    .into();
+                answered(SocketAddr::new(address, pacing.port), answer);
+            }
+            Ok(Arc::new(Done))
+        }
+    }
+
+    // Ticket 16 of revision-2026-11-28, criterion 1, the log: the answer of a job whose results
+    // take more than the bound is cut, and the line that says so is told once for the job,
+    // however often the method is asked; the socket test holds the answer to the bound.
+    // Verifies: API-icinga-via-compat-adapter
+    #[test]
+    fn a_cut_answer_of_the_results_of_a_job_is_told_once() {
+        let known = Arc::new(KnownTargets::new(Arc::new(Empty), Identities::default()));
+        let credential = Uuid::from_u128(1);
+        known.set_credentials(vec![imedge_app::targets::NamedCredential {
+            uuid: credential,
+            name: "public".into(),
+            credential: Arc::new(imedge_app::snmp::SnmpCredential::V2c {
+                community: Secret::new("public"),
+            }),
+        }]);
+        let discovery = Discovery::new(Arc::new(Heavy), known, PHP_PACING);
+        let id = discovery
+            .scan(
+                credential,
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                "10.0.0-23.0-255",
+            )
+            .unwrap();
+        let mut told = Vec::new();
+        for _ in 0..5 {
+            let (results, cut) = job_results(&discovery, id);
+            let held = results.as_object().unwrap().len();
+            assert!(held > 0 && held < 6_144, "{held} candidates");
+            told.extend(cut);
+        }
+        let held = job_results(&discovery, id).0.as_object().unwrap().len();
+        assert_eq!(
+            told,
+            [format!(
+                "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at \
+                 the bound of an answer: it holds the first {held} of 6144 candidates, by address"
+            )]
         );
     }
 

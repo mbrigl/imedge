@@ -1,4 +1,4 @@
-# LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, home, and socket path of
+# Mirrors im-edge/node@65f829b: service name, user, home, and socket path of
 # the PHP node's package, kept for the switch of a site. No file of it is copied.
 [Unit]
 Description=IMEdge node
@@ -12,6 +12,17 @@ NotifyAccess=main
 ExecStart=/usr/bin/imedge run --config /etc/imedge/node.toml
 User=imedge
 Group=imedge
+# ICMP: the node opens an unprivileged ICMP socket, which net.ipv4.ping_group_range admits for the
+# group imedge; packaging/install.sh widens the range where it leaves the group out, so the unit
+# grants no capability (README, Installing the node).
+# Hardening: the node and the rrdcached and rrdtool it starts gain no privilege by exec, see /usr,
+# /boot, and /etc read-only, and get a /tmp of their own. The node writes its state store, pki,
+# socket, and metric stores as it runs, by default below /var/lib/imedge and /run/imedge, and
+# nothing below /usr or /etc. ProtectSystem=strict and ProtectHome= are left out: the metric
+# stores lie where the operator puts them, so they would need ReadWritePaths= of each host.
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
 SyslogIdentifier=imedge
 TimeoutStopSec=30
 # The node starts an rrdcached for each metric store and stops it as it stops; should the node

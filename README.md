@@ -73,8 +73,12 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   `cargo deny check`
 - **Run:** `cargo run -p imedge-node -- run --config <file>`; a configuration comes from
   `imedge init` or `imedge import-php`
-- **Package:** `packaging/build-rpm.sh x86_64` or `packaging/build-rpm.sh aarch64` builds the RPM
-  into `target/rpm/`
+- **Release binaries:** `cargo build --release --locked --target <arch>-unknown-linux-musl` with
+  `-p imedge-node --bin imedge` and with `-p imedge-adapter-php-hub --bin imedge-shadow-compare`,
+  `<arch>` being `x86_64` or `aarch64`, into `target/<arch>-unknown-linux-musl/release/`. The C
+  code of ring needs a compiler for the target: `musl-gcc` (musl-tools) for x86_64, and
+  `CC_aarch64_unknown_linux_musl=clang` for aarch64. No package carries the binaries:
+  [Installing the node](#installing-the-node) puts them in place
 - **Benchmark:** `scripts/bench-baseline.sh` measures the baseline of the PHP node, every figure of
   Q-1, inside the Dev Container: two runs back to back on one boot of the host, compared figure by
   figure, in about 3–4 hours and with about 930 GiB free under `/var/tmp`.
@@ -84,8 +88,9 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 ## Usage
 
 The program `imedge` runs the node as the service `imedge`, configured by one TOML file,
-`/etc/imedge/node.toml`. The RPM creates that file with a new UUID on its first installation,
-unless the configuration of a PHP node is present. Then the operator imports it:
+`/etc/imedge/node.toml`. On a new host the operator writes that file with a new UUID,
+`imedge init --output /etc/imedge/node.toml`. Where the configuration of a PHP node is present,
+the operator imports it:
 
 ```console
 $ imedge import-php --home /var/lib/imedge --output /etc/imedge/node.toml
@@ -100,11 +105,110 @@ would hold the inventory's database credentials is refused. `--output` writes a 
 by the group `imedge` of the service; `--group` names another. `imedge run` reports readiness to
 systemd and stops on SIGTERM.
 
+### Installing the node
+
+No package installs the node. It runs on the distributions of the specification's constraints,
+with systemd, on x86_64 and aarch64: RHEL, Alma Linux, and Rocky Linux 8 and 9, Debian 12,
+Ubuntu 22.04 and 24.04, and SUSE Linux Enterprise and openSUSE Leap 15. The binaries are static,
+so only the installation differs between them. As root on the host, in a copy of this repository
+with the two release binaries of [Build, Test & Run](#build-test--run) built for the host's
+architecture, the operator runs [`packaging/install.sh`](packaging/install.sh):
+
+```console
+# packaging/install.sh
+```
+
+On RHEL, Alma Linux, and Rocky Linux it refuses a host where the PHP node's package
+`imedge-node` is installed, whose files have the same paths; the switch removes that package
+first. It installs, and its header says each step:
+
+- `rrdtool` and `rrdcached` of the system, which the node runs for its metric stores:
+  - RHEL, Alma Linux, Rocky Linux: `dnf install rrdtool`;
+  - Debian, Ubuntu: `apt-get install rrdtool rrdcached`; that package enables a system-wide
+    `rrdcached` service the node does not use, and `systemctl disable --now rrdcached` stops it;
+  - SUSE Linux Enterprise, openSUSE Leap: `zypper install rrdtool rrdtool-cached`;
+- the service user `imedge`, its group, and its home `/var/lib/imedge`, on a new host; a host of a
+  PHP node has them, and they stay as they are; a group `imedge` without the user gets the user,
+  and the user without the group gets the group;
+- the directory `/etc/imedge`, and the program `/usr/bin/imedge`;
+- with the programs, on every distribution, the repository's MIT [`LICENSE`](LICENSE) and its
+  [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), as the MIT License asks of a copy of the
+  work, in `/usr/share/doc/imedge`: Debian and Ubuntu keep a program's licence there, RHEL and SUSE
+  under `/usr/share/licenses`, which Debian and Ubuntu do not use, while all of them keep a
+  program's documents under `/usr/share/doc`;
+- on RHEL, Alma Linux, and Rocky Linux alone, the comparison of the shadow operation
+  `/usr/bin/imedge-shadow-compare` and the rollback `/usr/sbin/imedge-rollback-php`: the switch
+  from a PHP node, its rollback, and the comparison run there alone, where the PHP node's packages
+  exist;
+- the service `imedge`, `/usr/lib/systemd/system/imedge.service`, and the tmpfiles entry of its
+  socket directory `/run/imedge`, `/usr/lib/tmpfiles.d/imedge.conf`, which it creates;
+- where `net.ipv4.ping_group_range` leaves the group `imedge` out, the file
+  `/etc/sysctl.d/60-imedge-ping.conf`, which admits it, applied at once (see ICMP below).
+
+The install job of CI runs the script in a container of each distribution, on x86_64, and checks
+the unit, the tmpfiles entry, the ICMP range, `imedge --version`, `imedge init` as the service
+user, and the licence ([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux
+Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux.
+
+The unit and the tmpfiles entry go under `/usr/lib` on every distribution. systemd reads both
+directories on each of them, and `/usr/lib` is where the PHP node's package `imedge-node` puts the
+same files. The program, the service, and the tmpfiles entry carry that package's names and paths,
+so the two never share a host: the PHP node's package goes first. The same paths keep the link of
+`systemctl enable` valid for either node, and in a rollback the PHP node's package replaces these
+files in place, as rpm replaces a file no package owns; a unit of the Rust node under `/etc` would
+hide the PHP node's after a rollback. `/etc` stays the operator's: `systemctl edit imedge` writes
+a drop-in there, which outlives a new installation.
+
+The unit hardens the service: `NoNewPrivileges=yes`, so neither the node nor the `rrdcached` and
+`rrdtool` it starts gain a privilege by running a program; `ProtectSystem=full`, so `/usr`,
+`/boot`, and `/etc` are read-only to them; and `PrivateTmp=yes`. The node writes its state store,
+`pki`, socket, and metric stores, by default below `/var/lib/imedge` and `/run/imedge`; a path of
+the configuration below `/usr` or `/etc` is read-only to it. The unit sets no
+`ProtectSystem=strict` and no `ProtectHome=`, since a metric store lies wherever the operator puts
+it.
+
+**ICMP.** The ICMP collector opens an unprivileged ICMP socket, which the kernel grants to the
+groups of `net.ipv4.ping_group_range`, so the unit grants no capability. The range differs by
+distribution; `sysctl net.ipv4.ping_group_range` shows it:
+
+- RHEL, Alma Linux, and Rocky Linux 9: `0 2147483647` from systemd's `50-default.conf`, which
+  admits every group;
+- RHEL, Alma Linux, and Rocky Linux 8: their systemd ships the same setting in later minor
+  releases; the range may be empty before;
+- openSUSE Leap 15 and SUSE Linux Enterprise 15: `0 2147483647` from `aaa_base`;
+- Debian 12, Ubuntu 22.04 and 24.04: the kernel's empty range `1 0`, whose systemd ships no such
+  setting.
+
+Where the range leaves the group's id (`getent group imedge`) out, `install.sh` writes
+`/etc/sysctl.d/60-imedge-ping.conf` and applies it with `sysctl -p`. The file holds the group's
+id alone where the range is empty, and otherwise the one range that covers the old range and the
+id, since the setting is a single range: it never narrows a range, and the groups between the old
+range and the id are admitted too. A file of `/etc/sysctl.d` that sorts after it and sets the
+range again wins at the next boot.
+
+An operator who wants the raw socket instead grants the capability with `systemctl edit imedge`:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_RAW
+```
+
+The node then holds `CAP_NET_RAW`, and so does each `rrdcached` and `rrdtool` it starts, since
+ambient capabilities pass to the programs a process runs. With it, they may read every ICMP packet
+the host receives and send any ICMP packet; the unprivileged socket sends echo requests alone and
+sees only their replies. The sysctl file may then go.
+
 ### Switching an edge node from PHP to Rust
 
 Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each
 with its own rollback ([OPS-edges-switch-one-by-one](docs/adr/OPS-edges-switch-one-by-one.md)).
 The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
+
+The switch, the shadow operation's comparison, and the rollback run on RHEL, Alma Linux, and Rocky
+Linux 8 and 9 alone. They rest on the PHP node's packages, which exist for these distributions
+alone: the switch records and removes them with `rpm` and `dnf`, and the rollback installs them
+again with `dnf`. On the other distributions the node is installed new
+([Installing the node](#installing-the-node)), with no PHP node to switch from.
 
 **Known limits of step 1** that an operator meets:
 
@@ -119,7 +223,21 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
 - A call the hub relays for another node is checked against the hub's certificate, not the
   caller's ([backlog](docs/backlog/forwarded-call-checked-against-the-relay.md)); only the node's
   own hub, the peers of `[mesh.peers]`, changes a metric store over a link
-  ([backlog](docs/backlog/store-changes-by-the-own-hub.md)).
+  ([backlog](docs/backlog/store-changes-by-the-own-hub.md)). Whoever reaches the hub can thus
+  have the node send a credential it holds to an address of the caller's choice, through a
+  discovery job, a walk, or a target. Name the networks the devices live in, and the node sends a
+  stored credential only inside them:
+
+  ```toml
+  [snmp]
+  allowed-networks = ["10.0.0.0/8", "2001:db8::/32"]
+  ```
+
+  A discovery job then sweeps only the addresses of its seed inside them, and is refused when
+  none is; a walk or a scenario of an address outside is refused with the error -32006; a target
+  outside is held but not polled. Each refusal goes to the journal with the method and the link
+  it came over. Without the setting the node behaves as the PHP node and warns once at start;
+  the import and the migration of a PHP node write none.
 - The PHP hub of the analysed commits ships no credential once its database has migration 15
   ([backlog](docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md)), for PHP and Rust
   nodes alike.
@@ -131,8 +249,9 @@ The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
 **1. Shadow operation.** A Rust edge node polls the devices of a PHP edge node beside it, into a
 metric store of its own, and a daily comparison holds both against each other:
 
-1. Install the RPM on a host of its own beside the PHP edge node; the package conflicts with the
-   PHP node's. Write a configuration with `imedge init --output /etc/imedge/node.toml`, and add a
+1. Install the node on a host of its own beside the PHP edge node
+   ([Installing the node](#installing-the-node)); it takes the PHP node's program and service
+   names. Write a configuration with `imedge init --output /etc/imedge/node.toml`, and add a
    metric store, `[metric-stores."/var/lib/imedge/metrics"]` with a `name` and a new `uuid`, and
    `[snmp] php-scenarios = true`, so that the node polls the scenarios the PHP node polls.
 2. Have the hub's CA sign the node's certificate: `imedge csr` on the node, `imedge sign` with
@@ -171,12 +290,14 @@ metric store of its own, and a daily comparison holds both against each other:
 
 1. Note the hub's node UUID: `imedge rpc --command node.getUuid` on the hub.
 2. Keep Redis installed: the migration loads the PHP node's Redis dumps with `redis-server`, and
-   the Rust node's package does not require it, so `dnf mark install redis` (dnf 4) or
-   `dnf mark user redis` (dnf 5) before the swap keeps it when the PHP node's package goes. Newer
-   Fedora and RHEL 10 ship `valkey` instead of `redis`; mark the package that provides the
-   server there, and pass `--redis-server /usr/bin/valkey-server` to the migration where no
-   `redis-server` is on the `PATH`. `imedge migrate-php` checks for `redis-server`, or for the
-   program `--redis-server` names, before it writes anything.
+   the Rust node does not need it, so `dnf mark install redis` (dnf 4) or `dnf mark user redis`
+   (dnf 5) before step 5 keeps it when the PHP node's package goes. Newer Fedora and RHEL 10 ship
+   `valkey` instead of `redis`; mark the package that provides the server there, and pass
+   `--redis-server /usr/bin/valkey-server` to the migration where no `redis-server` is on the
+   `PATH`. `imedge migrate-php` checks for `redis-server`, or for the
+   program `--redis-server` names, before it writes anything. The migration and the node start
+   `redis-server` and rrdcached through `setsid` of util-linux (`/usr/bin/setsid` or
+   `/bin/setsid`), which every distribution this runbook names installs; without it they refuse.
 3. Let the hub catch up: the Rust node's change stream starts above the last position the hub
    stored for the node, and an entry of the PHP node above it never reaches the hub. Compare the
    PHP node's last position, `last-generated-id` of
@@ -197,11 +318,21 @@ metric store of its own, and a daily comparison holds both against each other:
    where the stop of the PHP node reaches it as a clean shutdown; SAVE makes the dumps current
    either way. The migration refuses a store that holds RRD files but no dump. Stop the PHP
    node: `systemctl stop imedge`.
-5. Replace the package: `dnf swap imedge-node imedge-node-rust`. The PHP node's files under
-   `/var/lib/imedge` and its metric stores stay.
+5. Replace the PHP node. First record its packages, the PHP features with it, for the rollback
+   of **4.**, in a directory of root's alone, since root installs what the list names:
+   `install -d -m 0700 -o root -g root /var/lib/imedge-rollback`, then
+   `rpm -qa --qf '%{NAME}\n' 'imedge-*' > /var/lib/imedge-rollback/php-packages`. The home of
+   the service user is no place for it: the user `imedge` could change the list, or plant a
+   symlink where root writes it.
+   Then remove the enable link of its service, `systemctl disable imedge`: removing the package
+   leaves the link behind. Then `dnf remove imedge-node`, which removes the PHP features
+   with it, and install the Rust node ([Installing the node](#installing-the-node)). The PHP
+   node's files under `/var/lib/imedge` and its metric stores stay.
 6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID> --hub-position <position>
-   --output /etc/imedge/node.toml`, one `--peer` for each address the PHP node connects to. The
-   migration needs the position the hub stored for the node, one of two ways:
+   --output /etc/imedge/node.toml`, one `--peer` for each address the PHP node connects to. Keep
+   `--output`: without it the configuration goes to standard output, and TOML leaves the C1
+   controls (U+0080 to U+009F) as they are in a name or path `imedge` chose, where root's terminal
+   may act on them. The migration needs the position the hub stored for the node, one of two ways:
    - `--hub-position`: the hub's position of step 3, read again at the hub now that the PHP node
      has stopped; the hub reads nothing more of a stopped node, so the value is exact.
    - `--hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf` in its place: the migration
@@ -219,9 +350,42 @@ metric store of its own, and a daily comparison holds both against each other:
    stream above the higher of the hub's position and the PHP node's last one, warning where that
    lies more than a minute ahead of the clock. Once running, the node warns in the journal when its
    hub asks from below that position, as after `--force`: the hub misses the entries in between. It
-   runs as root and starts each store's rrdcached, so then
-   `chown -R imedge:imedge /var/lib/imedge/pki /var/lib/imedge/state.redb`, and for each store
-   its `imedge-rrd-inventory.jsonl` and `rrdcached/journal`.
+   runs as root in directories the user `imedge` owns, which could put a link there to a file or
+   directory of root's while the migration runs. So the migration opens each directory on the way
+   from `/` without following a link or a `..`:
+   - where it reads a file of the PHP node: its configuration, certificate, key, and CA, the
+     directory of trusted CAs, and the Redis dumps. It refuses a link, an entry that is no regular
+     file, and a file with a second hard link, before it writes anything. It loads a copy of each
+     dump, of at most 1 GiB, into a `redis-server` that runs as `imedge` with
+     `--sanitize-dump-payload yes` (Redis 6.2 or later), and it refuses a store's map that names
+     an RRD file other than `<two hex digits>/<32 hex digits>.rrd` below the data directory.
+     `redis-server` and each store's rrdcached run in a session of their own, without the
+     terminal of the migration, with no environment but `PATH`, and with no descriptor of the
+     terminal, so that `imedge` cannot type into root's shell through them.
+   - where it writes a file: the key, certificate, and CA, and the state store. A link there refuses
+     the migration before it writes anything.
+   - where each store's rrdcached works. It starts rrdcached as `imedge`, so that its journal,
+     socket, and RRD files are `imedge`'s, made with that user's rights alone. It makes
+     `rrdcached`, `rrdcached/data`, and `rrdcached/journal` where they are missing and gives them
+     to `imedge` first. It refuses a link in place of one of them, a store or rrdcached directory
+     `imedge` cannot write to, and a directory on the way that `imedge` cannot enter, before it
+     writes anything.
+
+   Last, it gives what it wrote as root to the service user and its group, `imedge` (`--owner`,
+   `--group`, by name or number): the directory `pki` where it made it, the key, certificate, and
+   CA, the state store, and each store's `imedge-rrd-inventory.jsonl`. A directory it made further
+   out on the way to `pki` stays root's, of mode 0755. So no `chown -R` by hand is due. There it
+   refuses a link, a file with a second hard link, and an entry owned by another user than root or
+   `imedge`, gives the rest, and fails naming each one it refused; the node is migrated, but find
+   out who put that in place before step 7. What it still opens by path: each
+   store's inventory, whose directory it checks just before (a link swapped onto the way in between
+   is followed), the sockets of rrdcached and `redis-server`, which it connects to, and `--output`
+   and the environment files, which are root's.
+
+   A link anywhere on these paths stops the migration, a link an administrator made too, such as
+   `/var/lib/imedge` linked to `/data/imedge`, or a store on a linked mount. Name the real paths
+   instead: the home directory with `--home`, `pki` with `--pki`, and each store as the PHP node
+   lists it under `registered-metric-stores` in `.imedge/feature/metrics.json`.
 7. Start the node: `systemctl enable --now imedge`.
 
 **3. Check the switch.** At the hub, `datanode.db_stream_position` of the node moves on and
@@ -239,11 +403,36 @@ hub and on the edge node:
 - Discovery views: start a discovery job of a small range, see it in the list, follow its
   results as they come, stop it, and delete it.
 
-**4. Roll back.** `imedge-rollback-php` on the edge node stops the Rust node, moves its own files
-aside to `/var/lib/imedge/rolled-back-<date>` (the configuration, state store, `pki`, and the
-stores' inventories), runs `dnf -y swap imedge-node-rust imedge-node`, and starts the PHP node
-with `systemctl enable --now imedge`. It touches neither the hub nor its database. Check as in
-step 3 that the hub reads the PHP node's stream again.
+**4. Roll back.** On RHEL, Alma Linux, and Rocky Linux 8 and 9 alone, where the PHP node's
+packages exist, as the switch. `imedge-rollback-php` on the edge node reads the PHP node's
+packages that step 5 recorded in `/var/lib/imedge-rollback/php-packages`. It refuses before it
+changes anything:
+
+- without that list, or without `imedge-node` in it;
+- where the list or `/var/lib/imedge-rollback` is a symlink, is not owned by root, or may be
+  written by group or others;
+- where a line of the list is not a name `imedge-<lower-case letters, digits, and hyphens>`:
+  no version, no `.rpm` file, and no other package.
+
+It downloads them first (`dnf install --downloadonly`) and stops at once where it cannot, the Rust
+node untouched. Then it stops the Rust node and removes its enable link
+(`systemctl disable --now imedge`). It installs exactly the recorded packages, whose files
+replace the program, service, and tmpfiles entry of
+[Installing the node](#installing-the-node). Where that install fails, the Rust node's program
+and files stay in place, and `systemctl enable --now imedge` starts it again. An rpm transaction
+that got part way may have replaced some of them already, though: `rpm -qf /usr/bin/imedge`
+names a package then, and `dnf history info` shows the install; a rerun of the rollback then
+completes it. Then it moves the Rust node's own files aside to
+`/var/lib/imedge-rollback/rolled-back-<date>` (the configuration, state store, `pki`, and the
+stores' inventories), and starts the PHP node with `systemctl enable --now imedge`; the package
+list then goes aside too. It leaves itself and `imedge-shadow-compare` in place, names no package
+owns. It also leaves `/etc/sysctl.d/60-imedge-ping.conf` where the installation wrote it, as on a
+release 8 whose range is empty (see ICMP above). The file is harmless: it admits the group
+`imedge` to unprivileged ICMP sockets, besides the groups admitted before. To remove it,
+`rm /etc/sysctl.d/60-imedge-ping.conf`; the range it set lasts until the next boot, or until
+`sysctl -w net.ipv4.ping_group_range='1 0'` sets the empty range again at once. It touches neither
+the hub nor its database. Check as in step 3 that the hub reads the PHP
+node's stream again.
 
 **In the Dev Container.** The whole procedure runs against a PHP hub with MariaDB and two PHP
 edge nodes, after `bench/setup.sh` once:
@@ -256,17 +445,17 @@ $ python3 crates/imedge-contract-tests/switch-edge.py --binary target/debug/imed
     --compare target/debug/imedge-shadow-compare
 ```
 
-`switch-edge.py` starts a second PHP edge node whose target shares the address of the first
-node's, switches it to Rust by the steps of **2.** but the package's, runs the comparison of the
-first, PHP node against the Rust node, which is the shadow operation of the two, checks what
-**3.** names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and
-`systemctl`, which the Dev Container lacks. With `--change` the device changes between the stop
-of the PHP node and the start of the Rust node, and the script checks that the hub's rows of the
-Rust node's target follow the device as the first, PHP node's rows do; the device stays changed
-until `php-mesh.py` stops. With `--hub-position` the script names the hub's position to the
-migration, as read at the hub after the stop, instead of the migration reading it through
-`mariadb`. `crates/imedge-contract-tests/hub-rows.py` holds the
-rows a Rust and a PHP node write for one walk against each other in the same mesh.
+`switch-edge.py` starts a second PHP edge node whose target shares the address of the first node's,
+switches it to Rust by the steps of **2.** but the replacement of step 5, runs the comparison of the
+first, PHP node against the Rust node, which is the shadow operation of the two, checks what **3.**
+names but Icinga Web 2, rolls back, and checks again. It stands in for `dnf` and `systemctl`, which
+the Dev Container lacks. With `--change` the device changes between the stop of the PHP node and the
+start of the Rust node, and the script checks that the hub's rows of the Rust node's target follow
+the device as the first, PHP node's rows do; the device stays changed until `php-mesh.py` stops.
+With `--hub-position` the script names the hub's position to the migration, as read at the hub after
+the stop, instead of the migration reading it through `mariadb`.
+`crates/imedge-contract-tests/hub-rows.py` holds the rows a Rust and a PHP node write for one walk
+against each other in the same mesh.
 
 The checks of Icinga Web 2 run in the Dev Container too. `bash bench/icingaweb2.sh install`
 fetches releases of Icinga Web 2, its libraries, and the IMEdge module into

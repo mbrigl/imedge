@@ -12,7 +12,7 @@
 //! - the same fifteen RRAs: AVERAGE, MIN, and MAX of one second for 2 hours, of 15 seconds for
 //!   2 days, of 5 minutes for 15 days, of 30 minutes for 100 days, and of 6 hours for 5 years.
 //!
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the file names, the data source
+//! Mirrors im-edge/metrics-feature@46e7280: the file names, the data source
 //! names, types, and heartbeat, and the step, start, and RRAs of the metrics feature's RRD files.
 
 use imedge_domain::MetricKind;
@@ -53,6 +53,18 @@ pub const RRAS: [&str; 15] = [
 pub fn filename(uuid: Uuid) -> String {
     let hex = uuid.simple().to_string();
     format!("{}/{hex}.rrd", &hex[..2])
+}
+
+/// Whether `name` is a file of this layout, `<two hex digits>/<32 hex digits>.rrd`, the first two
+/// digits naming the directory: a relative path of plain names, below the data directory.
+pub fn is_filename(name: &str) -> bool {
+    let Some((dir, file)) = name.split_once('/') else {
+        return false;
+    };
+    let Some(hex) = file.strip_suffix(".rrd") else {
+        return false;
+    };
+    hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()) && hex.get(..2) == Some(dir)
 }
 
 /// The start of a file whose first measurement is at `timestamp`.
@@ -151,6 +163,26 @@ mod tests {
         let uuid = Uuid::parse_str("099f7141-08a0-4bd9-b3d4-55afa10d05b2").unwrap();
         assert_eq!(filename(uuid), "09/099f714108a04bd9b3d455afa10d05b2.rrd");
         assert_eq!(start(1_795_293_479), 1_795_291_200);
+    }
+
+    // The review of 2026-11-29 (review 3), finding 2: a name of the layout is a relative path of
+    // plain names below the data directory; nothing else is one.
+    #[test]
+    fn a_file_name_of_the_layout_leads_nowhere_but_below_the_data_directory() {
+        let uuid = Uuid::parse_str("099f7141-08a0-4bd9-b3d4-55afa10d05b2").unwrap();
+        assert!(is_filename(&filename(uuid)));
+        for name in [
+            "/etc/shadow",
+            "../x.rrd",
+            "09/../099f714108a04bd9b3d455afa10d05b2.rrd",
+            "0a/099f714108a04bd9b3d455afa10d05b2.rrd",
+            "09/099f714108a04bd9b3d455afa10d05b2",
+            "09/099f714108a04bd9b3d455afa10d05b.rrd",
+            "/09/099f714108a04bd9b3d455afa10d05b2.rrd",
+            "09/099f714108a04bd9b3d455afa10d05/2.rrd",
+        ] {
+            assert!(!is_filename(name), "{name}");
+        }
     }
 
     #[test]

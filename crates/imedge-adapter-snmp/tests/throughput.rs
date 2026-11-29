@@ -1,4 +1,4 @@
-//! LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the intervals and maxRepetitions of
+//! Mirrors im-edge/snmp-feature@e264775: the intervals and maxRepetitions of
 //! the scheduled scenarios and the getBulk table walk of the PHP node, which give its requests per
 //! scenario execution
 //!

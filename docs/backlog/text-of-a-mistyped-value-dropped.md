@@ -7,7 +7,7 @@ scenario `entity-sensors` takes the column through the conversion `text`, which 
 only, so the Rust node writes null. Ticket 37's live run of `switch-edge.py --change` found it:
 before, the hub kept the PHP node's row after a switch, which hid the difference.
 
-**Where.** The conversion `text` of `crates/imedge-domain/src/scenario.rs` and the field
+**Where.** The conversion `text` of `crates/imedge-domain/src/scenario/mapping.rs` and the field
 `units_display` of `scenarios/entity-sensors.toml`. A fix would write the decimal text of a number
 for a text field, as the PHP node casts it; any other text field of a mistyped value behaves the
 same.

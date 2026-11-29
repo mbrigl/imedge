@@ -17,15 +17,15 @@ Analysed commits:
 The commits are those of [`docs/reference/README.md`](../../docs/reference/README.md). This file
 restates the schema in its own words and structure; it copies no file of the PHP repositories.
 
-LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the tables, columns, types, and
+Mirrors im-edge/inventory-feature@5701d2b: the tables, columns, types, and
 migrations of the central schema, the version record, and how the hub writes change stream entries
 into it
 
-LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the destination tables, key
+Mirrors im-edge/snmp-feature@e264775: the destination tables, key
 properties, and columns of the scenarios, the scenarios the scheduler runs, and the target health
 entries
 
-LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the RRD file entries of the change
+Mirrors im-edge/metrics-feature@46e7280: the RRD file entries of the change
 stream
 
 [`scripts/check-php-hub-schema.sh`](../../scripts/check-php-hub-schema.sh) holds this file to

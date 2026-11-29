@@ -477,6 +477,7 @@ dependencies = [
 name = "imedge-adapter-compat"
 version = "0.1.0"
 dependencies = [
+ "imedge-adapter-compat",
  "imedge-app",
  "imedge-contract-tests",
  "imedge-domain",
@@ -559,6 +560,7 @@ dependencies = [
 name = "imedge-adapter-store"
 version = "0.1.0"
 dependencies = [
+ "imedge-adapter-store",
  "imedge-app",
  "imedge-domain",
  "redb",
@@ -632,6 +634,7 @@ dependencies = [
  "imedge-contract-tests",
  "imedge-domain",
  "imedge-wire",
+ "nix",
  "rustls",
  "serde",
  "serde_json",

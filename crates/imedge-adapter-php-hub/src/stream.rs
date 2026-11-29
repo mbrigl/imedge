@@ -3,31 +3,48 @@
 //! node's change stream through the translation, as `schema/php-hub/mesh-protocol.md` describes
 //! it under *The change stream answer*.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::streamDbChanges`, its answer of
+//! Mirrors im-edge/node@65f829b: `NodeApi::streamDbChanges`, its answer of
 //! Redis's `XREAD COUNT 10000`, and its errors.
+// The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
+// is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,
+// "Every input from outside names its bound"). A test bounds what it feeds itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use imedge_app::management::ChangeStream;
 use imedge_app::peer::{Access, PeerIdentity};
-use imedge_domain::{Change, StreamId, StreamPosition};
+use imedge_app::sync::lock;
+use imedge_domain::{Change, StreamPosition};
+use imedge_wire::answer::{json_size, within};
 use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
+use imedge_wire::stream_id::StreamId;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::Translation;
 use crate::link::{Namespace, listed};
+#[cfg(test)]
+use imedge_wire::answer::BYTES_AT_MOST;
 
 /// The method the hub calls.
 pub const STREAM_DB_CHANGES: &str = "node.streamDbChanges";
 
 /// The method of the change stream with its access class: every peer of the peer role reads the
-/// stream, and only the node's own hubs move its floor (`StreamMethods::call_from`).
+/// stream, and only the node's own hubs move its floor (`StreamMethods::call_from_own_hub`).
 pub const METHODS: &[(&str, Access)] = &[(STREAM_DB_CHANGES, Access::PeerRole)];
 
-/// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`.
+/// The most entries one answer holds, as the PHP node's `XREAD COUNT 10000`. An entry of the
+/// widest row takes about 2.5 kB with printable text and 14 kB with every character one that JSON
+/// escapes twice, so 10,000 of them took up to 138 MB; an answer also ends by its size, at
+/// [`BYTES_AT_MOST`](imedge_wire::answer::BYTES_AT_MOST), and the hub reads on from the last
+/// position it holds.
 pub const ENTRIES_AT_MOST: usize = 10_000;
+
+/// Redis's `$`, the position of the last entry, for the entries still to come after it: the hub
+/// may ask from it, where the compat RPC refuses it.
+const NEW_ENTRIES: &str = "$";
 
 /// The handler of `node.streamDbChanges` for the node `node`.
 pub struct StreamMethods {
@@ -40,12 +57,10 @@ pub struct StreamMethods {
     passed: Mutex<Option<(StreamPosition, StreamPosition)>>,
     /// The highest position the hub asked from, which the stream starts above.
     floor: Mutex<StreamPosition>,
-    /// The node's own hubs, the peers of `[mesh.peers]`: only their positions move the floor.
-    hubs: Vec<Uuid>,
     /// The newest change the last search for the last entry saw, and the entry it found.
     seen: Mutex<Option<Last>>,
     /// The horizon each of the node's own hubs was warned of, once, for asking below it; one
-    /// for each of `hubs` at most.
+    /// for each own hub at most, as only an own hub's call is warned.
     warned: Mutex<HashMap<Uuid, StreamPosition>>,
 }
 
@@ -53,15 +68,14 @@ pub struct StreamMethods {
 type Last = (StreamPosition, Option<(StreamPosition, Vec<String>)>);
 
 impl StreamMethods {
-    /// The handler for the node `node`, whose own hubs are `hubs`.
-    pub fn new(stream: Arc<ChangeStream>, node: Uuid, hubs: Vec<Uuid>) -> Self {
+    /// The handler for the node `node`.
+    pub fn new(stream: Arc<ChangeStream>, node: Uuid) -> Self {
         StreamMethods {
             stream,
             translation: Translation::php_hub(),
             node,
             passed: Mutex::new(None),
             floor: Mutex::new(StreamPosition::ZERO),
-            hubs,
             seen: Mutex::new(None),
             warned: Mutex::new(HashMap::new()),
         }
@@ -69,21 +83,20 @@ impl StreamMethods {
 
     /// The answer to the hub asking for the entries after `position`: null where none follows,
     /// never an empty array, on which the PHP hub would ask again at once; otherwise the stream's
-    /// name and at most [`ENTRIES_AT_MOST`] entries, each its position and its fields. Where
+    /// name and at most [`ENTRIES_AT_MOST`] entries, each its position and its fields, within
+    /// [`BYTES_AT_MOST`](imedge_wire::answer::BYTES_AT_MOST) but at least one. Where
     /// `moves_floor`, the position becomes the floor of the stream, as the node's own hub's does.
     ///
     /// # Errors
     /// The text of the error the hub gets: a position Redis cannot read, or a failed read.
     pub fn changes_after(&self, position: &str, moves_floor: bool) -> Result<Value, String> {
+        // Redis's XREAD with `$` waits for an entry newer than the last; the PHP node waits 1 ms,
+        // so it finds none.
+        if position == NEW_ENTRIES {
+            return Ok(Value::Null);
+        }
         let entries = match position.parse() {
-            // Redis's XREAD with `$` waits for an entry newer than the last; the PHP node waits
-            // 1 ms, so it finds none.
-            Ok(StreamId::New) => Vec::new(),
-            Ok(StreamId::Last) => self
-                .last()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .collect(),
+            Ok(StreamId::Last) => self.bounded(self.last().map_err(|e| e.to_string())?).0,
             Ok(StreamId::First) | Err(_) => return Err(INVALID_POSITION.to_owned()),
             // As Redis's XREAD, an ID without a sequence number takes the first of its millisecond.
             Ok(StreamId::At { ms, seq }) => {
@@ -100,19 +113,31 @@ impl StreamMethods {
         if entries.is_empty() {
             return Ok(Value::Null);
         }
-        let entries: Vec<Value> = entries
-            .into_iter()
-            .map(|(position, fields)| {
-                Value::Array(vec![
-                    Value::String(position.to_string()),
-                    Value::Array(fields.into_iter().map(Value::String).collect()),
-                ])
-            })
-            .collect();
-        Ok(Value::Array(vec![
-            Value::String(format!("db-stream-{}", self.node)),
-            Value::Array(entries),
-        ]))
+        Ok(Value::Array(vec![self.name(), Value::Array(entries)]))
+    }
+
+    /// The name of the node's stream, `db-stream-<node UUID>`.
+    fn name(&self) -> Value {
+        Value::String(format!("db-stream-{}", self.node))
+    }
+
+    /// The entries of `found` in order, each its position and its fields, up to the one that
+    /// would take the answer past [`BYTES_AT_MOST`](imedge_wire::answer::BYTES_AT_MOST), but at
+    /// least one, and the bytes the JSON of the answer of them takes. `found` is read no further,
+    /// so the changes past the bound are not translated.
+    fn bounded(
+        &self,
+        found: impl IntoIterator<Item = (StreamPosition, Vec<String>)>,
+    ) -> (Vec<Value>, usize) {
+        let sized = found.into_iter().map(|(position, fields)| {
+            let entry = Value::Array(vec![
+                Value::String(position.to_string()),
+                Value::Array(fields.into_iter().map(Value::String).collect()),
+            ]);
+            (json_size(&entry), entry)
+        });
+        // The answer `[name,[entry,...]]`: its brackets, its comma, and its name.
+        within(json_size(&self.name()).saturating_add(5), sized)
     }
 
     /// The entry of a change, with its fields; none for a change of a target without an identity
@@ -127,11 +152,8 @@ impl StreamMethods {
     }
 
     /// The entries after `position`: those of the first changes that yield any, so that changes
-    /// withheld from the hub delay no entry behind them.
-    fn after(
-        &self,
-        position: StreamPosition,
-    ) -> std::io::Result<Vec<(StreamPosition, Vec<String>)>> {
+    /// withheld from the hub delay no entry behind them, within [`Self::bounded`].
+    fn after(&self, position: StreamPosition) -> std::io::Result<Vec<Value>> {
         let mut from = position;
         if let Some((asked, scanned)) = *self.passed()
             && asked == position
@@ -145,7 +167,7 @@ impl StreamMethods {
                 *self.passed() = (from > position).then_some((position, from));
                 return Ok(Vec::new());
             };
-            let entries: Vec<_> = changes.iter().filter_map(|c| self.entry(c)).collect();
+            let (entries, _) = self.bounded(changes.iter().filter_map(|c| self.entry(c)));
             if !entries.is_empty() {
                 return Ok(entries);
             }
@@ -157,7 +179,7 @@ impl StreamMethods {
     /// scan saw, whose answer it keeps, so that a stream of changes the hub takes none of is read
     /// once, not on every call.
     fn last(&self) -> std::io::Result<Option<(StreamPosition, Vec<String>)>> {
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = lock(&self.seen);
         let (mut known, mut kept) = seen.clone().unwrap_or((StreamPosition::ZERO, None));
         // A trim of the stream that removed the entry the last search found drops what it knew.
         // The oldest entry tells nothing, since the trim keeps the definitions of RRD files.
@@ -192,7 +214,7 @@ impl StreamMethods {
     /// Lets the stream start above the position the hub asked from, so that a node that replaced
     /// another one, whose entries the hub holds up to there, writes no entry the hub skips.
     fn start_above(&self, position: StreamPosition) -> std::io::Result<()> {
-        let mut floor = self.floor.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut floor = lock(&self.floor);
         if position > *floor {
             self.stream.start_above(position)?;
             *floor = position;
@@ -217,7 +239,7 @@ impl StreamMethods {
         if asked >= horizon {
             return Ok(None);
         }
-        let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut warned = lock(&self.warned);
         if warned.insert(hub, horizon) == Some(horizon) {
             return Ok(None);
         }
@@ -229,7 +251,7 @@ impl StreamMethods {
     }
 
     fn passed(&self) -> std::sync::MutexGuard<'_, Option<(StreamPosition, StreamPosition)>> {
-        self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.passed)
     }
 }
 
@@ -246,11 +268,15 @@ fn position(request: &Request) -> Option<&Value> {
 fn preceding(position: StreamPosition) -> Option<StreamPosition> {
     match position {
         StreamPosition { ms: 0, seq: 0 } => None,
+        // The patterns above take the zeros, so neither subtraction saturates.
         StreamPosition { ms, seq: 0 } => Some(StreamPosition {
-            ms: ms - 1,
+            ms: ms.saturating_sub(1),
             seq: u64::MAX,
         }),
-        StreamPosition { ms, seq } => Some(StreamPosition { ms, seq: seq - 1 }),
+        StreamPosition { ms, seq } => Some(StreamPosition {
+            ms,
+            seq: seq.saturating_sub(1),
+        }),
     }
 }
 
@@ -259,28 +285,28 @@ impl Namespace for StreamMethods {
         listed(METHODS)
     }
 
-    /// A call of an unknown peer: its position moves no floor.
+    /// A call of a peer that is none of the node's own hubs, or of an unknown one: its position
+    /// moves no floor, so that no other peer can make the stream skip ahead.
     fn call(&self, request: &Request) -> Response {
         self.answer(request, false)
     }
 
-    /// A call of `peer`, whose position moves the floor only where it is one of the node's own
-    /// hubs, so that no other peer can make the stream skip ahead.
-    fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        let own = self.hubs.contains(&peer.node);
+    /// A call of `peer`, one of the node's own hubs, as the mesh knows them: its position moves
+    /// the floor, and one below the horizon is warned of once.
+    fn call_from_own_hub(&self, peer: &PeerIdentity, request: &Request) -> Response {
         let asked = match position(request) {
             Some(Value::String(text)) => Some(text.clone()),
             Some(Value::Number(n)) => Some(n.to_string()),
             _ => None,
         };
-        if own && let Some(asked) = asked {
+        if let Some(asked) = asked {
             match self.gap(peer.node, &asked) {
                 Ok(Some(warning)) => eprintln!("<4>imedge: {warning}"),
                 Ok(None) => {}
                 Err(e) => eprintln!("<4>imedge: the horizon of the change stream: {e}"),
             }
         }
-        self.answer(request, own)
+        self.answer(request, true)
     }
 }
 
@@ -417,7 +443,6 @@ mod tests {
             StreamMethods::new(
                 Arc::new(ChangeStream::new(port).identifying([TARGET])),
                 NODE,
-                vec![HUB],
             ),
             stream,
         )
@@ -426,17 +451,30 @@ mod tests {
     /// The node's own hub.
     const HUB: Uuid = Uuid::from_u128(0x40b);
 
+    /// The answer to the node's own hub, whose calls the dispatcher hands to
+    /// `call_from_own_hub`. Which peer is an own hub, the dispatcher decides; the links tests
+    /// hold it to that.
     fn call(methods: &StreamMethods, params: Value) -> Value {
-        call_by(methods, HUB, params)
+        let request = Request::new(1, STREAM_DB_CHANGES, params);
+        answer(methods.call_from_own_hub(&peer(HUB), &request))
     }
 
-    fn call_by(methods: &StreamMethods, peer: Uuid, params: Value) -> Value {
+    /// The answer to the peer `other`, not an own hub, whose calls the dispatcher hands to
+    /// `call_from`.
+    fn call_from_other(methods: &StreamMethods, other: Uuid, params: Value) -> Value {
         let request = Request::new(1, STREAM_DB_CHANGES, params);
-        let peer = PeerIdentity {
-            node: peer,
+        answer(methods.call_from(&peer(other), &request))
+    }
+
+    fn peer(node: Uuid) -> PeerIdentity {
+        PeerIdentity {
+            node,
             roles: imedge_app::peer::Roles::of(&[imedge_app::peer::Role::Peer]),
-        };
-        match methods.call_from(&peer, &request).outcome {
+        }
+    }
+
+    fn answer(response: Response) -> Value {
+        match response.outcome {
             Ok(result) => json!({ "result": result }),
             Err(error) => json!({ "error": error.to_value() }),
         }
@@ -568,41 +606,167 @@ mod tests {
         }
     }
 
-    // The largest answer of the change stream with text: 10,000 entries of the widest row, each
-    // text of printable ASCII at its full size, 25 MB as the peer link sends it, passes the
-    // bound of a peer link's frames, with a margin of two at least.
+    /// A stream of the most entries one answer holds, each of the widest row with every character
+    /// one that JSON escapes twice: once in the row's JSON, once in the answer's. Its entries take
+    /// 138 MB, the largest a target can make them.
+    fn escaped_stream() -> StreamMethods {
+        let changes: Vec<Change> = (0..ENTRIES_AT_MOST as u64)
+            .map(|i| {
+                change(
+                    i,
+                    ChangeAction::Create,
+                    None,
+                    Some(widest(i.into(), '\u{1}')),
+                )
+            })
+            .collect();
+        methods(changes).0
+    }
+
+    /// The bytes `value` takes as the peer link sends it.
+    fn size(value: &Value) -> usize {
+        value.to_string().len()
+    }
+
+    // The stream of the widest entries, which once filled one answer of 138 MB, goes out in
+    // answers within the byte bound, each ending before the entry that would take it past; the
+    // hub, reading on from the last position it holds, gets every entry once, in order.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn an_answer_ends_before_the_entry_that_would_take_it_past_the_byte_bound() {
+        let methods = escaped_stream();
+        let mut answers = Vec::new();
+        let mut from = "0-0".to_owned();
+        loop {
+            let answer = call(&methods, json!([from]))["result"].take();
+            if answer.is_null() {
+                break;
+            }
+            let bytes = size(&answer);
+            assert!(bytes <= BYTES_AT_MOST, "{bytes} bytes");
+            let entries = answer[1].as_array().unwrap();
+            from = entries.last().unwrap()[0].as_str().unwrap().to_owned();
+            answers.push((answer, bytes));
+        }
+        assert!(answers.len() > 1, "{} answers", answers.len());
+        for pair in answers.windows(2) {
+            let ((_, bytes), (next, _)) = (&pair[0], &pair[1]);
+            let entry = size(&next[1][0]);
+            assert!(
+                bytes + 1 + entry > BYTES_AT_MOST,
+                "the answer of {bytes} bytes ended before an entry of {entry} that fits"
+            );
+        }
+        let answers: Vec<Value> = answers.into_iter().map(|(answer, _)| answer).collect();
+        let positions: Vec<String> = answers
+            .iter()
+            .flat_map(|answer| answer[1].as_array().unwrap().iter())
+            .map(|entry| entry[0].as_str().unwrap().to_owned())
+            .collect();
+        let expected: Vec<String> = (0..ENTRIES_AT_MOST).map(|i| format!("1000-{i}")).collect();
+        assert_eq!(positions, expected, "every entry once, in order");
+    }
+
+    // The bytes an answer is counted to take are those of its JSON, comma for comma, so that the
+    // bound holds exactly.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn the_size_of_an_answer_is_counted_exactly() {
+        let changes: Vec<Change> = (0..2_000)
+            .map(|i| {
+                change(
+                    i,
+                    ChangeAction::Create,
+                    None,
+                    Some(widest(i.into(), '\u{1}')),
+                )
+            })
+            .collect();
+        let (methods, _) = methods(vec![]);
+        for count in [1, 2, 1_000, 2_000] {
+            let found = changes[..count].iter().filter_map(|c| methods.entry(c));
+            let (entries, counted) = methods.bounded(found);
+            let answer = json!([methods.name(), entries]);
+            assert_eq!(counted, size(&answer), "{count} changes");
+        }
+        let found = changes.iter().filter_map(|c| methods.entry(c));
+        let (entries, _) = methods.bounded(found);
+        assert!(entries.len() < 2_000, "the bound cut the 2,000 entries");
+    }
+
+    // An entry larger than the byte bound goes out alone, and the stream advances past it.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn an_entry_beyond_the_byte_bound_goes_out_alone() {
+        let mut huge = widest(1, 'x');
+        huge.fields[0].1 = FieldValue::Text("x".repeat(BYTES_AT_MOST + 1));
+        let (methods, _) = methods(vec![
+            change(0, ChangeAction::Create, None, Some(widest(0, 'x'))),
+            change(1, ChangeAction::Create, None, Some(huge)),
+            change(2, ChangeAction::Create, None, Some(widest(2, 'x'))),
+        ]);
+        let positions = |from: &str| -> Vec<Value> {
+            let answer = call(&methods, json!([from]))["result"].take();
+            answer[1]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry[0].clone())
+                .collect()
+        };
+        assert_eq!(positions("0-0"), vec![json!("1000-0")]);
+        assert_eq!(positions("1000-0"), vec![json!("1000-1")]);
+        assert_eq!(positions("1000-1"), vec![json!("1000-2")]);
+        assert_eq!(call(&methods, json!(["1000-2"]))["result"], Value::Null);
+    }
+
+    // An entry whose size counts as `usize::MAX`, as one that `json_size` cannot serialize does,
+    // ends the answer before it, as any entry too large does: the sum saturates instead of
+    // wrapping to a size within the bound.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn an_entry_counted_as_the_largest_size_ends_the_answer_before_it() {
+        let sized = [
+            (20, json!("first")),
+            (usize::MAX, json!("unserializable")),
+            (20, json!("after")),
+        ];
+        let (entries, size) = within(10, sized);
+        assert_eq!(entries, vec![json!("first")]);
+        assert_eq!(size, 30);
+    }
+
+    // The largest answer of the change stream, the first of the widest entries with every
+    // character escaped twice, as the peer link frames it with the hub's id, passes the bound of
+    // a peer link's frames with a margin of three at least.
     // Verifies: API-mixed-operation-compatible
     #[test]
     fn the_largest_answer_passes_the_bound_of_a_frame() {
         use imedge_wire::jsonrpc::Message;
         use imedge_wire::netstring::{frame, locate_at_most};
 
-        let changes: Vec<Change> = (0..ENTRIES_AT_MOST as u64)
-            .map(|i| change(i, ChangeAction::Create, None, Some(widest(i.into(), 'x'))))
-            .collect();
-        let (answering, _) = methods(changes);
-        let request = Request::new(1, STREAM_DB_CHANGES, json!(["0-0"]));
+        let answering = escaped_stream();
+        let request = Request::new(i64::MAX, STREAM_DB_CHANGES, json!(["0-0"]));
         let peer = PeerIdentity {
             node: HUB,
             roles: imedge_app::peer::Roles::of(&[imedge_app::peer::Role::Peer]),
         };
-        let response = answering.call_from(&peer, &request);
-        let entries = response.outcome.as_ref().unwrap()[1]
-            .as_array()
-            .unwrap()
-            .len();
-        assert_eq!(entries, ENTRIES_AT_MOST);
-        let payload = Message::Response(response).to_bytes();
+        let response = answering.call_from_own_hub(&peer, &request);
+        let framed = frame(&Message::Response(response).to_bytes());
         assert!(
-            payload.len() * 2 <= crate::link::FRAME_AT_MOST,
+            framed.len() * 3 <= crate::link::FRAME_AT_MOST,
             "{} bytes",
-            payload.len()
+            framed.len()
         );
-        let framed = frame(&payload);
         let (range, end) = locate_at_most(&framed, crate::link::FRAME_AT_MOST)
             .unwrap()
             .unwrap();
-        assert_eq!((&framed[range], end), (&payload[..], framed.len()));
+        assert_eq!(end, framed.len());
+        assert!(
+            range.len() > BYTES_AT_MOST - 16 * 1024,
+            "{} bytes",
+            range.len()
+        );
     }
 
     // Verifies: API-mixed-operation-compatible
@@ -710,11 +874,11 @@ mod tests {
         let other = Uuid::from_u128(0xbad);
         let max = format!("{}-{}", u64::MAX, u64::MAX);
         assert_eq!(
-            call_by(&methods, other, json!([max]))["result"],
+            call_from_other(&methods, other, json!([max]))["result"],
             Value::Null
         );
         assert_eq!(
-            call_by(&methods, other, json!(["0-0"]))["result"],
+            call_from_other(&methods, other, json!(["0-0"]))["result"],
             Value::Null
         );
         let request = Request::new(1, STREAM_DB_CHANGES, json!([max]));

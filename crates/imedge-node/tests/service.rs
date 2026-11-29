@@ -275,6 +275,44 @@ fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// Ticket 05 of mesh-hardening, criterion 5: an edge node without [snmp] allowed-networks
+// warns once at start that it sends a stored credential to any address; one that names them
+// does not warn.
+#[test]
+fn an_edge_node_without_allowed_networks_warns_once_at_start() {
+    let role = imedge_node::composition::built_roles()[0];
+    if !role.includes_edge() {
+        eprintln!("the first role of this build polls no targets: this test checks nothing");
+        return;
+    }
+    let dir = temp_dir("allowed-networks");
+    let config = configure(&dir);
+    let plain = std::fs::read_to_string(&config).unwrap();
+    let notify = dir.join("notify.sock");
+    let socket = UnixDatagram::bind(&notify).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let warning = "[snmp] allowed-networks names no networks";
+    let named = format!("{plain}\n[snmp]\nallowed-networks = [\"10.0.0.0/8\"]\n");
+    for (text, warnings) in [(plain.clone(), 1), (named, 0)] {
+        std::fs::write(&config, text).unwrap();
+        let log = dir.join("node.log");
+        let child = start(&config, &notify, &socket, &log);
+        let kill = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(kill.success());
+        assert_eq!(receive(&socket), "STOPPING=1\n");
+        let output = child.wait_with_output().unwrap();
+        let stderr = std::fs::read_to_string(&log).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(stderr.matches(warning).count(), warnings, "{stderr}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_missing_configuration_fails_before_ready() {
     let dir = temp_dir("missing");

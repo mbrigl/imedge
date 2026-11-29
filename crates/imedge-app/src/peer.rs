@@ -1,10 +1,11 @@
 //! The identity and the roles of a peer as its node certificate names them, and the check of a
 //! role before a remote procedure call (SEC-mtls-node-identity-roles).
 //!
-//! The PKI adapter reads a node certificate into [`CertificateNames`] through the port
-//! [`NodeCertificates`]. An [`IdentityPolicy`] turns those names into the [`PeerIdentity`] a peer
-//! link works with: [`Strict`] requires the node UUID of §2, and the adapter of a mesh may bring a
-//! policy of its own for certificates that predate it (§5). [`Grants`] holds the role each RPC
+//! The TLS verifier of the PKI adapter reads a node certificate into [`CertificateNames`], and an
+//! [`IdentityPolicy`] turns those names into the [`PeerIdentity`] a peer link works with:
+//! [`Strict`] requires the node UUID of §2, and the adapter of a mesh may bring a policy of its own
+//! for certificates that predate it (§5). The link knows its peer by what the verifier gave it,
+//! through the port [`VerifiedPeers`]. [`Grants`] holds the role each RPC
 //! namespace requires, and refuses a call whose peer lacks it (§4); the [`Access`] class each
 //! adapter declares for a method decides among the peers that hold the role.
 
@@ -161,6 +162,12 @@ pub trait IdentityPolicy: Send + Sync + fmt::Debug {
     /// # Errors
     /// When the names identify no peer this policy accepts.
     fn identify(&self, names: &CertificateNames) -> Result<PeerIdentity, IdentityError>;
+
+    /// Whether this policy takes the certificate of these names by a transition mode, so that
+    /// a link logs the warning of SEC-mtls-node-identity-roles §5; by default it takes none so.
+    fn takes_as_transitional(&self, _names: &CertificateNames) -> bool {
+        false
+    }
 }
 
 /// The policy of SEC-mtls-node-identity-roles §2 and §3: the node UUID must stand in the
@@ -177,13 +184,21 @@ impl IdentityPolicy for Strict {
     }
 }
 
-/// The PKI as a peer link sees it: what a node certificate names.
-pub trait NodeCertificates: Send + Sync {
-    /// The names of the end-entity certificate `der`, whose chain the TLS layer verified.
-    ///
-    /// # Errors
-    /// When the certificate cannot be read, or names its node twice and differently.
-    fn names(&self, der: &[u8]) -> Result<CertificateNames, IdentityError>;
+/// The identity the TLS verifier gave the holder of a certificate it accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedPeer {
+    pub identity: PeerIdentity,
+    /// Whether the policy took the certificate by a transition mode (SEC-mtls-node-identity-roles
+    /// §5).
+    pub transitional: bool,
+}
+
+/// The PKI as a peer link sees it: the identities its TLS verifier gave the peers it accepted.
+/// A link knows its peer by them and decides no identity of its own.
+pub trait VerifiedPeers: Send + Sync {
+    /// What the verifier gave the holder of the end-entity certificate `der`; none where the
+    /// verifier accepted no such certificate.
+    fn verified(&self, der: &[u8]) -> Option<VerifiedPeer>;
 }
 
 /// Why the dispatcher refused a call before it reached its method.

@@ -48,6 +48,10 @@ imedge-adapter-pki = { workspace = true, optional = true }
 # The JSON-RPC forms the compat RPC's handlers answer the peer links in.
 imedge-wire = { workspace = true, optional = true }
 clap.workspace = true
+# Opens each directory of a path the import and the migration read, write, or hand to the service
+# user without following a link (openat with O_NOFOLLOW), lists a directory it opened so, and tells
+# whether the migration runs as root (geteuid); the RRD adapter brings nix already.
+nix = { version = "0.31", default-features = false, features = ["dir", "user"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -60,6 +64,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
+imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-contract-tests.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }

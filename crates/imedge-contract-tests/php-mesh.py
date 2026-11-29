@@ -42,10 +42,10 @@ may run at once; every port is an option, all on 127.0.0.1. Other device ports c
 addresses in a recording.
 """
 
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the peer link: TLS, the netstring framing, the JSON-RPC messages, and the control socket methods of the CA and the listener
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the metricStore setting and the credentials and targets of snmp.setCredentials and snmp.setKnownTargets
-# LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — metrics.createStore
-# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the dsn setting, the hub's calls over a peer link, and the rows of datanode, snmp_credential, snmp_agent, and snmp_target_health
+# Mirrors im-edge/node@65f829b: the peer link: TLS, the netstring framing, the JSON-RPC messages, and the control socket methods of the CA and the listener
+# Mirrors im-edge/snmp-feature@e264775: the metricStore setting and the credentials and targets of snmp.setCredentials and snmp.setKnownTargets
+# Mirrors im-edge/metrics-feature@46e7280: metrics.createStore
+# Mirrors im-edge/inventory-feature@5701d2b: the dsn setting, the hub's calls over a peer link, and the rows of datanode, snmp_credential, snmp_agent, and snmp_target_health
 
 import argparse
 import json

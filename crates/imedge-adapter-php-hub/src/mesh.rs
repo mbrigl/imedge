@@ -3,7 +3,7 @@
 //! as `schema/php-hub/mesh-protocol.md` describes them. The framing and the JSON-RPC forms
 //! are shared code in `imedge-wire`.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the routing messages and the peer types of
+//! Mirrors im-edge/node@65f829b: the routing messages and the peer types of
 //! the PHP mesh, rebuilt from the description.
 
 use imedge_wire::jsonrpc::{Request, Response};
@@ -151,11 +151,6 @@ pub fn answer_routing(request: &Request, connected: &[ConnectedNode]) -> Option<
         .then(|| request.answer(directly_connected_result(connected)))
 }
 
-/// Whether the hub takes a node of this name for a sub-process and skips registering it.
-pub fn is_sub_process(name: &str) -> bool {
-    name.contains('/')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,11 +224,5 @@ mod tests {
         let answer = answer_routing(&ask, &[]).unwrap();
         assert_eq!((answer.id, answer.outcome), (json!(4), Ok(json!({}))));
         assert!(answer_routing(&Request::new(5, "node.getName", Value::Null), &[]).is_none());
-    }
-
-    #[test]
-    fn a_name_with_a_slash_is_a_sub_process() {
-        assert!(is_sub_process("edge-node/worker"));
-        assert!(!is_sub_process("edge-node"));
     }
 }

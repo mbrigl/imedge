@@ -2,7 +2,7 @@
 //! `golden/php-tcp-check.json`: given a list of addresses and ports, the reachability equals the
 //! PHP result, and so does the time the attempts take where the outcome is local and certain.
 //!
-//! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the results of the PHP `tcp.check`.
+//! Mirrors im-edge/tcp-feature@c069774: the results of the PHP `tcp.check`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::net::TcpListener;
@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use imedge_adapter_tcp::TcpCollector;
-use imedge_app::{MetricQueue, poll_targets};
+use imedge_app::{Collection, MetricQueue, poll_targets};
 use imedge_domain::{EventState, Scenario, Target};
 use serde_json::Value;
 
@@ -91,10 +91,12 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
                     &scenario,
                     &[target],
                     collector,
-                    &store,
-                    &NoEvents,
+                    &Collection {
+                        store: &store,
+                        sink: &NoEvents,
+                        inventory: None,
+                    },
                     &state,
-                    None,
                 )
                 .unwrap();
                 let seconds = start.elapsed().as_secs_f64();

@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod answer;
+pub mod clock;
 mod collect;
 pub mod discovery;
 pub mod identities;
@@ -19,10 +20,14 @@ pub mod snmp;
 mod snmp_collect;
 pub mod snmp_management;
 pub mod snmp_targets;
+pub mod sync;
 pub mod targets;
+pub mod text;
 
 pub use answer::Answer;
-pub use collect::{EventStates, Job, poll_targets, run_scenarios, run_scenarios_keeping};
+pub use collect::{
+    Collection, EventStates, Job, poll_targets, run_scenarios, run_scenarios_keeping,
+};
 pub use identities::Identities;
 pub use inventory::{Health, Inventory};
 pub use metric_files::MetricFileRecords;

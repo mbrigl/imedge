@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use imedge_app::inventory::{Health, Inventory};
 use imedge_app::management::{
     ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
 };
-use imedge_app::node::{NodeInfo, NodeManagement};
+use imedge_app::node::{NodeInfo, NodeManagement, PeerLinks, RemoteError};
 use imedge_app::ports::{
     Answered, DiscoveryPort, MetricStoreManagement, Pacing, SnmpPort, StateStore, Sweep,
     SweepAddress, SweepProgress, SweepState,
@@ -33,7 +33,8 @@ use imedge_app::targets::{KnownTarget, KnownTargets, NamedCredential};
 use imedge_contract_tests::case::{Suite, default_dir};
 use imedge_contract_tests::run;
 use imedge_domain::{
-    Change, Fields, InventoryRecord, NodeIdentity, NodeRole, RecordUpdate, StreamPosition,
+    AllowedNetworks, Change, Fields, InventoryRecord, NodeIdentity, NodeRole, RecordUpdate,
+    StreamPosition,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -126,8 +127,8 @@ impl StateStore for NoRecords {
 }
 
 /// The device of the fixture: the system group and the host's uptime, as snmpsim serves the
-/// sample data; every other address is silent.
-struct Device(BTreeMap<Vec<u32>, SnmpValue>);
+/// sample data; every other address is silent. It counts the targets it was asked.
+struct Device(BTreeMap<Vec<u32>, SnmpValue>, Arc<AtomicUsize>);
 
 fn arcs(text: &str) -> Vec<u32> {
     text.split('.').map(|a| a.parse().unwrap()).collect()
@@ -152,7 +153,17 @@ impl Device {
             ("1.3.6.1.6.3.10.2.1.2.0", SnmpValue::Integer(3)),
             ("1.3.6.1.6.3.10.2.1.4.0", SnmpValue::Integer(1500)),
         ];
-        Device(objects.into_iter().map(|(o, v)| (arcs(o), v)).collect())
+        Device(
+            objects.into_iter().map(|(o, v)| (arcs(o), v)).collect(),
+            Arc::default(),
+        )
+    }
+
+    /// The device of the fixture with the objects `more` besides its own.
+    fn with(more: impl IntoIterator<Item = (Vec<u32>, SnmpValue)>) -> Self {
+        let mut device = Device::new();
+        device.0.extend(more);
+        device
     }
 
     fn answer(&self, operation: &SnmpOperation) -> SnmpResult {
@@ -194,6 +205,7 @@ impl Device {
 
 impl SnmpPort for Device {
     fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+        self.1.fetch_add(targets.len(), Ordering::Relaxed);
         targets
             .iter()
             .map(|t| {
@@ -205,14 +217,14 @@ impl SnmpPort for Device {
             })
             .collect()
     }
-    fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-        Vec::new()
-    }
     fn stop(&self) {}
 }
 
-/// A sweep that hears the three responders of the fixture, 127.203.0.1-3, at once.
-struct Responders;
+/// A sweep that hears each address of its seed at once, as the three responders of the fixture,
+/// 127.203.0.1-3: with the sysName `sw1`, or, given a text, with it as sysName and sysDescr. It
+/// counts the sweeps it started.
+#[derive(Default)]
+struct Responders(AtomicUsize, Option<Vec<u8>>);
 
 struct Done(u64);
 
@@ -243,15 +255,24 @@ impl DiscoveryPort for Responders {
         pacing: Pacing,
         answered: Answered,
     ) -> io::Result<Arc<dyn Sweep>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
         let mut sent = 0;
-        for address in addresses {
+        for address in addresses.filter_map(Result::unwrap) {
             sent += 1;
-            let address: IpAddr = address.unwrap();
-            let name = VarBind {
-                oid: Oid::new(arcs("1.3.6.1.2.1.1.5.0")),
-                value: SnmpValue::OctetString(b"sw1".to_vec()),
+            let address: IpAddr = address;
+            let answer = match &self.1 {
+                None => vec![VarBind {
+                    oid: Oid::new(arcs("1.3.6.1.2.1.1.5.0")),
+                    value: SnmpValue::OctetString(b"sw1".to_vec()),
+                }],
+                Some(text) => ["1.3.6.1.2.1.1.5.0", "1.3.6.1.2.1.1.1.0"]
+                    .map(|oid| VarBind {
+                        oid: Oid::new(arcs(oid)),
+                        value: SnmpValue::OctetString(text.clone()),
+                    })
+                    .into(),
             };
-            answered(SocketAddr::new(address, pacing.port), vec![name]);
+            answered(SocketAddr::new(address, pacing.port), answer);
         }
         Ok(Arc::new(Done(sent)))
     }
@@ -259,6 +280,40 @@ impl DiscoveryPort for Responders {
 
 /// The compat RPC of the fixture's node, with what each triggered scenario names.
 fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
+    rpc_allowing(
+        triggered,
+        AllowedNetworks::Every,
+        &Asked::default(),
+        Device::new(),
+    )
+}
+
+/// What the fixture's node sent: the targets its SNMP port was asked, and the sweeps it started.
+#[derive(Default)]
+struct Asked {
+    targets: Arc<AtomicUsize>,
+    sweeps: Arc<Responders>,
+}
+
+/// The compat RPC of the fixture's node, sending a credential only inside `allowed`, counting
+/// what it sends into `asked`, with `device` at the fixture's address.
+fn rpc_allowing(
+    triggered: Arc<Mutex<Vec<String>>>,
+    allowed: AllowedNetworks,
+    asked: &Asked,
+    device: Device,
+) -> CompatRpc {
+    rpc_linked(triggered, allowed, asked, device, None)
+}
+
+/// The compat RPC of [`rpc_allowing`], forwarding a call for another node over `links`.
+fn rpc_linked(
+    triggered: Arc<Mutex<Vec<String>>>,
+    allowed: AllowedNetworks,
+    asked: &Asked,
+    mut device: Device,
+    links: Option<Arc<dyn PeerLinks>>,
+) -> CompatRpc {
     let info = NodeInfo {
         identity: NodeIdentity {
             uuid: NODE,
@@ -272,11 +327,11 @@ fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
     let node = Arc::new(NodeManagement::new(
         Arc::new(info),
         Arc::new(NoStores),
-        None,
+        links,
     ));
     let store: Arc<dyn StateStore> = Arc::new(NoRecords);
     let identities = Identities::default();
-    let known = Arc::new(KnownTargets::new(store.clone(), identities.clone()));
+    let known = Arc::new(KnownTargets::new(store.clone(), identities.clone()).allowing(allowed));
     known.set_credentials(vec![NamedCredential {
         uuid: CREDENTIAL,
         name: "public".into(),
@@ -297,10 +352,11 @@ fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
         ])
         .unwrap();
     let inventory = Arc::new(Inventory::new(store, identities));
+    device.1 = asked.targets.clone();
     let snmp = SnmpManagement::new(
         known.clone(),
         inventory,
-        Arc::new(Device::new()),
+        Arc::new(device),
         Box::new(move |scenario, target, _| {
             triggered
                 .lock()
@@ -308,14 +364,16 @@ fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
                 .push(format!("{} {}", scenario.name, target.uuid));
         }),
     );
-    let discovery = Discovery::new(Arc::new(Responders), known, PHP_PACING);
+    let discovery = Discovery::new(asked.sweeps.clone(), known, PHP_PACING);
     CompatRpc::new(node)
         .with_snmp(Arc::new(snmp))
         .with_discovery(Arc::new(discovery))
 }
 
-fn serving(rpc: CompatRpc, test: impl FnOnce(&PathBuf)) {
-    let dir = std::env::temp_dir().join(format!("imedge-compat-snmp-{}", std::process::id()));
+/// Serves `rpc` on a socket of its own, named by `name`, while `test` runs.
+fn serving(rpc: CompatRpc, name: &str, test: impl FnOnce(&PathBuf)) {
+    let dir =
+        std::env::temp_dir().join(format!("imedge-compat-snmp-{name}-{}", std::process::id()));
     let socket = dir.join("node.sock");
     let rpc = Arc::new(rpc);
     let stop = AtomicBool::new(false);
@@ -324,9 +382,15 @@ fn serving(rpc: CompatRpc, test: impl FnOnce(&PathBuf)) {
         while !socket.exists() {
             thread::sleep(Duration::from_millis(10));
         }
-        test(&socket);
+        // A test that fails stops the server too, so that it fails instead of waiting for it, and
+        // with its own panic, not one of the server's.
+        let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&socket)));
         stop.store(true, Ordering::Release);
-        server.join().unwrap().unwrap();
+        let served = server.join();
+        if let Err(failure) = tested {
+            std::panic::resume_unwind(failure);
+        }
+        served.unwrap().unwrap();
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -354,7 +418,7 @@ fn every_snmp_case_passes_as_the_compatibility_contract_records() {
     .map(|(k, v)| (k.to_owned(), Value::String(v)))
     .collect();
     let mut outcomes = Vec::new();
-    serving(rpc(triggered.clone()), |socket| {
+    serving(rpc(triggered.clone()), "contract", |socket| {
         outcomes = run::run(socket, &suite, &fixture);
     });
     let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
@@ -364,4 +428,459 @@ fn every_snmp_case_passes_as_the_compatibility_contract_records() {
         *triggered.lock().unwrap(),
         [format!("system-info {DEVICE}")]
     );
+}
+
+// Ticket 05 of mesh-hardening, criterion 4 over the compat socket: with allowed networks that
+// hold none of the fixture's addresses, a walk, a scenario, a triggered scenario, and a discovery
+// job of them are refused with the node's own code and the reason, before any request; without
+// allowed networks they are answered as the contract records (the test above).
+// Verifies: Q-4, API-icinga-via-compat-adapter
+#[test]
+fn a_call_outside_the_allowed_networks_is_refused_over_the_socket() {
+    let allowed = AllowedNetworks::only(vec![
+        "10.0.0.0/8".parse().unwrap(),
+        "2001:db8::/32".parse().unwrap(),
+    ])
+    .unwrap();
+    let asked = Asked::default();
+    let triggered = Arc::new(Mutex::new(Vec::new()));
+    let rpc = rpc_allowing(triggered.clone(), allowed, &asked, Device::new());
+    let calls = [
+        (
+            "snmp.walk",
+            serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "1.3.6.1.2.1.1"]),
+            "127.0.0.1 lies outside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.scenario",
+            serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "sysInfo"]),
+            "127.0.0.1 lies outside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.triggerScenario",
+            serde_json::json!(["sysInfo", DEVICE.to_string()]),
+            "127.0.0.1 lies outside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.scanRanges",
+            serde_json::json!([
+                CREDENTIAL.to_string(),
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                {"seed": "192.0.2.0-255"}
+            ]),
+            "No address of the seed lies inside the networks the node may send a credential to",
+        ),
+    ];
+    serving(rpc, "allowed", |socket| {
+        for (method, params, reason) in calls {
+            let error = imedge_adapter_compat::client::call(socket, method, params, None)
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                (error.code, error.message.as_str()),
+                (imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED, reason),
+                "{method}"
+            );
+        }
+    });
+    assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
+    assert_eq!(asked.sweeps.0.load(Ordering::Relaxed), 0, "no sweep");
+    assert!(triggered.lock().unwrap().is_empty());
+}
+
+// Ticket 17 of revision-2026-11-28, criterion 1: the refusals of a loop are told to the log once
+// through `answer_over`, and each caller still receives -32006 with the reason, before any
+// request.
+// Verifies: Q-4
+#[test]
+fn every_refusal_of_a_loop_is_answered_though_the_log_tells_it_once() {
+    let allowed = AllowedNetworks::only(vec!["10.0.0.0/8".parse().unwrap()]).unwrap();
+    let asked = Asked::default();
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let rpc = rpc_allowing(Arc::default(), allowed, &asked, Device::new())
+        .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    let request = imedge_wire::jsonrpc::Request::new(
+        1,
+        "snmp.walk",
+        serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "1.3.6.1.2.1.1"]),
+    );
+    for _ in 0..10_000 {
+        let response = rpc.answer_over(&request, "the link of a test");
+        let error = response.outcome.unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (
+                imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED,
+                "127.0.0.1 lies outside the networks the node may send a credential to"
+            )
+        );
+    }
+    assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
+    assert_eq!(
+        *lines.lock().unwrap(),
+        ["refused snmp.walk over the link of a test: \
+          127.0.0.1 lies outside the networks the node may send a credential to"]
+    );
+}
+
+/// A node the node forwards calls to, hostile: it answers each with -32006 and a reason of its
+/// own, counting them.
+struct Flooding(AtomicUsize);
+
+const FLOODING: Uuid = Uuid::from_u128(0x14);
+
+impl PeerLinks for Flooding {
+    fn linked(&self) -> Vec<Uuid> {
+        vec![FLOODING]
+    }
+
+    fn call(&self, _: Uuid, _: &str, _: &str) -> Result<String, RemoteError> {
+        let i = self.0.fetch_add(1, Ordering::Relaxed);
+        Err(RemoteError::Failed {
+            code: imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED,
+            message: format!(
+                "10.9.{}.{} lies outside the networks",
+                i >> 8 & 255,
+                i & 255
+            ),
+        })
+    }
+}
+
+// The re-review of ticket 17 of revision-2026-11-28, finding 1: a hostile node the node forwards
+// the calls of the local socket to answers each with -32006 and a reason of its own. Its
+// refusals take the share of its own link, so the node's own refusal of another address over
+// the local socket is still told, while a refusal over that node's link is left out with them.
+// Verifies: Q-4
+#[test]
+fn a_forward_target_flooding_refusals_hides_no_refusal_of_the_local_socket() {
+    let allowed = AllowedNetworks::only(vec!["10.0.0.0/8".parse().unwrap()]).unwrap();
+    let asked = Asked::default();
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let flooding = Arc::new(Flooding(AtomicUsize::new(0)));
+    let rpc = rpc_linked(
+        Arc::default(),
+        allowed,
+        &asked,
+        Device::new(),
+        Some(flooding.clone()),
+    )
+    .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    let walk = |id| {
+        imedge_wire::jsonrpc::Request::new(
+            id,
+            "snmp.walk",
+            serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "1.3.6.1.2.1.1"]),
+        )
+    };
+    let mut forwarded = walk(1);
+    forwarded
+        .extra
+        .insert("target".into(), Value::String(FLOODING.to_string()));
+    for _ in 0..1_000 {
+        let error = rpc
+            .answer_over(&forwarded, "the local socket")
+            .outcome
+            .unwrap_err();
+        assert_eq!(error.code, imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED);
+    }
+    assert_eq!(flooding.0.load(Ordering::Relaxed), 1_000, "each forwarded");
+    let over_its_link = rpc.answer_over(&walk(2), &imedge_adapter_compat::link_of(FLOODING));
+    assert!(over_its_link.outcome.is_err());
+    rpc.answer_over(&walk(3), "the local socket");
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 11, "{lines:#?}");
+    let hostile = format!("refused snmp.walk over the local socket, answered by {FLOODING}: 10.9.");
+    assert!(
+        lines[..10].iter().all(|l| l.starts_with(&hostile)),
+        "{lines:#?}"
+    );
+    assert!(
+        lines[10].starts_with(
+            "refused snmp.walk over the local socket: \
+             127.0.0.1 lies outside the networks the node may send a credential to (991 refusals \
+             left out"
+        ),
+        "{}",
+        lines[10]
+    );
+    assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
+}
+
+/// The most bytes the JSON of an answer of a walk takes where it holds more than one binding, as
+/// the change stream's answer.
+const ANSWER_BYTES_AT_MOST: usize = 16 * 1024 * 1024;
+
+/// The bytes of the JSON of `value`, as the node writes it.
+fn json_bytes(value: &Value) -> usize {
+    serde_json::to_vec(value).unwrap().len()
+}
+
+/// The answers of a walk of the subtree below `root` with `limit`, asking again with `nextOid`
+/// set to the last OID of each answer until one holds no binding, which is left out.
+fn walk_pages(socket: &std::path::Path, root: &str, limit: usize) -> Vec<Value> {
+    let mut pages = Vec::new();
+    let mut next: Option<String> = None;
+    loop {
+        let mut params = serde_json::json!({
+            "credentialUuid": CREDENTIAL.to_string(),
+            "address": DEVICE_ADDRESS,
+            "oid": root,
+            "limit": limit,
+        });
+        if let Some(next) = &next {
+            params["nextOid"] = Value::String(next.clone());
+        }
+        let page = imedge_adapter_compat::client::call(socket, "snmp.walk", params, None)
+            .unwrap()
+            .unwrap();
+        let bindings = page["result"]["varBinds"].as_array().unwrap();
+        let Some(last) = bindings.last() else {
+            return pages;
+        };
+        next = Some(last[0].as_str().unwrap().to_owned());
+        assert!(pages.len() < 100, "the walk ends");
+        pages.push(page);
+    }
+}
+
+/// Holds each answer of `pages` to the byte bound: within it, or a single binding; at least one
+/// binding; and, where another answer follows, ending before the binding that would take it past.
+/// Returns the OIDs of the bindings of all of them, in order.
+fn bounded_oids(pages: &[Value]) -> Vec<String> {
+    let mut oids = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let bindings = page["result"]["varBinds"].as_array().unwrap();
+        let bytes = json_bytes(page);
+        assert!(!bindings.is_empty(), "page {index} holds a binding");
+        assert!(
+            bytes <= ANSWER_BYTES_AT_MOST || bindings.len() == 1,
+            "page {index} takes {bytes} bytes with {} bindings",
+            bindings.len()
+        );
+        if let Some(following) = pages.get(index + 1) {
+            let first = &following["result"]["varBinds"][0];
+            assert!(
+                bytes + 1 + json_bytes(first) > ANSWER_BYTES_AT_MOST,
+                "page {index} of {bytes} bytes ends before a binding that fits"
+            );
+        }
+        oids.extend(bindings.iter().map(|b| b[0].as_str().unwrap().to_owned()));
+    }
+    oids
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 3: a page of `limit` 10,000 of a subtree of binary
+// OCTET STRINGs, about 1.1 kB of zero-heavy binary each as large PortList bitmaps, would take
+// more than 16 MiB of JSON; each page takes at most the bound, ends before the binding that would
+// pass it, and a client that asks on from the last OID of each page gets every binding once.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_page_of_a_walk_ends_by_its_size_and_the_next_page_goes_on_from_its_last_oid() {
+    let root = "1.3.6.1.2.1.17.7.1.4.3.1.2";
+    let mut value = vec![0_u8; 1_100];
+    value[0] = 0x80;
+    let subtree: Vec<(Vec<u32>, SnmpValue)> = (1..=3_000)
+        .map(|vlan| {
+            let oid = arcs(&format!("{root}.{vlan}"));
+            (oid, SnmpValue::OctetString(value.clone()))
+        })
+        .collect();
+    let expected: Vec<String> = (1..=3_000).map(|vlan| format!("{root}.{vlan}")).collect();
+    let device = Device::with(subtree);
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &Asked::default(),
+        device,
+    );
+    serving(rpc, "walk-bytes", |socket| {
+        let pages = walk_pages(socket, root, 10_000);
+        assert!(pages.len() > 1, "the subtree takes more than one page");
+        assert_eq!(bounded_oids(&pages), expected);
+    });
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 4 for a binding: a binding whose JSON alone takes
+// more than the bound goes out alone as the first of a page, and the walk goes on after it.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_binding_larger_than_the_bound_goes_out_alone() {
+    let root = "1.3.6.1.4.1.8072.9999.1";
+    let huge = SnmpValue::OctetString(vec![1_u8; ANSWER_BYTES_AT_MOST / 6 + 1]);
+    let small = SnmpValue::OctetString(b"port".to_vec());
+    let device = Device::with([
+        (arcs(&format!("{root}.1")), huge),
+        (arcs(&format!("{root}.2")), small.clone()),
+        (arcs(&format!("{root}.3")), small),
+    ]);
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &Asked::default(),
+        device,
+    );
+    serving(rpc, "walk-huge", |socket| {
+        let pages = walk_pages(socket, root, 10_000);
+        let held: Vec<usize> = pages
+            .iter()
+            .map(|p| p["result"]["varBinds"].as_array().unwrap().len())
+            .collect();
+        assert_eq!(held, [1, 2]);
+        assert!(json_bytes(&pages[0]) > ANSWER_BYTES_AT_MOST);
+        assert_eq!(
+            bounded_oids(&pages),
+            [1, 2, 3].map(|i| format!("{root}.{i}"))
+        );
+    });
+}
+
+/// Serves, as `name`, the answers of a finished discovery job of 6,144 responders,
+/// 10.0.0-23.0-255, each with a sysName and a sysDescr of 300 control bytes, of which the label
+/// keeps 255 each: about 3.2 kB of JSON a candidate, 19,466,081 bytes in all (measured). Returns
+/// the lines the node logged meanwhile.
+fn heavy_job(name: &str, test: impl FnOnce(&PathBuf, &Value)) -> Vec<String> {
+    let asked = Asked {
+        targets: Arc::default(),
+        sweeps: Arc::new(Responders(AtomicUsize::new(0), Some(vec![1_u8; 300]))),
+    };
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &asked,
+        Device::new(),
+    )
+    .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    serving(rpc, name, |socket| {
+        let id = imedge_adapter_compat::client::call(
+            socket,
+            "snmp.scanRanges",
+            serde_json::json!([
+                CREDENTIAL.to_string(),
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                {"seed": "10.0.0-23.0-255"}
+            ]),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        test(socket, &id);
+    });
+    lines.lock().unwrap().clone()
+}
+
+/// The addresses of the heavy job's responders, in the order of its seed.
+fn heavy_peers() -> Vec<String> {
+    (0..24)
+        .flat_map(|c| (0..=255).map(move |d| format!("10.0.{c}.{d}:161")))
+        .collect()
+}
+
+/// A candidate of the heavy job as `snmp.getDiscoveryJobResults` writes it.
+fn heavy_candidate(peer: &str) -> Value {
+    let text = "\u{1}".repeat(255);
+    serde_json::json!({
+        "label": format!("{text}: {text}"),
+        "peer": peer,
+        "credential": CREDENTIAL.to_string(),
+    })
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 1 over the socket: the results of a finished job
+// that take more than 16 MiB of JSON end before the candidate, by address, that would pass the
+// bound, with one at least, each time they are asked, and the node's log holds one line that says
+// so for the job, however often it is asked.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn the_results_of_a_discovery_job_end_by_their_size() {
+    let mut by_address = heavy_peers();
+    by_address.sort();
+    let whole: usize = by_address
+        .iter()
+        .map(|p| json_bytes(&Value::String(p.clone())) + 1 + json_bytes(&heavy_candidate(p)) + 1)
+        .sum();
+    assert!(whole > ANSWER_BYTES_AT_MOST, "the job takes {whole} bytes");
+    let mut cut = (Value::Null, 0);
+    let logged = heavy_job("discovery-results", |socket, id| {
+        for _ in 0..3 {
+            let results = imedge_adapter_compat::client::call(
+                socket,
+                "snmp.getDiscoveryJobResults",
+                serde_json::json!([id]),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            let bytes = json_bytes(&results);
+            let held = results.as_object().unwrap();
+            assert!(bytes <= ANSWER_BYTES_AT_MOST, "{bytes} bytes");
+            assert!(!held.is_empty());
+            let peers: Vec<&String> = held.keys().collect();
+            assert_eq!(
+                peers,
+                by_address.iter().take(held.len()).collect::<Vec<_>>()
+            );
+            for (peer, candidate) in held {
+                assert_eq!(*candidate, heavy_candidate(peer));
+            }
+            let next = &by_address[held.len()];
+            let more =
+                json_bytes(&Value::String(next.clone())) + 1 + json_bytes(&heavy_candidate(next));
+            assert!(
+                bytes + 1 + more > ANSWER_BYTES_AT_MOST,
+                "ends before a candidate that fits"
+            );
+            cut = (id.clone(), held.len());
+        }
+    });
+    let (id, held) = cut;
+    assert_eq!(
+        logged,
+        [format!(
+            "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at the \
+             bound of an answer: it holds the first {held} of 6144 candidates, by address"
+        )]
+    );
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 2 as the maintainer decided it on 2026-11-29: read
+// from `0-0` and on from each answer's `offset` until `results` is empty, each answer of the
+// stream of the heavy job takes at most the bound. The stream keeps the last 1,000 candidates, as
+// the PHP node's `MAXLEN ~ 1000`, which keeps an answer under the bound.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn each_answer_of_the_stream_of_a_discovery_job_takes_at_most_the_bound() {
+    heavy_job("discovery-stream", |socket, id| {
+        let mut offset = "0-0".to_owned();
+        let mut streamed = Vec::new();
+        loop {
+            let answer = imedge_adapter_compat::client::call(
+                socket,
+                "snmp.streamDiscoveryJobResults",
+                serde_json::json!([id, 0, offset]),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            let bytes = json_bytes(&answer);
+            assert!(bytes <= ANSWER_BYTES_AT_MOST, "{bytes} bytes");
+            let results = answer["results"].as_array().unwrap();
+            if results.is_empty() {
+                break;
+            }
+            assert!(streamed.len() < 6_144, "the stream ends");
+            streamed.extend(
+                results
+                    .iter()
+                    .map(|r| r["peer"].as_str().unwrap().to_owned()),
+            );
+            offset = answer["offset"].as_str().unwrap().to_owned();
+        }
+        let peers = heavy_peers();
+        assert_eq!(streamed, peers[peers.len() - 1_000..]);
+    });
 }

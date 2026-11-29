@@ -15,7 +15,7 @@ use common::agent::{Requests, start_recording_agent};
 use common::*;
 use imedge_adapter_snmp::SnmpDiscovery;
 use imedge_app::ports::{DiscoveryPort, Pacing, SnmpPort, SweepAddress, SweepState};
-use imedge_app::snmp::{Secret, SnmpError, SnmpOperation, SnmpTarget};
+use imedge_app::snmp::{Secret, SnmpOperation, SnmpTarget};
 
 /// The system group, below which the agent holds sysDescr.0.
 const SYSTEM: &str = "1.3.6.1.2.1.1";
@@ -65,15 +65,6 @@ fn the_port_sends_no_set_on_any_call() {
             "{operation:?}: {answers:?}"
         );
     }
-    for case in &cases {
-        let answers = collector.probe(&[address], &case.credential);
-        // The agent holds sysDescr.0 alone, and v1 refuses the probe for the objects it lacks.
-        assert!(
-            matches!(answers[0], Ok(_) | Err(SnmpError::Agent { .. })),
-            "probe {}: {answers:?}",
-            case.name
-        );
-    }
     collector.stop();
     // Every read reached the handler, so a set would have reached it too.
     let expected = HashSet::from([
@@ -98,7 +89,7 @@ fn the_sweep_of_discovery_sends_no_set() {
     let heard = Arc::new(Mutex::new(0usize));
     let into = Arc::clone(&heard);
     let addresses: Box<dyn Iterator<Item = SweepAddress> + Send> =
-        Box::new(std::iter::once(Ok(address.ip())));
+        Box::new(std::iter::once(Ok(Some(address.ip()))));
     let sweep = SnmpDiscovery
         .sweep(
             &Secret::new(COMMUNITY),

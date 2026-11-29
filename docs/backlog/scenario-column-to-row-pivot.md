@@ -8,4 +8,5 @@ public text, so no Nokia scenario was written. A scenario of Nokia, or of any MI
 per family, needs the mapping to turn a row's columns into rows with the family as a field.
 
 **Where.** `crates/imedge-domain/src/scenario.rs`,
-`crates/imedge-domain/src/scenario/definition.rs`, `scenarios/`.
+`crates/imedge-domain/src/scenario/mapping.rs`, `crates/imedge-domain/src/scenario/definition.rs`,
+`scenarios/`.

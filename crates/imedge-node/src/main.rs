@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 #[cfg(feature = "php-hub")]
 use imedge_adapter_php_hub::hub_db::HubDatabase;
+use imedge_app::text::printable;
 #[cfg(feature = "php-hub")]
 use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
@@ -108,6 +109,10 @@ enum Command {
         /// given, or cannot be read; the hub then misses the PHP node's entries in between.
         #[arg(long)]
         force: bool,
+        /// The service user, by name or uid, which gets the files the migration writes, with the
+        /// group of --group.
+        #[arg(long, default_value = SERVICE_USER)]
+        owner: String,
         #[command(flatten)]
         output: Output,
     },
@@ -165,7 +170,7 @@ struct Output {
     /// The file to write; standard output by default. An existing file is never replaced.
     #[arg(long)]
     output: Option<PathBuf>,
-    /// The group that may read the written file, the group the service runs as.
+    /// The group that may read the written file, the group the service runs as, by name or gid.
     #[arg(long, default_value = SERVICE_GROUP, requires = "output")]
     group: String,
 }
@@ -173,11 +178,15 @@ struct Output {
 /// The group of the service user of the unit `imedge`.
 const SERVICE_GROUP: &str = "imedge";
 
+#[cfg(feature = "php-hub")]
+/// The service user of the unit `imedge`.
+const SERVICE_USER: &str = "imedge";
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("imedge: {message}");
+            eprintln!("imedge: {}", printable(&message));
             ExitCode::FAILURE
         }
     }
@@ -223,6 +232,7 @@ fn run(command: Command) -> Result<(), String> {
             hub_mysql_options,
             hub_database,
             force,
+            owner,
             output,
         } => {
             let options = migrate_php::MigrateOptions {
@@ -239,7 +249,7 @@ fn run(command: Command) -> Result<(), String> {
                 )?,
                 force,
             };
-            migrate(&home, &options, &output)
+            migrate(&home, &options, &owner, &output)
         }
         #[cfg(feature = "php-hub")]
         Command::Csr { config } => {
@@ -325,12 +335,15 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
 
 #[cfg(feature = "php-hub")]
 /// Migrates the PHP node under `home`, checking the configuration before anything is written
-/// and writing it last, once its key, certificate, CA, state store, and RRD files are in place.
+/// and writing it last, once its key, certificate, CA, state store, and RRD files are in place;
+/// then gives what it wrote to the service user `owner` and the group of `output`.
 fn migrate(
     home: &Path,
     options: &migrate_php::MigrateOptions,
+    owner: &str,
     output: &Output,
 ) -> Result<(), String> {
+    let (uid, gid) = (user_id(owner)?, group_id(&output.group)?);
     let config = migrate_php::configuration(home, options)?;
     let text = config.to_toml();
     let named = output
@@ -341,10 +354,11 @@ fn migrate(
         return Err(format!("{} exists; it is never replaced", named.display()));
     }
     Config::parse(&text, &named).map_err(|e| e.to_string())?;
-    let migrated = migrate_php::migrate(home, &config, options)?;
+    let service = migrate_php::ServiceUser { uid, gid };
+    let migrated = migrate_php::migrate(home, &config, options, service)?;
     write_output(output, &text)?;
     for warning in &migrated.warnings {
-        eprintln!("<4>imedge: {warning}");
+        eprintln!("<4>imedge: {}", printable(warning));
     }
     match migrated.stream_above {
         Some(position) => eprintln!("imedge: the change stream starts above {position}"),
@@ -358,10 +372,45 @@ fn migrate(
     for (store, files) in &migrated.files {
         eprintln!(
             "imedge: the metric store {} keeps {files} RRD files of the PHP node",
-            store.display()
+            printable(&store.display().to_string())
         );
     }
+    let given = migrate_php::hand_over(&migrated.handed, uid, gid).map_err(|why| {
+        format!(
+            "the migration is complete, but these files it wrote were not given to \
+             {owner}:{group}. Before you start the node, find out who put each of these in place, and give what \
+             the migration wrote there to {owner}:{group} by hand:\n{why}",
+            group = output.group
+        )
+    })?;
+    eprintln!(
+        "imedge: {given} files and directories the migration wrote belong to {owner}:{}",
+        output.group
+    );
     Ok(())
+}
+
+#[cfg(feature = "php-hub")]
+/// The id of a user, read from /etc/passwd, or the uid `name` is, for a user /etc/passwd does
+/// not list, as chown takes it.
+fn user_id(name: &str) -> Result<u32, String> {
+    let users = std::fs::read_to_string("/etc/passwd")
+        .map_err(|e| format!("cannot read /etc/passwd: {e}"))?;
+    id_of(&users, name).ok_or_else(|| {
+        format!("the user '{name}' does not exist; give one with --owner, by name or uid")
+    })
+}
+
+/// The id of the entry `name` of `table`, lines of fields split by `:` with the id third, as
+/// /etc/passwd and /etc/group have them, or the number `name` is where no entry has that name.
+fn id_of(table: &str, name: &str) -> Option<u32> {
+    table
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split(':');
+            (fields.next() == Some(name)).then(|| fields.nth(1)?.parse().ok())?
+        })
+        .or_else(|| name.parse().ok())
 }
 
 fn load(path: &Path) -> Result<Config, String> {
@@ -444,24 +493,34 @@ fn write_output(output: &Output, text: &str) -> Result<(), String> {
         })
 }
 
-/// The id of a group, read from /etc/group.
+/// The id of a group, read from /etc/group, or the gid `name` is, for a group /etc/group does
+/// not list.
 fn group_id(name: &str) -> Result<u32, String> {
     let groups = std::fs::read_to_string("/etc/group")
         .map_err(|e| format!("cannot read /etc/group: {e}"))?;
-    groups
-        .lines()
-        .find_map(|line| {
-            let mut fields = line.split(':');
-            (fields.next() == Some(name)).then(|| fields.nth(1)?.parse().ok())?
-        })
-        .ok_or_else(|| format!("the group '{name}' does not exist; give one with --group"))
+    id_of(&groups, name).ok_or_else(|| {
+        format!("the group '{name}' does not exist; give one with --group, by name or gid")
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use clap::Parser;
 
-    use super::Cli;
+    use super::{Cli, id_of};
+
+    // The review of 2026-11-29: a user or group the files of /etc do not list, such as one of
+    // LDAP alone, is named by its number, as chown takes it; a name the files list wins.
+    // Verifies: OPS-edges-switch-one-by-one
+    #[test]
+    fn a_user_or_group_is_named_by_name_or_number() {
+        let table = "root:x:0:0::/root:/bin/sh\nimedge:x:981:981::/var/lib/imedge:/sbin/nologin\n\
+                     1000:x:1001:1001::/:/bin/sh\n";
+        assert_eq!(id_of(table, "imedge"), Some(981));
+        assert_eq!(id_of(table, "4242"), Some(4242));
+        assert_eq!(id_of(table, "1000"), Some(1001));
+        assert_eq!(id_of(table, "nobody-here"), None);
+    }
 
     // A build without the PHP hub's support offers none of the commands of the PHP mesh.
     // Verifies: ARC-roles-by-composition

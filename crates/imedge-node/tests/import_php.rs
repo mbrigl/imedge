@@ -1,12 +1,12 @@
 //! The import of a PHP node's configuration, compared field by field.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the layout and field names of the PHP node's
+//! Mirrors im-edge/node@65f829b: the layout and field names of the PHP node's
 //! configuration and its environment files.
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the metric store file and the list
+//! Mirrors im-edge/metrics-feature@46e7280: the metric store file and the list
 //! of registered metric stores.
-//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the inventory feature holds the
+//! Mirrors im-edge/inventory-feature@5701d2b: the inventory feature holds the
 //! credentials of the central database.
-//! LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the metric store setting of the SNMP
+//! Mirrors im-edge/snmp-feature@e264775: the metric store setting of the SNMP
 //! feature.
 //!
 //! The fixture follows the format the PHP node writes at the commit that docs/reference/README.md
@@ -321,6 +321,8 @@ fn assert_starts(dir: &Path, config: &Path) {
     );
 }
 
+// Ticket 05 of mesh-hardening, criterion 6 besides: the imported edge node names no allowed
+// networks, so that it sends its credentials as the PHP node did until the operator names them.
 #[test]
 fn without_the_inventory_feature_the_node_is_an_edge_node() {
     let fixture = php_node("edge");
@@ -335,6 +337,8 @@ fn without_the_inventory_feature_the_node_is_an_edge_node() {
     let toml: toml::Table = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
     assert_eq!(toml["node"]["role"].as_str(), Some("edge"));
     assert!(toml["features"].get("inventory").is_none());
+    assert!(toml.get("snmp").is_none(), "{toml:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("allowed-networks"));
 }
 
 // Verifies: ARC-roles-by-composition
@@ -403,6 +407,90 @@ fn a_relative_metric_store_directory_is_refused() {
         stderr.contains("home/.imedge/feature/metrics.json") && stderr.contains("relative"),
         "{stderr}"
     );
+}
+
+// The review of 2026-11-29: the service user writes the list of its metric stores, and root
+// migrates them. A '..' after a link it swaps for a directory meanwhile would lead the migration
+// out of the store, so the import refuses one, here in a path that names the store itself.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_metric_store_directory_with_a_parent_step_is_refused() {
+    let fixture = php_node("parent-store");
+    let store = fixture.store_dir();
+    std::fs::create_dir_all(store.join("a/b")).unwrap();
+    let dotted = store.join("a/b/../..");
+    write_json(
+        &fixture.dir.join("home/.imedge/feature/metrics.json"),
+        &json!({ "registered-metric-stores": [dotted.to_str().unwrap()] }),
+    );
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("home/.imedge/feature/metrics.json") && stderr.contains("'..'"),
+        "{stderr}"
+    );
+}
+
+// The re-review of 2026-11-29, finding 1: root imports a configuration the service user owns,
+// and the configuration file the import writes is readable by the service user's group. A link
+// the service user puts in place of a file of its configuration, or of a directory on the way,
+// to a file of root's would carry that file's fields into it. The import follows neither.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_link_in_place_of_a_configuration_file_is_refused() {
+    let fixture = php_node("linked-feature");
+    let secret = fixture.dir.join("secret");
+    write_json(&secret.join("root.json"), &json!({ "password": "of root" }));
+    let feature = fixture.dir.join("home/.imedge/feature/stolen.json");
+    std::os::unix::fs::symlink(secret.join("root.json"), &feature).unwrap();
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{} is a symbolic link", feature.display())),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("of root"));
+
+    let fixture = php_node("linked-dir");
+    let config = fixture.dir.join("home/.imedge/feature");
+    std::fs::rename(&config, fixture.dir.join("moved")).unwrap();
+    std::os::unix::fs::symlink(fixture.dir.join("moved"), &config).unwrap();
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{} is a symbolic link", config.display())),
+        "{stderr}"
+    );
+}
+
+// Every input from outside names its bound (docs/CONVENTIONS.md): the service user writes the
+// configuration, which root reads whole; a file of CONFIG_AT_MOST bytes is read, one byte more
+// refused.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_configuration_file_is_read_up_to_its_bound() {
+    let at_most = usize::try_from(imedge_node::import_php::CONFIG_AT_MOST).unwrap();
+    let fixture = php_node("bound");
+    let path = fixture.dir.join("home/.imedge/feature/notes.json");
+    let padded = |size: usize| {
+        let text = "{\"note\": \"\"}";
+        format!("{}{}", text, " ".repeat(size - text.len()))
+    };
+    std::fs::write(&path, padded(at_most)).unwrap();
+    let output = import(&fixture, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::write(&path, padded(at_most + 1)).unwrap();
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("more than"), "{stderr}");
 }
 
 #[test]

@@ -7,7 +7,7 @@
 //! the Rust node's own included, therefore lacks what the strict policy requires. The transition
 //! mode accepts such a certificate as the peer role alone.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the certificates of the PHP node's CA,
+//! Mirrors im-edge/node@65f829b: the certificates of the PHP node's CA,
 //! rebuilt from `schema/php-hub/mesh-protocol.md`.
 
 use imedge_app::peer::{
@@ -110,15 +110,13 @@ impl TransitionMode {
     pub fn is_on(self) -> bool {
         self.on
     }
-
-    /// Whether this policy takes the certificate of these names by the transition mode, so that
-    /// a link logs the warning of SEC-mtls-node-identity-roles §5.
-    pub fn takes_as_transitional(self, names: &CertificateNames) -> bool {
-        self.on && names.node.is_none()
-    }
 }
 
 impl IdentityPolicy for TransitionMode {
+    fn takes_as_transitional(&self, names: &CertificateNames) -> bool {
+        self.on && names.node.is_none()
+    }
+
     fn identify(&self, names: &CertificateNames) -> Result<PeerIdentity, IdentityError> {
         if !self.takes_as_transitional(names) {
             return Strict.identify(names);

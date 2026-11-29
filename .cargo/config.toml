@@ -1,6 +1,6 @@
 # The release binaries of aarch64 cross-compile on an x86_64 host: rustc links them with its own
 # lld against the musl objects its target ships, so the host needs no aarch64 linker. The C code
-# of ring still needs a compiler for aarch64: clang, which scripts/check-build.sh and
-# packaging/build-rpm.sh name through CC_aarch64_unknown_linux_musl.
+# of ring still needs a compiler for aarch64: clang, which scripts/check-build.sh names through
+# CC_aarch64_unknown_linux_musl.
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"

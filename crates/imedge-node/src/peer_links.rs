@@ -17,8 +17,8 @@ use imedge_adapter_php_hub::link::{
     CALL_REFUSED, LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
 };
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
-use imedge_adapter_pki::names::{CertificateReader, read_names};
-use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with};
+use imedge_adapter_pki::names::read_names;
+use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
 };
@@ -82,9 +82,9 @@ pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, S
         tls: Some(LinkTls {
             client: tls.client,
             server: tls.server,
-            certificates: Arc::new(CertificateReader),
+            verified: tls.verified,
+            server_name,
         }),
-        policy,
         methods: Methods::for_node(node).with_own_hubs(section.peers.values().copied()),
     });
     let listeners = config
@@ -97,8 +97,7 @@ pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, S
                 .map_err(|e| format!("cannot listen on {address}: {e}"))
         })
         .collect::<Result<_, _>>()?;
-    // The configured peers are reserved before any listener starts.
-    mesh.reserve(section.peers.values().copied());
+    // The configured peers, the node's own hubs, are reserved from the start, by its methods.
     // Config::load has checked that each connection names its node.
     let connections = config
         .node
@@ -149,12 +148,12 @@ pub fn link_tls(
 
 /// The handlers of one namespace of the compat RPC, as a namespace of the mesh: its methods of
 /// the class [`Access::PeerRole`] to every peer of the peer role, those of [`Access::OwnHubs`] to
-/// the node's own hubs alone, and none of [`Access::Local`]. The compat RPC declares each method's class; a
-/// method it gains later, such as an administrative one, reaches the links only by its class.
+/// the node's own hubs alone, and none of [`Access::Local`]. The compat RPC declares each method's
+/// class, and the mesh's dispatcher checks it before the call; a method the compat RPC gains
+/// later, such as an administrative one, reaches the links only by its class.
 struct CompatNamespace {
     rpc: Arc<CompatRpc>,
     namespace: &'static str,
-    hubs: Vec<Uuid>,
 }
 
 impl CompatNamespace {
@@ -166,13 +165,14 @@ impl CompatNamespace {
         CompatRpc::access(method).filter(|access| mine && *access != Access::Local)
     }
 
-    /// Answers `request` of `peer`. Without a peer every method is refused, since no class can
-    /// be checked; the dispatcher always names the peer.
+    /// Answers `request` of `peer`, whose admission by the method's class the dispatcher has
+    /// checked. Without a peer every method is refused, since no dispatcher checked a class; the
+    /// dispatcher always names the peer.
     fn answer(&self, peer: Option<&PeerIdentity>, request: &Request) -> Response {
-        let Some(access) = self.access(&request.method) else {
+        if self.access(&request.method).is_none() {
             let message = format!("Method not found: {}", request.method);
             return request.fail(METHOD_NOT_FOUND, &message);
-        };
+        }
         let Some(peer) = peer else {
             let refused = format!(
                 "{} needs the calling peer, which the link did not name",
@@ -180,14 +180,8 @@ impl CompatNamespace {
             );
             return request.fail(CALL_REFUSED, &refused);
         };
-        if !access.admits(peer, &self.hubs) {
-            let refused = format!(
-                "{} is the node's own hub's alone, which {} is not",
-                request.method, peer.node
-            );
-            return request.fail(CALL_REFUSED, &refused);
-        }
-        self.rpc.answer(request)
+        self.rpc
+            .answer_over(request, &imedge_adapter_compat::link_of(peer.node))
     }
 }
 
@@ -235,7 +229,6 @@ impl Namespace for CompatNamespace {
 /// When a namespace other than the PHP-hub adapter's own `node` stood under one of these names
 /// already: two adapters would then share a namespace, and one would silently lose its methods.
 pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo]) {
-    let hubs = mesh.own_hubs();
     let namespaces: std::collections::BTreeSet<&'static str> = CompatRpc::classes()
         .into_iter()
         .filter(|(_, access)| *access != Access::Local)
@@ -245,7 +238,6 @@ pub fn serve_compat(mesh: &Mesh, rpc: &Arc<CompatRpc>, stores: &[MetricStoreInfo
         let handlers = CompatNamespace {
             rpc: rpc.clone(),
             namespace,
-            hubs: hubs.clone(),
         };
         let replaced = mesh.offer(namespace, Role::Peer, Arc::new(handlers));
         assert!(
@@ -481,6 +473,34 @@ mod tests {
         }
     }
 
+    // The review of ticket 05 of mesh-hardening: the handlers of the compat RPC over a link answer
+    // through `answer_over` with the calling peer's link, named by `link_of` as the share of the
+    // refusals that peer answers to forwarded calls is, so that a refusal for the allowed
+    // networks goes to the log with its method and link; `answer` alone logs nothing. The words
+    // searched for are built from parts, so that this test does not find itself.
+    #[test]
+    fn the_compat_rpc_over_a_link_answers_naming_the_link() {
+        // The code of `CompatNamespace`, without its blanks, so that a line broken otherwise
+        // reads the same.
+        let source = include_str!("peer_links.rs");
+        let start = source.find(concat!("impl ", "CompatNamespace {")).unwrap();
+        let end = source
+            .find(concat!("impl Namespace ", "for CompatNamespace"))
+            .unwrap();
+        let code: String = source[start..end]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(code.contains(concat!(
+            ".answer_",
+            "over(request,&imedge_adapter_compat::link_of(peer.node))"
+        )));
+        assert!(
+            !code.contains(concat!(".answer", "(")),
+            "a call of answer logs nothing"
+        );
+    }
+
     // Follow-up of ticket 03 of the design revision of 2026-11-26: a call without a peer is
     // refused every method of the compat RPC, of either class, since no class can be checked.
     // Verifies: SEC-mtls-node-identity-roles
@@ -500,7 +520,6 @@ mod tests {
         let namespace = CompatNamespace {
             rpc: Arc::new(rpc),
             namespace: "node",
-            hubs: Vec::new(),
         };
         let refused = namespace.call(&Request::new(1, "node.getName", Value::Null));
         let error = refused.outcome.unwrap_err();

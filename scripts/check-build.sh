@@ -21,12 +21,12 @@
 #                                              without the feature php-hub, linted too, so that
 #                                              the support stays one the node can leave out, and
 #                                              the build with the feature bench of the
-#                                              benchmark, linted too (no package carries it); the
-#                                              hub alone pauses until an adapter sits behind its
-#                                              feature
-#   8. cargo build --release for the musl targets of x86_64 and aarch64 of each binary the RPM
-#      ships (packaging/build-rpm.sh), and ldd and readelf on each: no shared library, no program
-#      interpreter, and no method node.wait, which only debug builds offer
+#                                              benchmark, linted too (no release build carries
+#                                              it); the hub alone pauses until an adapter sits
+#                                              behind its feature
+#   8. cargo build --release for the musl targets of x86_64 and aarch64 of each binary an
+#      installation runs (RELEASE_BINARIES), and ldd and readelf on each: no shared library, no
+#      program interpreter, and no method node.wait, which only debug builds offer
 #      (API-icinga-via-compat-adapter §5)
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
 # it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
@@ -55,9 +55,9 @@ RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 # ring compiles C code; for aarch64 musl, clang cross-compiles it (.cargo/config.toml). The
 # binutils ar archives its objects, since it reads any little-endian ELF.
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
-# The binaries the RPM ships, each as <package>:<binary>, built as packaging/build-rpm.sh builds
-# them; scripts/test-check-build.sh holds the two lists together. Keep imedge first: the
-# self-test's case of a dynamic comparison binary expects imedge built and checked before it.
+# The binaries an installation runs, each as <package>:<binary>: the node and the comparison of
+# the shadow operation (README, Installing the node). Keep imedge first: the self-test's case of a
+# dynamic comparison binary expects imedge built and checked before it.
 RELEASE_BINARIES=(imedge-node:imedge imedge-adapter-php-hub:imedge-shadow-compare)
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
@@ -146,7 +146,7 @@ role_tests() {
   cargo test -p imedge-node --locked --features bench || return 1
 }
 
-# static_release — each release binary the RPM ships, for each musl target, links no shared
+# static_release — each release binary an installation runs, for each musl target, links no shared
 # library (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64
 # binaries; readelf reads all, since ldd cannot run a binary of another architecture.
 static_release() {

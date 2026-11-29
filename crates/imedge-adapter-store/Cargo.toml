@@ -18,7 +18,13 @@ serde_json.workspace = true
 sha1.workspace = true
 uuid.workspace = true
 
+[features]
+# The hooks for tests, `RedbStateStore::keeping`, for the tests of this crate and of the crates
+# that compose the store; a build without it offers none of them.
+testing = []
+
 [dev-dependencies]
+imedge-adapter-store = { workspace = true, features = ["testing"] }
 # The test of a store of another format writes its version itself.
 redb = "~4.4"
 

@@ -1,10 +1,10 @@
 //! The import of the configuration of a PHP node into the TOML file.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the layout and field names of the PHP node's
+//! Mirrors im-edge/node@65f829b: the layout and field names of the PHP node's
 //! configuration and its environment files.
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the metric store file and the list
+//! Mirrors im-edge/metrics-feature@46e7280: the metric store file and the list
 //! of registered metric stores.
-//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the inventory feature holds the
+//! Mirrors im-edge/inventory-feature@5701d2b: the inventory feature holds the
 //! credentials of the central database.
 //!
 //! A PHP node keeps its configuration in the home directory of its user, `/var/lib/imedge`:
@@ -17,15 +17,23 @@
 //!
 //! and the variable `IMEDGE_SOCKET` of the environment files of its unit. The import carries every
 //! field. It refuses a field it has no place for rather than drop it.
+//!
+//! The import runs as root, and the service user owns the home directory and the metric stores, so
+//! it reads each file there from `/` without following a link (`crate::no_follow`): a link in place
+//! of a file or a directory there, such as one to a file of root's, refuses the import. The
+//! environment files are root's and are read by their paths.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use imedge_domain::{NodeIdentity, NodeRole};
+use nix::sys::stat::SFlag;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::config::{Config, Feature, HUB_ONLY_FEATURES};
+use crate::no_follow;
 
 /// The home directory of the PHP node's user, as its package creates it.
 pub const DEFAULT_HOME: &str = "/var/lib/imedge";
@@ -39,6 +47,9 @@ const STORE_FILE: &str = ".icinga-metrics/metric-store.json";
 const STORE_TYPE: &str = "Metrics/Store";
 const CONFIG_VERSION: &str = "v1";
 const SOCKET_VARIABLE: &str = "IMEDGE_SOCKET";
+/// The most bytes of a JSON file of the PHP node's configuration; the PHP node writes a few
+/// hundred bytes each.
+pub const CONFIG_AT_MOST: u64 = 1024 * 1024;
 
 /// Why the import failed.
 #[derive(Debug, thiserror::Error)]
@@ -120,12 +131,9 @@ fn derive_role(features: &BTreeMap<String, Feature>) -> NodeRole {
 fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> {
     let mut features = BTreeMap::new();
     let enabled_dir = home.join(".imedge/features-enabled");
-    for name in list_dir(&enabled_dir)? {
+    for (name, kind) in list_dir(&enabled_dir)? {
         let path = enabled_dir.join(&name);
-        let is_link = path
-            .symlink_metadata()
-            .is_ok_and(|m| m.file_type().is_symlink());
-        if !is_link || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+        if kind != SFlag::S_IFLNK || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(invalid(
                 &path,
                 "the PHP node enables a feature only by a link with an alphanumeric name; \
@@ -142,7 +150,7 @@ fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> 
         );
     }
     let settings_dir = home.join(".imedge/feature");
-    for file in list_dir(&settings_dir)? {
+    for (file, _) in list_dir(&settings_dir)? {
         let Some(name) = file.strip_suffix(".json") else {
             continue;
         };
@@ -194,6 +202,17 @@ fn read_metric_stores(
                 format!("the metric store directory '{dir}' is relative; make it absolute"),
             ));
         }
+        // The service user writes this file, and root migrates the store: a '..' would let a
+        // link swapped for a directory meanwhile lead the migration out of the store.
+        if Path::new(dir)
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        {
+            return Err(invalid(
+                &settings,
+                format!("the metric store directory '{dir}' holds '..'; name it without"),
+            ));
+        }
         let path = Path::new(dir).join(STORE_FILE);
         let mut store = read_object(&path)?;
         check_format(&path, &mut store, STORE_TYPE)?;
@@ -230,34 +249,48 @@ fn read_socket(env_files: &[PathBuf]) -> Result<Option<PathBuf>, ImportError> {
     Ok(socket)
 }
 
-fn list_dir(dir: &Path) -> Result<Vec<String>, ImportError> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(ImportError::Read {
-                path: dir.to_owned(),
-                source,
-            });
-        }
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| ImportError::Read {
-            path: dir.to_owned(),
-            source,
-        })?;
-        names.push(entry.file_name().to_string_lossy().into_owned());
-    }
-    names.sort();
+/// The entries of the directory `dir` with their kinds, none where it is missing, listed without
+/// following a link.
+fn list_dir(dir: &Path) -> Result<Vec<(String, SFlag)>, ImportError> {
+    let listed = no_follow::list(dir).map_err(|source| ImportError::Read {
+        path: dir.to_owned(),
+        source,
+    })?;
+    let mut names: Vec<(String, SFlag)> = listed
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, kind)| (name.to_string_lossy().into_owned(), kind))
+        .collect();
+    names.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(names)
 }
 
+/// The JSON object of the file `path`, read without following a link.
 fn read_object(path: &Path) -> Result<Map<String, Value>, ImportError> {
-    let text = std::fs::read_to_string(path).map_err(|source| ImportError::Read {
+    let failed = |source| ImportError::Read {
         path: path.to_owned(),
         source,
+    };
+    let mut file = no_follow::read_file(path).map_err(failed)?.ok_or_else(|| {
+        failed(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "No such file or directory",
+        ))
     })?;
+    let mut text = String::new();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "bounded by CONFIG_AT_MOST through take"
+    )]
+    Read::take(&mut file, CONFIG_AT_MOST + 1)
+        .read_to_string(&mut text)
+        .map_err(failed)?;
+    if text.len() as u64 > CONFIG_AT_MOST {
+        return Err(invalid(
+            path,
+            format!("the file holds more than {CONFIG_AT_MOST} bytes"),
+        ));
+    }
     match serde_json::from_str(&text) {
         Ok(Value::Object(object)) => Ok(object),
         Ok(_) => Err(invalid(path, "the file holds no JSON object".into())),

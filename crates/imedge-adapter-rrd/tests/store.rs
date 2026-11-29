@@ -405,3 +405,215 @@ fn only_a_deletion_that_failed_on_the_file_system_stays_scheduled() {
         .collect();
     assert_eq!(scheduled, ["00/busy.rrd"]);
 }
+
+// The re-review of 2026-11-29, residual risk: the migration runs as root, and a store's
+// rrdcached it started as root wrote, chmodded, and replayed in the store the service user owns.
+// With a user to run as, rrdcached runs as that user, and the node makes and removes nothing in
+// the store. A user the test's user may not become shows that the user is set: the start is
+// refused. The test's own user and group stand in for the service user.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_stores_rrdcached_runs_as_the_user_it_is_given() {
+    use std::os::unix::fs::MetadataExt;
+    if !available() {
+        return;
+    }
+    let me = std::fs::metadata("/proc/self").unwrap();
+    let info = |dir: &std::path::Path| imedge_app::management::MetricStoreInfo {
+        uuid: STORE,
+        name: "snmp".into(),
+        path: dir.to_owned(),
+    };
+    let as_user = |uid, gid| imedge_adapter_rrd::Settings {
+        rrdcached_as: Some(imedge_adapter_rrd::RunAs { uid, gid }),
+        ..settings()
+    };
+    let dir = directory("run-as");
+    let layout = imedge_adapter_rrd::Layout::of_store(&dir);
+    // The node makes no directory: the caller has made them.
+    let opened = imedge_adapter_rrd::RrdMetricStores::open(
+        vec![info(&dir)],
+        Some(STORE),
+        &as_user(me.uid(), me.gid()),
+    );
+    assert!(opened.is_err(), "rrdcached started without its journal");
+    assert!(!layout.journal().exists());
+    std::fs::create_dir_all(layout.data()).unwrap();
+    std::fs::create_dir_all(layout.journal()).unwrap();
+    if me.uid() != 0 {
+        let opened = imedge_adapter_rrd::RrdMetricStores::open(
+            vec![info(&dir)],
+            Some(STORE),
+            &as_user(me.uid() + 1, me.gid()),
+        );
+        let error = opened.err().expect("the user is not changed");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "{error}"
+        );
+    }
+    // A stale pid file and socket are rrdcached's own to remove.
+    std::fs::write(layout.pid_file(), "999999\n").unwrap();
+    let stores = imedge_adapter_rrd::RrdMetricStores::open(
+        vec![info(&dir)],
+        Some(STORE),
+        &as_user(me.uid(), me.gid()),
+    )
+    .unwrap();
+    stores.write(&traffic(T + 1, 1000.0)).unwrap();
+    stores.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The review of 2026-11-29 (review 3), finding 2: the file names come from the PHP node's dump,
+// which the service user writes, and root's migration asked whether each exists below the data
+// directory. An absolute name, or one with `..`, would ask that of any file of root's and leave
+// the answer in the inventory, which the service user gets. The store takes over only names of
+// its layout, and nothing where one entry names another.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_file_name_out_of_the_layout_is_refused_by_the_takeover() {
+    if !available() {
+        return;
+    }
+    let dir = directory("adopt-names");
+    let stores = open(&dir);
+    let entry = |filename: &str| imedge_adapter_rrd::Entry {
+        uuid: uuid::Uuid::from_u128(7),
+        filename: filename.to_owned(),
+        instance: imedge_adapter_rrd::Instance {
+            device: "6b1c0000-0000-4000-8000-000000000011".into(),
+            metric: "if_traffic".into(),
+            instance: Some("1".into()),
+        },
+        tags: "[]".into(),
+        data_sources: vec![("ifInOctets".into(), "ifInOctets".into())],
+    };
+    for name in ["/etc/shadow", "../x.rrd", "00/../../x.rrd", "x.rrd"] {
+        let refused = stores.stores()[0].adopt(vec![entry(name)]).unwrap_err();
+        assert_eq!(
+            refused.kind(),
+            std::io::ErrorKind::InvalidData,
+            "{name}: {refused}"
+        );
+        assert!(refused.to_string().contains(name), "{refused}");
+    }
+    assert_eq!(stores.stores()[0].files(), 0);
+    stores.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A stand-in for rrdcached in `record`, which writes down there its process id, its `/proc`
+/// stat, its environment, and where its standard descriptors lead, and then runs `real` in its
+/// own process.
+fn recording_rrdcached(record: &std::path::Path, real: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = record.join("rrdcached");
+    let (r, d) = (real.display(), record.display());
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho $$ > {d}/pid\ncat /proc/$$/stat > {d}/stat\n\
+             tr '\\0' '\\n' < /proc/$$/environ > {d}/environ\n\
+             for fd in 0 1 2; do readlink /proc/$$/fd/$fd; done > {d}/fds\nexec {r} \"$@\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+/// The controlling terminal of a process, field 7 (`tty_nr`) of its `/proc` stat; 0 for none.
+fn terminal_of(stat: &str) -> u64 {
+    let after = &stat[stat.rfind(')').unwrap() + 1..];
+    after.split_whitespace().nth(4).unwrap().parse().unwrap()
+}
+
+// Review 4 of 2026-11-29, finding 1: the migration starts rrdcached as the service user, and it
+// kept the controlling terminal of root's migration, which a process of that user may push input
+// into (TIOCSTI) or read, and its stderr. rrdcached runs in a session of its own, in the process
+// the node signals, with no descriptor of the terminal and no environment but PATH. The test
+// opens the store inside a terminal of `script` (the inner test below), where one can be made.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_stores_rrdcached_has_no_terminal_and_no_environment_of_the_node() {
+    if !available() {
+        return;
+    }
+    let script = std::path::Path::new("/usr/bin/script");
+    if !script.is_file() {
+        eprintln!("no script(1) to make a terminal with: this test checks nothing");
+        return;
+    }
+    let dir = directory("terminal");
+    let record = dir.join("record");
+    std::fs::create_dir_all(&record).unwrap();
+    let fake = recording_rrdcached(&record, &program("rrdcached").unwrap());
+    let me = std::env::current_exe().unwrap();
+    let inner = format!(
+        "'{}' --exact a_store_inside_a_terminal --nocapture --test-threads=1",
+        me.display()
+    );
+    let status = std::process::Command::new(script)
+        .args(["-qec", &inner, "/dev/null"])
+        .env("IMEDGE_TERMINAL_STORE", dir.join("store"))
+        .env("IMEDGE_TERMINAL_PROGRAM", &fake)
+        .env("IMEDGE_TERMINAL_RECORD", &record)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "the store failed inside the terminal");
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).unwrap();
+    let inner_terminal: u64 = read("inner").trim().parse().unwrap();
+    if inner_terminal == 0 {
+        eprintln!("script(1) made no terminal here: this test checks nothing");
+    } else {
+        assert_eq!(terminal_of(&read("stat")), 0, "rrdcached has a terminal");
+        assert_eq!(
+            read("environ").lines().collect::<Vec<_>>(),
+            ["PATH=/usr/bin:/bin"]
+        );
+        let fds = read("fds");
+        assert!(
+            !fds.contains("/dev/pts") && !fds.contains("/dev/tty"),
+            "{fds}"
+        );
+        assert_eq!(
+            read("pid").trim(),
+            read("rrdcached").trim(),
+            "not the signalled process"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The store inside the terminal of the test above; without its variables, it does nothing.
+#[test]
+fn a_store_inside_a_terminal() {
+    let (Some(store), Some(fake), Some(record)) = (
+        std::env::var_os("IMEDGE_TERMINAL_STORE"),
+        std::env::var_os("IMEDGE_TERMINAL_PROGRAM"),
+        std::env::var_os("IMEDGE_TERMINAL_RECORD"),
+    ) else {
+        return;
+    };
+    let record = std::path::PathBuf::from(record);
+    let own = std::fs::read_to_string("/proc/self/stat").unwrap();
+    std::fs::write(record.join("inner"), terminal_of(&own).to_string()).unwrap();
+    let info = imedge_app::management::MetricStoreInfo {
+        uuid: STORE,
+        name: "snmp".into(),
+        path: store.into(),
+    };
+    let settings = imedge_adapter_rrd::Settings {
+        rrdcached: Some(fake.into()),
+        ..settings()
+    };
+    let stores =
+        imedge_adapter_rrd::RrdMetricStores::open(vec![info], Some(STORE), &settings).unwrap();
+    let pid = stores.stores()[0].rrdcached_pid().unwrap();
+    std::fs::write(record.join("rrdcached"), pid.to_string()).unwrap();
+    stores.stop();
+}

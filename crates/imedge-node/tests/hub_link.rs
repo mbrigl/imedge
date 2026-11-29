@@ -8,10 +8,10 @@
 //!
 //! It needs the PHP nodes of `php-mesh.py`, which prints the variables the test reads.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the `sign` command of the PHP node, its
+//! Mirrors im-edge/node@65f829b: the `sign` command of the PHP node, its
 //! control socket methods `node.connect` and the `target` of a request, and the calls of a peer
 //! link.
-//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's first calls to a node.
+//! Mirrors im-edge/inventory-feature@5701d2b: the hub's first calls to a node.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 
@@ -24,7 +24,7 @@ use std::time::Duration;
 use imedge_adapter_php_hub::link::{LinkTls, Mesh, MeshSettings, Methods, Namespace};
 use imedge_adapter_php_hub::mesh::{self, DIRECTLY_CONNECTED_NODES};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
-use imedge_adapter_pki::names::CertificateReader;
+use imedge_adapter_pki::tls::server_name;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, new_key};
 use imedge_app::peer::{Access, Role};
 use imedge_node::peer_links::link_tls;
@@ -147,9 +147,9 @@ fn a_rust_node_joins_a_mesh_of_two_php_nodes() {
         tls: Some(LinkTls {
             client: tls.client,
             server: tls.server,
-            certificates: Arc::new(CertificateReader),
+            verified: tls.verified,
+            server_name,
         }),
-        policy,
         methods,
     });
 

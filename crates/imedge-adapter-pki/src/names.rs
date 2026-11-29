@@ -1,7 +1,7 @@
 //! What a node certificate names: the node UUID as a URI of its subject alternative names, its
 //! common name, and its roles extension (SEC-mtls-node-identity-roles §2, §3).
 
-use imedge_app::peer::{CertificateNames, IdentityError, NodeCertificates, Role, Roles};
+use imedge_app::peer::{CertificateNames, IdentityError, Role, Roles};
 use uuid::Uuid;
 use x509_cert::Certificate;
 use x509_cert::der::asn1::{ObjectIdentifier, Utf8StringRef};
@@ -87,14 +87,4 @@ pub fn read_names(der: &[u8]) -> Result<CertificateNames, IdentityError> {
         common_name,
         roles,
     })
-}
-
-/// The port of the node certificates: [`read_names`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CertificateReader;
-
-impl NodeCertificates for CertificateReader {
-    fn names(&self, der: &[u8]) -> Result<CertificateNames, IdentityError> {
-        read_names(der)
-    }
 }

@@ -1,7 +1,7 @@
 //! The methods of the metrics feature: `metrics.getStores` of the node, and `rrd.*` and
 //! `metricStore.*` of a metric store, each answered through the management port.
 //!
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the methods `metrics.getStores`,
+//! Mirrors im-edge/metrics-feature@46e7280: the methods `metrics.getStores`,
 //! `rrd.*`, and `metricStore.*`, their parameters, their answers, and the messages of their
 //! errors, as the compatibility contract recorded them.
 

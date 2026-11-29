@@ -517,9 +517,6 @@ mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 
@@ -838,9 +835,6 @@ mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 
@@ -996,10 +990,12 @@ mod tests {
             &peers,
             &[router],
             &collector,
-            &crate::MetricQueue::new(10),
-            &NoEvents,
+            &crate::collect::Collection {
+                store: &crate::MetricQueue::new(10),
+                sink: &NoEvents,
+                inventory: Some(&inventory),
+            },
             &Mutex::new(EventState::default()),
-            Some(&inventory),
         )
         .unwrap();
         let stream = store.stream.lock().unwrap();
@@ -1026,10 +1022,12 @@ mod tests {
             &peers,
             &[router],
             collector,
-            &crate::MetricQueue::new(10),
-            &NoEvents,
+            &crate::collect::Collection {
+                store: &crate::MetricQueue::new(10),
+                sink: &NoEvents,
+                inventory: Some(inventory),
+            },
             &Mutex::new(imedge_domain::EventState::default()),
-            Some(inventory),
         )
         .unwrap();
         store.stream.lock().unwrap()[before..].to_vec()
@@ -1146,9 +1144,6 @@ mod tests {
                 })
                 .collect()
         }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
-        }
         fn stop(&self) {}
     }
 
@@ -1197,9 +1192,6 @@ mod tests {
                 })
                 .collect();
             targets.iter().map(|_| Ok(bindings.clone())).collect()
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }
@@ -1387,9 +1379,6 @@ mod tests {
                     Ok(bindings)
                 })
                 .collect()
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }

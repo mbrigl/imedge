@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use imedge_adapter_compat::CompatRpc;
-use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
+use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, RunAs};
 use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
@@ -135,14 +135,17 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let identities = Identities::new(config.target_identities());
     let inventory = Inventory::new(state.clone(), identities.clone()).checking_health(&scenarios);
     let inventory = Arc::new(inventory.map_err(NodeError::StateStore)?);
-    let stores = Arc::new(open_metric_stores(config)?);
+    let stores = Arc::new(open_metric_stores(config, None)?);
     // The peer links' methods hold the stores beyond this function, so their rrdcached is
     // stopped here, on every way out, not when the last of them is dropped.
     let _rrdcached = StopsRrdcached(&stores);
     // The metric stores report their RRD files to the state store, so that the change stream
     // carries them.
     let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
-    let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()));
+    let known = Arc::new(
+        KnownTargets::new(state.clone(), identities.clone())
+            .allowing(config.snmp.allowed_networks.clone()),
+    );
     let snmp = snmp_targets(config, &state, &known, &inventory)?;
     let info = Arc::new(node_info(config, links::listening(config)));
     let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
@@ -173,6 +176,11 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     } else {
         STATS_INTERVAL
     };
+    let collection = imedge_app::Collection {
+        store: &queue,
+        sink: &events,
+        inventory: &*inventory,
+    };
     thread::scope(|s| {
         let socket = &config.node.socket;
         let server = s.spawn(|| compat.clone().serve_on(listener, socket, &stopping));
@@ -191,22 +199,15 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         s.spawn(|| report_files(&stores, &files, &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let hub_targets = snmp.as_ref().map(|snmp| {
-            let (queue, events, inventory) = (&queue, &events, &*inventory);
             let (stores, stopping, known) = (&stores, &stopping, &known);
+            let collection = &collection;
             s.spawn(move || {
                 let changed = || targets_changed(stores, known);
-                poll_hub_targets(snmp, queue, events, inventory, &changed, stopping);
+                poll_hub_targets(snmp, collection, &changed, stopping);
             })
         });
         let scheduler = s.spawn(|| {
-            imedge_app::run_scenarios(
-                &jobs,
-                &queue,
-                &events,
-                &inventory,
-                Schedule::SLOT_LENGTH,
-                &stopping,
-            );
+            imedge_app::run_scenarios(&jobs, &collection, Schedule::SLOT_LENGTH, &stopping);
         });
         let result =
             imedge_app::run_node(&config.identity(), config.node.role, &manager, &mut stop);
@@ -398,6 +399,9 @@ fn snmp_targets(
     if !config.node.role.includes_edge() {
         return Ok(None);
     }
+    if let Some(warning) = config.snmp.start_warning() {
+        eprintln!("<4>imedge: {warning}");
+    }
     let choice = if config.snmp.php_scenarios {
         ScenarioChoice::PhpNode
     } else {
@@ -454,20 +458,17 @@ fn compat_rpc(rpc: CompatRpc, snmp: Option<&HubTargets>) -> CompatRpc {
 /// Polls the SNMP targets of an edge node until it stops.
 fn poll_hub_targets(
     snmp: &HubTargets,
-    queue: &MetricQueue,
-    events: &dyn EventSink,
-    inventory: &Inventory,
+    collection: &imedge_app::Collection<'_>,
     changed: &(dyn Fn() + Sync),
     stopping: &AtomicBool,
 ) {
     #[cfg(feature = "edge")]
     {
         let report = |e: &std::io::Error| eprintln!("<4>imedge: the SNMP targets: {e}");
-        snmp.targets
-            .run(queue, events, inventory, changed, &report, stopping);
+        snmp.targets.run(collection, changed, &report, stopping);
     }
     #[cfg(not(feature = "edge"))]
-    let _ = (snmp, queue, events, inventory, changed, stopping);
+    let _ = (snmp, collection, changed, stopping);
 }
 
 /// Hands the targets of the section [bench] that have a UUID to the node's targets, with the
@@ -555,8 +556,12 @@ fn node_info(config: &Config, listening: Vec<String>) -> NodeInfo {
     }
 }
 
-/// The metric stores of the configuration, each with its rrdcached started.
-pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, NodeError> {
+/// The metric stores of the configuration, each with its rrdcached started, as the user
+/// `rrdcached_as` where given.
+pub(crate) fn open_metric_stores(
+    config: &Config,
+    rrdcached_as: Option<RunAs>,
+) -> Result<RrdMetricStores, NodeError> {
     let entries = config
         .metric_store_entries()
         .map_err(NodeError::MetricStores)?;
@@ -571,6 +576,7 @@ pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, Nod
         .collect();
     let settings = imedge_adapter_rrd::Settings {
         rrdcached: Some(config.rrd.rrdcached.clone()),
+        rrdcached_as,
         rrdtool: Rrdtool {
             program: config.rrd.rrdtool.clone(),
             locale: config.rrd.locale.clone(),
@@ -790,6 +796,7 @@ mod tests {
         };
         let settings = imedge_adapter_rrd::Settings {
             rrdcached: Some(rrdcached),
+            rrdcached_as: None,
             rrdtool: Rrdtool {
                 program: rrdtool.clone(),
                 locale: "C".into(),

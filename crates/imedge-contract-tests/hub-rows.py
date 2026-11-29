@@ -39,7 +39,7 @@ directory, ports, and node of the script differ from those of `rust-node.py`, so
 Verifies: API-mixed-operation-compatible
 """
 
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the credential and target format of
+# Mirrors im-edge/snmp-feature@e264775: the credential and target format of
 # snmp.setCredentials and snmp.setKnownTargets on the PHP node's control socket
 
 import argparse

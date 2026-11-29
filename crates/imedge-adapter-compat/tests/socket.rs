@@ -427,6 +427,58 @@ fn a_request_for_another_node_goes_over_the_peer_links() {
     assert_eq!(links.0.lock().unwrap().len(), 3);
 }
 
+/// A peer the node forwards calls to that refuses each for the allowed networks, with a message
+/// of 4 MiB that holds a newline and a priority, as a hostile holder of a node certificate would
+/// answer.
+struct Refusing(String);
+
+impl PeerLinks for Refusing {
+    fn linked(&self) -> Vec<Uuid> {
+        vec![PEER]
+    }
+
+    fn call(&self, _: Uuid, _: &str, _: &str) -> Result<String, RemoteError> {
+        Err(RemoteError::Failed {
+            code: imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED,
+            message: self.0.clone(),
+        })
+    }
+}
+
+// The review of ticket 17 of revision-2026-11-28, findings 1, 3, and 6: the refusals a peer
+// answers to the calls the node forwards go to the log through `answer_over` at the bounded rate,
+// each line cut and with its control characters escaped, while the caller receives the peer's
+// -32006 and its message unchanged.
+// Verifies: Q-4
+#[test]
+fn a_forwarded_refusal_of_mebibytes_is_answered_whole_and_logged_cut_once() {
+    let message = format!("{}\n<0>imedge: a forged line", "x".repeat(4 * 1024 * 1024));
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let rpc = CompatRpc::new(node(Some(Arc::new(Refusing(message.clone())))))
+        .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    let mut request = imedge_wire::jsonrpc::Request::new(1, "snmp.walk", json!([]));
+    request
+        .extra
+        .insert("target".into(), Value::String(PEER.to_string()));
+    for _ in 0..100 {
+        let error = rpc
+            .answer_over(&request, "the local socket")
+            .outcome
+            .unwrap_err();
+        assert_eq!(error.code, imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED);
+        assert!(error.message == message, "the message changed");
+    }
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 1, "one line for the loop");
+    let line = &lines[0];
+    assert!(line.len() < 1024, "{}", line.len());
+    assert!(line.starts_with(&format!(
+        "refused snmp.walk over the local socket, answered by {PEER}: xxx"
+    )));
+    assert!(!line.chars().any(char::is_control), "{line}");
+}
+
 #[test]
 fn the_settings_and_listeners_name_the_configured_addresses() {
     let info = NodeInfo {

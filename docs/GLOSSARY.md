@@ -59,11 +59,15 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   `node.getDirectlyConnectedNodes`, described in `schema/php-hub/mesh-protocol.md`.
 - **Peer type** — How a PHP node classes the other side of a link: anonymous, peer, or control.
   Known only to the PHP-hub adapter; no call depends on it. Not a certificate role.
+- **Own hub** — A hub that a node links to itself, by its configured peers, and whose calls of the
+  access class `OwnHubs` it takes; it learns no route to an own hub through another peer.
 - **Mixed operation** — The period in which PHP nodes and Rust nodes run in one mesh.
 - **Target** — A device or service that a node queries, with its address and its credential.
   _Avoid:_ SNMP agent.
 - **Credential** — The secret data needed to query a target, such as an SNMP community or SNMPv3
   user keys.
+- **Allowed networks** — The IPv4 and IPv6 prefixes an operator names for a node, outside which it
+  sends no credential. Absent, they allow every address; an empty list allows none.
 - **Tenant** — The owner of a set of targets, inventory, and measurements, kept apart from other
   tenants.
   _Avoid:_ customer.

@@ -5,26 +5,29 @@
 //! a call needs the role of its namespace (SEC-mtls-node-identity-roles, Q-3,
 //! ARC-php-hub-rows-in-adapter §3, §4).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the certificates of the PHP node's CA.
+//! Mirrors im-edge/node@65f829b: the certificates of the PHP node's CA.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use imedge_adapter_php_hub::link::{CALL_REFUSED, LinkTls, Mesh, MeshSettings, Methods, Namespace};
+use imedge_adapter_php_hub::link::{
+    CALL_REFUSED, LinkError, LinkTls, Mesh, MeshSettings, Methods, Namespace,
+};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
-use imedge_adapter_pki::names::CertificateReader;
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
-use imedge_adapter_pki::tls::{PeerVerifier, server_name};
+use imedge_adapter_pki::tls::{PeerTls, PeerVerifier, TrustDomain, Verified, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::node::NodeInfo;
-use imedge_app::peer::{Access, IdentityPolicy, Role, Roles};
+use imedge_app::peer::{Access, PeerIdentity, Role, Roles, VerifiedPeer, VerifiedPeers};
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{Request, Response};
 use rustls::client::danger::ServerCertVerifier;
-use rustls::pki_types::UnixTime;
+use rustls::pki_types::{ServerName, UnixTime};
+use rustls::server::StoresServerSessions;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -51,14 +54,52 @@ impl Namespace for Admin {
 /// A node `myself` with the certificate `issued`, trusting `roots` as the composition root does,
 /// the first as the PHP hub's CA, under the transition mode `transition`.
 fn node(myself: Uuid, issued: &Issued, roots: &[&TestCa], transition: bool) -> Mesh {
+    node_with(myself, issued, roots, transition, server_name, |verified| {
+        verified
+    })
+}
+
+/// A node as [`node`] builds it, whose links expect a node under the server name `server_name`
+/// gives, and know their peers by what `hand_on` makes of the identities its verifier gave.
+fn node_with(
+    myself: Uuid,
+    issued: &Issued,
+    roots: &[&TestCa],
+    transition: bool,
+    server_name: fn(Uuid) -> ServerName<'static>,
+    hand_on: impl FnOnce(Arc<Verified>) -> Arc<dyn VerifiedPeers>,
+) -> Mesh {
+    let tls = peer_tls(issued, roots, transition);
+    mesh(
+        myself,
+        LinkTls {
+            client: tls.client,
+            server: tls.server,
+            verified: hand_on(tls.verified),
+            server_name,
+        },
+    )
+}
+
+/// The TLS of the links of a node as [`node`] builds it.
+fn peer_tls(issued: &Issued, roots: &[&TestCa], transition: bool) -> PeerTls {
     let pem: String = roots.iter().map(|ca| ca.certificate()).collect();
     let trust = HubTrust::with_hub_ca(pem.as_bytes(), roots[0].certificate().as_bytes()).unwrap();
     let (chain, key) =
         NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
             .unwrap()
             .into_parts();
-    let policy = TransitionMode::new(transition);
-    let tls = link_tls(&trust, policy, chain, key).unwrap();
+    link_tls(&trust, TransitionMode::new(transition), chain, key).unwrap()
+}
+
+/// The node `myself` as [`node`] builds it, with the TLS `tls`.
+fn mesh(myself: Uuid, tls: LinkTls) -> Mesh {
+    mesh_with_hubs(myself, tls, &[])
+}
+
+/// The node `myself` as [`mesh`] builds it, whose own hubs, the peers of `[mesh.peers]`, are
+/// `hubs`, as the composition root hands them on.
+fn mesh_with_hubs(myself: Uuid, tls: LinkTls, hubs: &[Uuid]) -> Mesh {
     let mut methods = Methods::for_node(Arc::new(NodeInfo {
         identity: NodeIdentity {
             uuid: myself,
@@ -68,16 +109,12 @@ fn node(myself: Uuid, issued: &Issued, roots: &[&TestCa], transition: bool) -> M
         role: NodeRole::Edge,
         listeners: Vec::new(),
         connections: Vec::new(),
-    }));
+    }))
+    .with_own_hubs(hubs.iter().copied());
     methods.offer("admin", Role::Admin, Arc::new(Admin));
     Mesh::new(MeshSettings {
         myself,
-        tls: Some(LinkTls {
-            client: tls.client,
-            server: tls.server,
-            certificates: Arc::new(CertificateReader),
-        }),
-        policy,
+        tls: Some(tls),
         methods,
     })
 }
@@ -139,6 +176,303 @@ async fn links_in_both_directions_carry_calls_and_a_line_routes_over_two_hops() 
         json!(format!("node-{C}")),
         "over two hops"
     );
+}
+
+/// The end-entity certificate of `issued`.
+fn end_entity(issued: &Issued) -> Vec<u8> {
+    certificates(issued.certificate.as_bytes(), "the certificate").unwrap()[0].to_vec()
+}
+
+/// The identities a verifier gave, handed on with the roles `roles` in place of theirs.
+struct Relabelled {
+    verified: Arc<Verified>,
+    roles: Roles,
+}
+
+impl VerifiedPeers for Relabelled {
+    fn verified(&self, der: &[u8]) -> Option<VerifiedPeer> {
+        let mut peer = self.verified.verified(der)?;
+        peer.identity.roles = self.roles;
+        Some(peer)
+    }
+}
+
+// Criterion 1 of the ticket "a peer link carries the identity the verifier computed": a
+// certificate of the PHP hub's CA without the node URI, under the transition mode.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_link_knows_a_transitional_peer_by_the_identity_the_verifier_gave() {
+    let hub_ca = TestCa::new("PHP hub CA");
+    let mut given = None;
+    let b = node_with(
+        B,
+        &hub_ca.issue(&Holder::node(B, &[Role::Peer])),
+        &[&hub_ca],
+        true,
+        server_name,
+        |verified| {
+            given = Some(verified.clone());
+            verified
+        },
+    );
+    let given = given.unwrap();
+    let at_b = listen(&b).await;
+    let legacy = hub_ca.issue(&Holder::legacy(A));
+    node(A, &legacy, &[&hub_ca], true)
+        .connect(&at_b, B)
+        .await
+        .unwrap();
+    assert!(linked(&b, A).await);
+    let peer = given.verified(&end_entity(&legacy)).unwrap();
+    let expected = PeerIdentity {
+        node: A,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    assert_eq!(
+        peer,
+        VerifiedPeer {
+            identity: expected,
+            transitional: true,
+        },
+        "the verifier took it by the transition mode, so the link logs the warning"
+    );
+    assert_eq!(b.peers(), vec![expected]);
+}
+
+// Criterion 2 of the ticket "a peer link carries the identity the verifier computed": a
+// certificate of another trusted CA with a UUID and roles; the link knows the peer by what the
+// verifier hands on, and reads nothing of the certificate itself.
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+#[tokio::test]
+async fn a_link_knows_a_peer_of_another_ca_by_the_identity_handed_on() {
+    let hub_ca = TestCa::new("PHP hub CA");
+    let other = TestCa::new("other CA");
+    let roles = [Role::Control, Role::Admin];
+    let issued = other.issue(&Holder::node(A, &roles));
+    let mut given = None;
+    let b = node_with(
+        B,
+        &other.issue(&Holder::node(B, &[Role::Peer])),
+        &[&hub_ca, &other],
+        true,
+        server_name,
+        |verified| {
+            given = Some(verified.clone());
+            verified
+        },
+    );
+    let given = given.unwrap();
+    let at_b = listen(&b).await;
+    let a = node(A, &issued, &[&hub_ca, &other], true);
+    a.connect(&at_b, B).await.unwrap();
+    assert!(linked(&b, A).await);
+    let expected = PeerIdentity {
+        node: A,
+        roles: Roles::of(&roles),
+    };
+    let peer = given.verified(&end_entity(&issued)).unwrap();
+    assert_eq!((peer.identity, peer.transitional), (expected, false));
+    assert_eq!(b.peers(), vec![expected]);
+    assert_eq!(
+        a.call(B, "admin.echo", json!([1])).await.unwrap(),
+        Ok(json!([1]))
+    );
+
+    // Handed on with other roles, the same certificate makes a peer of those roles alone.
+    let c = node_with(
+        C,
+        &other.issue(&Holder::node(C, &[Role::Peer])),
+        &[&hub_ca, &other],
+        true,
+        server_name,
+        |verified| {
+            Arc::new(Relabelled {
+                verified,
+                roles: Roles::of(&[Role::Peer]),
+            })
+        },
+    );
+    let at_c = listen(&c).await;
+    a.connect(&at_c, C).await.unwrap();
+    assert!(linked(&c, A).await);
+    assert_eq!(
+        c.peers(),
+        vec![PeerIdentity {
+            node: A,
+            roles: Roles::of(&[Role::Peer]),
+        }]
+    );
+    let refused = a
+        .call(C, "admin.echo", json!([1]))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, CALL_REFUSED);
+}
+
+/// The server name of B, whatever node it is asked for.
+fn always_b(_: Uuid) -> ServerName<'static> {
+    server_name(B)
+}
+
+// Finding of the review of ticket 06 of revision 2026-11-28: an outgoing link refuses a peer the
+// verifier identified as another node than the one it was opened for, even where the server name
+// it gave the verifier names that other node.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn an_outgoing_link_refuses_a_peer_identified_as_another_node() {
+    let ca = TestCa::new("mesh CA");
+    let b = node(B, &ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let at_b = listen(&b).await;
+    let a = node_with(
+        A,
+        &ca.issue(&Holder::node(A, &[Role::Peer])),
+        &[&ca],
+        false,
+        always_b,
+        |verified| verified,
+    );
+    let refused = a.connect(&at_b, C).await.err().unwrap();
+    assert!(
+        matches!(
+            refused,
+            LinkError::NotThePeer {
+                expected: C,
+                found: B
+            }
+        ),
+        "{refused}"
+    );
+    assert!(a.peers().is_empty(), "{:?}", a.peers());
+    a.connect(&at_b, B).await.unwrap();
+}
+
+/// The identities of a verifier that gave none, and how often a link asked for one.
+#[derive(Default)]
+struct NoneGiven {
+    verified: Verified,
+    asked: AtomicUsize,
+}
+
+impl VerifiedPeers for NoneGiven {
+    fn verified(&self, der: &[u8]) -> Option<VerifiedPeer> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.verified.verified(der)
+    }
+}
+
+// Should-fix 2 of the review of ticket 07 of revision 2026-11-28: a link whose verifier kept no
+// identity for the peer's certificate refuses the peer in both directions; it falls back on
+// nothing it could read itself.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn a_link_refuses_a_peer_the_verifier_kept_no_identity_for() {
+    let ca = TestCa::new("mesh CA");
+    let issue = |node| ca.issue(&Holder::node(node, &[Role::Peer]));
+    let b = node(B, &issue(B), &[&ca], false);
+    let at_b = listen(&b).await;
+    let a = node_with(A, &issue(A), &[&ca], false, server_name, |_| {
+        Arc::new(Verified::default())
+    });
+    let refused = a.connect(&at_b, B).await.err().unwrap();
+    assert!(matches!(refused, LinkError::Unverified), "{refused}");
+    assert!(a.peers().is_empty(), "outgoing: {:?}", a.peers());
+
+    let none = Arc::new(NoneGiven::default());
+    let c = node_with(C, &issue(C), &[&ca], false, server_name, |_| none.clone());
+    let at_c = listen(&c).await;
+    let d = node(D, &issue(D), &[&ca], false);
+    assert!(d.connect(&at_c, C).await.is_err(), "C refuses D");
+    assert_eq!(none.asked.load(Ordering::Relaxed), 1, "C asked once, for D");
+    assert!(c.peers().is_empty(), "incoming: {:?}", c.peers());
+}
+
+/// The session store of a server, which counts the sessions it handed back to resume.
+#[derive(Debug)]
+struct Resuming {
+    sessions: Arc<dyn StoresServerSessions>,
+    resumed: AtomicUsize,
+}
+
+impl Resuming {
+    fn count(&self, session: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        if session.is_some() {
+            self.resumed.fetch_add(1, Ordering::Relaxed);
+        }
+        session
+    }
+}
+
+impl StoresServerSessions for Resuming {
+    fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        self.sessions.put(key, value)
+    }
+
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.count(self.sessions.get(key))
+    }
+
+    fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.count(self.sessions.take(key))
+    }
+
+    fn can_cache(&self) -> bool {
+        self.sessions.can_cache()
+    }
+}
+
+// Should-fix 2 of the review of ticket 07 of revision 2026-11-28: a second link between the same
+// nodes resumes the TLS session of the first, so no verifier runs, and both sides still know
+// their peer by the identity kept at the first handshake.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn a_resumed_link_knows_its_peer_by_the_identity_kept_at_the_first() {
+    let ca = TestCa::new("mesh CA");
+    let roles = [Role::Peer, Role::Control];
+    let tls = peer_tls(&ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let mut server = (*tls.server).clone();
+    let resuming = Arc::new(Resuming {
+        sessions: server.session_storage.clone(),
+        resumed: AtomicUsize::new(0),
+    });
+    server.session_storage = resuming.clone();
+    let b = mesh(
+        B,
+        LinkTls {
+            client: tls.client,
+            server: Arc::new(server),
+            verified: tls.verified,
+            server_name,
+        },
+    );
+    let at_b = listen(&b).await;
+    let a = node(A, &ca.issue(&Holder::node(A, &roles)), &[&ca], false);
+    let (of_a, of_b) = (
+        PeerIdentity {
+            node: A,
+            roles: Roles::of(&roles),
+        },
+        PeerIdentity {
+            node: B,
+            roles: Roles::of(&[Role::Peer]),
+        },
+    );
+    assert_eq!(a.connect(&at_b, B).await.unwrap().peer(), of_b);
+    assert!(linked(&b, A).await);
+    assert_eq!(
+        resuming.resumed.load(Ordering::Relaxed),
+        0,
+        "a full handshake"
+    );
+
+    let resumed = a.connect(&at_b, B).await.unwrap();
+    assert_eq!(
+        resuming.resumed.load(Ordering::Relaxed),
+        1,
+        "the second link resumes the session of the first"
+    );
+    assert_eq!(resumed.peer(), of_b, "A knows B on the resumed link");
+    assert_eq!(b.peers(), vec![of_a], "B knows A on the resumed link");
 }
 
 // Criterion 5 of the mesh and PKI ticket.
@@ -267,6 +601,30 @@ async fn a_peer_reserved_before_the_listener_starts_is_refused_on_it() {
     assert!(a.peers().is_empty(), "{:?}", a.peers());
 }
 
+// Ticket 09 of the design revision of 2026-11-28: an own hub is reserved by being one, so an
+// incoming link that claims it is refused before the node links to it, with nothing reserved
+// besides.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn an_incoming_link_cannot_claim_an_own_hub() {
+    let ca = TestCa::new("mesh CA");
+    let tls = peer_tls(&ca.issue(&Holder::node(A, &[Role::Peer])), &[&ca], false);
+    let a = mesh_with_hubs(
+        A,
+        LinkTls {
+            client: tls.client,
+            server: tls.server,
+            verified: tls.verified,
+            server_name,
+        },
+        &[B],
+    );
+    let at_a = listen(&a).await;
+    let impostor = node(B, &ca.issue(&Holder::node(B, &Role::ALL)), &[&ca], false);
+    assert!(impostor.connect(&at_a, A).await.is_err());
+    assert!(a.peers().is_empty(), "{:?}", a.peers());
+}
+
 // Criterion 4 of the mesh and PKI ticket.
 // Verifies: SEC-mtls-node-identity-roles, Q-3
 #[tokio::test]
@@ -309,8 +667,11 @@ fn verify_php_hub(
     policy: TransitionMode,
 ) -> Result<(), rustls::Error> {
     let trust = HubTrust::new(roots).unwrap();
-    let policy: Arc<dyn IdentityPolicy> = Arc::new(policy);
-    let verifier = PeerVerifier::new(crypto_provider(), trust.roots(), policy).unwrap();
+    let domain = TrustDomain {
+        roots: trust.roots().to_vec(),
+        policy: Arc::new(policy),
+    };
+    let verifier = PeerVerifier::with_domains(crypto_provider(), &[domain]).unwrap();
     let hub = certificates(PHP_HUB, "the hub").unwrap();
     verifier
         .verify_server_cert(

@@ -11,6 +11,7 @@ use std::time::Duration;
 use imedge_domain::Measurement;
 
 use crate::ports::{MetricStore, MetricWriter};
+use crate::sync::lock;
 
 /// The bounded channel between the collectors and the metric store. It holds up to `capacity`
 /// measurements; on overload it drops the newest and counts them, and a collector never waits
@@ -32,7 +33,9 @@ impl MetricQueue {
         }
     }
 
-    /// The measurements queued now, oldest first, without taking them.
+    /// The measurements queued now, oldest first, without taking them; a hook for tests, which
+    /// only the unit tests of this crate (`cfg(test)`) and the feature `testing` bring.
+    #[cfg(any(test, feature = "testing"))]
     pub fn measurements(&self) -> Vec<Measurement> {
         self.lock().iter().cloned().collect()
     }
@@ -74,7 +77,7 @@ impl MetricQueue {
     }
 
     fn lock(&self) -> MutexGuard<'_, VecDeque<Measurement>> {
-        self.queued.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.queued)
     }
 }
 

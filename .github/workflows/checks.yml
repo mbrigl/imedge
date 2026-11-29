@@ -2,10 +2,11 @@ name: Checks
 
 # Enforces the repository's rules as CI. Pure bash + coreutils — nothing is installed but nuc and
 # the toolchain of the build job (ShellCheck, used by the shell job, ships preinstalled on the
-# GitHub-hosted runner image). The git hooks hand their work to nuc, so each job that runs a
-# hook, through the self-test of the hooks or one that runs it again, installs nuc first by the
-# Action of hivevm/nuc-tools, which verifies it against the checksums of its release
-# (NUC-hooks-run-nuc §4).
+# GitHub-hosted runner image), and the packages the install job installs inside its throwaway
+# containers of each distribution, never on the runner. The git hooks hand their work to nuc, so
+# each job that runs a hook, through the self-test of the hooks or one that runs it again, installs
+# nuc first by the Action of hivevm/nuc-tools, which verifies it against the checksums of its
+# release (NUC-hooks-run-nuc §4).
 # scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
 # scripts/check-docs.sh holds its list, the jobs of this workflow, and the required checks
 # named in CONTRIBUTING.md together. Each job runs a check after its own self-test, and each
@@ -203,10 +204,9 @@ jobs:
       # reads of a PHP node load Redis dumps with redis-server, and fail in CI without it
       # (crates/imedge-adapter-php-hub/tests/php_node.rs).
       # clang cross-compiles the C code of ring for the aarch64 release binary; musl-gcc of
-      # musl-tools compiles it for the x86_64 one, as in the Dev Container. rpm brings rpmbuild for
-      # the packages at the end of the job.
-      - name: Install rrdtool, rrdcached, redis-server, clang, musl-tools, and rpm
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang musl-tools rpm
+      # musl-tools compiles it for the x86_64 one, as in the Dev Container.
+      - name: Install rrdtool, rrdcached, redis-server, clang, and musl-tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang musl-tools
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
@@ -228,6 +228,16 @@ jobs:
         run: bash scripts/test-check-build.sh
       - name: Build, test, and lint the workspace, and check its dependencies
         run: bash scripts/check-build.sh
+      # The install job installs the x86_64 release binaries built here, built once.
+      - name: Keep the x86_64 release binaries for the install job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-x86_64-unknown-linux-musl
+          path: |
+            target/x86_64-unknown-linux-musl/release/imedge
+            target/x86_64-unknown-linux-musl/release/imedge-shadow-compare
+          if-no-files-found: error
+          retention-days: 3
       # It runs every other self-test again after a move of every ADR and a cycle of the criteria,
       # the one of the build script among them; see the header. It runs after a failed build step
       # too, so the run shows both verdicts.
@@ -242,12 +252,39 @@ jobs:
       # anonymisation is tested here with the python3 of the runner image.
       - name: Self-test the capture and anonymisation of walks
         run: bash scripts/test-walks.sh
-      # The RPM of each architecture, from the release binaries the step above built, by the
-      # rpmbuild installed above. The package is built, not installed: nothing here runs systemd.
-      - name: Build the RPM for x86_64
-        run: bash packaging/build-rpm.sh x86_64
-      - name: Build the RPM for aarch64
-        run: bash packaging/build-rpm.sh aarch64
+
+  # The installation of the README, packaging/install.sh, in a container of each distribution the
+  # specification names, with the release binary of the build job: one image per family where
+  # the versions do not differ in what the installation uses, both versions where they may. SUSE
+  # Linux Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux, which have free images.
+  # scripts/check-install.sh starts the container with the docker of the runner image and checks
+  # the unit, the tmpfiles entry, the sysctl file that admits the group imedge to unprivileged
+  # ICMP sockets, imedge --version, imedge init as the service user, and the licence in
+  # /usr/share/doc/imedge there.
+  install:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian:12, ubuntu:22.04, ubuntu:24.04, opensuse/leap:15, almalinux:8, almalinux:9]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
+      - name: Self-test the check of the installation
+        run: bash scripts/test-check-install.sh
+      - name: Fetch the release binaries of the build job
+        uses: actions/download-artifact@v8
+        with:
+          name: release-x86_64-unknown-linux-musl
+          path: .release
+      - name: Install the node in a container of ${{ matrix.image }} and check it
+        run: bash scripts/check-install.sh --image "$IMAGE" --release .release
+        env:
+          IMAGE: ${{ matrix.image }}
 
   shell:
     runs-on: ubuntu-latest

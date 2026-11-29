@@ -10,9 +10,8 @@ repository port of the SQLite ticket a second time: it writes the change streams
 the tables and columns of that schema as the PHP hub does, keeps the single instance lock in the
 database, and registers nodes as the PHP hub does. It needs no import and never changes the
 schema. Icinga Web 2 keeps reading and writing the same database. Code that depends on the schema
-carries the marker of `docs/CONVENTIONS.md` with the kind `interface` while the licence of
-`inventory-feature` is unsettled. Everything is tested in the Dev Container against MariaDB, as
-the baseline ticket sets it up.
+names `inventory-feature` as its source, as `docs/CONVENTIONS.md` says. Everything is tested in
+the Dev Container against MariaDB, as the baseline ticket sets it up.
 
 ## Acceptance criteria
 

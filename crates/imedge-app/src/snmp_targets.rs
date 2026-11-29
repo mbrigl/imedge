@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,12 +16,13 @@ use imedge_domain::{Profiles, RawValues, Request, Scenario, Schedule, Target};
 use uuid::Uuid;
 
 use crate::Answer;
-use crate::collect::{EventStates, Job, poll_targets, run_scenarios_keeping};
+use crate::collect::{Collection, EventStates, Job, poll_targets, run_scenarios_keeping};
 use crate::inventory::Inventory;
-use crate::ports::{EventSink, MetricStore, PollCollector, SnmpPort, StateStore};
+use crate::ports::{PollCollector, SnmpPort, StateStore};
 use crate::snmp::SnmpCredential;
 use crate::snmp_collect::SnmpPollCollector;
 use crate::snmp_management::SnmpManagement;
+use crate::sync::lock;
 use crate::targets::{KnownTarget, KnownTargets, Plans, Polled, ScenarioChoice};
 
 /// How long a target that did not answer waits before it is planned again.
@@ -99,20 +100,19 @@ impl SnmpTargets {
         }
     }
 
-    /// Polls the targets by their plans until `stop` is set, measurements to `store`, events to
-    /// `sink`, and records to `inventory`; `changed` runs whenever the targets changed, the
+    /// Polls the targets by their plans until `stop` is set, measurements, events, and records
+    /// to the parts of `collection`; `changed` runs whenever the targets changed, the
     /// first targets included, before they are polled, such as to report the RRD files of a
     /// target under its new UUID. A schedule that cannot be planned goes to `report`. Stops the
     /// SNMP port as it returns.
     pub fn run(
         &self,
-        store: &dyn MetricStore,
-        sink: &dyn EventSink,
-        inventory: &Inventory,
+        collection: &Collection<'_>,
         changed: &(dyn Fn() + Sync),
         report: &(dyn Fn(&io::Error) + Sync),
         stop: &AtomicBool,
     ) {
+        let inventory = collection.inventory;
         thread::scope(|s| {
             let mut epoch: Option<Arc<AtomicBool>> = None;
             let mut seen = None;
@@ -145,9 +145,7 @@ impl SnmpTargets {
                             s.spawn(move || {
                                 run_scenarios_keeping(
                                     &jobs,
-                                    store,
-                                    sink,
-                                    inventory,
+                                    collection,
                                     Schedule::SLOT_LENGTH,
                                     &flag,
                                     states,
@@ -157,7 +155,7 @@ impl SnmpTargets {
                         Err(e) => report(&e),
                     }
                 }
-                self.run_triggered(s, store, sink, inventory);
+                self.run_triggered(s, collection);
                 thread::sleep(TICK);
             }
             if let Some(old) = epoch {
@@ -209,13 +207,7 @@ impl SnmpTargets {
     }
 
     /// Polls each triggered scenario that is due on its target, besides the schedule.
-    fn run_triggered<'s>(
-        &'s self,
-        s: &'s thread::Scope<'s, '_>,
-        store: &'s dyn MetricStore,
-        sink: &'s dyn EventSink,
-        inventory: &'s Inventory,
-    ) {
+    fn run_triggered<'s>(&'s self, s: &'s thread::Scope<'s, '_>, collection: &'s Collection<'s>) {
         let now = Instant::now();
         let due: Vec<(Scenario, KnownTarget, Instant)> = {
             let mut queue = lock(&self.triggered);
@@ -252,17 +244,10 @@ impl SnmpTargets {
             let state = self.states.of(&scenario);
             s.spawn(move || {
                 let targets = [target.target];
-                let result = poll_targets(
-                    &scenario,
-                    &targets,
-                    &collector,
-                    store,
-                    sink,
-                    &state,
-                    Some(inventory),
-                );
+                let polling = collection.polling();
+                let result = poll_targets(&scenario, &targets, &collector, &polling, &state);
                 if let Err(e) = result {
-                    sink.poll_failed(&scenario.name, &e);
+                    collection.sink.poll_failed(&scenario.name, &e);
                 }
             });
         }
@@ -306,10 +291,6 @@ fn targets_new(seen: Option<u64>, generation: u64) -> bool {
     seen != Some(generation)
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
@@ -324,6 +305,7 @@ mod tests {
     use crate::inventory::Health;
     use crate::inventory::tests::MemoryStore;
     use crate::plan::tests::{Agents, object_id, text};
+    use crate::ports::{EventSink, MetricStore};
     use crate::snmp::{
         Oid, Secret, Security, SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget, SnmpValue,
         VarBind,
@@ -384,9 +366,6 @@ mod tests {
                     .collect(),
                 _ => self.agents.query(operation, targets),
             }
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {
             self.stopped.store(true, Ordering::Release);
@@ -565,6 +544,110 @@ mod tests {
         );
     }
 
+    // Ticket 05 of mesh-hardening, criterion 3 at the use case: a target outside the allowed
+    // networks is kept and told once, but never planned, polled, or triggered; a target inside is
+    // polled as before.
+    // Verifies: Q-4
+    #[test]
+    fn a_target_outside_the_allowed_networks_is_kept_but_never_polled() {
+        let agents = Agents::default()
+            .device(
+                "192.0.2.5:161",
+                &[("1.3.6.1.2.1.1.2.0", object_id("1.3.6.1.4.1.9.1.1208"))],
+            )
+            .device(
+                "10.1.2.3:161",
+                &[
+                    (
+                        "1.3.6.1.2.1.1.1.0",
+                        text("Cisco IOS Software, C2960 Software"),
+                    ),
+                    ("1.3.6.1.2.1.1.2.0", object_id("1.3.6.1.4.1.9.1.1208")),
+                ],
+            );
+        let port = Devices::new(agents);
+        let store = Arc::new(MemoryStore::default());
+        let identities = Identities::default();
+        let allowed = imedge_domain::AllowedNetworks::only(vec![
+            "10.0.0.0/8".parse().unwrap(),
+            "2001:db8::/32".parse().unwrap(),
+        ])
+        .unwrap();
+        let known =
+            Arc::new(KnownTargets::new(store.clone(), identities.clone()).allowing(allowed));
+        let inventory = Arc::new(Inventory::new(store.clone(), identities));
+        let targets = SnmpTargets::new(
+            port.clone(),
+            store.clone(),
+            known,
+            Arc::clone(&inventory),
+            ScenarioChoice::Profiles,
+        );
+        targets.known.set_credentials(vec![credential(community())]);
+        let handed = vec![
+            KnownTarget {
+                health: Health::Reachable,
+                ..target(UPS, "192.0.2.5:161")
+            },
+            KnownTarget {
+                health: Health::Reachable,
+                ..target(ROUTER, "10.1.2.3:161")
+            },
+        ];
+        targets.known.set_targets(handed.clone()).unwrap();
+        let outside: Target = "192.0.2.5:161".parse().unwrap();
+        assert_eq!(targets.known.untold_outside(), [(UPS, outside)]);
+        targets.known.set_targets(handed.clone()).unwrap();
+        assert!(targets.known.untold_outside().is_empty(), "told once");
+        assert_eq!(targets.known.targets().len(), 2, "both are kept");
+        // One the hub drops and hands again is told again.
+        targets.known.set_targets(handed[1..].to_vec()).unwrap();
+        assert!(targets.known.untold_outside().is_empty());
+        targets.known.set_targets(handed).unwrap();
+        assert_eq!(targets.known.untold_outside(), [(UPS, outside)]);
+
+        let mut unplanned = usize::MAX;
+        let jobs = schedule(&targets, &inventory, &mut unplanned)
+            .unwrap()
+            .expect("the target inside starts a schedule");
+        let inside: Target = "10.1.2.3:161".parse().unwrap();
+        assert!(
+            jobs.iter()
+                .any(|j| j.scenario.source.targets.contains(&inside))
+        );
+        assert!(
+            jobs.iter()
+                .all(|j| !j.scenario.source.targets.contains(&outside))
+        );
+        assert!(
+            targets
+                .management
+                .trigger(
+                    Scenario::defined("system-info").unwrap(),
+                    UPS,
+                    Duration::ZERO
+                )
+                .is_err()
+        );
+        let collection = Collection {
+            store: &Nothing,
+            sink: &Nothing,
+            inventory: &*inventory,
+        };
+        thread::scope(|s| {
+            targets.run_triggered(s, &collection);
+        });
+        let asked = port.asked.lock().unwrap().clone();
+        assert!(!asked.is_empty(), "the target inside was planned");
+        assert!(
+            asked
+                .iter()
+                .all(|(_, t)| t.address == inside.socket_addr().unwrap()),
+            "{:?}",
+            asked.iter().map(|(_, t)| t.address).collect::<Vec<_>>()
+        );
+    }
+
     /// The `snmp_context` record of a target that names the context `name` of the VRF `vrf`.
     fn context(target: Uuid, name: &str, vrf: &str) -> RecordUpdate {
         RecordUpdate {
@@ -617,8 +700,13 @@ mod tests {
             .management
             .trigger(scenario, UPS, Duration::ZERO)
             .unwrap();
+        let collection = Collection {
+            store: &Nothing,
+            sink: &Nothing,
+            inventory: &*inventory,
+        };
         thread::scope(|s| {
-            targets.run_triggered(s, &Nothing, &Nothing, &inventory);
+            targets.run_triggered(s, &collection);
         });
 
         let walked = port.walked();
@@ -681,7 +769,16 @@ mod tests {
                     let _ = sent.send(Err(e.to_string()));
                     stop.store(true, Ordering::Release);
                 };
-                targets.run(&Nothing, &Nothing, &inventory, &changed, &report, &stop);
+                targets.run(
+                    &Collection {
+                        store: &Nothing,
+                        sink: &Nothing,
+                        inventory: &inventory,
+                    },
+                    &changed,
+                    &report,
+                    &stop,
+                );
             });
             // A failed assertion stops the loop too, so that the test fails and does not hang.
             let _stops = Stops(&stop);
@@ -749,7 +846,16 @@ mod tests {
                     let _ = sent.send(Err(e.to_string()));
                     stop.store(true, Ordering::Release);
                 };
-                targets.run(&Nothing, &Nothing, &inventory, &changed, &report, &stop);
+                targets.run(
+                    &Collection {
+                        store: &Nothing,
+                        sink: &Nothing,
+                        inventory: &inventory,
+                    },
+                    &changed,
+                    &report,
+                    &stop,
+                );
             });
             let _stops = Stops(&stop);
             let routed = planned
@@ -796,9 +902,6 @@ mod tests {
                 })
                 .collect();
             targets.iter().map(|_| Ok(bindings.clone())).collect()
-        }
-        fn probe(&self, _: &[SocketAddr], _: &SnmpCredential) -> Vec<SnmpResult> {
-            Vec::new()
         }
         fn stop(&self) {}
     }

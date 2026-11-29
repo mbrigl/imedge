@@ -103,20 +103,6 @@ fn a_target_keeps_its_client_and_its_derived_keys() {
 }
 
 #[test]
-fn a_probe_leaves_the_client_cache_alone() {
-    // A sweep of discovery must not evict the clients of polled targets.
-    let runtime = runtime();
-    let case = cisco_case();
-    let address = start_agent(&runtime, std::slice::from_ref(&case));
-    let dir = scratch("probe-cache");
-    let collector = collector(&dir, |_| {});
-    let answers = collector.probe(&[address, address], &case.credential);
-    assert!(answers.iter().all(|a| a.is_ok()), "{answers:?}");
-    assert_eq!(collector.built_clients(), 2, "a client for each probe");
-    assert_eq!(collector.cached_clients(), 0);
-}
-
-#[test]
 fn a_replaced_device_is_queried_again() {
     // The device behind the address changes its engine: the cached client and the cached engine
     // go, and a later query discovers the new engine.

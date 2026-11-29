@@ -42,14 +42,16 @@ skimmed. The design revision drops what prevented nothing
   (`docs/backlog/hub-alone-test-run-paused.md` brings both back).* A test of the composition root
   asks `composition::built_roles()` instead of assuming the default `all-in-one`, since the build
   script also runs the tests with the `edge` feature alone.
-- **What rests on unlicensed upstream code carries a marker** — an item that rests on reading
-  `node`, `snmp-feature`, `metrics-feature`, or `inventory-feature` carries
-  `LICENSE-PENDING(im-edge/<repo>@<commit>): <kind> — <what>` once per repository, with the
-  analysed commit of `docs/reference/README.md`, so that `git grep LICENSE-PENDING` lists what the
-  licence must cover. The kind is `interface` for a format, protocol, or schema rebuilt in own
-  words, `derived` for content translated from upstream files; a data file carries the marker in a
-  `LICENSE-PENDING.md` beside it, analysis under `docs/reference/` carries none, and a marker goes
-  once `docs/reference/README.md` records the repository's licence.
+- **What rests on upstream code names its source** — an item that rests on reading a repository
+  of im-edge names it once per repository, with the analysed commit of `docs/reference/README.md`:
+  `Mirrors im-edge/<repo>@<commit>: <what>` for a format, protocol, or schema rebuilt in own words,
+  `Derived from im-edge/<repo>@<commit>: <what>` for content translated from upstream files. A data
+  file names it in a `NOTICE.md` beside it, and analysis under `docs/reference/` names none.
+  `node`, `snmp-feature`, `metrics-feature`, `inventory-feature`, and `tcp-feature` are
+  MIT-licensed (the maintainer, 2026-11-29), so what rests on them keeps their copyright notice and
+  licence text through [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md), to which each such
+  `NOTICE.md` points. Nothing may rest on a repository whose licence `docs/reference/README.md`
+  does not record.
 - **Third-party data keeps its licence beside it** — a file copied under another licence that
   permits it, such as Datadog's BSD-licensed walks, stands in its own directory beside that
   licence's text and a notice of its origin, commit, and changes, while a GPL-licensed walk, such
@@ -61,7 +63,9 @@ skimmed. The design revision drops what prevented nothing
   caller makes the node buffer or wait without end. Ten tickets of step 1 had a missing bound
   sent back by their review (06, 08, 09, 11, 12, 13, 24, 30, 34, 36). Clippy refuses the
   unbounded queues and reads that `clippy.toml` names outside a test; a use bounded by other
-  means carries an `#[allow]` whose reason names the bound.
+  means carries an `#[allow]` whose reason names the bound. A module whose sum or count decides
+  such a bound denies clippy's `arithmetic_side_effects` outside a test, so its arithmetic is
+  checked or saturating, or carries an `#[allow]` whose reason says why it cannot overflow.
 - **Absence is no answer** — a timeout or a failed report counts as no answer, and a cut walk
   or a failed SNMP context as a partial one; neither counts as an empty answer. A partial answer
   is no whole answer: a target's answer is whole only where every part of it is (`Answer` of
@@ -71,3 +75,19 @@ skimmed. The design revision drops what prevented nothing
   as a message, a state, or a barrier, and never for a sleep or a time that passed, so that it
   holds under load. The tests of tickets 08, 09, 31, and 36 failed under load or were sent back
   for waiting on a clock.
+- **A figure is measured** — a size, a cost, or a time that a comment, a document, or a commit
+  message claims for the code is measured on that code, and the hand-off names the measurement, so
+  that no reader trusts an estimate as a bound. A named bound, such as 64 MiB a frame, is a decision
+  and no claim; what it admits, such as the largest message, is a claim. Tickets 04 and 05 of
+  mesh-hardening each had a review send back a figure nobody had measured: the largest message of a
+  link, the milliseconds of a look-ahead, and the cores a sweep keeps busy.
+- **A test of a defence builds the attack** — a test of a bound or a refusal against a peer, a
+  caller, or a file builds the case an attacker would choose, in the attacker's position, such as
+  the caller on the loop, besides the case the criterion names. The test of ticket 03 of
+  mesh-hardening put the caller off the loop it tested, and three reviews of ticket 05 found seeds
+  whose cost the tests never wrote.
+- **A hook for tests stays out of the public API** — a hook that only tests call stands behind a
+  feature `testing` of its crate or in a test-support module, never in the public API, so that
+  production code cannot call it. A build without the feature offers no hook, as `TestCa` of
+  `imedge-adapter-pki` shows. A store review of 2026-11-27 found `RedbStateStore::keeping` and
+  `MetricQueue::measurements` public, and ticket 11 of the design revision of 2026-11-28 moved them.

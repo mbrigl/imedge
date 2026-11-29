@@ -5,7 +5,7 @@
 //! node, as the PHP hub passes them on (API-icinga-via-compat-adapter,
 //! ARC-php-hub-rows-in-adapter §3, SEC-mtls-node-identity-roles §4).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespaces `node`,
+//! Mirrors im-edge/node@65f829b: the methods of the namespaces `node`,
 //! `metrics`, `rrd`, and `metricStore`, the routing of a request by its target, and the worker
 //! processes a node names in its routing answer.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods};
-use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::management::{
     ChangeStream, ManagementError, MetricStoreInfo, MetricStoreManagement, RrdFileEntry,
     RrdtoolOutput, Summary,
@@ -162,7 +161,6 @@ fn mesh(myself: Uuid, name: &str, hubs: &[Uuid]) -> Mesh {
     Mesh::new(MeshSettings {
         myself,
         tls: None,
-        policy: TransitionMode::new(true),
         methods: Methods::for_node(info(myself, name)).with_own_hubs(hubs.iter().copied()),
     })
 }
@@ -192,6 +190,17 @@ fn linked(roles: &[Role]) -> Linked {
 /// As [`linked`], with `hubs` as the peers of the edge node's `[mesh.peers]`, and the edge node's
 /// change stream `changes` where given, wired as the composition root wires it.
 fn linked_as(roles: &[Role], hubs: &[Uuid], changes: Option<Arc<ChangeStream>>) -> Linked {
+    linked_serving(roles, hubs, changes, |rpc| rpc)
+}
+
+/// As [`linked_as`], with the edge node's compat RPC as `serving` makes it, such as with the
+/// namespace `snmp` and discovery.
+fn linked_serving(
+    roles: &[Role],
+    hubs: &[Uuid],
+    changes: Option<Arc<ChangeStream>>,
+    serving: impl FnOnce(CompatRpc) -> CompatRpc,
+) -> Linked {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -208,7 +217,7 @@ fn linked_as(roles: &[Role], hubs: &[Uuid], changes: Option<Arc<ChangeStream>>) 
         let view = Arc::new(HubEntries::new(EDGE, changes.clone()));
         edge_rpc = edge_rpc.with_change_stream(changes.clone(), view);
     }
-    let edge_rpc = Arc::new(edge_rpc);
+    let edge_rpc = Arc::new(serving(edge_rpc));
     // The change stream, the hub's targets beside the compat RPC's namespace snmp, and the
     // compat RPC, as the composition root wires them on an edge node.
     let changes = changes.unwrap_or_else(|| Arc::new(ChangeStream::new(empty_state())));
@@ -692,4 +701,135 @@ fn the_change_stream_answers_through_the_hub_as_the_contract_records() {
     );
     drop(pair);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What the edge node of [`allowed_networks_edge`] sent: the targets its SNMP port was asked, and
+/// the sweeps of discovery it started.
+#[derive(Default)]
+struct Sent {
+    targets: std::sync::atomic::AtomicUsize,
+    sweeps: std::sync::atomic::AtomicUsize,
+}
+
+impl imedge_app::ports::SnmpPort for Sent {
+    fn query(
+        &self,
+        _: &imedge_app::snmp::SnmpOperation,
+        targets: &[imedge_app::snmp::SnmpTarget],
+    ) -> Vec<imedge_app::snmp::SnmpResult> {
+        self.targets.fetch_add(targets.len(), Ordering::Relaxed);
+        targets
+            .iter()
+            .map(|t| Err(imedge_app::snmp::SnmpError::Timeout { target: t.address }))
+            .collect()
+    }
+    fn stop(&self) {}
+}
+
+impl imedge_app::ports::DiscoveryPort for Sent {
+    fn sweep(
+        &self,
+        _: &imedge_app::snmp::Secret,
+        _: Box<dyn Iterator<Item = imedge_app::ports::SweepAddress> + Send>,
+        _: imedge_app::ports::Pacing,
+        _: imedge_app::ports::Answered,
+    ) -> std::io::Result<Arc<dyn imedge_app::ports::Sweep>> {
+        self.sweeps.fetch_add(1, Ordering::Relaxed);
+        Err(std::io::Error::other("the test sends nothing"))
+    }
+}
+
+const CREDENTIAL: Uuid = Uuid::from_u128(0xc0);
+
+/// The edge node's compat RPC with the namespace `snmp` and discovery over `sent`, sending a
+/// credential only inside 10.0.0.0/8 and 2001:db8::/32, and holding a target at 192.0.2.5.
+fn allowed_networks_edge(sent: &Arc<Sent>) -> impl FnOnce(CompatRpc) -> CompatRpc {
+    use imedge_app::targets::{KnownTarget, KnownTargets, NamedCredential};
+    let allowed = imedge_domain::AllowedNetworks::only(vec![
+        "10.0.0.0/8".parse().unwrap(),
+        "2001:db8::/32".parse().unwrap(),
+    ])
+    .unwrap();
+    let state = empty_state();
+    let identities = imedge_app::Identities::default();
+    let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()).allowing(allowed));
+    known.set_credentials(vec![NamedCredential {
+        uuid: CREDENTIAL,
+        name: "public".into(),
+        credential: Arc::new(imedge_app::snmp::SnmpCredential::V2c {
+            community: imedge_app::snmp::Secret::new("public"),
+        }),
+    }]);
+    known
+        .set_targets(vec![KnownTarget {
+            uuid: Uuid::from_u128(5),
+            target: "192.0.2.5:161".parse().unwrap(),
+            credential: CREDENTIAL,
+            health: imedge_app::inventory::Health::Pending,
+        }])
+        .unwrap();
+    let inventory = Arc::new(imedge_app::Inventory::new(state, identities));
+    let snmp = imedge_app::snmp_management::SnmpManagement::new(
+        known.clone(),
+        inventory,
+        sent.clone(),
+        Box::new(|_, _, _| {}),
+    );
+    let discovery = imedge_app::discovery::Discovery::new(
+        sent.clone(),
+        known,
+        imedge_app::discovery::PHP_PACING,
+    );
+    move |rpc| {
+        rpc.with_snmp(Arc::new(snmp))
+            .with_discovery(Arc::new(discovery))
+    }
+}
+
+// Ticket 05 of mesh-hardening, criteria 1 and 4 end to end: with allowed networks 10.0.0.0/8 and
+// 2001:db8::/32, the node's own hub calls snmp.scanRanges with 192.0.2.0/24, and snmp.walk and
+// snmp.scenario of 192.0.2.5, over the link; each is refused with the node's own code and the
+// reason, and the node sends no request and starts no sweep. The refusal goes to the log with the
+// method and the link (`a_refusal_for_the_allowed_networks_names_method_and_link_alone` of the
+// compat RPC holds the line).
+// Verifies: Q-4, SEC-mtls-node-identity-roles
+#[test]
+fn a_call_outside_the_allowed_networks_is_refused_over_a_link_before_any_request() {
+    let sent = Arc::new(Sent::default());
+    let linked = linked_serving(&[Role::Peer], &[HUB], None, allowed_networks_edge(&sent));
+    let calls = [
+        (
+            "snmp.scanRanges",
+            json!([
+                CREDENTIAL.to_string(),
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                {"seed": "192.0.2.0-255"}
+            ]),
+            "No address of the seed lies inside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.walk",
+            json!([CREDENTIAL.to_string(), "192.0.2.5:161", "1.3.6.1.2.1.1"]),
+            "192.0.2.5 lies outside the networks the node may send a credential to",
+        ),
+        (
+            "snmp.scenario",
+            json!([CREDENTIAL.to_string(), "192.0.2.5:161", "sysInfo"]),
+            "192.0.2.5 lies outside the networks the node may send a credential to",
+        ),
+    ];
+    for (method, params, reason) in calls {
+        match linked.port.call(EDGE, method, &params.to_string()) {
+            Err(RemoteError::Failed { code, message }) => {
+                assert_eq!(
+                    (code, message.as_str()),
+                    (imedge_wire::jsonrpc::ADDRESS_NOT_ALLOWED, reason),
+                    "{method}"
+                );
+            }
+            answered => panic!("{method}: {answered:?}"),
+        }
+    }
+    assert_eq!(sent.targets.load(Ordering::Relaxed), 0, "no request");
+    assert_eq!(sent.sweeps.load(Ordering::Relaxed), 0, "no sweep");
 }

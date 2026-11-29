@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use imedge_adapter_store::RedbStateStore;
+use imedge_app::clock::now_ms;
 use imedge_app::ports::StateStore;
 use imedge_domain::{
     Change, ChangeAction, FieldValue, InventoryRecord, RecordUpdate, StreamPosition,
@@ -139,16 +140,6 @@ fn a_change_and_its_entry_are_written_together_and_read_both_ways() {
         None
     );
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-fn now_ms() -> u64 {
-    u64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
 }
 
 // Verifies: DAT-embedded-store-replaces-redis

@@ -10,7 +10,7 @@
 # The PHP node keys network_cdp_config and network_cdp_cache by the positions of their key
 # properties; the keys below are the columns those positions stand for.
 #
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the tables, columns, and encodings of
+# Mirrors im-edge/snmp-feature@e264775: the tables, columns, and encodings of
 # the rows the PHP node wrote on the recorded walk
 
 [[tables]]

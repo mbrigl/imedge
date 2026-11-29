@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-11-26, due after 50 changes. The revision that took the count
+> **Last design revision:** 2026-11-28, due after 50 changes. The revision that took the count
 > moves the date; the number is this project's to set; a sensor counts the changes outside
 > `docs/` since the commit that set the date and says when the next is due
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
@@ -44,22 +44,32 @@ golden path and the test pattern an agent copies from are named here.
   clock shifted by the scenario's offset, each target in the slot of a hash of the scenario's UUID
   and its own; the nine scenarios the PHP scheduler runs carry its UUIDs, and
   `tests/scheduler.rs` holds the slots to those `bench/scheduler_golden.php` took from the PHP
-  classes. `stream.rs` holds the change stream's words: the `StreamPosition` in the form of a
-  Redis stream ID, the `StreamId` a reader names it by in a command, `-`, `+`, and `$` among
-  them, a `Change` with the record before and after it, and the `RecordUpdate` of one
+  classes. `stream.rs` holds the change stream's words: the `StreamPosition` the stream orders
+  its entries by, written in the form of a Redis stream ID, a `Change` with the record before and
+  after it, and the `RecordUpdate` of one
   poll with the record types it yielded in full and the records it removes by type and key
   ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)).
   `metric_file.rs` describes an RRD file of a metric store, `MetricFile`, and yields its records:
   the archive set and each archive, the data source list and each data source, keyed by their
   definitions in rrdtool's syntax so that files of one layout share them, and the file itself,
-  in that order. It performs no
+  in that order. `discovery.rs` reads a seed of discovery in the style of NeDi's seed files one
+  address at a time: it keeps the text once and reads a line when it is asked for, and holds a
+  range as its next and last number, so neither its lines nor its ranges take memory of their
+  number. A seed over `SEED_AT_MOST` (1 MiB), a line over `LINE_AT_MOST` (128) bytes or with
+  more ranges than its address has places (4, or 8 in an IPv6 line), a number of a range of more
+  digits than a place takes (3, or 4 in an IPv6 line), and an IPv4 range past 255 are refused
+  where they come, so one address costs about a microsecond at most. `networks.rs`
+  holds `AllowedNetworks`, the networks a node may send a stored credential to: every address,
+  or the IPv4 and IPv6 prefixes the operator names, at most `NETWORKS_AT_MOST` (1,024), an
+  IPv4-mapped IPv6 address and one of NAT64's `64:ff9b::/96` judged as IPv4. It performs no
   I/O
   and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
   - Its build script reads every definition under `scenarios/` with `scenario/definition.rs`,
-    fails the build on an error, naming the scenario, and embeds the files; `Scenario::defined`
-    reads one, `Scenario::configured` gives a TCP or ICMP definition the operator's targets and
-    interval.
+    fails the build on an error, naming the scenario, and embeds the files. It and the crate
+    include `oid.rs`, the one reader of a dotted object identifier, which the SNMP port and
+    recorded walks call too. `Scenario::defined` reads one, `Scenario::configured` gives a TCP
+    or ICMP definition the operator's targets and interval.
   - The mapping turns raw values, named by object identifier for SNMP, into the rows of a get or
     of a table, split by the instance identifier, with the conversions and label maps of the
     definition. A row goes to metrics as measured instances and to inventory records
@@ -87,24 +97,25 @@ golden path and the test pattern an agent copies from are named here.
     written from a MIB under `tests/profiles/mibs/` for tables no public walk holds, and
     excerpts of Datadog's BSD-licensed walks under `tests/profiles/datadog/` with their licence.
 - **`scenarios/`** — the scenario definitions as TOML files, one per scenario: the TCP and ICMP
-  scenarios and 62 SNMP scenarios, each written from the public MIB it names, or from Datadog's
-  BSD-licensed profiles where it says so. The scenarios of BGP and VRF map the MIB of each vendor
-  into the record types `bgp_peer`, `bgp_peer_address_family`, `vrf`, and `vrf_interface`, keyed
-  by the routing instance as text, `default` for the default VRF, and with the AFI and SAFI as
-  names; `cisco-context-mapping`, `junos-routing-instances` (a VRF's routing instance), and
-  `fortigate-vdoms` (a VDOM) yield `snmp_context` records; `tests/routing.rs` of the domain
-  replays them on a synthetic walk per MIB under `tests/routing/`. The scenarios of LLDP-MIB,
-  OSPF-MIB, BFD-STD-MIB, UCD-SNMP-MIB, and Cisco's memory pools yield the record types
-  `lldp_neighbour`, `ospf_neighbour`, `ospf_interface`, `bfd_session`, and `memory_pool`, which
-  the PHP-hub adapter withholds, and measurements; the OSPF scenarios ask each SNMP context and
-  key by the routing instance, like `bgp-peers`, and their records and those of BFD name states
-  by the words of the MIB, their measurements by its numbers. `cisco-bfd-sessions` and
-  `juniper-bfd-sessions` read `bfd_session` from the vendors' own copies of the BFD MIB draft on
-  routers without BFD-STD-MIB, and `juniper-operating` reads the components of a Junos chassis
-  from jnxOperatingTable of JUNIPER-MIB as `chassis_component` records and measurements, where
-  ENTITY-MIB is missing. A file names the source, the
-  fields with their raw value and conversion, the index of a table, and the metrics, records, and
-  events it feeds; a vendor variant names its probe.
+  scenarios and 65 SNMP scenarios, written from the public MIB each names or from Datadog's
+  BSD-licensed profiles where it says so, and, where `scenarios/NOTICE.md` says so, held to or
+  derived from the PHP node's scenario classes, as the three of Icom, whose MIB is not public. The
+  scenarios of BGP and VRF map the MIB of each vendor into the record types `bgp_peer`,
+  `bgp_peer_address_family`, `vrf`, and `vrf_interface`, keyed by the routing instance as text,
+  `default` for the default VRF, and with the AFI and SAFI as names; `cisco-context-mapping`,
+  `junos-routing-instances` (a VRF's routing instance), and `fortigate-vdoms` (a VDOM) yield
+  `snmp_context` records; `tests/routing.rs` of the domain replays them on a synthetic walk per MIB
+  under `tests/routing/`. The scenarios of LLDP-MIB, OSPF-MIB, BFD-STD-MIB, UCD-SNMP-MIB, and
+  Cisco's memory pools yield the record types `lldp_neighbour`, `ospf_neighbour`, `ospf_interface`,
+  `bfd_session`, and `memory_pool`, which the PHP-hub adapter withholds, and measurements; the OSPF
+  scenarios ask each SNMP context and key by the routing instance, like `bgp-peers`, and their
+  records and those of BFD name states by the words of the MIB, their measurements by its numbers.
+  `cisco-bfd-sessions` and `juniper-bfd-sessions` read `bfd_session` from the vendors' own copies of
+  the BFD MIB draft on routers without BFD-STD-MIB, and `juniper-operating` reads the components of
+  a Junos chassis from jnxOperatingTable of JUNIPER-MIB as `chassis_component` records and
+  measurements, where ENTITY-MIB is missing. A file names the source, the fields with their raw
+  value and conversion, the index of a table, and the metrics, records, and events it feeds; a
+  vendor variant names its probe.
 - **`profiles/`** — the device profiles as TOML files, one per device family: `generic`, which
   runs the scenarios the PHP node runs on every target, and the families of Cisco IOS, IOS-XE,
   and NX-OS, Juniper Junos, Arista EOS, Huawei VRP, HPE Aruba AOS-CX, Fortinet FortiOS, LANCOM
@@ -121,13 +132,16 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-app`** — the use cases and the port traits: `run_node` with the ports
   `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
   between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
-  `MetricStore`, and `EventSink`, which also learns of each completed poll; the measurement path
+  `MetricStore`, and `EventSink`, which also learns of each completed poll, the store, the sink,
+  and the inventory travelling as one borrowed `Collection`; the measurement path
   of
   [DAT-metrics-stay-local-sensor-excepted](adr/DAT-metrics-stay-local-sensor-excepted.md):
   `MetricQueue`, the bounded channel that implements `MetricStore`, drops and counts on overload,
   never blocks a collector, and keeps the values of one measured instance at one time in one batch,
   and
-  `write_measurements`, which takes batches from it to the port `MetricWriter`; the management
+  `write_measurements`, which takes batches from it to the port `MetricWriter`, the feature
+  `testing` bringing `MetricQueue::measurements`, which copies what the queue holds, for tests
+  only; the management
   port of the metric stores, `MetricStoreManagement` (`management.rs`), in the words of
   rrdcached and rrdtool; the management port of the change stream, `ChangeStream`, which reads it
   forwards and backwards; the port `StateStore` and the use case `Inventory` (`inventory.rs`),
@@ -150,7 +164,7 @@ golden path and the test pattern an agent copies from are named here.
   and the metric stores, and calls other nodes through the port `PeerLinks`, which passes
   parameters and results on as JSON text unread; the port `SnmpPort` (`ports.rs`, its words in
   `snmp.rs`): a blocking
-  batch of get, getNext, getBulk, or walk for many targets, a probe for discovery, and stop, with
+  batch of get, getNext, getBulk, or walk for many targets, and stop, with
   no set ([SEC-collectors-only-read](adr/SEC-collectors-only-read.md)); and
   `SnmpPollCollector`, the poll collector of the SNMP scenarios over that port, which walks a
   table with one getBulk per round for all its columns, with the rows per request and the timeout
@@ -166,29 +180,46 @@ golden path and the test pattern an agent copies from are named here.
   they change while the node runs; a target without one is named by a UUID derived from its
   address, whose records reach no hub. `targets.rs` holds `KnownTargets`, the targets and
   credentials a node is handed, the credentials in memory alone (Q-4); a target handed its own
-  UUID loses the records of its derived one (`StateStore::forget_target`). `Plans` plans each
+  UUID loses the records of its derived one (`StateStore::forget_target`). It also holds the
+  allowed networks (`KnownTargets::allowing`): a target outside them is held but left out of
+  `with_credentials`, which every poll and every plan reads, and `untold_outside` names each such
+  target once for the log. `Plans` plans each
   target once, again after a minute where it did not answer, pins its variants in the state store
   (`pin_variants`), polls the health scenario on every target, and reads its SNMP contexts from its
   `snmp_context` records; `ScenarioChoice::PhpNode` plans every target on `generic` alone.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
-  so that no caller has a stored credential sent elsewhere. `snmp_targets.rs` holds
+  so that no caller has a stored credential sent elsewhere, and refuses a walk, a scenario, or a
+  triggered scenario of an address outside the allowed networks before any request
+  (`SnmpManagementError::NotAllowed`). `snmp_targets.rs` holds
   `SnmpTargets`, the schedule of the targets a node is handed over an `SnmpPort`: it plans them,
   runs their scenarios on a schedule it starts anew only where what it polls changes, keeping each
   scenario's event state (`EventStates`), polls a triggered scenario besides it with the target's
   quirks and contexts, runs a callback of the composition root whenever the targets change, and
   stops the port as it stops. `discovery.rs` holds the discovery jobs over the port `DiscoveryPort`:
   a sweep of the addresses of a seed at the PHP node's pace (`PHP_PACING`), its candidates by
-  address and as a stream of positions in the form of Redis stream IDs, in memory. A credential
-  hides its secrets from Debug and hands them out only through `Secret::expose`; `in_context` names
-  an SNMP context by the profile's rule or the SNMPv3 context name. `snmp::raw_values` turns an
-  answer into the raw values a scenario's mapping reads. `peer.rs` holds what a peer link knows of
-  its peer ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate
-  roles, the port `NodeCertificates`, which reads a node certificate into `CertificateNames`, an
-  `IdentityPolicy` that turns those into a `PeerIdentity` (`Strict` requires the node UUID as a
-  URI), and `Grants`, the role each RPC namespace requires, checked before a call. A role grants
-  only itself: the admin role does not imply the peer role.
+  address and as a stream of its last 1,000 positions in the form of Redis stream IDs, in memory. A
+  sweep asks only the addresses of the seed inside the allowed networks. Before a job starts, the
+  node looks at up to `LOOKED_AHEAD_AT_MOST` (256, a /24) addresses outside them for one inside or
+  for the end of the seed: a seed that ends there with none, or has a line that is no address before
+  the first, is refused (`DiscoveryError::NotAllowed`, `DiscoveryError::Seed`); one whose allowed
+  part lies further on starts. The look runs only where the node has room for the job. Its sweep is
+  handed each address outside as one it skips (`SweepAddress` `Ok(None)`), so a stopped sweep ends
+  between any two addresses. A seed yields at most `ADDRESSES_PER_JOB_AT_MOST` (2^24, a /8, some 56
+  minutes at the PHP node's pace) addresses, asked and skipped; the next fails the sweep with
+  its reason, so no seed keeps a sweep going for ever. These three checks are every path by which
+  the node sends a stored credential to an address, so the PHP hub's methods, the compat RPC, and
+  the schedule all pass them. A credential hides its secrets from Debug and hands them out only
+  through `Secret::expose`; `in_context` names an SNMP context by the profile's rule or the
+  SNMPv3 context name. `snmp::raw_values` turns an answer into the raw values a scenario's
+  mapping reads. `peer.rs` holds what a peer link knows of its peer
+  ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate roles,
+  the `CertificateNames` of a node certificate, an `IdentityPolicy` that turns those into a
+  `PeerIdentity` (`Strict` requires the node UUID as a URI) and says whether it took them by a
+  transition mode, the port `VerifiedPeers`, by which a link knows its peer by the identity the
+  TLS verifier gave it, and `Grants`, the role each RPC namespace requires, checked before a
+  call. A role grants only itself: the admin role does not imply the peer role.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. Every further adapter is a
@@ -205,7 +236,7 @@ golden path and the test pattern an agent copies from are named here.
   credential, and a client per target and credential that keeps the localized keys, which the
   key extension of Reeder makes costly to derive. It drops a client and its engine on a changed
   engine, a wrong digest, a decryption error, or three timeouts in a row, so a replaced device is
-  queried again. A probe builds a client of its own outside the caches. A query waits for a
+  queried again. A query waits for a
   target as long as its profile's timeout says, where it names one. The boots epoch of DES and
   3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
@@ -214,7 +245,9 @@ golden path and the test pattern an agent copies from are named here.
   `discovery.rs` implements `DiscoveryPort`: a sweep sends one SNMPv2c get of the objects of
   discovery to each address from a UDP socket of its own on two threads, in bursts with pauses as
   the PHP node's `ScanJob` does, and hands on every answer the socket hears; its number is the
-  socket's port.
+  socket's port. While it skips addresses, those outside the allowed networks and IPv6 ones, it
+  also pauses once it has spent a tenth of its pause since the last (`SKIPPING_PER_PAUSE`), so a
+  skipping sweep keeps at most about 9 % of a core, whatever one skip costs.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
   ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
@@ -254,7 +287,8 @@ golden path and the test pattern an agent copies from are named here.
   below the last one or the floor a reader set (`start_above`), which lies at most a minute ahead
   of the clock, and the stream keeps about 500,000 entries, as the PHP node's Redis stream, and
   every entry of the definitions of RRD files besides, so that a reader from the start finds each
-  before the files that name it. `tests/store.rs` kills a writing process and finds every
+  before the files that name it. The feature `testing` brings `RedbStateStore::keeping`, which
+  keeps fewer entries, for tests only. `tests/store.rs` kills a writing process and finds every
   acknowledged change.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
@@ -268,7 +302,9 @@ golden path and the test pattern an agent copies from are named here.
   `graphv` with its inline image (`graph.rs`), and the messages of rrdcached and rrdtool. Its
   errors carry the PHP node's positive code 32603, a deliberate and temporary deviation from
   JSON-RPC 2.0, since the PHP jsonrpc library rewrites the negative codes while PHP code reads
-  the answers. `node.enableFeature` loads nothing and answers -32601; `node.wait` exists in debug
+  the answers. `node.enableFeature` loads nothing and answers -32601; `node.getActiveRoutes` is
+  not served, by decision, since no caller needs it, and answers -32601 as a method the node does
+  not have (`schema/php-hub/mesh-protocol.md`, *Routing messages*); `node.wait` exists in debug
   builds only, and the release build of `check-build.sh` fails on a binary that names it.
   `client.rs` is a client of the socket for the command
   `imedge rpc`. `node.getDbStream` (`stream.rs`) shows the change stream, the last entries first,
@@ -277,12 +313,52 @@ golden path and the test pattern an agent copies from are named here.
   members of the result by; a parsed message has none. `snmp.rs` answers the namespace `snmp`
   from `SnmpManagement` and `Discovery`, the PHP node's scenarios by their names there; it takes an
   address as `ip:port` or as the object `{ip, port}` and walks, two defects of the PHP node it
-  fixes as deviations of the contract. Its tests run the contract cases of `node.*` and `snmp.*`
-  against it with ports of tests.
+  fixes as deviations of the contract. A page of a walk ends before the binding that would take its
+  JSON past `BYTES_AT_MOST` of `imedge-wire` (16 MiB), with one binding at least, and the client
+  asks on from its last OID with `nextOid`, as after a page of `limit` bindings. The results of a
+  discovery job end the same way, by address; with no continuation of that method, the node logs
+  once per job that the answer was cut (`Discovery::first_cut`), and the stream of a job, which
+  keeps its last 1,000 candidates, stays under the bound. A call refused for the allowed networks
+  answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
+  `CompatRpc::answer_over` logs it with its method and the link it came over, the local socket or a
+  peer link, never with its parameters. `refusals.rs` bounds the rate of those lines: a key of
+  method, link, and reason is told once within `REFUSALS_TOLD_FOR` (60 s); within such a window at
+  most `REFUSAL_LINES_PER_LINK_AT_MOST` (10) lines go out for one link, the local socket counted as
+  one, and at most `REFUSAL_LINES_AT_MOST` (100) over all links, so a peer that floods takes a tenth
+  of the lines and another link's first refusal of the window is told with its link and its reason,
+  unless ten other links were told before it (the maintainer's decision on the review of ticket 17
+  of revision-2026-11-28). A refusal that another node answered to a call the node forwarded to it
+  counts toward the share of that node's link (`link_of`), not of the link the call came over, so a
+  node certificate takes one share, whether its holder calls the node or answers its forwarded
+  calls. Two limits remain, since a message of the mesh names no peer it came from: a request a
+  hub passes on counts toward the hub's link, so one peer behind a hub can take the hub's share;
+  and a hub on the route to a target can answer in place of the targets behind it and take the
+  share of each. A refusal left out over a cap starts no window of its key. The node
+  remembers at most `REFUSALS_REMEMBERED_AT_MOST` (1,024) keys and the links of the open window. The
+  operator sees a line `refused <method> over <link>: <reason>`, with `, answered by <node>` after
+  the link for a forwarded call, followed, where the node left refusals out, by `(N like it left
+  out)` for that key and `(N refusals left out over the caps of 10 lines a link and 100 lines in
+  60 s)` for all keys. Each part is cut to `REFUSAL_PART_BYTES_AT_MOST` (256) bytes with its
+  control characters, backslashes, separators of lines, and controls of the direction of text
+  escaped, since the reason of a call passed on to another node is that node's free text: a peer
+  neither fills the memory, at most 937,380 bytes by capacity as measured, nor writes a journal
+  line of its own. The PHP node has no such
+  networks, so the contract, recorded without them, records no deviation for it. Nor does it for the
+  seeds of `snmp.scanRanges` the node refuses though the PHP node takes them, deliberately, since no
+  operator writes them and no case holds one: a seed over 1 MiB, a line over 128 bytes, a line with
+  more ranges than its address has places (a chain such as `10.0.0.1-1-1-1-1`, which the PHP node
+  expands into repeated addresses), a number padded past the digits of a place (`10.0.0.0001-0002`),
+  and a seed of more addresses than `ADDRESSES_PER_JOB_AT_MOST` (2^24), whose sweep fails there. Its
+  tests run the contract cases of `node.*` and `snmp.*` against it with ports of tests.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and the error codes and error texts both adapters send, each defined
-  once (`jsonrpc.rs`), and the framing as a codec of
+  once (`jsonrpc.rs`), the `StreamId` by which a reader names a stream position in a command,
+  `-`, `+`, or `<ms>[-<n>]`, which the compat RPC and `node.streamDbChanges` read; the `$` that
+  only the PHP hub asks `node.streamDbChanges` from is the PHP-hub adapter's (`stream_id.rs`);
+  the bound in bytes of an answer that holds a list, `BYTES_AT_MOST` (16 MiB), and its count,
+  `within` and `json_size`, by which the change stream's answer, a page of a walk, and the
+  results of a discovery job end (`answer.rs`); and the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it
@@ -295,12 +371,17 @@ golden path and the test pattern an agent copies from are named here.
   ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): a new ECDSA P-256 key, a
   certificate signing request that names the node's UUID as common name and as a `urn:uuid:` URI,
   the node's credentials read from PEM, and the crypto provider of rustls, `ring`. `names.rs`
-  implements the port `NodeCertificates`: the URI, the common name, and the roles extension
+  reads the names of a node certificate: the URI, the common name, and the roles extension
   `1.3.6.1.4.1.26840.5670.509.2`, provisional, a SEQUENCE OF UTF8String. `tls.rs` holds
   `PeerVerifier`, one verifier for both directions: the chain against the trusted CAs, then the
   names through the identity policy of the trust domain the chain leads to, and on an outgoing
-  link the node UUID given as the server name; `peer_tls_with` builds the client and server
-  configurations from trust domains, TLS 1.3 first and TLS 1.2 with safe suites. The
+  link the node UUID given as the server name, which `server_name` alone builds; `peer_tls_with`
+  builds the client and server configurations from trust domains, TLS 1.3 first and TLS 1.2 with
+  safe suites. The verifier keeps the identity it gave each certificate it accepted in `Verified`,
+  which implements the port `VerifiedPeers`: rustls hands nothing from a verifier to its
+  connection, so a link finds its peer's identity by the certificate the connection holds. An
+  entry stays while its certificate is valid, since a resumed session skips the verifier; each new
+  entry drops the expired ones, and a verification that would change an entry is refused. The
   feature `testing` brings `TestCa`, a CA of tests that issues certificates of any shape;
   `tests/peer_tls.rs` runs handshakes in memory with it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
@@ -314,73 +395,84 @@ golden path and the test pattern an agent copies from are named here.
   them, the PHP hub's CA, named by a document of its own or as the only CA. `TransitionMode` is the
   identity policy of the mesh: on, it takes a certificate without the node UUID as a URI, as the
   hub's CA issues every one, by its common name and as the peer role alone, and the link logs a
-  warning; off, it is `Strict`. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
+  warning; off, it is `Strict`. A link computes no identity of its own: it knows its peer by what
+  the verifier handed on, and an outgoing link refuses a peer identified as another node than the
+  one it opened for. `Mesh` opens links (`connect`, `keep_connected`, which reconnects
   after five seconds) and accepts them (`serve`, with a ten-second handshake, at most
-  `HANDSHAKES_AT_MOST` (64) at once and `HANDSHAKES_PER_ADDRESS_AT_MOST` (8) of one source address,
-  dropping a connection beyond them at once, and resting after a failed accept) on tokio-rustls with
-  the configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming
+  `HANDSHAKES_AT_MOST` (64) at once and `HANDSHAKES_PER_ADDRESS_AT_MOST` (8) of one source
+  [an IPv4 address, or the /64 of an IPv6 address; an IPv4-mapped or NAT64 one counts as
+  the IPv4 address the domain's `networks::judged` gives],
+  dropping a connection beyond them at once, and resting after a failed accept) on tokio-rustls
+  with the
+  configurations of the PKI adapter, and joins a stream whose TLS is up (`join`). An incoming
   link that claims this node, or a node `keep_connected` links to, is refused. Each link reads and
   writes at once, so calls overlap both ways; each side sends the routing message first and learns a
-  route to each node one hop beyond the peer. A link that is replaced, or whose routing exchange
+  route to each node one hop beyond the peer, but none to a node it reserves, its own hubs among
+  them, whose calls wait for the direct link. A link that is replaced, or whose routing exchange
   fails or times out, ends: its tasks stop and its connection drops. So does a link whose peer sends
-  a frame of more than `FRAME_AT_MOST` (256 MiB), refused once its length arrives
+  a frame of more than `FRAME_AT_MOST` (64 MiB), refused once its length arrives
   (`BoundedNetstringCodec` of `imedge-wire`), or reads so slowly that more than `QUEUED_AT_MOST`
-  (256 MiB) of its own messages would wait for it; the log names the peer. A request whose `target`
+  (64 MiB) of its own messages would wait for it; the log names the peer. A request whose `target`
   names another node goes on over its link or along a route under an id of that link and comes back
   under its own id, or is answered with -32004; only a peer with the peer role has its requests
-  passed on, and never back over the link they came from. At most `PASSED_ON_AT_MOST` (256)
-  passed-on requests wait for their response at once, the reserved peers with `RESERVED_PASSED_ON`
-  (64) of their own first, and the messages passed on wait in a share of each link's queue of their
-  own: a request or notification enters it only up to `PASSED_ON_QUEUED_AT_MOST` (64 MiB), an answer
-  up to `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (256 MiB). A request beyond either bound is refused with
-  -32005 (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification
-  dropped, so that no peer ends a link to another node by what it has passed on, nor takes the room
-  of the node's own messages. That share is one budget per link, which the requests and the answers
-  passed on for every peer fill together: a peer that fills it, such as with large answers passed
-  back to the hub, has the other peers' requests to the hub refused as busy, and so delayed, until
-  the hub has read it down. A request for the node itself, or for a node it answers for
-  (`Mesh::answer_for`, its metric stores), reaches `Methods` with its `target` unchanged, on a
-  thread of the blocking pool, so that a slow method holds up no other call. At most
-  `HANDLERS_AT_MOST` (32) run at once; a call beyond them is refused as busy. The reserved peers,
-  the node's own hub, have `RESERVED_HANDLERS` (8) of their own first. `Methods` check the role of
-  the namespace first and refuse with
-  -32003. They then apply the access class the namespace declares for the method
+  passed on, and never back over the link they came from. The messages carry no hop count, so the
+  node bounds what circles along stale routes by its content, all but the id, over whichever link it
+  comes: a request of which `PASSED_ON_SAME_AT_MOST` (8) passages wait for their response already,
+  the reserved peers' counted apart from the others' as with the permits, is answered -32004, so
+  that a loop ends after a few laps even where its caller sits on it, and a notification the node
+  passed on within `NOTIFIED_REMEMBERED_FOR` (2 s, at most `NOTIFIED_REMEMBERED_AT_MOST` (1024)
+  remembered) is dropped. At most `PASSED_ON_AT_MOST` (256) passed-on requests wait for their
+  response at once, the reserved peers with `RESERVED_PASSED_ON` (64) of their own first, and the
+  messages passed on wait in a share of each link's queue of their own: a request or notification
+  enters it only up to `PASSED_ON_QUEUED_AT_MOST` (64 MiB), an answer up to
+  `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (64 MiB). A request beyond either bound is refused with -32005
+  (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification dropped, so
+  that no peer ends a link to another node by what it has passed on, nor takes the room of the
+  node's own messages. That share is one budget per link, which the requests and the answers passed
+  on for every peer fill together: a peer that fills it, such as with large answers passed back to
+  the hub, has the other peers' requests to the hub refused as busy, and so delayed, until the hub
+  has read it down. A request for the node itself, or for a node it answers for (`Mesh::answer_for`,
+  its metric stores), reaches `Methods` with its `target` unchanged, on a thread of the blocking
+  pool, so that a slow method holds up no other call. At most `HANDLERS_AT_MOST` (32) run at once; a
+  call beyond them is refused as busy. The reserved peers, the node's own hub, have
+  `RESERVED_HANDLERS` (8) of their own first. `Methods` check the role of the namespace first and
+  refuse with -32003. They then apply the access class the namespace declares for the method
   (`Namespace::classes`): a method it does not name, or a local one, is not found, and one of the
-  class `OwnHubs` is refused with -32003 to every peer but the node's own hubs, which `Methods`
-  hold (`Methods::with_own_hubs`). A namespace may check the peer again in `call_from`. The
-  routing answer names the nodes the mesh answers for beside its peers, as a PHP edge node names
-  its worker processes, so that the hub routes their requests here. On its own the
-  adapter grants `node.getName` and `node.getAvailableMethods` to the peer role and answers the
-  name from the node's `NodeInfo`; `Mesh::offer` takes the namespaces the composition root hands
-  in once the mesh is built, and returns the one it replaces. A namespace learns the calling peer
+  class `OwnHubs` is refused with -32003 to every peer but the node's own hubs, which `Methods` hold
+  (`Methods::with_own_hubs`) and the mesh asks. No namespace checks the class again; one learns
+  that its caller is an own hub from `call_from_own_hub`, as the change stream does. The routing
+  answer names the nodes the mesh answers for beside its peers, as a PHP edge node names its worker
+  processes, so that the hub routes their requests here. On its own the adapter grants
+  `node.getName` and `node.getAvailableMethods` to the peer role and answers the name from the
+  node's `NodeInfo`; `Mesh::offer` takes the namespaces the composition root hands in once the mesh
+  is built, and returns the one it replaces. A namespace learns the calling peer
   (`Namespace::call_from`). `node.getAvailableMethods` lists each namespace's methods with their
   descriptions. `MeshPeerLinks` serves the port `PeerLinks` over the mesh: a call from a thread of
-  the compat RPC runs on the mesh's runtime and waits for its answer.
-  `tests/links.rs`
-  holds the routing and the role check to nodes joined in memory. `translation.toml` maps each
-  record type to its table, each field to its column with its JSON encoding, and the key to the key
-  properties; `Translation::entry` writes the entry of a change as the PHP node's Redis tables
-  do, a create with the row as the PHP node's JSON and its SHA-1 checksum, an update with the
-  columns that changed and the key properties, a delete with the key; it writes the default of a
-  NOT NULL column where the PHP node writes null, and withholds a record whose type has no table,
-  such as those of BGP and VRF (`tests/withheld.rs`), and an update that changes no column.
-  `Mesh::serve_change_stream` answers the hub's `node.streamDbChanges` to the peer role, before
-  any namespace `node` (`Methods::offer_by_name`): null where no entry follows, at most 10,000
-  entries otherwise; the position the node's own hub, a peer of `[mesh.peers]`, asks from becomes
-  the stream's floor, and a target without an identity of its own reaches no hub. Its golden test
-  replays the recorded walks through the scenarios and the
-  translation and compares the entries with those the PHP node wrote; a test holds the tables and
-  columns to the schema description. Its changes stand in commits of their own
-  (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of another
-  crate, or a scenario, names a table of the schema, a method only the hub calls, or a routing
-  message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code in
-  `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
+  the compat RPC runs on the mesh's runtime and waits for its answer. `tests/links.rs` holds the
+  routing and the role check to nodes joined in memory. `translation.toml` maps each record type to
+  its table, each field to its column with its JSON encoding, and the key to the key properties;
+  `Translation::entry` writes the entry of a change as the PHP node's Redis tables do, a create with
+  the row as the PHP node's JSON and its SHA-1 checksum, an update with the columns that changed and
+  the key properties, a delete with the key; it writes the default of a NOT NULL column where the
+  PHP node writes null, and withholds a record whose type has no table, such as those of BGP and VRF
+  (`tests/withheld.rs`), and an update that changes no column. `Mesh::serve_change_stream` answers
+  the hub's `node.streamDbChanges` to the peer role, before any namespace `node`
+  (`Methods::offer_by_name`): null where no entry follows, at most 10,000 entries otherwise, ending
+  before the entry that would take its JSON past `BYTES_AT_MOST` of `imedge-wire` (16 MiB), with
+  one entry at least, so that its largest answer takes about a quarter of a frame; the position
+  the node's own hub, a peer of `[mesh.peers]`, asks from becomes the stream's floor, and a target
+  without an identity of its own reaches no hub. Its golden test replays the recorded walks
+  through the scenarios and the translation and compares the entries with those the PHP node wrote;
+  a test holds the tables and columns to the schema description. Its changes stand in commits of
+  their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of
+  another crate, or a scenario, names a table of the schema, a method only the hub calls, or a
+  routing message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code
+  in `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
   through the framing, the forms, and the routing messages, and, against a PHP node of
   `php-mesh.py`, runs a test client built from the protocol description. `php_node.rs` reads what
-  the migration takes over from a PHP edge node, `rows.rs` takes the rows that node wrote to the
-  hub back into records, and `compare.rs` with the program
-  `imedge-shadow-compare` compares a PHP and a Rust edge node in the shadow operation (*How it
-  runs*).
+  the migration takes over from a PHP edge node, `rows.rs` takes the rows that node wrote to the hub
+  back into records, and `compare.rs` with the program `imedge-shadow-compare` compares a PHP and a
+  Rust edge node in the shadow operation (*How it runs*).
 - **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
   file, refuses a role the build does not carry and an edge node that holds hub-only settings, wires
   the adapters of the node role in `composition::run`, and translates the configuration of a PHP
@@ -404,15 +496,29 @@ golden path and the test pattern an agent copies from are named here.
   first. `snmp_targets.rs` wires the SNMP adapter's port to the application's `SnmpTargets`, which
   serves the targets an edge node is handed, and its sweep to discovery; when the targets change,
   the root has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios`
-  limits the node to the scenarios of `generic`. `peer_links.rs` joins the PKI adapter to the
-  PHP-hub adapter's mesh from `[mesh]`: the trusted CAs, the PHP hub's CA among them
+  limits the node to the scenarios of `generic`. `[snmp] allowed-networks`, a list of IPv4 and
+  IPv6 prefixes such as `["10.0.0.0/8", "2001:db8::/32"]`, names the networks the node may send a
+  stored credential to (`AllowedNetworks`); a prefix with bits set beyond its length, an
+  IPv4-mapped prefix, or more than 1,024 are refused at load with the reason. Absent, the node
+  sends a credential to any address, as the PHP node does, and an edge node warns once at start;
+  an empty list allows no address. `import-php` and `migrate-php` write no such setting. The
+  allowed networks protect only in part: a node cannot tell who asked a call that its own hub
+  passes on, so any caller the hub admits reaches every address inside them; a check of a call at
+  its origin waits for the protocol of step 2
+  (`docs/backlog/forwarded-call-checked-against-the-relay.md`).
+  `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
+  CAs, the PHP hub's CA among them
   (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
   at load while the transition mode is on), the node's certificate and key under
   `/var/lib/imedge/pki/` by default, the transition mode, on by default through step 1 and holding
-  for the hub's CA alone (`link_tls`), and in `[mesh.peers]` the node UUID each address of
+  for the hub's CA alone (`link_tls`), the PKI adapter's `server_name` for the links the node
+  opens, and in `[mesh.peers]` the node UUID each address of
   `node.connections` must present; a connection without one is refused at load, and peers with the
   transition mode off draw a warning there. A peer UUID under two addresses, or the node's own, is
-  refused at load, and the configured peers are reserved before the listeners start. The same module
+  refused at load, and the configured peers, the node's own hubs, are reserved from the start, as
+  `Methods` hold them. Unlike a PHP
+  node, the node never reaches a peer of `[mesh.peers]` through another peer: while the direct link
+  is down, its calls for that peer fail as for an unreachable target. The same module
   serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the
   key where it has none, `certificate`, which stores a certificate of this node alone, and `trust`,
   which refuses a second CA while the transition mode is on and `transition-ca` is not set. The
@@ -432,7 +538,8 @@ golden path and the test pattern an agent copies from are named here.
   serves by name beside the namespace `snmp` (`Mesh::serve_snmp_targets`). Of the hub's
   credentials it takes each row it can use and answers `true`; it logs each other row by its
   credential's UUID and the reason, and polls no target that names it, so that the hub goes on to
-  send the targets. The structural test `crates/imedge-node/tests/access_classes.rs` fails on a
+  send the targets. Of the hub's targets it logs each outside the allowed networks once, with the
+  method and the link. The structural test `crates/imedge-node/tests/access_classes.rs` fails on a
   method the adapters answer without a class, and on a method whose class differs from its frozen
   table.
   It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
@@ -446,14 +553,25 @@ golden path and the test pattern an agent copies from are named here.
   own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
   build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
-- **`packaging/`** — the RPM `imedge-node-rust`: the static binary as `/usr/bin/imedge`, the
-  service `imedge` of type notify, the socket directory `/run/imedge`, the comparison
-  `/usr/bin/imedge-shadow-compare`, and the rollback script `/usr/sbin/imedge-rollback-php`.
+- **`packaging/`** — the installation `install.sh` and the files it puts in place beside the
+  static binaries `/usr/bin/imedge` and `/usr/bin/imedge-shadow-compare`: the unit of the service
+  `imedge` of type notify, which grants no capability and sets `NoNewPrivileges=yes`,
+  `ProtectSystem=full`, and `PrivateTmp=yes`, the tmpfiles entry of the socket directory
+  `/run/imedge`, and the rollback script `/usr/sbin/imedge-rollback-php`. No package carries
+  them; the README's *Installing the node* runs `install.sh`, which refuses a host of the PHP
+  node's package, installs rrdtool by dnf, apt, or zypper and the unit and the tmpfiles entry at
+  the paths of the PHP node's package under `/usr/lib` on every named distribution, and the
+  comparison and the rollback on the dnf family alone, and the repository's `LICENSE` and
+  `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one. Where
+  `net.ipv4.ping_group_range` leaves the group `imedge` out, it writes and applies
+  `/etc/sysctl.d/60-imedge-ping.conf`, which widens the range to the group, so the ICMP collector
+  opens its unprivileged socket.
+  `scripts/check-install.sh` runs it in a container of each distribution in the install job of CI.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
   on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library, each
-  binary the RPM ships (`imedge` and `imedge-shadow-compare`). The ADR
+  binary an installation runs (`imedge` and `imedge-shadow-compare`). The ADR
   allows `libsqlite3-sys` with its bundled SQLite as well; both gates refuse it until the hub
   needs SQLite (`docs/backlog/libsqlite3-sys-refused-until-the-hub.md`). It runs
   the tests of `imedge-node` with the `edge` feature and the support of the PHP hub, with the
@@ -620,7 +738,7 @@ edge node the SNMP adapter polls the targets its hub hands it by their plans; `[
 `credential` polls the scenarios it names on every target without device profiles. A schedule's
 collector leaves the adapter running for the next one; the node stops the adapter as it stops.
 
-The configuration comes from `imedge init`, which the RPM runs on its first installation, or from
+The configuration comes from `imedge init`, which the operator runs on a new host, or from
 `imedge import-php`, which reads the home directory of a PHP node: `.imedge/node.json`, the links
 under `.imedge/features-enabled/`, the settings under `.imedge/feature/`, each registered metric
 store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the PHP features and
@@ -650,10 +768,35 @@ the PHP node's UUIDs, and the state store adopts their records without entries i
 stream (`StateStore::adopt`, `MetricFileRecords::adopted`), so that no start report sends them
 again; their definitions take their entries. An adopted file names its
 target by the hub's UUID until the hub hands the target; `RrdStore::readdress` then names it by the
-address, before the target's first poll. The migration reads and checks everything first and
-writes only then, so a failed run leaves nothing a rerun trips over; it writes none of the PHP
-node's files, so `packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a
-node back by stopping the Rust node, moving its own files aside, and starting the PHP node again.
+address, before the target's first poll. The migration runs as root in the service user's
+directories, so it opens each directory from `/` with `O_NOFOLLOW` (nix's `openat`, refusing a
+`..`; the module `no_follow` of the node). It reads the PHP node's files so: the import its
+configuration, and `php_node` its certificate, key, CA, and dumps through the `NodeFiles` the
+migration passes, refusing a link, an entry that is no regular file, and a second hard link. The
+`NodeFiles` also names the user the `redis-server` of a dump runs as (`dump_reader`), the service
+user where the migration runs as root, and a store's map names only files of the layout
+(`imedge_adapter_rrd::is_filename`). It
+creates the files it writes with `O_CREAT|O_EXCL|O_NOFOLLOW`; the state store opens the file so
+created (`RedbStateStore::open_file`). Each store's rrdcached runs as the service user where the
+migration runs as root (`RunAs` of the RRD adapter, std's `CommandExt::uid` and `gid`), in
+directories the migration made for it and gave to that user first (`ready_store`), so its journal
+and RRD files are the service user's. Once the stores' rrdcached have stopped and the configuration
+is written, `migrate_php::hand_over` gives what the migration wrote as root to the service user the
+same way, changing the owner of the descriptor it opened, so a link the service user puts in a
+directory of its own leads it nowhere. The inventory below each store, rrdcached's socket, and
+`--output` are still opened by path. Text of the service user's choosing that reaches root's
+terminal, such as a refused file name, a Redis reply in an error, or rrdcached's messages, goes
+through `imedge_app::text::printable`, which writes out every control character but a newline
+and a tab. The configuration is the exception: TOML keeps the C1 controls as they are, and
+escaping them would change a literal string, so the README has it written to `--output`, not to
+root's terminal. The migration reads and checks everything first and writes only then, so a
+failed run leaves nothing a rerun trips over; it writes none of the PHP node's files, so
+`packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a node back by
+installing again the PHP packages the switch recorded, moving the Rust node's own files aside, and
+starting the PHP node again. The package list, the list
+of the metric stores, and the files moved aside live in `/var/lib/imedge-rollback`, a directory of
+root's alone: root installs what the list names, so the script refuses a list that the service user
+could have written, and a name other than `imedge-<lower-case letters, digits, and hyphens>`.
 
 `imedge-shadow-compare`, a program of the PHP-hub adapter because it names the hub's tables, holds
 the rows the hub wrote for the targets of a PHP and a Rust edge node, paired by address, and the

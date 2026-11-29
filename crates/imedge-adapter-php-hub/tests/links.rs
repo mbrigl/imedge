@@ -11,7 +11,6 @@ use imedge_adapter_php_hub::link::{
     CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
 };
 use imedge_adapter_php_hub::mesh::DIRECTLY_CONNECTED_NODES;
-use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_domain::{NodeIdentity, NodeRole};
@@ -69,7 +68,6 @@ fn node_with_hubs(myself: Uuid, hubs: &[Uuid]) -> Mesh {
     Mesh::new(MeshSettings {
         myself,
         tls: None,
-        policy: TransitionMode::new(false),
         methods,
     })
 }
@@ -289,7 +287,6 @@ async fn a_second_link_for_one_node_replaces_and_ends_the_first() {
     let second = Mesh::new(MeshSettings {
         myself: B,
         tls: None,
-        policy: TransitionMode::new(false),
         methods: second_methods,
     });
     let (one, other) = tokio::io::duplex(64 * 1024);
@@ -635,6 +632,79 @@ async fn the_change_stream_is_served_beside_another_namespace_node() {
     assert_eq!(refused.unwrap_err().code, CALL_REFUSED);
 }
 
+// The review of revision-2026-11-28/09: the dispatcher alone decides that the node's own hub
+// moves the change stream's floor. Another peer that asks from the highest position moves none,
+// so it cannot make the stream skip what the hub has not read.
+// Verifies: API-mixed-operation-compatible, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_dispatcher_lets_the_nodes_own_hub_alone_move_the_floor_of_the_change_stream() {
+    use std::sync::Mutex;
+
+    use imedge_app::management::ChangeStream;
+    use imedge_app::ports::StateStore;
+    use imedge_domain::{Change, Fields, InventoryRecord, RecordUpdate, StreamPosition};
+
+    /// An empty change stream that records the floors it was given.
+    #[derive(Default)]
+    struct Floors(Mutex<Vec<StreamPosition>>);
+    impl StateStore for Floors {
+        fn apply(&self, _: &RecordUpdate) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn after(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn before(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &Fields,
+        ) -> std::io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, position: StreamPosition) -> std::io::Result<()> {
+            self.0.lock().unwrap().push(position);
+            Ok(())
+        }
+        fn horizon(&self) -> std::io::Result<StreamPosition> {
+            Ok(StreamPosition::ZERO)
+        }
+    }
+
+    let floors = Arc::new(Floors::default());
+    let (a, b, c) = (node_with_hubs(A, &[B]), node(B), node(C));
+    a.serve_change_stream(Arc::new(ChangeStream::new(floors.clone())));
+    join(&a, &b, &[Role::Peer]).await;
+    join(&a, &c, &[Role::Peer]).await;
+    let max = format!("{}-{}", u64::MAX, u64::MAX);
+    let read = c
+        .call(A, "node.streamDbChanges", json!([max]))
+        .await
+        .unwrap();
+    assert_eq!(read.unwrap(), Value::Null, "the other peer reads");
+    assert!(
+        floors.0.lock().unwrap().is_empty(),
+        "the other peer moves no floor"
+    );
+    let read = b
+        .call(A, "node.streamDbChanges", json!(["1795293387319-4"]))
+        .await
+        .unwrap();
+    assert_eq!(read.unwrap(), Value::Null);
+    assert_eq!(
+        *floors.0.lock().unwrap(),
+        [StreamPosition {
+            ms: 1_795_293_387_319,
+            seq: 4
+        }],
+        "the node's own hub moves the floor"
+    );
+}
+
 // Ticket 12: the hub hands the node its credentials and targets over the link, beside another
 // adapter's namespace `snmp`; a peer that is not one of the node's own hubs is refused them.
 // Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
@@ -743,7 +813,7 @@ impl Namespace for Bulk {
 
 // A peer that sends calls but reads none of the answers: what waits for it stays under the
 // bound of the queue, and the link ends once one more answer would take it beyond.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: Q-6, ARC-php-hub-rows-in-adapter
 #[tokio::test]
 async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
     use imedge_adapter_php_hub::link::QUEUED_AT_MOST;
@@ -753,7 +823,6 @@ async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
     let a = Mesh::new(MeshSettings {
         myself: A,
         tls: None,
-        policy: TransitionMode::new(false),
         methods,
     });
     let (one, other) = tokio::io::duplex(64 * 1024);
@@ -793,9 +862,30 @@ async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
     assert!(a.peers().is_empty(), "{:?}", a.peers());
 }
 
+// Ticket 04 of the mesh-hardening plan: an answer of the change stream ends by its size, so a
+// link admits frames of 64 MiB, and holds 64 MiB of the node's own messages and as much of the
+// answers it passes on, down from 256 MiB each, and 64 MiB of the requests and notifications it
+// passes on (Q-6).
+// Verifies: Q-6, ARC-php-hub-rows-in-adapter
+#[test]
+fn a_link_admits_frames_and_queues_of_64_mib() {
+    use imedge_adapter_php_hub::link::{
+        FRAME_AT_MOST, PASSED_ON_ANSWERS_QUEUED_AT_MOST, PASSED_ON_QUEUED_AT_MOST, QUEUED_AT_MOST,
+    };
+    assert_eq!(
+        (
+            FRAME_AT_MOST,
+            QUEUED_AT_MOST,
+            PASSED_ON_ANSWERS_QUEUED_AT_MOST,
+            PASSED_ON_QUEUED_AT_MOST
+        ),
+        (64 << 20, 64 << 20, 64 << 20, 64 << 20)
+    );
+}
+
 // A frame whose length exceeds the bound ends the link once its length has arrived, without the
 // payload, so the node never buffers it.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: Q-6, ARC-php-hub-rows-in-adapter
 #[tokio::test]
 async fn a_frame_beyond_the_bound_ends_the_link_before_its_payload() {
     use imedge_adapter_php_hub::link::FRAME_AT_MOST;
@@ -1027,10 +1117,11 @@ async fn notifications_passed_on_to_a_slow_hub_are_dropped_beyond_their_bound_an
     let (_, mut peer) = raw_link(&a, B, json!([])).await;
     let size = 16 << 20;
     let fits = PASSED_ON_QUEUED_AT_MOST / size;
-    for _ in 0..fits + 2 {
+    // Each notification of its own content, so that none counts as the same one passing again.
+    for i in 0..fits + 2 {
         let mut notification = Notification {
             method: "node.told".into(),
-            params: json!(["x".repeat(size - 1024)]),
+            params: json!([i, "x".repeat(size - 1024)]),
             extra: serde_json::Map::new(),
         };
         notification
@@ -1076,8 +1167,10 @@ async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_pas
     let (_, mut far) = raw_link(&a, FAR, json!([])).await;
     let (_, mut peer) = raw_link(&a, B, json!([])).await;
     join(&a, &hub, &[Role::Peer]).await;
+    // Each request of its own content, so that none counts toward PASSED_ON_SAME_AT_MOST.
     for id in 1..=PASSED_ON_AT_MOST as u64 + 2 {
-        let request = passed(id, FAR, 0);
+        let mut request = passed(id, FAR, 0);
+        request.params = json!([id]);
         peer.send(Message::Request(request).to_bytes())
             .await
             .unwrap();
@@ -1113,7 +1206,8 @@ async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_pas
 // the node entered the hub link's queue as the node's own messages did, so a peer that answered
 // with two of 200 MiB ended the node's link to its hub. A passed-on answer now takes room of its
 // own, up to QUEUED_AT_MOST; one beyond is replaced by a refusal with PASSING_ON_BUSY, and the
-// link stays and keeps room for the node's own answers.
+// link stays and keeps room for the node's own answers. Each answer takes three eighths of the
+// bound, so that two fit and a third does not, within a peer link's frame bound.
 // Verifies: ARC-php-hub-rows-in-adapter
 #[tokio::test]
 async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_the_link_stays() {
@@ -1123,7 +1217,7 @@ async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_th
     a.reserve([HUB]);
     let (hub_link, mut hub) = raw_link(&a, HUB, json!([])).await;
     let (_, mut peer) = raw_link(&a, B, json!([])).await;
-    let size = 96 << 20;
+    let size = QUEUED_AT_MOST / 8 * 3;
     let fits = QUEUED_AT_MOST / size;
     for id in 1..=fits as u64 + 1 {
         let request = passed(id, B, 0);
@@ -1175,4 +1269,445 @@ async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_th
         panic!("a response");
     };
     assert_eq!(name.outcome.unwrap(), json!("node-10"));
+}
+
+/// The node's own hub in the tests of the routes a peer claims.
+const OWN_HUB: Uuid = Uuid::from_u128(0x40b);
+
+/// The answer to the routing message of a peer directly connected to `nodes`.
+fn naming(nodes: &[Uuid]) -> Value {
+    let entries: serde_json::Map<String, Value> = nodes
+        .iter()
+        .map(|node| {
+            let entry = json!({"state": "connected", "peerAddress": node.to_string(),
+                               "peerIdentifier": node.to_string()});
+            (node.to_string(), entry)
+        })
+        .collect();
+    Value::Object(entries)
+}
+
+/// Sends `peer` a call of the node's name and returns the next message it gets, which is the
+/// answer unless the node sent the peer something before it.
+async fn next_after_a_call(
+    peer: &mut Framed<tokio::io::DuplexStream, BoundedNetstringCodec>,
+) -> Message {
+    let asked = Request::new(55, "node.getName", Value::Null);
+    peer.send(Message::Request(asked).to_bytes()).await.unwrap();
+    next_message(peer).await
+}
+
+// Criterion 1 of mesh-hardening ticket 01: while the link to its own hub is down, the node sends
+// no call for the hub to a peer that claims a route to it, and the call finds no route.
+// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it() {
+    use imedge_adapter_php_hub::link::LinkError;
+    // The own hub is reserved by being an own hub; nothing reserves it besides.
+    let a = node_with_hubs(A, &[OWN_HUB]);
+    let (_, mut peer) = raw_link(&a, B, naming(&[OWN_HUB, A])).await;
+    assert!(
+        !a.routes().iter().any(|r| r.target == OWN_HUB),
+        "{:?}",
+        a.routes()
+    );
+    // The guard of a minute ends a test whose call waits for the peer; it orders nothing.
+    let called = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        a.call(OWN_HUB, "node.getName", Value::Null),
+    )
+    .await
+    .expect("an answer within the guard");
+    assert!(
+        matches!(called, Err(LinkError::NoRoute(t)) if t == OWN_HUB),
+        "{called:?}"
+    );
+    let Message::Response(answer) = next_after_a_call(&mut peer).await else {
+        panic!("the answer to the peer's call, no call for the hub before it");
+    };
+    assert_eq!(answer.id, json!(55));
+}
+
+// Criterion 2 of mesh-hardening ticket 01: a notification another peer passes on for the node's
+// own hub is dropped, and a request for it is answered as for an unreachable target; neither goes
+// to the peer that claims a route to the hub.
+// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn what_a_peer_passes_on_for_the_own_hub_does_not_go_to_a_peer_that_claims_a_route_to_it() {
+    use imedge_wire::jsonrpc::Notification;
+    let a = node_with_hubs(A, &[OWN_HUB]);
+    let (_, mut claiming) = raw_link(&a, B, naming(&[OWN_HUB])).await;
+    let (_, mut other) = raw_link(&a, C, json!([])).await;
+    let mut notification = Notification {
+        method: "node.told".into(),
+        params: Value::Null,
+        extra: serde_json::Map::new(),
+    };
+    notification
+        .extra
+        .insert(TARGET.into(), json!(OWN_HUB.to_string()));
+    other
+        .send(Message::Notification(notification).to_bytes())
+        .await
+        .unwrap();
+    other
+        .send(Message::Request(passed(7, OWN_HUB, 0)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Response(refused) = next_message(&mut other).await else {
+        panic!("a response");
+    };
+    assert_eq!(refused.id, json!(7));
+    let error = refused.outcome.unwrap_err();
+    assert_eq!(error.code, NO_SUCH_TARGET, "{error:?}");
+    let Message::Response(answer) = next_after_a_call(&mut claiming).await else {
+        panic!("the answer to the peer's call, nothing for the hub before it");
+    };
+    assert_eq!(answer.id, json!(55));
+}
+
+// Criteria 3 and 4 of mesh-hardening ticket 01: of the nodes a peer names, the node learns no
+// route to one it links to itself, a peer of `[mesh.peers]`, its own hub, or one it reserves;
+// a route to a node beyond is learned as before.
+// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn no_route_is_learned_to_a_node_the_node_links_to_itself() {
+    const LINKED: Uuid = Uuid::from_u128(0x4e);
+    let a = node(A);
+    a.reserve([LINKED]);
+    let (_link, _peer) = raw_link(&a, B, naming(&[LINKED, C, A])).await;
+    let routes: Vec<(Uuid, Uuid)> = a.routes().iter().map(|r| (r.target, r.via)).collect();
+    assert_eq!(routes, [(C, B)]);
+}
+
+/// Joins `a` and `b` as [`join`] does, for holders of the peer role, and returns the link of
+/// each side.
+async fn linked(
+    a: &Mesh,
+    b: &Mesh,
+) -> (
+    Arc<imedge_adapter_php_hub::link::Link>,
+    Arc<imedge_adapter_php_hub::link::Link>,
+) {
+    let (one, other) = tokio::io::duplex(64 * 1024);
+    let of = |mesh: &Mesh| PeerIdentity {
+        node: mesh.myself(),
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let (left, right) = tokio::join!(a.join(one, of(b)), b.join(other, of(a)));
+    (left.unwrap(), right.unwrap())
+}
+
+/// Links `node` to `x` while `then` joins its peers, so that they learn a route to `x` through
+/// `node`, and then ends that link; the routes they learned stay, as stale routes do.
+async fn learned_while_linked_to(node: &Mesh, x: &Mesh, then: impl AsyncFnOnce()) {
+    let (at_x, at_node) = linked(x, node).await;
+    then().await;
+    at_x.shutdown();
+    at_node.closed().await;
+}
+
+/// The node beyond reach in the tests of circling messages.
+const X: Uuid = Uuid::from_u128(0x99);
+
+/// The peer whose request or notification circles in the tests of circling messages.
+const ORIGIN: Uuid = Uuid::from_u128(0x0e);
+
+/// A notification of tests for `target`.
+fn told(target: Uuid) -> imedge_wire::jsonrpc::Notification {
+    let mut notification = imedge_wire::jsonrpc::Notification {
+        method: "node.told".into(),
+        params: json!(["circling"]),
+        extra: serde_json::Map::new(),
+    };
+    notification
+        .extra
+        .insert(TARGET.into(), json!(target.to_string()));
+    notification
+}
+
+// Criterion 1 of mesh-hardening ticket 03: the stale routes of three nodes send a request for X
+// from A to B, B to C, and C to A. It comes back to A, which answers it -32004 once
+// PASSED_ON_SAME_AT_MOST passages of it wait, and the caller receives that error. B and C pass it
+// on under ids of their own links, as A does, so its id is no key.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn a_request_that_comes_back_is_answered_with_no_such_target() {
+    let (a, b, c, x) = (node(A), node(B), node(C), node(X));
+    learned_while_linked_to(&c, &x, async || drop(linked(&b, &c).await)).await;
+    learned_while_linked_to(&a, &x, async || drop(linked(&c, &a).await)).await;
+    learned_while_linked_to(&b, &x, async || drop(linked(&a, &b).await)).await;
+    let via = |mesh: &Mesh| -> Vec<Uuid> {
+        let routes = mesh.routes();
+        routes
+            .iter()
+            .filter(|r| r.target == X)
+            .map(|r| r.via)
+            .collect()
+    };
+    assert_eq!((via(&a), via(&b), via(&c)), (vec![B], vec![C], vec![A]));
+    let (_link, mut caller) = raw_link(&a, ORIGIN, json!([])).await;
+    caller
+        .send(Message::Request(passed(7, X, 0)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Response(refused) = next_message(&mut caller).await else {
+        panic!("a response");
+    };
+    assert_eq!(refused.id, json!(7));
+    let error = refused.outcome.unwrap_err();
+    assert_eq!(error.code, NO_SUCH_TARGET, "{error:?}");
+    assert!(
+        error.message.starts_with(&format!("I am not {X}")),
+        "{error:?}"
+    );
+    assert!(
+        error.message.contains("already passes through me"),
+        "{error:?}"
+    );
+}
+
+// Criterion 2 of mesh-hardening ticket 03: a request for the same target with the same method and
+// parameters that is no loop goes on as today: another of the caller's own over the same link
+// while the first waits, and one of another peer, under the same id, once the first are answered.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn a_new_request_for_the_same_target_is_passed_on_as_before() {
+    let a = node(A);
+    let (_x_link, mut x) = raw_link(&a, X, json!([])).await;
+    let (_o_link, mut caller) = raw_link(&a, B, json!([])).await;
+    let (_p_link, mut other) = raw_link(&a, C, json!([])).await;
+    for id in [1, 2] {
+        caller
+            .send(Message::Request(passed(id, X, 0)).to_bytes())
+            .await
+            .unwrap();
+    }
+    let mut waiting = Vec::new();
+    for _ in 0..2 {
+        let Message::Request(asked) = next_message(&mut x).await else {
+            panic!("a request passed on");
+        };
+        waiting.push(asked);
+    }
+    for asked in waiting {
+        x.send(Message::Response(asked.answer(json!("x"))).to_bytes())
+            .await
+            .unwrap();
+    }
+    let mut answered = Vec::new();
+    for _ in 0..2 {
+        let Message::Response(answer) = next_message(&mut caller).await else {
+            panic!("a response");
+        };
+        assert_eq!(answer.outcome.unwrap(), json!("x"));
+        answered.push(answer.id.as_u64().unwrap());
+    }
+    answered.sort_unstable();
+    assert_eq!(answered, [1, 2]);
+    other
+        .send(Message::Request(passed(1, X, 0)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Request(asked) = next_message(&mut x).await else {
+        panic!("a request passed on");
+    };
+    x.send(Message::Response(asked.answer(json!("x"))).to_bytes())
+        .await
+        .unwrap();
+    let Message::Response(answer) = next_message(&mut other).await else {
+        panic!("a response");
+    };
+    assert_eq!((answer.id, answer.outcome.unwrap()), (json!(1), json!("x")));
+}
+
+// Criterion 4 of mesh-hardening ticket 03: a notification the node passed on to the peer that
+// claims a route to X comes back over another link; the node drops it and passes it on no more.
+// The request after it on that link reaches the claiming peer first, so nothing went before it.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn a_notification_that_comes_back_is_dropped() {
+    let a = node(A);
+    let (_r_link, mut claiming) = raw_link(&a, B, naming(&[X])).await;
+    let (_o_link, mut caller) = raw_link(&a, ORIGIN, json!([])).await;
+    let (_c_link, mut round) = raw_link(&a, C, json!([])).await;
+    caller
+        .send(Message::Notification(told(X)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Notification(passed_on) = next_message(&mut claiming).await else {
+        panic!("the notification passed on");
+    };
+    round
+        .send(Message::Notification(passed_on).to_bytes())
+        .await
+        .unwrap();
+    round
+        .send(Message::Request(passed(8, B, 0)).to_bytes())
+        .await
+        .unwrap();
+    let next = next_message(&mut claiming).await;
+    assert!(matches!(next, Message::Request(_)), "{next:?}");
+}
+
+/// The next message on either of `one` and `other`, and whether it came on `one`. The guard of a
+/// minute ends a test whose message never comes; it orders nothing.
+async fn next_on_either(
+    one: &mut Framed<tokio::io::DuplexStream, BoundedNetstringCodec>,
+    other: &mut Framed<tokio::io::DuplexStream, BoundedNetstringCodec>,
+) -> (bool, Message) {
+    let next = async {
+        tokio::select! {
+            payload = one.next() => (true, payload),
+            payload = other.next() => (false, payload),
+        }
+    };
+    let (on_one, payload) = tokio::time::timeout(std::time::Duration::from_secs(60), next)
+        .await
+        .expect("a message within the guard");
+    (on_one, Message::parse(&payload.unwrap().unwrap()).unwrap())
+}
+
+// Must-fix 1 of the review of mesh-hardening ticket 03: the caller sits on the cycle, as a PHP hub
+// does that relays its own call, so each lap arrives over the caller's own link. The node passes
+// the request on PASSED_ON_SAME_AT_MOST times at most, and answers the next lap -32004.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn a_request_that_circles_through_its_caller_is_answered_with_no_such_target() {
+    use imedge_adapter_php_hub::link::PASSED_ON_SAME_AT_MOST;
+    let a = node(A);
+    let (_q_link, mut claiming) = raw_link(&a, B, naming(&[X])).await;
+    let (_p_link, mut caller) = raw_link(&a, C, json!([])).await;
+    caller
+        .send(Message::Request(passed(7, X, 0)).to_bytes())
+        .await
+        .unwrap();
+    let mut passed_on = 0;
+    let refused = loop {
+        assert!(passed_on <= PASSED_ON_SAME_AT_MOST, "passed on without end");
+        match next_on_either(&mut claiming, &mut caller).await {
+            // The claiming peer passes it to the caller, which passes it back, both unchanged.
+            (true, Message::Request(asked)) => {
+                passed_on += 1;
+                caller
+                    .send(Message::Request(asked).to_bytes())
+                    .await
+                    .unwrap();
+            }
+            (false, Message::Response(answer)) => break answer,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(passed_on, PASSED_ON_SAME_AT_MOST);
+    let error = refused.outcome.unwrap_err();
+    assert_eq!(error.code, NO_SUCH_TARGET, "{error:?}");
+    assert!(
+        error.message.starts_with(&format!("I am not {X}")),
+        "{error:?}"
+    );
+}
+
+// Must-fix 1 of the review of mesh-hardening ticket 03: a notification whose caller sits on the
+// cycle comes back over the caller's own link; the node drops it all the same.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn a_notification_that_circles_through_its_caller_is_dropped() {
+    let a = node(A);
+    let (_q_link, mut claiming) = raw_link(&a, B, naming(&[X])).await;
+    let (_p_link, mut caller) = raw_link(&a, C, json!([])).await;
+    caller
+        .send(Message::Notification(told(X)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Notification(passed_on) = next_message(&mut claiming).await else {
+        panic!("the notification passed on");
+    };
+    caller
+        .send(Message::Notification(passed_on).to_bytes())
+        .await
+        .unwrap();
+    caller
+        .send(Message::Request(passed(8, B, 0)).to_bytes())
+        .await
+        .unwrap();
+    let next = next_message(&mut claiming).await;
+    assert!(matches!(next, Message::Request(_)), "{next:?}");
+}
+
+// Should-fix 3 of the review of mesh-hardening ticket 03: two peers relay the same call for X at
+// once, as two hubs of one node may; both go on, and neither is taken for a loop.
+// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+#[tokio::test]
+async fn the_same_call_of_two_peers_at_once_is_passed_on_for_both() {
+    let a = node(A);
+    let (_x_link, mut x) = raw_link(&a, X, json!([])).await;
+    let (_b_link, mut one) = raw_link(&a, B, json!([])).await;
+    let (_c_link, mut other) = raw_link(&a, C, json!([])).await;
+    for peer in [&mut one, &mut other] {
+        peer.send(Message::Request(passed(1, X, 0)).to_bytes())
+            .await
+            .unwrap();
+    }
+    let mut waiting = Vec::new();
+    for _ in 0..2 {
+        let Message::Request(asked) = next_message(&mut x).await else {
+            panic!("a request passed on");
+        };
+        waiting.push(asked);
+    }
+    for asked in waiting {
+        x.send(Message::Response(asked.answer(json!("x"))).to_bytes())
+            .await
+            .unwrap();
+    }
+    for peer in [&mut one, &mut other] {
+        let Message::Response(answer) = next_message(peer).await else {
+            panic!("a response");
+        };
+        assert_eq!((answer.id, answer.outcome.unwrap()), (json!(1), json!("x")));
+    }
+}
+
+// Should-fix 1 of the second review of mesh-hardening ticket 03: another peer held
+// PASSED_ON_SAME_AT_MOST passages of a call for a slow X, and the node's own hub had the same call
+// answered -32004. The reserved peers count their passages apart, as they take permits of their
+// own; a ninth of the other peer is still refused.
+// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn another_peer_cannot_take_the_hubs_share_of_the_same_call() {
+    use imedge_adapter_php_hub::link::PASSED_ON_SAME_AT_MOST;
+    let a = node(A);
+    a.reserve([OWN_HUB]);
+    let (_x_link, mut x) = raw_link(&a, X, json!([])).await;
+    let (_b_link, mut peer) = raw_link(&a, B, json!([])).await;
+    let (_h_link, mut hub) = raw_link(&a, OWN_HUB, json!([])).await;
+    for id in 1..=PASSED_ON_SAME_AT_MOST as u64 {
+        peer.send(Message::Request(passed(id, X, 0)).to_bytes())
+            .await
+            .unwrap();
+    }
+    for _ in 0..PASSED_ON_SAME_AT_MOST {
+        assert!(matches!(next_message(&mut x).await, Message::Request(_)));
+    }
+    peer.send(Message::Request(passed(99, X, 0)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Response(refused) = next_message(&mut peer).await else {
+        panic!("a response");
+    };
+    assert_eq!(refused.id, json!(99));
+    assert_eq!(refused.outcome.unwrap_err().code, NO_SUCH_TARGET);
+    hub.send(Message::Request(passed(1, X, 0)).to_bytes())
+        .await
+        .unwrap();
+    let Message::Request(asked) = next_message(&mut x).await else {
+        panic!("the hub's request passed on");
+    };
+    x.send(Message::Response(asked.answer(json!("x"))).to_bytes())
+        .await
+        .unwrap();
+    let Message::Response(answer) = next_message(&mut hub).await else {
+        panic!("a response");
+    };
+    assert_eq!((answer.id, answer.outcome.unwrap()), (json!(1), json!("x")));
 }

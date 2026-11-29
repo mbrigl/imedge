@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,6 +14,7 @@ use imedge_domain::{EventState, Request, Scenario, Schedule, Spread, Target};
 use crate::Answer;
 use crate::inventory::Inventory;
 use crate::ports::{EventSink, MetricStore, PollCollector};
+use crate::sync::lock;
 
 /// A scenario and the collector of its protocol, as the composition root pairs them.
 pub struct Job {
@@ -21,19 +22,43 @@ pub struct Job {
     pub collector: Arc<dyn PollCollector>,
 }
 
-/// Polls the targets once and hands their measurements to the store, their events to the sink,
-/// and their inventory records to `inventory`. Of a target that a health scenario polls, only
-/// the health scenario polls it while it is not reachable. A failure of the state store is
-/// reported to the sink and fails no poll.
+/// The parts every run of the collection shares: the metric store the measurements go to, the
+/// event sink the events and failures go to, and the inventory the records go to. The inventory
+/// `I` is `&Inventory` for a scheduled run, which needs one, and `Option<&Inventory>` for a single
+/// poll, which may go without one.
+pub struct Collection<'a, I = &'a Inventory> {
+    pub store: &'a dyn MetricStore,
+    pub sink: &'a dyn EventSink,
+    pub inventory: I,
+}
+
+impl<'a> Collection<'a> {
+    /// The same parts, for a single poll that hands its records to the inventory.
+    pub(crate) fn polling(&self) -> Collection<'a, Option<&'a Inventory>> {
+        Collection {
+            store: self.store,
+            sink: self.sink,
+            inventory: Some(self.inventory),
+        }
+    }
+}
+
+/// Polls the targets once and hands their measurements to the collection's store, their events
+/// to its sink, and their inventory records to its inventory, if any. Of a target that a health
+/// scenario polls, only the health scenario polls it while it is not reachable. A failure of the
+/// state store is reported to the sink and fails no poll.
 pub fn poll_targets(
     scenario: &Scenario,
     targets: &[Target],
     collector: &dyn PollCollector,
-    store: &dyn MetricStore,
-    sink: &dyn EventSink,
+    collection: &Collection<'_, Option<&Inventory>>,
     state: &Mutex<EventState>,
-    inventory: Option<&Inventory>,
 ) -> io::Result<()> {
+    let Collection {
+        store,
+        sink,
+        inventory,
+    } = *collection;
     let polled: Vec<Target>;
     let targets = match inventory {
         Some(inventory) => {
@@ -67,7 +92,7 @@ pub fn poll_targets(
     let mut measurements = Vec::new();
     let mut events = Vec::new();
     {
-        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = lock(state);
         for (target, raw) in targets.iter().zip(&raw) {
             let (m, e) = scenario.record(*target, raw, timestamp, &mut state);
             measurements.extend(m);
@@ -94,7 +119,8 @@ pub fn poll_targets(
     Ok(())
 }
 
-/// Runs every job on the scheduler until `stop` is set, then waits for the polls in flight.
+/// Runs every job on the scheduler until `stop` is set, then waits for the polls in flight, its
+/// measurements, events, and records to the parts of `collection`.
 ///
 /// An SNMP scenario polls its targets in the slots and at the times of the PHP node's scheduler
 /// ([`Spread`]), each target named by its UUID in `inventory`. Any other cuts its interval into
@@ -103,14 +129,12 @@ pub fn poll_targets(
 /// runs is skipped, and reported once as it falls behind and once as it keeps up again.
 pub fn run_scenarios(
     jobs: &[Job],
-    store: &dyn MetricStore,
-    sink: &dyn EventSink,
-    inventory: &Inventory,
+    collection: &Collection<'_>,
     slot_length: Duration,
     stop: &AtomicBool,
 ) {
     let states = EventStates::default();
-    run_scenarios_keeping(jobs, store, sink, inventory, slot_length, stop, &states);
+    run_scenarios_keeping(jobs, collection, slot_length, stop, &states);
 }
 
 /// The event state of each scenario, by its UUID, kept across the schedules a node starts
@@ -121,7 +145,7 @@ pub struct EventStates(Mutex<HashMap<uuid::Uuid, Arc<Mutex<EventState>>>>);
 impl EventStates {
     /// The event state of the scenario, new where it has none yet.
     pub fn of(&self, scenario: &Scenario) -> Arc<Mutex<EventState>> {
-        let mut states = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut states = lock(&self.0);
         Arc::clone(states.entry(scenario.uuid).or_default())
     }
 }
@@ -129,9 +153,7 @@ impl EventStates {
 /// As [`run_scenarios`], with the event state of each scenario kept in `states`.
 pub fn run_scenarios_keeping(
     jobs: &[Job],
-    store: &dyn MetricStore,
-    sink: &dyn EventSink,
-    inventory: &Inventory,
+    collection: &Collection<'_>,
     slot_length: Duration,
     stop: &AtomicBool,
     states: &EventStates,
@@ -139,7 +161,7 @@ pub fn run_scenarios_keeping(
     thread::scope(|s| {
         for job in jobs {
             let state = states.of(&job.scenario);
-            s.spawn(move || run_job(job, store, sink, inventory, slot_length, stop, &state));
+            s.spawn(move || run_job(job, collection, slot_length, stop, &state));
         }
     });
 }
@@ -179,13 +201,13 @@ const CATCH_UP: u32 = 4;
 
 fn run_job(
     job: &Job,
-    store: &dyn MetricStore,
-    sink: &dyn EventSink,
-    inventory: &Inventory,
+    collection: &Collection<'_>,
     slot_length: Duration,
     stop: &AtomicBool,
     state: &Mutex<EventState>,
 ) {
+    let (sink, inventory) = (collection.sink, collection.inventory);
+    let polling = collection.polling();
     let scenario = &job.scenario;
     let targets = &scenario.source.targets;
     let slots = Slots::of(scenario, inventory, slot_length);
@@ -252,18 +274,10 @@ fn run_job(
             if running {
                 continue;
             }
-            let (busy, state) = (&busy[slot], state);
+            let (busy, state, polling) = (&busy[slot], state, &polling);
             let collector = job.collector.as_ref();
             s.spawn(move || {
-                let result = poll_targets(
-                    scenario,
-                    polled,
-                    collector,
-                    store,
-                    sink,
-                    state,
-                    Some(inventory),
-                );
+                let result = poll_targets(scenario, polled, collector, polling, state);
                 if let Err(error) = result {
                     sink.poll_failed(&scenario.name, &error);
                 }
@@ -454,7 +468,18 @@ mod tests {
         let store = MetricQueue::new(100);
         let sink = Sink::default();
         let state = Mutex::new(EventState::default());
-        poll_targets(&scenario, &targets, &collector, &store, &sink, &state, None).unwrap();
+        poll_targets(
+            &scenario,
+            &targets,
+            &collector,
+            &Collection {
+                store: &store,
+                sink: &sink,
+                inventory: None,
+            },
+            &state,
+        )
+        .unwrap();
         let got: Vec<(String, f64)> = store
             .measurements()
             .iter()
@@ -533,10 +558,12 @@ mod tests {
             &scenario,
             &targets,
             &Answering(targets[0]),
-            &MetricQueue::new(10),
-            &sink,
+            &Collection {
+                store: &MetricQueue::new(10),
+                sink: &sink,
+                inventory: Some(&inventory),
+            },
             &state,
-            Some(&inventory),
         )
         .unwrap();
         assert!(sink.failures.lock().unwrap().is_empty());
@@ -571,10 +598,12 @@ mod tests {
             &scenario,
             &targets,
             &Short,
-            &store,
-            &Sink::default(),
+            &Collection {
+                store: &store,
+                sink: &Sink::default(),
+                inventory: None,
+            },
             &state,
-            None,
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -606,7 +635,17 @@ mod tests {
             let inventory = inventory();
             thread::scope(|s| {
                 s.spawn(|| {
-                    run_scenarios_keeping(&jobs, &store, sink, &inventory, slot, &stop, states);
+                    run_scenarios_keeping(
+                        &jobs,
+                        &Collection {
+                            store: &store,
+                            sink,
+                            inventory: &inventory,
+                        },
+                        slot,
+                        &stop,
+                        states,
+                    );
                 });
                 while collector.asked.lock().unwrap().values().sum::<usize>() < 1 {
                     thread::sleep(Duration::from_millis(5));
@@ -649,7 +688,18 @@ mod tests {
         let sink = Sink::default();
         let stop = AtomicBool::new(false);
         thread::scope(|s| {
-            s.spawn(|| run_scenarios(&jobs, &store, &sink, &inventory(), slot, &stop));
+            s.spawn(|| {
+                run_scenarios(
+                    &jobs,
+                    &Collection {
+                        store: &store,
+                        sink: &sink,
+                        inventory: &inventory(),
+                    },
+                    slot,
+                    &stop,
+                )
+            });
             while collector.asked.lock().unwrap().values().sum::<usize>() < 50 {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -711,7 +761,18 @@ mod tests {
         let stop = AtomicBool::new(false);
         let begin = Instant::now();
         thread::scope(|s| {
-            s.spawn(|| run_scenarios(&jobs, &store, &sink, &inventory(), slot, &stop));
+            s.spawn(|| {
+                run_scenarios(
+                    &jobs,
+                    &Collection {
+                        store: &store,
+                        sink: &sink,
+                        inventory: &inventory(),
+                    },
+                    slot,
+                    &stop,
+                )
+            });
             while collector.started.lock().unwrap().len() < 20 {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -790,7 +851,18 @@ mod tests {
             AtomicBool::new(false),
         );
         thread::scope(|s| {
-            s.spawn(|| run_scenarios(&jobs, &store, &sink, &inventory(), slot, &stop));
+            s.spawn(|| {
+                run_scenarios(
+                    &jobs,
+                    &Collection {
+                        store: &store,
+                        sink: &sink,
+                        inventory: &inventory(),
+                    },
+                    slot,
+                    &stop,
+                )
+            });
             while sink.failures.lock().unwrap().is_empty() {
                 thread::sleep(Duration::from_millis(1));
             }
@@ -853,9 +925,11 @@ mod tests {
             s.spawn(|| {
                 run_scenarios(
                     &jobs,
-                    &store,
-                    &sink,
-                    &inventory,
+                    &Collection {
+                        store: &store,
+                        sink: &sink,
+                        inventory: &inventory,
+                    },
                     Schedule::SLOT_LENGTH,
                     &stop,
                 )

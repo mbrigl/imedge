@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 # Every adapter builds on the application crate (ARC-hexagonal-ports-adapters §4); this one
-# implements its port NodeCertificates.
+# implements its port VerifiedPeers.
 imedge-app.workspace = true
 # OPS-crates-chosen-per-port §9: new keys are ECDSA P-256 (SEC-mtls-node-identity-roles §7).
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }

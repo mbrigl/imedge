@@ -14,7 +14,7 @@
 //! The tests need rrdcached and rrdtool on the `PATH`, which the Dev Container and CI install.
 //! Without them they check nothing and say so, but in CI (`CI` set) they fail.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods `node.getName`,
+//! Mirrors im-edge/node@65f829b: the methods `node.getName`,
 //! `metrics.getStores`, `node.streamDbChanges`, and `node.getDbStream` a hub calls on a node.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
@@ -28,7 +28,6 @@ use std::thread;
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_php_hub::link::{Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace};
-use imedge_adapter_php_hub::trust::TransitionMode;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, Settings};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
@@ -37,8 +36,8 @@ use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_app::ports::{EventSink, MetricStore, MetricStoreManagement, PollCollector, StateStore};
 use imedge_app::targets::KnownTargets;
 use imedge_app::{
-    Answer, Identities, Inventory, MetricFileRecords, MetricQueue, WriterCounters, poll_targets,
-    write_measurements,
+    Answer, Collection, Identities, Inventory, MetricFileRecords, MetricQueue, WriterCounters,
+    poll_targets, write_measurements,
 };
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{
@@ -63,7 +62,7 @@ const TARGET: &str = "192.0.2.1:161";
 /// The scenarios of the PHP scheduler that the recorded walk answers; they yield inventory records
 /// and measurements.
 ///
-/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the scenarios the PHP scheduler runs.
+/// Mirrors im-edge/snmp-feature@e264775: the scenarios the PHP scheduler runs.
 const SCENARIOS: [&str; 7] = [
     "system-info",
     "interface-config",
@@ -84,7 +83,7 @@ const MEASURED_FROM: i128 = 9_000_000_000_000;
 /// reaches the hub in that column of that table's rows alone
 /// (DAT-metrics-stay-local-sensor-excepted §7). A new one is a decision, which this list records.
 ///
-/// LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the column `sensor_value` of
+/// Mirrors im-edge/inventory-feature@5701d2b: the column `sensor_value` of
 /// the PHP hub's table `inventory_physical_entity_sensor`.
 const RECORDED_TOO: [(&str, &str, &str, &str); 1] = [(
     "entity_sensor",
@@ -284,7 +283,6 @@ fn mesh(myself: Uuid, name: &str, hubs: &[Uuid]) -> Mesh {
     Mesh::new(MeshSettings {
         myself,
         tls: None,
-        policy: TransitionMode::new(true),
         methods: Methods::for_node(info(myself, name)).with_own_hubs(hubs.iter().copied()),
     })
 }
@@ -338,6 +336,7 @@ fn polled_edge(name: &str) -> Edge {
     let identities = Identities::new(HashMap::from([(target, DEVICE)]));
     let settings = Settings {
         rrdcached: program("rrdcached"),
+        rrdcached_as: None,
         rrdtool: Rrdtool {
             program: program("rrdtool").unwrap(),
             locale: "C".into(),
@@ -526,10 +525,12 @@ fn poll_and_store(
                     scenario,
                     &[target],
                     &switch,
-                    &noting,
-                    &failures,
+                    &Collection {
+                        store: &noting,
+                        sink: &failures,
+                        inventory,
+                    },
                     &state,
-                    inventory,
                 )
             })
             .collect();

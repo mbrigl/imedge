@@ -3,7 +3,7 @@
 //! listeners. `node.enableFeature` loads nothing and answers with a defined error
 //! (API-icinga-via-compat-adapter §4); `node.wait` exists in debug builds only (§5).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespace `node`, their
+//! Mirrors im-edge/node@65f829b: the methods of the namespace `node`, their
 //! answers, the form of a method's description, and the message of an unknown named parameter, as
 //! the compatibility contract recorded them.
 
@@ -168,7 +168,9 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
         refuse_unknown_names(known, params)?;
         if crate::snmp::DISCOVERY.contains(&method) {
             return match &rpc.discovery {
-                Some(discovery) => crate::snmp::discovery_method(discovery, method, params),
+                Some(discovery) => {
+                    crate::snmp::discovery_method(discovery, method, params, &*rpc.log)
+                }
                 None => Err(Failure::method("The node discovers no SNMP targets")),
             };
         }

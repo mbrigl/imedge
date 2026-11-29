@@ -5,7 +5,7 @@
 //! memory alone (Q-4). Only the node's own hubs, the peers of `[mesh.peers]`, may call them (the
 //! dispatcher's decision for ticket 12).
 //!
-//! LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the parameters of
+//! Mirrors im-edge/snmp-feature@e264775: the parameters of
 //! `SnmpApi::setCredentials` and `SnmpApi::setKnownTargets`, the serialization of
 //! `SnmpCredential` and `SnmpTarget`, and their protocol names.
 
@@ -30,19 +30,20 @@ pub const METHODS: &[(&str, Access)] = &[
     (SET_KNOWN_TARGETS, Access::OwnHubs),
 ];
 
-/// The handlers of the two methods, for the node's own hubs `hubs`.
+/// The handlers of the two methods, of the class [`Access::OwnHubs`], which the dispatcher checks
+/// before the call.
 pub struct TargetMethods {
     known: Arc<KnownTargets>,
-    hubs: Vec<Uuid>,
 }
 
 impl TargetMethods {
-    pub fn new(known: Arc<KnownTargets>, hubs: Vec<Uuid>) -> Self {
-        TargetMethods { known, hubs }
+    pub fn new(known: Arc<KnownTargets>) -> Self {
+        TargetMethods { known }
     }
 
-    /// Answers a call of the hub, and returns the lines of the log it gives rise to.
-    fn answer(&self, request: &Request) -> Result<Vec<String>, String> {
+    /// Answers a call of the hub that came over `link`, and returns the lines of the log it
+    /// gives rise to.
+    fn answer(&self, request: &Request, link: &str) -> Result<Vec<String>, String> {
         match request.method.as_str() {
             SET_CREDENTIALS => {
                 let rows = parameter(&request.params, "credentials")
@@ -67,6 +68,16 @@ impl TargetMethods {
                     .known
                     .set_targets(targets)
                     .map_err(|e| format!("the state store: {e}"))?;
+                // A target outside the allowed networks is held, but never asked with its
+                // credential; it is told once, with the call and the link that handed it.
+                let outside = self.known.untold_outside().into_iter().map(|(uuid, address)| {
+                    format!(
+                        "{} over {link}: the node holds the target {uuid} at {address}, but polls \
+                         it not, since it lies outside the networks the node may send a \
+                         credential to",
+                        request.method
+                    )
+                });
                 // The hub's table allows targets of one address; the node polls one of them.
                 Ok(left_out
                     .into_iter()
@@ -81,6 +92,7 @@ impl TargetMethods {
                             others.join(", ")
                         )
                     })
+                    .chain(outside)
                     .collect())
             }
             other => Err(format!("Method not found: {other}")),
@@ -95,18 +107,17 @@ impl Namespace for TargetMethods {
 
     /// A call of an unknown peer, which is not one of the node's own hubs.
     fn call(&self, request: &Request) -> Response {
-        refused(request, "an unknown peer")
+        let why = format!(
+            "{} is the node's own hub's alone, which an unknown peer is not",
+            request.method
+        );
+        request.fail(CALL_REFUSED, &why)
     }
 
+    /// A call of `peer`, one of the node's own hubs, as the dispatcher admitted it by the class
+    /// of the method.
     fn call_from(&self, peer: &PeerIdentity, request: &Request) -> Response {
-        let admitted = METHODS
-            .iter()
-            .find(|(name, _)| *name == request.method)
-            .is_some_and(|(_, access)| access.admits(peer, &self.hubs));
-        if !admitted {
-            return refused(request, &peer.node.to_string());
-        }
-        match self.answer(request) {
+        match self.answer(request, &format!("the link of {}", peer.node)) {
             Ok(lines) => {
                 for line in lines {
                     eprintln!("<4>imedge: {line}");
@@ -116,14 +127,6 @@ impl Namespace for TargetMethods {
             Err(why) => request.fail(METHOD_FAILED, &why),
         }
     }
-}
-
-fn refused(request: &Request, peer: &str) -> Response {
-    let why = format!(
-        "{} is the node's own hub's alone, which {peer} is not",
-        request.method
-    );
-    request.fail(CALL_REFUSED, &why)
 }
 
 /// A parameter by its name, or the first of a list.
@@ -380,11 +383,11 @@ mod tests {
             Arc::new(Empty),
             imedge_app::Identities::default(),
         ));
-        (TargetMethods::new(Arc::clone(&known), Vec::new()), known)
+        (TargetMethods::new(Arc::clone(&known)), known)
     }
 
     fn call(methods: &TargetMethods, method: &str, params: Value) -> Result<Vec<String>, String> {
-        methods.answer(&Request::new(1, method, params))
+        methods.answer(&Request::new(1, method, params), "the link of the hub")
     }
 
     /// The addresses of the targets the node polls, each with its credential.
@@ -394,6 +397,58 @@ mod tests {
             .iter()
             .map(|(t, _)| t.target.to_string())
             .collect()
+    }
+
+    // Ticket 05 of mesh-hardening, criterion 3 at the hub's call: with allowed networks
+    // 10.0.0.0/8 and 2001:db8::/32, a target at 192.0.2.5 is held but not polled, and told once
+    // with the method and the link; a target at 10.1.2.3 is polled as before.
+    // Verifies: Q-4, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_target_outside_the_allowed_networks_is_held_and_told_once() {
+        let allowed = imedge_domain::AllowedNetworks::only(vec![
+            "10.0.0.0/8".parse().unwrap(),
+            "2001:db8::/32".parse().unwrap(),
+        ])
+        .unwrap();
+        let known = Arc::new(
+            KnownTargets::new(Arc::new(Empty), imedge_app::Identities::default()).allowing(allowed),
+        );
+        let methods = TargetMethods::new(Arc::clone(&known));
+        call(
+            &methods,
+            SET_CREDENTIALS,
+            json!({"credentials": rows("auth-passphrase")}),
+        )
+        .unwrap();
+        let outside = "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a05";
+        let handed = json!({"targets": [
+            {
+                "address": "192.0.2.5:161", "capabilities": [], "credentialUuid": PUBLIC,
+                "identifier": outside, "state": "pending"
+            },
+            {
+                "address": "10.1.2.3:161", "capabilities": [], "credentialUuid": PUBLIC,
+                "identifier": "7c2e4a10-3b5d-4e6f-8a9b-0c1d2e3f4a06", "state": "pending"
+            }
+        ]});
+        let told = call(&methods, SET_KNOWN_TARGETS, handed.clone()).unwrap();
+        assert_eq!(
+            told,
+            [format!(
+                "snmp.setKnownTargets over the link of the hub: the node holds the target \
+                 {outside} at 192.0.2.5:161, but polls it not, since it lies outside the \
+                 networks the node may send a credential to"
+            )]
+        );
+        assert!(!told[0].contains("public"));
+        assert!(
+            call(&methods, SET_KNOWN_TARGETS, handed)
+                .unwrap()
+                .is_empty(),
+            "told once"
+        );
+        assert_eq!(known.targets().len(), 2);
+        assert_eq!(polled(&known), ["10.1.2.3:161"]);
     }
 
     // Ticket 35: one credential the node cannot use costs only its own targets.
@@ -459,7 +514,7 @@ mod tests {
             Arc::new(Empty),
             imedge_app::Identities::default(),
         ));
-        let methods = TargetMethods::new(Arc::clone(&known), vec![hub.node]);
+        let methods = TargetMethods::new(Arc::clone(&known));
         let messages = case["messages"].as_array().unwrap();
         for pair in messages.chunks(2) {
             assert_eq!(

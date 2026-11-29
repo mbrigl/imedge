@@ -3,25 +3,31 @@
 //! with its label. The candidates of a job can be listed, followed as a stream of positions in
 //! the form of Redis stream IDs, and deleted; a running job can be stopped. The jobs stay in
 //! memory: a node that restarts has none.
+// The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
+// is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,
+// "Every input from outside names its bound"). A test bounds what it feeds itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::clock::now_ms;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use imedge_domain::StreamPosition;
 use imedge_domain::discovery::{Seed, label};
+use imedge_domain::{AllowedNetworks, StreamPosition};
 use uuid::Uuid;
 
-use crate::ports::{DiscoveryPort, Pacing, Sweep, SweepProgress, SweepState};
+use crate::ports::{DiscoveryPort, Pacing, Sweep, SweepAddress, SweepProgress, SweepState};
 use crate::snmp::{Secret, SnmpCredential, SnmpValue, VarBind};
+use crate::sync::lock;
 use crate::targets::KnownTargets;
 
 /// The pace of the PHP node's discovery: 250 requests, then 50 ms, so at most 5,000 addresses
 /// a second, and 10 s for late answers after the last request; to the SNMP port 161.
 ///
-/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the burst, pause, and tail of
+/// Mirrors im-edge/snmp-feature@e264775: the burst, pause, and tail of
 /// `ScanJob`.
 pub const PHP_PACING: Pacing = Pacing {
     burst: 250,
@@ -33,7 +39,10 @@ pub const PHP_PACING: Pacing = Pacing {
 /// The longest a reader of a job's stream waits for an entry, whatever it asks.
 pub const BLOCK_MOST: Duration = Duration::from_secs(60);
 
-/// The most entries the stream of a job keeps, as the PHP node's `MAXLEN ~ 1000`.
+/// The most entries the stream of a job keeps, as the PHP node's `MAXLEN ~ 1000`. A candidate's
+/// label holds at most twice [`DISPLAY_STRING_BYTES`], so an answer of the stream stays far below
+/// the byte bound of an answer (16 MiB): about 3.2 MB with labels of control bytes, each of which
+/// JSON writes in 6 bytes.
 const STREAM_ENTRIES: usize = 1_000;
 
 /// The most candidates a job keeps: every host of a /16, the largest network a seed of one site
@@ -47,6 +56,26 @@ const CANDIDATES_PER_JOB: usize = 65_536;
 /// so 16 leave room for several operators. A job beyond them takes the place of the oldest that
 /// has ended, and is refused while all of them run.
 const JOBS: usize = 16;
+
+/// The most addresses of a seed outside the networks it may send a credential to that the node
+/// looks at before a job starts, for one inside them or for the end of the seed: as many as a /24
+/// holds, so that a seed of a /24 outside them is refused. A seed expands one address at a time
+/// from a line of at most `LINE_AT_MOST` (128) bytes, with at most one range per place of its
+/// address and at most four digits per number, so an address costs some microseconds at most,
+/// and the look well under a millisecond (measured in a release build: 1.2 µs per address for a
+/// line of eight padded IPv6 ranges, 56 ns for a plain IPv4 range). It runs only where the node
+/// has room for the job, and a refused call takes no room, so the bound keeps a call repeated in
+/// a loop cheap to answer. A seed with none among its first addresses starts anyway; its sweep is
+/// handed each address outside as one it skips, so that a stop ends it between any two
+/// addresses, and it paces its skips by time. No seed is refused that holds an allowed address
+/// further on.
+const LOOKED_AHEAD_AT_MOST: usize = 256;
+
+/// The most addresses one job's seed may yield, asked and skipped: a /8, which a sweep at the
+/// PHP node's pace of 5,000 requests a second asks in about 56 minutes. A site's seed names some
+/// /16 networks at most, so no operator meets the bound; it ends a seed that would otherwise keep
+/// a sweep going for days, or for ever. The address past it fails the sweep with a reason.
+pub const ADDRESSES_PER_JOB_AT_MOST: usize = 1 << 24;
 
 /// The most bytes a label keeps of sysName and of sysDescr each: both are a `DisplayString`,
 /// `SIZE (0..255)` (RFC 2579, RFC 3418), so a device that sends more says more than the MIB
@@ -78,6 +107,12 @@ pub enum DiscoveryError {
     Generator(String),
     #[error("{0} discovery jobs run already")]
     TooManyJobs(usize),
+    /// No address of the seed lies inside the networks the node may send a credential to.
+    #[error("No address of the seed lies inside the networks the node may send a credential to")]
+    NotAllowed,
+    /// A line of the seed is no address, found while looking for an allowed one.
+    #[error("{0}")]
+    Seed(String),
     #[error("{0}")]
     Sweep(std::io::Error),
 }
@@ -106,6 +141,8 @@ struct Found {
     last: StreamPosition,
     /// Whether a device was dropped at [`CANDIDATES_PER_JOB`], which is told once.
     dropped: bool,
+    /// Whether an answer of the job's results was told as cut, which is told once.
+    cut_told: bool,
 }
 
 /// What a job found, and the condition its readers wait on for more.
@@ -150,9 +187,12 @@ impl Discovery {
     /// The node holds at most [`JOBS`] jobs: where it holds as many, the oldest that has ended
     /// goes with its candidates once the new job's sweep has started.
     ///
+    /// The sweep asks only the addresses of the seed inside the networks the node may send a
+    /// credential to ([`KnownTargets::allowed`]).
+    ///
     /// # Errors
-    /// When the credential is unknown, the generator is not the seed's, [`JOBS`] jobs run, or no
-    /// sweep can start.
+    /// When the credential is unknown, the generator is not the seed's, no address of the seed
+    /// lies inside the allowed networks, [`JOBS`] jobs run, or no sweep can start.
     pub fn scan(
         &self,
         credential: Uuid,
@@ -166,6 +206,10 @@ impl Discovery {
         if generator != imedge_domain::discovery::NEDI_SEED_GENERATOR {
             return Err(DiscoveryError::Generator(generator.to_owned()));
         }
+        // A node whose jobs all run refuses before it reads the seed; the room is taken under
+        // the lock below, as a job may start meanwhile.
+        room(&self.lock())?;
+        let addresses = inside(Seed::new(seed), self.known.allowed().clone())?;
         let community = match named.credential.as_ref() {
             SnmpCredential::V1 { community } | SnmpCredential::V2c { community } => {
                 community.clone()
@@ -181,7 +225,7 @@ impl Discovery {
                 label: label_of(&bindings),
             };
             let (held, arrived) = &*into;
-            let mut found = held.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut found = lock(held);
             if found.candidates.len() >= CANDIDATES_PER_JOB
                 && !found.candidates.contains_key(&candidate.peer)
             {
@@ -206,26 +250,9 @@ impl Discovery {
             }
             arrived.notify_all();
         });
-        let addresses = Box::new(Seed::new(seed).map(|a| a.map_err(|e| e.to_string())));
         // Under the lock, so that no two jobs started at once take the same room.
         let mut jobs = self.lock();
-        let mut making_room = None;
-        if jobs.len() >= JOBS {
-            let oldest_ended = jobs
-                .iter()
-                .filter(|(_, job)| {
-                    !matches!(
-                        job.sweep.progress().state,
-                        SweepState::Pending | SweepState::Running
-                    )
-                })
-                .min_by_key(|(_, job)| job.started)
-                .map(|(id, _)| *id);
-            let Some(oldest_ended) = oldest_ended else {
-                return Err(DiscoveryError::TooManyJobs(jobs.len()));
-            };
-            making_room = Some(oldest_ended);
-        }
+        let making_room = room(&jobs)?;
         let sweep = self
             .port
             .sweep(&community, addresses, self.pacing, answered)
@@ -264,14 +291,26 @@ impl Discovery {
     pub fn results(&self, id: u32) -> Vec<Candidate> {
         let found = self.lock().get(&id).map(|j| Arc::clone(&j.found));
         found.map_or_else(Vec::new, |found| {
-            let found = found.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let found = lock(&found.0);
             found.candidates.values().cloned().collect()
         })
+    }
+
+    /// Whether an answer of the results of the job `id` that a caller cut is to be told: true the
+    /// first time for each job, so that a caller that asks again and again logs the cut once;
+    /// false after it, and for an unknown job.
+    pub fn first_cut(&self, id: u32) -> bool {
+        let found = self.lock().get(&id).map(|j| Arc::clone(&j.found));
+        found.is_some_and(|found| !std::mem::replace(&mut lock(&found.0).cut_told, true))
     }
 
     /// The candidates of a job's stream from `from`, waiting up to `block` for one where there
     /// is none yet, and the job's status.
     pub fn stream(&self, id: u32, from: From, block: Duration) -> Streamed {
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "BLOCK_MOST bounds the wait to a minute, far within the range of an Instant"
+        )]
         let deadline = Instant::now() + block.min(BLOCK_MOST);
         let job = {
             let mut jobs = self.lock();
@@ -285,7 +324,7 @@ impl Discovery {
                 }
                 jobs = self
                     .jobs_changed
-                    .wait_timeout(jobs, deadline - now)
+                    .wait_timeout(jobs, deadline.saturating_duration_since(now))
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
             }
@@ -297,7 +336,7 @@ impl Discovery {
             };
         };
         let (held, arrived) = &*found;
-        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = lock(held);
         loop {
             let entries: Vec<_> = match from {
                 From::Last => held.stream.back().cloned().into_iter().collect(),
@@ -322,7 +361,7 @@ impl Discovery {
                 };
             }
             held = arrived
-                .wait_timeout(held, deadline - now)
+                .wait_timeout(held, deadline.saturating_duration_since(now))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -342,18 +381,92 @@ impl Discovery {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<u32, Job>> {
-        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.jobs)
+    }
+}
+
+/// The addresses of `seed`, each outside `allowed` as one the sweep skips, and each line that is
+/// no address, which fails the sweep where it comes, as without allowed networks. Refuses a seed
+/// with no address inside `allowed` among its first [`LOOKED_AHEAD_AT_MOST`] and none after
+/// them, and one with a line that is no address before its first allowed address.
+fn inside(
+    seed: Seed,
+    allowed: AllowedNetworks,
+) -> Result<Box<dyn Iterator<Item = SweepAddress> + Send>, DiscoveryError> {
+    let mut seed = Bounded {
+        seed,
+        yielded: 0,
+        most: ADDRESSES_PER_JOB_AT_MOST,
+    };
+    if allowed.is_every() {
+        return Ok(Box::new(seed.map(|a| a.map(Some))));
+    }
+    // The addresses outside it looked at; one past the bound starts the job.
+    let mut looked = 0;
+    let first = loop {
+        match seed.next() {
+            None => return Err(DiscoveryError::NotAllowed),
+            Some(Err(e)) => return Err(DiscoveryError::Seed(e)),
+            Some(Ok(address)) if allowed.allows(address) => break Ok(Some(address)),
+            Some(Ok(_)) if looked == LOOKED_AHEAD_AT_MOST => break Ok(None),
+            Some(Ok(_)) => looked = looked.saturating_add(1),
+        }
+    };
+    let rest = seed.map(move |a| a.map(|address| allowed.allows(address).then_some(address)));
+    Ok(Box::new(std::iter::once(first).chain(rest)))
+}
+
+/// The job that makes room for a new one, the oldest that has ended, where the node holds
+/// [`JOBS`] jobs already; none where it holds fewer.
+///
+/// # Errors
+/// When every job of the node runs.
+fn room(jobs: &BTreeMap<u32, Job>) -> Result<Option<u32>, DiscoveryError> {
+    if jobs.len() < JOBS {
+        return Ok(None);
+    }
+    jobs.iter()
+        .filter(|(_, job)| {
+            !matches!(
+                job.sweep.progress().state,
+                SweepState::Pending | SweepState::Running
+            )
+        })
+        .min_by_key(|(_, job)| job.started)
+        .map(|(id, _)| Some(*id))
+        .ok_or(DiscoveryError::TooManyJobs(jobs.len()))
+}
+
+/// The addresses of a seed up to `most`, [`ADDRESSES_PER_JOB_AT_MOST`] for a job, then an error
+/// in place of the rest, which fails the sweep there.
+struct Bounded {
+    seed: Seed,
+    yielded: usize,
+    most: usize,
+}
+
+impl Iterator for Bounded {
+    type Item = Result<std::net::IpAddr, String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.yielded > self.most {
+            return None;
+        }
+        let next = self.seed.next()?;
+        self.yielded = self.yielded.saturating_add(1);
+        if self.yielded > self.most {
+            return Some(Err(format!(
+                "The seed holds more than {} addresses, which a discovery job asks or skips at \
+                 most",
+                self.most
+            )));
+        }
+        Some(next.map_err(|e| e.to_string()))
     }
 }
 
 fn status(job: &Job) -> JobStatus {
-    let results = job
-        .found
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .candidates
-        .len();
+    let results = lock(&job.found.0).candidates.len();
     JobStatus {
         progress: job.sweep.progress(),
         results,
@@ -369,7 +482,7 @@ fn label_of(bindings: &[VarBind]) -> String {
                 let mut text = String::from_utf8_lossy(text).into_owned();
                 let mut end = text.len().min(DISPLAY_STRING_BYTES);
                 while !text.is_char_boundary(end) {
-                    end -= 1;
+                    end = end.saturating_sub(1);
                 }
                 text.truncate(end);
                 Some(text)
@@ -381,12 +494,6 @@ fn label_of(bindings: &[VarBind]) -> String {
         text(&[1, 3, 6, 1, 2, 1, 1, 5, 0]).as_deref(),
         text(&[1, 3, 6, 1, 2, 1, 1, 1, 0]).as_deref(),
     )
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]
@@ -440,7 +547,7 @@ mod tests {
             answered: Answered,
         ) -> std::io::Result<Arc<dyn Sweep>> {
             assert_eq!(community.expose(), "public");
-            let asked: Vec<IpAddr> = addresses.map(Result::unwrap).collect();
+            let asked: Vec<IpAddr> = addresses.filter_map(Result::unwrap).collect();
             for address in &asked {
                 if let IpAddr::V4(v4) = address
                     && v4.octets()[3] < 4
@@ -512,6 +619,238 @@ mod tests {
                 .job
                 .is_none()
         );
+    }
+
+    /// A port that records the addresses of each sweep it starts; each sweep has ended at once.
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<Vec<String>>>);
+
+    impl DiscoveryPort for Recording {
+        fn sweep(
+            &self,
+            _: &Secret,
+            addresses: Box<dyn Iterator<Item = SweepAddress> + Send>,
+            _: Pacing,
+            _: Answered,
+        ) -> std::io::Result<Arc<dyn Sweep>> {
+            let mut sweeps = self.0.lock().unwrap();
+            sweeps.push(
+                addresses
+                    .filter_map(|a| match a {
+                        Ok(Some(address)) => Some(address.to_string()),
+                        Ok(None) => None,
+                        Err(e) => Some(e),
+                    })
+                    .collect(),
+            );
+            Ok(Arc::new(Numbered {
+                id: u32::try_from(40_000 + sweeps.len()).unwrap(),
+                running: AtomicBool::new(false),
+            }))
+        }
+    }
+
+    /// The discovery of a node that sends a credential only inside 10.0.0.0/8 and 2001:db8::/32,
+    /// over `port`.
+    fn discovery_allowing(port: &Arc<Recording>) -> Discovery {
+        let allowed = AllowedNetworks::only(vec![
+            "10.0.0.0/8".parse().unwrap(),
+            "2001:db8::/32".parse().unwrap(),
+        ])
+        .unwrap();
+        let known = Arc::new(
+            KnownTargets::new(
+                Arc::new(MemoryStore::default()),
+                crate::Identities::default(),
+            )
+            .allowing(allowed),
+        );
+        known.set_credentials(vec![NamedCredential {
+            uuid: CREDENTIAL,
+            name: "public".into(),
+            credential: Arc::new(SnmpCredential::V2c {
+                community: Secret::new("public"),
+            }),
+        }]);
+        Discovery::new(port.clone(), known, PHP_PACING)
+    }
+
+    // Ticket 05 of mesh-hardening, criterion 1 at the use case: a seed with no address inside
+    // the allowed networks is refused with the reason, and no sweep starts.
+    // Verifies: Q-4
+    #[test]
+    fn a_seed_outside_the_allowed_networks_is_refused_before_any_request() {
+        let port = Arc::new(Recording::default());
+        let discovery = discovery_allowing(&port);
+        for seed in ["192.0.2.0-255", "::ffff:192.0.2.5\n2001:db9::1", ""] {
+            let refused = discovery
+                .scan(
+                    CREDENTIAL,
+                    imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                    seed,
+                )
+                .unwrap_err();
+            assert!(matches!(refused, DiscoveryError::NotAllowed), "{seed}");
+            assert_eq!(
+                refused.to_string(),
+                "No address of the seed lies inside the networks the node may send a credential to"
+            );
+        }
+        assert!(port.0.lock().unwrap().is_empty(), "no sweep started");
+        assert!(discovery.jobs().is_empty());
+    }
+
+    // Ticket 05 of mesh-hardening, criterion 2 at the use case: a seed that straddles an allowed
+    // network is swept in its allowed part alone, an IPv4-mapped address judged as IPv4; a line
+    // that is no address still fails the sweep where it comes.
+    // Verifies: Q-4
+    #[test]
+    fn a_seed_that_straddles_an_allowed_network_is_swept_in_its_allowed_part() {
+        let port = Arc::new(Recording::default());
+        let discovery = discovery_allowing(&port);
+        let seed = "9.255.255.254-255\n10.0.0.0-1\n192.0.2.5\n::ffff:10.0.0.9\n2001:db8::7\nrouter";
+        discovery
+            .scan(
+                CREDENTIAL,
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                seed,
+            )
+            .unwrap();
+        assert_eq!(
+            port.0.lock().unwrap().clone(),
+            [[
+                "10.0.0.0",
+                "10.0.0.1",
+                "::ffff:10.0.0.9",
+                "2001:db8::7",
+                "Invalid IP: router"
+            ]]
+        );
+    }
+
+    // Ticket 05 of mesh-hardening: the node looks at a bounded number of addresses before a job
+    // starts. A seed whose allowed part lies beyond them starts and sweeps that part alone; one
+    // that ends within them with none is refused.
+    #[test]
+    fn the_look_for_an_allowed_address_is_bounded() {
+        let port = Arc::new(Recording::default());
+        let discovery = discovery_allowing(&port);
+        let generator = imedge_domain::discovery::NEDI_SEED_GENERATOR;
+        assert_eq!(LOOKED_AHEAD_AT_MOST, 256);
+        // A /24 outside is refused: the node looks at its 256 addresses and finds its end.
+        assert!(matches!(
+            discovery.scan(CREDENTIAL, generator, "192.1.1.0-255"),
+            Err(DiscoveryError::NotAllowed)
+        ));
+        assert!(port.0.lock().unwrap().is_empty());
+        // A seed with an address more, beyond the bound, starts; its sweep asks only the
+        // allowed addresses that follow, here none.
+        discovery
+            .scan(CREDENTIAL, generator, "192.1.1.0-255\n192.1.2.0")
+            .unwrap();
+        discovery
+            .scan(
+                CREDENTIAL,
+                generator,
+                "192.1.1.0-255\n192.1.2.0-1\n10.0.0.1",
+            )
+            .unwrap();
+        let swept = port.0.lock().unwrap().clone();
+        assert_eq!(swept, [vec![], vec!["10.0.0.1".to_owned()]]);
+    }
+
+    // The review of ticket 05 of mesh-hardening: a seed whose addresses lie outside for billions
+    // of addresses hands its sweep each of them as one it skips, one at a time, so that the sweep
+    // looks between any two whether it was stopped (`imedge-adapter-snmp`'s sweep test holds
+    // that a stopped sweep then ends). A line that is no address before the first allowed one
+    // refuses the job, as no address of the seed is then known to be allowed.
+    #[test]
+    fn a_sweep_is_handed_each_skipped_address_and_a_bad_line_refuses_the_seed() {
+        let allowed = AllowedNetworks::only(vec!["10.0.0.0/8".parse().unwrap()]).unwrap();
+        let mut addresses = inside(
+            Seed::new("11-255.0-255.0-255.0-255\n10.0.0.1"),
+            allowed.clone(),
+        )
+        .unwrap();
+        for _ in 0..1_000 {
+            assert_eq!(addresses.next(), Some(Ok(None)));
+        }
+        let refused = inside(Seed::new("192.0.2.1\nrouter\n10.0.0.1"), allowed.clone());
+        assert!(
+            matches!(&refused, Err(DiscoveryError::Seed(_))),
+            "{:?}",
+            refused.err()
+        );
+        let port = Arc::new(Recording::default());
+        let discovery = discovery_allowing(&port);
+        assert_eq!(
+            discovery
+                .scan(
+                    CREDENTIAL,
+                    imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                    "router\n192.0.2.0-255"
+                )
+                .unwrap_err()
+                .to_string(),
+            "Invalid IP: router"
+        );
+        assert!(port.0.lock().unwrap().is_empty());
+    }
+
+    // The third review of ticket 05 of mesh-hardening: a seed yields at most a bound of
+    // addresses, asked or skipped, then an error that fails the sweep, so that no seed keeps a
+    // sweep going for ever; a seed within the bound yields no error. The bound of a job is a /8.
+    #[test]
+    fn a_seed_yields_a_bounded_number_of_addresses() {
+        assert_eq!(ADDRESSES_PER_JOB_AT_MOST, 1 << 24);
+        let bounded = |text: &str| {
+            Bounded {
+                seed: Seed::new(text),
+                yielded: 0,
+                most: 3,
+            }
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bounded("10.0.0.1-5"),
+            [
+                Ok("10.0.0.1".parse().unwrap()),
+                Ok("10.0.0.2".parse().unwrap()),
+                Ok("10.0.0.3".parse().unwrap()),
+                Err(
+                    "The seed holds more than 3 addresses, which a discovery job asks or skips \
+                     at most"
+                        .into()
+                )
+            ]
+        );
+        assert_eq!(bounded("10.0.0.1-3").len(), 3);
+    }
+
+    // Without allowed networks a seed is swept whole, as before.
+    #[test]
+    fn without_allowed_networks_a_seed_is_swept_whole() {
+        let port = Arc::new(Recording::default());
+        let known = Arc::new(KnownTargets::new(
+            Arc::new(MemoryStore::default()),
+            crate::Identities::default(),
+        ));
+        known.set_credentials(vec![NamedCredential {
+            uuid: CREDENTIAL,
+            name: "public".into(),
+            credential: Arc::new(SnmpCredential::V2c {
+                community: Secret::new("public"),
+            }),
+        }]);
+        let discovery = Discovery::new(port.clone(), known, PHP_PACING);
+        discovery
+            .scan(
+                CREDENTIAL,
+                imedge_domain::discovery::NEDI_SEED_GENERATOR,
+                "192.0.2.5\n10.0.0.1",
+            )
+            .unwrap();
+        assert_eq!(port.0.lock().unwrap().clone(), [["192.0.2.5", "10.0.0.1"]]);
     }
 
     #[test]
@@ -693,6 +1032,32 @@ mod tests {
         // The refused job started no sweep, so the next takes the next number.
         assert_eq!(scan(&running).unwrap(), u32::try_from(JOBS).unwrap() + 1);
         assert!(running.jobs().iter().all(|(id, _)| *id != 1));
+    }
+
+    // The third review of ticket 05 of mesh-hardening: a node whose jobs all run refuses a job
+    // before it reads the seed, so that a refused call costs no look-ahead.
+    #[test]
+    fn a_full_node_refuses_a_job_before_it_reads_the_seed() {
+        let allowed = Arc::new(Recording::default());
+        let known = discovery_allowing(&allowed).known;
+        let running = Discovery::new(
+            Arc::new(Numbering {
+                next: Default::default(),
+                running: true,
+                answers: 0,
+                failing: AtomicBool::new(false),
+            }),
+            known,
+            PHP_PACING,
+        );
+        let generator = imedge_domain::discovery::NEDI_SEED_GENERATOR;
+        for _ in 0..JOBS {
+            running.scan(CREDENTIAL, generator, "10.0.0.1").unwrap();
+        }
+        assert!(matches!(
+            running.scan(CREDENTIAL, generator, "router\n192.0.2.0-255"),
+            Err(DiscoveryError::TooManyJobs(JOBS))
+        ));
     }
 
     // The review of ticket 12: a reader may ask to wait any time without a panic and waits

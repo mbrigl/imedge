@@ -11,8 +11,9 @@ state to the wrong interface.
 **Where.** `scenarios/interface-status.toml`. The joins of ticket 25 can express the fix as data:
 the STP columns move into a `[[joins]]` table indexed by the bridge port, which also reads
 `dot1dBasePortIfIndex` (1.3.6.1.2.1.17.1.4.1.2) into a field, with `on = "if_index"` and `with`
-naming that field (`Join` in `crates/imedge-domain/src/scenario.rs` matches `with` against any
-field of the joined row). What the fix needs now is a decision, not code: the scenario's output
+naming that field (`Join` stands in `crates/imedge-domain/src/scenario.rs`, and the mapping in
+`crates/imedge-domain/src/scenario/mapping.rs` matches its `with` against any field of the joined
+row). What the fix needs now is a decision, not code: the scenario's output
 then departs from the PHP node's, so the golden change stream entries of the PHP-hub adapter
 (`crates/imedge-adapter-php-hub/tests/golden/router.entries.json` and those of `switch`) change,
 the parity with the PHP node no longer holds there, and the hub sees the STP state move to other

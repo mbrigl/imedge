@@ -2,7 +2,7 @@
 //! the image (`graph_*`, `image_*`, `value_*`, `print[n]`, `legend[n]`), the image as a data URI,
 //! and the sizes.
 //!
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the fields of the graph info
+//! Mirrors im-edge/metrics-feature@46e7280: the fields of the graph info
 //! `rrd.graph` answers and the form of its inline image.
 
 use serde_json::{Map, Value, json};

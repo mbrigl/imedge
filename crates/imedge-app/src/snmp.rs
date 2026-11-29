@@ -51,16 +51,9 @@ impl FromStr for Oid {
 
     /// Reads `1.3.6.1.2.1.1.1.0`, with or without a leading dot.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let digits = text.strip_prefix('.').unwrap_or(text);
-        let arcs = digits
-            .split('.')
-            .map(str::parse)
-            .collect::<Result<Vec<u32>, _>>()
-            .map_err(|_| BadOid(text.to_owned()))?;
-        if arcs.len() < 2 {
-            return Err(BadOid(text.to_owned()));
-        }
-        Ok(Oid(arcs))
+        imedge_domain::oid::arcs(text)
+            .map(Oid)
+            .ok_or_else(|| BadOid(text.to_owned()))
     }
 }
 
@@ -409,6 +402,16 @@ mod tests {
         assert!(!oid.starts_with(&"1.3.6.1.2.1.2".parse().unwrap()));
         for bad in ["", "1", "1..3", "1.x.3", "1.3.4294967296"] {
             assert!(bad.parse::<Oid>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_texts_of_the_ticket_read_as_pinned() {
+        let read = |text: &str| text.parse::<Oid>().ok().map(|o| o.arcs().to_vec());
+        assert_eq!(read("1.3.6.1"), Some(vec![1, 3, 6, 1]));
+        assert_eq!(read(".1.3.6.1"), Some(vec![1, 3, 6, 1]));
+        for refused in ["", "1..3", "1.3.x", "1"] {
+            assert_eq!(read(refused), None, "{refused}");
         }
     }
 

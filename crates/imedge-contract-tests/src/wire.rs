@@ -1,7 +1,7 @@
 //! The wire form of the local socket: JSON-RPC 2.0 messages framed as netstrings
 //! (`<length>:<payload>,`), one connection per request, as Icinga Web 2 opens it.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — netstring framing and the JSON-RPC messages of
+//! Mirrors im-edge/node@65f829b: netstring framing and the JSON-RPC messages of
 //! the control socket.
 
 use std::io::{self, Read, Write};

@@ -2,7 +2,9 @@
 //! replayed on the recorded walk `host.snmprec`, each yields the records and measurements the MIB
 //! describes for the objects of the walk (ARC-protocol-neutral-scenarios). The expectations below
 //! are read from the walk and the MIB; where the PHP node runs a scenario on request, the golden
-//! file `host.on-request` of `golden.rs` holds it to the PHP node as well.
+//! file `host.on-request` of `golden.rs` holds it to the PHP node as well. The scenarios of Icom,
+//! whose MIB is not public, are derived from the PHP node's scenario classes instead and replayed
+//! on the synthetic walk `icom/icom-wmac.snmprec`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::time::SystemTime;
@@ -11,6 +13,7 @@ use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{EventState, InventoryRecord, Request, Scenario};
 
 const WALK: &str = include_str!("golden/walks/host.snmprec");
+const ICOM_WALK: &str = include_str!("icom/icom-wmac.snmprec");
 
 fn line(record: &InventoryRecord) -> String {
     let parts: Vec<String> = record
@@ -23,8 +26,8 @@ fn line(record: &InventoryRecord) -> String {
 }
 
 /// The records and measurements of the scenario on the walk, one line each.
-fn replay(name: &str) -> Vec<String> {
-    let walk = RecordedWalk::parse(WALK).unwrap();
+fn replay(walk: &str, name: &str) -> Vec<String> {
+    let walk = RecordedWalk::parse(walk).unwrap();
     let scenario = Scenario::defined(name).unwrap();
     let Request::Snmp(request) = &scenario.source.request else {
         panic!("{name} is no SNMP scenario");
@@ -177,6 +180,40 @@ const EXPECTED: &[(&str, &[&str])] = &[
 #[test]
 fn each_scenario_from_a_mib_yields_what_the_mib_describes() {
     for (name, expected) in EXPECTED {
-        assert_eq!(replay(name), *expected, "{name}");
+        assert_eq!(replay(WALK, name), *expected, "{name}");
+    }
+}
+
+/// Each scenario of Icom, derived from the PHP node's scenario class of the same objects, and
+/// what it yields on the walk of a base station with two terminal stations, one disconnected.
+const ICOM: &[(&str, &[&str])] = &[
+    (
+        "icom-bs-ts-config",
+        &[
+            "icom_bs_ts_config bs_id=1 bs_ts_id=1 admin_status=up mac_address=02000000a001 ip_address=192.0.2.21",
+            "icom_bs_ts_config bs_id=1 bs_ts_id=2 admin_status=down mac_address=02000000a002 ip_address=192.0.2.22",
+        ],
+    ),
+    (
+        "icom-bs-ts-status",
+        &[
+            "icom_bs_ts_status bs_id=1 bs_ts_id=1 connectivity=connected downlink_modulation=256-QAM uplink_modulation=64-QAM downlink_rssi=-52 downlink_snr=31 downlink_fec_stress=0 uplink_rssi=-55 uplink_snr=29 uplink_fec_stress=1",
+            "icom_bs_ts_status bs_id=1 bs_ts_id=2 connectivity=disconnected",
+        ],
+    ),
+    (
+        "icom-sensors",
+        &[
+            "icom_sensor entity_index=1 type=celsius scale=units precision=0 value=41 status=ok",
+            "icom_sensor entity_index=2 type=voltsDC scale=milli precision=0 value=48000 status=ok",
+        ],
+    ),
+];
+
+// Verifies: ARC-protocol-neutral-scenarios
+#[test]
+fn each_scenario_of_icom_yields_what_the_php_node_reads() {
+    for (name, expected) in ICOM {
+        assert_eq!(replay(ICOM_WALK, name), *expected, "{name}");
     }
 }

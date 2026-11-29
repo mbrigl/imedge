@@ -41,7 +41,7 @@ fn sweep(addresses: Vec<IpAddr>, pacing: Pacing) -> (Heard, imedge_app::ports::S
     let heard: Heard = Arc::default();
     let into = Arc::clone(&heard);
     let addresses: Box<dyn Iterator<Item = SweepAddress> + Send> =
-        Box::new(addresses.into_iter().map(Ok));
+        Box::new(addresses.into_iter().map(|a| Ok(Some(a))));
     let sweep = SnmpDiscovery
         .sweep(
             &Secret::new(COMMUNITY),
@@ -172,7 +172,7 @@ fn a_sweep_hands_on_only_the_response_to_its_own_request() {
     let sweep = SnmpDiscovery
         .sweep(
             &Secret::new(COMMUNITY),
-            Box::new(std::iter::once(Ok(IpAddr::from([127, 0, 0, 1])))),
+            Box::new(std::iter::once(Ok(Some(IpAddr::from([127, 0, 0, 1]))))),
             pacing,
             Box::new(move |peer, bindings| {
                 let _ = heard.try_send((peer, bindings));
@@ -211,4 +211,63 @@ fn a_sweep_hands_on_only_the_response_to_its_own_request() {
         "a message not answering was heard"
     );
     assert!(sweep.stop());
+}
+
+/// Endless addresses that the sweep skips; tells `asked` when the sweep asks for the first, and
+/// `dropped` when it lets go of them.
+struct Skipped {
+    asked: Option<std::sync::mpsc::SyncSender<()>>,
+    dropped: std::sync::mpsc::SyncSender<()>,
+}
+
+impl Iterator for Skipped {
+    type Item = SweepAddress;
+    fn next(&mut self) -> Option<SweepAddress> {
+        if let Some(asked) = self.asked.take() {
+            let _ = asked.send(());
+        }
+        Some(Ok(None))
+    }
+}
+
+impl Drop for Skipped {
+    fn drop(&mut self) {
+        let _ = self.dropped.send(());
+    }
+}
+
+// The review of ticket 05 of mesh-hardening: a sweep that is handed only addresses it skips,
+// such as a seed outside the allowed networks, sends nothing, and a stop ends it between two of
+// them: the sender lets go of the addresses, and with them its thread, at once.
+#[test]
+fn a_stopped_sweep_of_skipped_addresses_ends() {
+    let (dropped, ended) = std::sync::mpsc::sync_channel(1);
+    let (asked, started) = std::sync::mpsc::sync_channel(1);
+    let pacing = Pacing {
+        burst: 250,
+        pause: Duration::from_millis(50),
+        tail: Duration::from_secs(10),
+        port: 161,
+    };
+    let sweep = SnmpDiscovery
+        .sweep(
+            &Secret::new(COMMUNITY),
+            Box::new(Skipped {
+                asked: Some(asked),
+                dropped,
+            }),
+            pacing,
+            Box::new(|_, _| {}),
+        )
+        .unwrap();
+    started
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the sweep runs through the addresses");
+    assert!(sweep.stop());
+    ended
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the stopped sweep lets go of its addresses");
+    let progress = sweep.progress();
+    assert_eq!(progress.state, SweepState::Aborted);
+    assert_eq!(progress.sent, 0);
 }

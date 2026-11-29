@@ -6,7 +6,9 @@ mod context;
 pub mod discovery;
 pub mod metric_file;
 mod name;
+pub mod networks;
 mod node;
+pub mod oid;
 pub mod profile;
 pub mod record;
 pub mod recorded_walk;
@@ -16,6 +18,7 @@ pub mod stream;
 
 pub use context::SnmpContext;
 pub use name::uuid_v5;
+pub use networks::{AllowedNetworks, Network, NetworkError};
 pub use node::{NodeIdentity, NodeRole, UnknownRole};
 pub use profile::{
     ContextRule, DeviceIdentity, Profile, Profiles, ProvisionalAnswer, Quirks, UserRule,
@@ -26,4 +29,4 @@ pub use scenario::{
     Request, Scenario, ScenarioError, SnmpRequest, Target,
 };
 pub use schedule::{Schedule, Spread};
-pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamId, StreamPosition};
+pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamPosition};

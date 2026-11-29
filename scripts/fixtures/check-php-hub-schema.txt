@@ -1,7 +1,7 @@
 # Cases of scripts/check-php-hub-schema.sh, read by scripts/test-check-php-hub-schema.sh.
 #
-# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the stand-in's layout of schema/, the full schema file, the numbered migrations, and the version record
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the stand-in's scenario file data/scenarios.json and the scheduler's list of scenarios
+# Mirrors im-edge/inventory-feature@5701d2b: the stand-in's layout of schema/, the full schema file, the numbered migrations, and the version record
+# Mirrors im-edge/snmp-feature@e264775: the stand-in's scenario file data/scenarios.json and the scheduler's list of scenarios
 #
 # One case per line, four fields separated by ' | ':
 #

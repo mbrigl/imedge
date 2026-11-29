@@ -147,7 +147,7 @@ fn a_sequence_of_walks_yields_the_entries_of_the_php_node() {
             }
         }
         let changes = ChangeStream::new(store).identifying([target_uuid]);
-        let methods = StreamMethods::new(Arc::new(changes), node, Vec::new());
+        let methods = StreamMethods::new(Arc::new(changes), node);
         let tables = [
             "snmp_target_health",
             "snmp_system_info",

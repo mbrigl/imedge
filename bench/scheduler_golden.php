@@ -9,7 +9,7 @@
  * each target (`SnmpTargetSlots`), and the slot that runs at given times of the wall clock
  * (`SlotTracker`, with the offset `SnmpScenarioScheduler::addScenario` gives it).
  *
- * LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the classes of the PHP scheduler
+ * Mirrors im-edge/snmp-feature@e264775: the classes of the PHP scheduler
  * this script calls; it copies no code of them.
  */
 

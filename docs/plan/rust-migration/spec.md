@@ -135,7 +135,8 @@ MySQL database is imported into the hub's own schema once, or, in MySQL mode, us
 
 All proposed ADRs of [`docs/adr/`](../../adr/README.md) bind this work, the `NUC-` base included.
 The open decisions were settled with the maintainer on 2026-11-18, as proposed ADRs and a draft
-change of the specification. The licence is settled with the upstream author; until then the run
-marks what rests on reading the PHP repositories, and the SNMP scenarios are written from public
-MIBs. Further collection techniques follow the
-order of the target architecture, section 10, in a plan of their own.
+change of the specification. The maintainer settled on 2026-11-29 that the PHP repositories `node`,
+`snmp-feature`, `metrics-feature`, `inventory-feature`, and `tcp-feature` are MIT-licensed; until
+then the run marked what rests on reading them, and wrote the SNMP scenarios from public MIBs.
+Further collection techniques follow the order of the target architecture, section 10, in a plan of
+their own.
