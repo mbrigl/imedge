@@ -278,7 +278,6 @@ fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
 // Ticket 05 of mesh-hardening, criterion 5: an edge node without [snmp] allowed-networks
 // warns once at start that it sends a stored credential to any address; one that names them
 // does not warn.
-// Verifies: Q-4
 #[test]
 fn an_edge_node_without_allowed_networks_warns_once_at_start() {
     let role = imedge_node::composition::built_roles()[0];

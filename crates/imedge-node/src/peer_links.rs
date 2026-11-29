@@ -477,7 +477,6 @@ mod tests {
     // through `answer_over` with the calling peer's link, so that a refusal for the allowed
     // networks goes to the log with its method and link; `answer` alone logs nothing. The words
     // searched for are built from parts, so that this test does not find itself.
-    // Verifies: Q-4
     #[test]
     fn the_compat_rpc_over_a_link_answers_naming_the_link() {
         // The code of `CompatNamespace`, without its blanks, so that a line broken otherwise

@@ -404,7 +404,7 @@ mod tests {
     // The review of ticket 12: no caller has the node send a stored credential to an address of
     // its choice; an address that is no target is refused as the PHP node refuses it, and a
     // target is asked with its own credential whatever the caller names.
-    // Verifies: Q-4, SEC-collectors-only-read
+    // Verifies: SEC-collectors-only-read
     #[test]
     fn a_device_is_asked_only_at_a_known_target_with_its_own_credential() {
         let device = Arc::new(Device::default());

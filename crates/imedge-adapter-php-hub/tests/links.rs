@@ -813,7 +813,7 @@ impl Namespace for Bulk {
 
 // A peer that sends calls but reads none of the answers: what waits for it stays under the
 // bound of the queue, and the link ends once one more answer would take it beyond.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: Q-6, ARC-php-hub-rows-in-adapter
 #[tokio::test]
 async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
     use imedge_adapter_php_hub::link::QUEUED_AT_MOST;
@@ -864,26 +864,28 @@ async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
 
 // Ticket 04 of the mesh-hardening plan: an answer of the change stream ends by its size, so a
 // link admits frames of 64 MiB, and holds 64 MiB of the node's own messages and as much of the
-// answers it passes on, down from 256 MiB each.
-// Verifies: ARC-php-hub-rows-in-adapter
+// answers it passes on, down from 256 MiB each, and 64 MiB of the requests and notifications it
+// passes on (Q-6).
+// Verifies: Q-6, ARC-php-hub-rows-in-adapter
 #[test]
 fn a_link_admits_frames_and_queues_of_64_mib() {
     use imedge_adapter_php_hub::link::{
-        FRAME_AT_MOST, PASSED_ON_ANSWERS_QUEUED_AT_MOST, QUEUED_AT_MOST,
+        FRAME_AT_MOST, PASSED_ON_ANSWERS_QUEUED_AT_MOST, PASSED_ON_QUEUED_AT_MOST, QUEUED_AT_MOST,
     };
     assert_eq!(
         (
             FRAME_AT_MOST,
             QUEUED_AT_MOST,
-            PASSED_ON_ANSWERS_QUEUED_AT_MOST
+            PASSED_ON_ANSWERS_QUEUED_AT_MOST,
+            PASSED_ON_QUEUED_AT_MOST
         ),
-        (64 << 20, 64 << 20, 64 << 20)
+        (64 << 20, 64 << 20, 64 << 20, 64 << 20)
     );
 }
 
 // A frame whose length exceeds the bound ends the link once its length has arrived, without the
 // payload, so the node never buffers it.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: Q-6, ARC-php-hub-rows-in-adapter
 #[tokio::test]
 async fn a_frame_beyond_the_bound_ends_the_link_before_its_payload() {
     use imedge_adapter_php_hub::link::FRAME_AT_MOST;
