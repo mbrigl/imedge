@@ -29,4 +29,4 @@ pub use scenario::{
     Request, Scenario, ScenarioError, SnmpRequest, Target,
 };
 pub use schedule::{Schedule, Spread};
-pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamId, StreamPosition};
+pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamPosition};

@@ -44,9 +44,9 @@ golden path and the test pattern an agent copies from are named here.
   clock shifted by the scenario's offset, each target in the slot of a hash of the scenario's UUID
   and its own; the nine scenarios the PHP scheduler runs carry its UUIDs, and
   `tests/scheduler.rs` holds the slots to those `bench/scheduler_golden.php` took from the PHP
-  classes. `stream.rs` holds the change stream's words: the `StreamPosition` in the form of a
-  Redis stream ID, the `StreamId` a reader names it by in a command, `-`, `+`, and `$` among
-  them, a `Change` with the record before and after it, and the `RecordUpdate` of one
+  classes. `stream.rs` holds the change stream's words: the `StreamPosition` the stream orders
+  its entries by, written in the form of a Redis stream ID, a `Change` with the record before and
+  after it, and the `RecordUpdate` of one
   poll with the record types it yielded in full and the records it removes by type and key
   ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)).
   `metric_file.rs` describes an RRD file of a metric store, `MetricFile`, and yields its records:
@@ -325,7 +325,10 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and the error codes and error texts both adapters send, each defined
-  once (`jsonrpc.rs`), and the framing as a codec of
+  once (`jsonrpc.rs`), the `StreamId` by which a reader names a stream position in a command,
+  `-`, `+`, or `<ms>[-<n>]`, which the compat RPC and `node.streamDbChanges` read; the `$` that
+  only the PHP hub asks `node.streamDbChanges` from is the PHP-hub adapter's (`stream_id.rs`);
+  and the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it

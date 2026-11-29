@@ -39,6 +39,8 @@ impl FromStr for StreamId {
     /// stream ID.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let bad = || BadStreamId(text.to_owned());
+        // `FromStr for StreamPosition` in crates/imedge-domain/src/stream.rs reads a number the same
+        // way: a change of the rule changes both copies.
         let number = |part: &str| -> Result<u64, BadStreamId> {
             let part = part.trim_start();
             if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
