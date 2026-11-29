@@ -39,6 +39,14 @@ answer of these methods comes near the bound, so the compatibility contract case
 are. The doc comment of `FRAME_AT_MOST`, `schema/php-hub/mesh-protocol.md` where it describes these
 answers, and `docs/ARCHITECTURE.md` say the new bound. The change deletes the backlog entry.
 
+What the Icinga Web 2 module does, read on 2026-11-29 in the module at the commit of
+`docs/reference/README.md`: `DiscoveryController` (around line 223) shows the single answer of
+`snmp.getDiscoveryJobResults` as the job's whole result, with no fall-back; the CLI command
+`discovery` pages `snmp.streamDiscoveryJobResults` by `offset`; `RemoteSnmpClient::walk` passes
+`limit` and `nextOid`, and its caller, the MIB browser, lives in another module. A cut answer of
+`snmp.getDiscoveryJobResults` therefore shows the first candidates in the web view, where an
+answer over 64 MiB today ends the link and shows none; the maintainer accepted that on 2026-11-29.
+
 ## Acceptance criteria
 
 - [ ] Given a finished discovery job whose candidates, with labels of control bytes, take more than
@@ -92,8 +100,6 @@ the specification (OPS-claude-code-human-merges clause 9). The tests above decid
 revert undoes it. A wrong bound shows in the tests of the stream, the compat RPC, and the contract
 replay. Stop and hand off in either of these cases:
 
-- `RemoteSnmpClient` or the MIB browser of the Icinga Web 2 module, at the commit of
-  `docs/reference/README.md`, ends a walk on a page shorter than its `limit`, or reads
-  `snmp.getDiscoveryJobResults` without a way to fall back to `snmp.streamDiscoveryJobResults`;
-  the maintainer then decides.
+- The MIB browser of the Icinga Web 2 module ends a walk on a page shorter than its `limit`, once
+  its source is at hand; the maintainer then decides.
 - A contract case of these three methods would change.
