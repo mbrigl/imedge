@@ -83,8 +83,8 @@ crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<n
 scenarios/            # the scenario definitions, checked when the domain crate builds
 profiles/             # the device profiles, checked against the scenarios when the domain crate
                       # builds
-packaging/            # the files an installation puts in place: the systemd unit, the tmpfiles
-                      # entry, and the rollback script
+packaging/            # the installation (install.sh) and the files it puts in place: the
+                      # systemd unit, the tmpfiles entry, and the rollback script
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it
 tools/walks/          # the capture and anonymisation of SNMP walks of devices (walks.py), its
@@ -345,7 +345,9 @@ or transfer:
   commits in place of those a review saw
   ([NUC-main-only-via-pr §4](docs/adr/NUC-main-only-via-pr.md)); requires the
   <!-- required-checks begin — compared with the workflow's jobs by scripts/check-docs.sh -->
-  `docs`, `traceability`, `devcontainer`, `sensors`, `build`, and `shell`
+  `docs`, `traceability`, `devcontainer`, `sensors`, `build`, `install (debian:12)`,
+  `install (ubuntu:22.04)`, `install (ubuntu:24.04)`, `install (opensuse/leap:15)`,
+  `install (almalinux:8)`, `install (almalinux:9)`, and `shell`
   <!-- required-checks end -->
   jobs of the **Checks** workflow as required status checks (rulesets list checks as they report:
   a job by its name, a job with a matrix by one check run per entry, such as

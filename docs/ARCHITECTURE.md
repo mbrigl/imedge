@@ -552,12 +552,18 @@ golden path and the test pattern an agent copies from are named here.
   own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
   build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
-- **`packaging/`** — the files an installation puts in place beside the static binaries
-  `/usr/bin/imedge` and `/usr/bin/imedge-shadow-compare`: the unit of the service `imedge` of
-  type notify, the tmpfiles entry of the socket directory `/run/imedge`, and the rollback script
-  `/usr/sbin/imedge-rollback-php`. No package carries them; the README's *Installing the node*
-  installs them by hand, the unit and the tmpfiles entry at the paths of the PHP node's package
-  under `/usr/lib`.
+- **`packaging/`** — the installation `install.sh` and the files it puts in place beside the
+  static binaries `/usr/bin/imedge` and `/usr/bin/imedge-shadow-compare`: the unit of the service
+  `imedge` of type notify, which grants no capability and sets `NoNewPrivileges=yes`,
+  `ProtectSystem=full`, and `PrivateTmp=yes`, the tmpfiles entry of the socket directory
+  `/run/imedge`, and the rollback script `/usr/sbin/imedge-rollback-php`. No package carries
+  them; the README's *Installing the node* runs `install.sh`, which refuses a host of the PHP
+  node's package, installs rrdtool by dnf, apt, or zypper and the unit and the tmpfiles entry at
+  the paths of the PHP node's package under `/usr/lib` on every named distribution, and the
+  comparison and the rollback on the dnf family alone. Where `net.ipv4.ping_group_range` leaves
+  the group `imedge` out, it writes and applies `/etc/sysctl.d/60-imedge-ping.conf`, which widens
+  the range to the group, so the ICMP collector opens its unprivileged socket.
+  `scripts/check-install.sh` runs it in a container of each distribution in the install job of CI.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`

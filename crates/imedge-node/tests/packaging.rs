@@ -44,6 +44,19 @@ fn the_service_is_imedge_of_type_notify_and_runs_this_program() {
     assert_eq!(unit_value(&unit, "KillMode"), Some("control-group"));
 }
 
+// Ticket 18 of revision-2026-11-28 and its review, M1: the ICMP collector opens the unprivileged
+// ICMP socket, which packaging/install.sh admits for the group imedge by
+// net.ipv4.ping_group_range; the unit grants no capability, which the rrdcached and rrdtool the
+// node starts would inherit, and hardens the service by what holds for any configuration.
+#[test]
+fn the_service_holds_no_capability_and_is_hardened() {
+    let unit = packaging("imedge.service");
+    assert_eq!(unit_value(&unit, "AmbientCapabilities"), None);
+    assert_eq!(unit_value(&unit, "NoNewPrivileges"), Some("yes"));
+    assert_eq!(unit_value(&unit, "ProtectSystem"), Some("full"));
+    assert_eq!(unit_value(&unit, "PrivateTmp"), Some("yes"));
+}
+
 // Ticket 21: the rollback stops the Rust node, moves its own files aside, and puts back and
 // starts the PHP node, whose files it leaves as they are; the switch against a live PHP hub is
 // crates/imedge-contract-tests/switch-edge.py.

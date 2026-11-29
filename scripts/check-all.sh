@@ -218,6 +218,10 @@ run "Git hooks self-test" scripts/test-git-hooks.sh
 run "Hooks pin self-test" scripts/test-check-hooks.sh
 run "Hooks pin" scripts/check-hooks.sh
 run "Build script self-test" scripts/test-check-build.sh
+run "Install check self-test" scripts/test-check-install.sh
+# The installation changes the system it runs on: here it skips itself with a notice, and the
+# install job of CI runs it in a container of each distribution the specification names.
+run "Install check" scripts/check-install.sh
 # The baseline benchmark runs for minutes against the PHP node, on a human's instruction only.
 # On instruction: scripts/bench-baseline.sh
 run "Benchmark self-test" scripts/test-bench-baseline.sh

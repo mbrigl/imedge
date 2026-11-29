@@ -107,37 +107,103 @@ systemd and stops on SIGTERM.
 
 ### Installing the node
 
-No package installs the node. As root on the host, in a copy of this repository with the two
-release binaries of [Build, Test & Run](#build-test--run) built for the host's architecture, the
-operator puts in place the program, the comparison of the shadow operation, the rollback script,
-the service `imedge`, and its socket directory `/run/imedge`. The node runs `rrdcached` and
-`rrdtool` of the system for its metric stores. The service user `imedge` and its home exist
-already on a host of a PHP node; `useradd` and the home are for a new host:
+No package installs the node. It runs on the distributions of the specification's constraints,
+with systemd, on x86_64 and aarch64: RHEL, Alma Linux, and Rocky Linux 8 and 9, Debian 12,
+Ubuntu 22.04 and 24.04, and SUSE Linux Enterprise and openSUSE Leap 15. The binaries are static,
+so only the installation differs between them. As root on the host, in a copy of this repository
+with the two release binaries of [Build, Test & Run](#build-test--run) built for the host's
+architecture, the operator runs [`packaging/install.sh`](packaging/install.sh):
 
 ```console
-# dnf install rrdtool
-# useradd -r -U -d /var/lib/imedge -s /sbin/nologin imedge
-# install -d -o imedge -g imedge -m 0750 /var/lib/imedge
-# install -d -m 0755 /etc/imedge
-# release=target/$(uname -m)-unknown-linux-musl/release
-# install -m 0755 "$release/imedge" "$release/imedge-shadow-compare" /usr/bin/
-# install -m 0755 packaging/imedge-rollback-php.sh /usr/sbin/imedge-rollback-php
-# install -m 0644 packaging/imedge.service /usr/lib/systemd/system/imedge.service
-# install -m 0644 packaging/imedge.tmpfiles /usr/lib/tmpfiles.d/imedge.conf
-# systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf
-# systemctl daemon-reload
+# packaging/install.sh
 ```
 
-The program, the service, and the tmpfiles entry carry the names and paths of the PHP node's
-package `imedge-node`, so the two never share a host: the PHP node's package goes first. The same
-paths keep the link of `systemctl enable` valid for either node, and in a rollback the PHP node's
-package replaces these files in place, as rpm replaces a file no package owns.
+On RHEL, Alma Linux, and Rocky Linux it refuses a host where the PHP node's package
+`imedge-node` is installed, whose files have the same paths; the switch removes that package
+first. It installs, and its header says each step:
+
+- `rrdtool` and `rrdcached` of the system, which the node runs for its metric stores:
+  - RHEL, Alma Linux, Rocky Linux: `dnf install rrdtool`;
+  - Debian, Ubuntu: `apt-get install rrdtool rrdcached`; that package enables a system-wide
+    `rrdcached` service the node does not use, and `systemctl disable --now rrdcached` stops it;
+  - SUSE Linux Enterprise, openSUSE Leap: `zypper install rrdtool rrdtool-cached`;
+- the service user `imedge`, its group, and its home `/var/lib/imedge`, on a new host; a host of a
+  PHP node has them, and they stay as they are; a group `imedge` without the user gets the user,
+  and the user without the group gets the group;
+- the directory `/etc/imedge`, and the program `/usr/bin/imedge`;
+- on RHEL, Alma Linux, and Rocky Linux alone, the comparison of the shadow operation
+  `/usr/bin/imedge-shadow-compare` and the rollback `/usr/sbin/imedge-rollback-php`: the switch
+  from a PHP node, its rollback, and the comparison run there alone, where the PHP node's packages
+  exist;
+- the service `imedge`, `/usr/lib/systemd/system/imedge.service`, and the tmpfiles entry of its
+  socket directory `/run/imedge`, `/usr/lib/tmpfiles.d/imedge.conf`, which it creates;
+- where `net.ipv4.ping_group_range` leaves the group `imedge` out, the file
+  `/etc/sysctl.d/60-imedge-ping.conf`, which admits it, applied at once (see ICMP below).
+
+The install job of CI runs the script in a container of each distribution, on x86_64, and checks
+the unit, the tmpfiles entry, the ICMP range, `imedge --version`, and `imedge init` as the service
+user ([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux Enterprise is covered by
+openSUSE Leap, and RHEL by Alma Linux.
+
+The unit and the tmpfiles entry go under `/usr/lib` on every distribution. systemd reads both
+directories on each of them, and `/usr/lib` is where the PHP node's package `imedge-node` puts the
+same files. The program, the service, and the tmpfiles entry carry that package's names and paths,
+so the two never share a host: the PHP node's package goes first. The same paths keep the link of
+`systemctl enable` valid for either node, and in a rollback the PHP node's package replaces these
+files in place, as rpm replaces a file no package owns; a unit of the Rust node under `/etc` would
+hide the PHP node's after a rollback. `/etc` stays the operator's: `systemctl edit imedge` writes
+a drop-in there, which outlives a new installation.
+
+The unit hardens the service: `NoNewPrivileges=yes`, so neither the node nor the `rrdcached` and
+`rrdtool` it starts gain a privilege by running a program; `ProtectSystem=full`, so `/usr`,
+`/boot`, and `/etc` are read-only to them; and `PrivateTmp=yes`. The node writes its state store,
+`pki`, socket, and metric stores, by default below `/var/lib/imedge` and `/run/imedge`; a path of
+the configuration below `/usr` or `/etc` is read-only to it. The unit sets no
+`ProtectSystem=strict` and no `ProtectHome=`, since a metric store lies wherever the operator puts
+it.
+
+**ICMP.** The ICMP collector opens an unprivileged ICMP socket, which the kernel grants to the
+groups of `net.ipv4.ping_group_range`, so the unit grants no capability. The range differs by
+distribution; `sysctl net.ipv4.ping_group_range` shows it:
+
+- RHEL, Alma Linux, and Rocky Linux 9: `0 2147483647` from systemd's `50-default.conf`, which
+  admits every group;
+- RHEL, Alma Linux, and Rocky Linux 8: their systemd ships the same setting in later minor
+  releases; the range may be empty before;
+- openSUSE Leap 15 and SUSE Linux Enterprise 15: `0 2147483647` from `aaa_base`;
+- Debian 12, Ubuntu 22.04 and 24.04: the kernel's empty range `1 0`, whose systemd ships no such
+  setting.
+
+Where the range leaves the group's id (`getent group imedge`) out, `install.sh` writes
+`/etc/sysctl.d/60-imedge-ping.conf` and applies it with `sysctl -p`. The file holds the group's
+id alone where the range is empty, and otherwise the one range that covers the old range and the
+id, since the setting is a single range: it never narrows a range, and the groups between the old
+range and the id are admitted too. A file of `/etc/sysctl.d` that sorts after it and sets the
+range again wins at the next boot.
+
+An operator who wants the raw socket instead grants the capability with `systemctl edit imedge`:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_RAW
+```
+
+The node then holds `CAP_NET_RAW`, and so does each `rrdcached` and `rrdtool` it starts, since
+ambient capabilities pass to the programs a process runs. With it, they may read every ICMP packet
+the host receives and send any ICMP packet; the unprivileged socket sends echo requests alone and
+sees only their replies. The sysctl file may then go.
 
 ### Switching an edge node from PHP to Rust
 
 Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each
 with its own rollback ([OPS-edges-switch-one-by-one](docs/adr/OPS-edges-switch-one-by-one.md)).
 The PHP hub, its database, and Icinga Web 2 stay as they are throughout.
+
+The switch, the shadow operation's comparison, and the rollback run on RHEL, Alma Linux, and Rocky
+Linux 8 and 9 alone. They rest on the PHP node's packages, which exist for these distributions
+alone: the switch records and removes them with `rpm` and `dnf`, and the rollback installs them
+again with `dnf`. On the other distributions the node is installed new
+([Installing the node](#installing-the-node)), with no PHP node to switch from.
 
 **Known limits of step 1** that an operator meets:
 
@@ -332,9 +398,10 @@ hub and on the edge node:
 - Discovery views: start a discovery job of a small range, see it in the list, follow its
   results as they come, stop it, and delete it.
 
-**4. Roll back.** `imedge-rollback-php` on the edge node reads the PHP node's packages that
-step 5 recorded in `/var/lib/imedge-rollback/php-packages`. It refuses before it changes
-anything:
+**4. Roll back.** On RHEL, Alma Linux, and Rocky Linux 8 and 9 alone, where the PHP node's
+packages exist, as the switch. `imedge-rollback-php` on the edge node reads the PHP node's
+packages that step 5 recorded in `/var/lib/imedge-rollback/php-packages`. It refuses before it
+changes anything:
 
 - without that list, or without `imedge-node` in it;
 - where the list or `/var/lib/imedge-rollback` is a symlink, is not owned by root, or may be
@@ -354,7 +421,12 @@ completes it. Then it moves the Rust node's own files aside to
 `/var/lib/imedge-rollback/rolled-back-<date>` (the configuration, state store, `pki`, and the
 stores' inventories), and starts the PHP node with `systemctl enable --now imedge`; the package
 list then goes aside too. It leaves itself and `imedge-shadow-compare` in place, names no package
-owns. It touches neither the hub nor its database. Check as in step 3 that the hub reads the PHP
+owns. It also leaves `/etc/sysctl.d/60-imedge-ping.conf` where the installation wrote it, as on a
+release 8 whose range is empty (see ICMP above). The file is harmless: it admits the group
+`imedge` to unprivileged ICMP sockets, besides the groups admitted before. To remove it,
+`rm /etc/sysctl.d/60-imedge-ping.conf`; the range it set lasts until the next boot, or until
+`sysctl -w net.ipv4.ping_group_range='1 0'` sets the empty range again at once. It touches neither
+the hub nor its database. Check as in step 3 that the hub reads the PHP
 node's stream again.
 
 **In the Dev Container.** The whole procedure runs against a PHP hub with MariaDB and two PHP
