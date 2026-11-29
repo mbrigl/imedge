@@ -1789,6 +1789,22 @@ mod tests {
         );
     }
 
+    // Ticket 12 of revision-2026-11-28: a mapped or NAT64 source counts as the IPv4 address the
+    // allowed networks judge it as, an IPv4 source as itself, and any other IPv6 source as its /64.
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    #[test]
+    fn a_source_holds_the_ipv4_address_the_allowed_networks_judge() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        for (address, counted_as) in [
+            ("::ffff:192.0.2.1", "192.0.2.1"),
+            ("64:ff9b::c000:201", "192.0.2.1"),
+            ("2001:db8::1", "2001:db8::"),
+            ("192.0.2.1", "192.0.2.1"),
+        ] {
+            assert_eq!(source(ip(address)), ip(counted_as), "{address}");
+        }
+    }
+
     // A handshake that ends frees its place in the bound of its /64.
     // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
     #[test]

@@ -295,6 +295,21 @@ mod tests {
         );
     }
 
+    // A mapped or NAT64 address is judged as the IPv4 address it carries; an IPv4 address and any
+    // other IPv6 address are judged as themselves.
+    // Verifies: Q-4
+    #[test]
+    fn a_mapped_or_nat64_address_is_judged_as_ipv4_and_any_other_as_itself() {
+        for (address, judged_as) in [
+            ("::ffff:192.0.2.1", "192.0.2.1"),
+            ("64:ff9b::c000:201", "192.0.2.1"),
+            ("2001:db8::1", "2001:db8::1"),
+            ("192.0.2.1", "192.0.2.1"),
+        ] {
+            assert_eq!(judged(ip(address)), ip(judged_as), "{address}");
+        }
+    }
+
     #[test]
     fn a_text_that_is_no_network_is_refused_with_its_reason() {
         let refused = |text: &str| text.parse::<Network>().unwrap_err().to_string();
