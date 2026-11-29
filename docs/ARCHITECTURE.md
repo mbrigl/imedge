@@ -346,7 +346,9 @@ golden path and the test pattern an agent copies from are named here.
   builds the client and server configurations from trust domains, TLS 1.3 first and TLS 1.2 with
   safe suites. The verifier keeps the identity it gave each certificate it accepted in `Verified`,
   which implements the port `VerifiedPeers`: rustls hands nothing from a verifier to its
-  connection, so a link finds its peer's identity by the certificate the connection holds. The
+  connection, so a link finds its peer's identity by the certificate the connection holds. An
+  entry stays while its certificate is valid, since a resumed session skips the verifier; each new
+  entry drops the expired ones, and a verification that would change an entry is refused. The
   feature `testing` brings `TestCa`, a CA of tests that issues certificates of any shape;
   `tests/peer_tls.rs` runs handshakes in memory with it.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub

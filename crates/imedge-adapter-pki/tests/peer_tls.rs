@@ -4,13 +4,20 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
-use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
+use imedge_adapter_pki::tls::{PeerTls, PeerVerifier, TrustDomain, peer_tls_with, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
-use imedge_app::peer::{IdentityPolicy, Role, Roles, Strict};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use imedge_app::peer::{
+    CertificateNames, IdentityError, IdentityPolicy, PeerIdentity, Role, Roles, Strict,
+    VerifiedPeers,
+};
+use rustls::client::danger::ServerCertVerifier;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, UnixTime};
+use rustls::server::danger::ClientCertVerifier;
 use rustls::{ClientConnection, ServerConnection};
 use uuid::Uuid;
 
@@ -248,4 +255,106 @@ fn a_lenient_policy_holds_for_its_own_trust_domain_alone() {
     assert!(incoming.by(Refused::ByServer, "NoNodeUuid"), "{incoming:?}");
     let outgoing = handshake(&node, &legacy_of_strict, CLIENT).unwrap_err();
     assert!(outgoing.by(Refused::ByClient, "NoNodeUuid"), "{outgoing:?}");
+}
+
+/// The verifier of a node that trusts `ca` under `policy` alone.
+fn verifier(ca: &TestCa, policy: Arc<dyn IdentityPolicy>) -> PeerVerifier {
+    let domain = TrustDomain {
+        roots: certificates(ca.certificate().as_bytes(), "the CA").unwrap(),
+        policy,
+    };
+    PeerVerifier::with_domains(crypto_provider(), &[domain]).unwrap()
+}
+
+/// The end-entity certificate of `issued`.
+fn end_entity(issued: &Issued) -> CertificateDer<'static> {
+    certificates(issued.certificate.as_bytes(), "the certificate")
+        .unwrap()
+        .remove(0)
+}
+
+const DAY: Duration = Duration::from_secs(24 * 3600);
+
+// Should-fix 1 of the review of ticket 07 of revision 2026-11-28: the identities the verifier
+// keeps are bounded by the certificates valid at the latest verification, not by every
+// certificate it ever accepted.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn the_verifier_forgets_a_certificate_once_it_expired() {
+    let ca = TestCa::new("mesh CA");
+    let verifier = verifier(&ca, strict());
+    let verified = verifier.verified();
+    let short = end_entity(&ca.issue_valid_for(&Holder::node(CLIENT, &[Role::Peer]), DAY));
+    let long = end_entity(&ca.issue(&Holder::node(SERVER, &[Role::Peer])));
+    let now = UnixTime::now();
+    verifier.verify_client_cert(&short, &[], now).unwrap();
+    verifier.verify_client_cert(&long, &[], now).unwrap();
+    assert!(verified.verified(&short).is_some(), "valid, so kept");
+
+    let later = UnixTime::since_unix_epoch(Duration::from_secs(now.as_secs()) + 2 * DAY);
+    verifier.verify_client_cert(&long, &[], later).unwrap();
+    assert_eq!(verified.verified(&short), None, "expired, so dropped");
+    assert_eq!(
+        verified.verified(&long).map(|peer| peer.identity.node),
+        Some(SERVER),
+        "still valid, so kept"
+    );
+}
+
+/// A policy of tests that disagrees with itself: each call gives the node of the certificate
+/// the next roles of `given`, round and round.
+#[derive(Debug)]
+struct Fickle {
+    given: Vec<Roles>,
+    calls: AtomicUsize,
+}
+
+impl IdentityPolicy for Fickle {
+    fn identify(&self, names: &CertificateNames) -> Result<PeerIdentity, IdentityError> {
+        let call = self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(PeerIdentity {
+            node: names.node.ok_or(IdentityError::NoNodeUuid)?,
+            roles: self.given[call % self.given.len()],
+        })
+    }
+}
+
+// Should-fix 3 of the review of ticket 07 of revision 2026-11-28: a verification that gives a
+// certificate another identity than the verifier kept for it is refused, and the kept identity
+// stays, in both directions. A verification runs before the peer proves its key, so an overwrite
+// would let a handshake that never completes change the identity a resumed session finds.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn the_verifier_refuses_to_identify_a_certificate_otherwise() {
+    let ca = TestCa::new("mesh CA");
+    let verifier = verifier(
+        &ca,
+        Arc::new(Fickle {
+            given: vec![Roles::of(&[Role::Peer]), Roles::of(&[Role::Admin])],
+            calls: AtomicUsize::new(0),
+        }),
+    );
+    let verified = verifier.verified();
+    let peer = PeerIdentity {
+        node: SERVER,
+        roles: Roles::of(&[Role::Peer]),
+    };
+    let certificate = end_entity(&ca.issue(&Holder::node(SERVER, &[])));
+    let now = UnixTime::now();
+    verifier.verify_client_cert(&certificate, &[], now).unwrap();
+    assert!(
+        verifier
+            .verify_server_cert(&certificate, &[], &server_name(SERVER), &[], now)
+            .is_err(),
+        "the policy now gives the admin role"
+    );
+    assert_eq!(verified.verified(&certificate).unwrap().identity, peer);
+    verifier
+        .verify_server_cert(&certificate, &[], &server_name(SERVER), &[], now)
+        .unwrap();
+    assert!(
+        verifier.verify_client_cert(&certificate, &[], now).is_err(),
+        "the admin role again"
+    );
+    assert_eq!(verified.verified(&certificate).unwrap().identity, peer);
 }

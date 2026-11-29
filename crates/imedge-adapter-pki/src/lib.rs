@@ -4,8 +4,9 @@
 //! A node makes its own key, asks a CA for a certificate with a certificate signing request, and
 //! loads the key and the signed certificate to open a peer link. It reads the names of a node
 //! certificate (`names`), and builds the mutual TLS of the peer links, with the identity check of
-//! a policy, whose verifier implements the port `VerifiedPeers` of the application crate (`tls`). Which CAs a link trusts and which policy it
-//! applies are for the adapter of the mesh, joined in the composition root.
+//! a policy, whose verifier implements the port `VerifiedPeers` of the application crate (`tls`).
+//! Which CAs a link trusts and which policy it applies are for the adapter of the mesh, joined in
+//! the composition root.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod names;

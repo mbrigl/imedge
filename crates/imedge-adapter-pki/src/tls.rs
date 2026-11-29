@@ -15,6 +15,7 @@
 //! connection, so the links find the identity by the certificate the connection holds.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use imedge_app::peer::{IdentityError, IdentityPolicy, VerifiedPeer, VerifiedPeers};
@@ -31,6 +32,8 @@ use rustls::{
     RootCertStore, ServerConfig, SignatureScheme,
 };
 use uuid::Uuid;
+use x509_cert::Certificate;
+use x509_cert::der::Decode;
 
 use crate::PkiError;
 use crate::names::read_names;
@@ -100,21 +103,66 @@ pub fn server_name(node: Uuid) -> ServerName<'static> {
 
 /// The identities a [`PeerVerifier`] gave the peers it accepted, by their end-entity certificate.
 ///
-/// An identity follows from the certificate and the fixed policies of the verifier alone, so an
-/// entry never goes stale and stays for the verifier's life: a resumed TLS session presents a
-/// certificate the verifier accepted earlier without a new verification. Only a certificate that
-/// chains to a trusted CA and that its policy accepts gets an entry, so the trusted CAs bound how
-/// many there are.
+/// An identity follows from the certificate and the fixed policies of the verifier alone. An entry
+/// stays while its certificate is valid: a resumed TLS session presents a certificate the verifier
+/// accepted earlier without a new verification, so a link of that session finds its peer only by
+/// the entry. Each new entry drops the entries whose certificate expired before its verification.
+///
+/// The bound: the certificates of the trusted CAs that were valid at the latest verification, each
+/// in at most two DER forms, since an ECDSA signature verifies with its low and its high S. The
+/// operator controls it through the CAs it trusts. The verifier keeps an entry before the peer
+/// proves its key, so anyone who has seen a valid certificate can add it, but no other.
+///
+/// An entry never changes: a certificate that a later verification identifies otherwise is
+/// refused.
 #[derive(Debug, Default)]
-pub struct Verified(Mutex<HashMap<Vec<u8>, VerifiedPeer>>);
+pub struct Verified(Mutex<HashMap<Vec<u8>, Kept>>);
+
+/// An identity the verifier gave, and when its certificate expires.
+#[derive(Debug, Clone, Copy)]
+struct Kept {
+    peer: VerifiedPeer,
+    not_after: UnixTime,
+}
 
 impl Verified {
-    fn keep(&self, end_entity: &CertificateDer<'_>, peer: VerifiedPeer) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(end_entity.to_vec(), peer);
+    /// Keeps `peer` for `end_entity`, which a verification at `now` accepted, and drops the
+    /// entries expired at `now`.
+    ///
+    /// # Errors
+    /// When the certificate has no readable validity, or an entry gives it another identity.
+    fn keep(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        peer: VerifiedPeer,
+        now: UnixTime,
+    ) -> Result<(), rustls::Error> {
+        let not_after = not_after(end_entity).map_err(refused)?;
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|_, entry| entry.not_after >= now);
+        match kept.entry(end_entity.to_vec()) {
+            Entry::Occupied(entry) if entry.get().peer != peer => {
+                Err(rustls::Error::General(format!(
+                    "the certificate of {} was identified as {:?} before, now as {peer:?}",
+                    peer.identity.node,
+                    entry.get().peer,
+                )))
+            }
+            Entry::Occupied(_) => Ok(()),
+            Entry::Vacant(entry) => {
+                entry.insert(Kept { peer, not_after });
+                Ok(())
+            }
+        }
     }
+}
+
+/// When the certificate `der` expires.
+fn not_after(der: &[u8]) -> Result<UnixTime, IdentityError> {
+    let certificate =
+        Certificate::from_der(der).map_err(|e| IdentityError::Unreadable(e.to_string()))?;
+    let not_after = certificate.tbs_certificate().validity().not_after;
+    Ok(UnixTime::since_unix_epoch(not_after.to_unix_duration()))
 }
 
 impl VerifiedPeers for Verified {
@@ -123,7 +171,7 @@ impl VerifiedPeers for Verified {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(der)
-            .copied()
+            .map(|entry| entry.peer)
     }
 }
 
@@ -259,7 +307,7 @@ impl ServerCertVerifier for PeerVerifier {
                 found: peer.identity.node,
             }));
         }
-        self.verified.keep(end_entity, peer);
+        self.verified.keep(end_entity, peer, now)?;
         Ok(ServerCertVerified::assertion())
     }
 
@@ -305,7 +353,7 @@ impl ClientCertVerifier for PeerVerifier {
             {
                 Ok(_) => {
                     let peer = identify(domain, end_entity)?;
-                    self.verified.keep(end_entity, peer);
+                    self.verified.keep(end_entity, peer, now)?;
                     return Ok(ClientCertVerified::assertion());
                 }
                 Err(e) => refusal = refusal.or(Some(e)),

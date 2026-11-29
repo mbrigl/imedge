@@ -987,12 +987,10 @@ impl Mesh {
             .await?;
         let identity = self.identify(stream.get_ref().1.peer_certificates(), address)?;
         if identity.node != peer {
-            let refused = LinkError::NotThePeer {
+            return Err(LinkError::NotThePeer {
                 expected: peer,
                 found: identity.node,
-            };
-            eprintln!("<4>imedge: refused the peer link to {address}: {refused}");
-            return Err(refused);
+            });
         }
         self.join(stream, identity).await
     }
@@ -1070,8 +1068,8 @@ impl Mesh {
 
     /// Holds a link to the node `peer` at `address`: opens it, and opens it again after
     /// [`RECONNECT_DELAY`] whenever it closes or fails, as a PHP node does with a persisted
-    /// connection. Runs until the task is dropped. From then on the node accepts no incoming
-    /// link that claims to be `peer`.
+    /// connection, and logs each attempt that fails. Runs until the task is dropped. From then on
+    /// the node accepts no incoming link that claims to be `peer`.
     pub async fn keep_connected(&self, address: String, peer: Uuid) {
         lock(&self.shared.reserved).insert(peer);
         loop {

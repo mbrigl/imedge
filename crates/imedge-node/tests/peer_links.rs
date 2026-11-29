@@ -10,12 +10,15 @@
 #![cfg(feature = "php-hub")]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use imedge_adapter_php_hub::link::{CALL_REFUSED, LinkTls, Mesh, MeshSettings, Methods, Namespace};
+use imedge_adapter_php_hub::link::{
+    CALL_REFUSED, LinkError, LinkTls, Mesh, MeshSettings, Methods, Namespace,
+};
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
-use imedge_adapter_pki::tls::{PeerVerifier, TrustDomain, Verified, server_name};
+use imedge_adapter_pki::tls::{PeerTls, PeerVerifier, TrustDomain, Verified, server_name};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::node::NodeInfo;
 use imedge_app::peer::{Access, PeerIdentity, Role, Roles, VerifiedPeer, VerifiedPeers};
@@ -24,6 +27,7 @@ use imedge_node::peer_links::link_tls;
 use imedge_wire::jsonrpc::{Request, Response};
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{ServerName, UnixTime};
+use rustls::server::StoresServerSessions;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -65,14 +69,31 @@ fn node_with(
     server_name: fn(Uuid) -> ServerName<'static>,
     hand_on: impl FnOnce(Arc<Verified>) -> Arc<dyn VerifiedPeers>,
 ) -> Mesh {
+    let tls = peer_tls(issued, roots, transition);
+    mesh(
+        myself,
+        LinkTls {
+            client: tls.client,
+            server: tls.server,
+            verified: hand_on(tls.verified),
+            server_name,
+        },
+    )
+}
+
+/// The TLS of the links of a node as [`node`] builds it.
+fn peer_tls(issued: &Issued, roots: &[&TestCa], transition: bool) -> PeerTls {
     let pem: String = roots.iter().map(|ca| ca.certificate()).collect();
     let trust = HubTrust::with_hub_ca(pem.as_bytes(), roots[0].certificate().as_bytes()).unwrap();
     let (chain, key) =
         NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
             .unwrap()
             .into_parts();
-    let policy = TransitionMode::new(transition);
-    let tls = link_tls(&trust, policy, chain, key).unwrap();
+    link_tls(&trust, TransitionMode::new(transition), chain, key).unwrap()
+}
+
+/// The node `myself` as [`node`] builds it, with the TLS `tls`.
+fn mesh(myself: Uuid, tls: LinkTls) -> Mesh {
     let mut methods = Methods::for_node(Arc::new(NodeInfo {
         identity: NodeIdentity {
             uuid: myself,
@@ -86,12 +107,7 @@ fn node_with(
     methods.offer("admin", Role::Admin, Arc::new(Admin));
     Mesh::new(MeshSettings {
         myself,
-        tls: Some(LinkTls {
-            client: tls.client,
-            server: tls.server,
-            verified: hand_on(tls.verified),
-            server_name,
-        }),
+        tls: Some(tls),
         methods,
     })
 }
@@ -313,7 +329,7 @@ async fn an_outgoing_link_refuses_a_peer_identified_as_another_node() {
     assert!(
         matches!(
             refused,
-            imedge_adapter_php_hub::link::LinkError::NotThePeer {
+            LinkError::NotThePeer {
                 expected: C,
                 found: B
             }
@@ -322,6 +338,134 @@ async fn an_outgoing_link_refuses_a_peer_identified_as_another_node() {
     );
     assert!(a.peers().is_empty(), "{:?}", a.peers());
     a.connect(&at_b, B).await.unwrap();
+}
+
+/// The identities of a verifier that gave none, and how often a link asked for one.
+#[derive(Default)]
+struct NoneGiven {
+    verified: Verified,
+    asked: AtomicUsize,
+}
+
+impl VerifiedPeers for NoneGiven {
+    fn verified(&self, der: &[u8]) -> Option<VerifiedPeer> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.verified.verified(der)
+    }
+}
+
+// Should-fix 2 of the review of ticket 07 of revision 2026-11-28: a link whose verifier kept no
+// identity for the peer's certificate refuses the peer in both directions; it falls back on
+// nothing it could read itself.
+// Verifies: SEC-mtls-node-identity-roles, Q-3
+#[tokio::test]
+async fn a_link_refuses_a_peer_the_verifier_kept_no_identity_for() {
+    let ca = TestCa::new("mesh CA");
+    let issue = |node| ca.issue(&Holder::node(node, &[Role::Peer]));
+    let b = node(B, &issue(B), &[&ca], false);
+    let at_b = listen(&b).await;
+    let a = node_with(A, &issue(A), &[&ca], false, server_name, |_| {
+        Arc::new(Verified::default())
+    });
+    let refused = a.connect(&at_b, B).await.err().unwrap();
+    assert!(matches!(refused, LinkError::Unverified), "{refused}");
+    assert!(a.peers().is_empty(), "outgoing: {:?}", a.peers());
+
+    let none = Arc::new(NoneGiven::default());
+    let c = node_with(C, &issue(C), &[&ca], false, server_name, |_| none.clone());
+    let at_c = listen(&c).await;
+    let d = node(D, &issue(D), &[&ca], false);
+    assert!(d.connect(&at_c, C).await.is_err(), "C refuses D");
+    assert_eq!(none.asked.load(Ordering::Relaxed), 1, "C asked once, for D");
+    assert!(c.peers().is_empty(), "incoming: {:?}", c.peers());
+}
+
+/// The session store of a server, which counts the sessions it handed back to resume.
+#[derive(Debug)]
+struct Resuming {
+    sessions: Arc<dyn StoresServerSessions>,
+    resumed: AtomicUsize,
+}
+
+impl Resuming {
+    fn count(&self, session: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        if session.is_some() {
+            self.resumed.fetch_add(1, Ordering::Relaxed);
+        }
+        session
+    }
+}
+
+impl StoresServerSessions for Resuming {
+    fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        self.sessions.put(key, value)
+    }
+
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.count(self.sessions.get(key))
+    }
+
+    fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.count(self.sessions.take(key))
+    }
+
+    fn can_cache(&self) -> bool {
+        self.sessions.can_cache()
+    }
+}
+
+// Should-fix 2 of the review of ticket 07 of revision 2026-11-28: a second link between the same
+// nodes resumes the TLS session of the first, so no verifier runs, and both sides still know
+// their peer by the identity kept at the first handshake.
+// Verifies: SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn a_resumed_link_knows_its_peer_by_the_identity_kept_at_the_first() {
+    let ca = TestCa::new("mesh CA");
+    let roles = [Role::Peer, Role::Control];
+    let tls = peer_tls(&ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
+    let mut server = (*tls.server).clone();
+    let resuming = Arc::new(Resuming {
+        sessions: server.session_storage.clone(),
+        resumed: AtomicUsize::new(0),
+    });
+    server.session_storage = resuming.clone();
+    let b = mesh(
+        B,
+        LinkTls {
+            client: tls.client,
+            server: Arc::new(server),
+            verified: tls.verified,
+            server_name,
+        },
+    );
+    let at_b = listen(&b).await;
+    let a = node(A, &ca.issue(&Holder::node(A, &roles)), &[&ca], false);
+    let (of_a, of_b) = (
+        PeerIdentity {
+            node: A,
+            roles: Roles::of(&roles),
+        },
+        PeerIdentity {
+            node: B,
+            roles: Roles::of(&[Role::Peer]),
+        },
+    );
+    assert_eq!(a.connect(&at_b, B).await.unwrap().peer(), of_b);
+    assert!(linked(&b, A).await);
+    assert_eq!(
+        resuming.resumed.load(Ordering::Relaxed),
+        0,
+        "a full handshake"
+    );
+
+    let resumed = a.connect(&at_b, B).await.unwrap();
+    assert_eq!(
+        resuming.resumed.load(Ordering::Relaxed),
+        1,
+        "the second link resumes the session of the first"
+    );
+    assert_eq!(resumed.peer(), of_b, "A knows B on the resumed link");
+    assert_eq!(b.peers(), vec![of_a], "B knows A on the resumed link");
 }
 
 // Criterion 5 of the mesh and PKI ticket.
