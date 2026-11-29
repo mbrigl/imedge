@@ -759,14 +759,35 @@ the PHP node's UUIDs, and the state store adopts their records without entries i
 stream (`StateStore::adopt`, `MetricFileRecords::adopted`), so that no start report sends them
 again; their definitions take their entries. An adopted file names its
 target by the hub's UUID until the hub hands the target; `RrdStore::readdress` then names it by the
-address, before the target's first poll. The migration reads and checks everything first and
-writes only then, so a failed run leaves nothing a rerun trips over; it writes none of the PHP
-node's files, so `packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a
-node back by installing again the PHP packages the switch recorded, moving the Rust node's own
-files aside, and starting the PHP node again. The package list, the list of the metric stores, and
-the files moved aside live in `/var/lib/imedge-rollback`, a directory of root's alone: root
-installs what the list names, so the script refuses a list that the service user could have
-written, and a name other than `imedge-<lower-case letters, digits, and hyphens>`.
+address, before the target's first poll. The migration runs as root in the service user's
+directories, so it opens each directory from `/` with `O_NOFOLLOW` (nix's `openat`, refusing a
+`..`; the module `no_follow` of the node). It reads the PHP node's files so: the import its
+configuration, and `php_node` its certificate, key, CA, and dumps through the `NodeFiles` the
+migration passes, refusing a link, an entry that is no regular file, and a second hard link. The
+`NodeFiles` also names the user the `redis-server` of a dump runs as (`dump_reader`), the service
+user where the migration runs as root, and a store's map names only files of the layout
+(`imedge_adapter_rrd::is_filename`). It
+creates the files it writes with `O_CREAT|O_EXCL|O_NOFOLLOW`; the state store opens the file so
+created (`RedbStateStore::open_file`). Each store's rrdcached runs as the service user where the
+migration runs as root (`RunAs` of the RRD adapter, std's `CommandExt::uid` and `gid`), in
+directories the migration made for it and gave to that user first (`ready_store`), so its journal
+and RRD files are the service user's. Once the stores' rrdcached have stopped and the configuration
+is written, `migrate_php::hand_over` gives what the migration wrote as root to the service user the
+same way, changing the owner of the descriptor it opened, so a link the service user puts in a
+directory of its own leads it nowhere. The inventory below each store, rrdcached's socket, and
+`--output` are still opened by path. Text of the service user's choosing that reaches root's
+terminal, such as a refused file name, a Redis reply in an error, or rrdcached's messages, goes
+through `imedge_app::text::printable`, which writes out every control character but a newline
+and a tab. The configuration is the exception: TOML keeps the C1 controls as they are, and
+escaping them would change a literal string, so the README has it written to `--output`, not to
+root's terminal. The migration reads and checks everything first and writes only then, so a
+failed run leaves nothing a rerun trips over; it writes none of the PHP node's files, so
+`packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a node back by
+installing again the PHP packages the switch recorded, moving the Rust node's own files aside, and
+starting the PHP node again. The package list, the list
+of the metric stores, and the files moved aside live in `/var/lib/imedge-rollback`, a directory of
+root's alone: root installs what the list names, so the script refuses a list that the service user
+could have written, and a name other than `imedge-<lower-case letters, digits, and hyphens>`.
 
 `imedge-shadow-compare`, a program of the PHP-hub adapter because it names the hub's tables, holds
 the rows the hub wrote for the targets of a PHP and a Rust edge node, paired by address, and the

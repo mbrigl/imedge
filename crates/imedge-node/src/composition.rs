@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use imedge_adapter_compat::CompatRpc;
-use imedge_adapter_rrd::{RrdMetricStores, Rrdtool};
+use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, RunAs};
 use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
@@ -135,7 +135,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let identities = Identities::new(config.target_identities());
     let inventory = Inventory::new(state.clone(), identities.clone()).checking_health(&scenarios);
     let inventory = Arc::new(inventory.map_err(NodeError::StateStore)?);
-    let stores = Arc::new(open_metric_stores(config)?);
+    let stores = Arc::new(open_metric_stores(config, None)?);
     // The peer links' methods hold the stores beyond this function, so their rrdcached is
     // stopped here, on every way out, not when the last of them is dropped.
     let _rrdcached = StopsRrdcached(&stores);
@@ -556,8 +556,12 @@ fn node_info(config: &Config, listening: Vec<String>) -> NodeInfo {
     }
 }
 
-/// The metric stores of the configuration, each with its rrdcached started.
-pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, NodeError> {
+/// The metric stores of the configuration, each with its rrdcached started, as the user
+/// `rrdcached_as` where given.
+pub(crate) fn open_metric_stores(
+    config: &Config,
+    rrdcached_as: Option<RunAs>,
+) -> Result<RrdMetricStores, NodeError> {
     let entries = config
         .metric_store_entries()
         .map_err(NodeError::MetricStores)?;
@@ -572,7 +576,7 @@ pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, Nod
         .collect();
     let settings = imedge_adapter_rrd::Settings {
         rrdcached: Some(config.rrd.rrdcached.clone()),
-        rrdcached_as: None,
+        rrdcached_as,
         rrdtool: Rrdtool {
             program: config.rrd.rrdtool.clone(),
             locale: config.rrd.locale.clone(),

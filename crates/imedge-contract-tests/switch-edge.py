@@ -339,6 +339,10 @@ def switch(bench, hub, binary, workdir, change=False, named=False):
         [binary, "migrate-php", "--home", bench.home, "--env-file", env_file,
          "--peer", f"{hub.listener}={hub_uuid}", "--output", config,
          *hub_position,
+         # The harness's user and group stand in for the service user `imedge`, which gets
+         # what the migration writes.
+         "--owner", subprocess.run(["id", "-un"], capture_output=True, text=True,
+                                   check=True).stdout.strip(),
          "--group", subprocess.run(["id", "-gn"], capture_output=True, text=True,
                                    check=True).stdout.strip()],
         capture_output=True, text=True)

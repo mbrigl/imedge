@@ -224,7 +224,9 @@ metric store of its own, and a daily comparison holds both against each other:
    `valkey` instead of `redis`; mark the package that provides the server there, and pass
    `--redis-server /usr/bin/valkey-server` to the migration where no `redis-server` is on the
    `PATH`. `imedge migrate-php` checks for `redis-server`, or for the
-   program `--redis-server` names, before it writes anything.
+   program `--redis-server` names, before it writes anything. The migration and the node start
+   `redis-server` and rrdcached through `setsid` of util-linux (`/usr/bin/setsid` or
+   `/bin/setsid`), which every distribution this runbook names installs; without it they refuse.
 3. Let the hub catch up: the Rust node's change stream starts above the last position the hub
    stored for the node, and an entry of the PHP node above it never reaches the hub. Compare the
    PHP node's last position, `last-generated-id` of
@@ -256,8 +258,10 @@ metric store of its own, and a daily comparison holds both against each other:
    with it, and install the Rust node ([Installing the node](#installing-the-node)). The PHP
    node's files under `/var/lib/imedge` and its metric stores stay.
 6. Migrate: `imedge migrate-php --peer <hub address>=<hub UUID> --hub-position <position>
-   --output /etc/imedge/node.toml`, one `--peer` for each address the PHP node connects to. The
-   migration needs the position the hub stored for the node, one of two ways:
+   --output /etc/imedge/node.toml`, one `--peer` for each address the PHP node connects to. Keep
+   `--output`: without it the configuration goes to standard output, and TOML leaves the C1
+   controls (U+0080 to U+009F) as they are in a name or path `imedge` chose, where root's terminal
+   may act on them. The migration needs the position the hub stored for the node, one of two ways:
    - `--hub-position`: the hub's position of step 3, read again at the hub now that the PHP node
      has stopped; the hub reads nothing more of a stopped node, so the value is exact.
    - `--hub-mysql-option=--defaults-file=/etc/imedge/compare.cnf` in its place: the migration
@@ -275,9 +279,42 @@ metric store of its own, and a daily comparison holds both against each other:
    stream above the higher of the hub's position and the PHP node's last one, warning where that
    lies more than a minute ahead of the clock. Once running, the node warns in the journal when its
    hub asks from below that position, as after `--force`: the hub misses the entries in between. It
-   runs as root and starts each store's rrdcached, so then
-   `chown -R imedge:imedge /var/lib/imedge/pki /var/lib/imedge/state.redb`, and for each store
-   its `imedge-rrd-inventory.jsonl` and `rrdcached/journal`.
+   runs as root in directories the user `imedge` owns, which could put a link there to a file or
+   directory of root's while the migration runs. So the migration opens each directory on the way
+   from `/` without following a link or a `..`:
+   - where it reads a file of the PHP node: its configuration, certificate, key, and CA, the
+     directory of trusted CAs, and the Redis dumps. It refuses a link, an entry that is no regular
+     file, and a file with a second hard link, before it writes anything. It loads a copy of each
+     dump, of at most 1 GiB, into a `redis-server` that runs as `imedge` with
+     `--sanitize-dump-payload yes` (Redis 6.2 or later), and it refuses a store's map that names
+     an RRD file other than `<two hex digits>/<32 hex digits>.rrd` below the data directory.
+     `redis-server` and each store's rrdcached run in a session of their own, without the
+     terminal of the migration, with no environment but `PATH`, and with no descriptor of the
+     terminal, so that `imedge` cannot type into root's shell through them.
+   - where it writes a file: the key, certificate, and CA, and the state store. A link there refuses
+     the migration before it writes anything.
+   - where each store's rrdcached works. It starts rrdcached as `imedge`, so that its journal,
+     socket, and RRD files are `imedge`'s, made with that user's rights alone. It makes
+     `rrdcached`, `rrdcached/data`, and `rrdcached/journal` where they are missing and gives them
+     to `imedge` first. It refuses a link in place of one of them, a store or rrdcached directory
+     `imedge` cannot write to, and a directory on the way that `imedge` cannot enter, before it
+     writes anything.
+
+   Last, it gives what it wrote as root to the service user and its group, `imedge` (`--owner`,
+   `--group`, by name or number): the directory `pki` where it made it, the key, certificate, and
+   CA, the state store, and each store's `imedge-rrd-inventory.jsonl`. A directory it made further
+   out on the way to `pki` stays root's, of mode 0755. So no `chown -R` by hand is due. There it
+   refuses a link, a file with a second hard link, and an entry owned by another user than root or
+   `imedge`, gives the rest, and fails naming each one it refused; the node is migrated, but find
+   out who put that in place before step 7. What it still opens by path: each
+   store's inventory, whose directory it checks just before (a link swapped onto the way in between
+   is followed), the sockets of rrdcached and `redis-server`, which it connects to, and `--output`
+   and the environment files, which are root's.
+
+   A link anywhere on these paths stops the migration, a link an administrator made too, such as
+   `/var/lib/imedge` linked to `/data/imedge`, or a store on a linked mount. Name the real paths
+   instead: the home directory with `--home`, `pki` with `--pki`, and each store as the PHP node
+   lists it under `registered-metric-stores` in `.imedge/feature/metrics.json`.
 7. Start the node: `systemctl enable --now imedge`.
 
 **3. Check the switch.** At the hub, `datanode.db_stream_position` of the node moves on and

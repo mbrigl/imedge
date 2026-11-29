@@ -15,6 +15,7 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -284,9 +285,16 @@ fn migrate(node: &PhpNode, extra: &[&str]) -> std::process::Output {
 }
 
 /// Migrates `node` with `args`, which say themselves how the migration learns the hub's
-/// position.
+/// position. The test's user and its group stand in for the service user `imedge` and its group,
+/// which the test cannot give a file to; `args` may name another group.
 fn migrate_naming(node: &PhpNode, args: &[&str]) -> std::process::Output {
     let (group, _) = common::own_group(&node.dir);
+    let (user, _) = common::own_user(&node.dir);
+    let group = if args.contains(&"--group") {
+        Vec::new()
+    } else {
+        vec!["--group", &group]
+    };
     Command::new(env!("CARGO_BIN_EXE_imedge"))
         .arg("migrate-php")
         .arg("--home")
@@ -295,10 +303,328 @@ fn migrate_naming(node: &PhpNode, args: &[&str]) -> std::process::Output {
         .arg(node.dir.join("sysconfig"))
         .arg("--output")
         .arg(node.dir.join("node.toml"))
-        .args(["--group", &group])
+        .args(["--owner", &user])
+        .args(group)
         .args(args)
         .output()
         .unwrap()
+}
+
+/// What the migration writes as root and gives to the service user, by default paths.
+fn handed(node: &PhpNode) -> Vec<PathBuf> {
+    vec![
+        node.home.join("pki"),
+        node.home.join("pki/ca.pem"),
+        node.home.join("pki/node.pem"),
+        node.home.join("pki/node.key"),
+        node.home.join("state.redb"),
+        node.store.join("imedge-rrd-inventory.jsonl"),
+    ]
+}
+
+// The review of 2026-11-29: the runbook had root run chown -R on files in directories of the
+// service user, which could swap a directory for a link and so get a directory of root's. The
+// migration gives what it wrote to the service user itself, here a group of the test's user
+// other than its own where it has one, since only root can give a file to another user.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn the_migration_gives_what_it_wrote_to_the_service_user() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let node = php_node(
+        "owners",
+        StreamPosition {
+            ms: now_ms(),
+            seq: 0,
+        },
+    );
+    let (group, gid) = common::other_group(&node.dir).unwrap_or_else(|| {
+        eprintln!("the test's user has a single group: the owners it sets cannot be seen");
+        common::own_group(&node.dir)
+    });
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let output = migrate(&node, &["--peer", &peer, "--group", &group]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let handed = handed(&node);
+    assert!(
+        stderr.contains(&format!(
+            "{} files and directories the migration wrote",
+            handed.len()
+        )),
+        "{stderr}"
+    );
+    for path in &handed {
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        assert_eq!(meta.gid(), gid, "{}", path.display());
+    }
+    // The journal the PHP node's store lacked is made for its rrdcached, and given to the
+    // service user before rrdcached starts in it.
+    let journal = Layout::of_store(&node.store).journal();
+    assert_eq!(std::fs::metadata(&journal).unwrap().gid(), gid);
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// The review of 2026-11-29: the service user swaps a directory of its own for a link to one it
+// does not own, as it could while the migration runs. Here a store's journal, in which the
+// migration's rrdcached would replay and write, and whose files root's chown -R of the runbook
+// would have given to the service user. rrdcached itself follows such a link (rrdcached(1) on
+// -B: "This does NOT detect symbolic links"), so the migration refuses it before it starts
+// rrdcached or writes anything, and leaves what the link names as it was.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_link_in_place_of_a_directory_of_rrdcached_is_refused_before_anything_is_written() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let node = php_node(
+        "owners-link",
+        StreamPosition {
+            ms: now_ms(),
+            seq: 0,
+        },
+    );
+    let elsewhere = node.dir.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("journal")).unwrap();
+    std::fs::write(elsewhere.join("journal/rrd.journal.1"), "").unwrap();
+    let before = files(&elsewhere);
+    let journal = Layout::of_store(&node.store).journal();
+    let _ = std::fs::remove_dir_all(&journal);
+    std::os::unix::fs::symlink(elsewhere.join("journal"), &journal).unwrap();
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let output = migrate(&node, &["--peer", &peer]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{} is a symbolic link", journal.display())),
+        "{stderr}"
+    );
+    assert!(!node.dir.join("node.toml").exists());
+    for path in handed(&node) {
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    assert_eq!(
+        files(&elsewhere),
+        before,
+        "rrdcached wrote through the link"
+    );
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// The re-review of 2026-11-29, finding 1: root read the PHP node's key by its path, following a
+// link, and the hand-over then gave the copy to the service user, which could so read any file
+// of root's, such as /etc/shadow. A link in place of the key, the certificate, a CA, the
+// directory of trusted CAs, or the Redis dump refuses the migration before anything is written,
+// and nothing of the linked file is copied.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_link_in_place_of_a_file_of_the_php_node_is_refused_and_nothing_is_copied() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    for (case, planted) in [
+        ("key", format!(".imedge/ssl/private/{NODE}.pem")),
+        ("certificate", format!(".imedge/ssl/certs/{NODE}.pem")),
+        ("ca", "IMEdge__CA-0123.pem".to_owned()),
+        ("trust", ".imedge/trust".to_owned()),
+        ("dump", "redis/dump.rdb".to_owned()),
+    ] {
+        let node = php_node(
+            &format!("read-link-{case}"),
+            StreamPosition {
+                ms: now_ms(),
+                seq: 0,
+            },
+        );
+        let link = if case == "ca" {
+            node.home.join(".imedge/trust").join(&planted)
+        } else {
+            node.home.join(&planted)
+        };
+        // The secret stands where the service user cannot write, as /etc/shadow would.
+        let secret = node.dir.join("secret");
+        std::fs::create_dir_all(&secret).unwrap();
+        let target = if case == "trust" {
+            std::fs::write(secret.join("IMEdge__CA-0123.pem"), "SECRET of root").unwrap();
+            secret.clone()
+        } else {
+            std::fs::write(secret.join("shadow"), "SECRET of root").unwrap();
+            secret.join("shadow")
+        };
+        if case == "trust" {
+            std::fs::remove_dir_all(&link).unwrap();
+        } else {
+            std::fs::remove_file(&link).unwrap();
+        }
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let output = migrate(&node, &["--peer", &peer]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{case}: {stderr}");
+        // A link among the trusted CAs is passed over, as the PHP node's c_rehash adds links
+        // by hash, so the PHP node then trusts no CA the migration reads.
+        let refusal = if case == "ca" {
+            "the PHP node trusts 0 CAs".to_owned()
+        } else {
+            format!("{} is a symbolic link", link.display())
+        };
+        assert!(stderr.contains(&refusal), "{case}: {stderr}");
+        assert!(!node.dir.join("node.toml").exists(), "{case}");
+        for path in handed(&node) {
+            assert!(!path.exists(), "{case}: {} was written", path.display());
+        }
+        std::fs::remove_dir_all(&node.dir).unwrap();
+    }
+}
+
+// The review of 2026-11-29 (review 3), finding 2: the service user writes the store's map, and
+// root's migration asked whether each file it names exists, so a name such as `/etc/shadow` or
+// `../x.rrd` would tell it about a file of root's through the inventory it gets. The migration
+// refuses such a map before it writes anything.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_map_that_names_a_file_out_of_the_store_is_refused_before_anything_is_written() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    for (case, name) in [("absolute", "/etc/shadow"), ("parent", "../x.rrd")] {
+        let node = php_node(
+            &format!("map-{case}"),
+            StreamPosition {
+                ms: now_ms(),
+                seq: 0,
+            },
+        );
+        let instance = format!(r#"["{TARGET}","if_traffic","2",[]]"#);
+        let file = format!(
+            r#"{{"uuid":"{PHP_FILE}","filename":"{name}","dsNames":["ifInOctets","ifOutOctets"],"dsMap":{{}}}}"#
+        );
+        dump(&node.store, &[&["HSET", "ci", &instance, &file]]);
+        let output = migrate(&node, &["--peer", &peer]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{case}: {stderr}");
+        assert!(
+            stderr.contains(&format!("names the RRD file '{name}'")),
+            "{case}: {stderr}"
+        );
+        assert!(!node.dir.join("node.toml").exists(), "{case}");
+        for path in handed(&node) {
+            assert!(!path.exists(), "{case}: {} was written", path.display());
+        }
+        std::fs::remove_dir_all(&node.dir).unwrap();
+    }
+}
+
+// Review 5 of 2026-11-29, should-fix 1: the service user writes the store's map, and the
+// migration prints a refused file name on root's terminal. An escape sequence in it, such as one
+// that clears the screen or rewrites the line, is printed written out, not passed on.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_refused_name_reaches_the_terminal_without_its_control_characters() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let node = php_node(
+        "map-escape",
+        StreamPosition {
+            ms: now_ms(),
+            seq: 0,
+        },
+    );
+    let instance = format!(r#"["{TARGET}","if_traffic","2",[]]"#);
+    let file = format!(
+        r#"{{"uuid":"{PHP_FILE}","filename":"\u001b[2J\u001b]52;c;eA==\u0007\rdone \u009b2J","dsNames":["ifInOctets","ifOutOctets"],"dsMap":{{}}}}"#
+    );
+    dump(&node.store, &[&["HSET", "ci", &instance, &file]]);
+    let output = migrate(&node, &["--peer", &peer]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output
+            .stderr
+            .iter()
+            .any(|b| matches!(b, 0x1b | 0x07 | b'\r')),
+        "{stderr:?}"
+    );
+    assert!(!stderr.contains('\u{9b}'), "{stderr:?}");
+    assert!(
+        stderr.contains(r"'\x1b[2J\x1b]52;c;eA==\x07\x0ddone \x9b2J'"),
+        "{stderr}"
+    );
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// The review of 2026-11-29, finding 2: the migration writes as root into directories of the
+// service user, which could put a link in place of the directory of the node's key and
+// certificate, or a dangling link in place of the state store; root would then write where the
+// link leads, such as a directory of trusted CAs. The migration follows neither: it refuses
+// before it writes anything, and creates nothing where the links lead.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_link_where_the_migration_writes_is_refused_before_anything_is_written() {
+    if !available() {
+        return;
+    }
+    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
+        return;
+    }
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    for planted in ["pki", "state.redb"] {
+        let node = php_node(
+            &format!("write-link-{planted}"),
+            StreamPosition {
+                ms: now_ms(),
+                seq: 0,
+            },
+        );
+        let elsewhere = node.dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let link = node.home.join(planted);
+        let target = if planted == "pki" {
+            elsewhere.clone()
+        } else {
+            elsewhere.join("state.redb")
+        };
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let output = migrate(&node, &["--peer", &peer]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{planted}: {stderr}");
+        assert!(
+            stderr.contains(&link.display().to_string()),
+            "{planted}: {stderr}"
+        );
+        assert!(
+            files(&elsewhere).is_empty() && !target.join("ca.pem").exists(),
+            "{planted}: written through the link"
+        );
+        assert!(!node.dir.join("node.toml").exists(), "{planted}");
+        for path in [node.home.join("state.redb"), node.home.join("pki/ca.pem")] {
+            assert!(
+                path == link || std::fs::metadata(&path).is_err(),
+                "{planted}: {} was written",
+                path.display()
+            );
+        }
+        std::fs::remove_dir_all(&node.dir).unwrap();
+    }
 }
 
 // Verifies: OPS-edges-switch-one-by-one, API-mixed-operation-compatible

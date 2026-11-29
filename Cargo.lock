@@ -634,6 +634,7 @@ dependencies = [
  "imedge-contract-tests",
  "imedge-domain",
  "imedge-wire",
+ "nix",
  "rustls",
  "serde",
  "serde_json",

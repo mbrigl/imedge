@@ -409,6 +409,90 @@ fn a_relative_metric_store_directory_is_refused() {
     );
 }
 
+// The review of 2026-11-29: the service user writes the list of its metric stores, and root
+// migrates them. A '..' after a link it swaps for a directory meanwhile would lead the migration
+// out of the store, so the import refuses one, here in a path that names the store itself.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_metric_store_directory_with_a_parent_step_is_refused() {
+    let fixture = php_node("parent-store");
+    let store = fixture.store_dir();
+    std::fs::create_dir_all(store.join("a/b")).unwrap();
+    let dotted = store.join("a/b/../..");
+    write_json(
+        &fixture.dir.join("home/.imedge/feature/metrics.json"),
+        &json!({ "registered-metric-stores": [dotted.to_str().unwrap()] }),
+    );
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("home/.imedge/feature/metrics.json") && stderr.contains("'..'"),
+        "{stderr}"
+    );
+}
+
+// The re-review of 2026-11-29, finding 1: root imports a configuration the service user owns,
+// and the configuration file the import writes is readable by the service user's group. A link
+// the service user puts in place of a file of its configuration, or of a directory on the way,
+// to a file of root's would carry that file's fields into it. The import follows neither.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_link_in_place_of_a_configuration_file_is_refused() {
+    let fixture = php_node("linked-feature");
+    let secret = fixture.dir.join("secret");
+    write_json(&secret.join("root.json"), &json!({ "password": "of root" }));
+    let feature = fixture.dir.join("home/.imedge/feature/stolen.json");
+    std::os::unix::fs::symlink(secret.join("root.json"), &feature).unwrap();
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{} is a symbolic link", feature.display())),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("of root"));
+
+    let fixture = php_node("linked-dir");
+    let config = fixture.dir.join("home/.imedge/feature");
+    std::fs::rename(&config, fixture.dir.join("moved")).unwrap();
+    std::os::unix::fs::symlink(fixture.dir.join("moved"), &config).unwrap();
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{} is a symbolic link", config.display())),
+        "{stderr}"
+    );
+}
+
+// Every input from outside names its bound (docs/CONVENTIONS.md): the service user writes the
+// configuration, which root reads whole; a file of CONFIG_AT_MOST bytes is read, one byte more
+// refused.
+// Verifies: OPS-edges-switch-one-by-one
+#[test]
+fn a_configuration_file_is_read_up_to_its_bound() {
+    let at_most = usize::try_from(imedge_node::import_php::CONFIG_AT_MOST).unwrap();
+    let fixture = php_node("bound");
+    let path = fixture.dir.join("home/.imedge/feature/notes.json");
+    let padded = |size: usize| {
+        let text = "{\"note\": \"\"}";
+        format!("{}{}", text, " ".repeat(size - text.len()))
+    };
+    std::fs::write(&path, padded(at_most)).unwrap();
+    let output = import(&fixture, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::write(&path, padded(at_most + 1)).unwrap();
+    let output = import(&fixture, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("more than"), "{stderr}");
+}
+
 #[test]
 fn the_role_may_be_given() {
     let fixture = php_node("role");
