@@ -19,10 +19,10 @@
 //! in capacity, since their buffers grow by doubling. These leave a server of the service user a
 //! way to slow or burden the migration, not more.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the directories `ssl/` and `trust/` of the
+//! Mirrors im-edge/node@65f829b: the directories `ssl/` and `trust/` of the
 //! node's configuration directory, the directory and dump of its Redis, and the name of its change
 //! stream.
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the hash `ci` of a metric
+//! Mirrors im-edge/metrics-feature@46e7280: the hash `ci` of a metric
 //! store's Redis, from measured instance to file, data source names, and their aliases.
 
 use std::ffi::OsString;

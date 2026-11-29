@@ -11,8 +11,8 @@
 # of the comparison with them. Three cases of its own follow: the arguments the check refuses, and
 # this repository's own description.
 #
-# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the stand-in's layout of schema/, the full schema file, the numbered migrations, and the version record
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the stand-in's scenario file data/scenarios.json and the scheduler's list of scenarios
+# Mirrors im-edge/inventory-feature@5701d2b: the stand-in's layout of schema/, the full schema file, the numbered migrations, and the version record
+# Mirrors im-edge/snmp-feature@e264775: the stand-in's scenario file data/scenarios.json and the scheduler's list of scenarios
 #
 # Inputs: scripts/check-php-hub-schema.sh scripts/lib/ scripts/fixtures/check-php-hub-schema.txt schema/php-hub/ docs/reference/README.md
 #

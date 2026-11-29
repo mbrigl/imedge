@@ -21,10 +21,10 @@ pub const DEFAULT_PATH: &str = "/etc/imedge/node.toml";
 
 /// The local socket of today, which Icinga Web 2 connects to.
 ///
-/// LICENSE-PENDING(im-edge/node@65f829b): interface — the socket path of the PHP node's package.
+/// Mirrors im-edge/node@65f829b: the socket path of the PHP node's package.
 pub const DEFAULT_SOCKET: &str = "/run/imedge/node.sock";
 
-/// LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the feature that holds the
+/// Mirrors im-edge/inventory-feature@5701d2b: the feature that holds the
 /// credentials of the central database.
 ///
 /// The PHP features whose settings belong to a hub: the inventory feature holds the credentials of
@@ -298,7 +298,7 @@ pub struct BenchSection {
 
 /// The scenarios the scheduler of the PHP node runs.
 ///
-/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the scenarios the PHP scheduler runs.
+/// Mirrors im-edge/snmp-feature@e264775: the scenarios the PHP scheduler runs.
 #[cfg(feature = "bench")]
 fn default_bench_scenarios() -> Vec<String> {
     [
@@ -537,7 +537,7 @@ impl Config {
     /// The metric store the measurements of the node go to: the one the setting `metricStore`
     /// of the snmp feature names, as on the PHP node, or else the only one.
     ///
-    /// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the setting metricStore.
+    /// Mirrors im-edge/snmp-feature@e264775: the setting metricStore.
     pub fn measurement_store(&self, stores: &[MetricStoreEntry]) -> Option<Uuid> {
         match self.named_measurement_store() {
             Some(path) => stores.iter().find(|s| s.path == path).map(|s| s.uuid),

@@ -22,13 +22,13 @@ words and structure; it copies no file of the PHP repositories. The messages of 
 link are in
 `crates/imedge-contract-tests/cases/peer-link.json`.
 
-LICENSE-PENDING(im-edge/node@65f829b): interface — the netstring framing, the JSON-RPC messages,
+Mirrors im-edge/node@65f829b: the netstring framing, the JSON-RPC messages,
 the connection set-up, the routing messages, the peer types, and the change stream answer
 
-LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's calls to a node over a
+Mirrors im-edge/inventory-feature@5701d2b: the hub's calls to a node over a
 peer link, their order and timing
 
-LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the forms of the credentials and
+Mirrors im-edge/snmp-feature@e264775: the forms of the credentials and
 targets the hub sends
 
 ## Framing

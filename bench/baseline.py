@@ -20,10 +20,10 @@ Container as processes (OPS-rust-devcontainer-image §3, §5):
 5. derives each figure of Q-1 with the resource that limited it (`bench/analysis.py`).
 """
 
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the home directory layout, IMEDGE_SOCKET, the worker binary path, and the node.* methods
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the snmp.* methods, the credential and target formats, the metricStore setting, the scheduled scenarios and their intervals, and the discovery seed format and pacing
-# LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — metrics.createStore, the store named snmp, and the rrdcached socket of a store
-# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the dsn settings, the central schema and its migration record, and the entries of the db-stream ingest
+# Mirrors im-edge/node@65f829b: the home directory layout, IMEDGE_SOCKET, the worker binary path, and the node.* methods
+# Mirrors im-edge/snmp-feature@e264775: the snmp.* methods, the credential and target formats, the metricStore setting, the scheduled scenarios and their intervals, and the discovery seed format and pacing
+# Mirrors im-edge/metrics-feature@46e7280: metrics.createStore, the store named snmp, and the rrdcached socket of a store
+# Mirrors im-edge/inventory-feature@5701d2b: the dsn settings, the central schema and its migration record, and the entries of the db-stream ingest
 
 import argparse
 import bisect

@@ -22,7 +22,11 @@
 #   4. the program /usr/bin/imedge; on the dnf family alone the comparison of the shadow operation
 #      /usr/bin/imedge-shadow-compare and the rollback /usr/sbin/imedge-rollback-php, since the
 #      switch from a PHP node, its rollback, and the comparison run there alone, where the PHP
-#      node's packages exist;
+#      node's packages exist; with them, on every family, the licence of the repository and its
+#      third-party notices, /usr/share/doc/imedge/LICENSE and THIRD-PARTY-NOTICES.md, which the
+#      MIT License asks to come with copies of the work; Debian and Ubuntu keep a program's
+#      licence in /usr/share/doc/<name>, RHEL and SUSE under /usr/share/licenses, which Debian and
+#      Ubuntu do not use, while all of them keep a program's documents under /usr/share/doc;
 #   5. the unit /usr/lib/systemd/system/imedge.service and the tmpfiles entry
 #      /usr/lib/tmpfiles.d/imedge.conf, at the paths of the PHP node's package, which systemd
 #      reads on every named distribution; an operator's change goes to /etc by 'systemctl edit
@@ -113,8 +117,10 @@ fi
 # 3. The directory of the configuration.
 [[ -d "$dest/etc/imedge" ]] || install -d -m 0755 "$dest/etc/imedge"
 
-# 4. The programs.
+# 4. The programs, and the licence that comes with them.
 install -D -m 0755 "$release/imedge" "$dest/usr/bin/imedge"
+install -D -m 0644 "$here/../LICENSE" "$dest/usr/share/doc/imedge/LICENSE"
+install -D -m 0644 "$here/../THIRD-PARTY-NOTICES.md" "$dest/usr/share/doc/imedge/THIRD-PARTY-NOTICES.md"
 if [[ "$family" == dnf ]]; then
   install -D -m 0755 "$release/imedge-shadow-compare" "$dest/usr/bin/imedge-shadow-compare"
   install -D -m 0755 "$here/imedge-rollback-php.sh" "$dest/usr/sbin/imedge-rollback-php"

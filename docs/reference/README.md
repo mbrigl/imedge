@@ -38,3 +38,23 @@ is work to catch up on.
 
 The German documents list further repositories and the files the analysis relied on, with
 permalinks.
+
+## Licences of the PHP project
+
+What the repositories above are licensed under, checked on 2026-11-29 through the GitHub API
+(`gh api repos/im-edge/<repo>/license`), the repositories' files, and the clones of the analysed
+commits.
+
+| Repository | Licence | Source |
+| --- | --- | --- |
+| node | MIT | The maintainer settled it on 2026-11-29; `packaging/rh.spec` declares `License: MIT`; no licence file |
+| snmp-feature | MIT | The maintainer settled it on 2026-11-29; `packaging/rh.spec` declares `License: MIT`; no licence file |
+| metrics-feature | MIT | The maintainer settled it on 2026-11-29; `packaging/rh.spec` declares `License: MIT`; no licence file |
+| inventory-feature | MIT | The maintainer settled it on 2026-11-29; `packaging/rh.spec` declares `License: MIT`; no licence file |
+| tcp-feature | MIT | The maintainer settled it on 2026-11-29; `packaging/rh.spec` declares `License: MIT`; no licence file |
+| snmp, snmp-engine, redis-tables, jsonrpc, distance-router, icingaweb2-module-imedge, web-rpc | MIT | `LICENSE`, with its own copyright line |
+
+The five repositories the maintainer settled carry no copyright line: neither a licence file, nor
+`composer.json`, nor a source file names a holder.
+[`THIRD-PARTY-NOTICES.md`](../../THIRD-PARTY-NOTICES.md) carries their licence text and names the
+holder as "the copyright holders" of those repositories.

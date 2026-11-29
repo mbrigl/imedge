@@ -17,7 +17,9 @@
 #      container starts with the empty range '1 0' of Debian and Ubuntu, so that install.sh
 #      writes the file on each distribution;
 #   6. 'imedge --version' runs;
-#   7. 'imedge init' as the service user writes a configuration, into its home.
+#   7. 'imedge init' as the service user writes a configuration, into its home;
+#   8. the licence and the third-party notices lie beside the programs, in /usr/share/doc/imedge,
+#      as the repository holds them, mode 0644.
 #
 # It changes the system it runs on, so it runs only where it is told to:
 #   --image <image>  on the runner of the install job of CI: starts a container of that image
@@ -148,4 +150,14 @@ grep -qx '\[node\]' "$config" || fail "imedge init wrote no section [node] to $c
 [[ "$(stat -c '%u' "$config")" == "$uid" ]] || fail "$config is not the service user's"
 rm -f "$config"
 
-echo "The installation passed: the unit, the tmpfiles entry, the ICMP range, imedge --version, and imedge init as imedge."
+# 8. The licence that comes with the programs.
+echo "==> /usr/share/doc/imedge"
+for file in LICENSE THIRD-PARTY-NOTICES.md; do
+  installed="$dest/usr/share/doc/imedge/$file"
+  # Compared by bash, since cmp of diffutils is not in every image.
+  [[ -f "$installed" && "$(< "$installed")" == "$(< "$ROOT/$file")" ]] \
+    || fail "install.sh did not install $file as $installed"
+  [[ "$(stat -c '%a' "$installed")" == 644 ]] || fail "$installed is not of mode 0644"
+done
+
+echo "The installation passed: the unit, the tmpfiles entry, the ICMP range, imedge --version, imedge init as imedge, and the licence."

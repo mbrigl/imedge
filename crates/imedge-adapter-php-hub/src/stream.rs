@@ -3,7 +3,7 @@
 //! node's change stream through the translation, as `schema/php-hub/mesh-protocol.md` describes
 //! it under *The change stream answer*.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::streamDbChanges`, its answer of
+//! Mirrors im-edge/node@65f829b: `NodeApi::streamDbChanges`, its answer of
 //! Redis's `XREAD COUNT 10000`, and its errors.
 // The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
 // is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,

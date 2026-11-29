@@ -9,7 +9,7 @@
 //! node, it asks only an address that is one of its targets, with that target's own credential,
 //! so that no caller has it send a stored credential elsewhere.
 //!
-//! LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the methods of the namespace `snmp`,
+//! Mirrors im-edge/snmp-feature@e264775: the methods of the namespace `snmp`,
 //! their parameters, the form of their answers and errors, and the names of the PHP node's
 //! scenarios, as the compatibility contract recorded them.
 

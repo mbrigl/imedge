@@ -65,8 +65,9 @@ None.
 - Negative / trade-offs: in MySQL mode the credentials stay in plain text in the central
   database, as Icinga Web 2 writes them.
 - Negative / trade-offs: in MySQL mode the hub follows the upstream schema and its quirks; code
-  that depends on it carries the marker of [`docs/CONVENTIONS.md`](../CONVENTIONS.md) while the
-  licence of `inventory-feature` is unsettled.
+  that depends on it names `inventory-feature` as its source, as
+  [`docs/CONVENTIONS.md`](../CONVENTIONS.md) says; that repository is MIT-licensed (the
+  maintainer, 2026-11-29).
 - Follow-ups: protected credential columns, should the upstream schema offer them.
 
 ## Enforcement

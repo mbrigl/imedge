@@ -5,7 +5,7 @@
 //! memory alone (Q-4). Only the node's own hubs, the peers of `[mesh.peers]`, may call them (the
 //! dispatcher's decision for ticket 12).
 //!
-//! LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the parameters of
+//! Mirrors im-edge/snmp-feature@e264775: the parameters of
 //! `SnmpApi::setCredentials` and `SnmpApi::setKnownTargets`, the serialization of
 //! `SnmpCredential` and `SnmpTarget`, and their protocol names.
 

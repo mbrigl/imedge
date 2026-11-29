@@ -3,7 +3,7 @@
 //! this adapter, and a test client built from `schema/php-hub/mesh-protocol.md` alone exchanges
 //! calls with a PHP node (ARC-php-hub-rows-in-adapter §3, API-mixed-operation-compatible §1).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the messages of a peer link of the PHP mesh.
+//! Mirrors im-edge/node@65f829b: the messages of a peer link of the PHP mesh.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;

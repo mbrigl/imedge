@@ -17,7 +17,7 @@
 //! Every rrdcached runs through util-linux `setsid`, without the node's terminal, with no
 //! environment but `PATH`, and with its messages passed on through a pipe.
 //!
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the directories and the options
+//! Mirrors im-edge/metrics-feature@46e7280: the directories and the options
 //! of the metric store's rrdcached.
 
 use std::fs;

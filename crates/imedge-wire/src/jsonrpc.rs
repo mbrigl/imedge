@@ -41,7 +41,7 @@ pub const ADDRESS_NOT_ALLOWED: i64 = -32006;
 /// the PHP hub read answers with, refuses -32603 (the maintainer, 2026-11-24;
 /// `docs/backlog/php-error-codes-on-the-wire.md`).
 ///
-/// LICENSE-PENDING(im-edge/node@65f829b): interface — the error code of a failed method.
+/// Mirrors im-edge/node@65f829b: the error code of a failed method.
 pub const METHOD_FAILED: i64 = 32603;
 /// Redis's error for a stream position it cannot read, which the PHP node passes on with
 /// [`METHOD_FAILED`].

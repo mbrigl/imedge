@@ -5,7 +5,7 @@
 //! a call needs the role of its namespace (SEC-mtls-node-identity-roles, Q-3,
 //! ARC-php-hub-rows-in-adapter §3, §4).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the certificates of the PHP node's CA.
+//! Mirrors im-edge/node@65f829b: the certificates of the PHP node's CA.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 

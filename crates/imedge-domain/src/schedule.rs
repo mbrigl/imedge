@@ -49,7 +49,7 @@ impl Schedule {
 /// times of the wall clock shifted by an offset of the scenario, each target in the slot a hash
 /// of the scenario's UUID and its own names.
 ///
-/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the slot count, the hash, and the
+/// Mirrors im-edge/snmp-feature@e264775: the slot count, the hash, and the
 /// offset of the PHP scheduler (`SnmpTargetSlots`, `SlotTracker`, `ConsistencyHelper`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spread {

@@ -1,13 +1,13 @@
-# LICENSE-PENDING
+# Cases of the compatibility contract
 
-LICENSE-PENDING(im-edge/node@65f829b): interface — the JSON-RPC requests and responses of the
+Mirrors im-edge/node@65f829b: the JSON-RPC requests and responses of the
 node's local socket.
-LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the requests and responses of the
+Mirrors im-edge/snmp-feature@e264775: the requests and responses of the
 `snmp.*` methods; for `snmp.getScenarioDefinitions` only the structure of a scenario definition,
 written by hand.
-LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the requests and responses of the
+Mirrors im-edge/metrics-feature@46e7280: the requests and responses of the
 `metrics.*`, `metricStore.*`, and `rrd.*` methods.
-LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the requests and responses of the
+Mirrors im-edge/inventory-feature@5701d2b: the requests and responses of the
 `inventory.*` methods.
 
 The responses were recorded on 2026-11-21 at a PHP node of these commits in the fixture that
@@ -22,11 +22,11 @@ them. No upstream file and no part of one is copied.
 
 `peer-link.json` holds the messages of a peer link between a PHP hub and a PHP edge node of these
 commits, recorded on 2026-11-22 by the relay of `../php-mesh.py --record`:
-LICENSE-PENDING(im-edge/node@65f829b): interface — the routing messages of a peer link and the
+Mirrors im-edge/node@65f829b: the routing messages of a peer link and the
 answers of `node.getName`, `node.getAvailableMethods`, and `node.streamDbChanges`.
-LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's calls to a node, their
+Mirrors im-edge/inventory-feature@5701d2b: the hub's calls to a node, their
 order, and their parameters.
-LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the forms of the credentials and targets
+Mirrors im-edge/snmp-feature@e264775: the forms of the credentials and targets
 of `snmp.setCredentials` and `snmp.setKnownTargets`, with the invented credentials of the fixture.
 The recording keeps the names of the node's methods without their descriptions and the first entry
 of a change stream answer, and puts variables where a value belongs to one run.
@@ -34,7 +34,10 @@ of a change stream answer, and puts variables where a value belongs to one run.
 `peer-link-refused-credential.json` holds the hub's credentials of that fixture with one the node
 cannot use, and the PHP edge node's answers to them, observed on 2026-11-26 in the Dev Container
 and written by hand without PHP's source locations:
-LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the answers of `snmp.setCredentials`
+Mirrors im-edge/snmp-feature@e264775: the answers of `snmp.setCredentials`
 and `snmp.setKnownTargets` to an SNMPv3 credential with a pass phrase under 8 characters.
-LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub sends `snmp.setKnownTargets`
+Mirrors im-edge/inventory-feature@5701d2b: the hub sends `snmp.setKnownTargets`
 only after an `snmp.setCredentials` that succeeded.
+
+The repositories of im-edge these files rest on are under the MIT License; their copyright notice
+and licence text stand in [`THIRD-PARTY-NOTICES.md`](../../../THIRD-PARTY-NOTICES.md).

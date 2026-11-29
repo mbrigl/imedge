@@ -7,7 +7,7 @@
 //! It runs the `mysql` client and `rrdtool` as programs, so it needs neither a library of MySQL
 //! nor one of rrdtool, and it only reads.
 //!
-//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the tables snmp_agent and
+//! Mirrors im-edge/inventory-feature@5701d2b: the tables snmp_agent and
 //! rrd_file of the central schema and the columns the comparison reads of them.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

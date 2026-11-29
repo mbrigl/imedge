@@ -3,7 +3,7 @@
 //! (the constraints of docs/SPECIFICATION.md), and the rollback script takes a switched edge node
 //! back to its PHP node (OPS-edges-switch-one-by-one §3).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — service name, user, and socket directory of the
+//! Mirrors im-edge/node@65f829b: service name, user, and socket directory of the
 //! PHP node's package.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

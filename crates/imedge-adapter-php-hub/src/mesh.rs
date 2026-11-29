@@ -3,7 +3,7 @@
 //! as `schema/php-hub/mesh-protocol.md` describes them. The framing and the JSON-RPC forms
 //! are shared code in `imedge-wire`.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the routing messages and the peer types of
+//! Mirrors im-edge/node@65f829b: the routing messages and the peer types of
 //! the PHP mesh, rebuilt from the description.
 
 use imedge_wire::jsonrpc::{Request, Response};

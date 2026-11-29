@@ -8,10 +8,10 @@
 //!
 //! It needs the PHP nodes of `php-mesh.py`, which prints the variables the test reads.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the `sign` command of the PHP node, its
+//! Mirrors im-edge/node@65f829b: the `sign` command of the PHP node, its
 //! control socket methods `node.connect` and the `target` of a request, and the calls of a peer
 //! link.
-//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the hub's first calls to a node.
+//! Mirrors im-edge/inventory-feature@5701d2b: the hub's first calls to a node.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 

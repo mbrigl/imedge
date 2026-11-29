@@ -1,10 +1,10 @@
 //! The import of the configuration of a PHP node into the TOML file.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the layout and field names of the PHP node's
+//! Mirrors im-edge/node@65f829b: the layout and field names of the PHP node's
 //! configuration and its environment files.
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the metric store file and the list
+//! Mirrors im-edge/metrics-feature@46e7280: the metric store file and the list
 //! of registered metric stores.
-//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the inventory feature holds the
+//! Mirrors im-edge/inventory-feature@5701d2b: the inventory feature holds the
 //! credentials of the central database.
 //!
 //! A PHP node keeps its configuration in the home directory of its user, `/var/lib/imedge`:

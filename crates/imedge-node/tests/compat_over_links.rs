@@ -5,7 +5,7 @@
 //! node, as the PHP hub passes them on (API-icinga-via-compat-adapter,
 //! ARC-php-hub-rows-in-adapter §3, SEC-mtls-node-identity-roles §4).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespaces `node`,
+//! Mirrors im-edge/node@65f829b: the methods of the namespaces `node`,
 //! `metrics`, `rrd`, and `metricStore`, the routing of a request by its target, and the worker
 //! processes a node names in its routing answer.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

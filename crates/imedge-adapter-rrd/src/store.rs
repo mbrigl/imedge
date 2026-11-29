@@ -34,7 +34,7 @@ const FILE_NAMESPACE: Uuid = Uuid::from_u128(0x5c1f_6a2e_8b3d_4e70_9a41_d2c8_0b7
 /// The statistics of a summary: the name, the consolidation function the file is read with,
 /// and the function of the values.
 ///
-/// LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the statistics `rrd.calculate`
+/// Mirrors im-edge/metrics-feature@46e7280: the statistics `rrd.calculate`
 /// answers and how each is computed.
 const STATISTICS: [(&str, &str, &str); 5] = [
     ("max", "MAX", "MAXIMUM"),

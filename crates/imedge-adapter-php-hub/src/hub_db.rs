@@ -2,7 +2,7 @@
 //! the migration of an edge node nor the comparison of the shadow operation needs a library of
 //! MySQL. It only reads.
 //!
-//! LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the table datanode of the
+//! Mirrors im-edge/inventory-feature@5701d2b: the table datanode of the
 //! central schema and its columns db_stream_position and db_stream_error.
 
 use std::process::Command;

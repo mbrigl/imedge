@@ -7,7 +7,7 @@
 //! the Rust node's own included, therefore lacks what the strict policy requires. The transition
 //! mode accepts such a certificate as the peer role alone.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the certificates of the PHP node's CA,
+//! Mirrors im-edge/node@65f829b: the certificates of the PHP node's CA,
 //! rebuilt from `schema/php-hub/mesh-protocol.md`.
 
 use imedge_app::peer::{

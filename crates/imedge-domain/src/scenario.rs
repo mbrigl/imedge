@@ -1023,7 +1023,7 @@ mod tests {
         assert!(Scenario::configured("icmp", "x", many, Duration::from_secs(3)).is_ok());
     }
 
-    // LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the timeout and retries of
+    // Mirrors im-edge/tcp-feature@c069774: the timeout and retries of
     // `tcp.check`, from running it: a refused port answers after 6 s, a silent address after 21 s.
     #[test]
     fn tcp_connects_as_the_php_node_does() {

@@ -5,8 +5,8 @@ the stream `snmp:result`, one entry per finished scenario execution with its dur
 interfaces of the PHP node only; a Rust node gets a driver of its own beside this one.
 """
 
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the control socket's JSON-RPC over netstrings and the process layout of the node
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the Redis stream snmp:result and the duration field of its entries
+# Mirrors im-edge/node@65f829b: the control socket's JSON-RPC over netstrings and the process layout of the node
+# Mirrors im-edge/snmp-feature@e264775: the Redis stream snmp:result and the duration field of its entries
 
 import json
 import os

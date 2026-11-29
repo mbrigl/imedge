@@ -10,7 +10,7 @@ ENTITY-MIB and ENTITY-SENSOR-MIB rows. Counters grow by the `numeric` variation 
 snmpsim, and sysLocation carries the clock of the simulator (`bench/snmpsim/clock.py`).
 """
 
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the object identifiers the scheduled scenarios read
+# Mirrors im-edge/snmp-feature@e264775: the object identifiers the scheduled scenarios read
 
 # Eight ports keep the RRD files of a target at 28 (three per port, one per sensor): the PHP node
 # creates its RRD files one at a time, and the ramp waits for them before it measures.

@@ -259,7 +259,8 @@ jobs:
   # Linux Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux, which have free images.
   # scripts/check-install.sh starts the container with the docker of the runner image and checks
   # the unit, the tmpfiles entry, the sysctl file that admits the group imedge to unprivileged
-  # ICMP sockets, imedge --version, and imedge init as the service user there.
+  # ICMP sockets, imedge --version, imedge init as the service user, and the licence in
+  # /usr/share/doc/imedge there.
   install:
     needs: build
     runs-on: ubuntu-latest

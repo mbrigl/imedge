@@ -14,7 +14,7 @@
 //! The tests need rrdcached and rrdtool on the `PATH`, which the Dev Container and CI install.
 //! Without them they check nothing and say so, but in CI (`CI` set) they fail.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods `node.getName`,
+//! Mirrors im-edge/node@65f829b: the methods `node.getName`,
 //! `metrics.getStores`, `node.streamDbChanges`, and `node.getDbStream` a hub calls on a node.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
@@ -62,7 +62,7 @@ const TARGET: &str = "192.0.2.1:161";
 /// The scenarios of the PHP scheduler that the recorded walk answers; they yield inventory records
 /// and measurements.
 ///
-/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the scenarios the PHP scheduler runs.
+/// Mirrors im-edge/snmp-feature@e264775: the scenarios the PHP scheduler runs.
 const SCENARIOS: [&str; 7] = [
     "system-info",
     "interface-config",
@@ -83,7 +83,7 @@ const MEASURED_FROM: i128 = 9_000_000_000_000;
 /// reaches the hub in that column of that table's rows alone
 /// (DAT-metrics-stay-local-sensor-excepted §7). A new one is a decision, which this list records.
 ///
-/// LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the column `sensor_value` of
+/// Mirrors im-edge/inventory-feature@5701d2b: the column `sensor_value` of
 /// the PHP hub's table `inventory_physical_entity_sensor`.
 const RECORDED_TOO: [(&str, &str, &str, &str); 1] = [(
     "entity_sensor",

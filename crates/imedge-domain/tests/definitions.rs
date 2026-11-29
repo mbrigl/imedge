@@ -331,7 +331,7 @@ fn a_join_a_label_a_flag_and_a_constant_are_checked() {
 /// `MetricDatatype` of `data/scenarios.json` of the snmp feature: a `COUNTER` is a counter, whose
 /// file holds `DERIVE` with a minimum of 0, so that a wrap or a reset reads as unknown.
 ///
-/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the metric types of the scenarios
+/// Mirrors im-edge/snmp-feature@e264775: the metric types of the scenarios
 /// interfaceTraffic, interfacePacket, interfaceError, bgp4Peers, and sensors
 const PHP_TYPES: &[(&str, MetricKind)] = &[
     ("interface-traffic", MetricKind::Counter),

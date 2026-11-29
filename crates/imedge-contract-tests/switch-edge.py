@@ -45,9 +45,9 @@ columns `VARYING` names, which differ for reasons of their own. The device stays
 Verifies: OPS-edges-switch-one-by-one, API-mixed-operation-compatible
 """
 
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the home directory of a PHP node, its Redis
+# Mirrors im-edge/node@65f829b: the home directory of a PHP node, its Redis
 # sockets, node.getUuid, and node.connect
-# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the rows of datanode, snmp_agent,
+# Mirrors im-edge/inventory-feature@5701d2b: the rows of datanode, snmp_agent,
 # and the tables of the hub the check reads
 
 import argparse

@@ -16,7 +16,7 @@
 //! JSON-RPC 2.0 once no PHP code reads its answers, with step 2 or REST (the maintainer,
 //! 2026-11-24; `docs/backlog/php-error-codes-on-the-wire.md`).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the routing of a request by its target and
+//! Mirrors im-edge/node@65f829b: the routing of a request by its target and
 //! the answer to an unknown target.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

@@ -560,9 +560,11 @@ golden path and the test pattern an agent copies from are named here.
   them; the README's *Installing the node* runs `install.sh`, which refuses a host of the PHP
   node's package, installs rrdtool by dnf, apt, or zypper and the unit and the tmpfiles entry at
   the paths of the PHP node's package under `/usr/lib` on every named distribution, and the
-  comparison and the rollback on the dnf family alone. Where `net.ipv4.ping_group_range` leaves
-  the group `imedge` out, it writes and applies `/etc/sysctl.d/60-imedge-ping.conf`, which widens
-  the range to the group, so the ICMP collector opens its unprivileged socket.
+  comparison and the rollback on the dnf family alone, and the repository's `LICENSE` and
+  `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one. Where
+  `net.ipv4.ping_group_range` leaves the group `imedge` out, it writes and applies
+  `/etc/sysctl.d/60-imedge-ping.conf`, which widens the range to the group, so the ICMP collector
+  opens its unprivileged socket.
   `scripts/check-install.sh` runs it in a container of each distribution in the install job of CI.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the readiness line of Redis 6 the node waits for
-# LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the rrdtool paths of the metrics feature's package
+# Mirrors im-edge/node@65f829b: the readiness line of Redis 6 the node waits for
+# Mirrors im-edge/metrics-feature@46e7280: the rrdtool paths of the metrics feature's package
 #
 # Prepares the Dev Container for the baseline benchmark of the PHP node (ticket 02-baseline).
 # The postCreateCommand runs it once; running it again changes nothing.

@@ -2,7 +2,7 @@
 //! each connection once established, without sending a byte (SEC-collectors-only-read). It
 //! delivers raw values; the scenario maps them (ARC-protocol-neutral-scenarios §2).
 //!
-//! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the attempts of the PHP
+//! Mirrors im-edge/tcp-feature@c069774: the attempts of the PHP
 //! `tcp.check`: a target is reachable when one of its attempts connects.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

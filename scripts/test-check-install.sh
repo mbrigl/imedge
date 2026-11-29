@@ -24,7 +24,7 @@
 # init that fails. Whether the real distributions accept the installation, the install job of CI
 # decides.
 #
-# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge.tmpfiles packaging/imedge-rollback-php.sh scripts/lib/
+# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge.tmpfiles packaging/imedge-rollback-php.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
 # Usage:
 #     scripts/test-check-install.sh
@@ -114,6 +114,8 @@ mode() { [[ "$(stat -c '%a' "$1/dest/$2")" == "$3" ]]; }
 # shellcheck disable=SC2317,SC2329 # run by check
 same() { cmp -s "$ROOT/packaging/$2" "$1/dest/$3"; }
 # shellcheck disable=SC2317,SC2329 # run by check
+copied() { cmp -s "$ROOT/$2" "$1/dest/$3"; }
+# shellcheck disable=SC2317,SC2329 # run by check
 absent() { [[ ! -e "$1/dest/$2" ]]; }
 # shellcheck disable=SC2317,SC2329 # run by check
 ping_range() { grep -qxF -- "net.ipv4.ping_group_range = $2" "$1/dest/etc/sysctl.d/60-imedge-ping.conf"; }
@@ -144,6 +146,10 @@ for manager in dnf apt-get zypper; do
   check "$manager: the home given to it" logged "$dir" "chown imedge:imedge $dir/dest/var/lib/imedge"
   check "$manager: /etc/imedge" mode "$dir" etc/imedge 755
   check "$manager: the program" mode "$dir" usr/bin/imedge 755
+  check "$manager: the licence beside it" copied "$dir" LICENSE usr/share/doc/imedge/LICENSE
+  check "$manager: the licence's mode" mode "$dir" usr/share/doc/imedge/LICENSE 644
+  check "$manager: the third-party notices" copied "$dir" THIRD-PARTY-NOTICES.md usr/share/doc/imedge/THIRD-PARTY-NOTICES.md
+  check "$manager: the notices' mode" mode "$dir" usr/share/doc/imedge/THIRD-PARTY-NOTICES.md 644
   check "$manager: the unit at the PHP package's path" same "$dir" imedge.service usr/lib/systemd/system/imedge.service
   check "$manager: the unit's mode" mode "$dir" usr/lib/systemd/system/imedge.service 644
   check "$manager: the tmpfiles entry" same "$dir" imedge.tmpfiles usr/lib/tmpfiles.d/imedge.conf

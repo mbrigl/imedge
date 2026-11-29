@@ -22,7 +22,7 @@
 //! the other side's routing message while it waits for its own. The PHP hub's listener waits for
 //! that answer before it accepts the next peer.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the connection set-up of a peer link, the
+//! Mirrors im-edge/node@65f829b: the connection set-up of a peer link, the
 //! routing messages, and the routing of a message by its target, rebuilt from
 //! `schema/php-hub/mesh-protocol.md`.
 // The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic

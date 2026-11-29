@@ -42,14 +42,16 @@ skimmed. The design revision drops what prevented nothing
   (`docs/backlog/hub-alone-test-run-paused.md` brings both back).* A test of the composition root
   asks `composition::built_roles()` instead of assuming the default `all-in-one`, since the build
   script also runs the tests with the `edge` feature alone.
-- **What rests on unlicensed upstream code carries a marker** — an item that rests on reading
-  `node`, `snmp-feature`, `metrics-feature`, or `inventory-feature` carries
-  `LICENSE-PENDING(im-edge/<repo>@<commit>): <kind> — <what>` once per repository, with the
-  analysed commit of `docs/reference/README.md`, so that `git grep LICENSE-PENDING` lists what the
-  licence must cover. The kind is `interface` for a format, protocol, or schema rebuilt in own
-  words, `derived` for content translated from upstream files; a data file carries the marker in a
-  `LICENSE-PENDING.md` beside it, analysis under `docs/reference/` carries none, and a marker goes
-  once `docs/reference/README.md` records the repository's licence.
+- **What rests on upstream code names its source** — an item that rests on reading a repository
+  of im-edge names it once per repository, with the analysed commit of `docs/reference/README.md`:
+  `Mirrors im-edge/<repo>@<commit>: <what>` for a format, protocol, or schema rebuilt in own words,
+  `Derived from im-edge/<repo>@<commit>: <what>` for content translated from upstream files. A data
+  file names it in a `NOTICE.md` beside it, and analysis under `docs/reference/` names none.
+  `node`, `snmp-feature`, `metrics-feature`, `inventory-feature`, and `tcp-feature` are
+  MIT-licensed (the maintainer, 2026-11-29), so what rests on them keeps their copyright notice and
+  licence text through [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md), to which each such
+  `NOTICE.md` points. Nothing may rest on a repository whose licence `docs/reference/README.md`
+  does not record.
 - **Third-party data keeps its licence beside it** — a file copied under another licence that
   permits it, such as Datadog's BSD-licensed walks, stands in its own directory beside that
   licence's text and a notice of its origin, commit, and changes, while a GPL-licensed walk, such

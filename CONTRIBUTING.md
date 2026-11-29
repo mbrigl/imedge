@@ -48,6 +48,7 @@ CONTRIBUTING.md       # how to work on the project: this file, pointing at the r
 SECURITY.md           # how to report a vulnerability, and what the configuration guarantees
 CODE_OF_CONDUCT.md    # the standards everyone taking part is held to
 LICENSE               # the license the project is released under
+THIRD-PARTY-NOTICES.md # the licences and notices of the work this project rests on
 docs/SPECIFICATION.md # the specification: problem, goals, success criteria
 docs/GLOSSARY.md      # the vocabulary everyone uses, kept current inline
 docs/CONVENTIONS.md   # how this project writes what no check decides, kept current inline

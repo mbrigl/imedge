@@ -12,7 +12,7 @@
 //! - the same fifteen RRAs: AVERAGE, MIN, and MAX of one second for 2 hours, of 15 seconds for
 //!   2 days, of 5 minutes for 15 days, of 30 minutes for 100 days, and of 6 hours for 5 years.
 //!
-//! LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the file names, the data source
+//! Mirrors im-edge/metrics-feature@46e7280: the file names, the data source
 //! names, types, and heartbeat, and the step, start, and RRAs of the metrics feature's RRD files.
 
 use imedge_domain::MetricKind;

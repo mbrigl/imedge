@@ -3,7 +3,7 @@
 //! from the management port, with positions in the form of today, and each change shown as the
 //! view the composition root hands the adapter shows it.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::getDbStream`, its answer of
+//! Mirrors im-edge/node@65f829b: `NodeApi::getDbStream`, its answer of
 //! Redis's `XREVRANGE <formerPos> - COUNT 1000`, and its errors.
 
 use imedge_app::management::ChangeStream;

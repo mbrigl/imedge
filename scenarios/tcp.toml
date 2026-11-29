@@ -1,6 +1,6 @@
 # Whether an address and port accept a TCP connection, and how fast. The operator names the
 # targets and the interval. The timeout and the retries are those of the PHP `tcp.check`
-# (LICENSE-PENDING.md).
+# (NOTICE.md).
 name = "tcp"
 events = ["reachable"]
 

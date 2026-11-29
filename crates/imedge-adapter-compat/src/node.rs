@@ -3,7 +3,7 @@
 //! listeners. `node.enableFeature` loads nothing and answers with a defined error
 //! (API-icinga-via-compat-adapter §4); `node.wait` exists in debug builds only (§5).
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the methods of the namespace `node`, their
+//! Mirrors im-edge/node@65f829b: the methods of the namespace `node`, their
 //! answers, the form of a method's description, and the message of an unknown named parameter, as
 //! the compatibility contract recorded them.
 

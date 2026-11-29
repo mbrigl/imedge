@@ -2,7 +2,7 @@
 //! `golden/php-tcp-check.json`: given a list of addresses and ports, the reachability equals the
 //! PHP result, and so does the time the attempts take where the outcome is local and certain.
 //!
-//! LICENSE-PENDING(im-edge/tcp-feature@c069774): interface — the results of the PHP `tcp.check`.
+//! Mirrors im-edge/tcp-feature@c069774: the results of the PHP `tcp.check`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::net::TcpListener;

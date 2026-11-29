@@ -27,7 +27,7 @@ use crate::targets::KnownTargets;
 /// The pace of the PHP node's discovery: 250 requests, then 50 ms, so at most 5,000 addresses
 /// a second, and 10 s for late answers after the last request; to the SNMP port 161.
 ///
-/// LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the burst, pause, and tail of
+/// Mirrors im-edge/snmp-feature@e264775: the burst, pause, and tail of
 /// `ScanJob`.
 pub const PHP_PACING: Pacing = Pacing {
     burst: 250,

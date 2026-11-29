@@ -6,7 +6,7 @@
 //! hold a range: `10.0.0-3.1-254`. The places expand left to right, so the addresses come in
 //! their order.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the seed format of
+//! Mirrors im-edge/node@65f829b: the seed format of
 //! `NediStyleSeedFileGenerator` and the objects and label of the PHP node's discovery.
 // The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
 // is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,

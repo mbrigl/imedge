@@ -9,7 +9,7 @@
 //! a connection the caller holds. The routing
 //! messages and the peer types of the PHP mesh stay in the PHP-hub adapter.
 //!
-//! LICENSE-PENDING(im-edge/node@65f829b): interface — the netstring framing and the JSON-RPC
+//! Mirrors im-edge/node@65f829b: the netstring framing and the JSON-RPC
 //! messages of the node's control socket and peer links, rebuilt from the description.
 // The crate counts toward a bound that a peer, a client, or a file fills, so its arithmetic
 // is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,

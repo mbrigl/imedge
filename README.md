@@ -131,6 +131,11 @@ first. It installs, and its header says each step:
   PHP node has them, and they stay as they are; a group `imedge` without the user gets the user,
   and the user without the group gets the group;
 - the directory `/etc/imedge`, and the program `/usr/bin/imedge`;
+- with the programs, on every distribution, the repository's MIT [`LICENSE`](LICENSE) and its
+  [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), as the MIT License asks of a copy of the
+  work, in `/usr/share/doc/imedge`: Debian and Ubuntu keep a program's licence there, RHEL and SUSE
+  under `/usr/share/licenses`, which Debian and Ubuntu do not use, while all of them keep a
+  program's documents under `/usr/share/doc`;
 - on RHEL, Alma Linux, and Rocky Linux alone, the comparison of the shadow operation
   `/usr/bin/imedge-shadow-compare` and the rollback `/usr/sbin/imedge-rollback-php`: the switch
   from a PHP node, its rollback, and the comparison run there alone, where the PHP node's packages
@@ -141,9 +146,9 @@ first. It installs, and its header says each step:
   `/etc/sysctl.d/60-imedge-ping.conf`, which admits it, applied at once (see ICMP below).
 
 The install job of CI runs the script in a container of each distribution, on x86_64, and checks
-the unit, the tmpfiles entry, the ICMP range, `imedge --version`, and `imedge init` as the service
-user ([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux Enterprise is covered by
-openSUSE Leap, and RHEL by Alma Linux.
+the unit, the tmpfiles entry, the ICMP range, `imedge --version`, `imedge init` as the service
+user, and the licence ([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux
+Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux.
 
 The unit and the tmpfiles entry go under `/usr/lib` on every distribution. systemd reads both
 directories on each of them, and `/usr/lib` is where the PHP node's package `imedge-node` puts the

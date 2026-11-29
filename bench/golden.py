@@ -32,9 +32,9 @@ measurements of the metrics the named scenarios' definitions name, into
 the header.
 """
 
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the node's Redis and its change stream db-stream-<node>
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the Redis stream snmp:result and the target format
-# LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the hash ci, the stream metrics:stream, and the RRD entries of the change stream
+# Mirrors im-edge/node@65f829b: the node's Redis and its change stream db-stream-<node>
+# Mirrors im-edge/snmp-feature@e264775: the Redis stream snmp:result and the target format
+# Mirrors im-edge/metrics-feature@46e7280: the hash ci, the stream metrics:stream, and the RRD entries of the change stream
 
 import argparse
 import collections

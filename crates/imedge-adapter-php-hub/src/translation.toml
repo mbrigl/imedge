@@ -17,9 +17,9 @@
 # null there, which the hub's database refuses, and a refused entry stops the node's whole change
 # stream (a deviation from the PHP node, decided by the maintainer on 2026-11-22).
 #
-# LICENSE-PENDING(im-edge/inventory-feature@5701d2b): interface — the tables, key properties, and
+# Mirrors im-edge/inventory-feature@5701d2b: the tables, key properties, and
 # columns of the central schema the change stream entries write
-# LICENSE-PENDING(im-edge/snmp-feature@e264775): interface — the order and the JSON types of the
+# Mirrors im-edge/snmp-feature@e264775: the order and the JSON types of the
 # columns the PHP node's entries carry, taken from its entries on the recorded walks
 
 # The namespaces of the encoding `uuid-v5`, by the name a column gives: `rrd-definition` is the
@@ -149,7 +149,7 @@ columns = [
 # node's namespace, so that they equal a PHP node's for the same definitions and nodes share
 # these rows. The PHP node counts the data sources from 1.
 #
-# LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — the five tables of RRD files, the
+# Mirrors im-edge/metrics-feature@46e7280: the five tables of RRD files, the
 # order of their columns, the namespace of the UUIDs, and the counting of data sources, as the
 # metrics feature's DeferredRedisTables writes them
 

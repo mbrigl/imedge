@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the readiness line of Redis 6 its Redis runner waits for
+# Mirrors im-edge/node@65f829b: the readiness line of Redis 6 its Redis runner waits for
 #
 # Stands in for /usr/bin/redis-server while the PHP node runs in the Dev Container.
 #

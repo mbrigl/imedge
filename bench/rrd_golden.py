@@ -13,8 +13,8 @@ store and compares (criterion 1 of the ticket). It reads no file of the PHP node
 scripts it hands to Redis, as the node does: what it records is what the node did.
 """
 
-# LICENSE-PENDING(im-edge/node@65f829b): interface — the home directory layout and the control socket
-# LICENSE-PENDING(im-edge/metrics-feature@46e7280): interface — metrics.createStore, the Redis and rrdcached of a store, the script shipMeasurements and its measurement format, and the hash ci
+# Mirrors im-edge/node@65f829b: the home directory layout and the control socket
+# Mirrors im-edge/metrics-feature@46e7280: metrics.createStore, the Redis and rrdcached of a store, the script shipMeasurements and its measurement format, and the hash ci
 
 import argparse
 import json
