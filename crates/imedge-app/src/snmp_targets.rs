@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use crate::ports::{EventSink, MetricStore, PollCollector, SnmpPort, StateStore};
 use crate::snmp::SnmpCredential;
 use crate::snmp_collect::SnmpPollCollector;
 use crate::snmp_management::SnmpManagement;
+use crate::sync::lock;
 use crate::targets::{KnownTarget, KnownTargets, Plans, Polled, ScenarioChoice};
 
 /// How long a target that did not answer waits before it is planned again.
@@ -304,10 +305,6 @@ fn expected_polls(
 /// adopted from a PHP node by the targets' addresses, also precedes their first poll.
 fn targets_new(seen: Option<u64>, generation: u64) -> bool {
     seen != Some(generation)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

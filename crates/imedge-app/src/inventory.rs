@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use imedge_domain::{Change, InventoryRecord, RawValues, RecordUpdate, Scenario, Target};
 use uuid::Uuid;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::Answer;
 use crate::identities::Identities;
 use crate::ports::StateStore;
+use crate::sync::lock;
 
 /// Whether a target answers, as its health scenario last found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,11 +256,11 @@ impl Inventory {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Target, Health>> {
-        self.health.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.health)
     }
 
     fn lock_polls(&self) -> std::sync::MutexGuard<'_, Polls> {
-        self.polls.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.polls)
     }
 }
 

@@ -26,11 +26,12 @@
 //! routing messages, and the routing of a message by its target, rebuilt from
 //! `schema/php-hub/mesh-protocol.md`.
 
+use imedge_app::sync::{lock, read, write};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -870,10 +871,6 @@ enum Unqueued {
     Full { before: usize },
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Mesh {
     pub fn new(settings: MeshSettings) -> Self {
         Self {
@@ -911,30 +908,17 @@ impl Mesh {
         role: Role,
         methods: Arc<dyn Namespace>,
     ) -> Option<Arc<dyn Namespace>> {
-        self.shared
-            .methods
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .offer(namespace, role, methods)
+        write(&self.shared.methods).offer(namespace, role, methods)
     }
 
     /// The node's own hubs, the peers of `[mesh.peers]`, as its [`Methods`] hold them.
     pub fn own_hubs(&self) -> Vec<Uuid> {
-        self.shared
-            .methods
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .own_hubs()
-            .to_vec()
+        read(&self.shared.methods).own_hubs().to_vec()
     }
 
     /// Every method a link reaches, each with its class (see [`Methods::offered`]).
     pub fn offered(&self) -> std::collections::BTreeMap<String, Access> {
-        self.shared
-            .methods
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .offered()
+        read(&self.shared.methods).offered()
     }
 
     /// Serves the PHP hub's reading of the change stream, `node.streamDbChanges`, from `stream`
@@ -944,11 +928,7 @@ impl Mesh {
     pub fn serve_change_stream(&self, stream: Arc<imedge_app::management::ChangeStream>) {
         let methods =
             crate::stream::StreamMethods::new(stream, self.shared.myself, self.own_hubs());
-        self.shared
-            .methods
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .offer_by_name(Role::Peer, Arc::new(methods));
+        write(&self.shared.methods).offer_by_name(Role::Peer, Arc::new(methods));
     }
 
     /// Serves the PHP hub's `snmp.setCredentials` and `snmp.setKnownTargets` into `known` to
@@ -956,11 +936,7 @@ impl Mesh {
     /// namespace `snmp` offered, the compat RPC's included.
     pub fn serve_snmp_targets(&self, known: Arc<imedge_app::targets::KnownTargets>) {
         let methods = crate::targets::TargetMethods::new(known, self.own_hubs());
-        self.shared
-            .methods
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .offer_by_name(Role::Peer, Arc::new(methods));
+        write(&self.shared.methods).offer_by_name(Role::Peer, Arc::new(methods));
     }
 
     /// Answers for the node `node` at `address` besides the node itself, as a PHP node does for
@@ -969,11 +945,7 @@ impl Mesh {
     /// `target` unchanged. The composition root announces the nodes before the links run, since
     /// a peer asks for them once, as its link comes up.
     pub fn answer_for(&self, node: Uuid, address: String) {
-        let mut answered = self
-            .shared
-            .answered
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut answered = write(&self.shared.answered);
         answered.retain(|n| n.identifier != node);
         answered.push(ConnectedNode {
             identifier: node,
@@ -986,11 +958,7 @@ impl Mesh {
     /// answers for.
     fn answers_for(&self, target: Uuid) -> bool {
         target == self.shared.myself
-            || self
-                .shared
-                .answered
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
+            || read(&self.shared.answered)
                 .iter()
                 .any(|n| n.identifier == target)
     }
@@ -1361,14 +1329,7 @@ impl Mesh {
                     state: CONNECTED.into(),
                 })
                 .collect();
-            connected.extend(
-                self.shared
-                    .answered
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .iter()
-                    .cloned(),
-            );
+            connected.extend(read(&self.shared.answered).iter().cloned());
             return mesh::answer_routing(&request, &connected)
                 .unwrap_or_else(|| request.fail(METHOD_NOT_FOUND, &request.method));
         }
@@ -1395,11 +1356,7 @@ impl Mesh {
         let (mesh, peer, asked) = (self.clone(), *peer, request.clone());
         let answered = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            mesh.shared
-                .methods
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .dispatch(&peer, &asked)
+            read(&mesh.shared.methods).dispatch(&peer, &asked)
         })
         .await;
         answered.unwrap_or_else(|e| {

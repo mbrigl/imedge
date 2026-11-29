@@ -4,10 +4,12 @@
 //! node derives from its address, whose records no hub receives.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, RwLock};
 
 use imedge_domain::Target;
 use uuid::Uuid;
+
+use crate::sync::{read, write};
 
 /// The UUIDs of the targets with an identity of their own, shared by whoever names targets.
 #[derive(Clone, Default)]
@@ -113,7 +115,7 @@ impl Identities {
     /// a derived one, each with that former UUID.
     pub fn replace(&self, by_target: HashMap<Target, Uuid>) -> Vec<(Target, Uuid)> {
         let renamed = self.renamed(&by_target);
-        let mut named = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut named = write(&self.0);
         let mut former = std::mem::take(&mut named.former);
         for (target, uuid) in &named.by_target {
             if !by_target.contains_key(target) {
@@ -127,7 +129,7 @@ impl Identities {
     }
 
     fn read<T>(&self, f: impl FnOnce(&Named) -> T) -> T {
-        f(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+        f(&read(&self.0))
     }
 }
 

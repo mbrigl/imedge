@@ -7,9 +7,10 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use async_snmp::v3::{DesSaltState, PersistedDesSaltState};
+use imedge_app::sync::lock;
 
 /// The file of the epoch, in the state directory.
 const FILE: &str = "snmp-des-boots";
@@ -40,16 +41,13 @@ impl DesEpoch {
 
     /// The state that senders reserve their salts from.
     pub fn state(&self) -> DesSaltState {
-        self.current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.current).clone()
     }
 
     /// Moves to the next epoch once the salts of `exhausted` are used up. A sender that saw the
     /// same exhausted state finds the epoch moved already and moves it no further.
     pub fn advance(&self, exhausted: &DesSaltState) -> io::Result<()> {
-        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut current = lock(&self.current);
         if current.engine_boots() != exhausted.engine_boots() {
             return Ok(());
         }

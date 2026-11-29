@@ -4,6 +4,7 @@
 //! the form of Redis stream IDs, and deleted; a running job can be stopped. The jobs stay in
 //! memory: a node that restarts has none.
 
+use crate::sync::lock;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -214,7 +215,7 @@ impl Discovery {
                 label: label_of(&bindings),
             };
             let (held, arrived) = &*into;
-            let mut found = held.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut found = lock(held);
             if found.candidates.len() >= CANDIDATES_PER_JOB
                 && !found.candidates.contains_key(&candidate.peer)
             {
@@ -280,7 +281,7 @@ impl Discovery {
     pub fn results(&self, id: u32) -> Vec<Candidate> {
         let found = self.lock().get(&id).map(|j| Arc::clone(&j.found));
         found.map_or_else(Vec::new, |found| {
-            let found = found.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let found = lock(&found.0);
             found.candidates.values().cloned().collect()
         })
     }
@@ -313,7 +314,7 @@ impl Discovery {
             };
         };
         let (held, arrived) = &*found;
-        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = lock(held);
         loop {
             let entries: Vec<_> = match from {
                 From::Last => held.stream.back().cloned().into_iter().collect(),
@@ -358,7 +359,7 @@ impl Discovery {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<u32, Job>> {
-        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.jobs)
     }
 }
 
@@ -443,13 +444,7 @@ impl Iterator for Bounded {
 }
 
 fn status(job: &Job) -> JobStatus {
-    let results = job
-        .found
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .candidates
-        .len();
+    let results = lock(&job.found.0).candidates.len();
     JobStatus {
         progress: job.sweep.progress(),
         results,

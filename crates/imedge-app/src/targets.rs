@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use imedge_domain::{
     AllowedNetworks, Profiles, Quirks, Scenario, ScenarioError, SnmpContext, Target,
@@ -21,6 +21,7 @@ use crate::inventory::Health;
 use crate::plan::{TargetPlan, plan_targets_pinned, planned_scenarios};
 use crate::ports::{SnmpPort, StateStore};
 use crate::snmp::SnmpCredential;
+use crate::sync::{lock, read, write};
 
 /// A credential as it was handed to the node, with its UUID and name.
 #[derive(Debug, Clone)]
@@ -230,11 +231,11 @@ impl KnownTargets {
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Held> {
-        self.held.read().unwrap_or_else(PoisonError::into_inner)
+        read(&self.held)
     }
 
     fn write(&self) -> std::sync::RwLockWriteGuard<'_, Held> {
-        self.held.write().unwrap_or_else(PoisonError::into_inner)
+        write(&self.held)
     }
 }
 
@@ -420,7 +421,7 @@ impl Plans {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Target, TargetPlan>> {
-        self.plans.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.plans)
     }
 }
 

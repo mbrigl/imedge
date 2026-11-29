@@ -2,6 +2,7 @@ use std::io::{self, Write};
 use std::sync::Mutex;
 
 use imedge_app::ports::EventSink;
+use imedge_app::sync::lock;
 use imedge_domain::Event;
 
 /// Events and failed polls as lines to the journal. systemd reads the standard error of the
@@ -24,7 +25,7 @@ impl<W: Write + Send> JournalEvents<W> {
     }
 
     fn line(&self, text: &str) {
-        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = lock(&self.out);
         // The journal is the last resort of a report; a failure to write it has no other place.
         let _ = writeln!(out, "{text}");
     }

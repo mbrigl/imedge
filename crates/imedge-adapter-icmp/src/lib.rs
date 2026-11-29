@@ -13,12 +13,13 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use imedge_app::Answer;
 use imedge_app::ports::PollCollector;
+use imedge_app::sync::lock;
 use imedge_domain::scenario::raw;
 use imedge_domain::{RawValue, RawValues, Request, Target};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -67,7 +68,7 @@ struct Shared {
 
 impl Shared {
     fn waiting(&self) -> MutexGuard<'_, HashMap<u32, mpsc::SyncSender<Arrival>>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.waiting)
     }
 
     /// Registers the poll of `round` to `targets`: the queue of its arrivals, which holds
@@ -157,10 +158,7 @@ impl IcmpCollector {
     /// whichever poll sends them.
     fn pace(&self, rate: u32) {
         let at = {
-            let mut next = self
-                .next_send
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut next = lock(&self.next_send);
             let at = (*next).max(Instant::now());
             *next = at + Duration::from_secs(1) / rate.max(1);
             at

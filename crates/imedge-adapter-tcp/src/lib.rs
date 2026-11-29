@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use imedge_app::Answer;
 use imedge_app::ports::PollCollector;
+use imedge_app::sync::lock;
 use imedge_domain::scenario::{TcpConnect, raw};
 use imedge_domain::{RawValue, RawValues, Request, Target};
 
@@ -42,7 +43,7 @@ impl TcpCollector {
     /// Waits until fewer than `parallel` targets are being checked, and counts one more; None
     /// once the node stops.
     fn acquire(&self) -> Option<Permit<'_>> {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut running = lock(&self.running);
         loop {
             if self.stopping.load(Ordering::Acquire) {
                 return None;
@@ -73,11 +74,11 @@ impl TcpCollector {
                 s.spawn(move || {
                     let raw = check(*addr);
                     drop(permit);
-                    results.lock().unwrap_or_else(PoisonError::into_inner)[i] = raw;
+                    lock(results)[i] = raw;
                 });
             }
         });
-        results.into_inner().unwrap_or_else(PoisonError::into_inner)
+        std::mem::take(&mut *lock(&results))
     }
 
     /// How many targets are being checked now, for a test.
@@ -92,11 +93,7 @@ struct Permit<'a>(&'a TcpCollector);
 
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        *self
-            .0
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) -= 1;
+        *lock(&self.0.running) -= 1;
         self.0.freed.notify_one();
     }
 }
@@ -137,7 +134,7 @@ impl PollCollector for TcpCollector {
 
     fn stop(&self) {
         // Under the lock, so that no acquire misses the notification between its check and wait.
-        let _running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let _running = lock(&self.running);
         self.stopping.store(true, Ordering::Release);
         self.freed.notify_all();
     }

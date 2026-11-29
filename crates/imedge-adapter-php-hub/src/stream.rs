@@ -6,8 +6,9 @@
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::streamDbChanges`, its answer of
 //! Redis's `XREAD COUNT 10000`, and its errors.
 
+use imedge_app::sync::lock;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use imedge_app::management::ChangeStream;
 use imedge_app::peer::{Access, PeerIdentity};
@@ -178,7 +179,7 @@ impl StreamMethods {
     /// scan saw, whose answer it keeps, so that a stream of changes the hub takes none of is read
     /// once, not on every call.
     fn last(&self) -> std::io::Result<Option<(StreamPosition, Vec<String>)>> {
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = lock(&self.seen);
         let (mut known, mut kept) = seen.clone().unwrap_or((StreamPosition::ZERO, None));
         // A trim of the stream that removed the entry the last search found drops what it knew.
         // The oldest entry tells nothing, since the trim keeps the definitions of RRD files.
@@ -213,7 +214,7 @@ impl StreamMethods {
     /// Lets the stream start above the position the hub asked from, so that a node that replaced
     /// another one, whose entries the hub holds up to there, writes no entry the hub skips.
     fn start_above(&self, position: StreamPosition) -> std::io::Result<()> {
-        let mut floor = self.floor.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut floor = lock(&self.floor);
         if position > *floor {
             self.stream.start_above(position)?;
             *floor = position;
@@ -238,7 +239,7 @@ impl StreamMethods {
         if asked >= horizon {
             return Ok(None);
         }
-        let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut warned = lock(&self.warned);
         if warned.insert(hub, horizon) == Some(horizon) {
             return Ok(None);
         }
@@ -250,7 +251,7 @@ impl StreamMethods {
     }
 
     fn passed(&self) -> std::sync::MutexGuard<'_, Option<(StreamPosition, StreamPosition)>> {
-        self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.passed)
     }
 }
 

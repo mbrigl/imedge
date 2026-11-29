@@ -5,13 +5,14 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use imedge_app::MetricFileRecords;
 use imedge_app::management::{
     ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
 };
+use imedge_app::sync::lock;
 use imedge_domain::metric_file::MetricFile;
 use imedge_domain::{Measurement, MetricKind};
 use sha1::{Digest, Sha1};
@@ -844,10 +845,6 @@ fn group(measurements: &[Measurement]) -> Vec<Update<'_>> {
         updates[at].values.push((&m.field, m.kind, m.value));
     }
     updates
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

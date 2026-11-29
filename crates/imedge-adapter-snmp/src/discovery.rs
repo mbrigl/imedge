@@ -4,11 +4,12 @@
 //! hands on when it answers a request of the sweep. A sweep runs on threads of its own, apart from the runtime of the polled targets, so
 //! that it crowds none of them out. It only reads (SEC-collectors-only-read).
 
+use imedge_app::sync::lock;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -136,7 +137,7 @@ impl Shared {
     }
 
     fn times(&self) -> std::sync::MutexGuard<'_, Times> {
-        self.times.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.times)
     }
 
     /// Ends the sweep in `state` where it still runs or waits; false where it had ended.

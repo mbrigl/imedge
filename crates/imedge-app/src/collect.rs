@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,6 +14,7 @@ use imedge_domain::{EventState, Request, Scenario, Schedule, Spread, Target};
 use crate::Answer;
 use crate::inventory::Inventory;
 use crate::ports::{EventSink, MetricStore, PollCollector};
+use crate::sync::lock;
 
 /// A scenario and the collector of its protocol, as the composition root pairs them.
 pub struct Job {
@@ -67,7 +68,7 @@ pub fn poll_targets(
     let mut measurements = Vec::new();
     let mut events = Vec::new();
     {
-        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = lock(state);
         for (target, raw) in targets.iter().zip(&raw) {
             let (m, e) = scenario.record(*target, raw, timestamp, &mut state);
             measurements.extend(m);
@@ -121,7 +122,7 @@ pub struct EventStates(Mutex<HashMap<uuid::Uuid, Arc<Mutex<EventState>>>>);
 impl EventStates {
     /// The event state of the scenario, new where it has none yet.
     pub fn of(&self, scenario: &Scenario) -> Arc<Mutex<EventState>> {
-        let mut states = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut states = lock(&self.0);
         Arc::clone(states.entry(scenario.uuid).or_default())
     }
 }

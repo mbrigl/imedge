@@ -7,12 +7,13 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_snmp::v3::DesSaltState;
 use async_snmp::{Client, UdpHandle};
 use imedge_app::snmp::SnmpCredential;
+use imedge_app::sync::lock;
 use tokio::sync::OnceCell;
 
 /// How many timeouts in a row make a client suspect: the device may have been replaced.
@@ -62,7 +63,7 @@ impl ClientCache {
 
     /// The entry of the key, new when there is none. A full cache drops one other entry first.
     pub fn entry(&self, key: &ClientKey) -> Arc<Entry> {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entries = lock(&self.entries);
         if let Some(entry) = entries.get(key) {
             return Arc::clone(entry);
         }
@@ -76,17 +77,14 @@ impl ClientCache {
 
     /// Drops the entry, unless another request has replaced it already.
     pub fn remove(&self, key: &ClientKey, entry: &Arc<Entry>) {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entries = lock(&self.entries);
         if entries.get(key).is_some_and(|e| Arc::ptr_eq(e, entry)) {
             entries.remove(key);
         }
     }
 
     pub fn len(&self) -> usize {
-        self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        lock(&self.entries).len()
     }
 }
 
