@@ -55,6 +55,7 @@ fn open_store(dir: &Path) -> RrdMetricStores {
     };
     let settings = Settings {
         rrdcached: program("rrdcached"),
+        rrdcached_as: None,
         rrdtool: Rrdtool {
             program: program("rrdtool").unwrap(),
             locale: "C".into(),

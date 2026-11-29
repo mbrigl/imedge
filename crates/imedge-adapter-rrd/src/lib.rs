@@ -26,8 +26,9 @@ use imedge_app::ports::{MetricStoreManagement, MetricWriter};
 use imedge_domain::Measurement;
 use uuid::Uuid;
 
-pub use daemon::Layout;
+pub use daemon::{Layout, RunAs};
 pub use inventory::{Entry, Instance};
+pub use layout::is_filename;
 pub use rrdtool::Rrdtool;
 pub use store::{INVENTORY_FILE, RrdStore, StoreCounters};
 
@@ -36,6 +37,8 @@ pub use store::{INVENTORY_FILE, RrdStore, StoreCounters};
 pub struct Settings {
     /// The rrdcached each store starts; `None` uses one that already answers on its socket.
     pub rrdcached: Option<PathBuf>,
+    /// The user and group the rrdcached of each store runs as, where not the node's own.
+    pub rrdcached_as: Option<RunAs>,
     pub rrdtool: Rrdtool,
 }
 
@@ -60,6 +63,7 @@ impl RrdMetricStores {
                 RrdStore::open(
                     info,
                     settings.rrdcached.as_deref(),
+                    settings.rrdcached_as,
                     settings.rrdtool.clone(),
                 )
                 .map(Arc::new)

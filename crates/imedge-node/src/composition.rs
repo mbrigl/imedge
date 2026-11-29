@@ -572,6 +572,7 @@ pub(crate) fn open_metric_stores(config: &Config) -> Result<RrdMetricStores, Nod
         .collect();
     let settings = imedge_adapter_rrd::Settings {
         rrdcached: Some(config.rrd.rrdcached.clone()),
+        rrdcached_as: None,
         rrdtool: Rrdtool {
             program: config.rrd.rrdtool.clone(),
             locale: config.rrd.locale.clone(),
@@ -791,6 +792,7 @@ mod tests {
         };
         let settings = imedge_adapter_rrd::Settings {
             rrdcached: Some(rrdcached),
+            rrdcached_as: None,
             rrdtool: Rrdtool {
                 program: rrdtool.clone(),
                 locale: "C".into(),

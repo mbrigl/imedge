@@ -18,7 +18,7 @@ use imedge_domain::{Measurement, MetricKind};
 use sha1::{Digest, Sha1};
 use uuid::Uuid;
 
-use crate::daemon::{Daemon, Layout};
+use crate::daemon::{Daemon, Layout, RunAs};
 use crate::info;
 use crate::inventory::{Entry, Instance, Inventory};
 use crate::layout;
@@ -183,17 +183,19 @@ struct Update<'a> {
 
 impl RrdStore {
     /// Opens the store in its directory. With `rrdcached`, the store starts that program as its
-    /// rrdcached; without, it uses the rrdcached that already answers on the store's socket.
+    /// rrdcached, as the user `run_as` where given; without, it uses the rrdcached that already
+    /// answers on the store's socket.
     pub fn open(
         info: MetricStoreInfo,
         rrdcached: Option<&Path>,
+        run_as: Option<RunAs>,
         rrdtool: Rrdtool,
     ) -> io::Result<Self> {
         let layout = Layout::of_store(&info.path);
         fs::create_dir_all(&info.path)?;
         let inventory = Inventory::open(&info.path.join(INVENTORY_FILE))?;
         let daemon = rrdcached
-            .map(|program| Daemon::start(program, &layout))
+            .map(|program| Daemon::start(program, &layout, run_as))
             .transpose()?;
         Ok(RrdStore {
             info,
@@ -433,12 +435,24 @@ impl RrdStore {
     /// exists, and whose instance and filename the inventory holds neither of, is recorded with
     /// its UUID, and its records are adopted by the state store as a reader holds them already
     /// (`MetricFileRecords::adopted`), so that the node reports it to no reader a second time.
-    /// Returns how many files it took.
+    /// Returns how many files it took. It takes nothing where an entry names a file of another
+    /// form than the layout's (`layout::is_filename`), such as an absolute path or one with `..`,
+    /// which would lead out of the data directory.
     ///
     /// # Errors
-    /// When the store reports to no state store yet, or rrdcached, the inventory, or the state
-    /// store fails.
+    /// When an entry names a file of another form, the store reports to no state store yet, or
+    /// rrdcached, the inventory, or the state store fails.
     pub fn adopt(&self, entries: Vec<Entry>) -> io::Result<usize> {
+        if let Some(entry) = entries.iter().find(|e| !layout::is_filename(&e.filename)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "the RRD file '{}' of {} is no <two hex digits>/<32 hex digits>.rrd below \
+                     the data directory; the store takes over no other file",
+                    entry.filename, entry.instance.device
+                ),
+            ));
+        }
         let Some(records) = self.records.get() else {
             return Err(io::Error::other(
                 "the store reports its files to no state store",
