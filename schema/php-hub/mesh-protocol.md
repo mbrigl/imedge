@@ -95,6 +95,13 @@ for an unreachable target is dropped.
 Icinga Web 2 uses `target` on the local socket to reach remote nodes, so the property belongs to
 the shared forms; the routing it triggers over a peer link belongs to the PHP-hub adapter.
 
+A Rust node ends a page of `snmp.walk` before the binding that would take the JSON of its answer
+past 16 MiB, with one binding at least, as it ends an answer of the change stream, so that the
+answer fits a Rust node's frame bound of 64 MiB where it crosses a peer link. Such a page holds
+fewer bindings than its `limit`, and the client asks for the next page with `nextOid` set to the
+last OID of the page, as after a full page. The answers of `snmp.getDiscoveryJobResults` and
+`snmp.streamDiscoveryJobResults` have no bound in bytes.
+
 ## Connection set-up
 
 A peer link is a TCP connection with TLS on top, to a listener address the operator chooses, such

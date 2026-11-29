@@ -24,6 +24,7 @@ use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
 use imedge_domain::scenario::Conversion;
 use imedge_domain::{Request, Scenario, StreamPosition};
+use imedge_wire::answer::{json_size, within};
 use imedge_wire::jsonrpc::{ADDRESS_NOT_ALLOWED, INVALID_POSITION};
 use imedge_wire::stream_id::StreamId;
 use serde_json::{Map, Value, json};
@@ -343,7 +344,7 @@ pub fn method(snmp: &SnmpManagement, method: &str, params: &Value) -> Result<Val
             let (bindings, took) = snmp
                 .walk(credential, address, oid, after, limit)
                 .map_err(failed)?;
-            Ok(response(address, &bindings, took))
+            Ok(page(address, &bindings, took))
         }
         _ => Err(crate::metrics::no_such_method(method)),
     }
@@ -440,13 +441,29 @@ fn property_type(conversion: &Conversion) -> &'static str {
 
 /// The answer of a request in the PHP node's form of an SNMP response.
 fn response(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
-    let bindings: Vec<Value> = bindings
-        .iter()
-        .map(|b| {
-            let (kind, value) = typed(&b.value);
-            json!([b.oid.to_string(), {"type": kind, "value": value}])
-        })
-        .collect();
+    envelope(address, bindings.iter().map(binding).collect(), took)
+}
+
+/// A page of a walk in the PHP node's form of an SNMP response: the bindings of `bindings` up to
+/// the one that would take the JSON of the answer past `BYTES_AT_MOST`, but at least one. The
+/// client asks for the next page after the last OID of this one, as after a page of `limit`
+/// bindings, so a page that ends by its size holds fewer.
+fn page(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
+    let mut answer = envelope(address, Vec::new(), took);
+    let sized = bindings.iter().map(binding).map(|b| (json_size(&b), b));
+    let (held, _) = within(json_size(&answer), sized);
+    answer["result"]["varBinds"] = Value::Array(held);
+    answer
+}
+
+/// A binding as the PHP node writes it, its OID and its typed value.
+fn binding(binding: &VarBind) -> Value {
+    let (kind, value) = typed(&binding.value);
+    json!([binding.oid.to_string(), {"type": kind, "value": value}])
+}
+
+/// The PHP node's form of an SNMP response, of the bindings `bindings`.
+fn envelope(address: SocketAddr, bindings: Vec<Value>, took: Duration) -> Value {
     json!({
         "duration": u64::try_from(took.as_nanos()).unwrap_or(u64::MAX),
         "result": {

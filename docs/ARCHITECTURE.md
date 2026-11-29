@@ -313,17 +313,19 @@ golden path and the test pattern an agent copies from are named here.
   members of the result by; a parsed message has none. `snmp.rs` answers the namespace `snmp`
   from `SnmpManagement` and `Discovery`, the PHP node's scenarios by their names there; it takes an
   address as `ip:port` or as the object `{ip, port}` and walks, two defects of the PHP node it
-  fixes as deviations of the contract. A call refused for the allowed networks answers -32006
-  (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and `CompatRpc::answer_over` logs it
-  with its method and the link it came over, the local socket or a peer link, never with its
-  parameters. The PHP node has no such networks, so the contract, recorded without them, records
-  no deviation for it. Nor does it for the seeds of `snmp.scanRanges` the node refuses though
-  the PHP node takes them, deliberately, since no operator writes them and no case holds one: a
-  seed over 1 MiB, a line over 128 bytes, a line with more ranges than its address has places (a
-  chain such as `10.0.0.1-1-1-1-1`, which the PHP node expands into repeated addresses), a number
-  padded past the digits of a place (`10.0.0.0001-0002`), and a seed of more addresses than
-  `ADDRESSES_PER_JOB_AT_MOST` (2^24), whose sweep fails there. Its tests run the contract cases
-  of `node.*` and `snmp.*` against it with ports of tests.
+  fixes as deviations of the contract. A page of a walk ends before the binding that would take its
+  JSON past `BYTES_AT_MOST` of `imedge-wire` (16 MiB), with one binding at least, and the client
+  asks on from its last OID with `nextOid`, as after a page of `limit` bindings. A call refused for
+  the allowed networks answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
+  `CompatRpc::answer_over` logs it with its method and the link it came over, the local socket or a
+  peer link, never with its parameters. The PHP node has no such networks, so the contract, recorded
+  without them, records no deviation for it. Nor does it for the seeds of `snmp.scanRanges` the node
+  refuses though the PHP node takes them, deliberately, since no operator writes them and no case
+  holds one: a seed over 1 MiB, a line over 128 bytes, a line with more ranges than its address has
+  places (a chain such as `10.0.0.1-1-1-1-1`, which the PHP node expands into repeated addresses), a
+  number padded past the digits of a place (`10.0.0.0001-0002`), and a seed of more addresses than
+  `ADDRESSES_PER_JOB_AT_MOST` (2^24), whose sweep fails there. Its tests run the contract cases of
+  `node.*` and `snmp.*` against it with ports of tests.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and the error codes and error texts both adapters send, each defined
@@ -331,8 +333,8 @@ golden path and the test pattern an agent copies from are named here.
   `-`, `+`, or `<ms>[-<n>]`, which the compat RPC and `node.streamDbChanges` read; the `$` that
   only the PHP hub asks `node.streamDbChanges` from is the PHP-hub adapter's (`stream_id.rs`);
   the bound in bytes of an answer that holds a list, `BYTES_AT_MOST` (16 MiB), and its count,
-  `within` and `json_size`, by which the change stream's answer ends (`answer.rs`); and
-  the framing as a codec of
+  `within` and `json_size`, by which the change stream's answer and a page of a walk end
+  (`answer.rs`); and the framing as a codec of
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it

@@ -159,6 +159,13 @@ impl Device {
         )
     }
 
+    /// The device of the fixture with the objects `more` besides its own.
+    fn with(more: impl IntoIterator<Item = (Vec<u32>, SnmpValue)>) -> Self {
+        let mut device = Device::new();
+        device.0.extend(more);
+        device
+    }
+
     fn answer(&self, operation: &SnmpOperation) -> SnmpResult {
         let bind = |oid: &[u32], value: &SnmpValue| VarBind {
             oid: Oid::new(oid.to_vec()),
@@ -264,7 +271,12 @@ impl DiscoveryPort for Responders {
 
 /// The compat RPC of the fixture's node, with what each triggered scenario names.
 fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
-    rpc_allowing(triggered, AllowedNetworks::Every, &Asked::default())
+    rpc_allowing(
+        triggered,
+        AllowedNetworks::Every,
+        &Asked::default(),
+        Device::new(),
+    )
 }
 
 /// What the fixture's node sent: the targets its SNMP port was asked, and the sweeps it started.
@@ -275,11 +287,12 @@ struct Asked {
 }
 
 /// The compat RPC of the fixture's node, sending a credential only inside `allowed`, counting
-/// what it sends into `asked`.
+/// what it sends into `asked`, with `device` at the fixture's address.
 fn rpc_allowing(
     triggered: Arc<Mutex<Vec<String>>>,
     allowed: AllowedNetworks,
     asked: &Asked,
+    mut device: Device,
 ) -> CompatRpc {
     let info = NodeInfo {
         identity: NodeIdentity {
@@ -319,7 +332,6 @@ fn rpc_allowing(
         ])
         .unwrap();
     let inventory = Arc::new(Inventory::new(store, identities));
-    let mut device = Device::new();
     device.1 = asked.targets.clone();
     let snmp = SnmpManagement::new(
         known.clone(),
@@ -350,9 +362,15 @@ fn serving(rpc: CompatRpc, name: &str, test: impl FnOnce(&PathBuf)) {
         while !socket.exists() {
             thread::sleep(Duration::from_millis(10));
         }
-        test(&socket);
+        // A test that fails stops the server too, so that it fails instead of waiting for it, and
+        // with its own panic, not one of the server's.
+        let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&socket)));
         stop.store(true, Ordering::Release);
-        server.join().unwrap().unwrap();
+        let served = server.join();
+        if let Err(failure) = tested {
+            std::panic::resume_unwind(failure);
+        }
+        served.unwrap().unwrap();
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -406,7 +424,7 @@ fn a_call_outside_the_allowed_networks_is_refused_over_the_socket() {
     .unwrap();
     let asked = Asked::default();
     let triggered = Arc::new(Mutex::new(Vec::new()));
-    let rpc = rpc_allowing(triggered.clone(), allowed, &asked);
+    let rpc = rpc_allowing(triggered.clone(), allowed, &asked, Device::new());
     let calls = [
         (
             "snmp.walk",
@@ -448,4 +466,132 @@ fn a_call_outside_the_allowed_networks_is_refused_over_the_socket() {
     assert_eq!(asked.targets.load(Ordering::Relaxed), 0, "no request");
     assert_eq!(asked.sweeps.0.load(Ordering::Relaxed), 0, "no sweep");
     assert!(triggered.lock().unwrap().is_empty());
+}
+
+/// The most bytes the JSON of an answer of a walk takes where it holds more than one binding, as
+/// the change stream's answer.
+const ANSWER_BYTES_AT_MOST: usize = 16 * 1024 * 1024;
+
+/// The bytes of the JSON of `value`, as the node writes it.
+fn json_bytes(value: &Value) -> usize {
+    serde_json::to_vec(value).unwrap().len()
+}
+
+/// The answers of a walk of the subtree below `root` with `limit`, asking again with `nextOid`
+/// set to the last OID of each answer until one holds no binding, which is left out.
+fn walk_pages(socket: &std::path::Path, root: &str, limit: usize) -> Vec<Value> {
+    let mut pages = Vec::new();
+    let mut next: Option<String> = None;
+    loop {
+        let mut params = serde_json::json!({
+            "credentialUuid": CREDENTIAL.to_string(),
+            "address": DEVICE_ADDRESS,
+            "oid": root,
+            "limit": limit,
+        });
+        if let Some(next) = &next {
+            params["nextOid"] = Value::String(next.clone());
+        }
+        let page = imedge_adapter_compat::client::call(socket, "snmp.walk", params, None)
+            .unwrap()
+            .unwrap();
+        let bindings = page["result"]["varBinds"].as_array().unwrap();
+        let Some(last) = bindings.last() else {
+            return pages;
+        };
+        next = Some(last[0].as_str().unwrap().to_owned());
+        assert!(pages.len() < 100, "the walk ends");
+        pages.push(page);
+    }
+}
+
+/// Holds each answer of `pages` to the byte bound: within it, or a single binding; at least one
+/// binding; and, where another answer follows, ending before the binding that would take it past.
+/// Returns the OIDs of the bindings of all of them, in order.
+fn bounded_oids(pages: &[Value]) -> Vec<String> {
+    let mut oids = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let bindings = page["result"]["varBinds"].as_array().unwrap();
+        let bytes = json_bytes(page);
+        assert!(!bindings.is_empty(), "page {index} holds a binding");
+        assert!(
+            bytes <= ANSWER_BYTES_AT_MOST || bindings.len() == 1,
+            "page {index} takes {bytes} bytes with {} bindings",
+            bindings.len()
+        );
+        if let Some(following) = pages.get(index + 1) {
+            let first = &following["result"]["varBinds"][0];
+            assert!(
+                bytes + 1 + json_bytes(first) > ANSWER_BYTES_AT_MOST,
+                "page {index} of {bytes} bytes ends before a binding that fits"
+            );
+        }
+        oids.extend(bindings.iter().map(|b| b[0].as_str().unwrap().to_owned()));
+    }
+    oids
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 3: a page of `limit` 10,000 of a subtree of binary
+// OCTET STRINGs, about 1.1 kB of zero-heavy binary each as large PortList bitmaps, would take
+// more than 16 MiB of JSON; each page takes at most the bound, ends before the binding that would
+// pass it, and a client that asks on from the last OID of each page gets every binding once.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_page_of_a_walk_ends_by_its_size_and_the_next_page_goes_on_from_its_last_oid() {
+    let root = "1.3.6.1.2.1.17.7.1.4.3.1.2";
+    let mut value = vec![0_u8; 1_100];
+    value[0] = 0x80;
+    let subtree: Vec<(Vec<u32>, SnmpValue)> = (1..=3_000)
+        .map(|vlan| {
+            let oid = arcs(&format!("{root}.{vlan}"));
+            (oid, SnmpValue::OctetString(value.clone()))
+        })
+        .collect();
+    let expected: Vec<String> = (1..=3_000).map(|vlan| format!("{root}.{vlan}")).collect();
+    let device = Device::with(subtree);
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &Asked::default(),
+        device,
+    );
+    serving(rpc, "walk-bytes", |socket| {
+        let pages = walk_pages(socket, root, 10_000);
+        assert!(pages.len() > 1, "the subtree takes more than one page");
+        assert_eq!(bounded_oids(&pages), expected);
+    });
+}
+
+// Ticket 16 of revision-2026-11-28, criterion 4 for a binding: a binding whose JSON alone takes
+// more than the bound goes out alone as the first of a page, and the walk goes on after it.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_binding_larger_than_the_bound_goes_out_alone() {
+    let root = "1.3.6.1.4.1.8072.9999.1";
+    let huge = SnmpValue::OctetString(vec![1_u8; ANSWER_BYTES_AT_MOST / 6 + 1]);
+    let small = SnmpValue::OctetString(b"port".to_vec());
+    let device = Device::with([
+        (arcs(&format!("{root}.1")), huge),
+        (arcs(&format!("{root}.2")), small.clone()),
+        (arcs(&format!("{root}.3")), small),
+    ]);
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &Asked::default(),
+        device,
+    );
+    serving(rpc, "walk-huge", |socket| {
+        let pages = walk_pages(socket, root, 10_000);
+        let held: Vec<usize> = pages
+            .iter()
+            .map(|p| p["result"]["varBinds"].as_array().unwrap().len())
+            .collect();
+        assert_eq!(held, [1, 2]);
+        assert!(json_bytes(&pages[0]) > ANSWER_BYTES_AT_MOST);
+        assert_eq!(
+            bounded_oids(&pages),
+            [1, 2, 3].map(|i| format!("{root}.{i}"))
+        );
+    });
 }
