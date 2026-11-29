@@ -231,17 +231,13 @@ pub fn without_php_location(message: &str) -> String {
 
 /// The places where the answer differs from the recorded one, each with its pointer and why.
 pub fn compare(expected: &Value, actual: &Value, rules: &[Rule]) -> Vec<String> {
-    let mut out = Vec::new();
-    walk(
-        expected,
-        actual,
+    let mut comparison = Comparison {
         rules,
-        &mut Vec::new(),
-        &mut out,
-        Mode::Exact,
-        true,
-    );
-    out
+        path: Vec::new(),
+        out: Vec::new(),
+    };
+    comparison.walk(expected, actual, Mode::Exact, true);
+    comparison.out
 }
 
 /// The answer as the suite keeps it: where an `entries` rule without a count applies, only the
@@ -311,88 +307,163 @@ fn pointer(path: &[String]) -> String {
 
 /// Compares one place. A rule that names the place decides it; `shape` and `entries` go on
 /// below it by structure, where the rules of deeper places still apply.
-fn walk(
-    expected: &Value,
-    actual: &Value,
-    rules: &[Rule],
-    path: &mut Vec<String>,
-    out: &mut Vec<String>,
-    mode: Mode,
-    check_rules: bool,
-) {
-    if check_rules && let Some(rule) = rules.iter().find(|r| r.matches(path)) {
-        match &rule.kind {
-            Kind::Shape => walk(expected, actual, rules, path, out, Mode::Shape, false),
-            Kind::Entries(key, count) => entries(*key, *count, expected, actual, rules, path, out),
-            kind => {
-                if let Err(why) = simple(kind, expected, actual) {
-                    out.push(format!("{}: {why}", pointer(path)));
+/// A comparison under way: the rules it applies, the place it compares, and what differs.
+struct Comparison<'a> {
+    rules: &'a [Rule],
+    path: Vec<String>,
+    out: Vec<String>,
+}
+
+impl Comparison<'_> {
+    fn walk(&mut self, expected: &Value, actual: &Value, mode: Mode, check_rules: bool) {
+        let rules = self.rules;
+        if check_rules && let Some(rule) = rules.iter().find(|r| r.matches(&self.path)) {
+            match &rule.kind {
+                Kind::Shape => self.walk(expected, actual, Mode::Shape, false),
+                Kind::Entries(key, count) => self.entries(*key, *count, expected, actual),
+                kind => {
+                    if let Err(why) = simple(kind, expected, actual) {
+                        self.out.push(format!("{}: {why}", pointer(&self.path)));
+                    }
                 }
             }
+            return;
         }
-        return;
-    }
-    match (expected, actual) {
-        (Value::Object(want), Value::Object(have)) => {
-            let optional = |key: &String, path: &mut Vec<String>| {
-                path.push(key.clone());
-                let found = rules
-                    .iter()
-                    .any(|r| r.kind == Kind::Optional && r.matches(path));
-                path.pop();
-                found
-            };
-            for key in want.keys().filter(|k| !have.contains_key(*k)) {
-                if !optional(key, path) {
-                    out.push(format!("{}: missing key '{key}'", pointer(path)));
-                }
-            }
-            for key in have.keys().filter(|k| !want.contains_key(*k)) {
-                if !optional(key, path) {
-                    out.push(format!("{}: unexpected key '{key}'", pointer(path)));
-                }
-            }
-            for (key, value) in want {
-                if let Some(other) = have.get(key) {
+        match (expected, actual) {
+            (Value::Object(want), Value::Object(have)) => {
+                let optional = |key: &String, path: &mut Vec<String>| {
                     path.push(key.clone());
-                    walk(value, other, rules, path, out, mode, true);
+                    let found = rules
+                        .iter()
+                        .any(|r| r.kind == Kind::Optional && r.matches(path));
                     path.pop();
+                    found
+                };
+                for key in want.keys().filter(|k| !have.contains_key(*k)) {
+                    if !optional(key, &mut self.path) {
+                        self.out
+                            .push(format!("{}: missing key '{key}'", pointer(&self.path)));
+                    }
+                }
+                for key in have.keys().filter(|k| !want.contains_key(*k)) {
+                    if !optional(key, &mut self.path) {
+                        self.out
+                            .push(format!("{}: unexpected key '{key}'", pointer(&self.path)));
+                    }
+                }
+                for (key, value) in want {
+                    if let Some(other) = have.get(key) {
+                        self.path.push(key.clone());
+                        self.walk(value, other, mode, true);
+                        self.path.pop();
+                    }
                 }
             }
-        }
-        (Value::Array(want), Value::Array(have)) => {
-            if want.len() == have.len() {
-                for (index, (value, other)) in want.iter().zip(have).enumerate() {
-                    path.push(index.to_string());
-                    walk(value, other, rules, path, out, mode, true);
-                    path.pop();
+            (Value::Array(want), Value::Array(have)) => {
+                if want.len() == have.len() {
+                    for (index, (value, other)) in want.iter().zip(have).enumerate() {
+                        self.path.push(index.to_string());
+                        self.walk(value, other, mode, true);
+                        self.path.pop();
+                    }
+                } else if mode == Mode::Exact {
+                    self.out.push(format!(
+                        "{}: {} elements, recorded {}",
+                        pointer(&self.path),
+                        have.len(),
+                        want.len()
+                    ));
+                } else if let Some(first) = want.first() {
+                    for (index, other) in have.iter().enumerate() {
+                        self.path.push(index.to_string());
+                        self.walk(first, other, mode, true);
+                        self.path.pop();
+                    }
                 }
-            } else if mode == Mode::Exact {
-                out.push(format!(
-                    "{}: {} elements, recorded {}",
-                    pointer(path),
-                    have.len(),
-                    want.len()
+            }
+            _ if mode == Mode::Exact && expected == actual => {}
+            _ if mode == Mode::Shape && type_name(expected) == type_name(actual) => {}
+            _ if mode == Mode::Exact => self.out.push(format!(
+                "{}: {actual}, recorded {expected}",
+                pointer(&self.path)
+            )),
+            _ => self.out.push(format!(
+                "{}: a {} ({actual}), recorded a {}",
+                pointer(&self.path),
+                type_name(actual),
+                type_name(expected)
+            )),
+        }
+    }
+
+    fn entries(&mut self, key: Key, count: Option<usize>, expected: &Value, actual: &Value) {
+        let first = match expected {
+            Value::Object(map) => map.values().next(),
+            Value::Array(list) => list.first(),
+            _ => {
+                self.out.push(format!(
+                    "{}: recorded {expected}, which has no entries",
+                    pointer(&self.path)
                 ));
-            } else if let Some(first) = want.first() {
-                for (index, other) in have.iter().enumerate() {
-                    path.push(index.to_string());
-                    walk(first, other, rules, path, out, mode, true);
-                    path.pop();
-                }
+                return;
+            }
+        };
+        let values: Vec<(String, &Value)> = match actual {
+            Value::Object(map) if expected.is_object() => {
+                map.iter().map(|(k, v)| (k.clone(), v)).collect()
+            }
+            Value::Array(list) if expected.is_array() => list
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (i.to_string(), v))
+                .collect(),
+            // PHP encodes an empty map as an empty array.
+            Value::Array(list) if list.is_empty() => Vec::new(),
+            _ => {
+                self.out.push(format!(
+                    "{}: a {}, recorded a {}",
+                    pointer(&self.path),
+                    type_name(actual),
+                    type_name(expected)
+                ));
+                return;
+            }
+        };
+        let fits = match (count, first) {
+            (Some(n), _) => values.len() == n,
+            (None, None) => values.is_empty(),
+            (None, Some(_)) => !values.is_empty(),
+        };
+        if !fits {
+            let wanted = count.map_or_else(
+                || {
+                    if first.is_some() {
+                        "at least one".to_owned()
+                    } else {
+                        "none".to_owned()
+                    }
+                },
+                |n| n.to_string(),
+            );
+            self.out.push(format!(
+                "{}: {} entries, recorded {wanted}",
+                pointer(&self.path),
+                values.len()
+            ));
+        }
+        for (name, value) in values {
+            if actual.is_object() && !key_fits(key, &name) {
+                self.out.push(format!(
+                    "{}: key '{name}' is no {key:?}",
+                    pointer(&self.path)
+                ));
+            }
+            if let Some(first) = first {
+                self.path.push(name);
+                self.walk(first, value, Mode::Shape, true);
+                self.path.pop();
             }
         }
-        _ if mode == Mode::Exact && expected == actual => {}
-        _ if mode == Mode::Shape && type_name(expected) == type_name(actual) => {}
-        _ if mode == Mode::Exact => {
-            out.push(format!("{}: {actual}, recorded {expected}", pointer(path)))
-        }
-        _ => out.push(format!(
-            "{}: a {} ({actual}), recorded a {}",
-            pointer(path),
-            type_name(actual),
-            type_name(expected)
-        )),
     }
 }
 
@@ -454,81 +525,6 @@ fn fields(actual: &Value, names: &[String]) -> bool {
     }
     let present: Vec<&str> = list.iter().step_by(2).filter_map(Value::as_str).collect();
     names.iter().all(|name| present.contains(&name.as_str()))
-}
-
-fn entries(
-    key: Key,
-    count: Option<usize>,
-    expected: &Value,
-    actual: &Value,
-    rules: &[Rule],
-    path: &mut Vec<String>,
-    out: &mut Vec<String>,
-) {
-    let first = match expected {
-        Value::Object(map) => map.values().next(),
-        Value::Array(list) => list.first(),
-        _ => {
-            out.push(format!(
-                "{}: recorded {expected}, which has no entries",
-                pointer(path)
-            ));
-            return;
-        }
-    };
-    let values: Vec<(String, &Value)> = match actual {
-        Value::Object(map) if expected.is_object() => {
-            map.iter().map(|(k, v)| (k.clone(), v)).collect()
-        }
-        Value::Array(list) if expected.is_array() => list
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (i.to_string(), v))
-            .collect(),
-        // PHP encodes an empty map as an empty array.
-        Value::Array(list) if list.is_empty() => Vec::new(),
-        _ => {
-            out.push(format!(
-                "{}: a {}, recorded a {}",
-                pointer(path),
-                type_name(actual),
-                type_name(expected)
-            ));
-            return;
-        }
-    };
-    let fits = match (count, first) {
-        (Some(n), _) => values.len() == n,
-        (None, None) => values.is_empty(),
-        (None, Some(_)) => !values.is_empty(),
-    };
-    if !fits {
-        let wanted = count.map_or_else(
-            || {
-                if first.is_some() {
-                    "at least one".to_owned()
-                } else {
-                    "none".to_owned()
-                }
-            },
-            |n| n.to_string(),
-        );
-        out.push(format!(
-            "{}: {} entries, recorded {wanted}",
-            pointer(path),
-            values.len()
-        ));
-    }
-    for (name, value) in values {
-        if actual.is_object() && !key_fits(key, &name) {
-            out.push(format!("{}: key '{name}' is no {key:?}", pointer(path)));
-        }
-        if let Some(first) = first {
-            path.push(name);
-            walk(first, value, rules, path, out, Mode::Shape, true);
-            path.pop();
-        }
-    }
 }
 
 fn key_fits(key: Key, name: &str) -> bool {
