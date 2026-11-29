@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use imedge_adapter_tcp::TcpCollector;
-use imedge_app::{MetricQueue, poll_targets};
+use imedge_app::{Collection, MetricQueue, poll_targets};
 use imedge_domain::{EventState, Scenario, Target};
 use serde_json::Value;
 
@@ -91,10 +91,12 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
                     &scenario,
                     &[target],
                     collector,
-                    &store,
-                    &NoEvents,
+                    &Collection {
+                        store: &store,
+                        sink: &NoEvents,
+                        inventory: None,
+                    },
                     &state,
-                    None,
                 )
                 .unwrap();
                 let seconds = start.elapsed().as_secs_f64();

@@ -16,9 +16,9 @@ use imedge_domain::{Profiles, RawValues, Request, Scenario, Schedule, Target};
 use uuid::Uuid;
 
 use crate::Answer;
-use crate::collect::{EventStates, Job, poll_targets, run_scenarios_keeping};
+use crate::collect::{Collection, EventStates, Job, poll_targets, run_scenarios_keeping};
 use crate::inventory::Inventory;
-use crate::ports::{EventSink, MetricStore, PollCollector, SnmpPort, StateStore};
+use crate::ports::{PollCollector, SnmpPort, StateStore};
 use crate::snmp::SnmpCredential;
 use crate::snmp_collect::SnmpPollCollector;
 use crate::snmp_management::SnmpManagement;
@@ -100,20 +100,19 @@ impl SnmpTargets {
         }
     }
 
-    /// Polls the targets by their plans until `stop` is set, measurements to `store`, events to
-    /// `sink`, and records to `inventory`; `changed` runs whenever the targets changed, the
+    /// Polls the targets by their plans until `stop` is set, measurements, events, and records
+    /// to the parts of `collection`; `changed` runs whenever the targets changed, the
     /// first targets included, before they are polled, such as to report the RRD files of a
     /// target under its new UUID. A schedule that cannot be planned goes to `report`. Stops the
     /// SNMP port as it returns.
     pub fn run(
         &self,
-        store: &dyn MetricStore,
-        sink: &dyn EventSink,
-        inventory: &Inventory,
+        collection: &Collection<'_>,
         changed: &(dyn Fn() + Sync),
         report: &(dyn Fn(&io::Error) + Sync),
         stop: &AtomicBool,
     ) {
+        let inventory = collection.inventory;
         thread::scope(|s| {
             let mut epoch: Option<Arc<AtomicBool>> = None;
             let mut seen = None;
@@ -146,9 +145,7 @@ impl SnmpTargets {
                             s.spawn(move || {
                                 run_scenarios_keeping(
                                     &jobs,
-                                    store,
-                                    sink,
-                                    inventory,
+                                    collection,
                                     Schedule::SLOT_LENGTH,
                                     &flag,
                                     states,
@@ -158,7 +155,7 @@ impl SnmpTargets {
                         Err(e) => report(&e),
                     }
                 }
-                self.run_triggered(s, store, sink, inventory);
+                self.run_triggered(s, collection);
                 thread::sleep(TICK);
             }
             if let Some(old) = epoch {
@@ -210,13 +207,7 @@ impl SnmpTargets {
     }
 
     /// Polls each triggered scenario that is due on its target, besides the schedule.
-    fn run_triggered<'s>(
-        &'s self,
-        s: &'s thread::Scope<'s, '_>,
-        store: &'s dyn MetricStore,
-        sink: &'s dyn EventSink,
-        inventory: &'s Inventory,
-    ) {
+    fn run_triggered<'s>(&'s self, s: &'s thread::Scope<'s, '_>, collection: &'s Collection<'s>) {
         let now = Instant::now();
         let due: Vec<(Scenario, KnownTarget, Instant)> = {
             let mut queue = lock(&self.triggered);
@@ -253,17 +244,10 @@ impl SnmpTargets {
             let state = self.states.of(&scenario);
             s.spawn(move || {
                 let targets = [target.target];
-                let result = poll_targets(
-                    &scenario,
-                    &targets,
-                    &collector,
-                    store,
-                    sink,
-                    &state,
-                    Some(inventory),
-                );
+                let polling = collection.polling();
+                let result = poll_targets(&scenario, &targets, &collector, &polling, &state);
                 if let Err(e) = result {
-                    sink.poll_failed(&scenario.name, &e);
+                    collection.sink.poll_failed(&scenario.name, &e);
                 }
             });
         }
@@ -321,6 +305,7 @@ mod tests {
     use crate::inventory::Health;
     use crate::inventory::tests::MemoryStore;
     use crate::plan::tests::{Agents, object_id, text};
+    use crate::ports::{EventSink, MetricStore};
     use crate::snmp::{
         Oid, Secret, Security, SnmpCredential, SnmpOperation, SnmpResult, SnmpTarget, SnmpValue,
         VarBind,
@@ -644,8 +629,13 @@ mod tests {
                 )
                 .is_err()
         );
+        let collection = Collection {
+            store: &Nothing,
+            sink: &Nothing,
+            inventory: &*inventory,
+        };
         thread::scope(|s| {
-            targets.run_triggered(s, &Nothing, &Nothing, &inventory);
+            targets.run_triggered(s, &collection);
         });
         let asked = port.asked.lock().unwrap().clone();
         assert!(!asked.is_empty(), "the target inside was planned");
@@ -710,8 +700,13 @@ mod tests {
             .management
             .trigger(scenario, UPS, Duration::ZERO)
             .unwrap();
+        let collection = Collection {
+            store: &Nothing,
+            sink: &Nothing,
+            inventory: &*inventory,
+        };
         thread::scope(|s| {
-            targets.run_triggered(s, &Nothing, &Nothing, &inventory);
+            targets.run_triggered(s, &collection);
         });
 
         let walked = port.walked();
@@ -774,7 +769,16 @@ mod tests {
                     let _ = sent.send(Err(e.to_string()));
                     stop.store(true, Ordering::Release);
                 };
-                targets.run(&Nothing, &Nothing, &inventory, &changed, &report, &stop);
+                targets.run(
+                    &Collection {
+                        store: &Nothing,
+                        sink: &Nothing,
+                        inventory: &inventory,
+                    },
+                    &changed,
+                    &report,
+                    &stop,
+                );
             });
             // A failed assertion stops the loop too, so that the test fails and does not hang.
             let _stops = Stops(&stop);
@@ -842,7 +846,16 @@ mod tests {
                     let _ = sent.send(Err(e.to_string()));
                     stop.store(true, Ordering::Release);
                 };
-                targets.run(&Nothing, &Nothing, &inventory, &changed, &report, &stop);
+                targets.run(
+                    &Collection {
+                        store: &Nothing,
+                        sink: &Nothing,
+                        inventory: &inventory,
+                    },
+                    &changed,
+                    &report,
+                    &stop,
+                );
             });
             let _stops = Stops(&stop);
             let routed = planned

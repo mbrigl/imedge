@@ -131,7 +131,8 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-app`** — the use cases and the port traits: `run_node` with the ports
   `ServiceManager`, told when the node is ready and when it stops, and `StopRequest`, awaited in
   between; `run_scenarios`, the scheduler, and `poll_targets` with the ports `PollCollector`,
-  `MetricStore`, and `EventSink`, which also learns of each completed poll; the measurement path
+  `MetricStore`, and `EventSink`, which also learns of each completed poll, the store, the sink,
+  and the inventory travelling as one borrowed `Collection`; the measurement path
   of
   [DAT-metrics-stay-local-sensor-excepted](adr/DAT-metrics-stay-local-sensor-excepted.md):
   `MetricQueue`, the bounded channel that implements `MetricStore`, drops and counts on overload,

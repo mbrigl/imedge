@@ -57,3 +57,8 @@ disallowed-methods = [
   { path = "async_snmp::Client::send_inform", reason = "an SNMP inform: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
   { path = "async_snmp::Client::send_inform_with_metadata", reason = "an SNMP inform: collectors only read from a device (SEC-collectors-only-read)", allow-invalid = true },
 ]
+
+# too-many-arguments-threshold (OPS-rust-stable-cargo §7): below clippy's default of 7, at the
+# lowest value the workspace passes. Parts that travel together become one value, as the shared
+# parts of the collection travel as `imedge_app::Collection`.
+too-many-arguments-threshold = 6

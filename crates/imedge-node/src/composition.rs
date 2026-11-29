@@ -176,6 +176,11 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     } else {
         STATS_INTERVAL
     };
+    let collection = imedge_app::Collection {
+        store: &queue,
+        sink: &events,
+        inventory: &*inventory,
+    };
     thread::scope(|s| {
         let socket = &config.node.socket;
         let server = s.spawn(|| compat.clone().serve_on(listener, socket, &stopping));
@@ -194,22 +199,15 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         s.spawn(|| report_files(&stores, &files, &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let hub_targets = snmp.as_ref().map(|snmp| {
-            let (queue, events, inventory) = (&queue, &events, &*inventory);
             let (stores, stopping, known) = (&stores, &stopping, &known);
+            let collection = &collection;
             s.spawn(move || {
                 let changed = || targets_changed(stores, known);
-                poll_hub_targets(snmp, queue, events, inventory, &changed, stopping);
+                poll_hub_targets(snmp, collection, &changed, stopping);
             })
         });
         let scheduler = s.spawn(|| {
-            imedge_app::run_scenarios(
-                &jobs,
-                &queue,
-                &events,
-                &inventory,
-                Schedule::SLOT_LENGTH,
-                &stopping,
-            );
+            imedge_app::run_scenarios(&jobs, &collection, Schedule::SLOT_LENGTH, &stopping);
         });
         let result =
             imedge_app::run_node(&config.identity(), config.node.role, &manager, &mut stop);
@@ -460,20 +458,17 @@ fn compat_rpc(rpc: CompatRpc, snmp: Option<&HubTargets>) -> CompatRpc {
 /// Polls the SNMP targets of an edge node until it stops.
 fn poll_hub_targets(
     snmp: &HubTargets,
-    queue: &MetricQueue,
-    events: &dyn EventSink,
-    inventory: &Inventory,
+    collection: &imedge_app::Collection<'_>,
     changed: &(dyn Fn() + Sync),
     stopping: &AtomicBool,
 ) {
     #[cfg(feature = "edge")]
     {
         let report = |e: &std::io::Error| eprintln!("<4>imedge: the SNMP targets: {e}");
-        snmp.targets
-            .run(queue, events, inventory, changed, &report, stopping);
+        snmp.targets.run(collection, changed, &report, stopping);
     }
     #[cfg(not(feature = "edge"))]
-    let _ = (snmp, queue, events, inventory, changed, stopping);
+    let _ = (snmp, collection, changed, stopping);
 }
 
 /// Hands the targets of the section [bench] that have a UUID to the node's targets, with the

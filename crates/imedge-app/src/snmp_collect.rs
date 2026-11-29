@@ -990,10 +990,12 @@ mod tests {
             &peers,
             &[router],
             &collector,
-            &crate::MetricQueue::new(10),
-            &NoEvents,
+            &crate::collect::Collection {
+                store: &crate::MetricQueue::new(10),
+                sink: &NoEvents,
+                inventory: Some(&inventory),
+            },
             &Mutex::new(EventState::default()),
-            Some(&inventory),
         )
         .unwrap();
         let stream = store.stream.lock().unwrap();
@@ -1020,10 +1022,12 @@ mod tests {
             &peers,
             &[router],
             collector,
-            &crate::MetricQueue::new(10),
-            &NoEvents,
+            &crate::collect::Collection {
+                store: &crate::MetricQueue::new(10),
+                sink: &NoEvents,
+                inventory: Some(inventory),
+            },
             &Mutex::new(imedge_domain::EventState::default()),
-            Some(inventory),
         )
         .unwrap();
         store.stream.lock().unwrap()[before..].to_vec()

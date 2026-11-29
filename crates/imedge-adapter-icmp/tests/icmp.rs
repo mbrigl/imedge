@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use imedge_adapter_icmp::IcmpCollector;
 use imedge_app::ports::{EventSink, PollCollector};
-use imedge_app::{Answer, MetricQueue, poll_targets};
+use imedge_app::{Answer, Collection, MetricQueue, poll_targets};
 use imedge_domain::{Event, EventState, RawValues, Scenario, Target};
 
 const SANDBOX: &str = "IMEDGE_TEST_ICMP_SANDBOX";
@@ -83,7 +83,15 @@ fn ten_thousand_targets_are_polled_through_one_socket() {
     let failures = Failures(Mutex::new(Vec::new()));
     let state = Mutex::new(EventState::default());
     poll_targets(
-        &scenario, &targets, &collector, &store, &failures, &state, None,
+        &scenario,
+        &targets,
+        &collector,
+        &Collection {
+            store: &store,
+            sink: &failures,
+            inventory: None,
+        },
+        &state,
     )
     .expect("the poll succeeds");
     let measurements = store.measurements();

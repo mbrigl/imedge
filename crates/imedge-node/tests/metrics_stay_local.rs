@@ -37,8 +37,8 @@ use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_app::ports::{EventSink, MetricStore, MetricStoreManagement, PollCollector, StateStore};
 use imedge_app::targets::KnownTargets;
 use imedge_app::{
-    Answer, Identities, Inventory, MetricFileRecords, MetricQueue, WriterCounters, poll_targets,
-    write_measurements,
+    Answer, Collection, Identities, Inventory, MetricFileRecords, MetricQueue, WriterCounters,
+    poll_targets, write_measurements,
 };
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{
@@ -526,10 +526,12 @@ fn poll_and_store(
                     scenario,
                     &[target],
                     &switch,
-                    &noting,
-                    &failures,
+                    &Collection {
+                        store: &noting,
+                        sink: &failures,
+                        inventory,
+                    },
                     &state,
-                    inventory,
                 )
             })
             .collect();

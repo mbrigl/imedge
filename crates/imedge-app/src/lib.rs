@@ -24,7 +24,9 @@ pub mod sync;
 pub mod targets;
 
 pub use answer::Answer;
-pub use collect::{EventStates, Job, poll_targets, run_scenarios, run_scenarios_keeping};
+pub use collect::{
+    Collection, EventStates, Job, poll_targets, run_scenarios, run_scenarios_keeping,
+};
 pub use identities::Identities;
 pub use inventory::{Health, Inventory};
 pub use metric_files::MetricFileRecords;
