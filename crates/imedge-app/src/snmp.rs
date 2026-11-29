@@ -51,16 +51,9 @@ impl FromStr for Oid {
 
     /// Reads `1.3.6.1.2.1.1.1.0`, with or without a leading dot.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let digits = text.strip_prefix('.').unwrap_or(text);
-        let arcs = digits
-            .split('.')
-            .map(str::parse)
-            .collect::<Result<Vec<u32>, _>>()
-            .map_err(|_| BadOid(text.to_owned()))?;
-        if arcs.len() < 2 {
-            return Err(BadOid(text.to_owned()));
-        }
-        Ok(Oid(arcs))
+        imedge_domain::oid::arcs(text)
+            .map(Oid)
+            .ok_or_else(|| BadOid(text.to_owned()))
     }
 }
 

@@ -430,7 +430,7 @@ impl Mapping {
         }
         let parsed: Vec<(Vec<u32>, &RawValue)> = raw
             .iter()
-            .filter_map(|(name, value)| Some((definition::oid_arcs(name)?, value)))
+            .filter_map(|(name, value)| Some((crate::oid::arcs(name)?, value)))
             .collect();
         let joined: Vec<(&Join, Vec<Fields>)> = self
             .joins
@@ -465,7 +465,7 @@ impl Mapping {
     fn table_rows(&self, parsed: &[(Vec<u32>, &RawValue)]) -> Vec<Fields> {
         let mut rows: BTreeMap<Vec<u32>, Fields> = BTreeMap::new();
         for rule in &self.fields {
-            let Some(column) = definition::oid_arcs(&rule.raw) else {
+            let Some(column) = crate::oid::arcs(&rule.raw) else {
                 continue;
             };
             for (arcs, value) in parsed {
@@ -599,8 +599,7 @@ fn contexts(raw: &[(String, RawValue)]) -> Vec<(Values<'_>, Values<'_>)> {
 /// Whether a raw value's name is the name a field reads: equal, or the same object identifier.
 fn same_name(name: &str, raw: &str) -> bool {
     name == raw
-        || (definition::oid_arcs(name).is_some()
-            && definition::oid_arcs(name) == definition::oid_arcs(raw))
+        || (crate::oid::arcs(name).is_some() && crate::oid::arcs(name) == crate::oid::arcs(raw))
 }
 
 /// The first `n` sub-identifiers as octets, and the rest.
@@ -913,7 +912,7 @@ impl Scenario {
             d.fields
                 .iter()
                 .chain(d.joins.iter().flat_map(|j| &j.fields))
-                .filter_map(|f| definition::oid_arcs(&f.raw))
+                .filter_map(|f| crate::oid::arcs(&f.raw))
                 .collect::<Vec<_>>()
         };
         let (request, interval, health) = match &d.source {
@@ -992,7 +991,7 @@ impl Scenario {
             },
             mapping,
             destinations,
-            probe: d.probe.as_deref().and_then(definition::oid_arcs),
+            probe: d.probe.as_deref().and_then(crate::oid::arcs),
         }
     }
 

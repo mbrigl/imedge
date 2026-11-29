@@ -36,7 +36,7 @@ impl RecordedWalk {
             else {
                 return Err(error("no oid|tag|value"));
             };
-            let oid = arcs(oid).ok_or_else(|| error("no object identifier"))?;
+            let oid = crate::oid::arcs(oid).ok_or_else(|| error("no object identifier"))?;
             let value =
                 raw(tag, value).ok_or_else(|| error("a tag or value that does not read"))?;
             objects.push((oid, value));
@@ -69,10 +69,6 @@ impl RecordedWalk {
     }
 }
 
-fn arcs(text: &str) -> Option<Vec<u32>> {
-    text.split('.').map(|a| a.parse().ok()).collect()
-}
-
 fn dotted(arcs: &[u32]) -> String {
     arcs.iter()
         .map(u32::to_string)
@@ -96,7 +92,7 @@ fn raw(tag: &str, value: &str) -> Option<RawValue> {
         "2" | "65" | "66" | "67" | "70" => RawValue::Integer(value.parse().ok()?),
         "4" | "68" => RawValue::Octets(value.as_bytes().to_vec()),
         "4x" | "68x" => RawValue::Octets(hex(value)?),
-        "6" => RawValue::ObjectIdentifier(arcs(value)?),
+        "6" => RawValue::ObjectIdentifier(crate::oid::arcs(value)?),
         "64" => RawValue::IpAddress(value.parse::<std::net::Ipv4Addr>().ok()?.octets()),
         "64x" => RawValue::IpAddress(hex(value)?.try_into().ok()?),
         _ => return None,
@@ -135,13 +131,33 @@ mod tests {
     }
 
     #[test]
-    fn the_texts_of_the_ticket_read_as_pinned() {
-        assert_eq!(arcs("1.3.6.1"), Some(vec![1, 3, 6, 1]));
-        assert_eq!(arcs(".1.3.6.1"), None);
-        assert_eq!(arcs("1"), Some(vec![1]));
-        for refused in ["", "1..3", "1.3.x"] {
-            assert_eq!(arcs(refused), None, "{refused}");
-        }
+    fn an_object_identifier_reads_with_a_leading_dot_and_two_arcs_at_least() {
+        let walk =
+            RecordedWalk::parse(".1.3.6.1.2.1.1.5.0|4|sw1\n.1.3.6.1.2.1.1.2.0|6|.1.3.6.1.4.1.9\n")
+                .unwrap();
+        let get = walk.answer(&SnmpRequest::Get(vec![
+            vec![1, 3, 6, 1, 2, 1, 1, 5, 0],
+            vec![1, 3, 6, 1, 2, 1, 1, 2, 0],
+        ]));
+        assert_eq!(
+            get,
+            [
+                (
+                    "1.3.6.1.2.1.1.5.0".to_owned(),
+                    RawValue::Octets(b"sw1".to_vec())
+                ),
+                (
+                    "1.3.6.1.2.1.1.2.0".to_owned(),
+                    RawValue::ObjectIdentifier(vec![1, 3, 6, 1, 4, 1, 9])
+                ),
+            ]
+        );
+        let oid = RecordedWalk::parse("1|4|sw1\n").unwrap_err();
+        assert_eq!(oid.line, 1);
+        assert_eq!(oid.reason, "no object identifier");
+        let value = RecordedWalk::parse("1.3.6.1.2.1.1.2.0|6|1\n").unwrap_err();
+        assert_eq!(value.line, 1);
+        assert_eq!(value.reason, "a tag or value that does not read");
     }
 
     #[test]

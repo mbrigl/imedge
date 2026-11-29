@@ -1,7 +1,8 @@
 //! Device profiles as data: the TOML files under `profiles/` of the repository, read and checked
 //! here. The build script of the crate includes this file to refuse a profile with an error
 //! before anything compiles, and checks there that the scenarios a profile names exist; the crate
-//! includes it to read the same profiles at run time. So it uses no other module of the crate.
+//! includes it to read the same profiles at run time. So it uses no other module of the crate
+//! but `oid`, which the build script includes too.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -133,18 +134,6 @@ pub fn parse(profile: &str, text: &str) -> Result<ProfileDef, ProfileError> {
     Ok(definition)
 }
 
-/// The sub-identifiers of a dotted object identifier with at least two of them.
-pub fn oid_arcs(text: &str) -> Option<Vec<u32>> {
-    let arcs = text
-        .strip_prefix('.')
-        .unwrap_or(text)
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<Vec<u32>, _>>()
-        .ok()?;
-    (arcs.len() >= 2).then_some(arcs)
-}
-
 /// Whether `text` matches `pattern`, in which `*` stands for any text, the empty included.
 pub fn glob(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
@@ -202,7 +191,11 @@ impl ProfileDef {
             if rule.sys_object_id.is_empty() && rule.sys_descr.is_empty() {
                 return Err("a rule names a sysObjectID or a sysDescr".into());
             }
-            if let Some(bad) = rule.sys_object_id.iter().find(|o| oid_arcs(o).is_none()) {
+            if let Some(bad) = rule
+                .sys_object_id
+                .iter()
+                .find(|o| crate::oid::arcs(o).is_none())
+            {
                 return Err(format!("`{bad}` is no object identifier"));
             }
             if rule
@@ -382,25 +375,12 @@ fn overlap(a: &ProfileDef, b: &ProfileDef) -> bool {
     a.rules.iter().any(|ra| {
         b.rules.iter().any(|rb| {
             let same_oid = (ra.sys_object_id.is_empty() && rb.sys_object_id.is_empty())
-                || ra
-                    .sys_object_id
-                    .iter()
-                    .any(|o| rb.sys_object_id.iter().any(|p| oid_arcs(o) == oid_arcs(p)));
+                || ra.sys_object_id.iter().any(|o| {
+                    rb.sys_object_id
+                        .iter()
+                        .any(|p| crate::oid::arcs(o) == crate::oid::arcs(p))
+                });
             same_oid && sorted(&ra.sys_descr) == sorted(&rb.sys_descr)
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_texts_of_the_ticket_read_as_pinned() {
-        assert_eq!(oid_arcs("1.3.6.1"), Some(vec![1, 3, 6, 1]));
-        assert_eq!(oid_arcs(".1.3.6.1"), Some(vec![1, 3, 6, 1]));
-        for refused in ["", "1..3", "1.3.x", "1"] {
-            assert_eq!(oid_arcs(refused), None, "{refused}");
-        }
-    }
 }

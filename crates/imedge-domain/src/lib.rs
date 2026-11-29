@@ -8,6 +8,7 @@ pub mod metric_file;
 mod name;
 pub mod networks;
 mod node;
+pub mod oid;
 pub mod profile;
 pub mod record;
 pub mod recorded_walk;

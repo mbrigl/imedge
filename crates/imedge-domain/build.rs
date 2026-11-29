@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+#[path = "src/oid.rs"]
+mod oid;
+
 #[path = "src/scenario/definition.rs"]
 #[allow(dead_code)]
 mod definition;

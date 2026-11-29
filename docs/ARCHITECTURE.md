@@ -66,9 +66,10 @@ golden path and the test pattern an agent copies from are named here.
   and depends on pure utility crates only
   ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
   - Its build script reads every definition under `scenarios/` with `scenario/definition.rs`,
-    fails the build on an error, naming the scenario, and embeds the files; `Scenario::defined`
-    reads one, `Scenario::configured` gives a TCP or ICMP definition the operator's targets and
-    interval.
+    fails the build on an error, naming the scenario, and embeds the files. It and the crate
+    include `oid.rs`, the one reader of a dotted object identifier, which the SNMP port and
+    recorded walks call too. `Scenario::defined` reads one, `Scenario::configured` gives a TCP
+    or ICMP definition the operator's targets and interval.
   - The mapping turns raw values, named by object identifier for SNMP, into the rows of a get or
     of a table, split by the instance identifier, with the conversions and label maps of the
     definition. A row goes to metrics as measured instances and to inventory records

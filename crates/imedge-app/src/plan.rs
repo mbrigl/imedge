@@ -211,7 +211,7 @@ pub(crate) mod tests {
     }
 
     fn oid(text: &str) -> Vec<u32> {
-        text.split('.').map(|a| a.parse().unwrap()).collect()
+        imedge_domain::oid::arcs(text).unwrap()
     }
 
     impl Agents {
@@ -304,18 +304,6 @@ pub(crate) mod tests {
             .iter()
             .map(|a| (a.parse().unwrap(), Arc::clone(&credential)))
             .collect()
-    }
-
-    #[test]
-    fn the_texts_of_the_ticket_read_as_pinned() {
-        assert_eq!(oid("1.3.6.1"), [1, 3, 6, 1]);
-        assert_eq!(oid("1"), [1]);
-        for refused in [".1.3.6.1", "", "1..3", "1.3.x"] {
-            assert!(
-                std::panic::catch_unwind(|| oid(refused)).is_err(),
-                "{refused}"
-            );
-        }
     }
 
     // Verifies: ARC-protocol-neutral-scenarios

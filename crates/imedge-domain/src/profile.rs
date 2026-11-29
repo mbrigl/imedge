@@ -177,7 +177,7 @@ impl Profile {
                     prefixes: r
                         .sys_object_id
                         .iter()
-                        .filter_map(|o| definition::oid_arcs(o))
+                        .filter_map(|o| crate::oid::arcs(o))
                         .collect(),
                     patterns: r.sys_descr.clone(),
                 })
@@ -317,7 +317,7 @@ mod tests {
 
     fn identity(oid: &str, descr: &str) -> DeviceIdentity {
         DeviceIdentity {
-            sys_object_id: definition::oid_arcs(oid),
+            sys_object_id: crate::oid::arcs(oid),
             sys_descr: Some(descr.to_owned()),
         }
     }

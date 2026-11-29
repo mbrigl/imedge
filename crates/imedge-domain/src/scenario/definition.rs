@@ -1,7 +1,8 @@
 //! Scenario definitions as data (ARC-protocol-neutral-scenarios §5): the TOML files under
 //! `scenarios/` of the repository, read and checked here. The build script of the crate includes
 //! this file to refuse a definition with an error before anything compiles; the crate includes it
-//! to read the same definitions at run time. So it uses no other module of the crate.
+//! to read the same definitions at run time. So it uses no other module of the crate
+//! but `oid`, which the build script includes too.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -298,18 +299,6 @@ pub fn parse(scenario: &str, text: &str) -> Result<Definition, DefinitionError> 
     Ok(definition)
 }
 
-/// The sub-identifiers of a dotted object identifier with at least two of them.
-pub fn oid_arcs(text: &str) -> Option<Vec<u32>> {
-    let arcs = text
-        .strip_prefix('.')
-        .unwrap_or(text)
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<Vec<u32>, _>>()
-        .ok()?;
-    (arcs.len() >= 2).then_some(arcs)
-}
-
 /// Whether a number of seconds is finite, at most a day, and above 0, or at least 0 where
 /// `zero` allows it. A duration of anything else does not exist.
 fn seconds(value: f64, zero: bool) -> bool {
@@ -547,7 +536,7 @@ impl Definition {
                         f.name, f.raw, f.conversion
                     ));
                 }
-                None if oid_arcs(&f.raw).is_none() || numeric => {
+                None if crate::oid::arcs(&f.raw).is_none() || numeric => {
                     return Err(format!(
                         "the field `{}` reads `{}`, which is no object identifier, or converts \
                          it as {:?}",
@@ -567,7 +556,11 @@ impl Definition {
                 if (*request == SnmpRequestKind::Table) == self.index.is_empty() {
                     return Err("a table needs an index, and only a table has one".into());
                 }
-                if !self.fields.iter().any(|f| oid_arcs(&f.raw).is_some()) {
+                if !self
+                    .fields
+                    .iter()
+                    .any(|f| crate::oid::arcs(&f.raw).is_some())
+                {
                     return Err("an SNMP scenario needs a field that reads an object".into());
                 }
             }
@@ -601,24 +594,10 @@ impl Definition {
             return Err("only a table has joins".into());
         }
         match &self.probe {
-            Some(probe) if !snmp || oid_arcs(probe).is_none() => Err(format!(
+            Some(probe) if !snmp || crate::oid::arcs(probe).is_none() => Err(format!(
                 "the probe `{probe}` is no object identifier of an SNMP scenario"
             )),
             _ => Ok(()),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_texts_of_the_ticket_read_as_pinned() {
-        assert_eq!(oid_arcs("1.3.6.1"), Some(vec![1, 3, 6, 1]));
-        assert_eq!(oid_arcs(".1.3.6.1"), Some(vec![1, 3, 6, 1]));
-        for refused in ["", "1..3", "1.3.x", "1"] {
-            assert_eq!(oid_arcs(refused), None, "{refused}");
         }
     }
 }
