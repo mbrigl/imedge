@@ -61,7 +61,9 @@ skimmed. The design revision drops what prevented nothing
   caller makes the node buffer or wait without end. Ten tickets of step 1 had a missing bound
   sent back by their review (06, 08, 09, 11, 12, 13, 24, 30, 34, 36). Clippy refuses the
   unbounded queues and reads that `clippy.toml` names outside a test; a use bounded by other
-  means carries an `#[allow]` whose reason names the bound.
+  means carries an `#[allow]` whose reason names the bound. A module whose sum or count decides
+  such a bound denies clippy's `arithmetic_side_effects` outside a test, so its arithmetic is
+  checked or saturating, or carries an `#[allow]` whose reason says why it cannot overflow.
 - **Absence is no answer** — a timeout or a failed report counts as no answer, and a cut walk
   or a failed SNMP context as a partial one; neither counts as an empty answer. A partial answer
   is no whole answer: a target's answer is whole only where every part of it is (`Answer` of

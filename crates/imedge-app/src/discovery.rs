@@ -3,6 +3,10 @@
 //! with its label. The candidates of a job can be listed, followed as a stream of positions in
 //! the form of Redis stream IDs, and deleted; a running job can be stopped. The jobs stay in
 //! memory: a node that restarts has none.
+// The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
+// is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,
+// "Every input from outside names its bound"). A test bounds what it feeds itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::clock::now_ms;
 use std::collections::{BTreeMap, VecDeque};
@@ -290,6 +294,10 @@ impl Discovery {
     /// The candidates of a job's stream from `from`, waiting up to `block` for one where there
     /// is none yet, and the job's status.
     pub fn stream(&self, id: u32, from: From, block: Duration) -> Streamed {
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "BLOCK_MOST bounds the wait to a minute, far within the range of an Instant"
+        )]
         let deadline = Instant::now() + block.min(BLOCK_MOST);
         let job = {
             let mut jobs = self.lock();
@@ -303,7 +311,7 @@ impl Discovery {
                 }
                 jobs = self
                     .jobs_changed
-                    .wait_timeout(jobs, deadline - now)
+                    .wait_timeout(jobs, deadline.saturating_duration_since(now))
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
             }
@@ -340,7 +348,7 @@ impl Discovery {
                 };
             }
             held = arrived
-                .wait_timeout(held, deadline - now)
+                .wait_timeout(held, deadline.saturating_duration_since(now))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -388,7 +396,7 @@ fn inside(
             Some(Err(e)) => return Err(DiscoveryError::Seed(e)),
             Some(Ok(address)) if allowed.allows(address) => break Ok(Some(address)),
             Some(Ok(_)) if looked == LOOKED_AHEAD_AT_MOST => break Ok(None),
-            Some(Ok(_)) => looked += 1,
+            Some(Ok(_)) => looked = looked.saturating_add(1),
         }
     };
     let rest = seed.map(move |a| a.map(|address| allowed.allows(address).then_some(address)));
@@ -432,7 +440,7 @@ impl Iterator for Bounded {
             return None;
         }
         let next = self.seed.next()?;
-        self.yielded += 1;
+        self.yielded = self.yielded.saturating_add(1);
         if self.yielded > self.most {
             return Some(Err(format!(
                 "The seed holds more than {} addresses, which a discovery job asks or skips at \
@@ -461,7 +469,7 @@ fn label_of(bindings: &[VarBind]) -> String {
                 let mut text = String::from_utf8_lossy(text).into_owned();
                 let mut end = text.len().min(DISPLAY_STRING_BYTES);
                 while !text.is_char_boundary(end) {
-                    end -= 1;
+                    end = end.saturating_sub(1);
                 }
                 text.truncate(end);
                 Some(text)

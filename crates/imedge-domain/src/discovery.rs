@@ -8,6 +8,10 @@
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the seed format of
 //! `NediStyleSeedFileGenerator` and the objects and label of the PHP node's discovery.
+// The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
+// is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,
+// "Every input from outside names its bound"). A test bounds what it feeds itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::net::IpAddr;
 
@@ -154,7 +158,9 @@ impl Seed {
         while self.cursor < self.text.len() {
             let rest = &self.text[self.cursor..];
             let end = rest.find('\n').unwrap_or(rest.len());
-            self.cursor += (end + 1).min(rest.len());
+            self.cursor = self
+                .cursor
+                .saturating_add(end.saturating_add(1).min(rest.len()));
             let line = rest[..end]
                 .strip_suffix('\r')
                 .unwrap_or(&rest[..end])
@@ -184,7 +190,12 @@ impl Iterator for Seed {
                 }) => {
                     let line = format!("{head}{next}{tail}");
                     if next != last {
-                        let next = if next < last { next + 1 } else { next - 1 };
+                        // Each step moves `next` towards `last`, so it never leaves their range.
+                        let next = if next < last {
+                            next.saturating_add(1)
+                        } else {
+                            next.saturating_sub(1)
+                        };
                         self.pending.push(Range {
                             head,
                             next,
@@ -253,22 +264,26 @@ fn range(line: &str) -> Option<(&str, &str, &str, &str)> {
     let mut start = 0;
     while start < bytes.len() {
         if !bytes[start].is_ascii_digit() {
-            start += 1;
+            start = start.saturating_add(1);
             continue;
         }
         let mut end = start;
         while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
+            end = end.saturating_add(1);
         }
-        if bytes.get(end) == Some(&b'-') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
-            let mut stop = end + 1;
+        if bytes.get(end) == Some(&b'-')
+            && bytes
+                .get(end.saturating_add(1))
+                .is_some_and(u8::is_ascii_digit)
+        {
+            let mut stop = end.saturating_add(1);
             while stop < bytes.len() && bytes[stop].is_ascii_digit() {
-                stop += 1;
+                stop = stop.saturating_add(1);
             }
             return Some((
                 &line[..start],
                 &line[start..end],
-                &line[end + 1..stop],
+                &line[end.saturating_add(1)..stop],
                 &line[stop..],
             ));
         }

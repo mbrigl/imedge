@@ -5,13 +5,17 @@
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — `NodeApi::streamDbChanges`, its answer of
 //! Redis's `XREAD COUNT 10000`, and its errors.
+// The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
+// is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,
+// "Every input from outside names its bound"). A test bounds what it feeds itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use imedge_app::sync::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use imedge_app::management::ChangeStream;
 use imedge_app::peer::{Access, PeerIdentity};
+use imedge_app::sync::lock;
 use imedge_domain::{Change, StreamPosition};
 use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
 use imedge_wire::stream_id::StreamId;
@@ -126,22 +130,15 @@ impl StreamMethods {
         &self,
         found: impl IntoIterator<Item = (StreamPosition, Vec<String>)>,
     ) -> (Vec<Value>, usize) {
-        // The answer `[name,[entry,...]]`: its brackets, its comma, and its name.
-        let mut size = json_size(&self.name()).saturating_add(5);
-        let mut entries = Vec::new();
-        for (position, fields) in found {
+        let sized = found.into_iter().map(|(position, fields)| {
             let entry = Value::Array(vec![
                 Value::String(position.to_string()),
                 Value::Array(fields.into_iter().map(Value::String).collect()),
             ]);
-            let more = json_size(&entry).saturating_add(usize::from(!entries.is_empty()));
-            if !entries.is_empty() && size.saturating_add(more) > BYTES_AT_MOST {
-                break;
-            }
-            size = size.saturating_add(more);
-            entries.push(entry);
-        }
-        (entries, size)
+            (json_size(&entry), entry)
+        });
+        // The answer `[name,[entry,...]]`: its brackets, its comma, and its name.
+        within(json_size(&self.name()).saturating_add(5), sized)
     }
 
     /// The entry of a change, with its fields; none for a change of a target without an identity
@@ -268,12 +265,29 @@ fn position(request: &Request) -> Option<&Value> {
     }
 }
 
+/// The entries of `sized`, each with the bytes its JSON takes, in order up to the one that would
+/// take an answer of `size` bytes without them past [`BYTES_AT_MOST`], but at least one, and the
+/// bytes the answer of them takes. The sizes add up saturating, so an entry counted as
+/// `usize::MAX` ends the answer before it, or goes out alone, as any entry too large does.
+fn within(mut size: usize, sized: impl IntoIterator<Item = (usize, Value)>) -> (Vec<Value>, usize) {
+    let mut entries = Vec::new();
+    for (bytes, entry) in sized {
+        let more = bytes.saturating_add(usize::from(!entries.is_empty()));
+        if !entries.is_empty() && size.saturating_add(more) > BYTES_AT_MOST {
+            break;
+        }
+        size = size.saturating_add(more);
+        entries.push(entry);
+    }
+    (entries, size)
+}
+
 /// The bytes the JSON of `value` takes, counted as it is written, without a copy.
 fn json_size(value: &Value) -> usize {
     struct Count(usize);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
+            self.0 = self.0.saturating_add(bytes.len());
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -294,11 +308,15 @@ fn json_size(value: &Value) -> usize {
 fn preceding(position: StreamPosition) -> Option<StreamPosition> {
     match position {
         StreamPosition { ms: 0, seq: 0 } => None,
+        // The patterns above take the zeros, so neither subtraction saturates.
         StreamPosition { ms, seq: 0 } => Some(StreamPosition {
-            ms: ms - 1,
+            ms: ms.saturating_sub(1),
             seq: u64::MAX,
         }),
-        StreamPosition { ms, seq } => Some(StreamPosition { ms, seq: seq - 1 }),
+        StreamPosition { ms, seq } => Some(StreamPosition {
+            ms,
+            seq: seq.saturating_sub(1),
+        }),
     }
 }
 
@@ -740,6 +758,22 @@ mod tests {
         assert_eq!(positions("1000-0"), vec![json!("1000-1")]);
         assert_eq!(positions("1000-1"), vec![json!("1000-2")]);
         assert_eq!(call(&methods, json!(["1000-2"]))["result"], Value::Null);
+    }
+
+    // An entry whose size counts as `usize::MAX`, as one that `json_size` cannot serialize does,
+    // ends the answer before it, as any entry too large does: the sum saturates instead of
+    // wrapping to a size within the bound.
+    // Verifies: API-mixed-operation-compatible
+    #[test]
+    fn an_entry_counted_as_the_largest_size_ends_the_answer_before_it() {
+        let sized = [
+            (20, json!("first")),
+            (usize::MAX, json!("unserializable")),
+            (20, json!("after")),
+        ];
+        let (entries, size) = within(10, sized);
+        assert_eq!(entries, vec![json!("first")]);
+        assert_eq!(size, 30);
     }
 
     // The largest answer of the change stream, the first of the widest entries with every

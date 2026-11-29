@@ -99,14 +99,17 @@ pub fn locate_at_most(
     if digits.is_empty() {
         return Err(FrameError::Length);
     }
-    let end = colon + 1 + length;
+    // The colon lies within the window and the length has nine digits at most, so no sum
+    // saturates.
+    let start = colon.saturating_add(1);
+    let end = start.saturating_add(length);
     if buffer.len() <= end {
         return Ok(None);
     }
     if buffer[end] != b',' {
         return Err(FrameError::Comma);
     }
-    Ok(Some((colon + 1..end, end + 1)))
+    Ok(Some((start..end, end.saturating_add(1))))
 }
 
 #[cfg(test)]

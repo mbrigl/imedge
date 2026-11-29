@@ -25,8 +25,11 @@
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the connection set-up of a peer link, the
 //! routing messages, and the routing of a message by its target, rebuilt from
 //! `schema/php-hub/mesh-protocol.md`.
+// The module counts toward a bound that a peer, a client, or a file fills, so its arithmetic
+// is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,
+// "Every input from outside names its bound"). A test bounds what it feeds itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use imedge_app::sync::{lock, read, write};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
@@ -37,6 +40,7 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{Access, CallRefused, Grants, PeerIdentity, Role, VerifiedPeers};
+use imedge_app::sync::{lock, read, write};
 use imedge_wire::codec::BoundedNetstringCodec;
 use imedge_wire::jsonrpc::{
     Error, METHOD_FAILED, METHOD_NOT_FOUND, Message, NO_SUCH_TARGET, ProtocolError, Request,
@@ -594,7 +598,7 @@ impl Passage {
         if *count >= PASSED_ON_SAME_AT_MOST {
             return None;
         }
-        *count += 1;
+        *count = count.saturating_add(1);
         Some(Self {
             passing: passing.clone(),
             content,
@@ -606,7 +610,7 @@ impl Drop for Passage {
     fn drop(&mut self) {
         let mut counts = lock(&self.passing);
         if let Some(count) = counts.get_mut(&self.content) {
-            *count -= 1;
+            *count = count.saturating_sub(1);
             if *count == 0 {
                 counts.remove(&self.content);
             }
@@ -686,7 +690,9 @@ impl Link {
 
     /// The bytes of the messages that wait to be sent to the peer.
     pub fn queued(&self) -> usize {
-        self.own.load(Ordering::Acquire) + self.passed.load(Ordering::Acquire)
+        self.own
+            .load(Ordering::Acquire)
+            .saturating_add(self.passed.load(Ordering::Acquire))
     }
 
     /// Whether the link has closed.
@@ -700,10 +706,20 @@ impl Link {
         let _ = closed.wait_for(|closed| *closed).await;
     }
 
+    /// A new id of this link, counted from 1.
+    fn new_id(&self) -> u64 {
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "an id counted by one per call does not reach the end of a u64"
+        )]
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        id
+    }
+
     /// Sends `request` under an id of this link and waits for its response, which keeps the id
     /// the link gave it.
     async fn call(&self, mut request: Request) -> Result<Response, LinkError> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.new_id();
         request.id = Value::from(id);
         let (answer, response) = oneshot::channel();
         lock(&self.pending).insert(id, answer);
@@ -718,7 +734,7 @@ impl Link {
     /// in the share of passed-on messages and only while that share then holds at most
     /// [`PASSED_ON_QUEUED_AT_MOST`]; returns the id and where its response arrives.
     fn pass(&self, mut request: Request) -> Result<(u64, oneshot::Receiver<Response>), Unqueued> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.new_id();
         request.id = Value::from(id);
         let frame = Message::Request(request).to_bytes();
         let (answer, response) = oneshot::channel();
@@ -839,7 +855,7 @@ impl Handshake {
         if *running >= HANDSHAKES_PER_ADDRESS_AT_MOST {
             return None;
         }
-        *running += 1;
+        *running = running.saturating_add(1);
         Some(Handshake {
             by_source: by_source.clone(),
             source,
@@ -852,7 +868,7 @@ impl Drop for Handshake {
     fn drop(&mut self) {
         let mut counts = lock(&self.by_source);
         if let Some(running) = counts.get_mut(&self.source) {
-            *running -= 1;
+            *running = running.saturating_sub(1);
             if *running == 0 {
                 counts.remove(&self.source);
             }

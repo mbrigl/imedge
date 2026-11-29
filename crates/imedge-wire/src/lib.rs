@@ -10,6 +10,10 @@
 //!
 //! LICENSE-PENDING(im-edge/node@65f829b): interface — the netstring framing and the JSON-RPC
 //! messages of the node's control socket and peer links, rebuilt from the description.
+// The crate counts toward a bound that a peer, a client, or a file fills, so its arithmetic
+// is checked or saturating, or an `#[allow]` names why it cannot overflow (docs/CONVENTIONS.md,
+// "Every input from outside names its bound"). A test bounds what it feeds itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod codec;
