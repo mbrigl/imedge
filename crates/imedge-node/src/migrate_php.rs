@@ -281,53 +281,58 @@ fn read_php_node(
             options.redis_server.display()
         ));
     }
-    let php = php_node::certificates(home, config.node.uuid).map_err(|e| e.to_string())?;
-    let [ca] = php.cas.as_slice() else {
+    let files = php_node::Following;
+    let php = php_node::certificates(home, config.node.uuid, &files).map_err(|e| e.to_string())?;
+    let [(_, ca)] = php.cas.as_slice() else {
         return Err(format!(
             "the PHP node trusts {} CAs under {}; the migration carries the PHP hub's CA alone",
             php.cas.len(),
             home.join(".imedge/trust").display()
         ));
     };
-    let read = |path: &Path| {
-        std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-    };
-    let (ca, certificate, key) = (read(ca)?, read(&php.certificate)?, read(&php.key)?);
-    let last = php_node::last_stream_position(home, config.node.uuid, &options.redis_server)
-        .map_err(|e| format!("the PHP node's change stream: {e}"))?;
+    let ca = ca.clone();
+    let last =
+        php_node::last_stream_position(home, config.node.uuid, &options.redis_server, &files)
+            .map_err(|e| format!("the PHP node's change stream: {e}"))?;
     let mut warnings = Vec::new();
     let hub = hub_position(config.node.uuid, last, options, &mut warnings)?;
     let stream_above = hub.max(last);
     let translation = Translation::php_hub();
-    let rows = php_node::hub_rows(home, &translation.scenario_tables(), &options.redis_server)
-        .map_err(|e| format!("the rows the PHP node wrote to the hub: {e}"))?;
+    let rows = php_node::hub_rows(
+        home,
+        &translation.scenario_tables(),
+        &options.redis_server,
+        &files,
+    )
+    .map_err(|e| format!("the rows the PHP node wrote to the hub: {e}"))?;
     let rows = translation.adopted(config.node.uuid, &rows);
-    let mut files = BTreeMap::new();
+    let mut stores_files = BTreeMap::new();
     for store in &stores {
-        let entries: Vec<Entry> = php_node::metric_files(&store.path, &options.redis_server)
-            .map_err(|e| format!("the metric store {}: {e}", store.path.display()))?
-            .into_iter()
-            .map(|f| Entry {
-                uuid: f.uuid,
-                filename: f.filename,
-                instance: Instance {
-                    device: f.device,
-                    metric: f.metric,
-                    instance: f.instance,
-                },
-                tags: f.tags,
-                data_sources: f.data_sources,
-            })
-            .collect();
-        files.insert(store.path.clone(), entries);
+        let entries: Vec<Entry> =
+            php_node::metric_files(&store.path, &options.redis_server, &files)
+                .map_err(|e| format!("the metric store {}: {e}", store.path.display()))?
+                .into_iter()
+                .map(|f| Entry {
+                    uuid: f.uuid,
+                    filename: f.filename,
+                    instance: Instance {
+                        device: f.device,
+                        metric: f.metric,
+                        instance: f.instance,
+                    },
+                    tags: f.tags,
+                    data_sources: f.data_sources,
+                })
+                .collect();
+        stores_files.insert(store.path.clone(), entries);
     }
     Ok(ReadNode {
         ca,
-        certificate,
-        key,
+        certificate: php.certificate,
+        key: php.key,
         stream_above,
         rows,
-        files,
+        files: stores_files,
         warnings,
     })
 }
