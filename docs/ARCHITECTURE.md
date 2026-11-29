@@ -302,7 +302,9 @@ golden path and the test pattern an agent copies from are named here.
   `graphv` with its inline image (`graph.rs`), and the messages of rrdcached and rrdtool. Its
   errors carry the PHP node's positive code 32603, a deliberate and temporary deviation from
   JSON-RPC 2.0, since the PHP jsonrpc library rewrites the negative codes while PHP code reads
-  the answers. `node.enableFeature` loads nothing and answers -32601; `node.wait` exists in debug
+  the answers. `node.enableFeature` loads nothing and answers -32601; `node.getActiveRoutes` is
+  not served, by decision, since no caller needs it, and answers -32601 as a method the node does
+  not have (`schema/php-hub/mesh-protocol.md`, *Routing messages*); `node.wait` exists in debug
   builds only, and the release build of `check-build.sh` fails on a binary that names it.
   `client.rs` is a client of the socket for the command
   `imedge rpc`. `node.getDbStream` (`stream.rs`) shows the change stream, the last entries first,

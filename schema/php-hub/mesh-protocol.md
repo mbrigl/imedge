@@ -167,7 +167,11 @@ persisted connection.
   them wait for the direct link.
   `node.getConnections`, which Icinga Web 2 calls, answers in the same form.
 - **`node.getActiveRoutes`**, no parameters. The result lists routes with `target`, `via`, and
-  `distance`. The PHP nodes of the analysed commits offer it but call it nowhere.
+  `distance`. The PHP nodes of the analysed commits offer it but call it nowhere: the PHP node's
+  only mention is a commented-out call in `src/Rpc/RpcConnections.php`, and the Icinga Web 2
+  module never calls it. The Rust node does not serve it, by the maintainer's decision of
+  2026-11-29, since no caller needs it: it leaves it out of `node.getAvailableMethods` and answers
+  it -32601 as a method it does not have. Only the contract harness asks it, of the PHP hub.
 
 The PHP node declares a limit of 30 hops for a route but enforces none, and the messages carry no
 hop count. The Rust node passes a request on under an id of its own on the next link, so an id
