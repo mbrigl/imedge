@@ -19,12 +19,8 @@ its MySQL database, and Icinga Web 2 stay unchanged: the PHP hub registers a Rus
 it its credentials and targets, and writes its change stream into the database as it does for a
 PHP edge node. Each node can go back to PHP on its own. The RRD files stay in place.
 
-In step 2, once every edge node runs Rust, the hub switches. By default it moves to an embedded
-SQLite database by a one-time import. Optionally it runs on the PHP hub's MySQL database with the
-schema unchanged, so that Icinga Web 2 keeps reading and writing it as today; the switch and its
-rollback are then a stop and a start on the same database. The hub forwards SNMP traps to Icinga
-and serves Rust nodes only. Grafana, scripts, and automation use a versioned REST interface, and
-further collection techniques plug in as adapters.
+In step 2 the hub moves to Rust. [`docs/plan/hub/spec.md`](../hub/spec.md) plans it, not this
+spec.
 
 ## Existing behaviour
 
@@ -33,13 +29,13 @@ to keep. No test pins it yet: the first tickets record it as a measured baseline
 contract suite, a protocol description, a schema description, and recorded walks per scenario. Every
 later ticket is tested against them. Existing data moves as follows: RRD files are reused in place;
 a Rust edge node starts its change stream above the last position the PHP hub stored for it, or a
-full comparison by checksums runs; configuration is imported by a command. In step 2 the central
-MySQL database is imported into the hub's own schema once, or, in MySQL mode, used as it is.
+full comparison by checksums runs; configuration is imported by a command. How the central
+database moves in step 2 is planned in [`docs/plan/hub/spec.md`](../hub/spec.md).
 
 ## Goals served
 
-- Step 1: G-1, G-2, G-3, G-5, G-6, G-8, G-11
-- Step 2: G-4, G-7, G-9, G-10
+- G-1, G-2, G-3, G-5, G-6, G-8, G-11, the goals of step 1.
+- Step 2 serves G-4, G-7, G-9, and G-10; [`docs/plan/hub/spec.md`](../hub/spec.md) plans it.
 - Q-1, Q-2, Q-3, Q-4, Q-5, Q-6
 
 ## User stories
@@ -59,8 +55,8 @@ MySQL database is imported into the hub's own schema once, or, in MySQL mode, us
    the result before I switch.
 8. As an operator, I want to fall back to the PHP node of one host until it is accepted, so that
    a failed migration costs little.
-9. As an integrator, I want a versioned REST interface with an OpenAPI document, so that Grafana
-   and scripts use IMEdge without Icinga Web 2.
+9. Moved: the integrator's versioned REST interface is a story of step 2, served by
+   [`docs/plan/hub/spec.md`](../hub/spec.md).
 10. As a tenant, I want to see only my own targets, inventory, and measurements, so that my data
    stays apart from other tenants.
 11. As a developer, I want every SNMP scenario to be data with golden-file tests, so that I add or
@@ -76,25 +72,14 @@ MySQL database is imported into the hub's own schema once, or, in MySQL mode, us
   and [ARC-roles-by-composition](../../adr/ARC-roles-by-composition.md).
 - The workspace has a domain crate, an application crate with use cases and port traits, one crate
   per adapter, and the composition root `imedge-node`.
-- Step 1 covers the edge node up to its shadow operation and rollout against the PHP hub. Step 2
-  covers the hub: import, configuration distribution, Icinga ingest, REST, traps, its shadow
-  operation, and its switch. Every ticket of step 2 is blocked behind the rollout of step 1.
+- This spec covers step 1: the edge node up to its shadow operation and rollout against the PHP
+  hub. Step 2, the hub, is planned in [`docs/plan/hub/spec.md`](../hub/spec.md).
 - Rust edge nodes speak the protocol of the PHP hub as
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md) decides, and
   switch one at a time as
   [OPS-edges-switch-one-by-one](../../adr/OPS-edges-switch-one-by-one.md) decides.
 - The change stream of a Rust edge node uses the tables and columns of the PHP hub's schema; the
-  schema description serves step 1 for that and step 2 as the source of the import.
-- The hub of step 2 keeps the central inventory by default in an embedded SQLite database as
-  [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md) decides, or
-  optionally in the PHP hub's MySQL database as
-  [DAT-hub-optionally-on-php-mysql](../../adr/DAT-hub-optionally-on-php-mysql.md) decides.
-- Icinga Web 2 keeps its direct access to the hub's MySQL database and the compat RPC; the REST
-  interface serves other clients.
-- REST clients authenticate as [SEC-rest-tokens-per-tenant](../../adr/SEC-rest-tokens-per-tenant.md)
-  decides.
-- In step 2, an edge node receives SNMP traps and informs, and the hub forwards them to Icinga
-  (G-10).
+  schema description serves step 1 for that.
 - Icinga Web 2 is served by the compat RPC adapter of
   [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md).
 - Measurements follow
@@ -118,14 +103,14 @@ MySQL database is imported into the hub's own schema once, or, in MySQL mode, us
   golden files from the PHP node.
 - Compatibility is tested at the local socket and at peer links, against the recorded contract and
   against running PHP nodes, a PHP hub with MariaDB among them.
-- Storage is tested at the ports, against rrdcached, SQLite, MariaDB, and ClickHouse running in
-  the Dev Container; the import is tested from MariaDB.
+- Storage is tested at the ports, against rrdcached and MariaDB running in the Dev Container.
+  The storage tests of step 2 are planned in [`docs/plan/hub/spec.md`](../hub/spec.md).
 - Throughput is tested by the benchmark that measured the baseline, on the same hardware.
 
 ## Out of scope
 
-- A switch of Icinga Web 2 to REST; the module keeps its database access through the MySQL mode
-  of the hub.
+- The move of the Icinga Web 2 module to REST, which a later plan builds; until then the module
+  keeps its database access through the MySQL mode of the hub, as a bridge.
 - Compatibility of the Rust hub with PHP edge nodes; the hub switches after the last edge node.
 - Collection techniques beyond TCP, ICMP, and SNMP.
 - Storage of raw flow records, write operations to devices, and a user interface.
@@ -133,7 +118,10 @@ MySQL database is imported into the hub's own schema once, or, in MySQL mode, us
 
 ## ADR impact
 
-All proposed ADRs of [`docs/adr/`](../../adr/README.md) bind this work, the `NUC-` base included.
+The accepted ADRs of [`docs/adr/`](../../adr/README.md) and the proposed
+[DAT-flows-only-aggregated](../../adr/DAT-flows-only-aggregated.md) bind this work, the `NUC-` base
+included. The proposed ADRs of the hub bind [`docs/plan/hub/spec.md`](../hub/spec.md), not this
+work.
 The open decisions were settled with the maintainer on 2026-11-18, as proposed ADRs and a draft
 change of the specification. The maintainer settled on 2026-11-29 that the PHP repositories `node`,
 `snmp-feature`, `metrics-feature`, `inventory-feature`, and `tcp-feature` are MIT-licensed; until

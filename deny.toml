@@ -42,7 +42,7 @@ deny = [
   { name = "aws-lc-sys", reason = "a second C crypto library besides ring (SEC-no-system-libraries)" },
   { name = "zstd-sys", reason = "compiles or links C besides ring (SEC-no-system-libraries)" },
   # SEC-no-system-libraries §2 allows libsqlite3-sys with its bundled SQLite; the ban narrows it
-  # until the hub needs SQLite (docs/backlog/libsqlite3-sys-refused-until-the-hub.md).
+  # until the hub needs SQLite (docs/plan/hub/02-hub-store-in-sqlite.md).
   { name = "libsqlite3-sys", reason = "compiles C besides ring, refused until the hub needs SQLite (SEC-no-system-libraries)" },
   { name = "snmptools", reason = "links net-snmp (SEC-no-system-libraries)" },
   { name = "rrd", reason = "links librrd (SEC-no-system-libraries)" },

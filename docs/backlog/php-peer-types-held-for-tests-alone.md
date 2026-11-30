@@ -11,7 +11,7 @@ tests called (lesser 3 of the whole-branch security review of 2026-11-27).
 `crates/imedge-node/tests/architecture.rs` (`MESH_ONLY`, which keeps refusing the names outside the
 adapter); ARC-php-hub-rows-in-adapter §3; the glossary entry **Peer type**.
 
-**When it is due.** In step 2, when the PHP-hub adapter is split or kept
-([php-hub-adapter-split-undecided](php-hub-adapter-split-undecided.md)). The removal comes with an
-ADR that supersedes ARC-php-hub-rows-in-adapter §3 and with a new wording of the glossary entry
+**When it is due.** In step 2. The PHP-hub adapter stays whole and leaves an edge node once its hub
+is accepted ([API-hub-node-protocol §13](../adr/API-hub-node-protocol.md)). The removal comes with
+an ADR that supersedes ARC-php-hub-rows-in-adapter §3 and with a new wording of the glossary entry
 **Peer type**.

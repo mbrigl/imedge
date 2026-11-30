@@ -78,7 +78,7 @@ step() {
 # only_ring_compiles_c — fails when a crate other than ring depends on cc, the crate that compiles
 # C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes. The ADR
 # allows libsqlite3-sys with its bundled SQLite as well; the gate refuses it until the hub needs
-# SQLite (docs/backlog/libsqlite3-sys-refused-until-the-hub.md).
+# SQLite (docs/plan/hub/02-hub-store-in-sqlite.md).
 only_ring_compiles_c() {
   local out err rc others crate
   # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
