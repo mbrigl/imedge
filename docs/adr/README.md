@@ -101,9 +101,10 @@ is the table a session reads.
 
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
+| [API-hub-node-protocol](API-hub-node-protocol.md) | The Rust hub and Rust edge nodes speak a versioned protocol of their own | the hub link between the Rust hub and Rust edge nodes, its shared crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, and the hub settings of the node configuration | 🟡 proposed |
 | [API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md) | Icinga Web 2 is served by a compat RPC adapter | the compat RPC adapter and the local socket /run/imedge/node.sock | 🟢 accepted |
 | [API-mixed-operation-compatible](API-mixed-operation-compatible.md) | Rust edge nodes speak the protocol of the PHP hub | the mesh protocol, the calls a PHP hub makes to a node, change stream entries and positions, and RRD files | 🟢 accepted |
-| [API-versioned-rest-management](API-versioned-rest-management.md) | The management port is offered as a versioned REST interface | the REST adapter and the management port | 🟡 proposed |
+| [API-versioned-rest-management](API-versioned-rest-management.md) | The management port is offered as a versioned REST interface for every client, Icinga Web 2 included | the REST adapter and the management port | 🟡 proposed |
 | [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md) | The code is shaped as ports and adapters | all crates under crates/ | 🟢 accepted |
 | [ARC-protocol-neutral-scenarios](ARC-protocol-neutral-scenarios.md) | Scenarios separate source, mapping, and destination | scenarios, collectors, and the mapping in the domain | 🟢 accepted |
 | [ARC-php-hub-rows-in-adapter](ARC-php-hub-rows-in-adapter.md) | Everything a node does for the PHP hub sits in one adapter | the crate `crates/imedge-adapter-php-hub/`, scenario destinations, inventory records in the domain and the state store, and the peer link of an edge node in step 1 | 🟢 accepted |
@@ -117,6 +118,7 @@ is the table a session reads.
 | [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md) | Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end | every change and every session in this repository | 🟢 accepted |
 | [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md) | Each port has one chosen crate | the adapter crates and their dependencies | 🟢 accepted |
 | [OPS-edges-switch-one-by-one](OPS-edges-switch-one-by-one.md) | Edge nodes switch one at a time against the PHP hub | the migration command of an edge node, the rollout runbook, the rollback script, and the mixed operation of step 1 | 🟢 accepted |
+| [OPS-hub-link-crates-chosen](OPS-hub-link-crates-chosen.md) | The hub link has crates chosen of its own | the crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, their dependencies, and deny.toml | 🟡 proposed |
 | [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | 🟢 accepted |
 | [OPS-rust-stable-cargo](OPS-rust-stable-cargo.md) | Rust stable with Cargo, clippy, rustfmt, and cargo-deny | all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh | 🟢 accepted |
 | [SEC-collectors-only-read](SEC-collectors-only-read.md) | Collectors only read from monitored devices, and the clauses of operational technology wait for an OT collector | every collector that talks to a monitored device | 🟢 accepted |
