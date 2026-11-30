@@ -38,9 +38,10 @@ stricter trust model, while existing installations keep working.
 
 An IMEdge node is one statically linked program per host. Edge nodes poll and receive data close
 to the devices, keep measurements locally, and forward inventory changes. Hub nodes keep the
-central inventory, distribute configuration, and connect Icinga. Clients such as Grafana and
-scripts use the system through an abstract management interface; Icinga Web 2 keeps its direct
-access to the hub's MySQL database. New collection techniques, such
+central inventory, distribute configuration, and connect Icinga. Clients such as Grafana,
+scripts, and Icinga Web 2 use the system through an abstract management interface; until the
+Icinga Web 2 module moves to it, an installation with Icinga Web 2 runs the hub on the PHP hub's
+MySQL database. New collection techniques, such
 as streaming telemetry or syslog, plug in as adapters without touching storage or the mesh.
 
 ## Strategy
@@ -82,7 +83,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 6. **G-6** — When a Rust node joins a mesh of PHP nodes, the nodes shall connect in both
    directions, route over at least two hops, and answer remote procedure calls.
 7. **G-7** — When a client calls the management interface over REST, it shall read nodes,
-   inventory, metrics, and discovery results without Icinga, SQL, or Redis terms in the interface.
+   inventory, metrics, and discovery results, and perform every read and write of today's Icinga
+   Web 2 module except the accesses the maintainer has accepted as gaps, without Icinga, SQL, or
+   Redis terms in the interface.
 8. **G-8** — When the configuration of a PHP node is imported, the Rust node shall start with the
    same identity, connections, listeners, and feature settings.
 9. **G-9** — When a hub distributes configuration, each edge node shall receive only the targets
@@ -108,8 +111,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 - **Q-3** — Security: a peer is accepted only with a certificate of a trusted CA that carries the
   expected node identity, and administrative calls require the admin role in that certificate.
 - **Q-4** — Confidentiality of credentials: SNMP credentials never appear in logs, are never
-  stored in plain text on a node, and, once an operator names the allowed networks of a node, are
-  sent to no address outside them.
+  stored in plain text on an edge node or on a hub in SQLite mode, and, once an operator names the
+  allowed networks of a node, are sent to no address outside them. A hub in MySQL mode keeps them
+  in the PHP hub's database, which Icinga Web 2 writes in plain text.
 - **Q-5** — Compatibility: the compatibility contract suite, recorded against the PHP node, passes
   against the Rust node in every release until the hub has switched in step 2.
 - **Q-6** — Scale: an edge node polls 2,000 targets, a hub serves 100 edge nodes and stores 1,000
@@ -134,15 +138,17 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   calls of the PHP hub, the change stream format, the compatibility contract of the local socket,
   and the RRD file format stay as the PHP project defines them at the commits named in
   [`reference/README.md`](reference/README.md). In step 2 the Rust hub serves Rust nodes only and
-  may change the protocol between hub and nodes.
+  speaks a protocol of its own with them, not the protocol of the PHP project.
 - In step 1 the PHP hub, its MySQL database, and the Icinga Web 2 module stay unchanged; the module
   keeps reading and writing that database and reaches the nodes through its local node.
-- The Rust hub of step 2 keeps the central inventory by default in an SQLite database embedded in
-  the hub, with a schema of its own, into which the MySQL database of the PHP hub is imported once.
-  Optionally it runs on the MySQL or MariaDB database of the PHP hub with the `inventory-feature`
-  schema unchanged, which then stays an interface shared with Icinga Web 2.
-- Icinga Web 2 and its module stay on direct access to the hub's MySQL database, in step 2 and
-  afterwards; an installation with Icinga Web 2 runs the hub in MySQL mode.
+- The Rust hub of step 2 keeps the central inventory by default in a store of its own, with a
+  schema of its own, into which the MySQL database of the PHP hub is imported once; the default
+  hub does not depend on Icinga Web 2. Optionally, when a Cargo feature builds it in, the hub runs
+  on the MySQL or MariaDB database of the PHP hub with the `inventory-feature` schema unchanged,
+  which then stays an interface shared with Icinga Web 2.
+- Until its module moves to the hub's management interface, Icinga Web 2 stays on direct access
+  to the PHP hub's MySQL database, and an installation with Icinga Web 2 runs the hub in MySQL
+  mode. The move of the module is a later plan, not part of step 2.
 - The local socket stays at `/run/imedge/node.sock`, the service name stays `imedge`.
 - rrdcached and rrdtool remain the store and the graph renderer for measurements.
 - The edge node runs on the common Linux distributions with systemd, on x86_64 and aarch64: RHEL,
