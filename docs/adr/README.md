@@ -121,9 +121,9 @@ is the table a session reads.
 | [OPS-actions-by-major-tag](OPS-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | .github/workflows/ | 🟢 accepted |
 | [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md) | Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end | every change and every session in this repository | 🟢 accepted |
 | [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md) | Each port has one chosen crate | the adapter crates and their dependencies | 🟢 accepted |
+| [OPS-devcontainer-carries-arm64-musl-headers](OPS-devcontainer-carries-arm64-musl-headers.md) | The Dev Container and CI carry the musl headers of arm64, so that SQLite builds for aarch64 | .devcontainer/, bench/setup.sh, the build job of .github/workflows/checks.yml, and the C flags of the aarch64 musl build in scripts/check-build.sh | 🟡 proposed |
 | [OPS-edges-switch-one-by-one](OPS-edges-switch-one-by-one.md) | Edge nodes switch one at a time against the PHP hub | the migration command of an edge node, the rollout runbook, the rollback script, and the mixed operation of step 1 | 🟢 accepted |
 | [OPS-hub-link-crates-chosen](OPS-hub-link-crates-chosen.md) | The hub link has crates chosen of its own | the crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, their dependencies, and deny.toml | 🟡 proposed |
-| [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | 🟢 accepted |
 | [OPS-rust-stable-cargo](OPS-rust-stable-cargo.md) | Rust stable with Cargo, clippy, rustfmt, and cargo-deny | all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh | 🟢 accepted |
 | [SEC-collectors-only-read](SEC-collectors-only-read.md) | Collectors only read from monitored devices, and the clauses of operational technology wait for an OT collector | every collector that talks to a monitored device | 🟢 accepted |
 | [SEC-enrollment-on-hub-link-port](SEC-enrollment-on-hub-link-port.md) | A new node enrolls with its one-time token on the port of the hub link | the enrollment of a node at the hub's CA, its one-time tokens and their storage on the hub, the renewal of a node certificate, the listener of the hub link, and the enrollment command of the edge's program | 🟡 proposed |
@@ -132,6 +132,7 @@ is the table a session reads.
 | [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) | Peer links verify node identity and roles in the certificate | peer links, node certificates, the CA, and every remote procedure call | 🟢 accepted |
 | [SEC-no-system-libraries](SEC-no-system-libraries.md) | Rust before C, and no system libraries | every dependency in Cargo.toml and Cargo.lock | 🟢 accepted |
 | [SEC-rest-tokens-per-tenant](SEC-rest-tokens-per-tenant.md) | REST clients authenticate with API tokens bound to one tenant | the REST adapter, its authentication, and the storage of API tokens on the hub | 🟡 proposed |
+| [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | 🟢 accepted |
 
 ### Superseded and rejected
 
