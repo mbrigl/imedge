@@ -43,7 +43,7 @@ fn write_json(path: &Path, value: &Value) {
     std::fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
 }
 
-/// A home directory of a PHP node with every kind of field the import reads.
+/// A home directory of a PHP edge node with every kind of field the import reads.
 fn php_node(name: &str) -> Fixture {
     let dir = std::env::temp_dir().join(format!("imedge-import-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -67,15 +67,6 @@ fn php_node(name: &str) -> Fixture {
             "metrics",
             true,
             json!({ "registered-metric-stores": [store_dir.to_str().unwrap()] }),
-        ),
-        (
-            "inventory",
-            true,
-            json!({
-                "dsn": "mysql:host=db.example.net;dbname=imedge",
-                "username": "imedge",
-                "password": "not-a-real-secret"
-            }),
         ),
         (
             "tcp",
@@ -123,6 +114,41 @@ fn php_node(name: &str) -> Fixture {
         features,
         store,
     }
+}
+
+/// Gives the PHP node of `fixture` the inventory feature with the credentials of the central
+/// database, a duty of a hub; enabled or only configured.
+fn with_inventory(fixture: &Fixture, enabled: bool) {
+    let home = fixture.dir.join("home");
+    write_json(
+        &home.join(".imedge/feature/inventory.json"),
+        &json!({
+            "dsn": "mysql:host=db.example.net;dbname=imedge",
+            "username": "imedge",
+            "password": "not-a-real-secret"
+        }),
+    );
+    if enabled {
+        std::os::unix::fs::symlink(
+            "/usr/share/imedge-inventory-feature",
+            home.join(".imedge/features-enabled/inventory"),
+        )
+        .unwrap();
+    }
+}
+
+/// Asserts that the import refused the PHP node as one with the duties of a hub: it exited
+/// non-zero, wrote nothing, and named the hub's program and the switch of the hub.
+fn assert_refused_as_a_hub(output: &std::process::Output, cause: &str) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(output.stdout.is_empty(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{cause}: imedge imports only an edge node"))
+            && stderr.contains("the program imedge-hub")
+            && stderr.contains("the switch of the hub imports"),
+        "{stderr}"
+    );
 }
 
 fn import(fixture: &Fixture, extra: &[&str]) -> std::process::Output {
@@ -222,8 +248,8 @@ fn every_field_of_the_php_configuration_arrives_in_the_toml_file() {
     );
     // The environment file: the socket.
     assert_eq!(node["socket"].as_str(), Some("/run/imedge/test.sock"));
-    // The inventory feature holds central credentials: no edge node.
-    assert_eq!(node["role"].as_str(), Some("all-in-one"));
+    // Without a hub-only feature, the node is an edge node.
+    assert_eq!(node["role"].as_str(), Some("edge"));
 
     // The features: enabled or not, and each setting.
     let features = toml["features"].as_table().unwrap();
@@ -268,9 +294,7 @@ fn every_field_of_the_php_configuration_arrives_in_the_toml_file() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
     assert_eq!(metadata.gid(), gid);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    if imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::AllInOne) {
-        assert_starts(&fixture.dir, &path);
-    }
+    assert_starts(&fixture.dir, &path);
 }
 
 /// Starts the node with the configuration, waits for its readiness, and stops it. The node binds
@@ -326,8 +350,6 @@ fn assert_starts(dir: &Path, config: &Path) {
 #[test]
 fn without_the_inventory_feature_the_node_is_an_edge_node() {
     let fixture = php_node("edge");
-    std::fs::remove_file(fixture.dir.join("home/.imedge/features-enabled/inventory")).unwrap();
-    std::fs::remove_file(fixture.dir.join("home/.imedge/feature/inventory.json")).unwrap();
     let output = import(&fixture, &[]);
     assert!(
         output.status.success(),
@@ -341,37 +363,23 @@ fn without_the_inventory_feature_the_node_is_an_edge_node() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("allowed-networks"));
 }
 
+// The hub is a program of its own: a PHP node with a hub-only feature, enabled or only holding its
+// database credentials, is refused rather than imported as a role imedge no longer runs, which
+// still keeps the credentials off the edge (ARC-roles-by-composition §4, §5).
 // Verifies: ARC-roles-by-composition
 #[test]
-fn database_credentials_of_a_disabled_inventory_feature_keep_the_node_off_the_edge() {
-    let fixture = php_node("disabled");
-    std::fs::remove_file(fixture.dir.join("home/.imedge/features-enabled/inventory")).unwrap();
-    let output = import(&fixture, &[]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let toml: toml::Table = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
-    assert_eq!(toml["node"]["role"].as_str(), Some("all-in-one"));
-    assert_eq!(
-        toml["features"]["inventory"]["enabled"].as_bool(),
-        Some(false)
-    );
-}
+fn a_php_node_with_a_hub_only_feature_is_refused_naming_imedge_hub() {
+    let fixture = php_node("enabled-inventory");
+    with_inventory(&fixture, true);
+    let enabled = "the PHP node enables the hub-only feature inventory";
+    assert_refused_as_a_hub(&import(&fixture, &[]), enabled);
+    assert_refused_as_a_hub(&import(&fixture, &["--role", "edge"]), enabled);
 
-// Verifies: ARC-roles-by-composition
-#[test]
-fn an_edge_node_with_database_credentials_is_refused() {
-    let fixture = php_node("edge-credentials");
-    let output = import(&fixture, &["--role", "edge"]);
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("inventory") && stderr.contains("edge node"),
-        "{stderr}"
-    );
+    let fixture = php_node("disabled-inventory");
+    with_inventory(&fixture, false);
+    let configured = "the PHP node configures the hub-only feature inventory";
+    assert_refused_as_a_hub(&import(&fixture, &[]), configured);
+    assert_refused_as_a_hub(&import(&fixture, &["--role", "edge"]), configured);
 }
 
 #[test]
@@ -493,13 +501,24 @@ fn a_configuration_file_is_read_up_to_its_bound() {
     assert!(stderr.contains("more than"), "{stderr}");
 }
 
+// The role edge may be given; the roles hub and all-in-one, which imedge no longer runs, are
+// refused (ARC-roles-by-composition §5).
+// Verifies: ARC-roles-by-composition
 #[test]
 fn the_role_may_be_given() {
     let fixture = php_node("role");
-    let output = import(&fixture, &["--role", "hub"]);
-    assert!(output.status.success());
+    let output = import(&fixture, &["--role", "edge"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let toml: toml::Table = toml::from_str(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
-    assert_eq!(toml["node"]["role"].as_str(), Some("hub"));
+    assert_eq!(toml["node"]["role"].as_str(), Some("edge"));
+    for role in ["hub", "all-in-one"] {
+        let output = import(&fixture, &["--role", role]);
+        assert_refused_as_a_hub(&output, &format!("--role {role}"));
+    }
 }
 
 #[test]

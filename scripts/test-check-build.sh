@@ -9,7 +9,9 @@
 # crates are local path crates, so the cases run without the network and stop before anything
 # compiles; only cargo deny reads its advisory database over the network. Two cases put a cargo
 # of their own first on the PATH: its cargo tree writes a notice on stderr, which is no crate,
-# and fails when asked to, which fails the gate. A third cargo passes every step up to the static
+# and fails when asked to, which fails the gate. Two cases make one composition crate depend on
+# the other role's, or on an adapter only the other role wires, which fails the gate that keeps
+# them apart. A third cargo passes every step up to the static
 # release and builds the comparison of the shadow operation as a dynamically linked program, which
 # fails that step. The workspace as it stands passes in the run of check-build.sh itself.
 #
@@ -25,6 +27,7 @@
 # it ends, with the whole seconds it ran.
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
+# Verifies: ARC-roles-by-composition
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:
@@ -112,8 +115,33 @@ depend "$dir" sneaky
 expect "a crate other than ring that compiles C fails" "$dir" "sneaky" \
   "Only ring compiles C code failed"
 
+# wire <dir> <crate> <dep> — the workspace crate <crate> depends on the workspace crate <dep>,
+# and the lock file follows; no network, as in depend.
+wire() {
+  (cd "$1" && cargo fetch --locked --quiet)
+  local manifest="$1/crates/$2/Cargo.toml"
+  sed "s|^\[dependencies\]|[dependencies]\n$3 = { path = \"../$3\" }|" \
+    "$manifest" > "$manifest.tmp" && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
+  (cd "$1" && cargo update --workspace --offline --quiet)
+}
+
+# The composition crates stand apart (ARC-roles-by-composition §5): the edge's on the hub's, and
+# the hub's on an adapter only the edge wires, each fail at the gate, before anything compiles.
+dir="$(workspace edge-on-hub)"
+wire "$dir" imedge-node imedge-hub
+expect "the edge's composition crate on the hub's fails" "$dir" \
+  "imedge-node depends on imedge-hub, which belongs to the role hub alone [build/roles:apart]" \
+  "Composition crates apart failed"
+
+dir="$(workspace hub-on-snmp)"
+wire "$dir" imedge-hub imedge-adapter-snmp
+expect "the hub's composition crate on an adapter of the edge fails" "$dir" \
+  "imedge-hub depends on imedge-adapter-snmp, which belongs to the role edge alone" \
+  "Composition crates apart failed"
+
 # A cargo that writes a notice on stderr for cargo tree, as a wait for the lock of the package
-# cache does, fails cargo tree on FAKE_TREE_ERROR, and stops at clippy, the step after the gate.
+# cache does, fails cargo tree on FAKE_TREE_ERROR, and stops at clippy. Between the gate and
+# clippy, the step that keeps the composition crates apart runs cargo tree too, past the notice.
 real_cargo="$(command -v cargo)"
 mkdir -p "$work/bin"
 cat > "$work/bin/cargo" << FAKE

@@ -720,7 +720,7 @@ fn the_certificate_commands_make_the_key_and_store_the_certificates() {
     let dir = std::env::temp_dir().join(format!("imedge-pki-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let role = imedge_node::composition::built_roles()[0];
+    let role = "edge";
     let config = dir.join("node.toml");
     std::fs::write(
         &config,
@@ -858,7 +858,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at_node = free.local_addr().unwrap().to_string();
     drop(free);
-    let role = imedge_node::composition::built_roles()[0];
+    let role = "edge";
     let config = dir.join("node.toml");
     std::fs::write(
         &config,

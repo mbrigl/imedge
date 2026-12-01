@@ -42,7 +42,7 @@ enum Command {
         /// The name of the node; the host name by default.
         #[arg(long)]
         name: Option<String>,
-        /// The node role: edge, hub, or all-in-one.
+        /// The node role: edge, the one role imedge runs; the hub runs as imedge-hub.
         #[arg(long, default_value = "edge")]
         role: NodeRole,
         #[command(flatten)]
@@ -57,7 +57,8 @@ enum Command {
         /// default /etc/default/imedge and /etc/sysconfig/imedge.
         #[arg(long = "env-file")]
         env_files: Vec<PathBuf>,
-        /// The node role; derived from the features by default.
+        /// The node role: edge, the one role imedge runs. A PHP node with the duties of a hub is
+        /// refused; the switch of the hub imports it with imedge-hub.
         #[arg(long)]
         role: Option<NodeRole>,
         #[command(flatten)]
@@ -76,7 +77,8 @@ enum Command {
         /// default /etc/default/imedge and /etc/sysconfig/imedge.
         #[arg(long = "env-file")]
         env_files: Vec<PathBuf>,
-        /// The node role; derived from the features by default.
+        /// The node role: edge, the one role imedge runs. A PHP node with the duties of a hub is
+        /// refused; the switch of the hub imports it with imedge-hub.
         #[arg(long)]
         role: Option<NodeRole>,
         /// The node UUID of the hub at an address the PHP node connects to, as ADDRESS=UUID;
@@ -196,6 +198,7 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Run { config } => run_node(&config),
         Command::Init { name, role, output } => {
+            config::runs_here(role).map_err(|e| e.to_string())?;
             let name = match name {
                 Some(name) => name,
                 None => read_trimmed("/proc/sys/kernel/hostname")?,

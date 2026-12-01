@@ -1,6 +1,6 @@
 [package]
 name = "imedge-node"
-description = "The composition root of the IMEdge node: wires the adapters of each node role"
+description = "The composition crate of the IMEdge edge node: wires the adapters of the role edge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,15 +11,13 @@ publish.workspace = true
 name = "imedge"
 path = "src/main.rs"
 
-# The node roles (ARC-roles-by-composition §6): each feature builds the adapters of its role.
+# The program runs the role edge alone; the hub is a composition crate of its own, imedge-hub
+# (ARC-roles-by-composition §5), and an all-in-one host runs both programs (§3).
 [features]
-default = ["all-in-one", "php-hub"]
-edge = ["dep:imedge-adapter-tcp", "dep:imedge-adapter-icmp", "dep:imedge-adapter-snmp"]
-hub = []
-all-in-one = ["edge", "hub"]
+default = ["php-hub"]
 # Takes the section [bench] of SNMP targets with a community in plain text, for the benchmark of
 # Q-1 only; no package carries it (Q-4).
-bench = ["edge"]
+bench = []
 # The support of the PHP hub in step 1 (ARC-php-hub-rows-in-adapter): the peer links of the PHP
 # mesh and the trust in its CA, the change stream as the PHP hub's rows, and `imedge migrate-php`.
 # Kept apart from the roles, so that a build without it shows the node needs none of it; in step
@@ -37,9 +35,9 @@ php-hub = [
 imedge-domain.workspace = true
 imedge-app.workspace = true
 imedge-adapter-systemd.workspace = true
-imedge-adapter-tcp = { workspace = true, optional = true }
-imedge-adapter-icmp = { workspace = true, optional = true }
-imedge-adapter-snmp = { workspace = true, optional = true }
+imedge-adapter-tcp.workspace = true
+imedge-adapter-icmp.workspace = true
+imedge-adapter-snmp.workspace = true
 imedge-adapter-rrd.workspace = true
 imedge-adapter-store.workspace = true
 imedge-adapter-compat.workspace = true

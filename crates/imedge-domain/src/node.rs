@@ -12,7 +12,10 @@ pub struct NodeIdentity {
 }
 
 /// The set of adapters a node runs (ARC-roles-by-composition). It reads and writes as its name,
-/// `edge`, `hub`, or `all-in-one`, in the configuration and on the command line alike.
+/// `edge`, `hub`, or `all-in-one`, in the configuration and on the command line alike. The program
+/// `imedge` runs the role edge and the program `imedge-hub` the role hub; an all-in-one host runs
+/// both programs, each as a service of its own, so neither program runs the role all-in-one
+/// (§3, §5), and each refuses it by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum NodeRole {

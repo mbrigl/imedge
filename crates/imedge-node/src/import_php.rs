@@ -66,6 +66,11 @@ pub enum ImportError {
     },
     #[error("{path}: {message}")]
     Invalid { path: PathBuf, message: String },
+    #[error(
+        "{cause}: imedge imports only an edge node; a hub runs as the program imedge-hub, and \
+         the switch of the hub imports the hub of a PHP node (ARC-roles-by-composition §5)"
+    )]
+    HubDuties { cause: String },
 }
 
 /// What the import reads besides the home directory.
@@ -74,12 +79,18 @@ pub struct ImportOptions {
     /// The environment files to read `IMEDGE_SOCKET` from; a later file wins, a missing one is
     /// skipped.
     pub env_files: Vec<PathBuf>,
-    /// The role of the Rust node; without it the import derives the role from the features.
+    /// The role of the Rust node, which must be edge, the one role this program runs.
     pub role: Option<NodeRole>,
 }
 
-/// Reads the configuration of the PHP node under `home` into a configuration of this node.
+/// Reads the configuration of the PHP node under `home` into a configuration of this node, an
+/// edge node. It refuses another role, and a PHP node with the duties of a hub.
 pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportError> {
+    if let Some(role) = options.role.filter(|r| *r != NodeRole::Edge) {
+        return Err(ImportError::HubDuties {
+            cause: format!("--role {role}"),
+        });
+    }
     let node_path = home.join(NODE_FILE);
     let mut node = read_object(&node_path)?;
     check_format(&node_path, &mut node, NODE_TYPE)?;
@@ -97,8 +108,10 @@ pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportErro
     }
 
     let features = read_features(home)?;
-    let role = options.role.unwrap_or_else(|| derive_role(&features));
-    let mut config = Config::new(NodeIdentity { uuid, name }, role);
+    if let Some(cause) = hub_duty(&features) {
+        return Err(ImportError::HubDuties { cause });
+    }
+    let mut config = Config::new(NodeIdentity { uuid, name }, NodeRole::Edge);
     config.node.connections = connections;
     config.node.listeners = listeners;
     if let Some(socket) = read_socket(&options.env_files)? {
@@ -106,26 +119,24 @@ pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportErro
     }
     config.metric_stores = read_metric_stores(home, &features)?;
     config.features = features;
-    config
-        .check_duties()
-        .map_err(|e| invalid(home, e.to_string()))?;
     Ok(config)
 }
 
-/// The role that keeps every duty of the PHP node: a hub-only feature, enabled or with settings,
+/// The duty of a hub the PHP node holds, if any: a hub-only feature, enabled or with settings,
 /// holds the credentials of the central database, which an edge node must not hold
 /// (ARC-roles-by-composition §4).
-fn derive_role(features: &BTreeMap<String, Feature>) -> NodeRole {
-    let hub_duty = HUB_ONLY_FEATURES.iter().any(|name| {
-        features
-            .get(*name)
-            .is_some_and(|f| f.enabled || !f.settings.is_empty())
-    });
-    if hub_duty {
-        NodeRole::AllInOne
-    } else {
-        NodeRole::Edge
-    }
+fn hub_duty(features: &BTreeMap<String, Feature>) -> Option<String> {
+    HUB_ONLY_FEATURES.iter().find_map(|name| {
+        let feature = features.get(*name)?;
+        let how = if feature.enabled {
+            "enables"
+        } else if !feature.settings.is_empty() {
+            "configures"
+        } else {
+            return None;
+        };
+        Some(format!("the PHP node {how} the hub-only feature {name}"))
+    })
 }
 
 fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> {

@@ -7,14 +7,18 @@
 //!   dependencies, direct or transitive, of either (§2).
 //! - Each adapter crate, `imedge-adapter-<name>`, depends on the application crate and on no
 //!   other adapter crate (§4, §6).
-//! - No workspace crate but the composition root `imedge-node` depends on an adapter crate (§5).
+//! - No workspace crate but the composition crates, `imedge-node` of the edge and `imedge-hub` of
+//!   the hub, depends on an adapter crate (§5, ARC-roles-by-composition §5). Which adapters each
+//!   of them may wire, and that neither depends on the other, the `cargo tree` gate of
+//!   `scripts/check-build.sh` holds.
 //! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2); a collector
 //!   crate implements `PollCollector` or `SnmpPort`.
 //! - No crate but the PHP-hub adapter, and no scenario definition or device profile, names a
 //!   table of the PHP hub's central schema, a method only the PHP hub calls, or a routing message
 //!   or peer type of the PHP mesh (ARC-php-hub-rows-in-adapter §6); the netstring framing and the
 //!   JSON-RPC forms, the `target` property among them, are shared code (§3). Test code and test
-//!   data are exempt: the search reads the `src/`, `benches/`, and `examples/` of each crate, its
+//!   data are exempt: the search reads the `src/`, `benches/`, and `examples/` of each crate, the
+//!   composition crates of both roles among them, its
 //!   build script, `scenarios/`, and `profiles/`, and skips the test suite
 //!   `imedge-contract-tests`. It matches whole identifiers, ignoring case; a name spelled in
 //!   pieces, or a column, escapes it.
@@ -29,7 +33,8 @@ use serde_json::Value;
 
 const DOMAIN: &str = "imedge-domain";
 const APPLICATION: &str = "imedge-app";
-const ROOT: &str = "imedge-node";
+/// The composition crates of the roles, the edge's and the hub's (ARC-roles-by-composition §5).
+const ROOTS: [&str; 2] = ["imedge-node", "imedge-hub"];
 const ADAPTER_PREFIX: &str = "imedge-adapter-";
 
 /// The pure utility crates: the names in backquotes before the colon of the entry "Pure utility
@@ -179,9 +184,10 @@ fn violations(graph: &Graph) -> Vec<String> {
         for dep in direct(member).iter().filter(|d| is_adapter(d)) {
             if is_adapter(member) {
                 found.push(format!("the adapter {member} depends on the adapter {dep}"));
-            } else if member != ROOT {
+            } else if !ROOTS.contains(&member.as_str()) {
                 found.push(format!(
-                    "{member} depends on the adapter {dep}; only {ROOT} wires adapters"
+                    "{member} depends on the adapter {dep}; only {} wire adapters",
+                    ROOTS.join(" and ")
                 ));
             }
         }
@@ -198,7 +204,7 @@ fn violations(graph: &Graph) -> Vec<String> {
 #[test]
 fn the_workspace_keeps_the_shape_of_ports_and_adapters() {
     let graph = graph(&metadata());
-    for krate in [DOMAIN, APPLICATION, ROOT] {
+    for krate in [DOMAIN, APPLICATION].into_iter().chain(ROOTS) {
         assert!(graph.members.contains(krate), "the workspace lacks {krate}");
     }
     assert!(
@@ -255,6 +261,22 @@ fn the_application_depending_on_an_adapter_fails() {
             .iter()
             .any(|v| v.contains("imedge-app depends on imedge-adapter-systemd")),
         "{found:?}"
+    );
+}
+
+// Verifies: ARC-hexagonal-ports-adapters, ARC-roles-by-composition
+#[test]
+fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
+    for root in ROOTS {
+        let found = violations(&with_dependency(root, "imedge-adapter-systemd"));
+        assert_eq!(found, Vec::<String>::new(), "{root}");
+    }
+    assert_eq!(
+        violations(&with_dependency("imedge-wire", "imedge-adapter-systemd")),
+        [
+            "imedge-wire depends on the adapter imedge-adapter-systemd; only imedge-node and \
+             imedge-hub wire adapters"
+        ]
     );
 }
 
@@ -464,11 +486,19 @@ fn sources_outside_the_php_hub_adapter() -> Vec<(String, String)> {
     files
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-hub-rows-in-adapter, ARC-roles-by-composition
 #[test]
 fn no_crate_but_the_php_hub_adapter_names_the_php_hub() {
     let tables = php_hub_tables();
-    let found: Vec<String> = sources_outside_the_php_hub_adapter()
+    let sources = sources_outside_the_php_hub_adapter();
+    for root in ROOTS {
+        let src = format!("/crates/{root}/src/");
+        assert!(
+            sources.iter().any(|(path, _)| path.contains(&src)),
+            "the search reads no source of {root}"
+        );
+    }
+    let found: Vec<String> = sources
         .iter()
         .filter_map(|(path, text)| {
             let names = php_hub_names_in(text, &tables);

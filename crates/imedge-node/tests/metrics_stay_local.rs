@@ -394,7 +394,6 @@ fn polled_edge(name: &str) -> Edge {
 
 /// The compat RPC answering the snmp methods from the hub's targets `known`, as the composition
 /// root wires it on an edge node; the hub hands the targets no target here.
-#[cfg(feature = "edge")]
 fn with_snmp(
     rpc: CompatRpc,
     dir: &Path,
@@ -413,18 +412,6 @@ fn with_snmp(
     .unwrap();
     rpc.with_snmp(snmp.targets.management.clone())
         .with_discovery(snmp.discovery.clone())
-}
-
-/// A build without the edge role answers no snmp method.
-#[cfg(not(feature = "edge"))]
-fn with_snmp(
-    rpc: CompatRpc,
-    _: &Path,
-    _: &Arc<dyn StateStore>,
-    _: &Arc<KnownTargets>,
-    _: &Arc<Inventory>,
-) -> CompatRpc {
-    rpc
 }
 
 /// Links `edge` to `hub` through the relay, on `runtime`.
@@ -611,10 +598,8 @@ impl Edge {
         ] {
             self.link.hub.call(EDGE, method, params).unwrap();
         }
-        if cfg!(feature = "edge") {
-            for method in ["snmp.getKnownTargetsHealth", "snmp.getDiscoveryJobs"] {
-                self.link.hub.call(EDGE, method, "[]").unwrap();
-            }
+        for method in ["snmp.getKnownTargetsHealth", "snmp.getDiscoveryJobs"] {
+            self.link.hub.call(EDGE, method, "[]").unwrap();
         }
         let read = self
             .link

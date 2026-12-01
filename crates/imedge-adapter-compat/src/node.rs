@@ -335,7 +335,9 @@ fn features(role: NodeRole) -> Value {
 mod tests {
     use super::*;
 
-    // The review of ticket 32: an edge node listed the hub's inventory feature.
+    // The review of ticket 32: an edge node listed the hub's inventory feature. The role
+    // all-in-one is no program's since the hub runs as imedge-hub (ARC-roles-by-composition §3,
+    // §5), so each of the two programs lists the features of its own role.
     // Verifies: ARC-roles-by-composition
     #[test]
     fn each_role_lists_the_features_of_its_work() {
@@ -349,6 +351,5 @@ mod tests {
         };
         assert_eq!(names(NodeRole::Edge), ["metrics", "snmp"]);
         assert_eq!(names(NodeRole::Hub), ["inventory", "metrics"]);
-        assert_eq!(names(NodeRole::AllInOne), ["inventory", "metrics", "snmp"]);
     }
 }

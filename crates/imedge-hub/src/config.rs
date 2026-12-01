@@ -1,0 +1,135 @@
+//! The configuration of the hub: one TOML file of the role hub.
+
+use std::path::{Path, PathBuf};
+
+use imedge_domain::{NodeIdentity, NodeRole};
+use serde::Deserialize;
+use uuid::Uuid;
+
+/// Where the hub keeps its configuration: a directory of its own, apart from `/etc/imedge` of the
+/// edge's program, since the hub's configuration will hold credentials an edge node must not
+/// reach (ARC-roles-by-composition §4).
+pub const DEFAULT_PATH: &str = "/etc/imedge-hub/hub.toml";
+
+/// The whole configuration file.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HubConfig {
+    pub node: NodeSection,
+}
+
+/// The hub as a node: its identity and its role, which must be the role hub.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeSection {
+    pub uuid: Uuid,
+    pub name: String,
+    pub role: NodeRole,
+}
+
+/// Why a configuration was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path}: {source}")]
+    Parse {
+        path: PathBuf,
+        source: Box<toml::de::Error>,
+    },
+    #[error(
+        "{path}: the role edge runs as the program imedge, not imedge-hub \
+         (ARC-roles-by-composition §5); give imedge-hub a configuration of the role hub"
+    )]
+    EdgeRole { path: PathBuf },
+    #[error(
+        "{path}: the role all-in-one runs as two services on one host, imedge for the edge and \
+         imedge-hub for the hub (ARC-roles-by-composition §3); give imedge-hub a configuration \
+         of the role hub, and imedge one of the role edge"
+    )]
+    AllInOneRole { path: PathBuf },
+}
+
+impl HubConfig {
+    /// Reads the file and refuses a role other than hub.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+        Self::parse(&text, path)
+    }
+
+    /// Reads the text of the file `path` as [`Self::load`] reads the file.
+    pub fn parse(text: &str, path: &Path) -> Result<Self, ConfigError> {
+        let config: HubConfig = toml::from_str(text).map_err(|source| ConfigError::Parse {
+            path: path.to_owned(),
+            source: Box::new(source),
+        })?;
+        let path = path.to_owned();
+        match config.node.role {
+            NodeRole::Hub => Ok(config),
+            NodeRole::Edge => Err(ConfigError::EdgeRole { path }),
+            NodeRole::AllInOne => Err(ConfigError::AllInOneRole { path }),
+        }
+    }
+
+    /// The identity of the hub.
+    pub fn identity(&self) -> NodeIdentity {
+        NodeIdentity {
+            uuid: self.node.uuid,
+            name: self.node.name.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINIMAL: &str = r#"
+[node]
+uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"
+name = "hub-01"
+role = "ROLE"
+"#;
+
+    fn parse(role: &str) -> Result<HubConfig, ConfigError> {
+        HubConfig::parse(&MINIMAL.replace("ROLE", role), Path::new("hub.toml"))
+    }
+
+    // Verifies: ARC-roles-by-composition
+    #[test]
+    fn a_configuration_of_the_role_hub_is_read() {
+        let config = parse("hub").unwrap();
+        assert_eq!(config.identity().name, "hub-01");
+        assert_eq!(config.node.role, NodeRole::Hub);
+    }
+
+    // The hub's program runs the role hub alone; an all-in-one host runs both programs
+    // (ARC-roles-by-composition §3).
+    // Verifies: ARC-roles-by-composition
+    #[test]
+    fn the_roles_of_the_edges_program_are_refused_naming_it() {
+        let edge = parse("edge").unwrap_err();
+        assert!(matches!(edge, ConfigError::EdgeRole { .. }), "{edge:?}");
+        assert!(edge.to_string().contains("program imedge,"), "{edge}");
+        let both = parse("all-in-one").unwrap_err();
+        assert!(matches!(both, ConfigError::AllInOneRole { .. }), "{both:?}");
+        let message = both.to_string();
+        assert!(
+            message.contains("imedge for the edge") && message.contains("imedge-hub for the hub"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_field_without_a_place_is_refused() {
+        let text = format!("{}colour = \"red\"\n", MINIMAL.replace("ROLE", "hub"));
+        let refused = HubConfig::parse(&text, Path::new("hub.toml")).unwrap_err();
+        assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
+    }
+}

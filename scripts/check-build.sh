@@ -8,24 +8,29 @@
 #   2. cargo deny check                        advisories, licences, sources, and the banned crates
 #   3. cargo tree -i cc                        only ring compiles C code, narrower than the ADR
 #                                              until the hub needs SQLite
-#   4. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
+#   4. cargo tree of each composition crate    neither the edge's imedge-node nor the hub's
+#                                              imedge-hub depends on the other, or on an adapter
+#                                              only the other role wires
+#                                              (ARC-roles-by-composition §5), each named on a
+#                                              line that ends in [build/roles:apart]
+#   5. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
 #                                              the calls clippy.toml disallows: a queue or a
 #                                              read without a bound, each named on a line that
 #                                              ends in [build/bounds:unbounded], and a write of
 #                                              async-snmp to a device, named on a line that ends
 #                                              in [build/device:write]
-#   5. cargo build --workspace --locked
-#   6. cargo test --workspace --locked         the tests, the structural test of the shape too
-#   7. cargo test -p imedge-node per role      the edge builds alone with the support of the
-#                                              PHP hub (ARC-roles-by-composition), the edge
+#   6. cargo build --workspace --locked
+#   7. cargo test --workspace --locked         the tests, the structural test of the shape too
+#   8. cargo test per role                     each composition crate alone, with the features
+#                                              of its own build rather than the workspace's: the
+#                                              edge with the support of the PHP hub, the edge
 #                                              without the feature php-hub, linted too, so that
-#                                              the support stays one the node can leave out, and
-#                                              the build with the feature bench of the
-#                                              benchmark, linted too (no release build carries
-#                                              it); the hub alone pauses until an adapter sits
-#                                              behind its feature
-#   8. cargo build --release for the musl targets of x86_64 and aarch64 of each binary an
-#      installation runs (RELEASE_BINARIES), and ldd and readelf on each: no shared library, no
+#                                              the support stays one the node can leave out, the
+#                                              edge with the feature bench of the benchmark,
+#                                              linted too (no release build carries it), and the
+#                                              hub
+#   9. cargo build --release for the musl targets of x86_64 and aarch64 of each binary of a
+#      release (RELEASE_BINARIES), and ldd and readelf on each: no shared library, no
 #      program interpreter, and no method node.wait, which only debug builds offer
 #      (API-icinga-via-compat-adapter §5)
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
@@ -55,10 +60,21 @@ RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 # ring compiles C code; for aarch64 musl, clang cross-compiles it (.cargo/config.toml). The
 # binutils ar archives its objects, since it reads any little-endian ELF.
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
-# The binaries an installation runs, each as <package>:<binary>: the node and the comparison of
-# the shadow operation (README, Installing the node). Keep imedge first: the self-test's case of a
-# dynamic comparison binary expects imedge built and checked before it.
-RELEASE_BINARIES=(imedge-node:imedge imedge-adapter-php-hub:imedge-shadow-compare)
+# The binaries of a release, each as <package>:<binary>: the edge node and the comparison of the
+# shadow operation, which an installation runs (README, Installing the node), and the hub
+# (ARC-roles-by-composition §5). Keep imedge first: the self-test's case of a dynamic comparison
+# binary expects imedge built and checked before it.
+RELEASE_BINARIES=(imedge-node:imedge imedge-hub:imedge-hub
+  imedge-adapter-php-hub:imedge-shadow-compare)
+
+# The composition crate of each role (ARC-roles-by-composition §5), and the adapters only that
+# role wires: the collectors, the state store, and the peer link to the PHP hub of an edge node
+# (§1). No adapter is the hub's alone yet; each joins this list with the ticket that makes it.
+EDGE_CRATE=imedge-node
+HUB_CRATE=imedge-hub
+EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp
+  imedge-adapter-store imedge-adapter-php-hub)
+HUB_ONLY_ADAPTERS=()
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key
@@ -106,6 +122,45 @@ only_ring_compiles_c() {
   echo "only ring compiles C code"
 }
 
+# roles_apart — fails when a composition crate depends, directly or through another crate, on the
+# composition crate of the other role or on an adapter only the other role wires
+# (ARC-roles-by-composition §5). It reads the normal and build dependencies with every feature
+# on, for every target; a dev-dependency, which no program carries, is no such dependency.
+roles_apart() {
+  local crate other forbidden deps err rc found=0 dep
+  local -a banned
+  for crate in "$EDGE_CRATE" "$HUB_CRATE"; do
+    if [[ "$crate" == "$EDGE_CRATE" ]]; then
+      other=hub
+      banned=("$HUB_CRATE" "${HUB_ONLY_ADAPTERS[@]}")
+    else
+      other=edge
+      banned=("$EDGE_CRATE" "${EDGE_ONLY_ADAPTERS[@]}")
+    fi
+    # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
+    err="$(mktemp)"
+    deps="$(cargo tree --locked -p "$crate" --all-features --target all -e normal,build \
+      --prefix none 2> "$err")"; rc=$?
+    if ((rc != 0)); then
+      cat "$err" >&2
+      rm -f "$err"
+      return 1
+    fi
+    rm -f "$err"
+    deps="$(awk '{print $1}' <<< "$deps" | sort -u)"
+    for forbidden in "${banned[@]}"; do
+      while IFS= read -r dep; do
+        [[ "$dep" == "$forbidden" ]] || continue
+        echo "check-build: $crate depends on $dep, which belongs to the role $other alone" \
+          "[build/roles:apart]" >&2
+        found=1
+      done <<< "$deps"
+    done
+  done
+  ((found == 0)) || return 1
+  echo "imedge-node and imedge-hub stand apart"
+}
+
 # lints — clippy over the workspace with -D warnings. When it fails, a second run in short form,
 # which goes on past a crate that fails, names each call of a method clippy.toml disallows on a
 # line of its own that ends in a key: a write of async-snmp to a device
@@ -126,24 +181,21 @@ lints() {
   return 1
 }
 
-# role_tests — the composition root built for each role alone, with the support of the PHP hub
-# as a node of step 1 carries it, and the edge without it, linted and tested. The hub alone
-# pauses: no adapter sits behind its feature, so its run tested the default build minus the edge
-# (docs/backlog/hub-alone-test-run-paused.md brings it back).
+# role_tests — each composition crate built and tested alone, with the features of its own build
+# rather than those the workspace unifies: the edge with the support of the PHP hub, as a node of
+# step 1 carries it, and without it, linted too, the edge with the feature bench, and the hub.
 role_tests() {
-  local role roles=(edge)
-  for role in "${roles[@]}"; do
-    echo "--- role $role"
-    cargo test -p imedge-node --locked --no-default-features --features "$role,php-hub" \
-      || return 1
-  done
+  echo "--- role edge"
+  cargo test -p "$EDGE_CRATE" --locked || return 1
   echo "--- role edge without the feature php-hub"
-  cargo clippy -p imedge-node --locked --all-targets --no-default-features --features edge \
-    -- -D warnings || return 1
-  cargo test -p imedge-node --locked --no-default-features --features edge || return 1
+  cargo clippy -p imedge-node --locked --all-targets --no-default-features -- -D warnings \
+    || return 1
+  cargo test -p imedge-node --locked --no-default-features || return 1
   echo "--- feature bench"
   cargo clippy -p imedge-node --locked --all-targets --features bench -- -D warnings || return 1
   cargo test -p imedge-node --locked --features bench || return 1
+  echo "--- role hub"
+  cargo test -p "$HUB_CRATE" --locked || return 1
 }
 
 # static_release — each release binary an installation runs, for each musl target, links no shared
@@ -186,6 +238,7 @@ static_binary() {
 step "Formatting" cargo fmt --all --check
 step "Dependency gates (cargo deny)" cargo deny check
 step "Only ring compiles C code" only_ring_compiles_c
+step "Composition crates apart" roles_apart
 step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked
 step "Tests" cargo test --workspace --locked

@@ -20,7 +20,8 @@ The code is the Cargo workspace under `crates/`: the edge node of step 1, which 
 TCP, and ICMP targets its PHP hub hands it, keeps their measurements in RRD files and their
 inventory records in a state store, joins the PHP mesh as a PHP edge node does, serves Icinga Web 2
 through the compat RPC, and takes over a PHP edge node in place (`imedge migrate-php`). The hub of
-step 2 is not built yet. The PHP node that this project replaces,
+step 2 is the program `imedge-hub`, so far a process that reads a configuration of the role hub,
+reports ready, and stops. The PHP node that this project replaces,
 and the interfaces it keeps, are described in [`reference/README.md`](reference/README.md). The
 structure follows [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
@@ -474,12 +475,16 @@ golden path and the test pattern an agent copies from are named here.
   the migration takes over from a PHP edge node, `rows.rs` takes the rows that node wrote to the hub
   back into records, and `compare.rs` with the program `imedge-shadow-compare` compares a PHP and a
   Rust edge node in the shadow operation (*How it runs*).
-- **`imedge-node`** — the composition root and the program `imedge`. It reads the configuration
-  file, refuses a role the build does not carry and an edge node that holds hub-only settings, wires
-  the adapters of the node role in `composition::run`, and translates the configuration of a PHP
-  node (`import-php`). The Cargo features `edge`, `hub`, and `all-in-one` select the roles a build
-  carries ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)); the configuration names one
-  of them. The Cargo feature `php-hub`, on by default, alone pulls in `imedge-adapter-php-hub` and
+- **`imedge-node`** — the composition crate of the edge and the program `imedge`. It reads the
+  configuration file, refuses the roles hub and all-in-one and an edge node that holds hub-only
+  settings, wires the adapters of the role edge in `composition::run`, and translates the
+  configuration of a PHP node (`import-php`). It runs the role edge alone
+  ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)), so its collectors are plain
+  dependencies, built into every build. The program refuses a configuration of the role hub, naming
+  `imedge-hub`, and one of the role all-in-one, naming both programs; `init` writes neither.
+  `import-php` and `migrate-php` refuse a PHP node with a hub-only feature, enabled or configured,
+  and the roles hub and all-in-one, naming `imedge-hub`, until the switch of the hub imports such
+  a node. The Cargo feature `php-hub`, on by default, alone pulls in `imedge-adapter-php-hub` and
   the crates of the peer links: `peer_links.rs`, `stream_view.rs`, `migrate_php.rs`, the PHP trust
   of `[mesh]`, and the commands `migrate-php`, `csr`, `certificate`, and `trust` stand behind it. A
   build without it refuses a configuration with `[mesh]` at load, naming the feature, opens no peer
@@ -554,6 +559,13 @@ golden path and the test pattern an agent copies from are named here.
   own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
   build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
+- **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
+  ([ARC-roles-by-composition §5](adr/ARC-roles-by-composition.md)). It reads a configuration of
+  the role hub, `/etc/imedge-hub/hub.toml` by default, refuses the roles edge and all-in-one by
+  naming the programs that run them, and wires the service manager and the stop request of
+  systemd to `run_node` in `composition::run`. It holds no store and no link yet. It shares the
+  domain, the application crate, and the systemd adapter with the edge, and depends neither on
+  `imedge-node` nor on an adapter only the edge wires, which the build script's gate holds.
 - **`packaging/`** — the installation `install.sh` and the files it puts in place beside the
   static binaries `/usr/bin/imedge` and `/usr/bin/imedge-shadow-compare`: the unit of the service
   `imedge` of type notify, which grants no capability and sets `NoNewPrivileges=yes`,
@@ -572,13 +584,15 @@ golden path and the test pattern an agent copies from are named here.
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
   on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library, each
-  binary an installation runs (`imedge` and `imedge-shadow-compare`). The ADR
+  binary of a release (`imedge`, `imedge-hub`, and `imedge-shadow-compare`). The ADR
   allows `libsqlite3-sys` with its bundled SQLite as well; both gates refuse it until the hub
-  needs SQLite (`docs/plan/hub/02-hub-store-in-sqlite.md`). It runs
-  the tests of `imedge-node` with the `edge` feature and the support of the PHP hub, with the
-  `edge` feature alone, linted too, so that the feature `php-hub` stays one the node can leave out,
-  and with the feature `bench`; the run with the `hub` feature alone pauses until an adapter sits
-  behind that feature.
+  needs SQLite (`docs/plan/hub/02-hub-store-in-sqlite.md`). A gate on `cargo tree` fails where
+  `imedge-node` or `imedge-hub` depends on the other, or on an adapter only the other role wires:
+  for the hub, the collectors, the state store, and the PHP-hub adapter of the edge
+  ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)). It runs the tests of each
+  composition crate alone, with the features of its own build: `imedge-node` with its defaults,
+  without any feature, linted too, so that the feature `php-hub` stays one the node can
+  leave out, and with the feature `bench`, and `imedge-hub`.
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container
@@ -712,25 +726,26 @@ golden path and the test pattern an agent copies from are named here.
 - **Golden path** — the run of the node through every layer: the use case `run_node` in
   `crates/imedge-app/src/run.rs` calls its ports, `crates/imedge-adapter-systemd` implements them,
   and `composition::run` in `crates/imedge-node/src/composition.rs` wires them; `main.rs` only
-  parses the command line and calls it. Its test pattern: the use case is tested with
+  parses the command line and calls it. The hub runs the same use case, wired in
+  `crates/imedge-hub/src/composition.rs`. Its test pattern: the use case is tested with
   fakes of its ports beside its code, the adapter against a real socket beside its code, and the
-  program as a process in `crates/imedge-node/tests/service.rs`. The structural test of the shape
+  program as a process in `crates/imedge-node/tests/service.rs` and
+  `crates/imedge-hub/tests/service.rs`. The structural test of the shape
   is `crates/imedge-node/tests/architecture.rs`; it reads `cargo metadata`.
 
 ## How it runs
 
 systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user `imedge`. The
-program loads the file and refuses a role the build does not carry and an edge node with the
-settings of a hub-only PHP feature (ARC-roles-by-composition §4). It registers the signal
-handlers, opens the state store, starts the rrdcached of each metric store, which report their
-RRD files to the state store, those not reported yet at the start and every five minutes, binds
-the local socket of the compat RPC,
-starts the writer of the measurement queue, the peer links of `[mesh]` on a tokio runtime of
-their own, through which the compat RPC calls other nodes and answers the peers with the peer
-role, the scheduler of the `[[scenarios]]` an
-edge node holds, sends `READY=1` with a status
-line to `NOTIFY_SOCKET`, and waits. Measurements go through
-the queue to the metric store; events go to the journal, and so does a stats line of polls,
+program loads the file and refuses a role the build does not carry, the roles hub and all-in-one,
+and an edge node with the settings of a hub-only PHP feature (ARC-roles-by-composition §4). It
+registers the signal handlers, opens the state store, starts the rrdcached of each metric store,
+which report their RRD files to the state store, those not reported yet at the start and every
+five minutes, binds the local socket of the compat RPC, starts the writer of the measurement
+queue, the peer links of `[mesh]` on a tokio runtime of their own, through which the compat RPC
+calls other nodes and answers the peers with the peer role, the scheduler of the `[[scenarios]]`
+an edge node holds, sends `READY=1` with a status line to `NOTIFY_SOCKET`, and waits.
+Measurements go through the queue to the metric store; events go to the journal, and so does a
+stats line of polls,
 queued, dropped, and written measurements, every minute where it changed. On SIGTERM or SIGINT it
 sends `STOPPING=1`, waits for the polls in flight, writes what is queued, stops the socket and
 rrdcached, and exits with 0. Between runs it keeps the RRD files and their inventory, and the

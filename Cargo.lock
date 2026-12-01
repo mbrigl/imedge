@@ -617,6 +617,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "imedge-hub"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "imedge-adapter-systemd",
+ "imedge-app",
+ "imedge-domain",
+ "serde",
+ "thiserror",
+ "toml",
+ "uuid",
+]
+
+[[package]]
 name = "imedge-node"
 version = "0.1.0"
 dependencies = [

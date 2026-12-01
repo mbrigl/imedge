@@ -14,8 +14,6 @@ use uuid::Uuid;
 #[cfg(feature = "php-hub")]
 use imedge_adapter_php_hub::trust::HubTrust;
 
-use crate::composition;
-
 /// Where the package keeps the configuration.
 pub const DEFAULT_PATH: &str = "/etc/imedge/node.toml";
 
@@ -434,12 +432,8 @@ pub enum ConfigError {
         path: PathBuf,
         source: Box<toml::de::Error>,
     },
-    #[error("{path}: the role {role} is not built into this binary, which carries {built}")]
-    RoleNotBuilt {
-        path: PathBuf,
-        role: NodeRole,
-        built: String,
-    },
+    #[error("{path}: {source}")]
+    OtherProgram { path: PathBuf, source: OtherProgram },
     #[error("{path}: {source}")]
     Duties { path: PathBuf, source: DutyError },
     #[error("{path}: two scenarios are named {name}; a name identifies one scenario")]
@@ -472,19 +466,40 @@ pub enum ConfigError {
     Peers { path: PathBuf, why: String },
 }
 
-/// A configuration that gives a role settings of another role.
+/// A role this program does not run: it runs the role edge alone, and the hub runs as the program
+/// `imedge-hub` (ARC-roles-by-composition §3, §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OtherProgram {
+    #[error(
+        "the role hub runs as the program imedge-hub, not imedge (ARC-roles-by-composition §5); \
+         give imedge-hub a configuration of the role hub"
+    )]
+    Hub,
+    #[error(
+        "the role all-in-one runs as two services on one host, imedge for the edge and \
+         imedge-hub for the hub (ARC-roles-by-composition §3); give imedge a configuration of \
+         the role edge, and imedge-hub one of the role hub"
+    )]
+    AllInOne,
+}
+
+/// Refuses a role this program does not run: the roles hub and all-in-one.
+pub fn runs_here(role: NodeRole) -> Result<(), OtherProgram> {
+    match role {
+        NodeRole::Edge => Ok(()),
+        NodeRole::Hub => Err(OtherProgram::Hub),
+        NodeRole::AllInOne => Err(OtherProgram::AllInOne),
+    }
+}
+
+/// A configuration that gives an edge node settings of a hub.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DutyError {
     #[error(
         "an edge node must not hold the settings of the {0} feature, which belong to a hub \
-         (ARC-roles-by-composition §4); choose the role hub or all-in-one"
+         (ARC-roles-by-composition §4); a hub runs as the program imedge-hub"
     )]
     HubSettingsOnEdge(String),
-    #[error(
-        "a hub runs no scenario; the scenario {0} belongs to an edge node \
-         (ARC-roles-by-composition §1); choose the role edge or all-in-one"
-    )]
-    ScenarioOnHub(String),
 }
 
 impl Config {
@@ -546,7 +561,7 @@ impl Config {
         }
     }
 
-    /// Reads the file and refuses a role this build does not carry.
+    /// Reads the file and refuses the roles hub and all-in-one ([`runs_here`]).
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
             path: path.to_owned(),
@@ -560,6 +575,10 @@ impl Config {
         let config: Config = toml::from_str(text).map_err(|source| ConfigError::Parse {
             path: path.to_owned(),
             source: Box::new(source),
+        })?;
+        runs_here(config.node.role).map_err(|source| ConfigError::OtherProgram {
+            path: path.to_owned(),
+            source,
         })?;
         for (i, section) in config.scenarios.iter().enumerate() {
             if config.scenarios[..i].iter().any(|s| s.name == section.name) {
@@ -636,36 +655,12 @@ impl Config {
                 path: path.to_owned(),
                 source,
             })?;
-        let built = composition::built_roles();
-        if !built.contains(&config.node.role) {
-            let built = built.iter().map(ToString::to_string).collect::<Vec<_>>();
-            return Err(ConfigError::RoleNotBuilt {
-                path: path.to_owned(),
-                role: config.node.role,
-                built: if built.is_empty() {
-                    "no role".into()
-                } else {
-                    built.join(", ")
-                },
-            });
-        }
         Ok(config)
     }
 
-    /// Refuses settings the role must not hold: an edge node holds no setting of a hub-only
-    /// feature, enabled or not, and a hub runs no scenario.
+    /// Refuses settings an edge node must not hold: a setting of a hub-only feature, enabled or
+    /// not. The program runs the role edge alone ([`runs_here`]).
     pub fn check_duties(&self) -> Result<(), DutyError> {
-        if let Some(section) = self.scenarios.first()
-            && !self.node.role.includes_edge()
-        {
-            return Err(DutyError::ScenarioOnHub(section.name.clone()));
-        }
-        if self.has_bench() && !self.node.role.includes_edge() {
-            return Err(DutyError::ScenarioOnHub("of the section [bench]".into()));
-        }
-        if self.node.role.includes_hub() {
-            return Ok(());
-        }
         match HUB_ONLY_FEATURES.iter().find(|name| {
             self.features
                 .get(**name)
@@ -757,7 +752,7 @@ role = "ROLE"
 
     #[test]
     fn a_minimal_file_takes_the_socket_of_today() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let path = write("minimal", &MINIMAL.replace("ROLE", &role.to_string()));
         let config = Config::load(&path).unwrap();
         assert_eq!(config.node.socket, Path::new("/run/imedge/node.sock"));
@@ -769,7 +764,7 @@ role = "ROLE"
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn the_mesh_section_names_the_node_of_each_connection() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let node = MINIMAL.replace("ROLE", &role.to_string())
             + "connections = [\"192.0.2.20:5661\"]\nlisteners = [\"0.0.0.0:5661\"]\n";
         let peer =
@@ -802,7 +797,7 @@ role = "ROLE"
         transition: bool,
         transition_ca: Option<&imedge_adapter_pki::testing::TestCa>,
     ) -> PathBuf {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let config = write(dir, "");
         let base = config.parent().unwrap().to_owned();
         let ca = base.join("ca.pem");
@@ -875,7 +870,7 @@ role = "ROLE"
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn a_peer_uuid_twice_or_the_node_itself_is_refused() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let node = MINIMAL.replace("ROLE", &role.to_string())
             + "connections = [\"192.0.2.20:5661\", \"192.0.2.21:5661\"]\n\n[mesh.peers]\n";
         let peer = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf";
@@ -928,7 +923,7 @@ role = "ROLE"
     #[cfg(not(feature = "php-hub"))]
     #[test]
     fn a_build_without_the_php_hub_refuses_the_mesh_section() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let text =
             MINIMAL.replace("ROLE", &role.to_string()) + "\n[mesh]\ntransition-mode = true\n";
         let refused = Config::load(&write("mesh-not-built", &text));
@@ -947,21 +942,54 @@ role = "ROLE"
 
     // Verifies: ARC-roles-by-composition
     #[test]
-    fn a_role_outside_the_build_is_refused() {
-        for role in NodeRole::ALL {
-            let path = write(
-                &format!("role-{role}"),
-                &MINIMAL.replace("ROLE", &role.to_string()),
+    fn the_role_edge_is_read() {
+        let path = write("role-edge", &MINIMAL.replace("ROLE", "edge"));
+        let result = Config::load(&path);
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    // The hub is a program of its own, and an all-in-one host runs both programs
+    // (ARC-roles-by-composition §3, §5); a hub's scenario or credentials change nothing.
+    // Verifies: ARC-roles-by-composition
+    #[test]
+    fn the_roles_hub_and_all_in_one_are_refused_naming_the_programs() {
+        let inventory = "\n[features.inventory]\nenabled = true\n\n[features.inventory.settings]\n\
+                         password = \"secret\"\n";
+        for extra in ["", SCENARIOS, inventory] {
+            let hub = format!("{}{extra}", MINIMAL.replace("ROLE", "hub"));
+            let refused = Config::load(&write("role-hub", &hub)).unwrap_err();
+            assert!(
+                matches!(
+                    refused,
+                    ConfigError::OtherProgram {
+                        source: OtherProgram::Hub,
+                        ..
+                    }
+                ),
+                "{refused:?}"
             );
-            let result = Config::load(&path);
-            if composition::built_roles().contains(&role) {
-                assert!(result.is_ok(), "{role}: {result:?}");
-            } else {
-                assert!(
-                    matches!(result, Err(ConfigError::RoleNotBuilt { .. })),
-                    "{role}"
-                );
-            }
+            assert!(
+                refused.to_string().contains("program imedge-hub"),
+                "{refused}"
+            );
+            let both = format!("{}{extra}", MINIMAL.replace("ROLE", "all-in-one"));
+            let refused = Config::load(&write("role-all-in-one", &both)).unwrap_err();
+            assert!(
+                matches!(
+                    refused,
+                    ConfigError::OtherProgram {
+                        source: OtherProgram::AllInOne,
+                        ..
+                    }
+                ),
+                "{refused:?}"
+            );
+            let message = refused.to_string();
+            assert!(
+                message.contains("imedge for the edge")
+                    && message.contains("imedge-hub for the hub"),
+                "{message}"
+            );
         }
     }
 
@@ -970,21 +998,16 @@ role = "ROLE"
     fn an_edge_node_with_database_credentials_is_refused() {
         let inventory = "\n[features.inventory]\nenabled = false\n\n[features.inventory.settings]\n\
                          password = \"secret\"\n";
-        for role in NodeRole::ALL {
-            let path = write(
-                &format!("duties-{role}"),
-                &format!("{}{inventory}", MINIMAL.replace("ROLE", role.as_str())),
-            );
-            let result = Config::load(&path);
-            if role == NodeRole::Edge {
-                assert!(
-                    matches!(result, Err(ConfigError::Duties { .. })),
-                    "{result:?}"
-                );
-            } else if composition::built_roles().contains(&role) {
-                assert!(result.is_ok(), "{role}: {result:?}");
-            }
-        }
+        let path = write(
+            "duties-edge",
+            &format!("{}{inventory}", MINIMAL.replace("ROLE", "edge")),
+        );
+        let result = Config::load(&path);
+        assert!(
+            matches!(&result, Err(ConfigError::Duties { source, .. })
+                if source.to_string().contains("imedge-hub")),
+            "{result:?}"
+        );
     }
 
     const SCENARIOS: &str = r#"
@@ -1003,45 +1026,26 @@ targets = ["192.0.2.1"]
 
     // Verifies: ARC-protocol-neutral-scenarios, ARC-roles-by-composition
     #[test]
-    fn an_edge_node_reads_its_scenarios_and_a_hub_refuses_them() {
-        for role in NodeRole::ALL {
-            let path = write(
-                &format!("scenarios-{role}"),
-                &format!("{}{SCENARIOS}", MINIMAL.replace("ROLE", role.as_str())),
-            );
-            let result = Config::load(&path);
-            if !composition::built_roles().contains(&role) {
-                continue;
-            }
-            if role == NodeRole::Hub {
-                assert!(
-                    matches!(
-                        result,
-                        Err(ConfigError::Duties {
-                            source: DutyError::ScenarioOnHub(_),
-                            ..
-                        })
-                    ),
-                    "{result:?}"
-                );
-            } else {
-                let config = result.unwrap();
-                let scenarios: Vec<Scenario> = config
-                    .scenarios
-                    .iter()
-                    .map(|s| s.scenario().unwrap())
-                    .collect();
-                assert_eq!(scenarios[0].source.targets.len(), 2);
-                assert_eq!(scenarios[1].source.interval, Duration::from_secs(10));
-            }
-        }
+    fn an_edge_node_reads_its_scenarios() {
+        let path = write(
+            "scenarios-edge",
+            &format!("{}{SCENARIOS}", MINIMAL.replace("ROLE", "edge")),
+        );
+        let config = Config::load(&path).unwrap();
+        let scenarios: Vec<Scenario> = config
+            .scenarios
+            .iter()
+            .map(|s| s.scenario().unwrap())
+            .collect();
+        assert_eq!(scenarios[0].source.targets.len(), 2);
+        assert_eq!(scenarios[1].source.interval, Duration::from_secs(10));
     }
 
     #[test]
     fn a_scenario_with_a_bad_target_is_refused() {
         let text = format!(
             "{}{}",
-            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            MINIMAL.replace("ROLE", NodeRole::Edge.as_str()),
             SCENARIOS.replace("192.0.2.1\"]", "192.0.2.1:7\"]")
         );
         let result = Config::load(&write("bad-scenario", &text));
@@ -1061,7 +1065,7 @@ targets = ["192.0.2.1"]
     fn an_snmp_scenario_section_is_refused_with_a_reason() {
         let text = format!(
             "{}{}",
-            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            MINIMAL.replace("ROLE", NodeRole::Edge.as_str()),
             SCENARIOS.replacen("protocol = \"icmp\"", "protocol = \"snmp\"", 1)
         );
         let error = Config::load(&write("snmp-scenario", &text)).unwrap_err();
@@ -1075,7 +1079,7 @@ targets = ["192.0.2.1"]
     fn two_scenarios_of_one_name_are_refused() {
         let text = format!(
             "{}{}",
-            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            MINIMAL.replace("ROLE", NodeRole::Edge.as_str()),
             SCENARIOS.replace("name = \"ping\"", "name = \"ssh\"")
         );
         let result = Config::load(&write("duplicate-scenario", &text));
@@ -1103,7 +1107,7 @@ targets = ["192.0.2.1"]
     // Verifies: Q-4
     #[test]
     fn the_allowed_networks_are_read_and_a_bad_one_is_refused_with_its_reason() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let minimal = MINIMAL.replace("ROLE", role.as_str());
         let absent = Config::load(&write("networks-absent", &minimal)).unwrap();
         assert!(absent.snmp.allowed_networks.is_every());
@@ -1172,7 +1176,7 @@ targets = ["192.0.2.1"]
     // Verifies: DAT-metrics-stay-local-sensor-excepted
     #[test]
     fn the_measurements_go_to_the_store_the_snmp_feature_names() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let stores = "\n[metric-stores.\"/srv/a\"]\nname = \"a\"\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0a\"\n\
                       \n[metric-stores.\"/srv/b\"]\nname = \"snmp\"\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0b\"\n";
         let path = write(
@@ -1225,12 +1229,7 @@ targets = ["192.0.2.1"]
 
     #[test]
     fn the_bench_section_needs_the_feature_bench() {
-        let Some(role) = composition::built_roles()
-            .into_iter()
-            .find(|r| r.includes_edge())
-        else {
-            return;
-        };
+        let role = NodeRole::Edge;
         let bench = "\n[bench]\ncommunity = \"public\"\ntargets = [\"127.0.0.1:20000\"]\n";
         let path = write(
             "bench",

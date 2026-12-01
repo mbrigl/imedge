@@ -70,11 +70,10 @@ fn program(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Writes the configuration of a node of the first role this build carries into `dir`, with
+/// Writes the configuration of an edge node into `dir`, with
 /// its local socket and state store in `dir`, not under /run and /var/lib.
 fn configure(dir: &Path) -> PathBuf {
     let config = dir.join("node.toml");
-    let role = imedge_node::composition::built_roles()[0].to_string();
     let (group, _) = common::own_group(dir);
     let init = Command::new(env!("CARGO_BIN_EXE_imedge"))
         .args([
@@ -82,7 +81,7 @@ fn configure(dir: &Path) -> PathBuf {
             "--name",
             "test-node",
             "--role",
-            &role,
+            "edge",
             "--group",
             &group,
         ])
@@ -127,7 +126,7 @@ fn start(config: &Path, notify: &Path, socket: &UnixDatagram, log: &Path) -> Chi
 fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
     let dir = temp_dir("notify");
     let config = configure(&dir);
-    let role = imedge_node::composition::built_roles()[0].to_string();
+    let role = "edge";
 
     let notify = dir.join("notify.sock");
     let socket = UnixDatagram::bind(&notify).unwrap();
@@ -280,11 +279,6 @@ fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
 // does not warn.
 #[test]
 fn an_edge_node_without_allowed_networks_warns_once_at_start() {
-    let role = imedge_node::composition::built_roles()[0];
-    if !role.includes_edge() {
-        eprintln!("the first role of this build polls no targets: this test checks nothing");
-        return;
-    }
     let dir = temp_dir("allowed-networks");
     let config = configure(&dir);
     let plain = std::fs::read_to_string(&config).unwrap();
@@ -355,4 +349,25 @@ fn a_group_that_does_not_exist_writes_no_file() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no-such-group-imedge-test"));
     assert!(!config.exists());
+}
+
+// The edge's program runs the role edge alone, so it writes no configuration it would refuse:
+// neither one of the role hub nor of the role all-in-one (ARC-roles-by-composition §3, §5).
+// Verifies: ARC-roles-by-composition
+#[test]
+fn init_writes_no_configuration_of_a_role_the_program_does_not_run() {
+    let dir = temp_dir("init-hub");
+    let config = dir.join("node.toml");
+    let (group, _) = common::own_group(&dir);
+    for role in ["hub", "all-in-one"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .args(["init", "--role", role, "--group", &group, "--output"])
+            .arg(&config)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{role}: {stderr}");
+        assert!(stderr.contains("imedge-hub"), "{role}: {stderr}");
+        assert!(!config.exists(), "{role}");
+    }
 }

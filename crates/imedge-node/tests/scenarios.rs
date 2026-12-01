@@ -9,16 +9,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use imedge_domain::NodeRole;
-
 // Verifies: ARC-protocol-neutral-scenarios, ARC-roles-by-composition
 #[test]
 fn an_edge_node_reports_a_target_that_starts_answering() {
-    let built = imedge_node::composition::built_roles();
-    let Some(role) = built.iter().find(|r| r.includes_edge()) else {
-        assert_eq!(built, [NodeRole::Hub], "only a hub build runs no scenario");
-        return;
-    };
+    let role = "edge";
     let dir = std::env::temp_dir().join(format!("imedge-scenarios-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // A port nobody listens on yet.

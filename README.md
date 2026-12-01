@@ -74,7 +74,8 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 - **Run:** `cargo run -p imedge-node -- run --config <file>`; a configuration comes from
   `imedge init` or `imedge import-php`
 - **Release binaries:** `cargo build --release --locked --target <arch>-unknown-linux-musl` with
-  `-p imedge-node --bin imedge` and with `-p imedge-adapter-php-hub --bin imedge-shadow-compare`,
+  `-p imedge-node --bin imedge`, with `-p imedge-hub --bin imedge-hub`, and with
+  `-p imedge-adapter-php-hub --bin imedge-shadow-compare`,
   `<arch>` being `x86_64` or `aarch64`, into `target/<arch>-unknown-linux-musl/release/`. The C
   code of ring needs a compiler for the target: `musl-gcc` (musl-tools) for x86_64, and
   `CC_aarch64_unknown_linux_musl=clang` for aarch64. No package carries the binaries:
@@ -99,11 +100,12 @@ $ systemctl start imedge
 
 The import reads `node.json`, the enabled PHP features and their settings, the registered metric
 stores, and `IMEDGE_SOCKET` of the unit's environment files. It refuses a field it has no place
-for. The node role follows from the PHP features: with the inventory feature, enabled or holding
-settings, the node is all-in-one, otherwise edge; `--role` overrides it, and an edge node that
-would hold the inventory's database credentials is refused. `--output` writes a new file readable
-by the group `imedge` of the service; `--group` names another. `imedge run` reports readiness to
-systemd and stops on SIGTERM.
+for. The program `imedge` runs the role edge alone; the hub is the program `imedge-hub`. So the
+import refuses a PHP node with the inventory feature, enabled or holding settings, whose database
+credentials belong to a hub, and `--role` with the role hub or all-in-one; the switch of the hub,
+not built yet, is to import such a node. `--output` writes a new file readable by the group
+`imedge` of the service; `--group` names another. `imedge run` reports readiness to systemd and
+stops on SIGTERM.
 
 ### Installing the node
 

@@ -14,7 +14,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 
 - **Node** — One running IMEdge program on one host, identified by a UUID and a name.
   _Avoid:_ datanode, daemon.
-- **Node role** — The set of adapters a node runs: edge, hub, or all-in-one.
+- **Node role** — The set of adapters a node runs: edge or hub, each by a program of its own. An
+  all-in-one host runs both programs, each as a service of its own.
   _Avoid:_ node type.
 - **Edge node** — A node close to the devices that polls and receives data, keeps measurements
   locally, and forwards inventory changes.
@@ -26,10 +27,12 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   the domain, such as the service manager.
 - **Adapter** — A crate `imedge-adapter-<name>` that implements one or more ports for one
   technology.
-- **Composition root** — The crate `imedge-node`, which wires adapters to ports for the node role.
+- **Composition root** — The crate of a node role that wires adapters to ports and builds its
+  program: `imedge-node` with `imedge` for the edge, `imedge-hub` with `imedge-hub` for the hub.
+- **Composition crate** — The name the ADRs of the roles give the **Composition root** of a role.
 - **PHP feature** — A part of the PHP node that its configuration enables, such as snmp, metrics,
   or inventory; the import keeps the settings of each under `[features.<name>]`. Not a Cargo
-  feature, which selects the node roles a build carries.
+  feature, which selects what a build of a composition root carries.
 - **Mesh** — The network of nodes connected by peer links, with routing across several hops.
 - **Peer link** — An mTLS connection between two nodes of the PHP mesh that carries remote
   procedure calls in JSON-RPC over netstrings. Not a hub link.

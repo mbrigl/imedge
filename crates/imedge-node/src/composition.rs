@@ -1,8 +1,7 @@
-//! The wiring of the node: which node roles this build carries, and the adapters each role wires
-//! to the ports of the application crate (ARC-hexagonal-ports-adapters §5,
-//! ARC-roles-by-composition). The adapters of the edge and the hub join here behind
-//! `#[cfg(feature = "edge")]` and `#[cfg(feature = "hub")]` as their tickets add them. The peer
-//! links and the change stream as the PHP hub's rows join behind `#[cfg(feature = "php-hub")]`.
+//! The wiring of the edge node: the adapters the role edge wires to the ports of the application
+//! crate (ARC-hexagonal-ports-adapters §5, ARC-roles-by-composition). The hub is the crate
+//! `imedge-hub` (ARC-roles-by-composition §5). The peer links and the change stream as the PHP
+//! hub's rows join behind `#[cfg(feature = "php-hub")]`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,26 +20,10 @@ use imedge_app::targets::KnownTargets;
 use imedge_app::{
     Identities, Inventory, Job, MetricFileRecords, MetricQueue, RunError, WriterCounters,
 };
-use imedge_domain::{NodeRole, Schedule};
+use imedge_domain::Schedule;
 
 use crate::config::Config;
-
-/// The node roles the Cargo features of this build carry (ARC-roles-by-composition §6).
-pub fn built_roles() -> Vec<NodeRole> {
-    let edge = cfg!(feature = "edge");
-    let hub = cfg!(feature = "hub");
-    let mut roles = Vec::new();
-    if edge {
-        roles.push(NodeRole::Edge);
-    }
-    if hub {
-        roles.push(NodeRole::Hub);
-    }
-    if edge && hub {
-        roles.push(NodeRole::AllInOne);
-    }
-    roles
-}
+use crate::snmp_targets::HubTargets;
 
 /// Why the node failed to start or to run.
 #[derive(Debug, thiserror::Error)]
@@ -117,13 +100,13 @@ impl<S: EventSink> EventSink for CountingSink<S> {
     }
 }
 
-/// Wires the adapters of every role: the service manager and the stop request of systemd, the
+/// Wires the adapters of the edge node: the service manager and the stop request of systemd, the
 /// metric stores of the configuration with the compat RPC on the local socket, the peer links of
-/// the section [mesh], over which the compat RPC calls other nodes, the state store, and on an
-/// edge node the collectors of its scenarios, whose measurements go through the queue to the
+/// the section [mesh], over which the compat RPC calls other nodes, the state store, and the
+/// collectors of its scenarios and of the hub's SNMP targets, whose measurements go through the queue to the
 /// metric store, their inventory records to the state store, and the events to the journal; the
 /// metric stores report their RRD files to the state store. Runs the node until it is asked to
-/// stop. The configuration has passed `Config::load`, so this build carries its role.
+/// stop. The configuration has passed `Config::load`, so its role is edge.
 pub fn run(config: &Config) -> Result<(), NodeError> {
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
@@ -165,10 +148,10 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities));
     let compat = Arc::new(compat_rpc(
         links::with_hub_rows(CompatRpc::new(node), config, &changes),
-        snmp.as_ref(),
+        &snmp,
     ));
     if let Some(links) = &peer_links {
-        links::serve(config, links, changes, &known, &compat, &stores);
+        links::serve(links, changes, &known, &compat, &stores);
     }
 
     let interval = if config.has_bench() {
@@ -198,14 +181,15 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         s.spawn(|| report_files(&stores, &files, &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
-        let hub_targets = snmp.as_ref().map(|snmp| {
-            let (stores, stopping, known) = (&stores, &stopping, &known);
+        let hub_targets = {
+            let (snmp, stores, stopping, known) = (&snmp, &stores, &stopping, &known);
             let collection = &collection;
             s.spawn(move || {
                 let changed = || targets_changed(stores, known);
-                poll_hub_targets(snmp, collection, &changed, stopping);
+                let report = |e: &std::io::Error| eprintln!("<4>imedge: the SNMP targets: {e}");
+                snmp.targets.run(collection, &changed, &report, stopping);
             })
-        });
+        };
         let scheduler = s.spawn(|| {
             imedge_app::run_scenarios(&jobs, &collection, Schedule::SLOT_LENGTH, &stopping);
         });
@@ -213,7 +197,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             imedge_app::run_node(&config.identity(), config.node.role, &manager, &mut stop);
         stopping.store(true, Ordering::Release);
         let _ = scheduler.join();
-        hub_targets.map(thread::ScopedJoinHandle::join);
+        let _ = hub_targets.join();
         writing.store(true, Ordering::Release);
         if let Some(writer) = writer {
             let _ = writer.join();
@@ -282,7 +266,6 @@ mod links {
     /// Serves the change stream, the hub's targets, and the compat RPC over the node's peer
     /// links, the methods only the node's own hubs may call to the peers it connects to itself.
     pub fn serve(
-        config: &Config,
         links: &PeerLinks,
         changes: Arc<ChangeStream>,
         known: &Arc<KnownTargets>,
@@ -292,7 +275,7 @@ mod links {
         crate::peer_links::serve(
             &links.mesh,
             changes,
-            config.node.role.includes_edge().then(|| known.clone()),
+            Some(known.clone()),
             compat,
             &MetricStoreManagement::stores(stores),
         );
@@ -358,7 +341,6 @@ mod links {
 
     /// Serves nothing: there are no peer links in this build to serve over.
     pub fn serve(
-        _: &Config,
         links: &PeerLinks,
         _: Arc<ChangeStream>,
         _: &Arc<KnownTargets>,
@@ -385,20 +367,15 @@ fn targets_changed(stores: &RrdMetricStores, known: &KnownTargets) {
     let _ = stores.report_unreported();
 }
 
-/// The SNMP targets of an edge node, which its hub hands it, and on a build with the Cargo
-/// feature `bench` those of the section [bench] where it names their credential; none on a node
-/// of another role.
-#[cfg(feature = "edge")]
+/// The SNMP targets of the edge node, which its hub hands it, and on a build with the Cargo
+/// feature `bench` those of the section [bench] where it names their credential.
 fn snmp_targets(
     config: &Config,
     state: &Arc<dyn StateStore>,
     known: &Arc<KnownTargets>,
     inventory: &Arc<Inventory>,
-) -> Result<Option<HubTargets>, NodeError> {
+) -> Result<HubTargets, NodeError> {
     use imedge_app::targets::ScenarioChoice;
-    if !config.node.role.includes_edge() {
-        return Ok(None);
-    }
     if let Some(warning) = config.snmp.start_warning() {
         eprintln!("<4>imedge: {warning}");
     }
@@ -423,52 +400,13 @@ fn snmp_targets(
     {
         bench_targets(bench, credential, known).map_err(NodeError::StateStore)?;
     }
-    Ok(Some(snmp))
+    Ok(snmp)
 }
 
-#[cfg(not(feature = "edge"))]
-fn snmp_targets(
-    _: &Config,
-    _: &Arc<dyn StateStore>,
-    _: &Arc<KnownTargets>,
-    _: &Arc<Inventory>,
-) -> Result<Option<HubTargets>, NodeError> {
-    Ok(None)
-}
-
-/// The SNMP targets of an edge node; a build without the edge role has none.
-#[cfg(feature = "edge")]
-type HubTargets = crate::snmp_targets::HubTargets;
-#[cfg(not(feature = "edge"))]
-type HubTargets = std::convert::Infallible;
-
-/// The compat RPC answering the snmp methods from the SNMP targets, where the node has them.
-fn compat_rpc(rpc: CompatRpc, snmp: Option<&HubTargets>) -> CompatRpc {
-    #[cfg(feature = "edge")]
-    if let Some(snmp) = snmp {
-        return rpc
-            .with_snmp(snmp.targets.management.clone())
-            .with_discovery(snmp.discovery.clone());
-    }
-    #[cfg(not(feature = "edge"))]
-    let _ = snmp;
-    rpc
-}
-
-/// Polls the SNMP targets of an edge node until it stops.
-fn poll_hub_targets(
-    snmp: &HubTargets,
-    collection: &imedge_app::Collection<'_>,
-    changed: &(dyn Fn() + Sync),
-    stopping: &AtomicBool,
-) {
-    #[cfg(feature = "edge")]
-    {
-        let report = |e: &std::io::Error| eprintln!("<4>imedge: the SNMP targets: {e}");
-        snmp.targets.run(collection, changed, &report, stopping);
-    }
-    #[cfg(not(feature = "edge"))]
-    let _ = (snmp, collection, changed, stopping);
+/// The compat RPC answering the snmp methods from the SNMP targets.
+fn compat_rpc(rpc: CompatRpc, snmp: &HubTargets) -> CompatRpc {
+    rpc.with_snmp(snmp.targets.management.clone())
+        .with_discovery(snmp.discovery.clone())
 }
 
 /// Hands the targets of the section [bench] that have a UUID to the node's targets, with the
@@ -631,7 +569,6 @@ fn report_stats<S: EventSink>(
 
 /// The scenarios of the configuration, each with the collector of its protocol. A collector is
 /// opened once, for every scenario of its protocol, and only when a scenario needs it.
-#[cfg(feature = "edge")]
 fn collector_jobs(config: &Config) -> Result<Vec<Job>, NodeError> {
     use std::sync::Arc;
 
@@ -721,12 +658,6 @@ fn bench_jobs(bench: &crate::config::BenchSection) -> Result<Vec<Job>, NodeError
             collector: Arc::clone(&collector),
         })
         .collect())
-}
-
-/// A build without the edge role collects nothing; `Config::load` refuses scenarios on a hub.
-#[cfg(not(feature = "edge"))]
-fn collector_jobs(_: &Config) -> Result<Vec<Job>, NodeError> {
-    Ok(Vec::new())
 }
 
 #[cfg(test)]
@@ -913,17 +844,5 @@ mod tests {
         );
         drop(stores);
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // Verifies: ARC-roles-by-composition
-    #[test]
-    fn the_build_carries_the_roles_of_its_features() {
-        let expected: &[NodeRole] = match (cfg!(feature = "edge"), cfg!(feature = "hub")) {
-            (true, true) => &[NodeRole::Edge, NodeRole::Hub, NodeRole::AllInOne],
-            (true, false) => &[NodeRole::Edge],
-            (false, true) => &[NodeRole::Hub],
-            (false, false) => &[],
-        };
-        assert_eq!(built_roles(), expected);
     }
 }
