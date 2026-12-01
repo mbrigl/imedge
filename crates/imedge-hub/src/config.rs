@@ -11,11 +11,40 @@ use uuid::Uuid;
 /// reach (ARC-roles-by-composition §4).
 pub const DEFAULT_PATH: &str = "/etc/imedge-hub/hub.toml";
 
+/// Where the hub keeps its state, the central inventory among it
+/// (API-mysql-hub-serves-local-socket §1).
+pub const DEFAULT_STATE_DIRECTORY: &str = "/var/lib/imedge-hub";
+
+/// The admin socket, over which the hub's command line reaches the running hub
+/// (API-mysql-hub-serves-local-socket §1).
+pub const DEFAULT_ADMIN_SOCKET: &str = "/run/imedge-hub/admin.sock";
+
 /// The whole configuration file.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HubConfig {
     pub node: NodeSection,
+    #[serde(default)]
+    pub hub: HubSection,
+}
+
+/// The paths of the hub, each with its default; a test names paths of its own.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HubSection {
+    /// The state directory, which holds the database of the central inventory.
+    pub state_directory: PathBuf,
+    /// The admin socket.
+    pub admin_socket: PathBuf,
+}
+
+impl Default for HubSection {
+    fn default() -> Self {
+        HubSection {
+            state_directory: PathBuf::from(DEFAULT_STATE_DIRECTORY),
+            admin_socket: PathBuf::from(DEFAULT_ADMIN_SOCKET),
+        }
+    }
 }
 
 /// The hub as a node: its identity and its role, which must be the role hub.
@@ -123,6 +152,27 @@ role = "ROLE"
         assert!(
             message.contains("imedge for the edge") && message.contains("imedge-hub for the hub"),
             "{message}"
+        );
+    }
+
+    // Verifies: API-mysql-hub-serves-local-socket
+    #[test]
+    fn the_paths_of_the_hub_default_to_those_of_its_service() {
+        let config = parse("hub").unwrap();
+        assert_eq!(config.hub.state_directory, Path::new("/var/lib/imedge-hub"));
+        assert_eq!(
+            config.hub.admin_socket,
+            Path::new("/run/imedge-hub/admin.sock")
+        );
+        let text = format!(
+            "{}[hub]\nstate_directory = \"/tmp/hub\"\n",
+            MINIMAL.replace("ROLE", "hub")
+        );
+        let config = HubConfig::parse(&text, Path::new("hub.toml")).unwrap();
+        assert_eq!(config.hub.state_directory, Path::new("/tmp/hub"));
+        assert_eq!(
+            config.hub.admin_socket,
+            Path::new("/run/imedge-hub/admin.sock")
         );
     }
 

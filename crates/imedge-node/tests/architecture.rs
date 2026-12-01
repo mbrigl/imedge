@@ -21,7 +21,9 @@
 //!   composition crates of both roles among them, its
 //!   build script, `scenarios/`, and `profiles/`, and skips the test suite
 //!   `imedge-contract-tests`. It matches whole identifiers, ignoring case; a name spelled in
-//!   pieces, or a column, escapes it.
+//!   pieces, or a column, escapes it. A table named by one plain word, `tenant` or `datanode`, it
+//!   matches only as a table: quoted, or after an SQL keyword such as `FROM`, so that the
+//!   glossary's word *tenant* stays free.
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -434,15 +436,45 @@ fn php_hub_tables() -> Vec<String> {
     tables
 }
 
+/// The SQL keywords after which a word names a table.
+const SQL_BEFORE_TABLE: &[&str] = &[
+    "from",
+    "join",
+    "into",
+    "update",
+    "table",
+    "exists",
+    "references",
+];
+
 /// The names of the PHP hub that a text names, ignoring case: a table as a whole identifier,
 /// or a hub-only method, routing message, or peer type anywhere.
+///
+/// A table whose name is one plain word, such as `tenant`, is the glossary's word as well, so it
+/// counts only where it stands as a table: quoted on its own as an SQL name or a string, or after
+/// an SQL keyword that names a table. A table with an underscore in its name counts anywhere.
 fn php_hub_names_in(text: &str, tables: &[String]) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
-    let mut found: Vec<String> = lower
+    let words: Vec<&str> = lower
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|word| tables.iter().any(|t| t == word))
-        .map(str::to_owned)
+        .filter(|word| !word.is_empty())
         .collect();
+    let mut found: Vec<String> = Vec::new();
+    for table in tables {
+        let named = if table.contains('_') {
+            words.contains(&table.as_str())
+        } else {
+            ['"', '\'', '`']
+                .iter()
+                .any(|q| lower.contains(&format!("{q}{table}{q}")))
+                || words
+                    .windows(2)
+                    .any(|pair| pair[1] == table.as_str() && SQL_BEFORE_TABLE.contains(&pair[0]))
+        };
+        if named {
+            found.push(table.clone());
+        }
+    }
     found.extend(
         HUB_ONLY
             .iter()
@@ -530,4 +562,33 @@ fn a_php_hub_table_or_method_outside_the_adapter_is_found() {
         ]
     );
     assert!(php_hub_names_in("the interface_config record", &tables).is_empty());
+}
+
+// A table named by one plain word is the glossary's word too: the hub's code speaks of a tenant,
+// and only the table of the PHP hub is found.
+// Verifies: ARC-php-hub-rows-in-adapter
+#[test]
+fn a_php_hub_table_of_one_word_is_found_only_as_a_table() {
+    let tables = php_hub_tables();
+    for prose in [
+        "/// The tenant's targets; a tenant owns them.",
+        "let tenant = Tenant::default(); let id = tenant.uuid;",
+        "CREATE TABLE tenants (uuid TEXT); SELECT tenant_uuid FROM targets",
+        "tenant_uuid TEXT REFERENCES tenants (uuid)",
+        "the datanode of a stream",
+    ] {
+        assert!(php_hub_names_in(prose, &tables).is_empty(), "{prose}");
+    }
+    for table in [
+        "SELECT uuid FROM tenant",
+        "INSERT INTO Tenant (uuid) VALUES (?)",
+        "UPDATE datanode SET label = ?",
+        "rows.get(\"tenant\")",
+        "the table `tenant`",
+        "CREATE TABLE tenant (uuid BLOB)",
+        "SELECT 1 FROM t JOIN tenant ON t.tenant_uuid = tenant.uuid",
+        "tenant_uuid BLOB REFERENCES tenant (uuid)",
+    ] {
+        assert!(!php_hub_names_in(table, &tables).is_empty(), "{table}");
+    }
 }

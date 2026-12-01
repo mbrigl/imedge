@@ -171,6 +171,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Central schema** — The MySQL schema of the PHP hub's central inventory, from
   `inventory-feature`, described in `schema/php-hub/central-schema.md`. Its tables, columns, key
   properties, and checksums are known only to the PHP-hub adapter.
+- **Central database** — The SQLite database of a hub, `inventory.db` in its state directory,
+  which holds the central inventory in a schema of this project, not the central schema. Only the
+  running hub opens it, and a lock file beside it keeps a second hub out.
 - **Discovery** — The scan of address ranges for targets that answer.
   _Avoid:_ scan job.
 - **Discovery job** — One running or finished discovery with its results.

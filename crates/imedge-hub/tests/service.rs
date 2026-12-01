@@ -15,14 +15,17 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Writes a configuration of `role` into `dir`.
+/// Writes a configuration of `role` into `dir`, with the hub's state directory and admin socket
+/// inside it, since the hub opens its store before it reports ready.
 fn configure(dir: &Path, role: &str) -> PathBuf {
     let config = dir.join("hub.toml");
     std::fs::write(
         &config,
         format!(
             "[node]\nuuid = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\nname = \"hub-01\"\n\
-             role = \"{role}\"\n"
+             role = \"{role}\"\n[hub]\nstate_directory = \"{}\"\nadmin_socket = \"{}\"\n",
+            dir.join("state").display(),
+            dir.join("admin.sock").display(),
         ),
     )
     .unwrap();

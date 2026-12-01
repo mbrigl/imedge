@@ -442,7 +442,7 @@ Accepted ADRs in force that bind this work:
   decision 7 below supersedes it).
 - SEC-mtls-node-identity-roles, SEC-no-system-libraries, SEC-collectors-only-read.
 - OPS-crates-chosen-per-port, OPS-edges-switch-one-by-one, OPS-rust-stable-cargo,
-  OPS-rust-devcontainer-image, OPS-claude-code-human-merges.
+  OPS-devcontainer-carries-arm64-musl-headers, OPS-claude-code-human-merges.
 - The `NUC-` base, NUC-large-work-is-planned, NUC-decisions-are-proposed-then-accepted, and
   NUC-decisions-cite-tests among it.
 

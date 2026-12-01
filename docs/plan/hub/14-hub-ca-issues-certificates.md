@@ -26,9 +26,11 @@ Decision 3 of the spec's *ADR impact* is proposed as
 [SEC-hub-ca-one-online-key](../../adr/SEC-hub-ca-one-online-key.md): how the private key of the
 hub's CA lies at rest, how it is backed up, and how the hub takes over the PHP hub's CA and
 certificates at the switch. The session reads the proposed ADR, which the maintainer reviews before
-code is built on it (NUC-decisions-are-proposed-then-accepted §4). The backup command of
-`docs/plan/hub/02-hub-store-in-sqlite.md` copies the CA's `ca.fingerprint` beside the database
-copy, as SEC-hub-ca-one-online-key §14 says, and never copies `keys/ca.key`.
+code is built on it (NUC-decisions-are-proposed-then-accepted §4). This ticket extends the backup
+command of `docs/plan/hub/02-hub-store-in-sqlite.md`, which carries one file, the database copy,
+over the admin socket (`ok <length>`): the command copies the CA's `ca.fingerprint` beside the
+database copy, and the admin protocol carries more than one file, as SEC-hub-ca-one-online-key §14
+says. It never copies `keys/ca.key`.
 
 The hub's own node certificate, which it presents on the hub link and at enrollment, follows the
 maintainer's decision of 2026-12-01 (SEC-hub-ca-one-online-key §22): the hub issues it from its

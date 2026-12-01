@@ -26,6 +26,8 @@ imedge-adapter-snmp = { path = "crates/imedge-adapter-snmp" }
 imedge-adapter-rrd = { path = "crates/imedge-adapter-rrd" }
 imedge-adapter-compat = { path = "crates/imedge-adapter-compat" }
 imedge-adapter-store = { path = "crates/imedge-adapter-store" }
+imedge-adapter-sqlite = { path = "crates/imedge-adapter-sqlite" }
+imedge-adapter-admin = { path = "crates/imedge-adapter-admin" }
 imedge-contract-tests = { path = "crates/imedge-contract-tests" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [

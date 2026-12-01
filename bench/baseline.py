@@ -5,7 +5,7 @@
     python3 bench/baseline.py compare A B        the deviation of each figure of B from A
 
 `scripts/bench-baseline.sh` is the one command an operator runs. A run, all inside the Dev
-Container as processes (OPS-rust-devcontainer-image §3, §5):
+Container as processes (OPS-devcontainer-carries-arm64-musl-headers §4, §6):
 
 1. fetches the PHP node at the commits of `bench/php-node.json` into a gitignored cache;
 2. starts MariaDB with the central schema, snmpsim with the device data, and the PHP node with

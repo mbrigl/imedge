@@ -6,17 +6,17 @@
 # The postCreateCommand runs it once; running it again changes nothing.
 #
 # It installs from the Debian archive what the PHP node needs beyond the test services of
-# OPS-rust-devcontainer-image §2: PHP with the extensions the node and its features require,
-# Composer, and Redis, and it builds the PHP extension ev from PECL, which Debian does not package:
-# the node asks for ev or event "for better performance", and without either its discovery
-# crashes on the stream_select loop of Revolt. It also adjusts three things the PHP node takes for
-# granted:
+# OPS-devcontainer-carries-arm64-musl-headers §2: PHP with the extensions the node and its
+# features require, Composer, and Redis, and it builds the PHP extension ev from PECL, which
+# Debian does not package: the node asks for ev or event "for better performance", and without
+# either its discovery crashes on the stream_select loop of Revolt. It also adjusts three things
+# the PHP node takes for granted:
 #   - snmpsim 1.2 from pipx lacks its dependency pysmi, without which it does not start;
 #   - the metrics feature runs /opt/rrdtool/bin/rrdcached and rrdtool, the paths of its RPM;
 #   - the node waits for the readiness line of Redis 6, which Redis 8 no longer prints, so
 #     /usr/bin/redis-server is diverted and bench/redis-server-shim adds that line.
 # The services run as processes inside the container, never as containers of the host
-# (OPS-rust-devcontainer-image §5).
+# (OPS-devcontainer-carries-arm64-musl-headers §6).
 #
 # Usage: bash bench/setup.sh
 

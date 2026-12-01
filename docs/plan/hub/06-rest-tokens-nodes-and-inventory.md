@@ -64,14 +64,15 @@ of a request comes from its token alone
 through the running hub's admin socket, `/run/imedge-hub/admin.sock`, so that a revocation takes
 effect at once. Only the hub process opens the database file while it runs
 (DAT-central-store-own-schema §3), and the token file likewise. The hub keeps the hashes in its
-token file, a file of its own in its state directory `/var/lib/imedge-hub` with mode 0600. The
-backup command of `docs/plan/hub/02-hub-store-in-sqlite.md` copies the token file beside the
-database copy, with the same mode. The token file lies apart from the SQLite database file, so
-the switch's replacement of the SQLite file keeps the tokens. The hub serves REST only in SQLite
-mode ([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)); the
-hub in MySQL mode of `docs/plan/hub/16-mysql-mode-opens-the-php-hub-database.md` starts none. The
-session records the token file, the hub's command, and the generic core in the architecture
-overview.
+token file, a file of its own in its state directory `/var/lib/imedge-hub` with mode 0600. This
+ticket extends the backup command of `docs/plan/hub/02-hub-store-in-sqlite.md`, which carries one
+file, the database copy, over the admin socket (`ok <length>`): the command copies the token file
+beside the database copy, with the same mode, and the admin protocol carries more than one file.
+The token file lies apart from the SQLite database file, so the switch's replacement of the SQLite
+file keeps the tokens. The hub serves REST only in SQLite mode
+([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)); the hub in MySQL
+mode of `docs/plan/hub/16-mysql-mode-opens-the-php-hub-database.md` starts none. The session
+records the token file, the hub's command, and the generic core in the architecture overview.
 
 A node, a target, or an inventory record without a tenant belongs to the shared default tenant,
 by the maintainer's decision of 2026-11-30, and a token of the default tenant reads them.

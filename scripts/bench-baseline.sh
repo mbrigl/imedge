@@ -4,9 +4,10 @@
 # that limited each one, in one command.
 #
 # It runs bench/baseline.py inside the Dev Container: MariaDB, snmpsim, and the PHP node with its
-# Redis instances and rrdcached run as processes there (OPS-rust-devcontainer-image §3, §5). The
-# container needs bench/setup.sh once; the postCreateCommand runs it. The first run clones the PHP
-# node at the commits of bench/php-node.json into .scratch/bench/php, which git ignores.
+# Redis instances and rrdcached run as processes there
+# (OPS-devcontainer-carries-arm64-musl-headers §4, §6). The container needs bench/setup.sh once;
+# the postCreateCommand runs it. The first run clones the PHP node at the commits of
+# bench/php-node.json into .scratch/bench/php, which git ignores.
 #
 # One command makes two measurement runs back to back, on one boot of the host, and compares
 # them (criterion 2 of the baseline). Each run measures a discovery of a /16, a backlog of

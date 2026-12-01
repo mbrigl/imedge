@@ -188,7 +188,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # clang compiles the C code of ring for the aarch64 musl release binary (.cargo/config.toml).
+    # clang compiles the C code of ring and SQLite for the aarch64 musl release binary
+    # (.cargo/config.toml).
     env:
       CC_aarch64_unknown_linux_musl: clang
     steps:
@@ -203,10 +204,26 @@ jobs:
       # them (crates/imedge-adapter-rrd/tests/common/mod.rs). The tests of what the migration
       # reads of a PHP node load Redis dumps with redis-server, and fail in CI without it
       # (crates/imedge-adapter-php-hub/tests/php_node.rs).
-      # clang cross-compiles the C code of ring for the aarch64 release binary; musl-gcc of
-      # musl-tools compiles it for the x86_64 one, as in the Dev Container.
-      - name: Install rrdtool, rrdcached, redis-server, clang, and musl-tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang musl-tools
+      # clang cross-compiles the C code of ring and SQLite for the aarch64 release binary; musl-gcc
+      # of musl-tools compiles it for the x86_64 one, as in the Dev Container.
+      # musl-dev:arm64 holds the C headers of musl for aarch64, against which clang compiles the
+      # bundled SQLite of the aarch64 release binary
+      # (OPS-devcontainer-carries-arm64-musl-headers §7, §8). Ubuntu serves its arm64 packages
+      # from ports.ubuntu.com, not from the mirror of the runner image: the step keeps the
+      # runner's own sources to amd64 and adds the ports archive of the same release for arm64.
+      - name: Add the architecture arm64 and the archive of its packages
+        run: |
+          sudo dpkg --add-architecture arm64
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -q '^Architectures:' "$sources" || sudo sed -i '/^Types: deb$/a Architectures: amd64' "$sources"
+          . /etc/os-release
+          printf '%s\n' 'Types: deb' 'URIs: http://ports.ubuntu.com/ubuntu-ports' \
+            "Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security" \
+            'Components: main universe' 'Architectures: arm64' \
+            'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+            | sudo tee /etc/apt/sources.list.d/ubuntu-ports-arm64.sources > /dev/null
+      - name: Install rrdtool, rrdcached, redis-server, clang, musl-tools, and musl-dev:arm64
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang musl-tools musl-dev:arm64
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:

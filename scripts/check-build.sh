@@ -4,10 +4,19 @@
 # (clauses 5 to 8 of OPS-rust-stable-cargo) and the dependency gates of SEC-no-system-libraries.
 #
 # It runs, in this order, and stops at the first step that fails:
+#   0. the C headers of musl for aarch64       present, from musl-dev:arm64, named on a line that
+#                                              ends in [build/musl:headers]
+#                                              (OPS-devcontainer-carries-arm64-musl-headers §9)
 #   1. cargo fmt --check                       formatting
 #   2. cargo deny check                        advisories, licences, sources, and the banned crates
-#   3. cargo tree -i cc                        only ring compiles C code, narrower than the ADR
-#                                              until the hub needs SQLite
+#   3. cargo tree -i cc                        only ring and libsqlite3-sys compile C code
+#  3b. cargo tree with features                SQLite only from the source libsqlite3-sys bundles,
+#                                              and no feature that loads extensions; nor
+#                                              LIBSQLITE3_SYS_USE_PKG_CONFIG, which links a system
+#                                              SQLite whatever the features; each named on a line
+#                                              that ends in [build/sqlite:<reason>]
+#                                              (SEC-no-system-libraries §3,
+#                                              DAT-central-store-own-schema §14, §15)
 #   4. cargo tree of each composition crate    neither the edge's imedge-node nor the hub's
 #                                              imedge-hub depends on the other, or on an adapter
 #                                              only the other role wires
@@ -36,10 +45,14 @@
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
 # it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
 #
-# The static release step decides Q-2 for the release binaries.
+# The static release step decides Q-2 for the release binaries. The bundled SQLite is compiled
+# without the loading of extensions everywhere, by LIBSQLITE3_FLAGS in .cargo/config.toml; the
+# tests of the SQLite adapter hold that.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
+# Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
 #
-# Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, ldd, and readelf.
+# Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, the C headers of
+# musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.
 #
 # Usage:
 #     scripts/check-build.sh [--root <dir>]
@@ -57,9 +70,14 @@ set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
-# ring compiles C code; for aarch64 musl, clang cross-compiles it (.cargo/config.toml). The
-# binutils ar archives its objects, since it reads any little-endian ELF.
+# ring and the bundled SQLite compile C code; for aarch64 musl, clang cross-compiles it
+# (.cargo/config.toml). The binutils ar archives its objects, since it reads any little-endian
+# ELF. SQLite includes the headers of the C library: clang reads those of musl-dev:arm64 and its
+# own, and never the host's glibc headers (OPS-devcontainer-carries-arm64-musl-headers §8).
 export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
+AARCH64_MUSL_INCLUDE="${AARCH64_MUSL_INCLUDE:-/usr/include/aarch64-linux-musl}"
+clang_include="$(clang -print-resource-dir 2> /dev/null)/include"
+export CFLAGS_aarch64_unknown_linux_musl="${CFLAGS_aarch64_unknown_linux_musl:-"-nostdinc -isystem $clang_include -isystem $AARCH64_MUSL_INCLUDE"}"
 # The binaries of a release, each as <package>:<binary>: the edge node and the comparison of the
 # shadow operation, which an installation runs (README, Installing the node), and the hub
 # (ARC-roles-by-composition §5). Keep imedge first: the self-test's case of a dynamic comparison
@@ -69,12 +87,13 @@ RELEASE_BINARIES=(imedge-node:imedge imedge-hub:imedge-hub
 
 # The composition crate of each role (ARC-roles-by-composition §5), and the adapters only that
 # role wires: the collectors, the state store, and the peer link to the PHP hub of an edge node
-# (§1). No adapter is the hub's alone yet; each joins this list with the ticket that makes it.
+# (§1), and those of the hub: the central inventory in SQLite and the admin socket. Each adapter
+# joins its list with the ticket that makes it.
 EDGE_CRATE=imedge-node
 HUB_CRATE=imedge-hub
 EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp
   imedge-adapter-store imedge-adapter-php-hub)
-HUB_ONLY_ADAPTERS=()
+HUB_ONLY_ADAPTERS=(imedge-adapter-sqlite imedge-adapter-admin)
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key
@@ -91,10 +110,21 @@ step() {
   fi
 }
 
-# only_ring_compiles_c — fails when a crate other than ring depends on cc, the crate that compiles
-# C code in a build script (SEC-no-system-libraries §2). No crate on cc at all passes. The ADR
-# allows libsqlite3-sys with its bundled SQLite as well; the gate refuses it until the hub needs
-# SQLite (docs/plan/hub/02-hub-store-in-sqlite.md).
+# musl_headers — fails when the C headers of musl for aarch64 are missing, naming the package that
+# brings them (OPS-devcontainer-carries-arm64-musl-headers §9), before anything compiles.
+musl_headers() {
+  if [[ ! -f "$AARCH64_MUSL_INCLUDE/stdio.h" ]]; then
+    echo "check-build: the C headers of musl for aarch64 are missing in $AARCH64_MUSL_INCLUDE;" \
+      "install musl-dev:arm64 (OPS-devcontainer-carries-arm64-musl-headers)" \
+      "[build/musl:headers]" >&2
+    return 1
+  fi
+  echo "the C headers of musl for aarch64 lie in $AARCH64_MUSL_INCLUDE"
+}
+
+# only_ring_compiles_c — fails when a crate other than ring and libsqlite3-sys depends on cc, the
+# crate that compiles C code in a build script (SEC-no-system-libraries §2). No crate on cc at all
+# passes.
 only_ring_compiles_c() {
   local out err rc others crate
   # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
@@ -112,14 +142,70 @@ only_ring_compiles_c() {
     return 1
   fi
   rm -f "$err"
-  others="$(tail -n +2 <<< "$out" | awk '{print $1}' | sort -u | grep -vx 'ring')"
+  others="$(tail -n +2 <<< "$out" | awk '{print $1}' | sort -u | grep -vxE 'ring|libsqlite3-sys')"
   if [[ -n "$others" ]]; then
-    echo "check-build: crates other than ring depend on cc and compile C code" \
+    echo "check-build: crates other than ring and libsqlite3-sys depend on cc and compile C code" \
       "(SEC-no-system-libraries §2):" >&2
     while IFS= read -r crate; do echo "  $crate"; done <<< "$others" >&2
     return 1
   fi
-  echo "only ring compiles C code"
+  echo "only ring and libsqlite3-sys compile C code"
+}
+
+# The features that load SQLite extensions, of sqlx-sqlite and of sqlx
+# (DAT-central-store-own-schema §15), and those of libsqlite3-sys that link a system SQLite or
+# SQLCipher in place of the bundled source (SEC-no-system-libraries §3).
+SQLITE_LOADS_EXTENSIONS=(load-extension sqlite-load-extension)
+SQLITE_LINKS_SYSTEM=(loadable_extension sqlcipher)
+
+# sqlite_bundled — fails when SQLite would not be compiled from the source libsqlite3-sys bundles,
+# or with a feature that loads extensions: LIBSQLITE3_SYS_USE_PKG_CONFIG in the environment or in
+# .cargo/config.toml, which links a system SQLite whatever the features; a libsqlite3-sys without
+# its feature bundled, or with one that links a system SQLite; any package with a feature that
+# loads extensions. It reads every package with its features, for every target and every feature
+# of the workspace. No libsqlite3-sys at all passes.
+sqlite_bundled() {
+  local tree err rc found=0 name features feature
+  if [[ -v LIBSQLITE3_SYS_USE_PKG_CONFIG ]] \
+    || grep -qs 'LIBSQLITE3_SYS_USE_PKG_CONFIG' .cargo/config.toml; then
+    echo "check-build: LIBSQLITE3_SYS_USE_PKG_CONFIG links a system SQLite" \
+      "(SEC-no-system-libraries §3) [build/sqlite:system]" >&2
+    return 1
+  fi
+  # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
+  err="$(mktemp)"
+  tree="$(cargo tree --workspace --locked --all-features --target all -e normal,build \
+    --prefix none --format '{p} [{f}]' 2> "$err")"; rc=$?
+  if ((rc != 0)); then
+    cat "$err" >&2
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+  while IFS= read -r line; do
+    name="${line%% *}"
+    [[ "$line" == *"["*"]"* ]] || continue
+    features="${line#*\[}" features=",${features%%\]*},"
+    if [[ "$name" == libsqlite3-sys && "$features" != *,bundled,* ]]; then
+      echo "check-build: libsqlite3-sys is built without its bundled source" \
+        "(SEC-no-system-libraries §3) [build/sqlite:unbundled]" >&2
+      found=1
+    fi
+    for feature in "${SQLITE_LINKS_SYSTEM[@]}"; do
+      [[ "$name" == libsqlite3-sys && "$features" == *",$feature,"* ]] || continue
+      echo "check-build: libsqlite3-sys has the feature $feature, which links a system SQLite" \
+        "(SEC-no-system-libraries §3) [build/sqlite:system]" >&2
+      found=1
+    done
+    for feature in "${SQLITE_LOADS_EXTENSIONS[@]}"; do
+      [[ "$features" == *",$feature,"* ]] || continue
+      echo "check-build: $name has the feature $feature, which loads SQLite extensions" \
+        "(DAT-central-store-own-schema §15) [build/sqlite:extensions]" >&2
+      found=1
+    done
+  done <<< "$tree"
+  ((found == 0)) || return 1
+  echo "SQLite comes from the source libsqlite3-sys bundles, and loads no extension"
 }
 
 # roles_apart — fails when a composition crate depends, directly or through another crate, on the
@@ -235,9 +321,11 @@ static_binary() {
   echo "$bin links no shared library and offers no node.wait"
 }
 
+step "C headers of musl for aarch64" musl_headers
 step "Formatting" cargo fmt --all --check
 step "Dependency gates (cargo deny)" cargo deny check
-step "Only ring compiles C code" only_ring_compiles_c
+step "Only ring and libsqlite3-sys compile C code" only_ring_compiles_c
+step "SQLite bundled, without extensions" sqlite_bundled
 step "Composition crates apart" roles_apart
 step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked

@@ -1,0 +1,17 @@
+[package]
+name = "imedge-adapter-admin"
+description = "The admin socket of the IMEdge hub, over which the hub's command line reaches the running hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-app.workspace = true
+
+[dev-dependencies]
+imedge-domain.workspace = true
+
+[lints]
+workspace = true

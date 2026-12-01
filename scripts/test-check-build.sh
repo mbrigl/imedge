@@ -5,11 +5,17 @@
 # Each case copies the repository's workspace into a throwaway directory, adds one crate to the
 # domain crate on purpose, and runs the build script against the copy. A crate named openssl-sys,
 # as the crate that links the system OpenSSL is named, fails at cargo deny; a crate that depends
-# on cc, the crate that compiles C code, fails at the gate that only ring compiles C. The added
-# crates are local path crates, so the cases run without the network and stop before anything
-# compiles; only cargo deny reads its advisory database over the network. Two cases put a cargo
-# of their own first on the PATH: its cargo tree writes a notice on stderr, which is no crate,
-# and fails when asked to, which fails the gate. Two cases make one composition crate depend on
+# on cc, the crate that compiles C code, fails at the gate that only ring and libsqlite3-sys
+# compile C. The added crates are local path crates, so the cases run without the network and
+# stop before anything compiles; only cargo deny reads its advisory database over the network. A
+# libsqlite3-sys on cc passes that gate, and a crate of that name fails the next one when it
+# lacks its feature bundled, as a crate named sqlx-sqlite does with its feature load-extension,
+# and any build does with LIBSQLITE3_SYS_USE_PKG_CONFIG in the environment or in
+# .cargo/config.toml. A directory without the C headers of musl for aarch64 fails the first step,
+# before cargo runs. Four cases put a cargo of their own first on the PATH: its cargo tree writes
+# a notice on stderr, which is no crate, and fails when asked to, at the gate of cc or past it
+# at the gate of SQLite, which fails that gate; its clippy stops a case that a gate let through.
+# Two cases make one composition crate depend on
 # the other role's, or on an adapter only the other role wires, which fails the gate that keeps
 # them apart. A third cargo passes every step up to the static
 # release and builds the comparison of the shadow operation as a dynamically linked program, which
@@ -27,7 +33,8 @@
 # it ends, with the whole seconds it ran.
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
-# Verifies: ARC-roles-by-composition
+# Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
+# Verifies: OPS-devcontainer-carries-arm64-musl-headers
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:
@@ -71,13 +78,14 @@ fake_crate() {
   echo "//! A crate of the self-test." > "$dir/src/lib.rs"
 }
 
-# depend <dir> <name> — the domain crate depends on the fixture crate, and the lock file follows.
-# The crates of the lock file are fetched first, a no-op once they are in the cache of cargo, so
-# the update needs no network.
+# depend <dir> <name> [features] — the domain crate depends on the fixture crate, with the
+# features, a TOML list, where given, and the lock file follows. The crates of the lock file are
+# fetched first, a no-op once they are in the cache of cargo, so the update needs no network.
 depend() {
   (cd "$1" && cargo fetch --locked --quiet)
-  local manifest="$1/crates/imedge-domain/Cargo.toml"
-  sed "s|^\[dependencies\]|[dependencies]\n$2 = { path = \"../../fixture/$2\" }|" \
+  local manifest="$1/crates/imedge-domain/Cargo.toml" features=""
+  [[ -z "${3:-}" ]] || features=", features = $3"
+  sed "s|^\[dependencies\]|[dependencies]\n$2 = { path = \"../../fixture/$2\"$features }|" \
     "$manifest" > "$manifest.tmp" && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
   (cd "$1" && cargo update --workspace --offline --quiet)
 }
@@ -112,8 +120,37 @@ dir="$(workspace cc)"
 fake_crate "$dir" cc
 fake_crate "$dir" sneaky "[build-dependencies]" "cc = { path = \"../cc\" }"
 depend "$dir" sneaky
-expect "a crate other than ring that compiles C fails" "$dir" "sneaky" \
-  "Only ring compiles C code failed"
+expect "a crate other than ring and libsqlite3-sys that compiles C fails" "$dir" "sneaky" \
+  "Only ring and libsqlite3-sys compile C code failed"
+
+# SQLite only from the bundled source, and without the loading of extensions
+# (SEC-no-system-libraries §3, DAT-central-store-own-schema §14, §15). The libsqlite3-sys of the
+# workspace compiles C and passes that gate; one of the fixture without a feature bundled fails the
+# next one. The fixture lies inside the copy, so it is a member of the workspace whose features the
+# gate turns on, and it offers no feature bundled to turn on.
+dir="$(workspace unbundled)"
+fake_crate "$dir" libsqlite3-sys
+depend "$dir" libsqlite3-sys
+expect "a libsqlite3-sys without its bundled source fails" "$dir" \
+  "only ring and libsqlite3-sys compile C code" "[build/sqlite:unbundled]" \
+  "SQLite bundled, without extensions failed"
+
+dir="$(workspace extensions)"
+fake_crate "$dir" sqlx-sqlite "[features]" "load-extension = []"
+depend "$dir" sqlx-sqlite '["load-extension"]'
+expect "a feature that loads SQLite extensions fails" "$dir" \
+  "sqlx-sqlite has the feature load-extension" "[build/sqlite:extensions]" \
+  "SQLite bundled, without extensions failed"
+
+dir="$(workspace pkg-config)"
+LIBSQLITE3_SYS_USE_PKG_CONFIG=1 expect "a system SQLite through pkg-config fails" "$dir" \
+  "[build/sqlite:system]" "SQLite bundled, without extensions failed"
+
+# The C headers of musl for aarch64 (OPS-devcontainer-carries-arm64-musl-headers §9): without
+# them the build script fails first, naming the package, before cargo builds anything.
+dir="$(workspace musl)"
+AARCH64_MUSL_INCLUDE="$work/no-headers" expect "missing musl headers for aarch64 fail first" \
+  "$dir" "musl-dev:arm64" "[build/musl:headers]" "C headers of musl for aarch64 failed"
 
 # wire <dir> <crate> <dep> — the workspace crate <crate> depends on the workspace crate <dep>,
 # and the lock file follows; no network, as in depend.
@@ -140,8 +177,9 @@ expect "the hub's composition crate on an adapter of the edge fails" "$dir" \
   "Composition crates apart failed"
 
 # A cargo that writes a notice on stderr for cargo tree, as a wait for the lock of the package
-# cache does, fails cargo tree on FAKE_TREE_ERROR, and stops at clippy. Between the gate and
-# clippy, the step that keeps the composition crates apart runs cargo tree too, past the notice.
+# cache does, fails cargo tree on FAKE_TREE_ERROR, past the tree of cc too with
+# FAKE_TREE_ERROR_PAST_CC, and stops at clippy. Between the gate of cc and clippy, the gate of
+# SQLite and the step that keeps the composition crates apart run cargo tree too, past the notice.
 real_cargo="$(command -v cargo)"
 mkdir -p "$work/bin"
 cat > "$work/bin/cargo" << FAKE
@@ -149,7 +187,11 @@ cat > "$work/bin/cargo" << FAKE
 case "\$1" in
   tree)
     echo "    Blocking waiting for file lock on package cache" >&2
-    if [[ -n "\${FAKE_TREE_ERROR:-}" ]]; then echo "error: \$FAKE_TREE_ERROR" >&2; exit 101; fi
+    if [[ -n "\${FAKE_TREE_ERROR:-}" \
+      && ( -z "\${FAKE_TREE_ERROR_PAST_CC:-}" || " \$* " != *" -i cc "* ) ]]; then
+      echo "error: \$FAKE_TREE_ERROR" >&2
+      exit 101
+    fi
     exec "$real_cargo" "\$@" ;;
   clippy) echo "clippy stopped by the self-test" >&2; exit 1 ;;
   *) exec "$real_cargo" "\$@" ;;
@@ -161,12 +203,26 @@ export PATH="$work/bin:$path"
 
 dir="$(workspace notice)"
 expect "a notice of cargo tree on stderr is no crate that compiles C" "$dir" \
-  "only ring compiles C code" "Lints (clippy) failed"
+  "only ring and libsqlite3-sys compile C code" "Lints (clippy) failed"
 
 export FAKE_TREE_ERROR="the self-test breaks cargo tree"
 expect "a failing cargo tree fails the gate" "$dir" "the self-test breaks cargo tree" \
-  "Only ring compiles C code failed"
+  "Only ring and libsqlite3-sys compile C code failed"
+# The gate of SQLite reads a tree of its own, and fails where cargo fails it.
+FAKE_TREE_ERROR_PAST_CC=1 expect "a failing cargo tree fails the gate of SQLite" "$dir" \
+  "only ring and libsqlite3-sys compile C code" "the self-test breaks cargo tree" \
+  "SQLite bundled, without extensions failed"
 unset FAKE_TREE_ERROR
+
+# LIBSQLITE3_SYS_USE_PKG_CONFIG in the [env] of .cargo/config.toml reaches every build as the
+# environment does; without the gate, the case runs on to the clippy of this cargo.
+dir="$(workspace pkg-config-file)"
+sed 's|^\[env\]$|[env]\nLIBSQLITE3_SYS_USE_PKG_CONFIG = "1"|' "$ROOT/.cargo/config.toml" \
+  > "$dir/.cargo/config.toml"
+grep -q '^LIBSQLITE3_SYS_USE_PKG_CONFIG' "$dir/.cargo/config.toml" \
+  || { echo "self-test: no [env] in .cargo/config.toml to add to" >&2; exit 2; }
+expect "a system SQLite through .cargo/config.toml fails" "$dir" \
+  "[build/sqlite:system]" "SQLite bundled, without extensions failed"
 export PATH="$path"
 
 # A cargo that passes every step but the static release, and builds each release binary as a

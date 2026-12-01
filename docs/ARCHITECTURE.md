@@ -21,7 +21,8 @@ TCP, and ICMP targets its PHP hub hands it, keeps their measurements in RRD file
 inventory records in a state store, joins the PHP mesh as a PHP edge node does, serves Icinga Web 2
 through the compat RPC, and takes over a PHP edge node in place (`imedge migrate-php`). The hub of
 step 2 is the program `imedge-hub`, so far a process that reads a configuration of the role hub,
-reports ready, and stops. The PHP node that this project replaces,
+opens its central database in SQLite, serves its admin socket, reports ready, and stops; its
+command `backup` copies the central database. The PHP node that this project replaces,
 and the interfaces it keeps, are described in [`reference/README.md`](reference/README.md). The
 structure follows [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
@@ -468,7 +469,9 @@ golden path and the test pattern an agent copies from are named here.
   a test holds the tables and columns to the schema description. Its changes stand in commits of
   their own (`docs/CONVENTIONS.md`). A structural test in `imedge-node` fails when the `src/` of
   another crate, or a scenario, names a table of the schema, a method only the hub calls, or a
-  routing message or peer type of the PHP mesh; the framing and the JSON-RPC forms are shared code
+  routing message or peer type of the PHP mesh; a table named by one plain word, `tenant` or
+  `datanode`, counts only quoted or after an SQL keyword such as `FROM`, so that the glossary's
+  *tenant* stays free; the framing and the JSON-RPC forms are shared code
   in `imedge-wire`. Its test `tests/mesh.rs` passes the recorded peer link of the contract suite
   through the framing, the forms, and the routing messages, and, against a PHP node of
   `php-mesh.py`, runs a test client built from the protocol description. `php_node.rs` reads what
@@ -559,13 +562,41 @@ golden path and the test pattern an agent copies from are named here.
   own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
   the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
   build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
+- **`imedge-adapter-sqlite`** — the central database of the hub in SQLite
+  ([DAT-central-store-own-schema](adr/DAT-central-store-own-schema.md)), behind the port
+  `InventoryRepository`. `SqliteInventory::open` takes the lock file `inventory.lock` in the state
+  directory, which keeps a second hub out and names the database, creates `inventory.db` with mode
+  0600, and runs the project's migrations under `src/migrations/` through the migrator of `sqlx`.
+  The schema keeps every entity and tenant column of the central schema in the domain's words:
+  a table each for tenants, nodes, targets, credentials, places, racks, and reference data, and
+  the records the change streams write in `inventory_records` by record type; a test reads the
+  schema description and holds the map. One writing connection runs WAL with
+  `synchronous=FULL`, a pool of reading connections serves the reads, and both run on a tokio
+  runtime of the store's own behind the blocking port. A backup is `VACUUM INTO` a new file of
+  mode 0600 on a reading connection; `back_up_stopped` refuses a directory without a database,
+  takes the lock, stages the copy in the state directory, and copies it into a file it creates.
+  A lock file root creates goes to the owner of the state directory. The bundled SQLite is
+  compiled with `SQLITE_OMIT_LOAD_EXTENSION` by `LIBSQLITE3_FLAGS` in `.cargo/config.toml`, which
+  a test holds.
+- **`imedge-adapter-admin`** — the admin socket of the hub
+  ([API-mysql-hub-serves-local-socket §1](adr/API-mysql-hub-serves-local-socket.md)): bound with
+  mode 0600, refused where a live process answers, removed when the hub stops. A line of request
+  and a line of answer, each bounded; its one request so far, `backup`, has the hub write the copy
+  into its state directory through the port and send it, with a line `wait` each second until
+  the copy is written. `request_backup` keeps it where the command names, written beside it into
+  a file of the run's own and renamed once whole, so the command opens no database file.
 - **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
   ([ARC-roles-by-composition §5](adr/ARC-roles-by-composition.md)). It reads a configuration of
-  the role hub, `/etc/imedge-hub/hub.toml` by default, refuses the roles edge and all-in-one by
-  naming the programs that run them, and wires the service manager and the stop request of
-  systemd to `run_node` in `composition::run`. It holds no store and no link yet. It shares the
-  domain, the application crate, and the systemd adapter with the edge, and depends neither on
-  `imedge-node` nor on an adapter only the edge wires, which the build script's gate holds.
+  the role hub, `/etc/imedge-hub/hub.toml` by default, with `[hub] state_directory` and
+  `admin_socket` defaulting to `/var/lib/imedge-hub` and `/run/imedge-hub/admin.sock`, and refuses
+  the roles edge and all-in-one by naming the programs that run them. `composition::run` opens the
+  central database, records the hub in it as a node, serves the admin socket, and then wires the
+  service manager and the stop request of systemd to `run_node`, so it reports ready only with
+  its store open. `imedge-hub backup <directory>` writes `inventory.db` there through the running
+  hub's admin socket, or, where no hub answers, from the database under the hub's lock. It holds
+  no link yet. It shares the domain, the application crate, and the systemd adapter with the
+  edge, and depends neither on `imedge-node` nor on an adapter only the edge wires, which the
+  build script's gate holds.
 - **`packaging/`** — the installation `install.sh` and the files it puts in place beside the
   static binaries `/usr/bin/imedge` and `/usr/bin/imedge-shadow-compare`: the unit of the service
   `imedge` of type notify, which grants no capability and sets `NoNewPrivileges=yes`,
@@ -583,12 +614,17 @@ golden path and the test pattern an agent copies from are named here.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
-  on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library, each
-  binary of a release (`imedge`, `imedge-hub`, and `imedge-shadow-compare`). The ADR
-  allows `libsqlite3-sys` with its bundled SQLite as well; both gates refuse it until the hub
-  needs SQLite (`docs/plan/hub/02-hub-store-in-sqlite.md`). A gate on `cargo tree` fails where
+  and `libsqlite3-sys` on `cc`, SQLite only from the bundled source and with no feature that loads
+  extensions, nor `LIBSQLITE3_SYS_USE_PKG_CONFIG`, and the musl release binaries of x86_64 and
+  aarch64 without a shared library, each binary of a release (`imedge`, `imedge-hub`, and
+  `imedge-shadow-compare`). Its first step fails where the C headers of musl for aarch64 are
+  missing, naming `musl-dev:arm64`; clang compiles SQLite for aarch64 against them and its own
+  headers alone
+  ([OPS-devcontainer-carries-arm64-musl-headers](adr/OPS-devcontainer-carries-arm64-musl-headers.md)).
+  A gate on `cargo tree` fails where
   `imedge-node` or `imedge-hub` depends on the other, or on an adapter only the other role wires:
-  for the hub, the collectors, the state store, and the PHP-hub adapter of the edge
+  for the hub, the collectors, the state store, and the PHP-hub adapter of the edge, and for the
+  edge, the SQLite and admin adapters of the hub
   ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)). It runs the tests of each
   composition crate alone, with the features of its own build: `imedge-node` with its defaults,
   without any feature, linted too, so that the feature `php-hub` stays one the node can
@@ -596,9 +632,10 @@ golden path and the test pattern an agent copies from are named here.
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container
-  ([OPS-rust-devcontainer-image](adr/OPS-rust-devcontainer-image.md)), raises the targets until
-  saturation, and reports every figure of Q-1 with the resource that limited it. A warm-up lets the
-  node create its RRD files before a step measures them, and a bisection narrows each capacity.
+  ([OPS-devcontainer-carries-arm64-musl-headers](adr/OPS-devcontainer-carries-arm64-musl-headers.md)),
+  raises the targets until saturation, and reports every figure of Q-1 with the resource that
+  limited it. A warm-up lets the node create its RRD files before a step measures them, and a
+  bisection narrows each capacity.
   One command makes two runs back to back on one boot of the host and compares them.
   `baseline.py` drives the run, `analysis.py` derives and compares the figures and is the part the
   self-test decides, `phpnode.py` speaks to the PHP node's control socket and Redis, and

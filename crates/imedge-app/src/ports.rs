@@ -4,12 +4,13 @@
 use std::io;
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use imedge_domain::{
-    Change, Event, Fields, InventoryRecord, Measurement, RawValues, RecordUpdate, Request,
-    StreamPosition, Target,
+    Change, Event, Fields, InventoryRecord, Measurement, NodeIdentity, RawValues, RecordUpdate,
+    Request, StreamPosition, Target,
 };
 use uuid::Uuid;
 
@@ -270,6 +271,22 @@ pub trait StateStore: Send + Sync {
         let _ = (target, scenarios);
         Err(unsupported("keep pinned variants"))
     }
+}
+
+/// The inventory repository of the hub: its central inventory (DAT-central-store-own-schema). The
+/// adapter opens its store and brings the schema up to the project's migrations before it hands
+/// out the port; the further operations join with the tickets that need them.
+pub trait InventoryRepository: Send + Sync {
+    /// Records a node the hub knows by its identity, or renames one it knows. The hub records
+    /// itself when it starts.
+    fn put_node(&self, node: &NodeIdentity) -> io::Result<()>;
+
+    /// The nodes the hub knows, ordered by UUID.
+    fn nodes(&self) -> io::Result<Vec<NodeIdentity>>;
+
+    /// Writes a consistent copy of the whole inventory into the file `into`, which must not
+    /// exist yet, readable by the hub's user alone; writes that run meanwhile go on.
+    fn back_up(&self, into: &Path) -> io::Result<()>;
 }
 
 fn unsupported(what: &str) -> io::Error {

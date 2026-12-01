@@ -40,9 +40,9 @@ session reads the proposed ADR, which the maintainer reviews before code is buil
 
 - Touches: `crates/imedge-adapter-clickhouse/` (new), `crates/imedge-hub/`, `crates/imedge-app/`,
   `deny.toml`, `docs/ARCHITECTURE.md`
-- OPS-crates-chosen-per-port §6, SEC-no-system-libraries, OPS-rust-devcontainer-image,
-  DAT-metrics-local-sensor-value-travels, DAT-icinga-measurements-optionally-to-clickhouse
-  (proposed).
+- OPS-crates-chosen-per-port §6, SEC-no-system-libraries,
+  OPS-devcontainer-carries-arm64-musl-headers, DAT-metrics-local-sensor-value-travels,
+  DAT-icinga-measurements-optionally-to-clickhouse (proposed).
 - Glossary: **Measurement**, **Metric store**.
 - The seam: the export against ClickHouse in a rootless Podman container the test starts; the
   queue with a fake sink in the application crate.

@@ -10,9 +10,9 @@
 #   bash tools/walks/lab.sh stop [DIR]
 #
 # install installs from the Debian archive what the lab needs beyond the postCreateCommand
-# (OPS-rust-devcontainer-image §2, which brings the net-snmp tools): snmpd, frr, and frr-snmp,
-# FRR's AgentX module, after it fetched the package lists. It starts nothing; the container runs
-# no systemd.
+# (OPS-devcontainer-carries-arm64-musl-headers §2, which brings the net-snmp tools): snmpd, frr,
+# and frr-snmp, FRR's AgentX module, after it fetched the package lists. It starts nothing; the
+# container runs no systemd.
 #
 # start writes the configuration under DIR (default .scratch/walks/lab, which git ignores) and
 # starts, as the current user:

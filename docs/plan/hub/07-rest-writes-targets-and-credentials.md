@@ -57,9 +57,10 @@ Decision 1 of the spec's *ADR impact* is proposed as
 [SEC-hub-credential-key-in-file](../../adr/SEC-hub-credential-key-in-file.md): where the key
 lives, how a restore finds it while no backup copies it, and how it is replaced. The session
 reads the proposed ADR, which the maintainer reviews before code is built on it
-(NUC-decisions-are-proposed-then-accepted §4). The backup command of
-`docs/plan/hub/02-hub-store-in-sqlite.md` never copies the key and prints the key id its copy
-needs, as SEC-hub-credential-key-in-file §12 says.
+(NUC-decisions-are-proposed-then-accepted §4). This ticket extends the backup command of
+`docs/plan/hub/02-hub-store-in-sqlite.md`, which carries one file, the database copy, over the
+admin socket (`ok <length>`): the command prints the key id its copy needs, and the admin
+protocol carries that id, as SEC-hub-credential-key-in-file §12 says. It never copies the key.
 
 Each resource type of this ticket fills its rows of the coverage table of
 `docs/plan/hub/06-rest-tokens-nodes-and-inventory.md`: the tables of targets, credentials,
