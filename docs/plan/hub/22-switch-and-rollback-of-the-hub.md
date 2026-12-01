@@ -30,10 +30,18 @@ hub, or when another hub instance writes the database.
 
 In SQLite mode the switch keeps the shadow hub's token file of
 `docs/plan/hub/06-rest-tokens-nodes-and-inventory.md`. It lies apart from the database, and the
-import keeps the UUID of each tenant, so each token still names its tenant. Integrators thus need
-no new token. A hub in MySQL mode serves no REST and needs no token file
-([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)). After the
-switch the Rust hub writes the PHP hub's RRD files, as
+import keeps the UUID of each tenant, so each token still names its tenant. Integrators thus need no
+new token. A hub in MySQL mode serves no REST and needs no token file
+([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)). In both modes the
+switch keeps the CA's `ca.fingerprint` in the state directory, so the hub starts on the imported
+database with its CA (SEC-hub-ca-one-online-key §6). In MySQL mode the switch writes the tmpfiles
+override that gives `/run/imedge` to root, and the rollback removes it before it starts the PHP node
+(API-mysql-hub-serves-local-socket §5, §7). The override holds the entry for `/run/imedge` alone;
+the edge's `/run/imedge-edge` lies in a file of its own, which the override cannot mask. The hub's
+socket belongs to the group `imedge-web`, to which the installation has added the web server's user
+beside its group `imedge`.
+
+After the switch the Rust hub writes the PHP hub's RRD files, as
 `docs/plan/hub/10-icinga-performance-data-into-rrd.md` says, since they hold the production history.
 The shadow hub's own RRD files and its moved database serve no rollback. The runbook removes them at
 the acceptance.
@@ -131,6 +139,12 @@ since the PHP hub's database never received them.
       on, and the switch command names the certificates that hold it on.
 - [ ] Given a switched hub, when a node presents a certificate without UUID and roles on the hub
       link, then the link fails, whatever the configuration says of the transition mode.
+- [ ] Given a hub host in MySQL mode, when the switch runs and tmpfiles is applied again, as at a
+      reboot, then root owns `/run/imedge`, `imedge-hub.socket` is enabled, and the edge node's
+      `[node] socket` names `/run/imedge-edge/node.sock`; when the rollback runs, then the
+      override is gone, `imedge` owns `/run/imedge` again after tmpfiles is applied, the socket
+      unit is disabled, and the PHP node binds its socket
+      (API-mysql-hub-serves-local-socket §7).
 
 ## Read first
 
@@ -140,7 +154,8 @@ since the PHP hub's database never received them.
 - DAT-hub-optionally-on-php-mysql §5, §6, §7, DAT-central-store-own-schema §9, §10,
   OPS-edges-switch-one-by-one (its follow-up: the switch of the hub),
   SEC-mtls-node-identity-roles §6, API-hub-node-protocol §2, §7, §12, §13,
-  API-mixed-operation-compatible §6, the ADR on the CA key, ARC-roles-by-composition,
+  API-mixed-operation-compatible §6, SEC-hub-ca-one-online-key,
+  API-mysql-hub-serves-local-socket §5, §6, §7, ARC-roles-by-composition,
   *Consequences*.
 - `schema/php-hub/central-schema.md`, the table of instances and *Findings* 4.
 - Glossary: **Mixed operation**, **Hub node**, **Stream position**, **Shadow operation**,

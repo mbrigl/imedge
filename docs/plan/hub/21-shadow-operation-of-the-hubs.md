@@ -101,7 +101,7 @@ README says how to set up, check, and stop the shadow operation. Running it is t
   move that comparison out), `packaging/`, `scripts/check-install.sh`,
   `crates/imedge-contract-tests/`, `README.md`, `docs/ARCHITECTURE.md`
 - API-hub-node-protocol §7, §12, ARC-php-hub-rows-in-adapter, *Out of scope* (the shadow tools),
-  the ADR on the local socket of the spec's decision 6 (its socket unit during shadow operation),
+  API-mysql-hub-serves-local-socket §4 and §7 (its socket unit during shadow operation),
   OPS-edges-switch-one-by-one, ARC-roles-by-composition, *Consequences* (the packaging of the hub's
   program).
 - `docs/ARCHITECTURE.md`, the paragraph on `imedge-shadow-compare` under *How it runs*.

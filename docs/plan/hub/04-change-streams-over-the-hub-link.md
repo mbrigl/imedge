@@ -26,8 +26,9 @@ This ticket sets the followed hub only by the configuration. The commands that c
 The sensor record's field `value` travels in its entries.
 DAT-metrics-stay-local-sensor-excepted §7 allows that measured value on the peer link alone. The
 ADR of decision 7 of the spec's *ADR impact* lets it travel over the hub link too, and no other
-measured value. The maintainer accepted that decision in substance on 2026-11-30. The session
-proposes the ADR from its draft with `propose-adr`, and the maintainer reviews it before any code
+measured value. The maintainer accepted that decision in substance on 2026-11-30. It is proposed
+as [DAT-metrics-local-sensor-value-travels](../../adr/DAT-metrics-local-sensor-value-travels.md).
+The session reads the proposed ADR, which the maintainer reviews before code is built on it
 (NUC-decisions-are-proposed-then-accepted §4). This ticket's change lands the supersession, as the
 spec's *ADR impact* says. The test of
 `crates/imedge-node/tests/metrics_stay_local.rs` gains a check of the hub link.
@@ -100,11 +101,13 @@ opens the database file while it runs (DAT-central-store-own-schema §3).
   `crates/imedge-link/`, the SQLite adapter's crate, `crates/imedge-hub/`, `crates/imedge-app/`,
   `crates/imedge-adapter-store/`, `crates/imedge-node/`, `schema/php-hub/central-schema.md`,
   `scripts/check-php-hub-schema.sh` (if the new line needs it), `docs/ARCHITECTURE.md`,
-  `docs/adr/README.md`, `docs/adr/DAT-metrics-stay-local-sensor-excepted.md`, the ADR of
-  decision 7 (new), `crates/imedge-adapter-rrd/` (its citations of the superseded ADR)
+  `docs/adr/README.md`, `docs/adr/DAT-metrics-stay-local-sensor-excepted.md`,
+  `docs/adr/DAT-metrics-local-sensor-value-travels.md` (its status line),
+  `crates/imedge-adapter-rrd/` (its citations of the superseded ADR)
 - API-hub-node-protocol §7 and §11, DAT-central-store-own-schema §5, §16, §18, and §19,
   DAT-embedded-store-replaces-redis, ARC-php-hub-rows-in-adapter §1,
-  DAT-metrics-stay-local-sensor-excepted and the ADR of decision 7 that supersedes it.
+  DAT-metrics-stay-local-sensor-excepted and DAT-metrics-local-sensor-value-travels, the proposed
+  ADR of decision 7 that supersedes it.
 - `schema/php-hub/central-schema.md`, *Change stream entries* and *Findings* 6;
   `schema/php-hub/mesh-protocol.md`, *The change stream answer*, for the facts of the PHP hub's
   ingest.
@@ -123,8 +126,8 @@ opens the database file while it runs (DAT-central-store-own-schema §3).
 
 ## Mode
 
-with the human until the maintainer has reviewed the ADR of decision 7 of the spec's *ADR impact*:
-the session starts by proposing it, and no code is written before that review. Once it is
+with the human until the maintainer has reviewed DAT-metrics-local-sensor-value-travels, the ADR of
+decision 7 of the spec's *ADR impact*: no code is written before that review. Once it is
 reviewed, the ticket runs unattended under
 [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md):
 
@@ -134,7 +137,7 @@ reviewed, the ticket runs unattended under
   was.
 - It touches the edge node's change stream and the hub link, which that ADR's clause 8 lets run
   unattended; the review checks it against the threats of the specification. Its ADR is the
-  maintainer's to accept; the session only proposes it (clause 12), and it changes no
+  maintainer's to accept (clause 12); it is proposed already, and the session changes no
   specification.
 - It runs alone, one ticket at a time on the `feat/` branch (clause 13): it shares the hub's
   composition crate, the hub link's crates, and `docs/ARCHITECTURE.md` with the tickets around it.

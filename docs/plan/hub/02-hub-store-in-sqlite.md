@@ -18,9 +18,11 @@ backup or `VACUUM INTO`. This ticket serves the backup on that socket, and only 
 
 The ADR on the hub's service account and local sockets, decision 6 of the spec's *ADR impact*,
 decides the service account, the state directory, and the admin socket. The maintainer accepted it
-in substance on 2026-11-30. If it is not yet in `docs/adr/`, the session proposes it with
-`propose-adr` before any code. The maintainer reviews it before code is built on it
-(NUC-decisions-are-proposed-then-accepted §4). Once it is in the tree, the session builds on it.
+in substance on 2026-11-30. It is proposed as
+[API-mysql-hub-serves-local-socket](../../adr/API-mysql-hub-serves-local-socket.md), and its
+clause 1 holds the service account, the state directory, and the admin socket. The session reads
+the proposed ADR, which the maintainer reviews before code is built on it
+(NUC-decisions-are-proposed-then-accepted §4).
 
 The schema keeps every entity and every tenant column of the `inventory-feature` schema at the
 analysed commit (DAT-central-store-own-schema §7), in the words of the domain. This ticket adds
@@ -87,8 +89,8 @@ sentence in `docs/ARCHITECTURE.md`, go with the narrowing.
 - Touches: the SQLite adapter's crate (new), `crates/imedge-hub/`, `crates/imedge-app/`,
   `Cargo.toml`, `deny.toml`, `scripts/check-build.sh`, `scripts/test-check-build.sh`,
   `docs/ARCHITECTURE.md` (*Build script*), `docs/GLOSSARY.md`
-- The ADR on the hub's service account and local sockets (decision 6 of the spec), its clauses on
-  the service account, the state directory, and the admin socket.
+- API-mysql-hub-serves-local-socket §1, the service account, the state directory, and the admin
+  socket.
 - DAT-central-store-own-schema (clauses 1 to 8, 13 to 16, and 19, and its *Enforcement*),
   SEC-no-system-libraries §2 and §3, OPS-crates-chosen-per-port §3, ARC-hexagonal-ports-adapters.
 - `schema/php-hub/central-schema.md`, for the entities and tenant columns the schema keeps.
@@ -106,9 +108,9 @@ sentence in `docs/ARCHITECTURE.md`, go with the narrowing.
 
 ## Mode
 
-with the human until the maintainer has reviewed the ADR of decision 6 of the spec's *ADR impact*:
-if it is not yet in the tree, the session starts by proposing it, and no code is written before that
-review. Once it is reviewed, the ticket runs unattended under
+with the human until the maintainer has reviewed API-mysql-hub-serves-local-socket, the ADR of
+decision 6 of the spec's *ADR impact*: no code is written before that review. Once it is
+reviewed, the ticket runs unattended under
 [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md):
 
 - Tests decide every criterion, the build script's self-test among them.

@@ -476,15 +476,23 @@ The revision carries all of these. Ticket 06 starts after the maintainer has rev
 revision; the merge of the plan's pull request to `main` is that review, and ticket 06 stops
 before any code without it.
 
-Decisions no ADR in force takes, each needed before the ticket named. For each, the session of
-that ticket proposes it with `propose-adr` before any code. The maintainer reviews it before code
-is built on it (NUC-decisions-are-proposed-then-accepted §4). It flips to accepted with the first
-ticket whose tests cite it.
+Decisions no ADR in force takes, each needed before the ticket named. By the maintainer's choice
+of 2026-11-30, all seven are proposed up front, ahead of ticket 01, as
+[SEC-hub-credential-key-in-file](../../adr/SEC-hub-credential-key-in-file.md) (1),
+[DAT-icinga-measurements-optionally-to-clickhouse](../../adr/DAT-icinga-measurements-optionally-to-clickhouse.md)
+(2), [SEC-hub-ca-one-online-key](../../adr/SEC-hub-ca-one-online-key.md) (3),
+[SEC-enrollment-on-hub-link-port](../../adr/SEC-enrollment-on-hub-link-port.md) (4),
+[ARC-php-schema-in-shared-crate](../../adr/ARC-php-schema-in-shared-crate.md) (5),
+[API-mysql-hub-serves-local-socket](../../adr/API-mysql-hub-serves-local-socket.md) (6), and
+[DAT-metrics-local-sensor-value-travels](../../adr/DAT-metrics-local-sensor-value-travels.md) (7).
+The session of the ticket named reads its proposed ADR instead of proposing one. The maintainer
+reviews the proposal before code is built on it (NUC-decisions-are-proposed-then-accepted §4). It
+flips to accepted with the first ticket whose tests cite it.
 
 1. **The key of the credentials at rest on the hub**, before the REST writes of targets and
-   credentials (ticket 07): where the key lives, how a backup and a restore carry it, and how it
-   is replaced. DAT-central-store-own-schema leaves the key out of scope, and
-   OPS-crates-chosen-per-port §10 chooses only the cipher. The catalogue's entry on secrets
+   credentials (ticket 07): where the key lives, how it is kept apart from the backup and
+   restored, and how it is replaced. DAT-central-store-own-schema leaves the key out of scope,
+   and OPS-crates-chosen-per-port §10 chooses only the cipher. The catalogue's entry on secrets
    applies.
 2. **The ClickHouse export**, before its ticket (ticket 11): where measurements may leave the hub,
    the table format, and the credentials of the export. It is an outbound flow of data that no ADR
@@ -492,7 +500,9 @@ ticket whose tests cite it.
 3. **The private key of the hub's CA**, before the CA ticket (ticket 14): how it lies at rest, how
    it is backed up, and how the hub takes over the PHP hub's CA and certificates at the switch.
    SEC-mtls-node-identity-roles decides the algorithms and the transition, not the custody of the
-   key. The switch ticket builds on it.
+   key. The switch ticket builds on it. It also decides the hub's own node certificate: the
+   maintainer decided on 2026-12-01 that the hub issues it from its own CA when it creates the CA,
+   with its node UUID and its roles, and renews it like a node certificate.
 4. **The channel of enrollment**, before the enrollment ticket (ticket 15): how a node without a
    certificate reaches the CA with its one-time token. SEC-mtls-node-identity-roles §8 decides the
    token and not the channel, and the hub link requires a certificate.
@@ -510,9 +520,11 @@ ticket whose tests cite it.
      only root and `imedge-hub` may open;
    - which program serves the local socket where both programs run, and whether the hub serves a
      local socket at all in the default mode. The local socket stays at its path, and only one
-     program may serve it.
+     program may serve it;
+   - the group of the hub's socket: the maintainer decided on 2026-12-01 that it is `imedge-web`,
+     which holds only the web server, so that the edge's user `imedge` cannot open it.
 
-   Ticket 02 starts after the session has proposed this ADR and the maintainer has reviewed it.
+   Ticket 02 starts after the maintainer has reviewed this ADR.
    The backup of ticket 02 is the admin socket's first use. Ticket 19 builds the local socket on
    it.
 7. **The sensor value over the hub link**, before the change streams over the hub link (ticket 04).
@@ -529,7 +541,7 @@ Decisions 5 and 7 each supersede an accepted ADR: decision 5 supersedes ARC-php-
 and decision 7 supersedes DAT-metrics-stay-local-sensor-excepted. The maintainer accepted both
 decisions in substance on 2026-11-30. For each, the following holds:
 
-- The session of its ticket proposes the ADR from its draft with `propose-adr`.
+- The ADR is proposed up front, and the session of its ticket reads it.
 - The maintainer reviews that ADR before code is built on it.
 - The ticket's change flips the new ADR's status line to accepted.
 - The same change flips the old ADR's status line to superseded by the new ADR and moves the old

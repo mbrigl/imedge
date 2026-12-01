@@ -9,9 +9,12 @@ first certificate with its UUID and roles (SEC-mtls-node-identity-roles §8). Th
 and expires. An edge node of step 1 takes its certificate of the hub's CA the same way before shadow
 operation.
 
-The session starts with `propose-adr` for decision 4 of the spec's *ADR impact*: the channel by
-which a node without a certificate reaches the CA, since the hub link requires one. No code is
-written before the maintainer has reviewed it (NUC-decisions-are-proposed-then-accepted §4).
+Decision 4 of the spec's *ADR impact* is proposed as
+[SEC-enrollment-on-hub-link-port](../../adr/SEC-enrollment-on-hub-link-port.md): the channel by
+which a node without a certificate reaches the CA, since the hub link requires one. The session
+reads the proposed ADR, which the maintainer reviews before code is built on it
+(NUC-decisions-are-proposed-then-accepted §4). The enrollment tokens lie in the token file of
+`docs/plan/hub/06-rest-tokens-nodes-and-inventory.md`.
 
 ## Acceptance criteria
 
@@ -33,8 +36,8 @@ written before the maintainer has reviewed it (NUC-decisions-are-proposed-then-a
 
 - Touches: `crates/imedge-adapter-pki/`, `crates/imedge-hub/`, `crates/imedge-node/`,
   `crates/imedge-app/`, `docs/ARCHITECTURE.md`, `README.md`
-- SEC-mtls-node-identity-roles, API-hub-node-protocol §2, the ADR on the channel that this session
-  proposes.
+- SEC-mtls-node-identity-roles, API-hub-node-protocol §2, SEC-enrollment-on-hub-link-port
+  (proposed).
 - Glossary: **Enrollment**, **Node certificate**, **Certificate role**.
 - The golden path: the commands `csr`, `certificate`, and `trust` of the edge's program, as
   `docs/ARCHITECTURE.md` describes them under `imedge-node`, and the CA of
@@ -47,6 +50,5 @@ written before the maintainer has reviewed it (NUC-decisions-are-proposed-then-a
 
 ## Mode
 
-with the human: the session starts with an ADR on the channel of enrollment, which opens a path to
-the CA for a node without a certificate, and the maintainer must review it before any code is
-written.
+with the human: the session starts with SEC-enrollment-on-hub-link-port, which opens a path to the
+CA for a node without a certificate, and the maintainer must review it before any code is written.

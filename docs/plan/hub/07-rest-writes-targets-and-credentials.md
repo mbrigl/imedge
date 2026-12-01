@@ -53,10 +53,13 @@ references of a target to its node, credential, lifecycle, and environment: a re
 object of the token's tenant or a shared default, and a reference to another tenant's object
 answers as one to a missing object.
 
-The session starts with `propose-adr` for decision 1 of the spec's *ADR impact*: where the key
-lives, how a backup and a restore carry it, and how it is replaced. No code is written before the
-maintainer has reviewed it (NUC-decisions-are-proposed-then-accepted §4). The backup command of
-`docs/plan/hub/02-hub-store-in-sqlite.md` carries the key as that ADR says.
+Decision 1 of the spec's *ADR impact* is proposed as
+[SEC-hub-credential-key-in-file](../../adr/SEC-hub-credential-key-in-file.md): where the key
+lives, how a restore finds it while no backup copies it, and how it is replaced. The session
+reads the proposed ADR, which the maintainer reviews before code is built on it
+(NUC-decisions-are-proposed-then-accepted §4). The backup command of
+`docs/plan/hub/02-hub-store-in-sqlite.md` never copies the key and prints the key id its copy
+needs, as SEC-hub-credential-key-in-file §12 says.
 
 Each resource type of this ticket fills its rows of the coverage table of
 `docs/plan/hub/06-rest-tokens-nodes-and-inventory.md`: the tables of targets, credentials,
@@ -124,8 +127,8 @@ edge nodes is `docs/plan/hub/08-configuration-over-the-hub-link.md`.
   [API-versioned-rest-management §14](../../adr/API-versioned-rest-management.md) to
   [API-versioned-rest-management §17](../../adr/API-versioned-rest-management.md),
   [API-versioned-rest-management §21](../../adr/API-versioned-rest-management.md) and
-  [API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md), the ADR on the
-  key that this session proposes; the catalogue's entry on secrets of `propose-adr`.
+  [API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md),
+  SEC-hub-credential-key-in-file (proposed).
 - The spec's *Distribution* and *Tenants*: what the selection reads.
 - Q-4 of `docs/SPECIFICATION.md`, and its *Threats & Forbidden Actions*.
 - `schema/php-hub/central-schema.md`, the tables of targets, credentials, lifecycles,
@@ -145,6 +148,6 @@ edge nodes is `docs/plan/hub/08-configuration-over-the-hub-link.md`.
 
 ## Mode
 
-with the human: the session starts with the ADR on the key of the credentials, which the maintainer
-must review before any code is written. The review then checks the writes against the threats of
+with the human: the session starts with SEC-hub-credential-key-in-file, which the maintainer must
+review before any code is written. The review then checks the writes against the threats of
 the specification.

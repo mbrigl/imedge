@@ -31,11 +31,12 @@ of the analysed commit checks nothing (`schema/php-hub/central-schema.md`, *Find
 hub started second is not refused; the switch covers that case.
 
 The MySQL adapter names the tables of the `inventory-feature` schema, which
-ARC-php-hub-rows-in-adapter §6 forbids outside the PHP-hub adapter. The session starts with
-`propose-adr` for decision 5 of the spec's *ADR impact*, an ADR that supersedes
-ARC-php-hub-rows-in-adapter and says where the names of the PHP hub may stand. The maintainer
-accepted that decision in substance on 2026-11-30. The session proposes the ADR from its draft, and
-no code is written before the maintainer has reviewed it
+ARC-php-hub-rows-in-adapter §6 forbids outside the PHP-hub adapter. Decision 5 of the
+spec's *ADR impact* is proposed as
+[ARC-php-schema-in-shared-crate](../../adr/ARC-php-schema-in-shared-crate.md), an ADR that
+supersedes ARC-php-hub-rows-in-adapter and says where the names of the PHP hub may stand. The
+maintainer accepted that decision in substance on 2026-11-30. The session reads the proposed ADR,
+and no code is written before the maintainer has reviewed it
 (NUC-decisions-are-proposed-then-accepted §4). This ticket's change lands the supersession, as the
 spec's *ADR impact* says.
 
@@ -87,14 +88,15 @@ build without it depends on a MySQL client (DAT-hub-optionally-on-php-mysql, *En
   `crates/imedge-hub/`, `crates/imedge-app/`, `crates/imedge-node/tests/architecture.rs`,
   `Cargo.toml`, `deny.toml`, `scripts/check-build.sh`, `scripts/test-check-build.sh`,
   `docs/ARCHITECTURE.md`, `docs/CONVENTIONS.md`, `docs/adr/README.md`,
-  `docs/adr/ARC-php-hub-rows-in-adapter.md`, the ADR of decision 5 (new),
+  `docs/adr/ARC-php-hub-rows-in-adapter.md`, `docs/adr/ARC-php-schema-in-shared-crate.md` (its
+  status line),
   `docs/backlog/php-peer-types-held-for-tests-alone.md`, `schema/php-hub/`, and the crates that cite
   the superseded ADR: `crates/imedge-adapter-php-hub/`, `crates/imedge-node/`,
   `crates/imedge-domain/`, `crates/imedge-wire/`, `crates/imedge-adapter-pki/`,
   `crates/imedge-adapter-compat/`
 - DAT-hub-optionally-on-php-mysql (whole), ARC-php-hub-rows-in-adapter, ARC-roles-by-composition §5,
   OPS-crates-chosen-per-port §4 (`sqlx` with MySQL and rustls on `ring`),
-  SEC-no-system-libraries, the ADR of decision 5 that this session proposes, and
+  SEC-no-system-libraries, ARC-php-schema-in-shared-crate, the proposed ADR of decision 5, and
   [API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md).
 - `schema/php-hub/central-schema.md`, *Migrations*, the node table, the table of instances, and
   *Findings* 1, 2, and 4.
@@ -113,8 +115,8 @@ build without it depends on a MySQL client (DAT-hub-optionally-on-php-mysql, *En
 
 ## Mode
 
-with the human until the maintainer has reviewed the ADR of decision 5 of the spec's *ADR impact*:
-the session starts by proposing it, and no code is written before that review. Once it is
+with the human until the maintainer has reviewed ARC-php-schema-in-shared-crate, the ADR of
+decision 5 of the spec's *ADR impact*: no code is written before that review. Once it is
 reviewed, the ticket runs unattended under
 [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-merges.md):
 
@@ -125,7 +127,7 @@ reviewed, the ticket runs unattended under
   revert of the ticket's commits on the `feat/` branch.
 - It touches the compatibility contract and peer links, which that ADR's clause 8 lets run
   unattended; the review checks it against the threats of the specification. Its ADR is the
-  maintainer's to accept; the session only proposes it (clause 12), and it changes no
+  maintainer's to accept (clause 12); it is proposed already, and the session changes no
   specification.
 - It runs alone, one ticket at a time on the `feat/` branch (clause 13): it shares the hub's
   composition crate, `Cargo.toml`, and `docs/ARCHITECTURE.md` with the tickets around it.

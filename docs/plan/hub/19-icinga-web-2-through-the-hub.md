@@ -24,8 +24,8 @@ case with its outcome in the architecture overview. These are expected:
 - the cases of `rrd.*`, `metricStore.*`, and `metrics.getStores` pass, whether they name an edge
   node's metric store or the hub's own;
 - the two `inventory.shipConfig*` cases pass;
-- `node.getDbStream` and `node.streamDbChanges` pass where the ADR of decision 5 lets the hub's
-  local socket answer in the PHP hub's tables, and are deviations with that reason otherwise;
+- `node.getDbStream` and `node.streamDbChanges` pass where ARC-php-schema-in-shared-crate lets the
+  hub's local socket answer in the PHP hub's tables, and are deviations with that reason otherwise;
 - the two `peer-link*` cases are deviations: they record a peer link of the PHP mesh, which the hub
   does not have.
 
@@ -34,8 +34,9 @@ acceptance.
 
 The ADR on the hub's service account and local sockets, decision 6 of the spec's *ADR impact*,
 decides which program serves the local socket on an all-in-one host, where both run, and whether
-the hub serves a local socket at all in the default mode. `docs/plan/hub/02-hub-store-in-sqlite.md`
-proposed it. This ticket builds the local socket on it.
+the hub serves a local socket at all in the default mode. It is proposed as
+[API-mysql-hub-serves-local-socket](../../adr/API-mysql-hub-serves-local-socket.md). This ticket
+builds the local socket on it.
 
 A hub in MySQL mode serves no REST interface
 ([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)), so the module's
@@ -65,15 +66,23 @@ operation that replaces each of the module's calls, which the REST tickets up to
       command stores a target and the form deletes it, then the edge node receives the stored target
       and drops the deleted one.
 - [ ] Given an all-in-one host, when both programs start, then the local socket is served as the
-      ADR of decision 6 says, and the other program does not fail on it.
+      API-mysql-hub-serves-local-socket says, and the other program does not fail on it.
+- [ ] Given the packaging of a hub host, when it installs, then the group `imedge-web` exists
+      with the web server's user as its only member, `/usr/lib/tmpfiles.d/imedge-edge.conf`
+      creates `/run/imedge-edge`, and `scripts/check-install.sh` asserts both
+      (API-mysql-hub-serves-local-socket §5, §6).
+- [ ] Given the hub's socket owned by the group `imedge-web`, when a process of the edge's user
+      `imedge` connects, then it is refused, and the web server's user is served
+      (API-mysql-hub-serves-local-socket §5).
 
 ## Read first
 
 - Touches: `crates/imedge-hub/`, `crates/imedge-adapter-compat/`, `crates/imedge-app/`,
-  `crates/imedge-contract-tests/`, `bench/icingaweb2.sh`, `docs/ARCHITECTURE.md`
+  `crates/imedge-contract-tests/`, `bench/icingaweb2.sh`, `packaging/`,
+  `scripts/check-install.sh`, `docs/ARCHITECTURE.md`
 - API-icinga-via-compat-adapter, API-hub-node-protocol §9, ARC-roles-by-composition §2 and §3,
-  ARC-php-hub-rows-in-adapter, *Out of scope*, the ADR of decision 5, and the ADR on the hub's
-  service account and local sockets (decision 6).
+  ARC-php-hub-rows-in-adapter, *Out of scope*, ARC-php-schema-in-shared-crate, and
+  API-mysql-hub-serves-local-socket.
 - `crates/imedge-contract-tests/cases/`, the two cases of the ship calls.
 - Glossary: **Compat RPC**, **Routing target**, **Compatibility contract**, **Contract case**.
 - The golden path: how the edge's composition crate serves the compat RPC (`serve_compat`), as

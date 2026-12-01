@@ -22,10 +22,18 @@ The trust stays split by link:
 An overview of the hub lists the registered nodes and the peers of the mesh whose certificate still
 lacks UUID and roles, so the operator knows when every certificate is reissued.
 
-The session starts with `propose-adr` for decision 3 of the spec's *ADR impact*: how the private
-key of the hub's CA lies at rest, how it is backed up, and how the hub takes over the PHP hub's CA
-and certificates at the switch. No code is written before the maintainer has reviewed it
-(NUC-decisions-are-proposed-then-accepted §4).
+Decision 3 of the spec's *ADR impact* is proposed as
+[SEC-hub-ca-one-online-key](../../adr/SEC-hub-ca-one-online-key.md): how the private key of the
+hub's CA lies at rest, how it is backed up, and how the hub takes over the PHP hub's CA and
+certificates at the switch. The session reads the proposed ADR, which the maintainer reviews before
+code is built on it (NUC-decisions-are-proposed-then-accepted §4). The backup command of
+`docs/plan/hub/02-hub-store-in-sqlite.md` copies the CA's `ca.fingerprint` beside the database
+copy, as SEC-hub-ca-one-online-key §14 says, and never copies `keys/ca.key`.
+
+The hub's own node certificate, which it presents on the hub link and at enrollment, follows the
+maintainer's decision of 2026-12-01 (SEC-hub-ca-one-online-key §22): the hub issues it from its
+own CA when it creates the CA, with its node UUID and its roles, and renews it like a node
+certificate.
 
 The roles extension moves out of the arc of NETWAYS' enterprise number. The maintainer decided on
 2026-11-30 that its object identifier lies under the test base `1.3.6.1.4.1.32473`, the enterprise
@@ -62,8 +70,14 @@ the unconfirmed object identifier, which the plan's commit deleted.
       runs before the operator has accepted the Rust hub, then it lists that certificate, so that
       the transition mode stays on for a rollback
       (`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`).
-- [ ] Given the CA's private key, when it lies at rest and is backed up as the accepted ADR says,
-      then the hub restores the CA from the backup, and the key appears in no log.
+- [ ] Given the CA's private key, when it lies at rest as the accepted ADR says, then the backup
+      holds no copy of it, and the key appears in no log; given the operator's separate copy of
+      both key files, the backup's `ca.fingerprint`, and its database copy, when they are
+      restored, then the hub starts with its CA (SEC-hub-ca-one-online-key §14).
+- [ ] Given a hub that creates its CA, when it starts, then it holds a node certificate of that CA
+      with its node UUID and the roles of SEC-hub-ca-one-online-key §22, an edge node accepts it on
+      the hub link, and the hub renews it with a new key once two thirds of its validity have
+      passed.
 - [ ] Given the change, when the doc comment of `ROLES_EXTENSION` in
       `crates/imedge-adapter-pki/src/names.rs` is read, then it names neither the path of this
       ticket nor the extension as provisional.
@@ -76,7 +90,7 @@ the unconfirmed object identifier, which the plan's commit deleted.
   `docs/ARCHITECTURE.md`, `crates/imedge-adapter-pki/src/names.rs` (`ROLES_EXTENSION`),
   `README.md` (*Build, Test & Run*)
 - SEC-mtls-node-identity-roles, API-hub-node-protocol §2, OPS-crates-chosen-per-port §9,
-  SEC-no-system-libraries §4, the ADR on the CA key that this session proposes.
+  SEC-no-system-libraries §4, SEC-hub-ca-one-online-key (proposed).
 - Q-3 of `docs/SPECIFICATION.md`.
 - Glossary: **Node certificate**, **Certificate role**, **Peer link**.
 - The golden path: the PKI adapter's keys, requests, and CA of tests in
@@ -92,5 +106,5 @@ the unconfirmed object identifier, which the plan's commit deleted.
 
 ## Mode
 
-with the human: the session starts with the ADR on the CA key, which the maintainer must review
+with the human: the session starts with SEC-hub-ca-one-online-key, which the maintainer must review
 before any code is written.

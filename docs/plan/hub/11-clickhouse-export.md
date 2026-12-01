@@ -11,10 +11,12 @@ setting, the hub opens no connection to ClickHouse.
 The export is a sink beside the metric store. It must not slow the RRD path: a full queue drops the
 oldest batch for the export and counts it, and the RRD files lose nothing.
 
-The export is an outbound flow of measurements that no ADR decides. The session starts with
-`propose-adr` for decision 2 of the spec's *ADR impact*: where measurements may leave the hub, the
-table format, and the credentials of the export. No code is written before the maintainer has
-reviewed it (NUC-decisions-are-proposed-then-accepted §4).
+The export is an outbound flow of measurements that no ADR in force decides. Decision 2 of the
+spec's *ADR impact* is proposed as
+[DAT-icinga-measurements-optionally-to-clickhouse](../../adr/DAT-icinga-measurements-optionally-to-clickhouse.md):
+where measurements may leave the hub, the table format, and the credentials of the export. The
+session reads the proposed ADR, which the maintainer reviews before code is built on it
+(NUC-decisions-are-proposed-then-accepted §4).
 
 ## Acceptance criteria
 
@@ -39,7 +41,8 @@ reviewed it (NUC-decisions-are-proposed-then-accepted §4).
 - Touches: `crates/imedge-adapter-clickhouse/` (new), `crates/imedge-hub/`, `crates/imedge-app/`,
   `deny.toml`, `docs/ARCHITECTURE.md`
 - OPS-crates-chosen-per-port §6, SEC-no-system-libraries, OPS-rust-devcontainer-image,
-  DAT-metrics-stay-local-sensor-excepted, the ADR on the export that this session proposes.
+  DAT-metrics-local-sensor-value-travels, DAT-icinga-measurements-optionally-to-clickhouse
+  (proposed).
 - Glossary: **Measurement**, **Metric store**.
 - The seam: the export against ClickHouse in a rootless Podman container the test starts; the
   queue with a fake sink in the application crate.
@@ -50,5 +53,5 @@ reviewed it (NUC-decisions-are-proposed-then-accepted §4).
 
 ## Mode
 
-with the human: the session starts with the ADR on the outbound flow of measurements, which the
+with the human: the session starts with DAT-icinga-measurements-optionally-to-clickhouse, which the
 maintainer must review before any code is written.
