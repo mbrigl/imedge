@@ -221,17 +221,20 @@ fn run_job(
     };
     thread::scope(|s| {
         for tick in 0u32.. {
-            let (slot, polled): (usize, &[Target]) = match &slots {
+            // The slot to poll, its targets, and, for the slots of the PHP node, the time on the
+            // wall clock the slot was due at.
+            let (slot, polled, due): (usize, &[Target], Option<Duration>) = match &slots {
                 Slots::Even(schedule) => {
                     if !wait_until(start + slot_length * tick, stop) {
                         break;
                     }
                     let slot = tick as usize % schedule.slots();
-                    (slot, &targets[schedule.targets_in(slot, targets.len())])
+                    let polled = &targets[schedule.targets_in(slot, targets.len())];
+                    (slot, polled, None)
                 }
                 Slots::Spread(spread, members) => {
                     let mut due = next.expect("a spread schedule knows its next slot");
-                    let slot = loop {
+                    let at = loop {
                         match step(spread, due, since_epoch()) {
                             Step::Wait(wait, then) => {
                                 due = then;
@@ -239,15 +242,16 @@ fn run_job(
                                     break None;
                                 }
                             }
-                            Step::Poll(slot, following) => {
+                            Step::Poll(at, following) => {
                                 due = following;
-                                break Some(slot);
+                                break Some(at);
                             }
                         }
                     };
-                    let Some(slot) = slot else { break };
+                    let Some(at) = at else { break };
                     next = Some(due);
-                    (slot, &members[slot][..])
+                    let slot = spread.slot_at(at).0;
+                    (slot, &members[slot][..], Some(at))
                 }
             };
             if stop.load(Ordering::Acquire) {
@@ -277,6 +281,7 @@ fn run_job(
             let (busy, state, polling) = (&busy[slot], state, &polling);
             let collector = job.collector.as_ref();
             s.spawn(move || {
+                note_due(due);
                 let result = poll_targets(scenario, polled, collector, polling, state);
                 if let Err(error) = result {
                     sink.poll_failed(&scenario.name, &error);
@@ -335,8 +340,9 @@ impl Lag {
 enum Step {
     /// Wait this long, then look again, with the slot starting then as the one due.
     Wait(Duration, Duration),
-    /// Poll this slot now; the next one is due at the time given.
-    Poll(usize, Duration),
+    /// Poll the slot running at the first time (its due time, or the present time when skipping
+    /// ahead); the next slot is due at the second.
+    Poll(Duration, Duration),
 }
 
 /// The next step at the time `now` of the wall clock. A slot due more than a slot ahead means
@@ -353,12 +359,20 @@ fn step(spread: &Spread, due: Duration, now: Duration) -> Step {
         return Step::Wait(due - now, due);
     }
     if now - due > length * CATCH_UP {
-        let (slot, following) = spread.slot_at(now);
-        Step::Poll(slot, following)
+        Step::Poll(now, spread.slot_at(now).1)
     } else {
-        Step::Poll(spread.slot_at(due).0, due + length)
+        Step::Poll(due, due + length)
     }
 }
+
+/// Hands a test the time the slot of the poll on this thread was due at, so that the test takes
+/// the slot from the scheduler, not from the wall clock when the thread starts, which runs late
+/// under load. Outside a test it does nothing.
+#[cfg(not(test))]
+fn note_due(_: Option<Duration>) {}
+
+#[cfg(test)]
+use tests::note_due;
 
 /// The time of the wall clock since the Unix epoch.
 fn since_epoch() -> Duration {
@@ -383,6 +397,7 @@ fn wait_until(deadline: Instant, stop: &AtomicBool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::collections::BTreeMap;
 
     use imedge_domain::scenario::raw;
@@ -881,10 +896,42 @@ mod tests {
         );
     }
 
-    /// A collector that records which targets each poll asked, and when.
+    thread_local! {
+        /// The time the slot of the poll on this thread was due at, as the scheduler hands it.
+        static DUE: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn note_due(due: Option<Duration>) {
+        DUE.set(due);
+    }
+
+    /// A poll as [`Recording`] saw it.
+    struct Poll {
+        /// When the poll's slot was due, by the scheduler.
+        due: Duration,
+        /// When the poll started, by the wall clock.
+        started: Duration,
+        targets: Vec<Target>,
+    }
+
+    /// A collector that records which targets each poll asked, when its slot was due, and when
+    /// it started.
     #[derive(Default)]
     struct Recording {
-        polls: Mutex<Vec<(Duration, Vec<Target>)>>,
+        polls: Mutex<Vec<Poll>>,
+    }
+
+    impl Recording {
+        /// Whether each of `targets` was polled at least `times` times.
+        fn each_polled(&self, targets: usize, times: usize) -> bool {
+            let mut counts: BTreeMap<Target, usize> = BTreeMap::new();
+            for poll in self.polls.lock().unwrap().iter() {
+                for target in &poll.targets {
+                    *counts.entry(*target).or_default() += 1;
+                }
+            }
+            counts.len() == targets && counts.values().all(|n| *n >= times)
+        }
     }
 
     impl PollCollector for Recording {
@@ -893,10 +940,15 @@ mod tests {
             _: &Request,
             targets: &[Target],
         ) -> io::Result<Vec<(RawValues, Answer)>> {
-            self.polls
-                .lock()
-                .unwrap()
-                .push((since_epoch(), targets.to_vec()));
+            let started = since_epoch();
+            let due = DUE
+                .get()
+                .expect("the scheduler hands a poll of the PHP slots its due time");
+            self.polls.lock().unwrap().push(Poll {
+                due,
+                started,
+                targets: targets.to_vec(),
+            });
             Ok(targets.iter().map(|_| (Vec::new(), Answer::None)).collect())
         }
     }
@@ -921,6 +973,8 @@ mod tests {
             AtomicBool::new(false),
         );
         let inventory = inventory();
+        // No slot is due before the scheduler starts: it waits for the next slot to start.
+        let run_start = since_epoch();
         thread::scope(|s| {
             s.spawn(|| {
                 run_scenarios(
@@ -934,22 +988,51 @@ mod tests {
                     &stop,
                 )
             });
-            thread::sleep(Duration::from_millis(1_000));
+            // Until each target was polled twice; the deadline only ends a scheduler that hangs.
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !collector.each_polled(60, 2) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
             stop.store(true, Ordering::Release);
         });
         let spread = Spread::new(scenario.uuid, scenario.source.interval);
         let polls = collector.polls.lock().unwrap();
-        let mut seen: BTreeMap<Target, usize> = BTreeMap::new();
-        for (at, targets) in polls.iter() {
-            // Each poll is of one slot, started within that slot.
-            let slot = spread.slot_at(*at).0;
-            for target in targets {
+        let mut dues: BTreeMap<Target, Vec<Duration>> = BTreeMap::new();
+        for poll in polls.iter() {
+            // Each poll is of the one slot the scheduler found due on the wall clock, after the
+            // scheduler started, and starts no earlier; a thread that starts late does not
+            // change the slot.
+            let slot = spread.slot_at(poll.due).0;
+            assert!(
+                poll.due >= run_start,
+                "a slot due before the scheduler started"
+            );
+            assert!(poll.started >= poll.due, "a poll started before its slot");
+            for target in &poll.targets {
                 assert_eq!(spread.slot_of(inventory.uuid(target)), slot, "{target}");
-                *seen.entry(*target).or_default() += 1;
+                dues.entry(*target).or_default().push(poll.due);
             }
         }
-        assert_eq!(seen.len(), 60, "every target was polled");
-        assert!(seen.values().all(|n| (2..=3).contains(n)), "{seen:?}");
+        assert_eq!(dues.len(), 60, "every target was polled");
+        // Each target at most once per interval, a second poll for one due time included, and
+        // at least twice.
+        let interval = scenario.source.interval;
+        let apart = interval - spread.slot_length();
+        // The first two polls of a target lie less than three intervals apart. A scheduler that
+        // falls more than four slots behind under load skips ahead and may pass over a slot
+        // once: its next due then lies two intervals on, plus less than a slot where the skip
+        // takes the present time. Three intervals hold that and refuse a slot polled only every
+        // third interval or less.
+        let within = interval * 3;
+        for (target, dues) in &mut dues {
+            dues.sort();
+            assert!(dues.len() >= 2, "{target}: {dues:?}");
+            assert!(
+                dues.windows(2).all(|d| d[1] - d[0] >= apart),
+                "{target}: {dues:?}"
+            );
+            assert!(dues[1] - dues[0] < within, "{target}: {dues:?}");
+        }
     }
 
     #[test]
@@ -958,23 +1041,19 @@ mod tests {
         let spread = Spread::new(uuid::Uuid::from_u128(16), Duration::from_secs(10));
         let ms = Duration::from_millis;
         let due = ms(100_000);
-        let slot = spread.slot_at(due).0;
         assert_eq!(step(&spread, due, ms(99_800)), Step::Wait(ms(200), due));
         assert_eq!(
             step(&spread, due, ms(100_010)),
-            Step::Poll(slot, ms(100_500))
+            Step::Poll(due, ms(100_500))
         );
         // Two slots late: the overdue slot is polled, the next follows at once.
         assert_eq!(
             step(&spread, due, ms(101_000)),
-            Step::Poll(slot, ms(100_500))
+            Step::Poll(due, ms(100_500))
         );
         // Far behind, as after a suspend: the present slot.
         let now = ms(150_250);
-        assert_eq!(
-            step(&spread, due, now),
-            Step::Poll(spread.slot_at(now).0, ms(150_500))
-        );
+        assert_eq!(step(&spread, due, now), Step::Poll(now, ms(150_500)));
         // The clock stepped back an hour: no wait of an hour, the slot is taken anew.
         let due = ms(4_000_000);
         let back = ms(400_120);
