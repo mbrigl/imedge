@@ -1,0 +1,316 @@
+//! The contract of the hub link (API-hub-node-protocol, *Enforcement*): the compiled schema keeps
+//! every field and message kind of each released version with its number and type, the golden
+//! frames of each released version decode and encode back unchanged, and a frame over 64 MiB is
+//! refused once its length arrives.
+//!
+//! A release records its version under `contract/v<major>/`: the descriptor set of the schema and
+//! one golden frame per message kind. `IMEDGE_LINK_RECORD=1` writes the files of the current
+//! version where they are missing, and never replaces one.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use bytes::BytesMut;
+use imedge_link::v1::{Hello, Ping, Refusal, Welcome, frame::Message};
+use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
+use prost::Message as _;
+use prost_types::{DescriptorProto, FileDescriptorSet};
+use tokio_util::codec::{Decoder as _, Encoder as _};
+
+/// The directory of the released version `major`.
+fn released(major: u32) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("contract/v{major}"))
+}
+
+/// Reads the recorded file `path`; where it is missing and `IMEDGE_LINK_RECORD=1`, records
+/// `current` there first.
+fn recorded(path: &Path, current: &[u8]) -> Vec<u8> {
+    if !path.exists() && std::env::var_os("IMEDGE_LINK_RECORD").is_some_and(|v| v == "1") {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, current).unwrap();
+    }
+    std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The golden frames of version 1, by file name: one of each message kind.
+fn golden_v1() -> Vec<(&'static str, Message)> {
+    let mut sealing_key = vec![0x04];
+    sealing_key.extend((1..=64).map(|i: u8| i.wrapping_mul(37)));
+    vec![
+        (
+            "hello.bin",
+            Message::Hello(Hello {
+                versions: vec![1],
+                node: hex16("0b7c8e7e5f3a4c1d9e2f3a4b5c6d7e8f"),
+                name: "edge-01".into(),
+                program_version: "0.1.0".into(),
+                sealing_key,
+            }),
+        ),
+        ("welcome.bin", Message::Welcome(Welcome { version: 1 })),
+        (
+            "refusal.bin",
+            Message::Refusal(Refusal {
+                reason: "the name edge-01 is held by another node".into(),
+            }),
+        ),
+        ("ping.bin", Message::Ping(Ping {})),
+    ]
+}
+
+fn hex16(text: &str) -> Vec<u8> {
+    (0..16)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+/// A whole frame as the codec writes it: the length, then the payload.
+fn framed(message: Message) -> Vec<u8> {
+    let mut out = BytesMut::new();
+    codec().encode(encode(message), &mut out).unwrap();
+    out.to_vec()
+}
+
+// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+#[test]
+fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
+    for (name, expected) in golden_v1() {
+        let bytes = recorded(
+            &released(1).join("frames").join(name),
+            &framed(expected.clone()),
+        );
+        let mut buffer = BytesMut::from(&bytes[..]);
+        let payload = codec()
+            .decode(&mut buffer)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{name} holds a whole frame"));
+        assert!(buffer.is_empty(), "{name} holds one frame");
+        let message = decode(&payload).unwrap();
+        assert_eq!(message.as_ref(), Some(&expected), "{name}");
+        assert_eq!(
+            framed(message.unwrap()),
+            bytes,
+            "{name} encodes back unchanged"
+        );
+    }
+}
+
+// A message kind a later minor version adds arrives at this build as a frame without a message,
+// which the receiver ignores (API-hub-node-protocol §5).
+// Verifies: API-hub-node-protocol
+#[test]
+fn a_message_kind_this_build_does_not_know_is_none() {
+    // Field 15 of Frame, length-delimited, holding an empty message.
+    assert_eq!(decode(&[0x7a, 0x00]).unwrap(), None);
+    assert!(
+        decode(&[0x0a, 0x05, 0x01]).is_err(),
+        "a cut hello is no frame"
+    );
+}
+
+// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+#[test]
+fn a_frame_over_64_mib_is_refused_once_its_length_arrives() {
+    let over = u32::try_from(FRAME_AT_MOST + 1).unwrap();
+    let mut buffer = BytesMut::from(&over.to_be_bytes()[..]);
+    assert!(
+        codec().decode(&mut buffer).is_err(),
+        "the length alone ends it"
+    );
+
+    let most = u32::try_from(FRAME_AT_MOST).unwrap();
+    let mut buffer = BytesMut::from(&most.to_be_bytes()[..]);
+    assert_eq!(
+        codec().decode(&mut buffer).unwrap(),
+        None,
+        "64 MiB waits for its payload"
+    );
+}
+
+/// Every message of a descriptor set by its full name, nested ones included, with its fields by
+/// number and its reserved numbers; and every enum value by enum and number.
+#[derive(Debug, Default)]
+struct Schema {
+    messages: BTreeMap<String, Kind>,
+    enums: BTreeMap<String, BTreeMap<i32, String>>,
+}
+
+/// What a reader relies on of a field: its name, type, type name, label, and whether it belongs
+/// to a oneof.
+type Shape = (String, Option<i32>, String, Option<i32>, bool);
+
+#[derive(Debug, Default)]
+struct Kind {
+    /// The shape of each field, by its number.
+    fields: BTreeMap<i32, Shape>,
+    reserved: Vec<(i32, i32)>,
+}
+
+impl Schema {
+    fn of(set: &FileDescriptorSet) -> Self {
+        let mut schema = Schema::default();
+        for file in &set.file {
+            let scope = format!(".{}", file.package());
+            for message in &file.message_type {
+                schema.add(&scope, message);
+            }
+            for e in &file.enum_type {
+                schema.add_enum(&scope, e);
+            }
+        }
+        schema
+    }
+
+    fn add(&mut self, scope: &str, message: &DescriptorProto) {
+        let name = format!("{scope}.{}", message.name());
+        let kind = Kind {
+            fields: message
+                .field
+                .iter()
+                .map(|f| {
+                    let shape = (
+                        f.name().to_owned(),
+                        f.r#type,
+                        f.type_name().to_owned(),
+                        f.label,
+                        f.oneof_index.is_some(),
+                    );
+                    (f.number(), shape)
+                })
+                .collect(),
+            reserved: message
+                .reserved_range
+                .iter()
+                .map(|r| (r.start(), r.end()))
+                .collect(),
+        };
+        for nested in &message.nested_type {
+            self.add(&name, nested);
+        }
+        for e in &message.enum_type {
+            self.add_enum(&name, e);
+        }
+        self.messages.insert(name, kind);
+    }
+
+    fn add_enum(&mut self, scope: &str, e: &prost_types::EnumDescriptorProto) {
+        let values = e
+            .value
+            .iter()
+            .map(|v| (v.number(), v.name().to_owned()))
+            .collect();
+        self.enums.insert(format!("{scope}.{}", e.name()), values);
+    }
+}
+
+/// Every change from the released schema `released` to `compiled` that breaks a reader within a
+/// major version: a message kind, field, or enum value removed, a field renumbered or retyped, and
+/// a reserved number reused (API-hub-node-protocol §5).
+fn breaks(released: &FileDescriptorSet, compiled: &FileDescriptorSet) -> Vec<String> {
+    let (old, new) = (Schema::of(released), Schema::of(compiled));
+    let mut found = Vec::new();
+    for (name, kind) in &old.messages {
+        let Some(now) = new.messages.get(name) else {
+            found.push(format!("the message {name} is removed"));
+            continue;
+        };
+        for (number, shape) in &kind.fields {
+            match now.fields.get(number) {
+                None => found.push(format!(
+                    "{name}: the field {} ({number}) is removed",
+                    shape.0
+                )),
+                Some(current) if current != shape => found.push(format!(
+                    "{name}: the field {number} was {shape:?} and is {current:?}"
+                )),
+                Some(_) => {}
+            }
+        }
+        for number in now.fields.keys() {
+            if kind.reserved.iter().any(|(s, e)| (*s..*e).contains(number)) {
+                found.push(format!("{name}: the reserved number {number} is reused"));
+            }
+        }
+    }
+    for (name, values) in &old.enums {
+        let now = new.enums.get(name);
+        for (number, value) in values {
+            if now.and_then(|n| n.get(number)) != Some(value) {
+                found.push(format!(
+                    "{name}: the value {value} ({number}) is removed or renamed"
+                ));
+            }
+        }
+    }
+    found
+}
+
+fn compiled() -> FileDescriptorSet {
+    FileDescriptorSet::decode(DESCRIPTOR_SET).unwrap()
+}
+
+// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+#[test]
+fn the_compiled_schema_keeps_every_released_version() {
+    let current = compiled();
+    let path = released(1).join("descriptor_set.binpb");
+    let release = FileDescriptorSet::decode(&recorded(&path, DESCRIPTOR_SET)[..]).unwrap();
+    assert!(
+        Schema::of(&release)
+            .messages
+            .contains_key(".imedge.link.v1.Hello")
+    );
+    assert_eq!(breaks(&release, &current), Vec::<String>::new());
+}
+
+/// The message `name` of the package of a descriptor set.
+fn message<'a>(set: &'a mut FileDescriptorSet, name: &str) -> &'a mut DescriptorProto {
+    set.file[0]
+        .message_type
+        .iter_mut()
+        .find(|m| m.name() == name)
+        .unwrap()
+}
+
+// The comparison finds each change that breaks a reader, and lets an added field pass.
+// Verifies: API-hub-node-protocol
+#[test]
+fn the_comparison_finds_each_breaking_change() {
+    let release = compiled();
+    let mut added = compiled();
+    let mut field = message(&mut added, "Hello").field[0].clone();
+    field.name = Some("added".into());
+    field.number = Some(6);
+    message(&mut added, "Hello").field.push(field);
+    assert!(
+        breaks(&release, &added).is_empty(),
+        "an added field breaks nothing"
+    );
+
+    let mut renumbered = compiled();
+    message(&mut renumbered, "Welcome").field[0].number = Some(2);
+    assert_eq!(breaks(&release, &renumbered).len(), 1, "renumbered");
+
+    let mut retyped = compiled();
+    message(&mut retyped, "Welcome").field[0].r#type = Some(9);
+    assert_eq!(breaks(&release, &retyped).len(), 1, "retyped");
+
+    let mut removed = compiled();
+    message(&mut removed, "Refusal").field.clear();
+    assert_eq!(breaks(&release, &removed).len(), 1, "removed field");
+
+    let mut no_kind = compiled();
+    no_kind.file[0].message_type.retain(|m| m.name() != "Ping");
+    assert_eq!(breaks(&release, &no_kind).len(), 1, "removed message kind");
+
+    let mut reserving = compiled();
+    message(&mut reserving, "Hello").reserved_range.push(
+        prost_types::descriptor_proto::ReservedRange {
+            start: Some(6),
+            end: Some(7),
+        },
+    );
+    let found = breaks(&reserving, &added);
+    assert_eq!(found.len(), 1, "a reserved number reused: {found:?}");
+}

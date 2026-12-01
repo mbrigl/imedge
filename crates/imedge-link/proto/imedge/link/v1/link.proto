@@ -1,0 +1,48 @@
+// The messages of the hub link, major version 1 (API-hub-node-protocol §4, §5).
+//
+// Within this package a change only adds fields and message kinds. It never renumbers, retypes,
+// or reuses a field number, and it reserves a removed one. The contract test of the crate compares
+// this schema with the descriptor set of every released version.
+syntax = "proto3";
+
+package imedge.link.v1;
+
+// One frame of the hub link: exactly one message. A frame whose message this side does not know
+// arrives with none set, and the receiver ignores it.
+message Frame {
+  oneof message {
+    Hello hello = 1;
+    Welcome welcome = 2;
+    Refusal refusal = 3;
+    Ping ping = 4;
+  }
+}
+
+// The first message of an edge node on a new link (API-hub-node-protocol §5, §6).
+message Hello {
+  // Every major version of this protocol the node speaks.
+  repeated uint32 versions = 1;
+  // The node UUID, 16 bytes in the order of RFC 9562.
+  bytes node = 2;
+  // The node's name.
+  string name = 3;
+  // The version of the node's program.
+  string program_version = 4;
+  // The public half of the node's sealing key for this link: a P-256 point in the uncompressed
+  // form of SEC 1, 65 bytes, for DHKEM(P-256, HKDF-SHA256) (API-hub-node-protocol §8).
+  bytes sealing_key = 5;
+}
+
+// The hub's answer to a hello it accepts: the major version both sides speak from now on.
+message Welcome {
+  uint32 version = 1;
+}
+
+// The hub's answer to a hello it refuses; the hub ends the link after it.
+message Refusal {
+  // Why the hub refused, for the node's log.
+  string reason = 1;
+}
+
+// A sign of life, sent after a while without a frame (API-hub-node-protocol §10).
+message Ping {}

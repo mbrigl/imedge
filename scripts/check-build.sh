@@ -42,6 +42,9 @@
 #      release (RELEASE_BINARIES), and ldd and readelf on each: no shared library, no
 #      program interpreter, and no method node.wait, which only debug builds offer
 #      (API-icinga-via-compat-adapter §5)
+# Every step runs with PROTOC set to a file that does not exist, so that a build script that calls
+# protoc fails whether or not the runner has one: the schema of the hub link compiles through
+# protox alone (OPS-hub-link-crates-chosen §2).
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
 # it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
 #
@@ -50,6 +53,7 @@
 # tests of the SQLite adapter hold that.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
+# Verifies: OPS-hub-link-crates-chosen
 #
 # Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, the C headers of
 # musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.
@@ -70,6 +74,8 @@ set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+# No build may call protoc (OPS-hub-link-crates-chosen §2): a build script that does finds none.
+export PROTOC=/nonexistent/protoc-is-not-used
 # ring and the bundled SQLite compile C code; for aarch64 musl, clang cross-compiles it
 # (.cargo/config.toml). The binutils ar archives its objects, since it reads any little-endian
 # ELF. SQLite includes the headers of the C library: clang reads those of musl-dev:arm64 and its
@@ -86,14 +92,15 @@ RELEASE_BINARIES=(imedge-node:imedge imedge-hub:imedge-hub
   imedge-adapter-php-hub:imedge-shadow-compare)
 
 # The composition crate of each role (ARC-roles-by-composition §5), and the adapters only that
-# role wires: the collectors, the state store, and the peer link to the PHP hub of an edge node
-# (§1), and those of the hub: the central inventory in SQLite and the admin socket. Each adapter
+# role wires: the collectors, the state store, the peer link to the PHP hub, and the edge's side
+# of the hub link of an edge node (§1), and those of the hub: the central inventory in SQLite, the
+# admin socket, and the hub's side of the hub link (API-hub-node-protocol §11). Each adapter
 # joins its list with the ticket that makes it.
 EDGE_CRATE=imedge-node
 HUB_CRATE=imedge-hub
 EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp
-  imedge-adapter-store imedge-adapter-php-hub)
-HUB_ONLY_ADAPTERS=(imedge-adapter-sqlite imedge-adapter-admin)
+  imedge-adapter-store imedge-adapter-php-hub imedge-adapter-hub-link)
+HUB_ONLY_ADAPTERS=(imedge-adapter-sqlite imedge-adapter-admin imedge-adapter-node-link)
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key

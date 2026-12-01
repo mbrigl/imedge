@@ -386,7 +386,34 @@ golden path and the test pattern an agent copies from are named here.
   entry stays while its certificate is valid, since a resumed session skips the verifier; each new
   entry drops the expired ones, and a verification that would change an entry is refused. The
   feature `testing` brings `TestCa`, a CA of tests that issues certificates of any shape;
-  `tests/peer_tls.rs` runs handshakes in memory with it.
+  `tests/peer_tls.rs` runs handshakes in memory with it. `tls13_with` builds the same
+  configurations with TLS 1.3 alone, for the hub link.
+- **`imedge-link`** — the protocol of the hub link
+  ([API-hub-node-protocol §11](adr/API-hub-node-protocol.md),
+  [OPS-hub-link-crates-chosen](adr/OPS-hub-link-crates-chosen.md)): the schema of the package
+  `imedge.link.v1` under `proto/`, which `build.rs` compiles with `protox` and hands to
+  `prost-build`, so that no build calls `protoc`; the messages of a frame so far, `Hello`,
+  `Welcome`, `Refusal`, and `Ping`; the frame codec of tokio-util with its 4-byte length and its
+  bound of 64 MiB; the ALPN protocol `imedge-link/1`; the choice of the highest version both sides
+  speak; the default ping after 15 seconds and the end after 45 seconds of silence; and the
+  sealing key of a hello, a P-256 key pair of `hpke` held in memory. It performs no I/O.
+  `tests/contract.rs` compares the compiled schema with the descriptor set of each released
+  version under `contract/v<major>/`, and decodes and encodes its golden frames back unchanged.
+- **`imedge-adapter-hub-link`** — the edge node's side of the hub link: it connects to the
+  configured hub, runs TLS 1.3 with the ALPN protocol, refuses a hub whose certificate does not
+  carry the configured UUID, sends the hello with a new sealing key, waits for the welcome, and
+  holds the link with pings until it falls silent, then links again after `RECONNECT_DELAY`.
+- **`imedge-adapter-node-link`** — the hub's side of the hub link: it accepts links, each on a
+  task of its own, at most `HANDSHAKES_AT_MOST` (256) handshakes at once, eight of one address
+  or IPv6 /64, and each within `HANDSHAKE_TIMEOUT` (10 seconds), so that a peer that stalls holds
+  up no other; it requires the
+  ALPN protocol and a verified identity, reads the hello, and registers the node through
+  `hub_link::register` of the application crate before it answers with a welcome or a refusal.
+  The registration refuses a hello for another node than the certificate, skips a name with `/`,
+  refuses a name that is not ASCII of 1 to 255 bytes, as the PHP hub keeps it, keeps a known
+  UUID as it is, and refuses a name another node holds, compared without regard to case, naming
+  both UUIDs; the port `InventoryRepository::register_node` decides the last two in one
+  transaction.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the records of RRD files into
@@ -488,11 +515,15 @@ golden path and the test pattern an agent copies from are named here.
   `import-php` and `migrate-php` refuse a PHP node with a hub-only feature, enabled or configured,
   and the roles hub and all-in-one, naming `imedge-hub`, until the switch of the hub imports such
   a node. The Cargo feature `php-hub`, on by default, alone pulls in `imedge-adapter-php-hub` and
-  the crates of the peer links: `peer_links.rs`, `stream_view.rs`, `migrate_php.rs`, the PHP trust
+  `imedge-wire`: `peer_links.rs`, `stream_view.rs`, `migrate_php.rs`, the PHP trust
   of `[mesh]`, and the commands `migrate-php`, `csr`, `certificate`, and `trust` stand behind it. A
   build without it refuses a configuration with `[mesh]` at load, naming the feature, opens no peer
-  link, and its compat RPC shows no change stream; in step 1 such an edge node polls and stores
-  locally but talks to no one. It opens the metric stores under `[metric-stores."<dir>"]`, each
+  link, and its compat RPC shows no change stream; such an edge node polls and stores locally,
+  and links to the Rust hub alone, if to any. `[hub-link]` names the Rust hub by `address` and
+  `uuid`, with the node's certificate and key of the hub's CA and the CAs it trusts there;
+  `hub_link.rs` joins the PKI adapter's TLS 1.3, under the strict identity policy alone, to
+  `imedge-adapter-hub-link`, on a runtime of its own beside the peer links, which it shares
+  nothing with. It opens the metric stores under `[metric-stores."<dir>"]`, each
   named and identified by the settings the import of the PHP store carried; the measurements go
   to the store the setting `metricStore` of the snmp feature names, or to the only one. `[rrd]`
   names rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo feature `bench`, which no
@@ -559,9 +590,9 @@ golden path and the test pattern an agent copies from are named here.
   adapter holds already stops the start. `tests/compat_over_links.rs` holds that with a Rust node
   in the hub's place.
   `tests/peer_links.rs` holds the links over TCP among Rust nodes of a CA of tests, the program's
-  own links, and the PHP hub's certificates; `tests/hub_link.rs` puts a Rust node into the mesh of
-  the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64 release
-  build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
+  own links, and the PHP hub's certificates; `tests/php_hub_peer_link.rs` puts a Rust node into
+  the mesh of the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the
+  aarch64 release build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
 - **`imedge-adapter-sqlite`** — the central database of the hub in SQLite
   ([DAT-central-store-own-schema](adr/DAT-central-store-own-schema.md)), behind the port
   `InventoryRepository`. `SqliteInventory::open` takes the lock file `inventory.lock` in the state
@@ -593,10 +624,14 @@ golden path and the test pattern an agent copies from are named here.
   central database, records the hub in it as a node, serves the admin socket, and then wires the
   service manager and the stop request of systemd to `run_node`, so it reports ready only with
   its store open. `imedge-hub backup <directory>` writes `inventory.db` there through the running
-  hub's admin socket, or, where no hub answers, from the database under the hub's lock. It holds
-  no link yet. It shares the domain, the application crate, and the systemd adapter with the
-  edge, and depends neither on `imedge-node` nor on an adapter only the edge wires, which the
-  build script's gate holds.
+  hub's admin socket, or, where no hub answers, from the database under the hub's lock. Where
+  `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
+  serves `imedge-adapter-node-link` on a runtime of its own, with the hub's certificate, which must
+  carry its UUID, and the CAs of `ca` under the strict identity policy alone; the section takes no
+  transition mode. `tests/hub_link.rs` runs the hub as a process against the edge's adapter and
+  peers of the test. It shares the domain, the application crate, the PKI adapter, and the
+  systemd adapter with the edge, and depends neither on `imedge-node` nor on an adapter only the
+  edge wires, which the build script's gate holds.
 - **`packaging/`** — the installation `install.sh` and the files it puts in place beside the
   static binaries `/usr/bin/imedge` and `/usr/bin/imedge-shadow-compare`: the unit of the service
   `imedge` of type notify, which grants no capability and sets `NoNewPrivileges=yes`,
@@ -623,9 +658,11 @@ golden path and the test pattern an agent copies from are named here.
   ([OPS-devcontainer-carries-arm64-musl-headers](adr/OPS-devcontainer-carries-arm64-musl-headers.md)).
   A gate on `cargo tree` fails where
   `imedge-node` or `imedge-hub` depends on the other, or on an adapter only the other role wires:
-  for the hub, the collectors, the state store, and the PHP-hub adapter of the edge, and for the
-  edge, the SQLite and admin adapters of the hub
-  ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)). It runs the tests of each
+  for the hub, the collectors, the state store, the PHP-hub adapter, and the hub-link adapter of
+  the edge, and for the edge, the SQLite, admin, and node-link adapters of the hub
+  ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)). Every step runs with `PROTOC` set
+  to a file that does not exist, so that no build calls `protoc`
+  ([OPS-hub-link-crates-chosen §2](adr/OPS-hub-link-crates-chosen.md)). It runs the tests of each
   composition crate alone, with the features of its own build: `imedge-node` with its defaults,
   without any feature, linted too, so that the feature `php-hub` stays one the node can
   leave out, and with the feature `bench`, and `imedge-hub`.

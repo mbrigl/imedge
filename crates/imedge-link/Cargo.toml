@@ -1,0 +1,29 @@
+[package]
+name = "imedge-link"
+description = "The protocol of the hub link: its schema, the code generated from it, its framing, and its version rules, without I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+# OPS-hub-link-crates-chosen §3: the sealing key of a hello, DHKEM(P-256, HKDF-SHA256).
+hpke = { version = "0.15", default-features = false, features = ["alloc", "nistp", "aes", "getrandom"] }
+# OPS-hub-link-crates-chosen §1: the messages of the hub link.
+prost = "0.14"
+# OPS-hub-link-crates-chosen §4: the 4-byte length of a frame.
+tokio-util.workspace = true
+
+[build-dependencies]
+# OPS-hub-link-crates-chosen §2: the schema compiled in Rust, without protoc.
+prost = "0.14"
+prost-build = "0.14"
+protox = "0.10"
+
+[dev-dependencies]
+prost-types = "0.14"
+
+[lints]
+workspace = true

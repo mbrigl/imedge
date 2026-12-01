@@ -5,6 +5,7 @@
 
 pub mod composition;
 pub mod config;
+pub mod hub_link;
 pub mod import_php;
 #[cfg(feature = "php-hub")]
 pub mod migrate_php;

@@ -20,16 +20,9 @@ default = ["php-hub"]
 bench = []
 # The support of the PHP hub in step 1 (ARC-php-hub-rows-in-adapter): the peer links of the PHP
 # mesh and the trust in its CA, the change stream as the PHP hub's rows, and `imedge migrate-php`.
-# Kept apart from the roles, so that a build without it shows the node needs none of it; in step
-# 1 such a node polls and stores locally but has no peer link, so the crates of the peer links
-# come with the feature.
-php-hub = [
-  "dep:imedge-adapter-php-hub",
-  "dep:imedge-adapter-pki",
-  "dep:imedge-wire",
-  "dep:rustls",
-  "dep:tokio",
-]
+# Kept apart from the roles, so that a build without it shows the node needs none of it; such a
+# node has no peer link of the PHP mesh, and links to the Rust hub over the hub link alone.
+php-hub = ["dep:imedge-adapter-php-hub", "dep:imedge-wire", "dep:rustls"]
 
 [dependencies]
 imedge-domain.workspace = true
@@ -42,7 +35,10 @@ imedge-adapter-rrd.workspace = true
 imedge-adapter-store.workspace = true
 imedge-adapter-compat.workspace = true
 imedge-adapter-php-hub = { workspace = true, optional = true }
-imedge-adapter-pki = { workspace = true, optional = true }
+# The link to the Rust hub (API-hub-node-protocol §11), which the edge alone wires.
+imedge-adapter-hub-link.workspace = true
+imedge-adapter-pki.workspace = true
+imedge-link.workspace = true
 # The JSON-RPC forms the compat RPC's handlers answer the peer links in.
 imedge-wire = { workspace = true, optional = true }
 clap.workspace = true
@@ -56,16 +52,20 @@ thiserror.workspace = true
 toml.workspace = true
 # The certificate types the composition root hands from the PKI adapter to the mesh.
 rustls = { workspace = true, optional = true }
-# The runtime of the peer links (OPS-crates-chosen-per-port §8).
-tokio = { workspace = true, optional = true, features = ["net", "rt", "time"] }
+# The runtime of the peer links and of the hub link (OPS-crates-chosen-per-port §8,
+# OPS-hub-link-crates-chosen §5).
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 uuid.workspace = true
 
 [dev-dependencies]
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
 imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-contract-tests.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-util.workspace = true
 
 [lints]
 workspace = true

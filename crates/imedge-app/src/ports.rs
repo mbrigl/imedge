@@ -284,9 +284,29 @@ pub trait InventoryRepository: Send + Sync {
     /// The nodes the hub knows, ordered by UUID.
     fn nodes(&self) -> io::Result<Vec<NodeIdentity>>;
 
+    /// Registers a node that linked to the hub, as one step: records it by UUID and name, at the
+    /// start of its change stream, where its UUID is new and no other node holds its name,
+    /// compared without regard to case; keeps the record of a known UUID as it is. A store that
+    /// registers no nodes refuses it.
+    fn register_node(&self, node: &NodeIdentity) -> io::Result<NodeRegistered> {
+        let _ = node;
+        Err(unsupported("register nodes"))
+    }
+
     /// Writes a consistent copy of the whole inventory into the file `into`, which must not
     /// exist yet, readable by the hub's user alone; writes that run meanwhile go on.
     fn back_up(&self, into: &Path) -> io::Result<()>;
+}
+
+/// What [`InventoryRepository::register_node`] found and did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeRegistered {
+    /// The UUID was new: the store recorded the node.
+    New,
+    /// The store knew the UUID, and kept its record as it was.
+    Known,
+    /// Another node, of this UUID, holds the name: the store recorded nothing.
+    NameHeldBy(Uuid),
 }
 
 fn unsupported(what: &str) -> io::Error {

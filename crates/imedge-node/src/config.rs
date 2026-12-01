@@ -56,6 +56,10 @@ pub struct Config {
     /// section, since the peer links are those of the PHP mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshSection>,
+    /// The hub link to the Rust hub (API-hub-node-protocol); without the section, the node opens
+    /// none. It stands beside the peer links of `[mesh]`, which a node in shadow operation keeps.
+    #[serde(default, rename = "hub-link", skip_serializing_if = "Option::is_none")]
+    pub hub_link: Option<HubLinkSection>,
     /// How an edge node polls the SNMP targets its hub hands it.
     #[serde(default, skip_serializing_if = "SnmpSection::is_default")]
     pub snmp: SnmpSection,
@@ -100,6 +104,39 @@ pub struct MeshSection {
     /// The node UUID each address of `node.connections` must present.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub peers: BTreeMap<String, Uuid>,
+}
+
+/// The Rust hub the node links to, and the node's key and certificates for that link: those of
+/// the hub's CA, apart from the certificates of the PHP hub's CA that `[mesh]` names
+/// (API-hub-node-protocol §2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HubLinkSection {
+    /// The hub's address, `host:port`.
+    pub address: String,
+    /// The hub's node UUID; the node refuses a hub whose certificate carries another.
+    pub uuid: Uuid,
+    /// The certificates of the CAs the node trusts on the hub link, a PEM document.
+    #[serde(default = "default_hub_ca")]
+    pub ca: PathBuf,
+    /// The node's certificate of the hub's CA, with the certificates between it and the CA.
+    #[serde(default = "default_hub_certificate")]
+    pub certificate: PathBuf,
+    /// The node's key of that certificate, readable by the node alone.
+    #[serde(default = "default_hub_key")]
+    pub key: PathBuf,
+}
+
+fn default_hub_ca() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("hub-ca.pem")
+}
+
+fn default_hub_certificate() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("hub-node.pem")
+}
+
+fn default_hub_key() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("hub-node.key")
 }
 
 #[cfg(feature = "php-hub")]
@@ -464,6 +501,8 @@ pub enum ConfigError {
          address"
     )]
     Peers { path: PathBuf, why: String },
+    #[error("{path}: [hub-link] names {uuid}, the node itself; name the UUID of the Rust hub")]
+    HubIsTheNode { path: PathBuf, uuid: Uuid },
 }
 
 /// A role this program does not run: it runs the role edge alone, and the hub runs as the program
@@ -521,6 +560,7 @@ impl Config {
             rrd: RrdSection::default(),
             snmp: SnmpSection::default(),
             mesh: None,
+            hub_link: None,
             #[cfg(feature = "bench")]
             bench: None,
         }
@@ -646,6 +686,14 @@ impl Config {
                 why,
             })?;
         }
+        if let Some(hub) = &config.hub_link
+            && hub.uuid == config.node.uuid
+        {
+            return Err(ConfigError::HubIsTheNode {
+                path: path.to_owned(),
+                uuid: hub.uuid,
+            });
+        }
         for warning in config.warnings() {
             eprintln!("<4>imedge: {}: {warning}", path.display());
         }
@@ -758,6 +806,46 @@ role = "ROLE"
         assert_eq!(config.node.socket, Path::new("/run/imedge/node.sock"));
         assert_eq!(config.node.role, role);
         assert!(config.features.is_empty());
+    }
+
+    // The operator names the Rust hub by its address and UUID; the certificates of the hub link
+    // lie apart from those of the PHP hub's CA (API-hub-node-protocol §2).
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_hub_link_names_the_hub_by_address_and_uuid() {
+        let node = MINIMAL.replace("ROLE", "edge");
+        let hub = "\n[hub-link]\naddress = \"192.0.2.30:5670\"\n\
+                   uuid = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\n";
+        let config = Config::load(&write("hub-link", &format!("{node}{hub}"))).unwrap();
+        let link = config.hub_link.unwrap();
+        assert_eq!(link.address, "192.0.2.30:5670");
+        assert_eq!(
+            link.uuid.to_string(),
+            "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"
+        );
+        assert_eq!(
+            link.certificate,
+            Path::new("/var/lib/imedge/pki/hub-node.pem")
+        );
+        assert_eq!(link.key, Path::new("/var/lib/imedge/pki/hub-node.key"));
+        assert_eq!(link.ca, Path::new("/var/lib/imedge/pki/hub-ca.pem"));
+        let without = Config::load(&write("hub-link-none", &node)).unwrap();
+        assert!(without.hub_link.is_none(), "no section, no hub link");
+
+        let itself = hub.replace("0a4e255a-3b49-4f9c-9458-1bda73ade4cf", &uuid_of(&node));
+        let refused = Config::load(&write("hub-link-self", &format!("{node}{itself}")));
+        assert!(
+            matches!(refused, Err(ConfigError::HubIsTheNode { .. })),
+            "{refused:?}"
+        );
+    }
+
+    fn uuid_of(text: &str) -> String {
+        toml::from_str::<Config>(text)
+            .unwrap()
+            .node
+            .uuid
+            .to_string()
     }
 
     #[cfg(feature = "php-hub")]

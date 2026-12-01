@@ -24,6 +24,10 @@
 //!   pieces, or a column, escapes it. A table named by one plain word, `tenant` or `datanode`, it
 //!   matches only as a table: quoted, or after an SQL keyword such as `FROM`, so that the
 //!   glossary's word *tenant* stays free.
+//! - The crates of the hub link, `imedge-link` and its two adapters, reach neither `imedge-wire`
+//!   nor the PHP-hub adapter, and each adapter is wired by its role's composition crate alone;
+//!   their sources and schema name no table, method, routing message, or peer type of the PHP
+//!   hub, and no position in the form of a Redis stream ID (API-hub-node-protocol §11).
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -591,4 +595,152 @@ fn a_php_hub_table_of_one_word_is_found_only_as_a_table() {
     ] {
         assert!(!php_hub_names_in(table, &tables).is_empty(), "{table}");
     }
+}
+
+/// The crates of the hub link (API-hub-node-protocol §11): the shared crate and the adapter of
+/// each side, each with the composition crate that alone wires it.
+const HUB_LINK: [(&str, Option<&str>); 3] = [
+    ("imedge-link", None),
+    ("imedge-adapter-hub-link", Some("imedge-node")),
+    ("imedge-adapter-node-link", Some("imedge-hub")),
+];
+
+/// The crates of the PHP mesh, which no crate of the hub link may reach.
+const PHP_MESH_CRATES: [&str; 2] = ["imedge-wire", PHP_HUB_ADAPTER];
+
+/// Every dependency of the hub link's crates against API-hub-node-protocol §11: one of them that
+/// reaches a crate of the PHP mesh, directly or through another crate, and an adapter of the hub
+/// link that a crate other than its role's composition crate depends on.
+fn hub_link_violations(graph: &Graph) -> Vec<String> {
+    let mut found = Vec::new();
+    for (krate, wired_by) in HUB_LINK {
+        let reached = closure(graph, krate);
+        for php in PHP_MESH_CRATES {
+            if reached.contains(php) {
+                found.push(format!("{krate} depends on {php}"));
+            }
+        }
+        let Some(root) = wired_by else { continue };
+        for (user, deps) in &graph.deps {
+            if deps.contains(krate) && user != root {
+                found.push(format!("{user} wires {krate}, which {root} alone wires"));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The positions in the form of a Redis stream ID that a text names: a quoted `<ms>-<seq>` of
+/// digits, such as `"0-0"`, or the stream ID type of the PHP mesh.
+fn redis_positions_in(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = text
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|quoted| {
+            quoted.split_once('-').is_some_and(|(ms, seq)| {
+                !ms.is_empty()
+                    && !seq.is_empty()
+                    && ms.bytes().all(|b| b.is_ascii_digit())
+                    && seq.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+        .map(|quoted| format!("\"{quoted}\""))
+        .collect();
+    if text.contains("StreamId") {
+        found.push("StreamId".into());
+    }
+    found
+}
+
+/// The production sources of the hub link's crates: `src/`, the build script, and the schema
+/// under `proto/`.
+fn hub_link_sources() -> Vec<(String, String)> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates");
+    let mut stack: Vec<std::path::PathBuf> = HUB_LINK
+        .iter()
+        .flat_map(|(krate, _)| {
+            ["src", "build.rs", "proto"]
+                .map(|part| std::path::Path::new(root).join(krate).join(part))
+        })
+        .collect();
+    let mut files = Vec::new();
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if path.is_file() {
+            files.push((
+                path.display().to_string(),
+                std::fs::read_to_string(&path).unwrap(),
+            ));
+        }
+    }
+    files
+}
+
+// Criterion 15 of ticket 03 of the hub: the hub link's crates reach no crate of the PHP mesh,
+// name nothing of the PHP hub, and each adapter is wired by its role alone.
+// Verifies: API-hub-node-protocol, ARC-roles-by-composition
+#[test]
+fn the_hub_link_stands_apart_from_the_php_mesh() {
+    assert_eq!(
+        hub_link_violations(&graph(&metadata())),
+        Vec::<String>::new()
+    );
+    let tables = php_hub_tables();
+    let sources = hub_link_sources();
+    assert!(
+        sources.iter().any(|(path, _)| path.ends_with(".proto")),
+        "the search reads the schema"
+    );
+    let found: Vec<String> = sources
+        .iter()
+        .filter_map(|(path, text)| {
+            let mut names = php_hub_names_in(text, &tables);
+            names.extend(redis_positions_in(text));
+            (!names.is_empty()).then(|| format!("{path}: {names:?}"))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "the hub link names the PHP hub: {found:?}"
+    );
+}
+
+// Verifies: API-hub-node-protocol
+#[test]
+fn a_hub_link_crate_on_the_php_mesh_or_wired_by_the_other_role_is_found() {
+    let reaching = with_dependency("imedge-link", "imedge-wire");
+    assert_eq!(
+        hub_link_violations(&reaching),
+        [
+            "imedge-adapter-hub-link depends on imedge-wire",
+            "imedge-adapter-node-link depends on imedge-wire",
+            "imedge-link depends on imedge-wire"
+        ],
+        "through the shared crate, both adapters reach it"
+    );
+    let mut through = with_dependency("imedge-adapter-hub-link", "imedge-adapter-other");
+    through.deps.insert(
+        "imedge-adapter-other".into(),
+        [PHP_HUB_ADAPTER.into()].into(),
+    );
+    assert_eq!(
+        hub_link_violations(&through),
+        [
+            "imedge-adapter-hub-link depends on imedge-adapter-php-hub",
+            "imedge-adapter-hub-link depends on imedge-wire"
+        ],
+        "through another crate, and through the PHP-hub adapter on to its wire format"
+    );
+    let crossed = with_dependency("imedge-hub", "imedge-adapter-hub-link");
+    assert_eq!(
+        hub_link_violations(&crossed),
+        ["imedge-hub wires imedge-adapter-hub-link, which imedge-node alone wires"]
+    );
+    assert_eq!(
+        redis_positions_in("let start = \"0-0\"; let id = StreamId::new(); \"edge-01\" \"1-a\""),
+        ["\"0-0\"", "StreamId"]
+    );
 }

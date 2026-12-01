@@ -1,0 +1,289 @@
+//! The edge node's hub link to the Rust hub (API-hub-node-protocol): the program links to the hub
+//! its configuration names and says who it is, refuses a hub whose certificate carries another
+//! UUID, and keeps the link alive with pings, ends it when it falls silent, and links again. A
+//! hub of the test plays the Rust hub over TCP on the loopback, with certificates of a CA of
+//! tests.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+mod common;
+
+use std::os::unix::net::UnixDatagram;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{SinkExt as _, StreamExt as _};
+use imedge_adapter_hub_link::{HubLinkSettings, keep_linked};
+use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
+use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
+use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_app::peer::{Role, Strict};
+use imedge_domain::NodeIdentity;
+use imedge_link::v1::frame::Message;
+use imedge_link::v1::{Hello, Ping, Welcome};
+use imedge_link::{ALPN, Liveness, codec, decode, encode};
+use imedge_node::config::Config;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
+use tokio_util::codec::{Framed, LengthDelimitedCodec};
+use uuid::Uuid;
+
+const HUB: Uuid = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
+const OTHER_HUB: Uuid = Uuid::from_u128(0x0b0b_0b0b_0b0b_4b0b_8b0b_0b0b_0b0b_0b0b);
+
+/// Waits for `what`, at most 30 seconds: a guard against a hang, not an order of events.
+async fn within<T>(what: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(30), what)
+        .await
+        .expect("within 30 seconds")
+}
+
+/// The TLS 1.3 of a node with the certificate `issued`, trusting `ca` strictly.
+fn tls(issued: &Issued, ca: &TestCa) -> PeerTls {
+    let domains = [TrustDomain {
+        roots: certificates(ca.certificate().as_bytes(), "the CA").unwrap(),
+        policy: Arc::new(Strict),
+    }];
+    let (chain, key) =
+        NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
+            .unwrap()
+            .into_parts();
+    tls13_with(crypto_provider(), &domains, chain, key).unwrap()
+}
+
+type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
+
+/// A hub of the test with the node certificate `issued` of `ca`, listening on the loopback.
+struct TestHub {
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+}
+
+impl TestHub {
+    async fn new(ca: &TestCa, issued: &Issued) -> Self {
+        Self::announcing(ca, issued, true).await
+    }
+
+    /// A hub of the test that announces the ALPN protocol of the hub link where `alpn` holds.
+    async fn announcing(ca: &TestCa, issued: &Issued, alpn: bool) -> Self {
+        let mut server = (*tls(issued, ca).server).clone();
+        if alpn {
+            server.alpn_protocols = vec![ALPN.to_vec()];
+        }
+        TestHub {
+            listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            acceptor: TlsAcceptor::from(Arc::new(server)),
+        }
+    }
+
+    fn address(&self) -> String {
+        self.listener.local_addr().unwrap().to_string()
+    }
+
+    /// The next link, once its TLS handshake succeeded or failed.
+    async fn accept(&self) -> std::io::Result<Link> {
+        let (tcp, _) = within(self.listener.accept()).await?;
+        let stream = within(self.acceptor.accept(tcp)).await?;
+        Ok(Framed::new(stream, codec()))
+    }
+
+    /// The next link and its hello, answered with a welcome.
+    async fn welcome(&self) -> (Link, Hello) {
+        let mut link = self.accept().await.unwrap();
+        let Some(Message::Hello(hello)) = next(&mut link).await else {
+            panic!("a hello first");
+        };
+        link.send(encode(Message::Welcome(Welcome { version: 1 })))
+            .await
+            .unwrap();
+        (link, hello)
+    }
+}
+
+/// The next message of `link`; none once the link has ended.
+async fn next(link: &mut Link) -> Option<Message> {
+    match within(link.next()).await {
+        Some(Ok(payload)) => decode(&payload).unwrap(),
+        Some(Err(_)) | None => None,
+    }
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("imedge-hub-link-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// An edge node of `dir` whose `[hub-link]` names the hub `hub` at `address`, with a
+/// certificate of `ca` for the node: its configuration, and its identity.
+fn configure(dir: &Path, ca: &TestCa, address: &str, hub: Uuid) -> (PathBuf, NodeIdentity) {
+    let config = dir.join("node.toml");
+    let (group, _) = common::own_group(dir);
+    let init = Command::new(env!("CARGO_BIN_EXE_imedge"))
+        .args([
+            "init", "--name", "edge-01", "--role", "edge", "--group", &group,
+        ])
+        .arg("--output")
+        .arg(&config)
+        .status()
+        .unwrap();
+    assert!(init.success());
+    let node = Config::load(&config).unwrap().identity();
+    let issued = ca.issue(&Holder::node(node.uuid, &[Role::Peer]));
+    std::fs::write(dir.join("hub-ca.pem"), ca.certificate()).unwrap();
+    std::fs::write(dir.join("hub-node.pem"), &issued.certificate).unwrap();
+    std::fs::write(dir.join("hub-node.key"), &issued.key).unwrap();
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(
+            "socket = \"/run/imedge/node.sock\"",
+            &format!("socket = \"{}\"", dir.join("node.sock").display()),
+        )
+        .replace(
+            "state = \"/var/lib/imedge/state.redb\"",
+            &format!("state = \"{}\"", dir.join("state.redb").display()),
+        );
+    let section = format!(
+        "\n[hub-link]\naddress = \"{address}\"\nuuid = \"{hub}\"\nca = \"{0}/hub-ca.pem\"\n\
+         certificate = \"{0}/hub-node.pem\"\nkey = \"{0}/hub-node.key\"\n",
+        dir.display()
+    );
+    std::fs::write(&config, text + &section).unwrap();
+    (config, node)
+}
+
+/// Starts the node on `config` and waits until it is ready; its log goes to a file of `dir`.
+fn start(dir: &Path, config: &Path) -> Child {
+    let notify = dir.join("notify.sock");
+    let socket = UnixDatagram::bind(&notify).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_imedge"))
+        .arg("run")
+        .arg("--config")
+        .arg(config)
+        .env("NOTIFY_SOCKET", &notify)
+        .stderr(std::fs::File::create(dir.join("node.log")).unwrap())
+        .spawn()
+        .unwrap();
+    let mut buf = [0u8; 512];
+    let n = socket.recv(&mut buf).expect("a notification");
+    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("READY=1\n"));
+    child
+}
+
+fn stop(mut child: Child) {
+    let _ = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status();
+    let _ = child.wait();
+}
+
+// Criterion 2 of the ticket, on the node's side: the program links to the hub its configuration
+// names and says who it is, with the versions it speaks and a sealing key.
+// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+#[tokio::test]
+async fn the_node_links_to_the_hub_its_configuration_names_and_says_who_it_is() {
+    let dir = temp_dir("names");
+    let ca = TestCa::new("hub CA");
+    let hub = TestHub::new(&ca, &ca.issue(&Holder::node(HUB, &[Role::Peer]))).await;
+    let (config, node) = configure(&dir, &ca, &hub.address(), HUB);
+    let child = start(&dir, &config);
+
+    let (_link, hello) = hub.welcome().await;
+    stop(child);
+    assert_eq!(hello.versions, [1]);
+    assert_eq!(Uuid::from_slice(&hello.node).unwrap(), node.uuid);
+    assert_eq!(hello.name, node.name);
+    assert_eq!(hello.program_version, env!("CARGO_PKG_VERSION"));
+    assert!(imedge_link::is_sealing_key(&hello.sealing_key));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Criterion 6 of the ticket: the attacker holds a valid certificate of the hub's CA under
+// another node's UUID and stands at the address the configuration names; the node ends the
+// link in the handshake and says nothing.
+// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_node_ends_the_link_to_a_hub_whose_certificate_carries_another_uuid() {
+    let dir = temp_dir("other-hub");
+    let ca = TestCa::new("hub CA");
+    let hub = TestHub::new(&ca, &ca.issue(&Holder::node(OTHER_HUB, &[Role::Peer]))).await;
+    let (config, _) = configure(&dir, &ca, &hub.address(), HUB);
+    let child = start(&dir, &config);
+
+    let shaken = hub.accept().await;
+    stop(child);
+    assert!(shaken.is_err(), "the node refuses the hub's certificate");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Criterion 4 of the ticket, on the node's side, which the review of ticket 03 found untested: a
+// hub that names no ALPN protocol in its handshake gets no hello.
+// Verifies: API-hub-node-protocol
+#[tokio::test]
+async fn the_node_says_nothing_to_a_hub_without_the_alpn_protocol() {
+    let dir = temp_dir("no-alpn");
+    let ca = TestCa::new("hub CA");
+    let issued = ca.issue(&Holder::node(HUB, &[Role::Peer]));
+    let hub = TestHub::announcing(&ca, &issued, false).await;
+    let (config, _) = configure(&dir, &ca, &hub.address(), HUB);
+    let child = start(&dir, &config);
+
+    let mut link = hub.accept().await.unwrap();
+    let said = next(&mut link).await;
+    stop(child);
+    assert_eq!(said, None, "the node ends the link without a hello");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Criterion 12 of the ticket, on the node's side: a hub that falls silent after its welcome gets
+// a ping, and the node then ends the link and links again, with a new sealing key. The node's
+// adapter runs here with a ping after 100 ms and a silence of 400 ms in place of 15 and 45
+// seconds.
+// Verifies: API-hub-node-protocol
+#[tokio::test]
+async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
+    let ca = TestCa::new("hub CA");
+    let hub = TestHub::new(&ca, &ca.issue(&Holder::node(HUB, &[Role::Peer]))).await;
+    let node = Uuid::from_u128(0xe1);
+    let tls = tls(&ca.issue(&Holder::node(node, &[Role::Peer])), &ca);
+    let settings = HubLinkSettings {
+        node: NodeIdentity {
+            uuid: node,
+            name: "edge-01".into(),
+        },
+        program_version: "0.1.0".into(),
+        address: hub.address(),
+        hub: HUB,
+        client: tls.client,
+        verified: tls.verified,
+        liveness: Liveness {
+            ping_after: Duration::from_millis(100),
+            silence_at_most: Duration::from_millis(400),
+        },
+        reconnect_after: Duration::from_millis(50),
+    };
+    let edge = tokio::spawn(keep_linked(settings));
+
+    let (mut link, first) = hub.welcome().await;
+    assert_eq!(next(&mut link).await, Some(Message::Ping(Ping {})));
+    loop {
+        match next(&mut link).await {
+            Some(Message::Ping(_)) => {}
+            None => break,
+            Some(other) => panic!("{other:?}"),
+        }
+    }
+    let (_again, second) = hub.welcome().await;
+    edge.abort();
+    assert_eq!(second.node, first.node);
+    assert_ne!(
+        second.sealing_key, first.sealing_key,
+        "a new key for each hello"
+    );
+}

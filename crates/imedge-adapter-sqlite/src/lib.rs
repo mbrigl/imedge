@@ -19,7 +19,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use imedge_app::ports::InventoryRepository;
+use imedge_app::ports::{InventoryRepository, NodeRegistered};
 use imedge_domain::NodeIdentity;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::sqlite::{
@@ -198,6 +198,43 @@ impl InventoryRepository for SqliteInventory {
 
     fn back_up(&self, into: &Path) -> io::Result<()> {
         vacuum_into(&self.runtime, &self.readers, &self.path, into)
+    }
+
+    /// Looks for the UUID and the name and inserts the node in one transaction of the one
+    /// writing connection, so that two registrations cannot both take a name. The name compares
+    /// as the unique index `nodes_name` compares it, by `lower()`, which folds ASCII letters
+    /// alone.
+    fn register_node(&self, node: &NodeIdentity) -> io::Result<NodeRegistered> {
+        let uuid = node.uuid.hyphenated().to_string();
+        self.runtime
+            .block_on(async {
+                let mut transaction = self.writer.begin().await?;
+                let known = sqlx::query("SELECT 1 FROM nodes WHERE uuid = ?")
+                    .bind(&uuid)
+                    .fetch_optional(&mut *transaction)
+                    .await?;
+                if known.is_some() {
+                    return Ok(NodeRegistered::Known);
+                }
+                let holder = sqlx::query("SELECT uuid FROM nodes WHERE lower(name) = lower(?)")
+                    .bind(&node.name)
+                    .fetch_optional(&mut *transaction)
+                    .await?;
+                if let Some(holder) = holder {
+                    let holder: String = holder.try_get(0)?;
+                    let holder =
+                        Uuid::parse_str(&holder).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+                    return Ok(NodeRegistered::NameHeldBy(holder));
+                }
+                sqlx::query("INSERT INTO nodes (uuid, name) VALUES (?, ?)")
+                    .bind(&uuid)
+                    .bind(&node.name)
+                    .execute(&mut *transaction)
+                    .await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(NodeRegistered::New)
+            })
+            .map_err(|e| failed(&self.path, e))
     }
 }
 

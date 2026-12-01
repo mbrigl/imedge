@@ -1,8 +1,8 @@
 //! The wiring of the hub: the adapters of the role hub (ARC-roles-by-composition §2), wired to the
 //! ports of the application crate. So far the service manager and the stop request of systemd,
 //! the central inventory in SQLite (DAT-central-store-own-schema), and the admin socket
-//! (API-mysql-hub-serves-local-socket §1); the hub link and the further adapters join as their
-//! tickets add them.
+//! (API-mysql-hub-serves-local-socket §1), and the listener of the hub link
+//! (API-hub-node-protocol); the further adapters join as their tickets add them.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -25,6 +25,8 @@ pub enum HubError {
     Store(#[source] std::io::Error),
     #[error("cannot serve the admin socket: {0}")]
     Admin(#[source] std::io::Error),
+    #[error("the hub link: {0}")]
+    HubLink(String),
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -43,7 +45,11 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     let _admin = imedge_adapter_admin::bind(&config.hub.admin_socket)
         .and_then(|socket| socket.serve(store.clone(), state.clone()))
         .map_err(HubError::Admin)?;
+    let links = crate::hub_link::listen(config, store)?;
     run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop)?;
+    if let Some(links) = links {
+        links.shutdown_background();
+    }
     Ok(())
 }
 

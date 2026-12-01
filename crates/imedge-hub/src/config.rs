@@ -26,6 +26,42 @@ pub struct HubConfig {
     pub node: NodeSection,
     #[serde(default)]
     pub hub: HubSection,
+    /// The listener of the hub link, over which edge nodes link to the hub
+    /// (API-hub-node-protocol); without the section, the hub accepts none.
+    #[serde(default, rename = "hub-link")]
+    pub hub_link: Option<HubLinkSection>,
+}
+
+/// Where the hub keeps its key and certificates for the hub link, by default.
+pub const DEFAULT_PKI_DIR: &str = "/var/lib/imedge-hub/pki";
+
+/// The listener of the hub link, and the hub's key and certificates for it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HubLinkSection {
+    /// The address the hub listens on, `host:port`.
+    pub listen: String,
+    /// The certificates of the CAs whose node certificates the hub accepts, a PEM document.
+    #[serde(default = "default_ca")]
+    pub ca: PathBuf,
+    /// The hub's node certificate, with the certificates between it and the CA.
+    #[serde(default = "default_certificate")]
+    pub certificate: PathBuf,
+    /// The hub's key, readable by the hub alone.
+    #[serde(default = "default_key")]
+    pub key: PathBuf,
+}
+
+fn default_ca() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("ca.pem")
+}
+
+fn default_certificate() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("node.pem")
+}
+
+fn default_key() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("node.key")
 }
 
 /// The paths of the hub, each with its default; a test names paths of its own.
@@ -174,6 +210,35 @@ role = "ROLE"
             config.hub.admin_socket,
             Path::new("/run/imedge-hub/admin.sock")
         );
+    }
+
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_hub_link_listens_where_the_section_says() {
+        assert!(
+            parse("hub").unwrap().hub_link.is_none(),
+            "no section, no listener"
+        );
+        let text = format!(
+            "{}[hub-link]\nlisten = \"[::]:5670\"\n",
+            MINIMAL.replace("ROLE", "hub")
+        );
+        let link = HubConfig::parse(&text, Path::new("hub.toml"))
+            .unwrap()
+            .hub_link
+            .unwrap();
+        assert_eq!(link.listen, "[::]:5670");
+        assert_eq!(link.ca, Path::new("/var/lib/imedge-hub/pki/ca.pem"));
+        assert_eq!(
+            link.certificate,
+            Path::new("/var/lib/imedge-hub/pki/node.pem")
+        );
+        assert_eq!(link.key, Path::new("/var/lib/imedge-hub/pki/node.key"));
+
+        // The hub link has no transition mode to switch on (API-hub-node-protocol §2).
+        let transition = format!("{text}transition-mode = true\n");
+        let refused = HubConfig::parse(&transition, Path::new("hub.toml")).unwrap_err();
+        assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
     }
 
     #[test]

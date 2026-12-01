@@ -48,6 +48,8 @@ pub enum NodeError {
     #[cfg(feature = "php-hub")]
     #[error("the peer links: {0}")]
     PeerLinks(String),
+    #[error("the hub link: {0}")]
+    HubLink(String),
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -141,6 +143,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = links::open(config, &info)?;
+    let hub_link = crate::hub_link::open(config).map_err(NodeError::HubLink)?;
     let links = peer_links.as_ref().map(links::port);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     // The hub takes the changes of the targets it named alone; a target the node named by a
@@ -181,6 +184,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         s.spawn(|| report_files(&stores, &files, &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
+        let hub_link = hub_link.map(|link| s.spawn(|| link.run(&stopping)));
         let hub_targets = {
             let (snmp, stores, stopping, known) = (&snmp, &stores, &stopping, &known);
             let collection = &collection;
@@ -205,6 +209,9 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         let _ = stats.join();
         if let Some(links) = links {
             let _ = links.join();
+        }
+        if let Some(hub_link) = hub_link {
+            let _ = hub_link.join();
         }
         if let Ok(Err(e)) = server.join() {
             eprintln!("<3>imedge: the local socket {}: {e}", socket.display());

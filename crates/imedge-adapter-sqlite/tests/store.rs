@@ -11,7 +11,7 @@ use std::sync::{Arc, mpsc};
 use imedge_adapter_sqlite::{
     DATABASE, FILE_MODE, LOCK, SqliteInventory, back_up_stopped, schema_version,
 };
-use imedge_app::ports::InventoryRepository;
+use imedge_app::ports::{InventoryRepository, NodeRegistered};
 use imedge_domain::NodeIdentity;
 use sqlx::Row;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -352,6 +352,50 @@ fn the_bundled_sqlite_cannot_load_an_extension() {
         "{refused}"
     );
     assert!(version.starts_with("3."), "{version}");
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Ticket 03 of the hub: the hub registers a linked node by UUID and name, at the start of its
+// change stream, keeps a known UUID as it is, and refuses a name another node holds, compared
+// without regard to case (API-hub-node-protocol §6).
+// Verifies: API-hub-node-protocol, DAT-central-store-own-schema
+#[test]
+fn a_node_registers_once_by_uuid_and_a_name_no_other_holds() {
+    let dir = temp_dir("register");
+    let store = SqliteInventory::open(&dir).unwrap();
+    let edge = NodeIdentity {
+        uuid: Uuid::from_u128(0xe1),
+        name: "Edge1".into(),
+    };
+    assert_eq!(store.register_node(&edge).unwrap(), NodeRegistered::New);
+    let renamed = NodeIdentity {
+        name: "renamed".into(),
+        ..edge.clone()
+    };
+    assert_eq!(
+        store.register_node(&renamed).unwrap(),
+        NodeRegistered::Known
+    );
+    let other = NodeIdentity {
+        uuid: Uuid::from_u128(0xe2),
+        name: "edge1".into(),
+    };
+    assert_eq!(
+        store.register_node(&other).unwrap(),
+        NodeRegistered::NameHeldBy(edge.uuid)
+    );
+    assert_eq!(store.nodes().unwrap(), std::slice::from_ref(&edge));
+    let start = inspect(store.path(), async |c| {
+        text(
+            c,
+            "SELECT stream_position || ' ' || (stream_error IS NULL) || ' ' || \
+             (SELECT dflt_value FROM pragma_table_info('nodes') WHERE name = 'stream_position') \
+             FROM nodes",
+        )
+        .await
+    });
+    assert_eq!(start, "0-0 1 '0-0'", "at the start of its change stream");
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

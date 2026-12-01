@@ -28,3 +28,7 @@
 # text. Nothing relies on a merge on GitHub reading this line: a branch takes up main locally before
 # its pull request merges.
 docs/adr/README.md merge=adr-index
+
+# The recorded contract of the hub link: descriptor sets and golden frames, which hold bytes of
+# Protocol Buffers that detection may take for text.
+crates/imedge-link/contract/** binary

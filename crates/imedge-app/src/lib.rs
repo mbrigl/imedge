@@ -6,6 +6,7 @@ mod answer;
 pub mod clock;
 mod collect;
 pub mod discovery;
+pub mod hub_link;
 pub mod identities;
 pub mod inventory;
 pub mod management;

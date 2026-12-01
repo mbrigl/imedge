@@ -69,18 +69,43 @@ pub fn peer_tls_with(
     chain: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 ) -> Result<PeerTls, PkiError> {
+    tls_with(provider, rustls::DEFAULT_VERSIONS, domains, chain, key)
+}
+
+/// The TLS configurations of a link that runs TLS 1.3 alone, as the hub link does
+/// (API-hub-node-protocol §2), with the verifier and the certificates of [`peer_tls_with`]. A
+/// link of these configurations names its ALPN protocol itself.
+///
+/// # Errors
+/// As [`peer_tls_with`].
+pub fn tls13_with(
+    provider: Arc<CryptoProvider>,
+    domains: &[TrustDomain],
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> Result<PeerTls, PkiError> {
+    tls_with(provider, &[&rustls::version::TLS13], domains, chain, key)
+}
+
+fn tls_with(
+    provider: Arc<CryptoProvider>,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+    domains: &[TrustDomain],
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> Result<PeerTls, PkiError> {
     let tls = |e: &dyn std::fmt::Display| PkiError::Tls(e.to_string());
     let verifier = Arc::new(PeerVerifier::with_domains(provider.clone(), domains)?);
     let verified = verifier.verified();
     let client = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|e| tls(&e))?
         .dangerous()
         .with_custom_certificate_verifier(verifier.clone())
         .with_client_auth_cert(chain.clone(), key.clone_key())
         .map_err(|e| tls(&e))?;
     let server = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|e| tls(&e))?
         .with_client_cert_verifier(verifier)
         .with_single_cert(chain, key)

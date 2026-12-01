@@ -124,7 +124,8 @@ async fn within<T>(what: impl Future<Output = T>) -> T {
         .expect("the hub answers within 30 seconds")
 }
 
-// Criteria 1 to 3 of the mesh and PKI ticket, and 1 and 2 of the hub link ticket.
+// Criteria 1 to 3 of the mesh and PKI ticket, and 1 and 2 of the ticket of the peer link to the
+// PHP hub.
 // Verifies: API-mixed-operation-compatible, ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles
 #[test]
 #[ignore = "needs the PHP nodes of php-mesh.py and its IMEDGE_MESH_* variables"]
