@@ -10,6 +10,12 @@ the PHP hub does, so that Icinga Web 2 lists them. A hub built without the featu
 setting MySQL with a message that names the feature. The default build holds no MySQL adapter and
 no MySQL client.
 
+A hub in MySQL mode starts no REST interface and listens on no REST port, by the maintainer's
+decision of 2026-12-01
+([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)). Icinga Web 2
+keeps its direct access to the database and its own Grafana endpoints there. So no ticket of the
+MySQL mode builds or tests REST against the MySQL adapter.
+
 The MySQL adapter is the second implementation of the inventory repository port and the
 configuration source, so it waits until the default path has given both ports their shape in
 `docs/plan/hub/08-configuration-over-the-hub-link.md`. It starts here with what the hub needs to
@@ -55,6 +61,9 @@ build without it depends on a MySQL client (DAT-hub-optionally-on-php-mysql, *En
       migration, and the schema compares equal to the one before.
 - [ ] Given a database at a version other than 14 or 15, when the hub starts on it, then it refuses
       and names the version.
+- [ ] Given the hub built with the feature, when it starts in MySQL mode, then it reports ready,
+      it starts no REST interface, and no connection to the REST port of SQLite mode succeeds; the
+      test cites [API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md).
 - [ ] Given a hub built without the feature, when its configuration sets the store to MySQL, then it
       refuses to start with a message that names the feature.
 - [ ] Given the build script, when it runs, then it builds `imedge-hub` statically with and without
@@ -85,7 +94,8 @@ build without it depends on a MySQL client (DAT-hub-optionally-on-php-mysql, *En
   `crates/imedge-adapter-compat/`
 - DAT-hub-optionally-on-php-mysql (whole), ARC-php-hub-rows-in-adapter, ARC-roles-by-composition §5,
   OPS-crates-chosen-per-port §4 (`sqlx` with MySQL and rustls on `ring`),
-  SEC-no-system-libraries, and the ADR of decision 5 that this session proposes.
+  SEC-no-system-libraries, the ADR of decision 5 that this session proposes, and
+  [API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md).
 - `schema/php-hub/central-schema.md`, *Migrations*, the node table, the table of instances, and
   *Findings* 1, 2, and 4.
 - Glossary: **Hub node**, **Central schema**.
@@ -110,7 +120,8 @@ reviewed, the ticket runs unattended under
 
 - Tests decide every criterion, inside the Dev Container, against its MariaDB.
 - The scope is opening the PHP hub's database, the registration of a node, the single instance
-  lock, the build with and without the feature, and the moved citations; a wrong result costs one
+  lock, the REST interface left off, the build with and without the feature, and the moved
+  citations; a wrong result costs one
   revert of the ticket's commits on the `feat/` branch.
 - It touches the compatibility contract and peer links, which that ADR's clause 8 lets run
   unattended; the review checks it against the threats of the specification. Its ADR is the

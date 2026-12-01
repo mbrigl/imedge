@@ -37,8 +37,11 @@ decides which program serves the local socket on an all-in-one host, where both 
 the hub serves a local socket at all in the default mode. `docs/plan/hub/02-hub-store-in-sqlite.md`
 proposed it. This ticket builds the local socket on it.
 
-Each compat call this ticket serves fills nothing of the REST coverage table. That table lists the
-REST operations that replace the module's calls, which the REST tickets up to
+A hub in MySQL mode serves no REST interface
+([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)), so the module's
+JSON API and its Grafana endpoints stay the module's own there. Each compat call this ticket serves
+fills nothing of the REST coverage table. That table names the resource type or the special
+operation that replaces each of the module's calls, which the REST tickets up to
 `docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md` built.
 
 ## Acceptance criteria

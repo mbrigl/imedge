@@ -10,7 +10,12 @@ offers that stream only to the hub it follows. A hub it does not follow gets the
 when it asks for it. The node holds the traps while the hub is unreachable, within the bound of its
 store. The hub sends each trap to the Icinga API as an event of the host that matches the target,
 through the Icinga API client of `docs/plan/hub/10-icinga-performance-data-into-rrd.md`. The REST
-adapter lists the recent traps of a target for a token of the target's tenant.
+adapter lists the recent traps of a target for a token of the target's tenant. The trap is a
+read-only resource type of the generic core of
+`docs/plan/hub/06-rest-tokens-nodes-and-inventory.md`, a description with its tests, not a special
+operation ([API-versioned-rest-management §20](../../adr/API-versioned-rest-management.md)). A trap
+carries no tenant, so it is bound through its target as parent
+([API-versioned-rest-management §14](../../adr/API-versioned-rest-management.md)).
 
 The hub's queue while the Icinga API is down has a concrete bound. The hub holds in memory at most
 one answer of each node's trap stream, at most 16 MiB, and asks for the next position only once the

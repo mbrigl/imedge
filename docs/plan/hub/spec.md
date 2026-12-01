@@ -27,8 +27,9 @@ stands apart from Icinga Web 2:
   registers the node, follows its change stream and its trap stream, hands it exactly the targets
   and credentials of its assignment and tenant, each secret sealed to that node, and calls the
   operations of its management port;
-- integrators and scripts read and write over a versioned REST interface with a token per tenant;
-  that interface covers every read and write of today's Icinga Web 2 module;
+- integrators and scripts read and write over a versioned REST interface with a token per tenant,
+  built as generic resources plus a few special operations; that interface covers every read and
+  write of today's Icinga Web 2 module;
 - the hub stores the performance data of Icinga 2 in RRD files of its own, and optionally exports
   measurements to ClickHouse;
 - edge nodes receive SNMP traps and informs, and the hub forwards each trap to the Icinga API;
@@ -37,8 +38,10 @@ stands apart from Icinga Web 2:
 
 For an installation with today's Icinga Web 2, a build of the hub with the MySQL mode compiled in
 runs on the PHP hub's MySQL or MariaDB database with the schema unchanged. Icinga Web 2 keeps
-reading and writing that database and reaches the edge nodes through the hub's local socket. The
-same build imports a PHP hub's database into the SQLite database once.
+reading and writing that database and reaches the edge nodes through the hub's local socket. A hub
+in MySQL mode serves no REST interface, by the maintainer's decision of 2026-12-01; Grafana and
+scripts there keep the module's own endpoints. The same build imports a PHP hub's database into the
+SQLite database once.
 
 The operator runs the Rust hub beside the PHP hub in shadow operation, reads a comparison of the
 two, and then switches the hub in one maintenance window, with a rollback until the hub is
@@ -67,8 +70,9 @@ reference. What pins it today:
 - Nothing pins the PHP hub's ingest against a second implementation. The ingest ticket of the
   MySQL mode writes the comparison of the rows two hubs write from the same change streams (G-4).
 - Nothing automated pins what Icinga Web 2 reads and writes. The Icinga Web 2 stand-up of the
-  benchmark serves manual checks. The first REST ticket lists each access of the module at the
-  analysed commit in a coverage table, and the MySQL-mode tickets drive the module over HTTP.
+  benchmark serves manual checks. The first REST ticket maps the module at the analysed commit in
+  a coverage table, one row per table of the central schema, and the MySQL-mode tickets drive the
+  module over HTTP.
 - Nothing describes or pins how the metrics feature stores Icinga performance data. The Icinga
   ingest ticket records that behaviour first, against the PHP metrics feature.
 
@@ -220,10 +224,40 @@ The defects of the PHP hub listed under *Problem* are not copied.
 - **Tenants.** A node, a target, or a credential without a tenant belongs to one shared default
   tenant, by the maintainer's decision of 2026-11-30. A node without a tenant receives only targets
   and credentials without a tenant. A node of a tenant receives none without a tenant. A REST
-  token of the default tenant reads the rows without a tenant.
-- **Distribution.** The hub sends each edge node its whole assignment with a generation, after
-  the hello and after every change: a write over REST, a change in the MySQL database found by a
-  periodic comparison, or a call of Icinga Web 2 on the local socket in MySQL mode. The selection
+  token of the default tenant reads the rows without a tenant. By the maintainer's decisions of
+  2026-12-01:
+  - The five default lifecycles and the three default environments are shared, not of the default
+    tenant. Every tenant sees and references them, read-only. Only the hub's administrator creates
+    and changes shared lifecycles and environments, with the hub's command. A token of the default
+    tenant creates only lifecycles and environments of its own
+    ([API-versioned-rest-management §15](../../adr/API-versioned-rest-management.md)). A tenant's
+    own lifecycles and environments stay apart by tenant.
+  - No access crosses tenants over REST. Every token is bound to exactly one tenant. Only the hub's
+    command over the admin socket manages tenants and tokens, and only it moves a node to another
+    tenant, not REST
+    ([API-versioned-rest-management §5](../../adr/API-versioned-rest-management.md)).
+  - Each access of the module across tenants is a named gap with its reason, accepted as a class,
+    not one by one
+    ([API-versioned-rest-management §10](../../adr/API-versioned-rest-management.md)). Every other
+    gap still needs the maintainer's acceptance.
+  - An RRD file that never had a target as its parent, such as one of Icinga performance data
+    of a host that matches no target, belongs to the default tenant. A file stays when its target
+    is deleted, so the decision covers no file whose target belonged to another tenant. The hub
+    records a file's tenant when the file is first reported and keeps it afterwards: the tenant of
+    its target at that time. For a file without a target, only the hub's own receivers record the
+    default tenant, where they create the file for a host that matches no target. A file without
+    a target that a node's change stream reports, such as a new file of a deleted target, gets no
+    recorded tenant, by the maintainer's decision of 2026-12-01. A file without a target that the
+    import or the receivers find from the PHP hub gets the default tenant only where the hub shows
+    it never had a target, and no recorded tenant otherwise. No token reaches a file without a
+    recorded tenant
+    ([API-versioned-rest-management §14](../../adr/API-versioned-rest-management.md)).
+- **Distribution.** The hub sends each edge node its whole assignment with a generation, after the
+  hello and after every change: a write over REST or by the hub's command that changes what an edge
+  node receives, a change in the MySQL database found by a periodic comparison, or a call of Icinga
+  Web 2 on the local socket in MySQL mode. Each resource type the selection reads declares the
+  distribution hook, so each of its writes passes the point of the distribution
+  ([API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md)). The selection
   follows the PHP hub: the targets whose node is the edge node and whose lifecycle enables
   monitoring or discovery, and every credential one of them or a discovery candidate of the node
   uses. The tenant of the node, the target, and the credential must match. Each secret is sealed to
@@ -235,17 +269,62 @@ The defects of the PHP hub listed under *Problem* are not copied.
   port; no compat JSON-RPC travels over the hub link. The hub authorises the origin of each call
   before it sends it: the hub itself, the local socket, or a REST token with its tenant.
 - **REST.** The REST adapter offers the management port under version 1 of its path, with the
-  OpenAPI document generated from the code. Its tokens follow SEC-rest-tokens-per-tenant. The hub
-  keeps the token hashes in its token file, a file of its own in its state directory with mode
-  0600. The token file lies apart from the SQLite database file and from the MySQL database. So
-  the schema stays unchanged in MySQL mode, and the switch's replacement of the SQLite file keeps
-  the tokens. A coverage table lists every access of today's Icinga Web 2 module,
-  its reads and writes of the central database and its calls of the compat RPC, with the operation
-  that replaces it or as a gap the maintainer accepted (API-versioned-rest-management §6, §7). The
-  table is test data beside the compatibility contract, not code of the REST adapter. Until the
-  REST ticket that builds an
-  operation lands, the table names that ticket for it (API-versioned-rest-management §9); the port
-  of the module itself is not part of this plan.
+  OpenAPI document generated from the code. Its tokens follow SEC-rest-tokens-per-tenant. The hub's
+  command over the admin socket issues and revokes them; no REST operation does. The hub keeps the
+  token hashes in its token file, a file of its own in its state directory with mode 0600. The token
+  file lies apart from the SQLite database file, so the switch's replacement of the SQLite file
+  keeps the tokens. By the maintainer's decision of 2026-12-01, the hub serves REST only in SQLite
+  mode; a hub in MySQL mode starts no REST interface and listens on no REST port
+  ([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)). There Icinga
+  Web 2 keeps its direct access to the database and its own Grafana endpoints.
+- **Generic resources.** By the maintainer's decision of 2026-12-01, the REST interface is generic
+  resources plus a few special operations, with the scope of G-7 unchanged. Each object type of the
+  central inventory is a resource description: its fields and their types, the required fields, its
+  reference fields, its tenant binding, the token roles that read and write it, its operations, its
+  filters, its validation rules, and its extensions
+  ([API-versioned-rest-management §13](../../adr/API-versioned-rest-management.md)). The tenant
+  binding is one of three: own tenant, through a parent, or shared and read-only for tenants, the
+  last only for the reference data and the shared lifecycles and environments
+  ([API-versioned-rest-management §14](../../adr/API-versioned-rest-management.md),
+  [API-versioned-rest-management §15](../../adr/API-versioned-rest-management.md)). One generic
+  core derives from it list with filter and paging, get, create, update, and delete, the tenant
+  check, the role check, and the OpenAPI document
+  ([API-versioned-rest-management §19](../../adr/API-versioned-rest-management.md)). It derives the
+  rules of references for every type: a reference names an object of the token's tenant or a
+  shared one, a create takes the token's tenant, an update changes neither tenant nor parent, an
+  object of another tenant answers as a missing one, and a list counts only the token's objects
+  ([API-versioned-rest-management §17](../../adr/API-versioned-rest-management.md)). A new type is
+  a description plus tests, and the router's routes are exactly those the registry derives plus
+  those of the special operations
+  ([API-versioned-rest-management §20](../../adr/API-versioned-rest-management.md)). The names in a
+  description are the interface's own, never the PHP hub's tables or columns.
+- **Extensions.** A description may declare write-only fields, which the hub seals before it stores
+  them, and the distribution hook
+  ([API-versioned-rest-management §21](../../adr/API-versioned-rest-management.md)). Credentials
+  and targets are resource types with these extensions, so the isolation tests over the registry
+  cover them.
+- **Special operations.** Only where more happens than storing and no extension serves
+  ([API-versioned-rest-management §23](../../adr/API-versioned-rest-management.md)): measurements
+  and the Grafana endpoints of measurements, which read time series; and calls to edge nodes, typed
+  actions over the hub link that replace `snmp.*`. Each uses the core's tenant check and role check.
+- **Coverage table.** One row per table of the central schema, stating whether the module reads it,
+  writes it, or never reaches it, the resource type or special operation that serves each access,
+  and the type's tenant binding; and single rows for the special operations, the methods of the
+  module's JSON API, its Grafana endpoints, and its calls of the compat RPC
+  ([API-versioned-rest-management §8](../../adr/API-versioned-rest-management.md)). Each of the 39
+  tables is served by a resource type or a special operation, is never reached by the module with
+  the reason, or is a named gap the maintainer accepted
+  ([API-versioned-rest-management §9](../../adr/API-versioned-rest-management.md)). Each access
+  across tenants is a gap of the class the maintainer accepted on 2026-12-01; one that manages
+  tenants or tokens names the hub's command
+  ([API-versioned-rest-management §10](../../adr/API-versioned-rest-management.md)). The test of
+  the table asserts it, and checks each binding against the tenant column and the parent column of
+  its table. The calls `inventory.shipConfig*` are a gap, accepted on 2026-12-01: the hub starts the
+  distribution itself after each write that changes what an edge node receives. The table is test
+  data beside the compatibility contract, not code of the REST adapter. Until the REST ticket that
+  builds a type or an operation lands, the table names that ticket for it
+  ([API-versioned-rest-management §12](../../adr/API-versioned-rest-management.md)); the port of
+  the module itself is not part of this plan.
 - **Icinga ingest.** A receiver reads the performance data spool, and another follows the event
   stream of the Icinga API. Both write to a metric store of the hub through the shared RRD adapter.
   An optional export writes the measurements to ClickHouse over HTTP.
@@ -269,7 +348,7 @@ The defects of the PHP hub listed under *Problem* are not copied.
   records its process, refreshes the record every 3 seconds, removes stopped records and those not
   refreshed for a minute, and refuses to start while another fresh record exists. The PHP hub of
   the analysed commit checks nothing, so the switch and the runbook stop the PHP hub first and
-  check its record.
+  check its record. A hub in MySQL mode starts no REST interface.
 - **Icinga Web 2 in MySQL mode.** The hub serves the compat RPC on the local socket. A call that
   names an edge node goes on as a typed operation over the hub link. The calls Icinga Web 2 makes
   after it stores a target start the distribution at once.
@@ -299,13 +378,15 @@ The defects of the PHP hub listed under *Problem* are not copied.
   so that the frontier offers one ticket at a time: 06 names 05, 12 names 11, 23 names 13, 14 names
   25, 16 names 15, 20 names 19, and 26 names 20. The default
   path comes first: the program, the store, the tracer
-  of the hub link with the registration, the change streams, their benchmark, REST of nodes and
-  inventory, REST writes of targets and credentials, the distribution, the calls to edge nodes with
-  REST of measurements, the Icinga ingest, the ClickHouse export, the traps after REST, the rest of
-  the module's interface over REST, and the PKI. The MySQL mode follows: the database and its lock,
-  the change streams, the distribution, and Icinga Web 2 through the local socket. The import, the
-  edge's commands of the followed hub and the acceptance, the shadow operation, and the switch come
-  last.
+  of the hub link with the registration, the change streams, their benchmark, the generic core of
+  REST with nodes and inventory, the writable types of targets and credentials, the
+  distribution, the calls to edge nodes with REST of measurements, the Icinga ingest, the
+  ClickHouse export, the traps after REST, the places, racks, and devices, the discovery, the RRD
+  files, and the reference data, the mapping of the
+  module's JSON API and compat calls, and the PKI. The MySQL mode follows: the database and its
+  lock, the change streams, the distribution, and Icinga Web 2 through the local socket. The
+  import, the edge's commands of the followed hub and the acceptance, the shadow operation, and the
+  switch come last.
 
 ## Testing decisions
 
@@ -383,7 +464,16 @@ the `feat/` branch lands it:
 | DAT-hub-optionally-on-php-mysql | the MySQL mode on the PHP hub's database (ticket 16) |
 
 Asked about ticket 06, the maintainer accepted SEC-rest-tokens-per-tenant on 2026-11-30. Its
-status line flips with ticket 06, as the table says.
+status line flips with ticket 06, as the table says. On 2026-12-01 the maintainer decided that REST
+is built as generic resources plus a few special operations, and API-versioned-rest-management was
+revised in place to say so. On the same day the maintainer decided that the default lifecycles and
+environments are shared and read-only for tenants, and that no access crosses tenants over REST,
+with tenants and tokens managed by the hub's command alone. The maintainer further decided that
+only the hub's administrator creates and changes shared lifecycles and environments, while a token
+of the default tenant creates its own; that the gaps across tenants are accepted as a class; that
+only the hub's command moves a node to another tenant; and that an RRD file without a target as
+its parent belongs to the default tenant. The revision carries all of these. Ticket 06 starts
+after the maintainer has reviewed that revision.
 
 Decisions no ADR in force takes, each needed before the ticket named. For each, the session of
 that ticket proposes it with `propose-adr` before any code. The maintainer reviews it before code

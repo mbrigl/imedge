@@ -49,16 +49,32 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   for Icinga Web 2 and the PHP nodes.
   _Avoid:_ legacy API.
 - **Admin socket** — The Unix socket of a running hub over which the hub's own commands reach it,
-  such as the backup. Only root and the hub's service account may open it. Not the local socket.
+  such as the backup or the management of tenants and tokens. Only root and the hub's service
+  account may open it. Not the local socket.
 - **Compatibility contract** — The recorded requests and responses of the PHP node that the
   compat RPC must reproduce.
-- **Coverage table** — The test data that lists every access of today's Icinga Web 2 module, with
-  the REST operation that replaces it, the ticket that builds it, or a gap the maintainer accepted.
+- **Coverage table** — The test data that maps today's Icinga Web 2 module onto the REST
+  interface: one row per table of the central schema, with whether the module reads or writes it
+  and what serves each access, and single rows for the special operations, the methods of the
+  module's JSON API, its Grafana endpoints, and its calls of the compat RPC. Each row names a
+  resource type, a special operation, why the module never reaches the table, the ticket that
+  builds it, or a gap the maintainer accepted.
 - **Contract case** — One request of the compatibility contract, as Icinga Web 2 sends it, with
   the response the PHP node gave and the places compared by structure instead of exactly.
 - **Contract fixture** — The state a node holds for the compatibility contract to run against
   it: a credential, a device that answers and one that does not, discovery responders, and a
   metric store with RRD files.
+- **Resource type** — An object type of the REST interface, described once by its fields, its
+  reference fields, its tenant binding, the token roles that read and write it, its operations, its
+  filters, its validation rules, and its extensions; one generic core derives its operations and
+  checks from that description.
+- **Tenant binding** — How a resource type ties its objects to a tenant: to their own tenant,
+  through a parent object, or shared and read-only for every tenant.
+- **Distribution hook** — The extension of a resource type by which each committed write of it
+  passes the point that starts the distribution of configuration to the edge nodes.
+- **Special operation** — An operation of the REST interface that does more than storing and that
+  no extension of a resource type serves: measurements and the Grafana endpoints of measurements,
+  and calls to edge nodes.
 - **Routing target** — The node or metric store a call on the local socket or a peer link is
   meant for, named by the `target` member of the request; a node passes a call for another on.
   Not a target in the sense above.
@@ -83,7 +99,12 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   tenants.
   _Avoid:_ customer.
 - **Default tenant** — The one shared tenant of every node, target, credential, and record that
-  names no tenant.
+  names no tenant and is bound to its own tenant. A record bound through a parent takes its
+  parent's tenant instead. An RRD file without a target belongs to the default tenant only where
+  the hub records it so
+  ([API-versioned-rest-management §14](adr/API-versioned-rest-management.md)). The shared
+  lifecycles and environments (the defaults and those the hub's administrator creates with the
+  hub's command) and the reference data belong to no tenant and are shared with every tenant.
 - **Scenario** — A definition of what to collect: a source, a mapping, and a destination.
   _Avoid:_ poll task.
 - **Scenario definition** — The data file under `scenarios/` that defines one scenario; the

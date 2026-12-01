@@ -28,10 +28,12 @@ hub, or when another hub instance writes the database.
   hub, moves its SQLite file aside, and puts the new file in its place
   (DAT-central-store-own-schema §9, §12). The command then starts the Rust hub.
 
-In both modes the switch keeps the shadow hub's token file of
+In SQLite mode the switch keeps the shadow hub's token file of
 `docs/plan/hub/06-rest-tokens-nodes-and-inventory.md`. It lies apart from the database, and the
 import keeps the UUID of each tenant, so each token still names its tenant. Integrators thus need
-no new token. After the switch the Rust hub writes the PHP hub's RRD files, as
+no new token. A hub in MySQL mode serves no REST and needs no token file
+([API-versioned-rest-management §26](../../adr/API-versioned-rest-management.md)). After the
+switch the Rust hub writes the PHP hub's RRD files, as
 `docs/plan/hub/10-icinga-performance-data-into-rrd.md` says, since they hold the production history.
 The shadow hub's own RRD files and its moved database serve no rollback. The runbook removes them at
 the acceptance.

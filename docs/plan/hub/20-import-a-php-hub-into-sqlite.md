@@ -25,6 +25,26 @@ credential with the key of
 database that already holds inventory, and it never writes to the PHP hub's database, so that a
 rollback finds it unchanged (DAT-central-store-own-schema, clauses 9 to 12).
 
+The PHP hub leaves the tenant of several kinds of objects empty, and the import carries the
+distinctions the hub's own schema makes:
+
+- **lifecycles and environments:** the import marks the five default lifecycles and the three
+  default environments, known by their fixed UUIDs in `schema/php-hub/central-schema.md`, as
+  shared. It gives every other lifecycle or environment without a tenant to the default tenant,
+  not shared, the way `docs/plan/hub/07-rest-writes-targets-and-credentials.md` records
+  ([API-versioned-rest-management §15](../../adr/API-versioned-rest-management.md));
+- **RRD files:** the import records the tenant of each RRD file whose target exists: the tenant
+  of that target. A file whose subject names no target at the import may be one of a deleted
+  target. So the import records the default tenant for it only where the hub shows it never had a
+  target, the way `docs/plan/hub/10-icinga-performance-data-into-rrd.md` records, and no tenant
+  otherwise. No token reaches a file without a recorded tenant
+  ([API-versioned-rest-management §14](../../adr/API-versioned-rest-management.md));
+- **other objects without a tenant**, such as vendors, models, addresses, and nodes, belong to the
+  default tenant. An object of a tenant that references one of them keeps the reference, but a
+  token of that tenant cannot write the reference again
+  ([API-versioned-rest-management §17](../../adr/API-versioned-rest-management.md)). The import
+  counts such references; the stop below hands them to the maintainer.
+
 ## Acceptance criteria
 
 - [ ] Given a MySQL database of a PHP hub, when it is imported, then the SQLite database holds the
@@ -45,12 +65,25 @@ rollback finds it unchanged (DAT-central-store-own-schema, clauses 9 to 12).
       only its own targets and the credentials they use.
 - [ ] Given an imported database and the same streams, when a PHP hub and the Rust hub in SQLite
       mode ingest them, then both databases hold the same inventory records.
+- [ ] Given a PHP hub's database with the five default lifecycles, the three default
+      environments, and a further lifecycle and environment without a tenant, when it is imported,
+      then a token of every tenant reads the defaults as shared, and only a token of the default
+      tenant reaches the further two.
+- [ ] Given a PHP hub's database with an RRD file of a deleted target of a tenant and one of an
+      Icinga host that never matched a target, when it is imported, then the first has no recorded
+      tenant and no token reaches it, and the second belongs to the default tenant alone.
+- [ ] Given a PHP hub's database with an object of a tenant that references an object without a
+      tenant, other than a shared lifecycle or environment or the reference data, when it is
+      imported, then the import reports the number of such references per table.
 
 ## Read first
 
 - Touches: the SQLite adapter's crate, the MySQL adapter's crate (as the import's source),
   `crates/imedge-hub/`, `crates/imedge-app/`, `crates/imedge-contract-tests/hub-rows.py`,
   `docs/ARCHITECTURE.md`, `README.md`
+- [API-versioned-rest-management §14](../../adr/API-versioned-rest-management.md),
+  [API-versioned-rest-management §15](../../adr/API-versioned-rest-management.md), and
+  [API-versioned-rest-management §17](../../adr/API-versioned-rest-management.md).
 - DAT-central-store-own-schema (clauses 9 to 12 and its *Enforcement*),
   DAT-hub-optionally-on-php-mysql §1, OPS-crates-chosen-per-port §4 and §10, the ADR on the key of
   `docs/plan/hub/07-rest-writes-targets-and-credentials.md`.
@@ -82,6 +115,12 @@ unattended under [OPS-claude-code-human-merges](../../adr/OPS-claude-code-human-
   composition crate and `docs/ARCHITECTURE.md` with every ticket of this plan.
 - A wrong result shows as a difference between the imported and the source inventory, a secret
   found in the file, or a changed source database. The criteria prove it right.
+- Stop when the MariaDB database of the Dev Container, or a fixture of a PHP hub's database the
+  maintainer provides, holds an object of a tenant that references an object without a tenant,
+  other than the reference data and the shared lifecycles and environments: a device model of a
+  tenant that names a vendor without a tenant, or a target of a tenant on a node without a tenant,
+  for example. The session hands the case with the count found per table to the maintainer. It
+  makes no such object shared and moves none to a tenant itself.
 - Stop when an entity of the source has no place in the SQLite schema, or when
   `scripts/check-all.sh` stays red three times for the same cause; then leave the state here and
   hand off.
