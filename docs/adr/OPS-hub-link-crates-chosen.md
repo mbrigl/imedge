@@ -1,6 +1,6 @@
 # OPS-hub-link-crates-chosen: The hub link has crates chosen of its own
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, their dependencies, and deny.toml
