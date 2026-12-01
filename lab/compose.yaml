@@ -1,0 +1,103 @@
+# The IMEdge lab: the PHP IMEdge hub and one PHP edge node, joined by a peer link, shown in Icinga
+# Web 2 with the IMEdge module. No Rust in it. See lab/README.md.
+#
+#   podman compose -f lab/compose.yaml up -d --build      (or: docker compose ...)
+#   http://127.0.0.1:8080/  ->  admin / admin
+
+name: imedge-lab
+
+x-db-env: &db-env
+  DB_HOST: db
+  DB_USER: imedge
+  DB_PASSWORD: ${LAB_DB_PASSWORD:-imedge-lab}
+
+services:
+  db:
+    image: docker.io/library/mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: ${LAB_DB_ROOT_PASSWORD:-imedge-lab-root}
+      MARIADB_DATABASE: imedge
+      MARIADB_USER: imedge
+      MARIADB_PASSWORD: ${LAB_DB_PASSWORD:-imedge-lab}
+    volumes:
+      - db:/var/lib/mysql
+      - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro,z
+    networks: [lab]
+
+  hub:
+    build:
+      context: ./imedge
+      dockerfile: Containerfile
+      additional_contexts:
+        bench: ../bench
+    image: localhost/imedge-lab/imedge-php:latest
+    hostname: hub
+    environment:
+      <<: *db-env
+      IMEDGE_ROLE: hub
+      HUB_LISTEN: 0.0.0.0:5661
+    volumes:
+      - hub-home:/var/lib/imedge
+      - hub-run:/run/imedge
+    depends_on: [db]
+    networks: [lab]
+
+  edge:
+    image: localhost/imedge-lab/imedge-php:latest
+    hostname: edge-1
+    environment:
+      <<: *db-env
+      IMEDGE_ROLE: edge
+      HUB_ADDRESS: hub:5661
+      HUB_SOCKET: /run/imedge-hub/node.sock
+      # The simulated device below; empty for none.
+      LAB_DEMO_TARGET: ${LAB_DEMO_TARGET-10.89.66.161}
+    volumes:
+      - edge-home:/var/lib/imedge
+      # The hub's control socket, through which the edge node has the hub's CA sign its
+      # certificate on its first start. A shortcut of the lab; see lab/README.md.
+      - hub-run:/run/imedge-hub
+    depends_on: [hub]
+    networks: [lab]
+
+  icingaweb2:
+    build:
+      context: ./icingaweb2
+      dockerfile: Containerfile
+    image: localhost/imedge-lab/icingaweb2:latest
+    environment:
+      <<: *db-env
+      ICINGAWEB_ADMIN: admin
+      ICINGAWEB_ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-admin}
+    volumes:
+      # The module talks to the hub's control socket /run/imedge/node.sock.
+      - hub-run:/run/imedge
+    ports:
+      - 127.0.0.1:${LAB_HTTP_PORT:-8080}:80
+    depends_on: [db, hub]
+    networks: [lab]
+
+  snmpsim:
+    build:
+      context: ./snmpsim
+      dockerfile: Containerfile
+      additional_contexts:
+        bench: ../bench
+    image: localhost/imedge-lab/snmpsim:latest
+    networks:
+      lab:
+        ipv4_address: 10.89.66.161
+
+# Podman counts the subnets of new networks up from 10.89.0.0/24; if 10.89.66.0/24 is taken on the
+# host, change it here and in the addresses above.
+networks:
+  lab:
+    ipam:
+      config:
+        - subnet: 10.89.66.0/24
+
+volumes:
+  db:
+  hub-home:
+  hub-run:
+  edge-home:

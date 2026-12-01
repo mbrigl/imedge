@@ -1,0 +1,51 @@
+# Icinga Web 2 with the IMEdge module, served by Apache with mod_php, for the lab
+# (lab/README.md). The releases and their SHA-256 are those bench/icingaweb2.sh pins.
+
+FROM docker.io/library/debian:trixie-slim
+
+RUN apt-get update -q \
+  && apt-get install -y -q --no-install-recommends \
+    ca-certificates curl unzip composer libarchive-tools mariadb-client \
+    apache2 libapache2-mod-php \
+    php-cli php-curl php-gd php-gmp php-intl php-mbstring php-mysql php-xml php-zip \
+  && rm -rf /var/lib/apt/lists/*
+
+ARG ICINGAWEB2=https://github.com/Icinga/icingaweb2/archive/refs/tags/v2.13.2.tar.gz
+ARG ICINGAWEB2_SHA256=647a7cf164e78c6418faa3d6a01823b475b1b355fa61f1e70fe4df07853eb6b9
+ARG IPL=https://github.com/Icinga/icinga-php-library/archive/refs/tags/v0.19.3.tar.gz
+ARG IPL_SHA256=c85b6d41d4654e6e963cd688d682e22cdb00ffddbe2f2bafbb7f03c29ec89ae4
+ARG THIRDPARTY=https://github.com/Icinga/icinga-php-thirdparty/archive/refs/tags/v0.15.4.tar.gz
+ARG THIRDPARTY_SHA256=3601071920347d5c50b81ec373dff984929adc700fa87be020c6f9dd3af43d9e
+ARG INCUBATOR=https://github.com/Icinga/icingaweb2-module-incubator/archive/refs/tags/v0.23.0.tar.gz
+ARG INCUBATOR_SHA256=3180e0e6af0d32d5c1478f36a011afcdc1d1540fd2c784fed1c4584f4058f603
+ARG IMEDGE_MODULE=https://github.com/im-edge/icingaweb2-module-imedge/releases/download/v0.20.0-rc8/icingaweb2-module-imedge-0.20.0+rc8-1.noarch.rpm
+ARG IMEDGE_MODULE_SHA256=ddd4553c39fed39f0fe4bb07435f7935c861301fdeb8c8b00a14a0cb4b57c5d0
+
+RUN set -e; \
+  fetch() { curl -fsSL -o "$1" "$2"; echo "$3  $1" | sha256sum --check --quiet; }; \
+  unpack() { mkdir -p "$2"; tar -xzf "$1" -C "$2" --strip-components=1; rm "$1"; }; \
+  fetch /tmp/iw2.tgz "$ICINGAWEB2" "$ICINGAWEB2_SHA256"; unpack /tmp/iw2.tgz /usr/share/icingaweb2; \
+  fetch /tmp/ipl.tgz "$IPL" "$IPL_SHA256"; unpack /tmp/ipl.tgz /usr/share/icinga-php/ipl; \
+  fetch /tmp/tp.tgz "$THIRDPARTY" "$THIRDPARTY_SHA256"; unpack /tmp/tp.tgz /usr/share/icinga-php/vendor; \
+  fetch /tmp/inc.tgz "$INCUBATOR" "$INCUBATOR_SHA256"; \
+  unpack /tmp/inc.tgz /usr/share/icingaweb2-modules/incubator; \
+  composer install --no-dev --no-interaction --no-scripts --no-plugins --quiet \
+    --working-dir=/usr/share/icingaweb2-modules/incubator; \
+  fetch /tmp/imedge.rpm "$IMEDGE_MODULE" "$IMEDGE_MODULE_SHA256"; \
+  mkdir /tmp/rpm; bsdtar -xf /tmp/imedge.rpm -C /tmp/rpm; \
+  mv /tmp/rpm/usr/share/icingaweb2/modules/imedge /usr/share/icingaweb2-modules/imedge; \
+  rm -rf /tmp/rpm /tmp/imedge.rpm
+
+# The module talks to the hub's control socket /run/imedge/node.sock, which the hub's group
+# imedge (GID 5660, lab/imedge/Containerfile) shares with the web server.
+RUN groupadd -g 5660 imedge \
+  && usermod -a -G imedge www-data \
+  && install -d -o www-data -g www-data /var/lib/icingaweb2 /var/log/icingaweb2 \
+  && a2enmod rewrite \
+  && a2dissite 000-default
+
+COPY stop-loop.php /usr/local/lib/icingaweb2/stop-loop.php
+COPY apache.conf /etc/apache2/sites-enabled/icingaweb2.conf
+COPY entrypoint.sh /usr/local/lib/icingaweb2/entrypoint.sh
+EXPOSE 80
+ENTRYPOINT ["/usr/local/lib/icingaweb2/entrypoint.sh"]
