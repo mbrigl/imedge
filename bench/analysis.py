@@ -61,6 +61,14 @@ INFORMATIVE_NOTE = ("informative: 300 probes in whole ms at 1,000 targets; p99 s
 # The number of targets a step of the ramp rounds to.
 STEP_GRAIN = 50
 
+# The bounds of the hub's scale (Q-6), as the harness judges the metric store of an edge node: a
+# node whose stored position lags more than HUB_LAG_AT_MOST_S behind the newest change it pushed
+# does not hold the load, and the hub holds it only if, once the load stops, every node's lag
+# falls to HUB_DRAINED_S or less within HUB_DRAIN_WITHIN_S.
+HUB_LAG_AT_MOST_S = 10
+HUB_DRAINED_S = 2
+HUB_DRAIN_WITHIN_S = 60
+
 
 def _round(targets, grain):
     return max(grain, int(round(targets / grain)) * grain)
@@ -336,13 +344,41 @@ def is_informative(key):
 
 
 def missing_figures(report):
-    """The keys of Q-1 figures a report lacks a value or a limit for."""
+    """The keys of Q-1 figures a report lacks a value or a limit for; of a report that lists the
+    figures it measured, such as one of the ingest alone or of the Rust hub, among those."""
     missing = []
+    measured = report.get("measured")
     for figure in FIGURES:
+        if measured is not None and figure["key"] not in measured:
+            continue
         entry = report.get("figures", {}).get(figure["key"])
         if not entry or entry.get("value") is None or entry.get("limited_by") not in LIMITS:
             missing.append(figure["key"])
     return missing
+
+
+def hub_scale(load):
+    """Whether the hub held the load of Q-6, from the report of its change sources: (held,
+    evidence) as a dict. It holds when no node's lag exceeded HUB_LAG_AT_MOST_S while the load
+    ran, every node's lag fell to HUB_DRAINED_S or less within HUB_DRAIN_WITHIN_S of its end, and
+    the hub confirms each node's position as the newest change the node pushed."""
+    reasons = []
+    lag, drain = load.get("lag_max_s"), load.get("drain_s")
+    if lag is None or lag > HUB_LAG_AT_MOST_S:
+        reasons.append(f"a node lagged {_fmt(lag)} s, more than {HUB_LAG_AT_MOST_S} s "
+                       f"({load.get('lag_max_node')})")
+    if drain is None or drain > HUB_DRAIN_WITHIN_S:
+        reasons.append(f"the lag fell to {HUB_DRAINED_S} s or less only after {_fmt(drain)} s, "
+                       f"not within {HUB_DRAIN_WITHIN_S} s")
+    unconfirmed = load.get("unconfirmed")
+    if unconfirmed is None or unconfirmed:
+        reasons.append(f"the hub does not confirm the newest position of "
+                       f"{'every node' if unconfirmed is None else len(unconfirmed)} nodes")
+    measured = (f"{load.get('nodes')} nodes pushed {load.get('pushed')} changes in "
+                f"{_fmt(load.get('seconds'))} s at {_fmt(load.get('rate'))} changes/s; the "
+                f"highest lag {_fmt(lag)} s, drained to {HUB_DRAINED_S} s in {_fmt(drain)} s")
+    return {"held": not reasons, "lag_max_s": lag, "drain_s": drain,
+            "evidence": "; ".join([measured, *reasons])}
 
 
 def _fmt(value):
@@ -361,8 +397,9 @@ def _files(step):
 
 def render_markdown(report):
     """The report as Markdown, for a human to read beside the JSON."""
-    title = ("The Rust node under the load of the baseline" if report.get("node") == "rust"
-             else "Baseline of the PHP node")
+    title = {"rust": "The Rust node under the load of the baseline",
+             "hub": "The Rust hub under the backlog of the baseline"}.get(
+        report.get("node"), "Baseline of the PHP node")
     lines = [f"# {title}", ""]
     hw = report.get("hardware", {})
     if "other_load_max_cores" in report:
@@ -395,12 +432,22 @@ def render_markdown(report):
                   f"per second during the warm-up, {warmup.get('files_per_target')} per target "
                   f"of {warmup.get('file_mib', 0):.1f} MiB each; "
                   f"{warmup.get('incomplete', 0)} targets ended without all their files."]
+    if report.get("node") == "hub":
+        writer = (report.get("settings") or {}).get("writer") or {}
+        scale = report.get("scale") or {}
+        lines += ["", f"The hub's writing connection: journal_mode={writer.get('journal_mode')} "
+                  f"synchronous={writer.get('synchronous')}.", "",
+                  f"Scale of Q-6: {'held' if scale.get('held') else 'NOT held'}; "
+                  f"{scale.get('evidence')}."]
     shares = report.get("resolution") or {}
     shown = ", ".join(f"{key} {share:.1%}" for key, share in sorted(shares.items())
                       if share is not None)
     if shown:
         lines += ["", f"Resolution of the capacity search: {shown} (the first failed load lies "
                   "that far above the reported one)."]
+    if report.get("node") == "hub":
+        # The hub runs no scenarios and no ramp.
+        return _tail(lines, report)
     lines += ["", "## Scenarios and their data", "", "| Scenario | Data |", "| --- | --- |"]
     for name, origin in sorted(report.get("scenario_origins", {}).items()):
         lines.append(f"| {name} | {origin} |")
@@ -415,6 +462,11 @@ def render_markdown(report):
             f"{_fmt(step['latency_p50_ms'])} | {_fmt(step['latency_p99_ms'])} | "
             f"{step['failures']} | {_files(step)} | {'yes' if step['saturated'] else 'no'} | "
             f"{step['limited_by']} |")
+    return _tail(lines, report)
+
+
+def _tail(lines, report):
+    """The software and the notes after the lines of a report, as one text."""
     lines += ["", "## Software", "", "```", json.dumps(report.get("software", {}), indent=2),
               "```", ""]
     for note in report.get("notes", []):

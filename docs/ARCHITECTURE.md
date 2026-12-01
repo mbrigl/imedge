@@ -723,7 +723,17 @@ golden path and the test pattern an agent copies from are named here.
   (polls, drops, the queue), and it measures no discovery, ingest, scenario latency, or
   end-to-end latency, which the Rust node does not offer yet. `baseline.py versus <php> <rust>`
   sets a PHP run and a Rust run of one quiet window side by side and decides the figures a ticket
-  holds the Rust node to; so far stored measurements per second. `bench/icingaweb2.sh` stands up
+  holds the Rust node to; so far stored measurements per second. With `--node hub` it drives the
+  Rust hub of `--hub-binary` in SQLite mode as it ships, its writing connection's settings read
+  from the hub's log and recorded with the figure: the backlog of `measure_ingest`, the health of
+  1,000 synthetic targets, reaches the hub as the change stream of one node over the hub link,
+  and the figure counts from the hub's first read to its read from the last change, which it
+  sends only once that change committed; then 100 nodes push 1,000 changes per second for ten
+  minutes, and `analysis.hub_scale` decides Q-6 from their lag (at most 10 s) and drain (to 2 s
+  within 60 s). The nodes are the change sources of `imedge-hub-load`, with certificates the
+  harness issues with openssl, and `imedge-hub stream` confirms each node's position. `--only
+  ingest` measures the PHP node's ingest alone, so that `versus` sets it beside the hub's in one
+  window and decides changes per second in the central database. `bench/icingaweb2.sh` stands up
   Icinga Web 2 with the IMEdge module in the Dev Container beside the PHP hub of `php-mesh.py`,
   with third-party code under `.scratch/` only, for the manual checks of the runbook's step 3.
   It measures at the boundaries the Rust node shares (rrdcached, the central database, the
@@ -738,6 +748,12 @@ golden path and the test pattern an agent copies from are named here.
     fails only if both measurements failed. This biases a capacity upward, by up to one bisection
     step, at most about 3 percent once the bracket is narrow. The same rule on both nodes cancels
     the bias.
+- **`imedge-hub-load`** — the change sources of the hub's benchmark: a library and the program
+  `imedge-hub-load`, a tool apart from the hexagon like `imedge-contract-tests`, on `imedge-link`
+  and `imedge-domain` and no adapter. Each source plays an edge node over the hub link with a
+  certificate of the run's CA and answers the hub's reads of its change stream from memory;
+  `backlog` times a backlog through the hub, and `load` samples each node's lag under a rate.
+  `crates/imedge-hub/tests/load.rs` links them to the hub's program.
 - **`imedge-contract-tests`** — the compatibility contract of the local socket as a suite that runs
   against any socket ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)).
   `cases/methods.json` lists the 35 methods Icinga Web 2 calls, four of them composed at run time,

@@ -897,5 +897,122 @@ class RustNode(unittest.TestCase):
         self.assertEqual(written["aborted"], "TimeoutError: timed out")
 
 
+# The report of imedge-hub-load for the load of Q-6, as a run of it wrote one, trimmed.
+RECORDED_LOAD = {
+    "nodes": 100, "rate": 1000.0, "pushed": 600000, "seconds": 600.0, "lag_max_s": 1.21,
+    "lag_max_node": "0b5e4f2a-0000-4000-8000-000000000001", "drained_below_s": 2.0,
+    "drain_s": 0.05, "unconfirmed": [],
+    "positions": [{"node": "0b5e4f2a-0000-4000-8000-000000000001",
+                   "stored": "1764633600000-3", "newest": "1764633600000-3"}],
+}
+
+
+class RustHub(unittest.TestCase):
+    """Ticket 05 of the hub: the Rust hub's changes per second against the PHP node's (Q-1), and
+    its scale of 100 nodes at 1,000 changes per second (Q-6), decided from recorded runs.
+
+    Verifies: Q-1, Q-6
+    """
+
+    def hub_report(self, changes, boot="b", load=0.1, scale=None):
+        return {"node": "hub", "hardware": {"boot_id": boot, "kernel": "k"},
+                "other_load_max_cores": load, "measured": ["central_db_changes_per_s"],
+                "settings": {"writer": {"journal_mode": "wal", "synchronous": "FULL"}},
+                "scale": scale or analysis.hub_scale(RECORDED_LOAD),
+                "figures": {"central_db_changes_per_s": {
+                    "value": changes, "limited_by": "not saturated", "evidence": "e"}}}
+
+    def php_report(self, changes):
+        report = full_report(100.0)
+        report["figures"]["central_db_changes_per_s"]["value"] = changes
+        report["hardware"] = {"boot_id": "b", "kernel": "k"}
+        report["other_load_max_cores"] = 0.1
+        return report
+
+    def test_the_hub_meets_the_baseline_when_it_stores_at_least_as_many_changes(self):
+        status, text = RustNode.versus(self, self.php_report(19169.1), self.hub_report(25000.0))
+        self.assertEqual(status, 0, text)
+        self.assertIn("# PHP node versus Rust hub", text)
+        self.assertIn("| central_db_changes_per_s | 19,169.1 | 25,000.0 | 1.30 |", text)
+        self.assertIn("| stored_measurements_per_s | 100.0 | n/a | n/a | cpu / None | not judged "
+                      "by ticket 05 of the hub |", text)
+        self.assertIn("synchronous': 'FULL'", text)
+        self.assertIn("scale of Q-6: held", text)
+        status, text = RustNode.versus(self, self.php_report(19169.1), self.hub_report(19000.0))
+        self.assertEqual(status, 1)
+        self.assertIn("| central_db_changes_per_s | 19,169.1 | 19,000.0 | 0.99 | cpu "
+                      "/ not saturated | NOT met |", text)
+
+    def test_the_rust_node_is_still_held_to_its_stored_measurements(self):
+        status, text = RustNode.versus(self, self.php_report(19169.1),
+                                       RustNode.report(self, 3100.0))
+        self.assertEqual(status, 0, text)
+        self.assertIn("| central_db_changes_per_s | 19,169.1 | 100.0 | 0.01 | cpu / cpu | not "
+                      "judged by ticket 13 |", text)
+
+    def test_a_hub_run_of_another_boot_or_a_loud_window_decides_nothing(self):
+        php = self.php_report(1.0)
+        self.assertEqual(RustNode.versus(self, php, self.hub_report(2.0, boot="c"))[0], 1)
+        self.assertEqual(RustNode.versus(self, php, self.hub_report(2.0, load=3.0))[0], 1)
+
+    def test_an_aborted_hub_run_decides_nothing(self):
+        # The run of 2026-12-01 aborted in its load after measuring the backlog; versus met it.
+        aborted = dict(self.hub_report(44798.3), aborted="RuntimeError: the sources failed")
+        status, text = RustNode.versus(self, self.php_report(21894.2), aborted)
+        self.assertEqual(status, 1)
+        self.assertIn("Rust run aborted: RuntimeError: the sources failed; the comparison "
+                      "decides nothing.", text)
+
+    def test_the_recorded_load_holds_the_scale(self):
+        scale = analysis.hub_scale(RECORDED_LOAD)
+        self.assertTrue(scale["held"], scale)
+        self.assertIn("100 nodes pushed 600000 changes", scale["evidence"])
+
+    def test_a_lag_beyond_10_s_a_slow_drain_or_an_unconfirmed_position_fails_the_scale(self):
+        for change, why in ((dict(lag_max_s=10.5), "more than 10 s"),
+                            (dict(lag_max_s=None), "more than 10 s"),
+                            (dict(drain_s=61.0), "not within 60 s"),
+                            (dict(drain_s=None), "not within 60 s"),
+                            (dict(unconfirmed=[{"node": "n"}]), "does not confirm"),
+                            (dict(unconfirmed=None), "does not confirm")):
+            scale = analysis.hub_scale(dict(RECORDED_LOAD, **change))
+            self.assertFalse(scale["held"], change)
+            self.assertIn(why, scale["evidence"])
+        self.assertTrue(analysis.hub_scale(dict(RECORDED_LOAD, lag_max_s=10.0,
+                                                drain_s=60.0))["held"], "the bounds hold")
+
+    def test_a_report_of_the_ingest_alone_misses_only_what_it_measured(self):
+        report = self.hub_report(25000.0)
+        self.assertEqual(analysis.missing_figures(report), [])
+        report["figures"]["central_db_changes_per_s"]["value"] = None
+        self.assertEqual(analysis.missing_figures(report), ["central_db_changes_per_s"])
+        self.assertIn("central_db_changes_per_s", analysis.missing_figures(full_report() | {
+            "figures": {}}))
+
+    def test_the_markdown_names_the_writer_and_the_scale(self):
+        text = analysis.render_markdown(self.hub_report(25000.0))
+        self.assertIn("# The Rust hub under the backlog of the baseline", text)
+        self.assertIn("journal_mode=wal synchronous=FULL", text)
+        self.assertIn("Scale of Q-6: held", text)
+        self.assertNotIn("Steps of the ramp", text)
+
+    def test_the_figure_of_the_hub_says_how_it_was_measured(self):
+        ingest = {"changes": 200000, "drained": 200000, "seconds": 8.0, "changes_per_s": 25000.0,
+                  "hub_position": "1-200000", "limited_by": "not saturated", "evidence": "x"}
+        figure = baseline.ingest_figure(ingest, "hub")
+        self.assertEqual(figure["value"], 25000.0)
+        self.assertIn("over the hub link stored in 8.0 s from the hub's first read",
+                      figure["evidence"])
+        self.assertIn("after the push", baseline.ingest_figure(ingest)["evidence"])
+
+    def test_the_options_of_the_hub_and_of_the_ingest_alone(self):
+        args = baseline.build_parser().parse_args(["run", "--node", "hub", "--hub-nodes", "3"])
+        self.assertEqual((args.node, args.hub_nodes, args.hub_rate, args.hub_seconds),
+                         ("hub", 3, 1000.0, 600))
+        self.assertTrue(args.load_binary.endswith("imedge-hub-load"))
+        self.assertEqual(baseline.build_parser().parse_args(["run", "--only", "ingest"]).only,
+                         "ingest")
+
+
 if __name__ == "__main__":
     unittest.main()

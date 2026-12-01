@@ -94,8 +94,8 @@ impl Setup {
         String::from_utf8_lossy(&buf[..n]).into_owned()
     }
 
-    /// Stops the hub with SIGTERM and waits until it has exited.
-    fn stop(&self, child: Running) {
+    /// Stops the hub with SIGTERM, waits until it has exited, and returns its log.
+    fn stop(&self, child: Running) -> String {
         let kill = Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
             .status()
@@ -103,11 +103,9 @@ impl Setup {
         assert!(kill.success());
         assert_eq!(self.receive(), "STOPPING=1\n");
         let output = child.into_child().wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let log = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{log}");
+        log
     }
 
     fn back_up(&self, directory: &Path) -> Output {
@@ -152,7 +150,13 @@ fn the_hub_creates_its_database_on_the_first_start_and_reports_ready() {
     assert!(setup.state().join(format!("{DATABASE}-wal")).is_file());
     assert_eq!(mode(&setup.state()), 0o700);
     assert_eq!(mode(&setup.database()), 0o600);
-    setup.stop(hub);
+    let log = setup.stop(hub);
+    // The benchmark records these settings with its figure of the changes per second (ticket 05
+    // of the hub).
+    assert!(
+        log.contains("writes with journal_mode=wal synchronous=FULL"),
+        "{log}"
+    );
     assert_eq!(nodes_of_copy(&setup.state()), [format!("{HUB} hub-01")]);
 }
 

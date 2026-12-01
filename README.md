@@ -83,8 +83,10 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 - **Benchmark:** `scripts/bench-baseline.sh` measures the baseline of the PHP node, every figure of
   Q-1, inside the Dev Container: two runs back to back on one boot of the host, compared figure by
   figure, in about 3–4 hours and with about 930 GiB free under `/var/tmp`.
-  `--compare <report>` holds the last run against an earlier report of the same boot. It runs on
-  instruction only, not in `scripts/check-all.sh`
+  `--compare <report>` holds the last run against an earlier report of the same boot. With
+  `--node hub` it measures the Rust hub's changes per second and its scale of 100 edge nodes
+  instead, against a run of the PHP node's ingest alone (`--only ingest`), in about 15 minutes. It
+  runs on instruction only, not in `scripts/check-all.sh`
 
 ## Usage
 

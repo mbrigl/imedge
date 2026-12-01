@@ -1414,6 +1414,276 @@ def pipeline(redis, commands):
     return [redis._reply() for _ in commands]  # noqa: SLF001
 
 
+# --- the Rust hub -----------------------------------------------------------------------------
+
+# The hub of the benchmark, and the DNS name of its certificate under which the change sources of
+# `imedge-hub-load` check it.
+HUB_UUID = "3c0f6a52-81d4-4b7e-9f2a-6d5e4c3b2a19"
+HUB_NAME = "imedge-hub"
+# The line in which the hub names the settings of its writing connection.
+HUB_WRITER = re.compile(r"writes with journal_mode=(\S+) synchronous=(\S+)")
+# The answer of `imedge-hub stream <node>`.
+HUB_STREAM = re.compile(r"written up to (\d+-\d+), (flowing|stopped: .*)$")
+
+
+def openssl(*args):
+    result = subprocess.run(["openssl", *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"openssl {args[0]} failed: {result.stderr.strip()}")
+
+
+def hub_pki(directory, nodes):
+    """A CA of the run with openssl, a certificate of the hub with its UUID and HUB_NAME, and one
+    for each node UUID of `nodes`, each with its P-256 key: the layout `imedge-hub-load` reads,
+    ca.pem and nodes/<uuid>.pem and .key. The hub requires the node UUID as the URI of a
+    certificate (SEC-mtls-node-identity-roles §2)."""
+    os.makedirs(os.path.join(directory, "nodes"))
+    config = os.path.join(directory, "openssl.cnf")
+    with open(config, "w", encoding="ascii") as handle:
+        handle.write("[req]\ndistinguished_name = dn\n[dn]\n"
+                     "[ca]\nbasicConstraints = critical,CA:TRUE\n"
+                     "keyUsage = critical,keyCertSign\nsubjectKeyIdentifier = hash\n")
+    ca, ca_key = os.path.join(directory, "ca.pem"), os.path.join(directory, "ca.key")
+    curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc"]
+    openssl("req", "-x509", *curve, "-keyout", ca_key, "-out", ca, "-days", "7",
+            "-subj", "/CN=imedge benchmark CA", "-config", config, "-extensions", "ca")
+
+    def issue(stem, node, dns=None):
+        names = f"URI:urn:uuid:{node}" + (f",DNS:{dns}" if dns else "")
+        extensions = f"{stem}.cnf"
+        with open(extensions, "w", encoding="ascii") as handle:
+            handle.write("[leaf]\nbasicConstraints = critical,CA:FALSE\n"
+                         "keyUsage = critical,digitalSignature\n"
+                         f"extendedKeyUsage = serverAuth,clientAuth\nsubjectAltName = {names}\n")
+        openssl("req", "-new", *curve, "-keyout", f"{stem}.key", "-out", f"{stem}.csr",
+                "-subj", f"/CN={node}", "-config", config)
+        openssl("x509", "-req", "-in", f"{stem}.csr", "-CA", ca, "-CAkey", ca_key,
+                "-set_serial", str(uuid.UUID(node).int >> 64), "-days", "7",
+                "-extfile", extensions, "-extensions", "leaf", "-out", f"{stem}.pem")
+        os.remove(f"{stem}.csr")
+        os.remove(extensions)
+
+    issue(os.path.join(directory, "hub"), HUB_UUID, HUB_NAME)
+    for node in nodes:
+        issue(os.path.join(directory, "nodes", node), node)
+
+
+class HubBench:
+    """The Rust hub of `--hub-binary` in SQLite mode, as it ships, with its hub link on the
+    loopback, and the change sources of `--load-binary`."""
+
+    def __init__(self, args, workdir):
+        self.args = args
+        self.work = workdir
+        self.processes = Processes()
+        self.hub = None
+        self.sources = []
+        self.config = os.path.join(workdir, "hub.toml")
+        self.pki = os.path.join(workdir, "pki")
+        # The node of the backlog first, then the nodes of the load, in the order of their
+        # UUIDs, which is the order imedge-hub-load reads them in.
+        self.nodes = sorted(str(uuid.uuid5(NAMESPACE, f"hub-node-{i}"))
+                            for i in range(1 + args.hub_nodes))
+        self.address = None
+
+    def write_config(self):
+        hub_pki(self.pki, self.nodes)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.address = f"127.0.0.1:{probe.getsockname()[1]}"
+        with open(self.config, "w", encoding="utf-8") as handle:
+            handle.write(
+                f'[node]\nuuid = "{HUB_UUID}"\nname = "bench-hub"\nrole = "hub"\n'
+                f'[hub]\nstate_directory = "{self.work}/state"\n'
+                f'admin_socket = "{self.work}/admin.sock"\n'
+                f'[hub-link]\nlisten = "{self.address}"\nca = "{self.pki}/ca.pem"\n'
+                f'certificate = "{self.pki}/hub.pem"\nkey = "{self.pki}/hub.key"\n')
+
+    def start_hub(self):
+        self.hub = self.processes.start([self.args.hub_binary, "run", "--config", self.config],
+                                        os.path.join(self.work, "hub.log"))
+        host, port = self.address.rsplit(":", 1)
+
+        def listening():
+            alive(self.hub, "the hub")
+            try:
+                socket.create_connection((host, int(port)), timeout=1).close()
+                return True
+            except OSError:
+                return False
+        wait_for(listening, 60, "the hub link of the hub")
+
+    def writer_settings(self):
+        """The journal mode and the synchronous of the hub's writing connection, as its log names
+        them."""
+        with open(os.path.join(self.work, "hub.log"), encoding="utf-8", errors="replace") as log:
+            match = HUB_WRITER.search(log.read())
+        return ({"journal_mode": match.group(1), "synchronous": match.group(2)} if match
+                else None)
+
+    def hub_pids(self):
+        return phpnode.process_tree(self.hub.pid) if self.hub else []
+
+    def source_pids(self):
+        return [p.pid for p in self.sources if p.poll() is None]
+
+    def run_sources(self, name, args, timeout):
+        """Runs imedge-hub-load with `args` against the hub, and returns its JSON report."""
+        out = os.path.join(self.work, f"{name}.json")
+        command = [self.args.load_binary, *args, "--hub", self.address, "--hub-name", HUB_NAME,
+                   "--pki", self.pki]
+        with open(out, "wb") as stdout, open(os.path.join(self.work, f"{name}.log"), "ab") as err:
+            process = subprocess.Popen(command, stdout=stdout, stderr=err,
+                                       stdin=subprocess.DEVNULL)
+            self.sources.append(process)
+            try:
+                status = process.wait(timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise RuntimeError(f"the change sources of {name} ran past {timeout} s") from None
+            finally:
+                self.sources.remove(process)
+        if status != 0:
+            raise RuntimeError(f"the change sources of {name} failed with {status}; see "
+                               f"{os.path.join(self.work, name + '.log')}")
+        with open(out, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def stream(self, node):
+        """What `imedge-hub stream` says of the node: the position written, and its state."""
+        result = subprocess.run([self.args.hub_binary, "stream", node, "--config", self.config],
+                                capture_output=True, text=True, check=False)
+        match = HUB_STREAM.search(result.stdout.strip())
+        return (match.group(1), match.group(2)) if match else (None, result.stderr.strip())
+
+
+def hub_usage(bench):
+    return Usage({"node": bench.hub_pids, "simulator": bench.source_pids}, bench.work)
+
+
+def hub_limit(used, saturated_why):
+    """The resource that limited a measurement of the hub, as measure_ingest names it."""
+    limit, evidence = analysis.limiting_resource(as_limit_input(used, "node"))
+    if limit == "not saturated":
+        evidence = saturated_why
+    return limit, evidence
+
+
+def measure_hub_ingest(bench, usage):
+    """The backlog of the PHP baseline through the hub link: one node holds --changes changes
+    before the hub reads it, and the sources time the hub from its first read to the read that
+    asks from the last change, which the hub sends only once the transaction holding it
+    committed. The hub's own answer to `imedge-hub stream` confirms the position."""
+    total = bench.args.changes
+    log(f"hub ingest: a backlog of {total} changes")
+    first = usage.snapshot()
+    run = bench.run_sources("ingest", ["backlog", "--first", "0", "--changes", str(total)],
+                            timeout=1900)
+    last = usage.snapshot()
+    used = Usage.between(first, last)
+    written, state = bench.stream(run["node"])
+    limit, evidence = hub_limit(used, "no resource reached its threshold; the hub's one writer "
+                                      "applies the entries of a read in one transaction")
+    confirmed = written == run["newest"] and state == "flowing"
+    return {"changes": total, "drained": total, "seconds": run["seconds"],
+            "changes_per_s": run["changes_per_s"] if confirmed else None,
+            "hub_position": written, "hub_state": state, "newest": run["newest"],
+            "limited_by": limit, "evidence": evidence, "usage": used}
+
+
+def measure_hub_load(bench, usage):
+    """Q-6: --hub-nodes change sources, each a registered node, push --hub-rate changes per
+    second in total for --hub-seconds; the sources sample every second how far each node's
+    stored position lags behind the newest change it pushed, and then time the drain. The hub's
+    own answer to `imedge-hub stream` confirms each node's position."""
+    nodes, rate, seconds = bench.args.hub_nodes, bench.args.hub_rate, bench.args.hub_seconds
+    log(f"hub load: {nodes} nodes at {rate} changes/s for {seconds} s")
+    first = usage.snapshot()
+    run = bench.run_sources("load", ["load", "--first", "1", "--nodes", str(nodes),
+                                     "--rate", str(rate), "--seconds", str(seconds),
+                                     "--drained-below", str(analysis.HUB_DRAINED_S),
+                                     "--drain-at-most", str(2 * analysis.HUB_DRAIN_WITHIN_S)],
+                            timeout=seconds + 600)
+    last = usage.snapshot()
+    used = Usage.between(first, last)
+    run["unconfirmed"] = []
+    for entry in run["positions"]:
+        written, state = bench.stream(entry["node"])
+        if written != entry["newest"] or state != "flowing":
+            run["unconfirmed"].append({"node": entry["node"], "newest": entry["newest"],
+                                       "hub_position": written, "hub_state": state})
+    run["usage"] = used
+    run["limited_by"], run["evidence"] = hub_limit(used, "no resource reached its threshold")
+    return run
+
+
+def run_hub(args, out, workdir):
+    """One run of the hub: the backlog of the PHP baseline (Q-1), then the load of Q-6."""
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    os.makedirs(workdir)
+    bench = HubBench(args, workdir)
+    ingest, load, writer, aborted = None, None, None, None
+    try:
+        bench.write_config()
+        log("starting the Rust hub")
+        bench.start_hub()
+        writer = bench.writer_settings()
+        usage = hub_usage(bench)
+        ingest = measure_hub_ingest(bench, usage)
+        load = measure_hub_load(bench, usage)
+    except (RuntimeError, OSError, KeyError, ValueError) as error:
+        aborted = f"{type(error).__name__}: {error}"
+        log(f"run aborted: {aborted}")
+    finally:
+        bench.processes.stop_all()
+        reap(bench.work)
+    ingest = ingest or dict(NOT_MEASURED, changes_per_s=None)
+    report = {
+        "started": started,
+        "node": "hub",
+        "hardware": hardware(workdir),
+        "software": {"versions": versions(), "rust_hub": {
+            "binary": os.path.abspath(args.hub_binary),
+            "load_binary": os.path.abspath(args.load_binary),
+            "commit": first_line(["git", "-C", REPO, "rev-parse", "HEAD"])}},
+        "settings": {"changes": args.changes, "hub_nodes": args.hub_nodes,
+                     "hub_rate": args.hub_rate, "hub_seconds": args.hub_seconds,
+                     "writer": writer},
+        "ingest": ingest,
+        "load": load,
+        "figures": {"central_db_changes_per_s": ingest_figure(ingest, "hub")},
+        "measured": ["central_db_changes_per_s"],
+        "scale": analysis.hub_scale(load) if load else None,
+        "steps": [],
+        "notes": [
+            "The Rust hub in SQLite mode as it ships: one writing connection with the settings "
+            "of `settings.writer`, batched transactions, and the position of each node "
+            "acknowledged only after its commit. The backlog of the PHP baseline reaches it as "
+            "the change stream of one node over the hub link; the figure counts from the hub's "
+            "first read to its read from the last change.",
+            "The scale of Q-6: each node is a change source of imedge-hub-load and a registered "
+            "node of the hub; the lag is the stream time between a node's stored position and "
+            "the newest change it pushed.",
+        ],
+    }
+    if aborted:
+        report["aborted"] = aborted
+        report["notes"].insert(0, f"ABORTED: {aborted}")
+    loads = [part["usage"]["other_cores"] for part in (ingest, load or {})
+             if part.get("usage")]
+    report["other_load_max_cores"] = max(loads) if loads else None
+    with open(out, "w", encoding="utf-8") as handle:
+        json.dump(report, handle, indent=2)
+    markdown = os.path.splitext(out)[0] + ".md"
+    with open(markdown, "w", encoding="utf-8") as handle:
+        handle.write(analysis.render_markdown(report))
+    log(f"report: {out} and {markdown}")
+    print(analysis.render_markdown(report))
+    held = report["scale"] and report["scale"]["held"]
+    return 1 if aborted or analysis.missing_figures(report) or not held else 0
+
+
 # --- the report -------------------------------------------------------------------------------
 
 def hardware(workdir):
@@ -1584,12 +1854,23 @@ def build_figures(steps, discovery, ingest, reference_targets=1000, node="php"):
         "evidence": (f"{discovery['job'].get('sentPackets')} addresses of {DISCOVERY_RANGE} in "
                      f"{discovery['job'].get('durationSendMs')} ms, {discovery['responders']} "
                      f"of them answering; {discovery['evidence']}")}
-    figures["central_db_changes_per_s"] = {
-        "value": ingest.get("changes_per_s"), "limited_by": ingest["limited_by"],
-        "evidence": (f"{ingest.get('drained')} of a backlog of {ingest.get('changes')} changes "
-                     f"in the ingest stream applied in {ingest.get('seconds', 0):.1f} s after "
-                     f"the push; {ingest['evidence']}")}
+    figures["central_db_changes_per_s"] = ingest_figure(ingest, node)
     return figures
+
+
+def ingest_figure(ingest, node="php"):
+    """The figure changes per second in the central database, from the measurement of the
+    ingest: of the PHP node's stream after the push, or of the Rust hub from its first read."""
+    if node == "hub":
+        how = (f"{ingest.get('drained')} of a backlog of {ingest.get('changes')} changes of one "
+               f"node over the hub link stored in {ingest.get('seconds') or 0:.1f} s from the "
+               f"hub's first read to its read from the last change, position "
+               f"{ingest.get('hub_position')} confirmed by the hub")
+    else:
+        how = (f"{ingest.get('drained')} of a backlog of {ingest.get('changes')} changes in the "
+               f"ingest stream applied in {ingest.get('seconds', 0):.1f} s after the push")
+    return {"value": ingest.get("changes_per_s"), "limited_by": ingest["limited_by"],
+            "evidence": f"{how}; {ingest['evidence']}"}
 
 
 def prepare_workdir(base):
@@ -1635,14 +1916,16 @@ def run_series(args):
     lock = lock_series(base)
     try:
         prepare_workdir(base)
-        check_disk(base, args.max_targets * FILES_PER_TARGET_ESTIMATE, FILE_MIB_ESTIMATE)
+        if args.node != "hub" and args.only != "ingest":
+            check_disk(base, args.max_targets * FILES_PER_TARGET_ESTIMATE, FILE_MIB_ESTIMATE)
         stem, suffix = os.path.splitext(args.out)
         outs = [args.out] if args.runs == 1 else [f"{stem}-{i}{suffix}" for i in
                                                    range(1, args.runs + 1)]
         status = 0
         for index, out in enumerate(outs, 1):
             log(f"measurement run {index} of {len(outs)}")
-            status |= run(args, out, os.path.join(base, f"run-{index}"))
+            measure = run_hub if args.node == "hub" else run
+            status |= measure(args, out, os.path.join(base, f"run-{index}"))
             with open(out, encoding="utf-8") as handle:
                 if json.load(handle).get("aborted"):
                     log("the run aborted; the series stops without comparing")
@@ -1706,6 +1989,8 @@ def run(args, out, workdir):
     started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     os.makedirs(workdir)
     rust = args.node == "rust"
+    # The ingest alone, for its comparison with the Rust hub in one window (ticket 05 of the hub).
+    only_ingest = args.only == "ingest"
     php = fetch_php_node()
     if rust:
         php = {"rust_node": {"binary": os.path.abspath(args.rust_binary),
@@ -1719,9 +2004,10 @@ def run(args, out, workdir):
     try:
         if not rust:
             bench.start_mariadb()
-        log("starting the simulators")
-        bench.start_simulators([f"127.0.0.1:{SIM_BASE_PORT + i}"
-                                for i in range(args.max_targets)])
+        if not only_ingest:
+            log("starting the simulators")
+            bench.start_simulators([f"127.0.0.1:{SIM_BASE_PORT + i}"
+                                    for i in range(args.max_targets)])
         log(f"starting the {'Rust' if rust else 'PHP'} node")
         bench.configure_node()
 
@@ -1742,11 +2028,13 @@ def run(args, out, workdir):
         else:
             # Discovery and ingest run first, on the idle node: a ramp past saturation may
             # leave the PHP node unresponsive.
-            discovery = measure_discovery(bench, usage)
+            if not only_ingest:
+                discovery = measure_discovery(bench, usage)
             ingest = measure_ingest(bench, usage)
-            stream = ResultStream(bench)
-        stream.start()
-        search_capacity(bench, stream, usage, args, intervals, warmup, steps)
+            stream = None if only_ingest else ResultStream(bench)
+        if stream:
+            stream.start()
+            search_capacity(bench, stream, usage, args, intervals, warmup, steps)
     except (RuntimeError, OSError) as error:
         # A lost restart, a timeout, a service that stopped answering, or a full disk ends the
         # run, not the record of it.
@@ -1803,7 +2091,9 @@ def write_report(args, out, workdir, started, php, chosen, steps, discovery, ing
         "discovery": discovery,
         "ingest": ingest,
         "figures": (build_figures(steps, discovery, ingest, args.reference,
-                                  getattr(args, "node", "php")) if steps else {}),
+                                  getattr(args, "node", "php")) if steps
+                    else {"central_db_changes_per_s": ingest_figure(ingest)}
+                    if getattr(args, "only", None) == "ingest" else {}),
         "resolution": resolution(steps) if steps else {},
         "warmup": warmup,
         "informational": {
@@ -1829,6 +2119,10 @@ def write_report(args, out, workdir, started, php, chosen, steps, discovery, ing
             "reference; memory is the proportional set size.",
         ],
     }
+    if getattr(args, "only", None) == "ingest":
+        report["measured"] = ["central_db_changes_per_s"]
+        report["notes"].insert(0, "The ingest alone (--only ingest): no discovery and no ramp, "
+                               "for the comparison with the Rust hub in one window.")
     if getattr(args, "node", "php") == "rust":
         report["node"] = "rust"
         report["notes"].insert(0, "The Rust node: its processes are the node and the rrdcached of "
@@ -1909,20 +2203,25 @@ def compare_reports(first_path, second_path, tolerance, across_boots=False, mark
     return 0 if decided and met else 1
 
 
-# The figures the Rust node is held to by a ticket so far, with the direction that is better.
-DECISIVE_VERSUS = {"stored_measurements_per_s": "higher"}
+# The figures a Rust run is held to by a ticket so far, by the kind of its report, with the ticket
+# that holds it: the Rust node by ticket 13, the Rust hub by ticket 05 of the hub. Each is met when
+# the Rust run reaches at least the PHP node's value.
+DECISIVE_VERSUS = {"rust": (("stored_measurements_per_s",), "ticket 13"),
+                   "hub": (("central_db_changes_per_s",), "ticket 05 of the hub")}
 LOWER_IS_BETTER = ("latency", "cores", "memory")
 
 
 def versus(php_path, rust_path, markdown=None):
-    """The figures of a PHP run and a Rust run of one quiet window side by side. A figure in
-    DECISIVE_VERSUS decides: met when the Rust node reaches at least the PHP node's value. The
-    others are shown as information. 0 when every decisive figure is met and the runs share a
-    boot and were quiet."""
+    """The figures of a PHP run and a Rust run of one quiet window side by side. A figure that
+    DECISIVE_VERSUS holds the kind of the Rust run to, the Rust node or the Rust hub, decides: met
+    when the Rust run reaches at least the PHP node's value. The others are shown as information.
+    0 when every decisive figure is met and the runs share a boot and were quiet."""
     with open(php_path, encoding="utf-8") as handle:
         php = json.load(handle)
     with open(rust_path, encoding="utf-8") as handle:
         rust = json.load(handle)
+    kind = rust.get("node", "rust")
+    decisive, ticket = DECISIVE_VERSUS[kind]
     rows = ["| Figure | PHP | Rust | Rust/PHP | Limited by (PHP / Rust) | Verdict |",
             "| --- | ---: | ---: | ---: | --- | --- |"]
     met = True
@@ -1930,33 +2229,47 @@ def versus(php_path, rust_path, markdown=None):
         other = rust.get("figures", {}).get(key, {})
         a, b = figure.get("value"), other.get("value")
         ratio = f"{b / a:.2f}" if a and b is not None else "n/a"
-        if key in DECISIVE_VERSUS:
+        if key in decisive:
             ok = a is not None and b is not None and b >= a
             met &= ok
             verdict = "met" if ok else "NOT met"
         elif analysis.is_informative(key):
             verdict = "informative"
         else:
-            verdict = "not judged by ticket 13"
+            verdict = f"not judged by {ticket}"
         rows.append(f"| {key} | {analysis._fmt(a)} | {analysis._fmt(b)} | {ratio} | "
                     f"{figure.get('limited_by')} / {other.get('limited_by')} | {verdict} |")
     same_boot, why = analysis.same_boot(php, rust)
     loads = [php.get("other_load_max_cores"), rust.get("other_load_max_cores")]
     quiet = all(load is not None and load <= QUIET_CORES for load in loads)
-    lines = ["# PHP node versus Rust node", "",
+    # An aborted run decides nothing, though it may hold a figure it measured before.
+    aborted = [f"{name} run aborted: {r['aborted']}" for name, r in (("PHP", php), ("Rust", rust))
+               if r.get("aborted")]
+    title = "PHP node versus Rust hub" if kind == "hub" else "PHP node versus Rust node"
+    lines = [f"# {title}", "",
              f"PHP run {php.get('started')}, Rust run {rust.get('started')}; same boot: "
              f"{same_boot} ({why}); foreign load up to {loads[0]} / {loads[1]} cores (quiet at "
-             f"{QUIET_CORES}).", "", *rows, ""]
-    for name, report in (("Rust", rust), ("PHP", php)):
-        stored = report.get("figures", {}).get("stored_measurements_per_s", {})
-        lines.append(f"{name}, stored measurements: {stored.get('evidence')}")
+             f"{QUIET_CORES}).", *[f"\n{why}; the comparison decides nothing." for why in aborted],
+             "", *rows, ""]
+    for key in decisive:
+        for name, report in (("Rust", rust), ("PHP", php)):
+            figure = report.get("figures", {}).get(key, {})
+            lines.append(f"{name}, {key}: {figure.get('evidence')}")
+            lines.append("")
+    if kind == "hub":
+        writer = (rust.get("settings") or {}).get("writer")
+        lines.append(f"Rust hub, its writing connection: {writer}")
+        lines.append("")
+        scale = rust.get("scale") or {}
+        lines.append(f"Rust hub, scale of Q-6: {'held' if scale.get('held') else 'NOT held'}; "
+                     f"{scale.get('evidence')}")
         lines.append("")
     text = "\n".join(lines)
     print(text)
     if markdown:
         with open(markdown, "w", encoding="utf-8") as handle:
             handle.write(text)
-    return 0 if met and same_boot and quiet else 1
+    return 0 if met and same_boot and quiet and not aborted else 1
 
 
 def main(argv=None):
@@ -2012,9 +2325,22 @@ def build_parser():
     run_parser.add_argument("--changes", type=int, default=200000,
                             help="changes of the backlog through the ingest")
     run_parser.add_argument("--walk", help="a recorded walk (snmprec) instead of sample data")
-    run_parser.add_argument("--node", choices=("php", "rust"), default="php",
-                            help="the node measured: the PHP node, or the Rust node of "
-                                 "--rust-binary")
+    run_parser.add_argument("--node", choices=("php", "rust", "hub"), default="php",
+                            help="the node measured: the PHP node, the Rust node of "
+                                 "--rust-binary, or the Rust hub of --hub-binary")
+    run_parser.add_argument("--only", choices=("ingest",),
+                            help="the PHP node: measure the ingest alone")
+    run_parser.add_argument("--hub-binary", default=os.path.join(REPO, "target", "release",
+                                                                 "imedge-hub"))
+    run_parser.add_argument("--load-binary", default=os.path.join(REPO, "target", "release",
+                                                                  "imedge-hub-load"),
+                            help="the change sources of the hub, imedge-hub-load")
+    run_parser.add_argument("--hub-nodes", type=int, default=100,
+                            help="the edge nodes of the hub's load (Q-6)")
+    run_parser.add_argument("--hub-rate", type=float, default=1000.0,
+                            help="changes per second over all nodes of the hub's load")
+    run_parser.add_argument("--hub-seconds", type=int, default=600,
+                            help="how long the hub's load runs")
     run_parser.add_argument("--rust-binary", default=os.path.join(REPO, "target", "release",
                                                                   "imedge"),
                             help="an imedge built with the Cargo feature bench")

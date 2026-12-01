@@ -38,6 +38,8 @@ imedge-adapter-hub-link.workspace = true
 # hub reads; a dev-dependency, as the edge's adapter above.
 imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
+# The change sources of the benchmark, whose test links them to the hub's program.
+imedge-hub-load.workspace = true
 bytes.workspace = true
 # A tenant and a target written into the hub's central inventory before the hub runs, which no
 # port of the hub writes yet; the same SQLite from the bundled source as the store's adapter.

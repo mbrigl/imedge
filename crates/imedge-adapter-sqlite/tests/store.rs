@@ -107,6 +107,10 @@ fn the_writing_connection_syncs_each_commit() {
     let dir = temp_dir("synchronous");
     let store = SqliteInventory::open(&dir).unwrap();
     assert_eq!(store.writer_settings().unwrap().synchronous, 2);
+    assert_eq!(
+        store.writer_settings().unwrap().to_string(),
+        "journal_mode=wal synchronous=FULL"
+    );
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

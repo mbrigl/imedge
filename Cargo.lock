@@ -1134,6 +1134,7 @@ dependencies = [
  "imedge-adapter-systemd",
  "imedge-app",
  "imedge-domain",
+ "imedge-hub-load",
  "imedge-link",
  "rustls",
  "serde",
@@ -1143,6 +1144,23 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "toml",
+ "uuid",
+]
+
+[[package]]
+name = "imedge-hub-load"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "futures-util",
+ "imedge-domain",
+ "imedge-link",
+ "prost",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
  "uuid",
 ]
 

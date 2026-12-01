@@ -39,6 +39,13 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     let mut stop = SignalStop::register().map_err(HubError::Signals)?;
     let state = &config.hub.state_directory;
     let store = Arc::new(SqliteInventory::open(state).map_err(HubError::Store)?);
+    // The settings that keep a commit, which the benchmark records with its figure
+    // (DAT-central-store-own-schema §19).
+    let settings = store.writer_settings().map_err(HubError::Store)?;
+    eprintln!(
+        "imedge-hub: the central inventory {} writes with {settings}",
+        store.path().display()
+    );
     store
         .put_node(&config.identity())
         .map_err(HubError::Store)?;

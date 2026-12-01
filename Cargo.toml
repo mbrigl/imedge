@@ -32,6 +32,7 @@ imedge-contract-tests = { path = "crates/imedge-contract-tests" }
 imedge-link = { path = "crates/imedge-link" }
 imedge-adapter-hub-link = { path = "crates/imedge-adapter-hub-link" }
 imedge-adapter-node-link = { path = "crates/imedge-adapter-node-link" }
+imedge-hub-load = { path = "crates/imedge-hub-load" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",

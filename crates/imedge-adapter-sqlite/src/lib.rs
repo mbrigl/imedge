@@ -93,6 +93,24 @@ pub struct WriterSettings {
     pub synchronous: i64,
 }
 
+impl std::fmt::Display for WriterSettings {
+    /// As the pragmas name them: `journal_mode=wal synchronous=FULL`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let synchronous = match self.synchronous {
+            0 => Cow::Borrowed("OFF"),
+            1 => Cow::Borrowed("NORMAL"),
+            2 => Cow::Borrowed("FULL"),
+            3 => Cow::Borrowed("EXTRA"),
+            other => Cow::Owned(other.to_string()),
+        };
+        write!(
+            f,
+            "journal_mode={} synchronous={synchronous}",
+            self.journal_mode
+        )
+    }
+}
+
 impl SqliteInventory {
     /// Opens the database in the state directory `directory`, creating the directory and the
     /// database where they do not exist, and brings its schema up to the project's migrations.
