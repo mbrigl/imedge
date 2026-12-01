@@ -9,8 +9,12 @@
 //! backup are readable by the hub's user alone (§3).
 //!
 //! The pools of `sqlx` run on a runtime of the store's own, behind the blocking port
-//! [`InventoryRepository`].
+//! [`InventoryRepository`]. The change streams of the nodes are written on the writing
+//! connection, each batch in one transaction with the position and error of every node it names
+//! (§5, §18), and their state is read there too, so that it is what the last commit left.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+mod streams;
 
 use std::borrow::Cow;
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
@@ -19,7 +23,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use imedge_app::ports::{InventoryRepository, NodeRegistered};
+use imedge_app::ports::{HubRecord, InventoryRepository, NodeEntries, NodeRegistered, StreamState};
 use imedge_domain::NodeIdentity;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::sqlite::{
@@ -53,11 +57,18 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The project's migrations, in order (DAT-central-store-own-schema §6). A migration once
 /// released never changes: the migrator refuses a database whose applied migration differs.
-const MIGRATIONS: &[(i64, &str, &str)] = &[(
-    1,
-    "central inventory",
-    include_str!("migrations/0001_central_inventory.sql"),
-)];
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (
+        1,
+        "central inventory",
+        include_str!("migrations/0001_central_inventory.sql"),
+    ),
+    (
+        2,
+        "inventory records by target",
+        include_str!("migrations/0002_inventory_records_by_target.sql"),
+    ),
+];
 
 /// The version of the schema the project's migrations bring a database to.
 pub fn schema_version() -> i64 {
@@ -200,6 +211,38 @@ impl InventoryRepository for SqliteInventory {
         vacuum_into(&self.runtime, &self.readers, &self.path, into)
     }
 
+    fn stream_state(&self, node: Uuid) -> io::Result<Option<StreamState>> {
+        self.on_writer(async |c| streams::state(c, node).await)
+    }
+
+    fn write_streams(&self, batch: &[NodeEntries]) -> io::Result<Vec<StreamState>> {
+        self.runtime
+            .block_on(async {
+                let mut transaction = self.writer.begin().await?;
+                let states = streams::write(&mut transaction, batch).await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(states)
+            })
+            .map_err(|e| failed(&self.path, e))
+    }
+
+    fn stop_stream(&self, node: Uuid, error: &str) -> io::Result<Option<StreamState>> {
+        self.on_writer(async |c| streams::set_error(c, node, Some(error)).await)
+    }
+
+    fn clear_stream_error(&self, node: Uuid) -> io::Result<Option<StreamState>> {
+        self.on_writer(async |c| streams::set_error(c, node, None).await)
+    }
+
+    fn inventory_records(&self, node: Uuid) -> io::Result<Vec<HubRecord>> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.readers.acquire().await?;
+                streams::records(&mut connection, node).await
+            })
+            .map_err(|e| failed(&self.path, e))
+    }
+
     /// Looks for the UUID and the name and inserts the node in one transaction of the one
     /// writing connection, so that two registrations cannot both take a name. The name compares
     /// as the unique index `nodes_name` compares it, by `lower()`, which folds ASCII letters
@@ -233,6 +276,21 @@ impl InventoryRepository for SqliteInventory {
                     .await?;
                 transaction.commit().await?;
                 Ok::<_, sqlx::Error>(NodeRegistered::New)
+            })
+            .map_err(|e| failed(&self.path, e))
+    }
+}
+
+impl SqliteInventory {
+    /// Runs `f` on the writing connection.
+    fn on_writer<T>(
+        &self,
+        f: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> Result<T, sqlx::Error>,
+    ) -> io::Result<T> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.writer.acquire().await?;
+                f(&mut connection).await
             })
             .map_err(|e| failed(&self.path, e))
     }

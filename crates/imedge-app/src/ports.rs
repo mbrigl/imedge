@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use imedge_domain::{
-    Change, Event, Fields, InventoryRecord, Measurement, NodeIdentity, RawValues, RecordUpdate,
-    Request, StreamPosition, Target,
+    Change, ChangeAction, Event, Fields, InventoryRecord, Measurement, NodeIdentity, RawValues,
+    RecordUpdate, Request, StreamPosition, Target,
 };
 use uuid::Uuid;
 
@@ -55,14 +55,15 @@ pub trait PollCollector: Send + Sync {
     fn stop(&self) {}
 }
 
-/// Where a collector hands the measurements of the node (DAT-metrics-stay-local-sensor-excepted). It must not
-/// block the collector.
+/// Where a collector hands the measurements of the node
+/// (DAT-metrics-local-sensor-value-travels). It must not block the collector.
 pub trait MetricStore: Send + Sync {
     fn store(&self, measurements: Vec<Measurement>);
 }
 
 /// The metric store as the writer of the measurement path sees it: it writes a batch of
-/// measurements on the shortest path to rrdcached (DAT-metrics-stay-local-sensor-excepted §2, §3).
+/// measurements on the shortest path to rrdcached
+/// (DAT-metrics-local-sensor-value-travels §2, §3).
 pub trait MetricWriter: Send + Sync {
     /// Writes the batch. A measurement the store cannot take, such as one older than the last
     /// it holds for its instance, is counted by the store and does not fail the batch; an error
@@ -213,6 +214,36 @@ pub trait StateStore: Send + Sync {
     /// position set lacks nothing, since every entry below it stays.
     fn horizon(&self) -> io::Result<StreamPosition>;
 
+    /// The highest position the node's own hubs of the PHP mesh asked for the stream from, which
+    /// [`StateStore::start_above`] keeps as the floor of the stream: the position the PHP hub
+    /// stored. [`StreamPosition::ZERO`] while none asked. A store that keeps no floor refuses it.
+    fn floor(&self) -> io::Result<StreamPosition> {
+        Err(unsupported("keep a floor"))
+    }
+
+    /// Records that the Rust hub `hub` acknowledged every entry up to `position`, as its read of
+    /// the stream from there says (API-hub-node-protocol §7). A position below the one recorded
+    /// changes nothing. A store that keeps no acknowledgement refuses it.
+    fn acknowledge(&self, hub: Uuid, position: StreamPosition) -> io::Result<()> {
+        let _ = (hub, position);
+        Err(unsupported("keep acknowledgements"))
+    }
+
+    /// The highest position the Rust hub `hub` acknowledged; [`StreamPosition::ZERO`] for a hub
+    /// that never read the stream. A store that keeps no acknowledgement refuses it.
+    fn acknowledged(&self, hub: Uuid) -> io::Result<StreamPosition> {
+        let _ = hub;
+        Err(unsupported("keep acknowledgements"))
+    }
+
+    /// Removes every entry at or below `position` but those of the definitions of RRD files,
+    /// which the stream keeps as its trim at the limit does, and raises the horizon to the last
+    /// entry it removed. Returns how many it removed. A store that keeps no stream refuses it.
+    fn trim_up_to(&self, position: StreamPosition) -> io::Result<u64> {
+        let _ = position;
+        Err(unsupported("trim the stream"))
+    }
+
     /// Stores the records of the update as a reader of the change stream already holds them: each
     /// record is written in one transaction, without an entry in the change stream, such as the
     /// records of the RRD files of a PHP node that this node replaces, which the hub holds
@@ -296,6 +327,104 @@ pub trait InventoryRepository: Send + Sync {
     /// Writes a consistent copy of the whole inventory into the file `into`, which must not
     /// exist yet, readable by the hub's user alone; writes that run meanwhile go on.
     fn back_up(&self, into: &Path) -> io::Result<()>;
+
+    /// How far the hub wrote the change stream of the node `node`, and the error that stopped
+    /// it; none for a node the hub does not know. It reads what the last write committed. A store
+    /// that keeps no streams refuses it.
+    fn stream_state(&self, node: Uuid) -> io::Result<Option<StreamState>> {
+        let _ = node;
+        Err(unsupported("keep change streams"))
+    }
+
+    /// Writes the entries of each node of `batch` in one transaction, with the new position and
+    /// error of every node it names (DAT-central-store-own-schema §5, §18):
+    ///
+    /// - the entries of a node are written in their order, and each moves the node's position;
+    /// - a create of a record that exists keeps the record as it is;
+    /// - an update or a delete of a record that does not exist changes nothing;
+    /// - an entry whose record names a record that does not exist
+    ///   ([`imedge_domain::metric_file::requires`]), a create whose target the store knows with
+    ///   another tenant than the node's, or an entry the store cannot write otherwise, is not
+    ///   written: it stops the node's stream at the position before it, with its error;
+    /// - an entry of a node whose stream stopped is not written;
+    /// - where every entry of a node is written, its `then_stop` stops the stream.
+    ///
+    /// Each record carries the tenant of its target. Returns the state of each node of the batch,
+    /// in its order, once the transaction is durable. An error fails the whole batch, which
+    /// writes nothing. A store that keeps no streams refuses it.
+    fn write_streams(&self, batch: &[NodeEntries]) -> io::Result<Vec<StreamState>> {
+        let _ = batch;
+        Err(unsupported("keep change streams"))
+    }
+
+    /// Stores `error` as the error that stopped the stream of the node `node`, at its position;
+    /// returns its state then, none for a node the hub does not know. A store that keeps no
+    /// streams refuses it.
+    fn stop_stream(&self, node: Uuid, error: &str) -> io::Result<Option<StreamState>> {
+        let _ = (node, error);
+        Err(unsupported("keep change streams"))
+    }
+
+    /// Clears the error that stopped the stream of the node `node`, as an operator does once the
+    /// cause is gone; returns its state then, none for a node the hub does not know. A store that
+    /// keeps no streams refuses it.
+    fn clear_stream_error(&self, node: Uuid) -> io::Result<Option<StreamState>> {
+        let _ = node;
+        Err(unsupported("keep change streams"))
+    }
+
+    /// The inventory records the change stream of the node `node` wrote, ordered by target, type,
+    /// and key. A store that keeps no records refuses it.
+    fn inventory_records(&self, node: Uuid) -> io::Result<Vec<HubRecord>> {
+        let _ = node;
+        Err(unsupported("keep inventory records"))
+    }
+}
+
+/// How far the hub wrote the change stream of a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamState {
+    /// The position of the last entry the hub wrote; every entry up to it is written.
+    pub position: StreamPosition,
+    /// The error that stopped the stream; none while it flows.
+    pub error: Option<String>,
+}
+
+/// The entries of one node's change stream that the hub writes in one batch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeEntries {
+    pub node: Uuid,
+    /// The entries above the node's position, in the order of its stream.
+    pub entries: Vec<StreamEntry>,
+    /// The error that stops the stream once every entry is written: that of the entry after
+    /// them, which the hub found it cannot write before it reached the store.
+    pub then_stop: Option<String>,
+}
+
+/// One change stream entry as the hub receives it over the hub link, in the words of the domain
+/// (API-hub-node-protocol §7).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamEntry {
+    pub position: StreamPosition,
+    /// The target whose record changed; [`imedge_domain::metric_file::DEFINITIONS`] for the
+    /// definitions of RRD files, which belong to the node.
+    pub target: Uuid,
+    pub action: ChangeAction,
+    /// The record after the change; its fields are empty on delete.
+    pub record: InventoryRecord,
+    /// The checksum of the record after the change ([`InventoryRecord::checksum`]); none on
+    /// delete.
+    pub checksum: Option<[u8; 20]>,
+}
+
+/// An inventory record of the hub, as a node's change stream wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HubRecord {
+    pub target: Uuid,
+    pub record: InventoryRecord,
+    /// The tenant of the target when the hub wrote the record; none for a target of no tenant or
+    /// one the hub does not know.
+    pub tenant: Option<Uuid>,
 }
 
 /// What [`InventoryRepository::register_node`] found and did.

@@ -5,21 +5,19 @@
 //! and registers nothing for a peer it refuses.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use common::{HUB, Hub, edge, tls, within};
 use futures_util::{SinkExt as _, StreamExt as _};
-use imedge_adapter_hub_link::{HubLinkSettings, LinkError, link};
-use imedge_adapter_node_link::{NodeLinkSettings, serve};
+use imedge_adapter_hub_link::{LinkError, link};
+use imedge_adapter_node_link::{NodeLinkSettings, STOPPED_LOOK_EVERY, serve};
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
-use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
-use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
-use imedge_adapter_sqlite::SqliteInventory;
-use imedge_app::peer::{Role, Strict};
+use imedge_app::ingest::Ingest;
+use imedge_app::peer::Role;
 use imedge_app::ports::{InventoryRepository, NodeRegistered};
 use imedge_domain::NodeIdentity;
 use imedge_link::v1::frame::Message;
@@ -33,164 +31,8 @@ use tokio_rustls::client::TlsStream;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 use uuid::Uuid;
 
-const HUB: Uuid = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
 const EDGE: Uuid = Uuid::from_u128(0xe1e1_e1e1_e1e1_4e1e_8e1e_e1e1_e1e1_e1e1);
 const OTHER: Uuid = Uuid::from_u128(0xe2e2_e2e2_e2e2_4e2e_8e2e_e2e2_e2e2_e2e2);
-
-/// Waits for `what`, at most 30 seconds: a guard against a hang, not an order of events.
-async fn within<T>(what: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(30), what)
-        .await
-        .expect("within 30 seconds")
-}
-
-/// A hub of the test: its directory, configuration, and CA, the CA of the PHP hub it trusts as
-/// well, and the address of its hub link.
-struct Hub {
-    dir: PathBuf,
-    config: PathBuf,
-    notify: UnixDatagram,
-    ca: TestCa,
-    php_ca: TestCa,
-    address: String,
-}
-
-impl Hub {
-    /// A hub whose hub link trusts its own CA and the PHP hub's, and presents a certificate of
-    /// its own CA with its UUID.
-    fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("imedge-hub-link-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let (ca, php_ca) = (TestCa::new("hub CA"), TestCa::new("PHP hub CA"));
-        let own = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Admin]));
-        std::fs::write(
-            dir.join("ca.pem"),
-            format!("{}{}", ca.certificate(), php_ca.certificate()),
-        )
-        .unwrap();
-        std::fs::write(dir.join("node.pem"), &own.certificate).unwrap();
-        std::fs::write(dir.join("node.key"), &own.key).unwrap();
-        // A free port of the loopback, which the hub binds again.
-        let address = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string();
-        let config = dir.join("hub.toml");
-        std::fs::write(
-            &config,
-            format!(
-                "[node]\nuuid = \"{HUB}\"\nname = \"hub-01\"\nrole = \"hub\"\n\
-                 [hub]\nstate_directory = \"{0}/state\"\nadmin_socket = \"{0}/admin.sock\"\n\
-                 [hub-link]\nlisten = \"{address}\"\nca = \"{0}/ca.pem\"\n\
-                 certificate = \"{0}/node.pem\"\nkey = \"{0}/node.key\"\n",
-                dir.display(),
-            ),
-        )
-        .unwrap();
-        let notify = UnixDatagram::bind(dir.join("notify.sock")).unwrap();
-        notify
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .unwrap();
-        Hub {
-            dir,
-            config,
-            notify,
-            ca,
-            php_ca,
-            address,
-        }
-    }
-
-    /// Starts the hub and waits for its readiness, which follows the bind of its hub link.
-    fn start(&self) -> Child {
-        let child = Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
-            .arg("run")
-            .arg("--config")
-            .arg(&self.config)
-            .env("NOTIFY_SOCKET", self.dir.join("notify.sock"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        assert!(self.receive().starts_with("READY=1\n"));
-        child
-    }
-
-    fn receive(&self) -> String {
-        let mut buf = [0u8; 512];
-        let n = self.notify.recv(&mut buf).expect("a notification");
-        String::from_utf8_lossy(&buf[..n]).into_owned()
-    }
-
-    /// Stops the hub, and returns its log and the nodes its central inventory holds then.
-    fn stop(&self, child: Child) -> (String, Vec<NodeIdentity>) {
-        let kill = Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
-            .status()
-            .unwrap();
-        assert!(kill.success());
-        let output = child.wait_with_output().unwrap();
-        let log = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(output.status.success(), "{log}");
-        // The store runs a runtime of its own, which blocks, so it runs beside the test's.
-        let state = self.dir.join("state");
-        let nodes = std::thread::spawn(move || SqliteInventory::open(&state)?.nodes())
-            .join()
-            .unwrap()
-            .unwrap();
-        (log, nodes)
-    }
-
-    /// The node the hub records of itself.
-    fn itself() -> NodeIdentity {
-        NodeIdentity {
-            uuid: HUB,
-            name: "hub-01".into(),
-        }
-    }
-}
-
-impl Drop for Hub {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The TLS 1.3 of a node with the certificate `issued`, trusting `roots` strictly.
-fn tls(issued: &Issued, roots: &[&TestCa]) -> PeerTls {
-    let pem: String = roots.iter().map(|ca| ca.certificate()).collect();
-    let domains = [TrustDomain {
-        roots: certificates(pem.as_bytes(), "the CAs").unwrap(),
-        policy: Arc::new(Strict),
-    }];
-    let (chain, key) =
-        NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
-            .unwrap()
-            .into_parts();
-    tls13_with(crypto_provider(), &domains, chain, key).unwrap()
-}
-
-/// The settings of the edge node's adapter for the node `node` named `name`, with the
-/// certificate `issued`, linking to the hub of `hub`.
-fn edge(hub: &Hub, node: Uuid, name: &str, issued: &Issued) -> HubLinkSettings {
-    let tls = tls(issued, &[&hub.ca]);
-    HubLinkSettings {
-        node: NodeIdentity {
-            uuid: node,
-            name: name.into(),
-        },
-        program_version: "0.1.0".into(),
-        address: hub.address.clone(),
-        hub: HUB,
-        client: tls.client,
-        verified: tls.verified,
-        liveness: Liveness::default(),
-        reconnect_after: Duration::from_millis(100),
-    }
-}
 
 type Raw = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
 
@@ -383,9 +225,18 @@ async fn a_frame_over_64_mib_ends_the_link_once_its_length_arrives() {
     let over = u32::try_from(FRAME_AT_MOST + 1).unwrap();
     stream.write_all(&over.to_be_bytes()).await.unwrap();
     stream.flush().await.unwrap();
+    // Ticket 04 of the hub: the hub's read of the change stream may come first; the link ends
+    // after it.
     let mut rest = [0u8; 64];
-    let read = within(stream.read(&mut rest)).await;
-    assert!(matches!(read, Ok(0) | Err(_)), "the link ends: {read:?}");
+    let ended = within(async {
+        loop {
+            match stream.read(&mut rest).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+        }
+    });
+    ended.await;
 
     let (log, _) = hub.stop(child);
     assert!(log.contains("frame size too big"), "{log}");
@@ -407,23 +258,32 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
             ping_after: Duration::from_millis(100),
             silence_at_most: Duration::from_millis(400),
         },
+        stopped_look_every: STOPPED_LOOK_EVERY,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    let hub = tokio::spawn(serve(listener, settings, store.clone()));
+    let ingest = Arc::new(Ingest::start(store.clone()).unwrap());
+    let hub = tokio::spawn(serve(listener, settings, store.clone(), ingest));
 
     let issued = ca.issue(&Holder::node(EDGE, &[Role::Peer]));
     let mut node = raw(&address, &issued, &[&ca], true).await;
     node.send(hello(EDGE, "edge-01")).await.unwrap();
     assert!(matches!(next(&mut node).await, Some(Message::Welcome(_))));
-    assert_eq!(next(&mut node).await, Some(Message::Ping(Ping {})));
+    // Ticket 04 of the hub: the hub reads the node's change stream once it is up; the node
+    // answers no read, and the hub's pings go on until the silence ends the link.
+    let (mut pinged, mut read) = (false, false);
     loop {
         match next(&mut node).await {
-            Some(Message::Ping(_)) => {}
+            Some(Message::Ping(Ping {})) => pinged = true,
+            Some(Message::ReadChanges(_)) => {
+                assert!(!pinged, "the read comes first");
+                read = true;
+            }
             None => break,
             Some(other) => panic!("{other:?}"),
         }
     }
+    assert!(read && pinged);
     hub.abort();
     assert_eq!(
         store.nodes().unwrap().len(),
@@ -453,5 +313,16 @@ impl InventoryRepository for Nodes {
     fn register_node(&self, node: &NodeIdentity) -> std::io::Result<NodeRegistered> {
         self.put_node(node)?;
         Ok(NodeRegistered::New)
+    }
+
+    fn stream_state(&self, node: Uuid) -> std::io::Result<Option<imedge_app::ports::StreamState>> {
+        let nodes = self.0.lock().unwrap();
+        Ok(nodes
+            .iter()
+            .any(|n| n.uuid == node)
+            .then_some(imedge_app::ports::StreamState {
+                position: imedge_domain::StreamPosition::ZERO,
+                error: None,
+            }))
     }
 }

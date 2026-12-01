@@ -10,8 +10,9 @@
 //!   one type, such as the vendor variants of `bgp_peer`, keep a record each and never replace or
 //!   delete each other's;
 //! - `stream`: by stream position, the change;
-//! - `meta`: the version of the format, the position every later entry must lie above, and the
-//!   horizon, at or below which the stream lacks entries;
+//! - `meta`: the version of the format, the position every later entry must lie above, the
+//!   position each Rust hub acknowledged, and the horizon, at or below which the stream lacks
+//!   entries;
 //! - `pins`: by target, the names of the scenarios of the variants pinned to it, as JSON;
 //! - `unconfirmed`: the keys of the records adopted unconfirmed that no poll has yielded yet.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -40,6 +41,9 @@ const PINS: TableDefinition<&str, &str> = TableDefinition::new("pins");
 const UNCONFIRMED: TableDefinition<&str, ()> = TableDefinition::new("unconfirmed");
 const FLOOR: &str = "floor";
 const HORIZON: &str = "horizon";
+/// The prefix of the keys of `meta` that hold the position each Rust hub acknowledged, followed
+/// by the hub's UUID.
+const ACKNOWLEDGED: &str = "acknowledged ";
 const VERSION: &str = "version";
 
 /// The version of the format of the tables; a store of another version is refused.
@@ -162,6 +166,20 @@ impl RedbStateStore {
     fn read(&self) -> io::Result<ReadTransaction> {
         self.db.begin_read().map_err(io_error)
     }
+
+    /// The position `key` of the table `meta`; [`StreamPosition::ZERO`] where it holds none.
+    fn meta(&self, key: &str) -> io::Result<StreamPosition> {
+        let txn = self.read()?;
+        let meta = txn.open_table(META).map_err(io_error)?;
+        let held = meta.get(key).map_err(io_error)?.map(|v| v.value());
+        let (ms, seq) = held.unwrap_or((0, 0));
+        Ok(StreamPosition { ms, seq })
+    }
+}
+
+/// The key of the table `meta` that holds the position the Rust hub `hub` acknowledged.
+fn acknowledged_key(hub: Uuid) -> String {
+    format!("{ACKNOWLEDGED}{hub}")
 }
 
 impl StateStore for RedbStateStore {
@@ -246,6 +264,51 @@ impl StateStore for RedbStateStore {
         let horizon = meta.get(HORIZON).map_err(io_error)?.map(|v| v.value());
         let (ms, seq) = horizon.unwrap_or((0, 0));
         Ok(StreamPosition { ms, seq })
+    }
+
+    fn floor(&self) -> io::Result<StreamPosition> {
+        self.meta(FLOOR)
+    }
+
+    /// Writes only a position above the one recorded, so that a read that acknowledges nothing
+    /// new costs no sync.
+    fn acknowledge(&self, hub: Uuid, position: StreamPosition) -> io::Result<()> {
+        let key = acknowledged_key(hub);
+        if self.meta(&key)? >= position {
+            return Ok(());
+        }
+        let txn = self.db.begin_write().map_err(io_error)?;
+        {
+            let mut meta = txn.open_table(META).map_err(io_error)?;
+            raise(&mut meta, &key, position)?;
+        }
+        txn.commit().map_err(io_error)
+    }
+
+    fn acknowledged(&self, hub: Uuid) -> io::Result<StreamPosition> {
+        self.meta(&acknowledged_key(hub))
+    }
+
+    fn trim_up_to(&self, position: StreamPosition) -> io::Result<u64> {
+        let txn = self.db.begin_write().map_err(io_error)?;
+        let trimmed = {
+            let mut stream = txn.open_table(STREAM).map_err(io_error)?;
+            let mut meta = txn.open_table(META).map_err(io_error)?;
+            let held = stream
+                .range(..=(position.ms, position.seq))
+                .map_err(io_error)?
+                .count() as u64;
+            let trimmed = trim(&mut stream, held, Some((position.ms, position.seq)))?;
+            if let Some(&(ms, seq)) = trimmed.last() {
+                raise(&mut meta, HORIZON, StreamPosition { ms, seq })?;
+            }
+            trimmed.len() as u64
+        };
+        if trimmed == 0 {
+            return Ok(0);
+        }
+        txn.commit().map_err(io_error)?;
+        Ok(trimmed)
     }
 
     fn forget_target(&self, target: Uuid) -> io::Result<Vec<Change>> {
@@ -547,19 +610,23 @@ fn write(txn: &WriteTransaction, update: &RecordUpdate, keep: u64) -> io::Result
     }
     let length = stream.len().map_err(io_error)?;
     if length > keep + (keep / 50).min(TRIM_SLACK)
-        && let Some((ms, seq)) = trim(&mut stream, length - keep)?
+        && let Some(&(ms, seq)) = trim(&mut stream, length - keep, None)?.last()
     {
         raise(&mut meta, HORIZON, StreamPosition { ms, seq })?;
     }
     Ok(changes)
 }
 
-/// Removes the `count` oldest entries of the stream but those of the node's own records
-/// ([`metric_file::DEFINITIONS`]): the definitions of RRD files, which are written once, never
-/// change, and are named by the files after them, so that a reader of the stream from its start
-/// finds each definition before the files that name it. Returns the key of the last entry it
-/// removed.
-fn trim(stream: &mut redb::Table<(u64, u64), &[u8]>, count: u64) -> io::Result<Option<(u64, u64)>> {
+/// Removes the `count` oldest entries of the stream, none above `up_to` where it is given, but
+/// those of the node's own records ([`metric_file::DEFINITIONS`]): the definitions of RRD files,
+/// which are written once, never change, and are named by the files after them, so that a reader
+/// of the stream from its start finds each definition before the files that name it. Returns the
+/// keys of the entries it removed, in order.
+fn trim(
+    stream: &mut redb::Table<(u64, u64), &[u8]>,
+    count: u64,
+    up_to: Option<(u64, u64)>,
+) -> io::Result<Vec<(u64, u64)>> {
     /// The owner of a stored change, read without the rest of it.
     #[derive(Deserialize)]
     struct Owner {
@@ -571,6 +638,9 @@ fn trim(stream: &mut redb::Table<(u64, u64), &[u8]>, count: u64) -> io::Result<O
             break;
         }
         let (key, value) = entry.map_err(io_error)?;
+        if up_to.is_some_and(|up_to| key.value() > up_to) {
+            break;
+        }
         let owner: Owner = serde_json::from_slice(value.value()).map_err(corrupt)?;
         if owner.target != metric_file::DEFINITIONS {
             trimmed.push(key.value());
@@ -579,7 +649,7 @@ fn trim(stream: &mut redb::Table<(u64, u64), &[u8]>, count: u64) -> io::Result<O
     for key in &trimmed {
         stream.remove(*key).map_err(io_error)?;
     }
-    Ok(trimmed.last().copied())
+    Ok(trimmed)
 }
 
 /// Raises the position `key` of `meta` to `position` where it lies lower; returns the position

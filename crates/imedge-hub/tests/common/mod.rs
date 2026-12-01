@@ -1,0 +1,334 @@
+//! What the tests of the hub's program share: a hub of the test as a process, the TLS of a node
+//! with a certificate of a CA of tests, the settings of the edge node's adapter, and a change
+//! stream that holds no entry.
+#![allow(dead_code, reason = "each test uses a part")]
+
+use std::ops::{Deref, DerefMut};
+use std::os::unix::net::UnixDatagram;
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use imedge_adapter_hub_link::HubLinkSettings;
+use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
+use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
+use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_adapter_sqlite::SqliteInventory;
+use imedge_app::peer::{Role, Strict};
+use imedge_app::ports::{InventoryRepository, StateStore};
+use imedge_domain::{Change, Fields, InventoryRecord, NodeIdentity, RecordUpdate, StreamPosition};
+use imedge_link::Liveness;
+use uuid::Uuid;
+
+pub const HUB: Uuid = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
+
+/// Held while the test process starts a process, and while it holds the central inventory open.
+///
+/// The lock of the central inventory is a `flock` on a descriptor that closes on exec. A child
+/// that another thread forks holds a copy of every descriptor until it runs its program. So a
+/// store that a test drops in that window stays locked until the child execs, and a hub that
+/// starts then finds "another hub holds the database". With this lock held, no fork happens while
+/// the store is open, and `spawn` returns only once the child ran its program.
+static FORKS: Mutex<()> = Mutex::new(());
+
+fn forks() -> MutexGuard<'static, ()> {
+    FORKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Starts `command` while no central inventory of the test process is open.
+pub fn spawn(command: &mut Command) -> Child {
+    let _forks = forks();
+    command.spawn().unwrap()
+}
+
+/// A process the test started, killed and reaped when it is dropped while it runs, as on a panic
+/// of the test, so that no process outlives its test. A run killed from outside, such as by a
+/// timeout's SIGKILL, skips the drop and leaves the process running.
+pub struct Running(Option<Child>);
+
+impl Running {
+    /// Starts `command` as [`spawn`] starts it.
+    pub fn start(command: &mut Command) -> Self {
+        Running(Some(spawn(command)))
+    }
+
+    /// The process, which the test ends itself from here on.
+    pub fn into_child(mut self) -> Child {
+        self.0.take().expect("a process not yet handed out")
+    }
+}
+
+impl Deref for Running {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        self.0.as_ref().expect("a process not yet handed out")
+    }
+}
+
+impl DerefMut for Running {
+    fn deref_mut(&mut self) -> &mut Child {
+        self.0.as_mut().expect("a process not yet handed out")
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Runs `command` to its end, started as [`spawn`] starts it, and returns what it printed.
+pub fn output(command: &mut Command) -> Output {
+    spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .wait_with_output()
+        .unwrap()
+}
+
+/// Waits for `what`, at most 30 seconds: a guard against a hang, not an order of events.
+pub async fn within<T>(what: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(30), what)
+        .await
+        .expect("within 30 seconds")
+}
+
+/// A hub of the test: its directory, configuration, and CA, the CA of the PHP hub it trusts as
+/// well, and the address of its hub link.
+pub struct Hub {
+    pub dir: PathBuf,
+    pub config: PathBuf,
+    pub notify: UnixDatagram,
+    pub ca: TestCa,
+    pub php_ca: TestCa,
+    pub address: String,
+}
+
+impl Hub {
+    /// A hub whose hub link trusts its own CA and the PHP hub's, and presents a certificate of
+    /// its own CA with its UUID.
+    pub fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("imedge-hub-link-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ca, php_ca) = (TestCa::new("hub CA"), TestCa::new("PHP hub CA"));
+        let own = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Admin]));
+        std::fs::write(
+            dir.join("ca.pem"),
+            format!("{}{}", ca.certificate(), php_ca.certificate()),
+        )
+        .unwrap();
+        std::fs::write(dir.join("node.pem"), &own.certificate).unwrap();
+        std::fs::write(dir.join("node.key"), &own.key).unwrap();
+        // A free port of the loopback, which the hub binds again.
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string();
+        let config = dir.join("hub.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "[node]\nuuid = \"{HUB}\"\nname = \"hub-01\"\nrole = \"hub\"\n\
+                 [hub]\nstate_directory = \"{0}/state\"\nadmin_socket = \"{0}/admin.sock\"\n\
+                 [hub-link]\nlisten = \"{address}\"\nca = \"{0}/ca.pem\"\n\
+                 certificate = \"{0}/node.pem\"\nkey = \"{0}/node.key\"\n",
+                dir.display(),
+            ),
+        )
+        .unwrap();
+        let notify = UnixDatagram::bind(dir.join("notify.sock")).unwrap();
+        notify
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        Hub {
+            dir,
+            config,
+            notify,
+            ca,
+            php_ca,
+            address,
+        }
+    }
+
+    /// Starts the hub and waits for its readiness, which follows the bind of its hub link.
+    pub fn start(&self) -> Running {
+        let child = Running::start(
+            Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+                .arg("run")
+                .arg("--config")
+                .arg(&self.config)
+                .env("NOTIFY_SOCKET", self.dir.join("notify.sock"))
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped()),
+        );
+        assert!(self.receive().starts_with("READY=1\n"));
+        child
+    }
+
+    pub fn receive(&self) -> String {
+        let mut buf = [0u8; 512];
+        let n = self.notify.recv(&mut buf).expect("a notification");
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+
+    /// Stops the hub, and returns its log and the nodes its central inventory holds then.
+    pub fn stop(&self, child: Running) -> (String, Vec<NodeIdentity>) {
+        let log = self.terminate(child);
+        (log, self.inventory(|inventory| inventory.nodes().unwrap()))
+    }
+
+    /// Stops the hub as its service manager does, checks that it stopped cleanly, and returns
+    /// its log.
+    pub fn terminate(&self, child: Running) -> String {
+        let kill = output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
+        assert!(kill.status.success());
+        let output = child.into_child().wait_with_output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{log}");
+        log
+    }
+
+    /// The node the hub records of itself.
+    pub fn itself() -> NodeIdentity {
+        NodeIdentity {
+            uuid: HUB,
+            name: "hub-01".into(),
+        }
+    }
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The TLS 1.3 of a node with the certificate `issued`, trusting `roots` strictly.
+pub fn tls(issued: &Issued, roots: &[&TestCa]) -> PeerTls {
+    let pem: String = roots.iter().map(|ca| ca.certificate()).collect();
+    let domains = [TrustDomain {
+        roots: certificates(pem.as_bytes(), "the CAs").unwrap(),
+        policy: Arc::new(Strict),
+    }];
+    let (chain, key) =
+        NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
+            .unwrap()
+            .into_parts();
+    tls13_with(crypto_provider(), &domains, chain, key).unwrap()
+}
+
+/// The settings of the edge node's adapter for the node `node` named `name`, with the
+/// certificate `issued`, linking to the hub of `hub`, with a change stream that holds no entry.
+pub fn edge(hub: &Hub, node: Uuid, name: &str, issued: &Issued) -> HubLinkSettings {
+    streaming(hub, node, name, issued, Arc::new(NoEntries))
+}
+
+/// The settings of the edge node's adapter as [`edge`] makes them, with the change stream of
+/// `stream`.
+pub fn streaming(
+    hub: &Hub,
+    node: Uuid,
+    name: &str,
+    issued: &Issued,
+    stream: Arc<dyn StateStore>,
+) -> HubLinkSettings {
+    let tls = tls(issued, &[&hub.ca]);
+    HubLinkSettings {
+        node: NodeIdentity {
+            uuid: node,
+            name: name.into(),
+        },
+        program_version: "0.1.0".into(),
+        address: hub.address.clone(),
+        hub: HUB,
+        client: tls.client,
+        verified: tls.verified,
+        liveness: Liveness::default(),
+        reconnect_after: Duration::from_millis(100),
+        stream,
+    }
+}
+
+impl Hub {
+    /// Kills the hub at once, as a crash does, and returns its log.
+    pub fn kill(&self, child: Running) -> String {
+        let kill = output(Command::new("kill").args(["-KILL", &child.id().to_string()]));
+        assert!(kill.status.success());
+        let output = child.into_child().wait_with_output().unwrap();
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    /// The central inventory of the hub, opened while no hub runs, on a thread of its own, since
+    /// the store blocks on a runtime of its own. It is open only while [`FORKS`] is held, so that
+    /// no process the other tests start keeps its lock past the drop.
+    pub fn inventory<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&SqliteInventory) -> T + Send + 'static,
+    ) -> T {
+        let state = self.dir.join("state");
+        let _forks = forks();
+        std::thread::spawn(move || f(&SqliteInventory::open(&state).unwrap()))
+            .join()
+            .unwrap()
+    }
+
+    /// Runs the hub's command with `args` and its configuration, and returns whether it
+    /// succeeded, with what it printed.
+    pub fn command(&self, args: &[&str]) -> (bool, String) {
+        let output = output(
+            Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+                .args(args)
+                .arg("--config")
+                .arg(&self.config),
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.success(), text)
+    }
+}
+
+/// A change stream that holds no entry, for an edge node whose stream the test does not read.
+pub struct NoEntries;
+
+impl StateStore for NoEntries {
+    fn apply(&self, _: &RecordUpdate) -> std::io::Result<Vec<Change>> {
+        Ok(Vec::new())
+    }
+    fn after(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+        Ok(Vec::new())
+    }
+    fn before(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+        Ok(Vec::new())
+    }
+    fn record(
+        &self,
+        _: Uuid,
+        _: &str,
+        _: Uuid,
+        _: &Fields,
+    ) -> std::io::Result<Option<InventoryRecord>> {
+        Ok(None)
+    }
+    fn start_above(&self, _: StreamPosition) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn horizon(&self) -> std::io::Result<StreamPosition> {
+        Ok(StreamPosition::ZERO)
+    }
+    fn acknowledge(&self, _: Uuid, _: StreamPosition) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Issues a node certificate of `ca` with the peer role for the node `node`.
+pub fn peer(ca: &TestCa, node: Uuid) -> Issued {
+    ca.issue(&Holder::node(node, &[Role::Peer]))
+}

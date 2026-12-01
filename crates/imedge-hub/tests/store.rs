@@ -4,12 +4,15 @@
 //! admin socket is, by the hub's user alone.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
+use common::Running;
 use imedge_adapter_sqlite::{DATABASE, SqliteInventory};
 use imedge_app::ports::InventoryRepository;
 
@@ -63,23 +66,23 @@ impl Setup {
     }
 
     /// Starts the hub and waits for its readiness.
-    fn start(&self) -> Child {
+    fn start(&self) -> Running {
         let child = self.spawn();
         let ready = self.receive();
         assert!(ready.starts_with("READY=1\n"), "{ready}");
         child
     }
 
-    fn spawn(&self) -> Child {
-        Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
-            .arg("run")
-            .arg("--config")
-            .arg(&self.config)
-            .env("NOTIFY_SOCKET", self.dir.join("notify.sock"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
+    fn spawn(&self) -> Running {
+        Running::start(
+            Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+                .arg("run")
+                .arg("--config")
+                .arg(&self.config)
+                .env("NOTIFY_SOCKET", self.dir.join("notify.sock"))
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped()),
+        )
     }
 
     fn receive(&self) -> String {
@@ -92,14 +95,14 @@ impl Setup {
     }
 
     /// Stops the hub with SIGTERM and waits until it has exited.
-    fn stop(&self, child: Child) {
+    fn stop(&self, child: Running) {
         let kill = Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
             .status()
             .unwrap();
         assert!(kill.success());
         assert_eq!(self.receive(), "STOPPING=1\n");
-        let output = child.wait_with_output().unwrap();
+        let output = child.into_child().wait_with_output().unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -158,7 +161,7 @@ fn the_hub_creates_its_database_on_the_first_start_and_reports_ready() {
 fn a_second_hub_on_the_same_database_refuses_to_start_naming_it() {
     let setup = Setup::new("second");
     let hub = setup.start();
-    let second = setup.spawn().wait_with_output().unwrap();
+    let second = setup.spawn().into_child().wait_with_output().unwrap();
     let stderr = String::from_utf8_lossy(&second.stderr);
     assert!(!second.status.success(), "{stderr}");
     assert!(

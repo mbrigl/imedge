@@ -138,7 +138,7 @@ golden path and the test pattern an agent copies from are named here.
   `MetricStore`, and `EventSink`, which also learns of each completed poll, the store, the sink,
   and the inventory travelling as one borrowed `Collection`; the measurement path
   of
-  [DAT-metrics-stay-local-sensor-excepted](adr/DAT-metrics-stay-local-sensor-excepted.md):
+  [DAT-metrics-local-sensor-value-travels](adr/DAT-metrics-local-sensor-value-travels.md):
   `MetricQueue`, the bounded channel that implements `MetricStore`, drops and counts on overload,
   never blocks a collector, and keeps the values of one measured instance at one time in one batch,
   and
@@ -190,6 +190,19 @@ golden path and the test pattern an agent copies from are named here.
   target once, again after a minute where it did not answer, pins its variants in the state store
   (`pin_variants`), polls the health scenario on every target, and reads its SNMP contexts from its
   `snmp_context` records; `ScenarioChoice::PhpNode` plans every target on `generic` alone.
+  The change streams over the hub link
+  ([API-hub-node-protocol §7](adr/API-hub-node-protocol.md)) have three modules.
+  `hub_link.rs` registers a node by its hello. `hub_stream.rs` is the edge node's side:
+  `read_changes` answers a hub's read, which records the hub's acknowledgement in the state
+  store, or says that the stream keeps the entries above its horizon alone; `Retention` trims
+  what the followed hub and the PHP hub's floor no longer need once it is 72 hours old, and only
+  while a hub the node does not follow reads the stream. `ingest.rs` is the hub's side, the same
+  for every store: `Ingest`, the one writer, takes what the links received into batches through
+  `InventoryRepository::write_streams`. It drops an entry at or below the node's position, stops
+  a node's stream at an entry whose record does not match its checksum
+  (`InventoryRecord::checksum` of the domain), and answers each link with the node's position once
+  the batch is durable; a link looks every 12 seconds (`STOPPED_LOOK_EVERY`) whether an operator
+  cleared a stopped stream's error.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
@@ -290,9 +303,11 @@ golden path and the test pattern an agent copies from are named here.
   below the last one or the floor a reader set (`start_above`), which lies at most a minute ahead
   of the clock, and the stream keeps about 500,000 entries, as the PHP node's Redis stream, and
   every entry of the definitions of RRD files besides, so that a reader from the start finds each
-  before the files that name it. The feature `testing` brings `RedbStateStore::keeping`, which
-  keeps fewer entries, for tests only. `tests/store.rs` kills a writing process and finds every
-  acknowledged change.
+  before the files that name it. It keeps the position each Rust hub acknowledged in `meta`, and
+  `trim_up_to` removes the entries up to a position but the definitions and raises the horizon,
+  for the retention of `hub_stream.rs`. The feature `testing` brings `RedbStateStore::keeping`,
+  which keeps fewer entries, for tests only. `tests/store.rs` kills a writing process and finds
+  every acknowledged change.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
   mode 0660, framed by `imedge-wire`, a thread per connection. It routes a request by its target
@@ -393,7 +408,9 @@ golden path and the test pattern an agent copies from are named here.
   [OPS-hub-link-crates-chosen](adr/OPS-hub-link-crates-chosen.md)): the schema of the package
   `imedge.link.v1` under `proto/`, which `build.rs` compiles with `protox` and hands to
   `prost-build`, so that no build calls `protoc`; the messages of a frame so far, `Hello`,
-  `Welcome`, `Refusal`, and `Ping`; the frame codec of tokio-util with its 4-byte length and its
+  `Welcome`, `Refusal`, `Ping`, the hub's read of a change stream `ReadChanges`, and the node's
+  answer `Changes` of `ChangeEntry`s or `Gone`, with the bounds `WAIT_AT_MOST` (30 seconds) and
+  `ANSWER_AT_MOST` (16 MiB); the frame codec of tokio-util with its 4-byte length and its
   bound of 64 MiB; the ALPN protocol `imedge-link/1`; the choice of the highest version both sides
   speak; the default ping after 15 seconds and the end after 45 seconds of silence; and the
   sealing key of a hello, a P-256 key pair of `hpke` held in memory. It performs no I/O.
@@ -402,7 +419,11 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-adapter-hub-link`** — the edge node's side of the hub link: it connects to the
   configured hub, runs TLS 1.3 with the ALPN protocol, refuses a hub whose certificate does not
   carry the configured UUID, sends the hello with a new sealing key, waits for the welcome, and
-  holds the link with pings until it falls silent, then links again after `RECONNECT_DELAY`.
+  holds the link with pings until it falls silent, then links again after `RECONNECT_DELAY`. It
+  answers the hub's reads of the change stream of the state store through `read_changes`, one at
+  a time: at once where an entry follows, else once one arrives, which it looks for every 200
+  ms, or when the wait ends, within the read's bounds, at most 10,000 entries and 16 MiB, and at
+  least one entry; a read past its deadline is dropped.
 - **`imedge-adapter-node-link`** — the hub's side of the hub link: it accepts links, each on a
   task of its own, at most `HANDSHAKES_AT_MOST` (256) handshakes at once, eight of one address
   or IPv6 /64, and each within `HANDSHAKE_TIMEOUT` (10 seconds), so that a peer that stalls holds
@@ -413,7 +434,10 @@ golden path and the test pattern an agent copies from are named here.
   refuses a name that is not ASCII of 1 to 255 bytes, as the PHP hub keeps it, keeps a known
   UUID as it is, and refuses a name another node holds, compared without regard to case, naming
   both UUIDs; the port `InventoryRepository::register_node` decides the last two in one
-  transaction.
+  transaction. Once the link is up, it reads the node's change stream: from the position `Ingest`
+  holds for the node, 10,000 entries and 16 MiB at most, with a deadline of 60 seconds; it hands
+  each answer to `Ingest` and asks again from the position it returns. An entry it cannot decode,
+  or the node's answer `Gone`, stops the node's stream with the error.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the records of RRD files into
@@ -523,7 +547,11 @@ golden path and the test pattern an agent copies from are named here.
   `uuid`, with the node's certificate and key of the hub's CA and the CAs it trusts there;
   `hub_link.rs` joins the PKI adapter's TLS 1.3, under the strict identity policy alone, to
   `imedge-adapter-hub-link`, on a runtime of its own beside the peer links, which it shares
-  nothing with. It opens the metric stores under `[metric-stores."<dir>"]`, each
+  nothing with, and hands it the state store, whose change stream the hub reads. `[node]
+  followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
+  `[mesh.peers]`; without it the node follows the PHP hub while `[mesh.peers]` names one, else the
+  Rust hub. `Config::retention` gives the retention of `hub_stream.rs`, which a thread applies
+  every 10 minutes. It opens the metric stores under `[metric-stores."<dir>"]`, each
   named and identified by the settings the import of the PHP store carried; the measurements go
   to the store the setting `metricStore` of the snmp feature names, or to the only one. `[rrd]`
   names rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo feature `bench`, which no
@@ -600,8 +628,14 @@ golden path and the test pattern an agent copies from are named here.
   0600, and runs the project's migrations under `src/migrations/` through the migrator of `sqlx`.
   The schema keeps every entity and tenant column of the central schema in the domain's words:
   a table each for tenants, nodes, targets, credentials, places, racks, and reference data, and
-  the records the change streams write in `inventory_records` by record type; a test reads the
-  schema description and holds the map. One writing connection runs WAL with
+  the records the change streams write in `inventory_records` by node, target, record type, and
+  key, with the tenant of the target, their key and fields JSON objects in the record's order
+  (migration 2); a test reads the schema description and holds the map. `streams.rs` writes a
+  batch of the change streams in one transaction on the writing connection, each entry in a
+  savepoint: a create of a record that exists keeps it, an update or a delete of one that does
+  not exist changes nothing, and an entry whose record of an RRD file names a definition the node
+  has not written (`metric_file::requires` of the domain), or that fails otherwise, stops its
+  node's stream with the error, at the position before it. One writing connection runs WAL with
   `synchronous=FULL`, a pool of reading connections serves the reads, and both run on a tokio
   runtime of the store's own behind the blocking port. A backup is `VACUUM INTO` a new file of
   mode 0600 on a reading connection; `back_up_stopped` refuses a directory without a database,
@@ -612,10 +646,12 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-adapter-admin`** — the admin socket of the hub
   ([API-mysql-hub-serves-local-socket §1](adr/API-mysql-hub-serves-local-socket.md)): bound with
   mode 0600, refused where a live process answers, removed when the hub stops. A line of request
-  and a line of answer, each bounded; its one request so far, `backup`, has the hub write the copy
+  and a line of answer, each bounded; its request `backup` has the hub write the copy
   into its state directory through the port and send it, with a line `wait` each second until
   the copy is written. `request_backup` keeps it where the command names, written beside it into
-  a file of the run's own and renamed once whole, so the command opens no database file.
+  a file of the run's own and renamed once whole, so the command opens no database file. The
+  requests `stream` and `clear-stream` show and clear the error that stopped a node's change
+  stream (`request_stream`).
 - **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
   ([ARC-roles-by-composition §5](adr/ARC-roles-by-composition.md)). It reads a configuration of
   the role hub, `/etc/imedge-hub/hub.toml` by default, with `[hub] state_directory` and
@@ -624,12 +660,16 @@ golden path and the test pattern an agent copies from are named here.
   central database, records the hub in it as a node, serves the admin socket, and then wires the
   service manager and the stop request of systemd to `run_node`, so it reports ready only with
   its store open. `imedge-hub backup <directory>` writes `inventory.db` there through the running
-  hub's admin socket, or, where no hub answers, from the database under the hub's lock. Where
+  hub's admin socket, or, where no hub answers, from the database under the hub's lock;
+  `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
+  stream through the admin socket alone. Where
   `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
   serves `imedge-adapter-node-link` on a runtime of its own, with the hub's certificate, which must
   carry its UUID, and the CAs of `ca` under the strict identity policy alone; the section takes no
-  transition mode. `tests/hub_link.rs` runs the hub as a process against the edge's adapter and
-  peers of the test. It shares the domain, the application crate, the PKI adapter, and the
+  transition mode. It starts the `Ingest` of the change streams over the store. `tests/hub_link.rs`
+  runs the hub as a process against the edge's adapter and peers of the test, and
+  `tests/change_streams.rs` against the edge's adapter over a state store that the polls of a
+  recorded walk filled. It shares the domain, the application crate, the PKI adapter, and the
   systemd adapter with the edge, and depends neither on `imedge-node` nor on an adapter only the
   edge wires, which the build script's gate holds.
 - **`packaging/`** — the installation `install.sh` and the files it puts in place beside the

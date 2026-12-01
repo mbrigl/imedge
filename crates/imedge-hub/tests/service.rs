@@ -3,10 +3,14 @@
 //! a configuration of another role, it refuses it before it reports anything.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
+
+use common::Running;
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("imedge-hub-{name}-{}", std::process::id()));
@@ -51,14 +55,14 @@ fn the_hub_reports_ready_and_stops_cleanly_on_sigterm() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
 
-    let child = Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
-        .arg("run")
-        .arg("--config")
-        .arg(&config)
-        .env("NOTIFY_SOCKET", &notify)
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+            .arg("run")
+            .arg("--config")
+            .arg(&config)
+            .env("NOTIFY_SOCKET", &notify)
+            .stderr(Stdio::piped()),
+    );
 
     assert_eq!(
         receive(&socket),
@@ -71,7 +75,7 @@ fn the_hub_reports_ready_and_stops_cleanly_on_sigterm() {
     assert!(kill.success());
     assert_eq!(receive(&socket), "STOPPING=1\n");
 
-    let output = child.wait_with_output().unwrap();
+    let output = child.into_child().wait_with_output().unwrap();
     assert!(
         output.status.success(),
         "{}",

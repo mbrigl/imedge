@@ -12,6 +12,7 @@ use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, RunAs};
 use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
+use imedge_app::hub_stream::{OTHERS_KEPT_FOR, Retention};
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
@@ -57,6 +58,10 @@ pub enum NodeError {
 /// How often the metric stores report again the RRD files whose report failed: the files the
 /// state store holds a record of cost a read each.
 const REPORT_RETRY: Duration = Duration::from_secs(300);
+
+/// How often the node trims its change stream by the hubs that read it: well within the 72 hours
+/// it keeps an entry for a hub it does not follow.
+const RETENTION_EVERY: Duration = Duration::from_secs(600);
 
 /// How many measurements the queue to the metric store holds before it drops further ones.
 const QUEUED_MEASUREMENTS: usize = 100_000;
@@ -143,7 +148,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = links::open(config, &info)?;
-    let hub_link = crate::hub_link::open(config).map_err(NodeError::HubLink)?;
+    let hub_link = crate::hub_link::open(config, &state).map_err(NodeError::HubLink)?;
     let links = peer_links.as_ref().map(links::port);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     // The hub takes the changes of the targets it named alone; a target the node named by a
@@ -183,6 +188,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         let stats =
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         s.spawn(|| report_files(&stores, &files, &stopping));
+        s.spawn(|| keep_by(config.retention(), state.as_ref(), &stopping));
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let hub_link = hub_link.map(|link| s.spawn(|| link.run(&stopping)));
         let hub_targets = {
@@ -463,6 +469,25 @@ fn report_files(stores: &RrdMetricStores, files: &Arc<MetricFileRecords>, stoppi
     });
 }
 
+/// Trims the change stream by `retention` every [`RETENTION_EVERY`] until the node stops
+/// (API-hub-node-protocol §7), and logs what it trimmed; returns at once without a retention,
+/// where no hub reads the stream.
+fn keep_by(retention: Option<Retention>, state: &dyn StateStore, stopping: &AtomicBool) {
+    let Some(retention) = retention else { return };
+    every(RETENTION_EVERY, stopping, || {
+        match retention.trim(state, imedge_app::clock::now_ms()) {
+            Ok(0) => {}
+            Ok(trimmed) => eprintln!(
+                "<5>imedge: trimmed {trimmed} entries of the change stream older than {} hours \
+                 that only the hubs {:?}, which the node does not follow, still lacked",
+                OTHERS_KEPT_FOR.as_secs() / 3600,
+                retention.others
+            ),
+            Err(e) => eprintln!("<4>imedge: cannot trim the change stream: {e}"),
+        }
+    });
+}
+
 fn log_reported(reported: usize) {
     if reported > 0 {
         eprintln!("<6>imedge: {reported} RRD files reported to the state store");
@@ -534,7 +559,7 @@ pub(crate) fn open_metric_stores(
 
 /// Reports every `interval` what the node polled and stored since it started, a line to the
 /// journal where it changed, until the node stops: the measurements the queue dropped are
-/// counted there (DAT-metrics-stay-local-sensor-excepted §6).
+/// counted there (DAT-metrics-local-sensor-value-travels §6).
 fn report_stats<S: EventSink>(
     stores: &RrdMetricStores,
     queue: &MetricQueue,

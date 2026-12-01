@@ -1,6 +1,6 @@
 # DAT-metrics-local-sensor-value-travels: Measurements stay on the node, but a sensor's current value travels with its inventory record to either hub
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the measurement path from collectors to the metric store, and what a node sends over a peer link or the hub link

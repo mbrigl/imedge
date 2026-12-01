@@ -1,14 +1,16 @@
 //! The hub's listener of the hub link (API-hub-node-protocol): the PKI adapter's key,
 //! certificates, and TLS 1.3, under the strict identity policy alone, joined to the node-link
-//! adapter, which accepts the links of edge nodes and registers them in the central inventory.
+//! adapter, which accepts the links of edge nodes, registers them in the central inventory, and
+//! reads their change streams into it through the one writer of the ingest.
 //! The hub link knows no transition mode (§2): a certificate without the node UUID fails.
 
 use std::sync::Arc;
 
-use imedge_adapter_node_link::{NodeLinkSettings, serve};
+use imedge_adapter_node_link::{NodeLinkSettings, STOPPED_LOOK_EVERY, serve};
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_app::ingest::Ingest;
 use imedge_app::peer::Strict;
 use imedge_app::ports::InventoryRepository;
 use imedge_link::Liveness;
@@ -18,11 +20,13 @@ use crate::composition::HubError;
 use crate::config::{HubConfig, HubLinkSection};
 
 /// The threads of the runtime of the hub link: the links wait on the network, and a
-/// registration runs on a blocking thread of its own.
+/// registration and each hand-over to the writer of the ingest run on a blocking thread of their
+/// own.
 const WORKERS: usize = 2;
 
 /// Binds the listener of the hub link the configuration names, and accepts links on a runtime
-/// of their own, registering each node in `inventory`. None without the section `[hub-link]`.
+/// of their own, registering each node in `inventory` and writing its change stream there
+/// through the writer of the ingest. None without the section `[hub-link]`.
 /// The hub stops the runtime when it stops.
 ///
 /// # Errors
@@ -39,6 +43,10 @@ pub fn listen(
     let listener = std::net::TcpListener::bind(&section.listen)
         .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
         .map_err(|e| HubError::HubLink(format!("cannot listen on {}: {e}", section.listen)))?;
+    let ingest = Arc::new(
+        Ingest::start(inventory.clone())
+            .map_err(|e| HubError::HubLink(format!("cannot start the ingest: {e}")))?,
+    );
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(WORKERS)
         .enable_all()
@@ -47,7 +55,7 @@ pub fn listen(
     let address = section.listen.clone();
     runtime.spawn(async move {
         match tokio::net::TcpListener::from_std(listener) {
-            Ok(listener) => serve(listener, settings, inventory).await,
+            Ok(listener) => serve(listener, settings, inventory, ingest).await,
             Err(e) => eprintln!("<3>imedge-hub: the hub link listener on {address}: {e}"),
         }
     });
@@ -81,5 +89,6 @@ fn settings(config: &HubConfig, section: &HubLinkSection) -> Result<NodeLinkSett
         server: tls.server,
         verified: tls.verified,
         liveness: Liveness::default(),
+        stopped_look_every: STOPPED_LOOK_EVERY,
     })
 }

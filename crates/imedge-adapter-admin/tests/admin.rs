@@ -285,3 +285,83 @@ fn a_partial_copy_an_earlier_command_left_does_not_block_the_next() {
     assert_eq!(names, ["inventory.db", "inventory.partial"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A repository with the change stream of one node, stopped by an error.
+struct Stopped {
+    node: uuid::Uuid,
+    state: Mutex<imedge_app::ports::StreamState>,
+}
+
+impl InventoryRepository for Stopped {
+    fn put_node(&self, _node: &NodeIdentity) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn nodes(&self) -> std::io::Result<Vec<NodeIdentity>> {
+        Ok(Vec::new())
+    }
+    fn back_up(&self, _: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn stream_state(
+        &self,
+        node: uuid::Uuid,
+    ) -> std::io::Result<Option<imedge_app::ports::StreamState>> {
+        Ok((node == self.node).then(|| self.state.lock().unwrap().clone()))
+    }
+    fn clear_stream_error(
+        &self,
+        node: uuid::Uuid,
+    ) -> std::io::Result<Option<imedge_app::ports::StreamState>> {
+        if node != self.node {
+            return Ok(None);
+        }
+        let mut state = self.state.lock().unwrap();
+        state.error = None;
+        Ok(Some(state.clone()))
+    }
+}
+
+// Criterion 7 of ticket 04 of the hub: the command shows the error that stopped a node's change
+// stream and clears it through the running hub, over its admin socket alone; a node the hub does
+// not know is refused, naming it.
+// Verifies: API-mysql-hub-serves-local-socket, API-hub-node-protocol
+#[test]
+fn the_command_shows_and_clears_the_error_of_a_stream() {
+    use imedge_adapter_admin::request_stream;
+    use imedge_app::ports::StreamState;
+    use imedge_domain::StreamPosition;
+    let dir = temp_dir("stream");
+    let socket = dir.join("admin.sock");
+    let node = uuid::Uuid::from_u128(0xe1);
+    let stopped = StreamState {
+        position: StreamPosition { ms: 17, seq: 2 },
+        error: Some("the entry 18-0 cannot be written:\na line\tbreak".into()),
+    };
+    let repository = Arc::new(Stopped {
+        node,
+        state: Mutex::new(stopped.clone()),
+    });
+    let _serving = bind(&socket)
+        .unwrap()
+        .serve(repository.clone(), dir.clone())
+        .unwrap();
+    let shown = request_stream(&socket, node, false).unwrap();
+    assert_eq!(shown.position, stopped.position);
+    assert_eq!(
+        shown.error.as_deref(),
+        Some("the entry 18-0 cannot be written: a line break"),
+        "on one line"
+    );
+    let cleared = request_stream(&socket, node, true).unwrap();
+    assert_eq!((cleared.position, cleared.error), (stopped.position, None));
+    assert_eq!(repository.state.lock().unwrap().error, None);
+    let other = uuid::Uuid::from_u128(0xe2);
+    let refused = request_stream(&socket, other, true).unwrap_err();
+    assert!(
+        refused.to_string().contains(&other.to_string()),
+        "{refused}"
+    );
+    let gone = request_stream(&dir.join("none.sock"), node, false).unwrap_err();
+    assert!(matches!(gone, RequestError::NoHub(_)), "{gone}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -9,19 +9,23 @@ mod common;
 
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use common::Running;
 use futures_util::{SinkExt as _, StreamExt as _};
 use imedge_adapter_hub_link::{HubLinkSettings, keep_linked};
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_adapter_store::RedbStateStore;
 use imedge_app::peer::{Role, Strict};
+use imedge_app::ports::StateStore;
 use imedge_domain::NodeIdentity;
+use imedge_domain::{InventoryRecord, RecordUpdate, StreamPosition};
 use imedge_link::v1::frame::Message;
-use imedge_link::v1::{Hello, Ping, Welcome};
+use imedge_link::v1::{Action, Hello, Ping, Position, ReadChanges, Welcome};
 use imedge_link::{ALPN, Liveness, codec, decode, encode};
 use imedge_node::config::Config;
 use tokio::net::{TcpListener, TcpStream};
@@ -156,27 +160,27 @@ fn configure(dir: &Path, ca: &TestCa, address: &str, hub: Uuid) -> (PathBuf, Nod
 }
 
 /// Starts the node on `config` and waits until it is ready; its log goes to a file of `dir`.
-fn start(dir: &Path, config: &Path) -> Child {
+fn start(dir: &Path, config: &Path) -> Running {
     let notify = dir.join("notify.sock");
     let socket = UnixDatagram::bind(&notify).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(config)
-        .env("NOTIFY_SOCKET", &notify)
-        .stderr(std::fs::File::create(dir.join("node.log")).unwrap())
-        .spawn()
-        .unwrap();
+    let child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(config)
+            .env("NOTIFY_SOCKET", &notify)
+            .stderr(std::fs::File::create(dir.join("node.log")).unwrap()),
+    );
     let mut buf = [0u8; 512];
     let n = socket.recv(&mut buf).expect("a notification");
     assert!(String::from_utf8_lossy(&buf[..n]).starts_with("READY=1\n"));
     child
 }
 
-fn stop(mut child: Child) {
+fn stop(mut child: Running) {
     let _ = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status();
@@ -267,6 +271,7 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
             silence_at_most: Duration::from_millis(400),
         },
         reconnect_after: Duration::from_millis(50),
+        stream: Arc::new(RedbStateStore::open(&temp_dir("silent").join("state.redb")).unwrap()),
     };
     let edge = tokio::spawn(keep_linked(settings));
 
@@ -286,4 +291,85 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
         second.sealing_key, first.sealing_key,
         "a new key for each hello"
     );
+}
+
+// Ticket 04 of the hub, on the node's side: the program answers the hub's read of its change
+// stream from its state store, with the entry's action, type, key, fields, and checksum, and,
+// where no entry follows, with none once the wait that the read's deadline bounds ends; the read
+// acknowledges its position, which the state store keeps.
+// Verifies: API-hub-node-protocol
+#[tokio::test]
+async fn the_node_answers_a_read_of_its_change_stream_from_its_state_store() {
+    let dir = temp_dir("reads");
+    let ca = TestCa::new("hub CA");
+    let hub = TestHub::new(&ca, &ca.issue(&Holder::node(HUB, &[Role::Peer]))).await;
+    let (config, _) = configure(&dir, &ca, &hub.address(), HUB);
+    let health = InventoryRecord::target_health("reachable");
+    let written = {
+        let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+        store
+            .apply(&RecordUpdate {
+                target: Uuid::from_u128(0xd1),
+                scenario: Uuid::from_u128(0x5c),
+                records: vec![health.clone()],
+                complete: Vec::new(),
+                removed: Vec::new(),
+            })
+            .unwrap()[0]
+            .position
+    };
+    let child = start(&dir, &config);
+    let (mut link, _) = hub.welcome().await;
+    let read = |id, after: StreamPosition, deadline_ms| {
+        encode(Message::ReadChanges(ReadChanges {
+            id,
+            deadline_ms,
+            after: Some(Position {
+                ms: after.ms,
+                seq: after.seq,
+            }),
+            entries_at_most: 100,
+            bytes_at_most: 1 << 20,
+        }))
+    };
+    link.send(read(1, StreamPosition::ZERO, 60_000))
+        .await
+        .unwrap();
+    let first = changes(&mut link).await;
+    assert_eq!(first.id, 1);
+    assert_eq!(first.entries.len(), 1);
+    let entry = &first.entries[0];
+    assert_eq!(entry.action, i32::from(Action::Create));
+    assert_eq!(entry.record_type, "target_health");
+    assert_eq!(entry.checksum, health.checksum());
+    assert_eq!(
+        Uuid::from_slice(&entry.target).unwrap(),
+        Uuid::from_u128(0xd1)
+    );
+    let position = entry.position.unwrap();
+    assert_eq!((position.ms, position.seq), (written.ms, written.seq));
+
+    link.send(read(2, written, 2_000)).await.unwrap();
+    let second = changes(&mut link).await;
+    assert_eq!(
+        (second.id, second.entries.len()),
+        (2, 0),
+        "none after the wait"
+    );
+    stop(child);
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    assert_eq!(store.acknowledged(HUB).unwrap(), written);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The next answer to a read on `link`, past the pings before it.
+async fn changes(link: &mut Link) -> imedge_link::v1::Changes {
+    loop {
+        match next(link).await {
+            Some(Message::Ping(_)) => {}
+            Some(Message::Changes(changes)) => return changes,
+            other => panic!("{other:?}"),
+        }
+    }
 }

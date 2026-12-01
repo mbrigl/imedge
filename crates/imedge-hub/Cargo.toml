@@ -34,8 +34,17 @@ uuid.workspace = true
 # The edge node's side of the hub link, which the tests link to the hub as a node does; a
 # dev-dependency, which the program of the hub does not carry (ARC-roles-by-composition §5).
 imedge-adapter-hub-link.workspace = true
+# The edge node's state store, whose change stream the tests replay a recorded walk into and the
+# hub reads; a dev-dependency, as the edge's adapter above.
+imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
 bytes.workspace = true
+# A tenant and a target written into the hub's central inventory before the hub runs, which no
+# port of the hub writes yet; the same SQLite from the bundled source as the store's adapter.
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "sqlite-bundled",
+  "runtime-tokio",
+] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 rustls.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }

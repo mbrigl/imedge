@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
+use imedge_app::hub_stream::{Reader, Retention};
 use imedge_domain::{
     AllowedNetworks, NodeIdentity, NodeRole, Protocol, Scenario, ScenarioError, Target,
 };
@@ -433,6 +434,15 @@ pub struct NodeSection {
     /// The addresses of the peers the node connects to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<String>,
+    /// The hub the node follows, by its node UUID: the Rust hub of `[hub-link]`, or the PHP hub,
+    /// one of `[mesh.peers]` (API-hub-node-protocol §12). Without it, the node follows the PHP
+    /// hub while `[mesh.peers]` names a peer link to it, and else the hub of `[hub-link]`.
+    #[serde(
+        default,
+        rename = "followed-hub",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub followed_hub: Option<Uuid>,
 }
 
 /// A feature: whether it is enabled, and its settings.
@@ -503,6 +513,11 @@ pub enum ConfigError {
     Peers { path: PathBuf, why: String },
     #[error("{path}: [hub-link] names {uuid}, the node itself; name the UUID of the Rust hub")]
     HubIsTheNode { path: PathBuf, uuid: Uuid },
+    #[error(
+        "{path}: followed-hub names {uuid}, which is neither the hub of [hub-link] nor a peer of \
+         [mesh.peers]; name the hub the node follows"
+    )]
+    FollowedHubUnknown { path: PathBuf, uuid: Uuid },
 }
 
 /// A role this program does not run: it runs the role edge alone, and the hub runs as the program
@@ -553,6 +568,7 @@ impl Config {
                 state: default_state(),
                 listeners: Vec::new(),
                 connections: Vec::new(),
+                followed_hub: None,
             },
             features: BTreeMap::new(),
             metric_stores: BTreeMap::new(),
@@ -694,6 +710,7 @@ impl Config {
                 uuid: hub.uuid,
             });
         }
+        config.check_followed_hub(path)?;
         for warning in config.warnings() {
             eprintln!("<4>imedge: {}: {warning}", path.display());
         }
@@ -763,6 +780,56 @@ impl Config {
         return self.bench.is_some();
         #[cfg(not(feature = "bench"))]
         false
+    }
+
+    /// Refuses a followed hub that is neither the hub of `[hub-link]` nor a PHP hub of
+    /// `[mesh.peers]`.
+    fn check_followed_hub(&self, path: &Path) -> Result<(), ConfigError> {
+        match self.node.followed_hub {
+            Some(uuid)
+                if self.hub_link.as_ref().is_none_or(|hub| hub.uuid != uuid)
+                    && !self.php_hubs().contains(&uuid) =>
+            {
+                Err(ConfigError::FollowedHubUnknown {
+                    path: path.to_owned(),
+                    uuid,
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The PHP hubs the node links to: the peers of `[mesh.peers]`, the node's own hubs.
+    fn php_hubs(&self) -> Vec<Uuid> {
+        self.mesh
+            .as_ref()
+            .map(|mesh| mesh.peers.values().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// What the node keeps of its change stream, by the hubs that read it
+    /// (API-hub-node-protocol §7, §12, §13): the followed hub, the PHP hub's floor while
+    /// `[mesh.peers]` names a peer link to the PHP hub, and the Rust hub of `[hub-link]` where the
+    /// node does not follow it. None where no hub reads the stream, or `followed-hub` names a hub
+    /// the configuration does not link to.
+    pub fn retention(&self) -> Option<Retention> {
+        let php = !self.php_hubs().is_empty();
+        let rust = self.hub_link.as_ref().map(|hub| hub.uuid);
+        let followed = match self.node.followed_hub {
+            Some(uuid) if Some(uuid) == rust => Reader::Hub(uuid),
+            Some(uuid) if self.php_hubs().contains(&uuid) => Reader::PhpHub,
+            Some(_) => return None,
+            None if php => Reader::PhpHub,
+            None => Reader::Hub(rust?),
+        };
+        Some(Retention {
+            followed,
+            php_floor: php,
+            others: rust
+                .filter(|hub| followed != Reader::Hub(*hub))
+                .into_iter()
+                .collect(),
+        })
     }
 
     /// The identity of the node.
@@ -836,6 +903,68 @@ role = "ROLE"
         let refused = Config::load(&write("hub-link-self", &format!("{node}{itself}")));
         assert!(
             matches!(refused, Err(ConfigError::HubIsTheNode { .. })),
+            "{refused:?}"
+        );
+    }
+
+    // Criterion 15 of ticket 04 of the hub: without the setting of the followed hub, a node with
+    // a peer link to the PHP hub follows the PHP hub, and keeps the Rust hub's entries for at most
+    // 72 hours; a node with the hub link alone follows its hub. The setting names either hub, and
+    // no other.
+    // Verifies: API-hub-node-protocol
+    #[cfg(feature = "php-hub")]
+    #[test]
+    fn the_followed_hub_is_the_php_hub_of_a_peer_link_and_else_the_hub_of_the_hub_link() {
+        let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();
+        let php: Uuid = "6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b".parse().unwrap();
+        let hub = format!("\n[hub-link]\naddress = \"192.0.2.30:5670\"\nuuid = \"{rust}\"\n");
+        let mesh = format!(
+            "\n[mesh]\nca = \"/nonexistent/ca.pem\"\n\
+             [mesh.peers]\n\"192.0.2.10:5661\" = \"{php}\"\n"
+        );
+        let node = MINIMAL.replace("ROLE", "edge");
+        let load = |name: &str, text: String| Config::load(&write(name, &text));
+        let shadow = load("followed-php", format!("{node}{hub}{mesh}")).unwrap();
+        assert_eq!(
+            shadow.retention(),
+            Some(Retention {
+                followed: Reader::PhpHub,
+                php_floor: true,
+                others: vec![rust],
+            })
+        );
+        let alone = load("followed-rust", format!("{node}{hub}")).unwrap();
+        assert_eq!(
+            alone.retention(),
+            Some(Retention {
+                followed: Reader::Hub(rust),
+                php_floor: false,
+                others: Vec::new(),
+            })
+        );
+        let named = node.replace(
+            "role = \"edge\"",
+            &format!("role = \"edge\"\nfollowed-hub = \"{rust}\""),
+        );
+        let switched = load("followed-named", format!("{named}{hub}{mesh}")).unwrap();
+        assert_eq!(
+            switched.retention(),
+            Some(Retention {
+                followed: Reader::Hub(rust),
+                php_floor: true,
+                others: Vec::new(),
+            })
+        );
+        assert_eq!(
+            Config::load(&write("followed-none", &node))
+                .unwrap()
+                .retention(),
+            None
+        );
+        let stranger = named.replace(&rust.to_string(), "11111111-2222-4333-8444-555555555555");
+        let refused = load("followed-stranger", format!("{stranger}{hub}{mesh}"));
+        assert!(
+            matches!(refused, Err(ConfigError::FollowedHubUnknown { .. })),
             "{refused:?}"
         );
     }
@@ -1261,7 +1390,7 @@ targets = ["192.0.2.1"]
         assert_eq!(back, config);
     }
 
-    // Verifies: DAT-metrics-stay-local-sensor-excepted
+    // Verifies: DAT-metrics-local-sensor-value-travels
     #[test]
     fn the_measurements_go_to_the_store_the_snmp_feature_names() {
         let role = NodeRole::Edge;

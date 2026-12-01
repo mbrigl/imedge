@@ -753,6 +753,9 @@ The hub writes the actions so:
 - Any other error stops the node's stream: the hub keeps the last position it wrote and sets
   `datanode.db_stream_error`. It reads no further entry of that node until an operator clears the
   error. An entry that names a table or column the schema lacks stops the stream this way.
+- Every 12 seconds the hub reads the positions of the nodes whose `db_stream_error` is NULL, and
+  reads on the stream of each, so a stream reads on at most 12 seconds after an operator cleared
+  its error (`src/DbStreamWriter.php`, line 34).
 
 The tables and columns the entries of the analysed commits carry. The PHP-hub adapter of a Rust
 edge node translates its records into these rows

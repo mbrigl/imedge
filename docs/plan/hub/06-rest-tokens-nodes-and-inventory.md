@@ -75,7 +75,10 @@ mode of `docs/plan/hub/16-mysql-mode-opens-the-php-hub-database.md` starts none.
 records the token file, the hub's command, and the generic core in the architecture overview.
 
 A node, a target, or an inventory record without a tenant belongs to the shared default tenant,
-by the maintainer's decision of 2026-11-30, and a token of the default tenant reads them.
+by the maintainer's decision of 2026-11-30, and a token of the default tenant reads them. Ticket
+04 stores a record for a target the hub does not know with a NULL tenant; this ticket must store
+that missing tenant apart from the default tenant, since by the maintainer's decision of
+2026-12-01 no token reaches it.
 
 **The coverage table**
 ([API-versioned-rest-management §8](../../adr/API-versioned-rest-management.md)) starts here, one

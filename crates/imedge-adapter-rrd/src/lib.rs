@@ -1,4 +1,4 @@
-//! The metric store of the node on rrdcached and rrdtool (DAT-metrics-stay-local-sensor-excepted,
+//! The metric store of the node on rrdcached and rrdtool (DAT-metrics-local-sensor-value-travels,
 //! OPS-crates-chosen-per-port §5): it writes the measurements of the node in batches to
 //! rrdcached through a client of the rrdcached protocol written here, keeps the inventory of its
 //! RRD files, and runs rrdtool as an external program for graphs. No C library is linked

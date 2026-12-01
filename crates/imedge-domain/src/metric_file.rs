@@ -224,6 +224,36 @@ impl MetricFile {
     }
 }
 
+/// The records that `record` names and that must exist before it, each by its target, type, and
+/// key: an archive names its archive set, a data source its data source list, and a file both.
+/// The definitions belong to [`DEFINITIONS`]. A record of another type names none. A reader that
+/// keeps the records of a node, such as the hub, writes a record only once those it names exist,
+/// as the foreign keys of the PHP hub's tables hold them.
+///
+/// Mirrors im-edge/inventory-feature@5701d2b: the foreign keys among the
+/// tables of the RRD files.
+pub fn requires(record: &InventoryRecord) -> Vec<(Uuid, &'static str, Fields)> {
+    let named = |kind: &'static str, part: &str| {
+        record
+            .get(part)
+            .map(|value| (DEFINITIONS, kind, vec![(part.to_owned(), value.clone())]))
+    };
+    match record.kind.as_str() {
+        ARCHIVE => named(ARCHIVE_SET, "archives").into_iter().collect(),
+        DATA_SOURCE => named(DATA_SOURCE_LIST, "data_sources")
+            .into_iter()
+            .collect(),
+        FILE => [
+            named(ARCHIVE_SET, "archives"),
+            named(DATA_SOURCE_LIST, "data_sources"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn integer(value: u64) -> FieldValue {
     FieldValue::Integer(i128::from(value))
 }
@@ -350,5 +380,24 @@ mod tests {
             records[0].get("archives"),
             "the file names its set by the set's key"
         );
+    }
+
+    // Each record of a file names the definitions it rests on by their keys, and they come before
+    // it among the file's records.
+    #[test]
+    fn each_record_names_the_definitions_it_requires_and_they_come_first() {
+        let records = file().records();
+        for (at, record) in records.iter().enumerate() {
+            for (target, kind, key) in requires(record) {
+                assert_eq!(target, DEFINITIONS);
+                let found = records[..at]
+                    .iter()
+                    .any(|earlier| earlier.kind == kind && earlier.key == key);
+                assert!(found, "{} requires {kind} {key:?} before it", record.kind);
+            }
+        }
+        let required: Vec<usize> = records.iter().map(|r| requires(r).len()).collect();
+        assert_eq!(required, [0, 1, 1, 0, 1, 1, 2]);
+        assert!(requires(&InventoryRecord::target_health("reachable")).is_empty());
     }
 }

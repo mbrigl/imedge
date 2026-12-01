@@ -1,7 +1,7 @@
 //! What an edge node sends over its peer link while it polls and stores measurements: the
 //! answers to the calls of its hub and the change stream entries the PHP hub reads, and no
-//! measured value (DAT-metrics-stay-local-sensor-excepted §4). An answer to a query of measurements is §5, not a
-//! measurement travelling to the hub, so the stand-in hub sends none.
+//! measured value (DAT-metrics-local-sensor-value-travels §4). An answer to a query of
+//! measurements is §5, not a measurement travelling to the hub, so the stand-in hub sends none.
 //!
 //! The edge node is wired as the composition root wires it: a target that answers as the recorded
 //! walk `switch`, the queue and the writer to a metric store on rrdcached, the state store whose
@@ -13,6 +13,10 @@
 //!
 //! The tests need rrdcached and rrdtool on the `PATH`, which the Dev Container and CI install.
 //! Without them they check nothing and say so, but in CI (`CI` set) they fail.
+//!
+//! The edge node's hub link to the Rust hub carries its change stream as well: the same check
+//! holds there, with the field `value` of the record `entity_sensor` as the one measured value it
+//! may carry (DAT-metrics-local-sensor-value-travels §7).
 //!
 //! Mirrors im-edge/node@65f829b: the methods `node.getName`,
 //! `metrics.getStores`, `node.streamDbChanges`, and `node.getDbStream` a hub calls on a node.
@@ -26,12 +30,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use futures_util::{SinkExt as _, StreamExt as _};
 use imedge_adapter_compat::CompatRpc;
+use imedge_adapter_hub_link::{HubLinkSettings, keep_linked};
 use imedge_adapter_php_hub::link::{Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace};
+use imedge_adapter_pki::testing::{Holder, TestCa};
+use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
+use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, Settings};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::{NodeInfo, NodeManagement, PeerLinks};
+use imedge_app::peer::Strict;
 use imedge_app::peer::{Access, PeerIdentity, Role, Roles};
 use imedge_app::ports::{EventSink, MetricStore, MetricStoreManagement, PollCollector, StateStore};
 use imedge_app::targets::KnownTargets;
@@ -44,6 +54,8 @@ use imedge_domain::{
     Destination, Event, EventState, Measurement, NodeIdentity, NodeRole, RawValue, RawValues,
     Request, Scenario, Target,
 };
+use imedge_link::v1::frame::Message;
+use imedge_link::v1::{Position, ReadChanges, Welcome};
 use imedge_node::peer_links::serve;
 use imedge_node::stream_view::HubEntries;
 use imedge_wire::jsonrpc::{Request as Call, Response};
@@ -81,7 +93,7 @@ const MEASURED_FROM: i128 = 9_000_000_000_000;
 /// The metric values whose object an inventory record reads too, by metric and value name, each
 /// with the table and the column of the PHP hub's schema that hold the record's field: the value
 /// reaches the hub in that column of that table's rows alone
-/// (DAT-metrics-stay-local-sensor-excepted §7). A new one is a decision, which this list records.
+/// (DAT-metrics-local-sensor-value-travels §7). A new one is a decision, which this list records.
 ///
 /// Mirrors im-edge/inventory-feature@5701d2b: the column `sensor_value` of
 /// the PHP hub's table `inventory_physical_entity_sensor`.
@@ -309,6 +321,8 @@ impl Drop for Link {
 struct Edge {
     link: Link,
     edge: Mesh,
+    /// The state store, whose change stream the hubs read.
+    state: Arc<dyn StateStore>,
     /// The measurements the polls handed to the metric store, all of them written.
     measured: Vec<Measurement>,
     stores: StopsRrdcached,
@@ -386,6 +400,7 @@ fn polled_edge(name: &str) -> Edge {
     Edge {
         link,
         edge,
+        state,
         measured,
         stores: stopping,
         dir,
@@ -632,6 +647,135 @@ impl Edge {
     }
 }
 
+/// The record and its field that may carry a measured value over the hub link, as the field
+/// `value` of a change stream entry (DAT-metrics-local-sensor-value-travels §7): the field the
+/// metric of [`RECORDED_TOO`] reads, in the record of that scenario. A new one is a decision.
+const RECORDED_TOO_ON_THE_HUB_LINK: [(&str, &str); 1] = [("entity_sensor", "value")];
+
+impl Edge {
+    /// The hub reads the edge node's change stream over the hub link from the start, as the Rust
+    /// hub does, until no entry follows: a hub of the test over TLS on the loopback, with
+    /// certificates of a CA of tests, and the edge node's adapter over its state store. Returns
+    /// each message the edge node sent over the link, and the entries it read.
+    fn read_over_the_hub_link(&self) -> (Vec<Message>, usize) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let ca = TestCa::new("hub CA");
+            let tls = |node: Uuid| {
+                let issued = ca.issue(&Holder::node(node, &[Role::Peer]));
+                let domains = [TrustDomain {
+                    roots: certificates(ca.certificate().as_bytes(), "the CA").unwrap(),
+                    policy: Arc::new(Strict),
+                }];
+                let (chain, key) =
+                    NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
+                        .unwrap()
+                        .into_parts();
+                tls13_with(crypto_provider(), &domains, chain, key).unwrap()
+            };
+            let mut server = (*tls(HUB).server).clone();
+            server.alpn_protocols = vec![imedge_link::ALPN.to_vec()];
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let node = tls(EDGE);
+            let settings = HubLinkSettings {
+                node: NodeIdentity {
+                    uuid: EDGE,
+                    name: "edge".into(),
+                },
+                program_version: "0.1.0".into(),
+                address: listener.local_addr().unwrap().to_string(),
+                hub: HUB,
+                client: node.client,
+                verified: node.verified,
+                liveness: imedge_link::Liveness::default(),
+                reconnect_after: std::time::Duration::from_secs(60),
+                stream: self.state.clone(),
+            };
+            let edge = tokio::spawn(keep_linked(settings));
+            let (tcp, _) = listener.accept().await.unwrap();
+            let stream = tokio_rustls::TlsAcceptor::from(Arc::new(server))
+                .accept(tcp)
+                .await
+                .unwrap();
+            let mut link = tokio_util::codec::Framed::new(stream, imedge_link::codec());
+            let mut sent = Vec::new();
+            assert!(matches!(
+                received(&mut link, &mut sent).await,
+                Message::Hello(_)
+            ));
+            link.send(imedge_link::encode(Message::Welcome(Welcome {
+                version: 1,
+            })))
+            .await
+            .unwrap();
+            let (mut after, mut read) = (Position::default(), 0);
+            loop {
+                let ask = Message::ReadChanges(ReadChanges {
+                    id: 1,
+                    deadline_ms: 2_000,
+                    after: Some(after),
+                    entries_at_most: 1_000,
+                    bytes_at_most: 1 << 20,
+                });
+                link.send(imedge_link::encode(ask)).await.unwrap();
+                let Message::Changes(changes) = received(&mut link, &mut sent).await else {
+                    panic!("an answer");
+                };
+                let Some(last) = changes.entries.last() else {
+                    break;
+                };
+                after = last.position.unwrap();
+                read += changes.entries.len();
+            }
+            edge.abort();
+            (sent, read)
+        })
+    }
+}
+
+type HubSide = tokio_util::codec::Framed<
+    tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+    tokio_util::codec::LengthDelimitedCodec,
+>;
+
+/// The next message the edge node sent over `link`, noted in `sent`.
+async fn received(link: &mut HubSide, sent: &mut Vec<Message>) -> Message {
+    let payload = link.next().await.unwrap().unwrap();
+    let message = imedge_link::decode(&payload).unwrap().unwrap();
+    sent.push(message.clone());
+    message
+}
+
+/// Each of `values` that a message of the hub link carries, with the message; the fields of
+/// [`RECORDED_TOO_ON_THE_HUB_LINK`] in an entry of their record carry none.
+fn carried_over_the_hub_link(messages: &[Message], values: &[f64]) -> Vec<(f64, String)> {
+    let mut found = Vec::new();
+    for message in messages {
+        let mut message = message.clone();
+        if let Message::Changes(changes) = &mut message {
+            for entry in &mut changes.entries {
+                for (record, field) in RECORDED_TOO_ON_THE_HUB_LINK {
+                    if entry.record_type == record {
+                        entry.fields.retain(|f| f.name != field);
+                    }
+                }
+            }
+        }
+        let text = format!("{message:?}");
+        let written = numbers(&text);
+        for value in values {
+            if written.contains(value) {
+                found.push((*value, text.clone()));
+            }
+        }
+    }
+    found
+}
+
 /// The numbers written in `text`, each a run of digits with an optional fraction and exponent,
 /// whether a JSON number or inside a string.
 fn numbers(text: &str) -> Vec<f64> {
@@ -755,7 +899,7 @@ fn carried<'a>(messages: &'a [String], values: &[f64]) -> Vec<(f64, &'a str)> {
 // and stored every measurement, and its hub read the change stream with the files of the stored
 // measurements, from the tables it may read alone; no message the edge node sent over the link
 // carries a measured value, but in a column of RECORDED_TOO.
-// Verifies: DAT-metrics-stay-local-sensor-excepted
+// Verifies: DAT-metrics-local-sensor-value-travels
 #[test]
 fn no_measurement_reaches_a_peer_link() {
     if !available() {
@@ -832,7 +976,7 @@ fn no_measurement_reaches_a_peer_link() {
 // Criterion 2 of ticket 13 of the design revision of 2026-11-26: a change that sends the
 // measurements over the link, as the answer of a method of tests, fails the check of criterion 1
 // with each measured value it sends.
-// Verifies: DAT-metrics-stay-local-sensor-excepted
+// Verifies: DAT-metrics-local-sensor-value-travels
 #[test]
 fn a_measurement_sent_over_the_link_is_found() {
     if !available() {
@@ -881,4 +1025,88 @@ fn the_numbers_of_a_message_are_found_as_json_and_text_write_them() {
             27.0
         ]
     );
+}
+
+// Criterion 10 of ticket 04 of the hub: the hub reads the edge node's change stream over the hub
+// link from the start; the field `value` of the record `entity_sensor` is the only measured value
+// that the messages the edge node sends there carry.
+// Verifies: DAT-metrics-local-sensor-value-travels
+#[test]
+fn no_measurement_but_the_sensor_value_reaches_the_hub_link() {
+    if !available() {
+        return;
+    }
+    let edge = polled_edge("hub-link");
+    let checked = edge.checked();
+    let (messages, read) = edge.read_over_the_hub_link();
+    assert!(read > 0, "the hub read the change stream");
+    let kinds: BTreeSet<String> = messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::Changes(changes) => {
+                Some(changes.entries.iter().map(|e| e.record_type.clone()))
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    for kind in ["entity_sensor", "metric_file", "interface_status"] {
+        assert!(kinds.contains(kind), "{kind}: {kinds:?}");
+    }
+    let sensors: Vec<f64> = messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::Changes(changes) => Some(changes.entries.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter(|e| e.record_type == "entity_sensor")
+        .flat_map(|e| numbers(&format!("{e:?}")))
+        .filter(|n| checked.contains(n))
+        .collect();
+    assert!(!sensors.is_empty(), "the sensor's current value travels");
+    let found = carried_over_the_hub_link(&messages, &checked);
+    let values: Vec<f64> = found.iter().map(|(value, _)| *value).collect();
+    assert!(
+        found.is_empty(),
+        "measured values on the hub link: {values:?}; the first message: {}",
+        found.first().map_or("", |(_, message)| message.as_str())
+    );
+}
+
+// Criterion 10 of ticket 04 of the hub: a measured value that a record other than the sensor's
+// carries over the hub link is found by the check of the test above.
+// Verifies: DAT-metrics-local-sensor-value-travels
+#[test]
+fn a_measurement_planted_in_another_record_on_the_hub_link_is_found() {
+    if !available() {
+        return;
+    }
+    let edge = polled_edge("hub-link-planted");
+    let checked = edge.checked();
+    let planted = checked[0];
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a whole number of the test below 2^53"
+    )]
+    let value = imedge_domain::FieldValue::Integer(planted as i128);
+    edge.state
+        .apply(&imedge_domain::RecordUpdate {
+            target: DEVICE,
+            scenario: Uuid::from_u128(0x1ea4),
+            records: vec![imedge_domain::InventoryRecord {
+                kind: "system".into(),
+                key: Vec::new(),
+                fields: vec![("description".into(), value)],
+            }],
+            complete: Vec::new(),
+            removed: Vec::new(),
+        })
+        .unwrap();
+    let (messages, _) = edge.read_over_the_hub_link();
+    let found: Vec<f64> = carried_over_the_hub_link(&messages, &checked)
+        .into_iter()
+        .map(|(value, _)| value)
+        .collect();
+    assert_eq!(found, [planted]);
 }

@@ -19,6 +19,10 @@ sqlx = { version = "0.9.1", default-features = false, features = [
   "runtime-tokio",
   "migrate",
 ] }
+# The keys and fields of the inventory records as JSON objects.
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 # The runtime the pools of sqlx run on, behind the blocking port; the pools need its timers.
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 uuid.workspace = true

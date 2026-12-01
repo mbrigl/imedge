@@ -15,6 +15,8 @@ message Frame {
     Welcome welcome = 2;
     Refusal refusal = 3;
     Ping ping = 4;
+    ReadChanges read_changes = 5;
+    Changes changes = 6;
   }
 }
 
@@ -46,3 +48,88 @@ message Refusal {
 
 // A sign of life, sent after a while without a frame (API-hub-node-protocol §10).
 message Ping {}
+
+// A place in a node's change stream: the milliseconds since the Unix epoch at which the node
+// wrote the entry, and its sequence among the entries of that millisecond
+// (API-hub-node-protocol §7).
+message Position {
+  uint64 ms = 1;
+  uint64 seq = 2;
+}
+
+// The hub's read of a node's change stream: the entries after a position. The position is the
+// hub's acknowledgement of every entry up to it, which the hub has committed durably
+// (API-hub-node-protocol §7).
+message ReadChanges {
+  // The request's id, which the answer carries.
+  uint64 id = 1;
+  // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
+  // node drops a read past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  // The position the entries follow.
+  Position after = 3;
+  // The most entries the answer may hold.
+  uint32 entries_at_most = 4;
+  // The most bytes the encoded entries of the answer may take; the node sends at least one entry
+  // where one follows.
+  uint32 bytes_at_most = 5;
+}
+
+// The node's answer to a read: the entries after the position, in the order of the stream, or
+// that the node no longer keeps all of them.
+message Changes {
+  // The id of the read it answers.
+  uint64 id = 1;
+  repeated ChangeEntry entries = 2;
+  // Set where the node no longer keeps every entry after the position; the answer then holds
+  // no entry.
+  Gone gone = 3;
+}
+
+// The node keeps every entry above `kept_above`, and none of those at or below it that a hub may
+// still lack.
+message Gone {
+  Position kept_above = 1;
+}
+
+// What a change did to an inventory record.
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_CREATE = 1;
+  ACTION_UPDATE = 2;
+  ACTION_DELETE = 3;
+}
+
+// One change stream entry: the change of one inventory record of one target, in the words of the
+// domain (API-hub-node-protocol §7).
+message ChangeEntry {
+  Position position = 1;
+  // The target whose record changed, 16 bytes in the order of RFC 9562.
+  bytes target = 2;
+  Action action = 3;
+  // The record type, such as `interface_config`.
+  string record_type = 4;
+  // The fields that identify the record within its target, in order.
+  repeated Field key = 5;
+  // The record's further fields after the change, in order; none on delete.
+  repeated Field fields = 6;
+  // The SHA-1 of the record after the change, as the domain computes it, 20 bytes; empty on
+  // delete.
+  bytes checksum = 7;
+}
+
+// A field of an inventory record: its name and its value.
+message Field {
+  string name = 1;
+  oneof value {
+    // An integer that 64 signed bits hold.
+    sint64 integer = 2;
+    // Any other integer, in decimal.
+    string wide_integer = 3;
+    double float = 4;
+    bool boolean = 5;
+    string text = 6;
+    // Octets that are no text, such as a MAC address.
+    bytes octets = 7;
+  }
+}

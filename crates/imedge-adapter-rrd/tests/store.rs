@@ -32,7 +32,7 @@ fn traffic(seconds: u64, octets: f64) -> Vec<imedge_domain::Measurement> {
     ]
 }
 
-// Verifies: DAT-metrics-stay-local-sensor-excepted, API-mixed-operation-compatible
+// Verifies: DAT-metrics-local-sensor-value-travels, API-mixed-operation-compatible
 #[test]
 fn the_store_creates_files_in_the_layout_of_today_and_writes_batches() {
     if !available() {

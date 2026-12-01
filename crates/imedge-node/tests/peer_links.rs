@@ -9,10 +9,13 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use common::Running;
 use imedge_adapter_php_hub::link::{
     CALL_REFUSED, LinkError, LinkTls, Mesh, MeshSettings, Methods, Namespace,
 };
@@ -872,13 +875,13 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
         ),
     )
     .unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(&config)
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = Running::start(
+        std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(&config)
+            .stderr(std::process::Stdio::null()),
+    );
 
     let mut connected_out = false;
     for _ in 0..3 {

@@ -4,6 +4,13 @@
 //! refuses a hub whose certificate does not carry the UUID the configuration names (§2). The
 //! node says who it is in its hello, with a new sealing key for each hello (§6, §8), and keeps the
 //! link alive with pings until it falls silent (§10).
+//!
+//! Over the link the node answers the hub's reads of its change stream (§7): the entries after the
+//! position the hub asks from, which the read acknowledges, at once where they follow, else once
+//! one arrives or after [`WAIT_AT_MOST`], within the bounds of the read and [`ANSWER_AT_MOST`].
+//! A read below what the node keeps gets the defined answer that names the position above which
+//! it keeps every entry. The node holds one read at a time, so no more than one answer of
+//! [`ANSWER_AT_MOST`] waits for the hub (§3).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;
@@ -11,11 +18,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use imedge_app::hub_stream::{Read, read_changes};
 use imedge_app::peer::VerifiedPeers;
-use imedge_domain::NodeIdentity;
+use imedge_app::ports::StateStore;
+use imedge_domain::{Change, ChangeAction, FieldValue, NodeIdentity, StreamPosition};
 use imedge_link::v1::frame::Message;
-use imedge_link::v1::{Hello, Ping};
-use imedge_link::{ALPN, Liveness, SealingKey, VERSIONS, codec, decode, encode};
+use imedge_link::v1::{
+    Action, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges, field,
+};
+use imedge_link::{
+    ALPN, ANSWER_AT_MOST, Liveness, SealingKey, VERSIONS, WAIT_AT_MOST, codec, decode, encode,
+};
+use prost::Message as _;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
@@ -31,6 +45,13 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the node waits before it opens a link again that ended or failed.
 pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
+
+/// The most entries one answer to a read holds, whatever the read asks: as many as the PHP node
+/// answers its hub at once.
+pub const ENTRIES_AT_MOST: usize = 10_000;
+
+/// How often a read that waits for an entry looks into the change stream again.
+pub const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// What the edge node's side of the hub link needs.
 #[derive(Clone)]
@@ -53,6 +74,8 @@ pub struct HubLinkSettings {
     pub liveness: Liveness,
     /// How long the node waits before it links again, [`RECONNECT_DELAY`] but in a test.
     pub reconnect_after: Duration,
+    /// The state store, whose change stream the hub reads.
+    pub stream: Arc<dyn StateStore>,
 }
 
 /// Why a link could not be opened, or ended.
@@ -98,9 +121,10 @@ impl Linked {
         self.version
     }
 
-    /// Holds the link up until it ends, and says why it ended.
-    pub async fn run(self, liveness: Liveness) -> LinkError {
-        keep_alive(self.framed, liveness).await
+    /// Holds the link up until it ends, answering the hub's reads of the change stream of
+    /// `settings`, and says why it ended.
+    pub async fn run(self, settings: &HubLinkSettings) -> LinkError {
+        keep_alive(self.framed, settings).await
     }
 }
 
@@ -179,7 +203,7 @@ pub async fn keep_linked(settings: HubLinkSettings) {
         match link(&settings).await {
             Ok(linked) => {
                 eprintln!("<5>imedge: {hub} is up, version {}", linked.version());
-                let ended = linked.run(settings.liveness).await;
+                let ended = linked.run(&settings).await;
                 eprintln!("<4>imedge: {hub} ended: {ended}");
             }
             Err(e) => eprintln!("<4>imedge: {hub}: {e}"),
@@ -190,9 +214,12 @@ pub async fn keep_linked(settings: HubLinkSettings) {
 
 /// Holds the link up: sends a ping after `liveness.ping_after` without a frame sent, and ends the
 /// link after `liveness.silence_at_most` without a frame received. A ping or a message kind this
-/// build does not know keeps the link; a refusal or any other message ends it.
-async fn keep_alive(mut framed: Link, liveness: Liveness) -> LinkError {
+/// build does not know keeps the link; a read of the change stream is answered; a refusal or any
+/// other message ends it.
+async fn keep_alive(mut framed: Link, settings: &HubLinkSettings) -> LinkError {
+    let liveness = settings.liveness;
     let (mut sent, mut received) = (Instant::now(), Instant::now());
+    let mut reading: Option<std::pin::Pin<Box<dyn Future<Output = Answer> + Send>>> = None;
     loop {
         tokio::select! {
             next = framed.next() => match next {
@@ -202,6 +229,11 @@ async fn keep_alive(mut framed: Link, liveness: Liveness) -> LinkError {
                     received = Instant::now();
                     match decode(&payload) {
                         Ok(None | Some(Message::Ping(_))) => {}
+                        Ok(Some(Message::ReadChanges(read))) => {
+                            // A read replaces one the node still holds: the hub asks one at a
+                            // time.
+                            reading = Some(Box::pin(answer(settings.clone(), read)));
+                        }
                         Ok(Some(Message::Refusal(refusal))) => {
                             return LinkError::Refused(refusal.reason);
                         }
@@ -210,6 +242,21 @@ async fn keep_alive(mut framed: Link, liveness: Liveness) -> LinkError {
                             return LinkError::Io(io::Error::new(io::ErrorKind::InvalidData, e));
                         }
                     }
+                }
+            },
+            answered = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
+                reading = None;
+                let message = match answered {
+                    Answer::Send(changes) => changes,
+                    Answer::Drop(why) => {
+                        eprintln!("<4>imedge: dropped a read of the hub {}: {why}", settings.hub);
+                        continue;
+                    }
+                };
+                match timeout(liveness.silence_at_most, framed.send(encode(message))).await {
+                    Ok(Ok(())) => sent = Instant::now(),
+                    Ok(Err(e)) => return LinkError::Io(e),
+                    Err(_) => return LinkError::Silent(liveness.silence_at_most),
                 }
             },
             () = sleep_until(sent + liveness.ping_after) => {
@@ -224,5 +271,190 @@ async fn keep_alive(mut framed: Link, liveness: Liveness) -> LinkError {
                 return LinkError::Silent(liveness.silence_at_most);
             },
         }
+    }
+}
+
+/// What becomes of a read: an answer to send, or a read the node drops, saying why.
+enum Answer {
+    Send(Message),
+    Drop(String),
+}
+
+/// The answer to `read` from the change stream of `settings`: the entries after its position
+/// once one follows, or none after the wait, or the defined answer for a position below what the
+/// node keeps. The wait ends at [`WAIT_AT_MOST`], and at half the read's deadline, so that the
+/// answer reaches the hub in time; a read whose deadline passes is dropped
+/// (API-hub-node-protocol §4).
+async fn answer(settings: HubLinkSettings, read: ReadChanges) -> Answer {
+    let arrived = Instant::now();
+    let deadline = arrived + Duration::from_millis(u64::from(read.deadline_ms));
+    let wait_until =
+        arrived + WAIT_AT_MOST.min(Duration::from_millis(u64::from(read.deadline_ms) / 2));
+    let after = read.after.map_or(StreamPosition::ZERO, |p| StreamPosition {
+        ms: p.ms,
+        seq: p.seq,
+    });
+    let count = usize::try_from(read.entries_at_most)
+        .unwrap_or(usize::MAX)
+        .clamp(1, ENTRIES_AT_MOST);
+    let bytes = usize::try_from(read.bytes_at_most)
+        .unwrap_or(usize::MAX)
+        .min(ANSWER_AT_MOST);
+    loop {
+        if Instant::now() >= deadline {
+            return Answer::Drop(format!("its deadline of {} ms passed", read.deadline_ms));
+        }
+        let (store, hub) = (settings.stream.clone(), settings.hub);
+        let found =
+            tokio::task::spawn_blocking(move || read_changes(store.as_ref(), hub, after, count))
+                .await;
+        let changes = match found {
+            Ok(Ok(Read::Gone { kept_above })) => Changes {
+                id: read.id,
+                entries: Vec::new(),
+                gone: Some(Gone {
+                    kept_above: Some(position(kept_above)),
+                }),
+            },
+            Ok(Ok(Read::Entries(changes))) if changes.is_empty() && Instant::now() < wait_until => {
+                tokio::time::sleep(LOOK_EVERY.min(wait_until - Instant::now())).await;
+                continue;
+            }
+            Ok(Ok(Read::Entries(changes))) => Changes {
+                id: read.id,
+                entries: bounded(&changes, bytes),
+                gone: None,
+            },
+            Ok(Err(e)) => return Answer::Drop(format!("the change stream: {e}")),
+            Err(e) => return Answer::Drop(format!("the read failed: {e}")),
+        };
+        return Answer::Send(Message::Changes(changes));
+    }
+}
+
+/// The entries of `changes` in order, up to the one that would take them past `bytes`, but at
+/// least one.
+fn bounded(changes: &[Change], bytes: usize) -> Vec<ChangeEntry> {
+    let mut entries = Vec::new();
+    let mut taken = 0usize;
+    for change in changes {
+        let entry = entry(change);
+        let size = entry.encoded_len().saturating_add(8);
+        if !entries.is_empty() && taken.saturating_add(size) > bytes {
+            break;
+        }
+        taken = taken.saturating_add(size);
+        entries.push(entry);
+    }
+    entries
+}
+
+fn position(position: StreamPosition) -> Position {
+    Position {
+        ms: position.ms,
+        seq: position.seq,
+    }
+}
+
+/// A change as its change stream entry: the record after it, or its key alone on delete, and the
+/// record's checksum.
+fn entry(change: &Change) -> ChangeEntry {
+    let action = match change.action {
+        ChangeAction::Create => Action::Create,
+        ChangeAction::Update => Action::Update,
+        ChangeAction::Delete => Action::Delete,
+    };
+    let fields = |fields: &imedge_domain::Fields| -> Vec<Field> {
+        fields
+            .iter()
+            .map(|(name, value)| Field {
+                name: name.clone(),
+                value: Some(value_of(value)),
+            })
+            .collect()
+    };
+    ChangeEntry {
+        position: Some(position(change.position)),
+        target: change.target.as_bytes().to_vec(),
+        action: action.into(),
+        record_type: change.kind().to_owned(),
+        key: fields(change.key()),
+        fields: change
+            .record
+            .as_ref()
+            .map(|record| fields(&record.fields))
+            .unwrap_or_default(),
+        checksum: change
+            .record
+            .as_ref()
+            .map(|record| record.checksum().to_vec())
+            .unwrap_or_default(),
+    }
+}
+
+fn value_of(value: &FieldValue) -> field::Value {
+    match value {
+        FieldValue::Integer(i) => i64::try_from(*i).map_or_else(
+            |_| field::Value::WideInteger(i.to_string()),
+            field::Value::Integer,
+        ),
+        FieldValue::Float(x) => field::Value::Float(*x),
+        FieldValue::Boolean(b) => field::Value::Boolean(*b),
+        FieldValue::Text(t) => field::Value::Text(t.clone()),
+        FieldValue::Octets(o) => field::Value::Octets(o.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use imedge_domain::InventoryRecord;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn change(ms: u64, text: &str) -> Change {
+        Change {
+            position: StreamPosition { ms, seq: 0 },
+            target: Uuid::from_u128(7),
+            action: ChangeAction::Create,
+            previous: None,
+            record: Some(InventoryRecord {
+                kind: "system".into(),
+                key: Vec::new(),
+                fields: vec![("description".into(), FieldValue::Text(text.into()))],
+            }),
+        }
+    }
+
+    // An answer stops before the entry that would take it past its bound, but holds one entry
+    // whatever its size.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn an_answer_holds_at_least_one_entry_and_stays_within_its_bytes() {
+        let changes: Vec<Change> = (1..=10).map(|i| change(i, &"x".repeat(1000))).collect();
+        let one = entry(&changes[0]).encoded_len() + 8;
+        assert_eq!(bounded(&changes, 3 * one).len(), 3);
+        assert_eq!(bounded(&changes, 3 * one - 1).len(), 2);
+        assert_eq!(bounded(&changes, 0).len(), 1, "at least one");
+        assert_eq!(bounded(&changes, usize::MAX).len(), 10);
+    }
+
+    // A delete carries the key of the record before it, and neither fields nor a checksum; an
+    // integer beyond 64 bits travels in decimal.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn a_delete_carries_its_key_alone_and_a_wide_integer_its_decimal() {
+        let mut deleted = change(1, "gone");
+        deleted.action = ChangeAction::Delete;
+        deleted.previous = deleted.record.take();
+        deleted.previous.as_mut().unwrap().key = vec![("i".into(), FieldValue::Integer(-1))];
+        let sent = entry(&deleted);
+        assert_eq!(sent.action, i32::from(Action::Delete));
+        assert_eq!(sent.key[0].value, Some(field::Value::Integer(-1)));
+        assert!(sent.fields.is_empty() && sent.checksum.is_empty());
+        assert_eq!(
+            value_of(&FieldValue::Integer(i128::from(u64::MAX))),
+            field::Value::WideInteger("18446744073709551615".into())
+        );
     }
 }

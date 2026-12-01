@@ -926,6 +926,7 @@ version = "0.1.0"
 dependencies = [
  "imedge-app",
  "imedge-domain",
+ "uuid",
 ]
 
 [[package]]
@@ -949,6 +950,7 @@ dependencies = [
  "imedge-app",
  "imedge-domain",
  "imedge-link",
+ "prost",
  "rustls",
  "thiserror",
  "tokio",
@@ -1048,7 +1050,10 @@ version = "0.1.0"
 dependencies = [
  "imedge-app",
  "imedge-domain",
+ "serde",
+ "serde_json",
  "sqlx",
+ "thiserror",
  "tokio",
  "uuid",
 ]
@@ -1125,12 +1130,14 @@ dependencies = [
  "imedge-adapter-node-link",
  "imedge-adapter-pki",
  "imedge-adapter-sqlite",
+ "imedge-adapter-store",
  "imedge-adapter-systemd",
  "imedge-app",
  "imedge-domain",
  "imedge-link",
  "rustls",
  "serde",
+ "sqlx",
  "thiserror",
  "tokio",
  "tokio-rustls",

@@ -4,9 +4,17 @@
 //! (DAT-central-store-own-schema §8): the hub writes the copy, and the command receives it over
 //! the socket and keeps it where its caller names, so that the command opens no database file.
 //!
+//! Its further requests show and clear the error that stopped a node's change stream
+//! (API-hub-node-protocol §7): the hub's link to the node looks every 12 seconds whether the error
+//! is gone, and reads the stream on.
+//!
 //! The protocol is a line of request and a line of answer:
 //!
 //! - `backup` — the hub answers `ok <length>`, followed by the copy's `<length>` bytes;
+//! - `stream <node UUID>` — the hub answers `ok <position>` while the node's change stream
+//!   flows, and `ok <position> stopped <error>` once an error stopped it, the position that of
+//!   the last entry the hub wrote, `<milliseconds>-<sequence>`;
+//! - `clear-stream <node UUID>` — the hub clears the error and answers as for `stream`;
 //! - any request may be answered `error <message>`;
 //! - before its answer, the hub sends a line `wait` each [`PROGRESS`] while it still works.
 //!
@@ -26,7 +34,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use imedge_app::ports::InventoryRepository;
+use imedge_app::ports::{InventoryRepository, StreamState};
+use uuid::Uuid;
 
 /// The mode of the admin socket: its owner, the hub's user, alone opens it, and root.
 pub const SOCKET_MODE: u32 = 0o600;
@@ -132,9 +141,38 @@ fn answer(
     let mut reader = BufReader::new(&stream);
     let request = read_line(&mut reader, REQUEST_LIMIT)?;
     let mut writer = BufWriter::new(&stream);
-    match request.as_str() {
-        "backup" => send_backup(&mut writer, repository, &staging.join(STAGING)),
-        other => writeln!(writer, "error unknown request {other:?}"),
+    match request.split_once(' ') {
+        None if request == "backup" => send_backup(&mut writer, repository, &staging.join(STAGING)),
+        Some((verb @ ("stream" | "clear-stream"), node)) => {
+            let answer = Uuid::parse_str(node)
+                .map_err(|_| format!("{node:?} is no node UUID"))
+                .and_then(|node| {
+                    let state = if verb == "stream" {
+                        repository.stream_state(node)
+                    } else {
+                        repository.clear_stream_error(node)
+                    };
+                    state
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| format!("the hub knows no node {node}"))
+                });
+            match answer {
+                Ok(StreamState {
+                    position,
+                    error: None,
+                }) => writeln!(writer, "ok {position}"),
+                Ok(StreamState {
+                    position,
+                    error: Some(error),
+                }) => writeln!(
+                    writer,
+                    "{}",
+                    one_line(&format!("ok {position} stopped {error}"))
+                ),
+                Err(e) => writeln!(writer, "error {}", one_line(&e)),
+            }
+        }
+        _ => writeln!(writer, "error unknown request {request:?}"),
     }?;
     writer.flush()
 }
@@ -258,6 +296,43 @@ pub fn request_backup(socket: &Path, into: &Path) -> Result<(), RequestError> {
         let _ = std::fs::remove_file(&partial);
     }
     kept.map_err(failed)
+}
+
+/// Asks the hub at `socket` how far it wrote the change stream of `node`, and where `clear`,
+/// clears the error that stopped it first. The command opens no database file.
+///
+/// # Errors
+/// [`RequestError::NoHub`] when no hub answers at the socket; [`RequestError::Failed`] when the
+/// hub refuses, such as for a node it does not know.
+pub fn request_stream(socket: &Path, node: Uuid, clear: bool) -> Result<StreamState, RequestError> {
+    let failed = RequestError::Failed;
+    let stream = UnixStream::connect(socket).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+            RequestError::NoHub(named(e, socket))
+        }
+        _ => failed(named(e, socket)),
+    })?;
+    stream.set_read_timeout(Some(IDLE_LIMIT)).map_err(failed)?;
+    let verb = if clear { "clear-stream" } else { "stream" };
+    (&stream)
+        .write_all(format!("{verb} {node}\n").as_bytes())
+        .map_err(failed)?;
+    let line = read_line(&mut BufReader::new(&stream), ANSWER_LIMIT).map_err(failed)?;
+    let refused = || failed(io::Error::other(format!("the hub answered {line:?}")));
+    match line.split_once(' ') {
+        Some(("ok", rest)) => {
+            let (position, error) = match rest.split_once(" stopped ") {
+                Some((position, error)) => (position, Some(error.to_owned())),
+                None => (rest, None),
+            };
+            Ok(StreamState {
+                position: position.parse().map_err(|_| refused())?,
+                error,
+            })
+        }
+        Some(("error", message)) => Err(failed(io::Error::other(message.to_owned()))),
+        _ => Err(refused()),
+    }
 }
 
 /// The file beside `into` that this run receives the copy into: named for the process and the

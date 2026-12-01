@@ -321,14 +321,14 @@ fn assert_starts(dir: &Path, config: &Path) {
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(config)
-        .env("NOTIFY_SOCKET", &notify)
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let child = common::Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(config)
+            .env("NOTIFY_SOCKET", &notify)
+            .stderr(std::process::Stdio::piped()),
+    );
     let mut buf = [0u8; 512];
     let n = socket.recv(&mut buf).expect("the node reports ready");
     assert!(buf[..n].starts_with(b"READY=1\nSTATUS=node site-a-node-1 (8d3b1f60-"));
@@ -337,7 +337,7 @@ fn assert_starts(dir: &Path, config: &Path) {
         .status()
         .unwrap();
     assert!(kill.success());
-    let output = child.wait_with_output().unwrap();
+    let output = child.into_child().wait_with_output().unwrap();
     assert!(
         output.status.success(),
         "{}",

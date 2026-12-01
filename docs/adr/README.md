@@ -116,8 +116,7 @@ is the table a session reads.
 | [DAT-flows-only-aggregated](DAT-flows-only-aggregated.md) | Flows are kept only as aggregated measurements | flow collectors and flow data | 🟡 proposed |
 | [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) | The hub optionally runs on the PHP hub's MySQL database | the MySQL adapter of the inventory repository and the configuration source, the store setting of the hub, and the switch of the hub in MySQL mode | 🟡 proposed |
 | [DAT-icinga-measurements-optionally-to-clickhouse](DAT-icinga-measurements-optionally-to-clickhouse.md) | The hub exports the measurements of Icinga to ClickHouse only when configured | the export of the hub's measurements to ClickHouse, the adapter `crates/imedge-adapter-clickhouse/`, its settings and its password in the hub's configuration, and the bans of deny.toml for the export's crates | 🟡 proposed |
-| [DAT-metrics-local-sensor-value-travels](DAT-metrics-local-sensor-value-travels.md) | Measurements stay on the node, but a sensor's current value travels with its inventory record to either hub | the measurement path from collectors to the metric store, and what a node sends over a peer link or the hub link | 🟡 proposed |
-| [DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md) | Measurements stay on the node, but the sensor row of the PHP hub | the measurement path from collectors to the metric store, and what a node sends over a peer link | 🟢 accepted |
+| [DAT-metrics-local-sensor-value-travels](DAT-metrics-local-sensor-value-travels.md) | Measurements stay on the node, but a sensor's current value travels with its inventory record to either hub | the measurement path from collectors to the metric store, and what a node sends over a peer link or the hub link | 🟢 accepted |
 | [OPS-actions-by-major-tag](OPS-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | .github/workflows/ | 🟢 accepted |
 | [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md) | Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end | every change and every session in this repository | 🟢 accepted |
 | [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md) | Each port has one chosen crate | the adapter crates and their dependencies | 🟢 accepted |
@@ -142,5 +141,6 @@ flips its status.
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
 | [DAT-metrics-stay-local](DAT-metrics-stay-local.md) | Measurements stay on the node that collects them | the measurement path from collectors to the metric store | ⚪ superseded |
+| [DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md) | Measurements stay on the node, but the sensor row of the PHP hub | the measurement path from collectors to the metric store, and what a node sends over a peer link | ⚪ superseded |
 | [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) | The Dev Container uses the Rust image of Dev Containers | .devcontainer/ | ⚪ superseded |
 | [SEC-device-access-read-only](SEC-device-access-read-only.md) | Collectors only read from monitored devices | every collector that talks to a monitored device | ⚪ superseded |

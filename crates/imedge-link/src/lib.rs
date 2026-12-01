@@ -42,6 +42,14 @@ pub const PING_AFTER: Duration = Duration::from_secs(15);
 /// (API-hub-node-protocol §10).
 pub const SILENCE_AT_MOST: Duration = Duration::from_secs(45);
 
+/// The longest a node waits with its answer to a read of its stream while no entry follows the
+/// position (API-hub-node-protocol §7).
+pub const WAIT_AT_MOST: Duration = Duration::from_secs(30);
+
+/// The most bytes of entries an answer to a read of a stream holds (API-hub-node-protocol §7),
+/// well within a frame of [`FRAME_AT_MOST`].
+pub const ANSWER_AT_MOST: usize = 16 * 1024 * 1024;
+
 /// When a side of a link sends a ping, and when it ends a silent link: [`PING_AFTER`] and
 /// [`SILENCE_AT_MOST`] by default, shorter in a test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

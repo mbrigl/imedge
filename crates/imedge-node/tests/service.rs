@@ -7,9 +7,10 @@ mod common;
 
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use common::Running;
 #[cfg(feature = "php-hub")]
 use imedge_adapter_pki::testing::{Holder, TestCa};
 #[cfg(feature = "php-hub")]
@@ -107,15 +108,15 @@ fn configure(dir: &Path) -> PathBuf {
 /// Starts the node on `config`, reporting to `notify` and writing its log to `log`, and waits
 /// until it is ready. A file, not a pipe, takes the log: a process the node leaves behind would
 /// hold a pipe open.
-fn start(config: &Path, notify: &Path, socket: &UnixDatagram, log: &Path) -> Child {
-    let child = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(config)
-        .env("NOTIFY_SOCKET", notify)
-        .stderr(std::fs::File::create(log).unwrap())
-        .spawn()
-        .unwrap();
+fn start(config: &Path, notify: &Path, socket: &UnixDatagram, log: &Path) -> Running {
+    let child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(config)
+            .env("NOTIFY_SOCKET", notify)
+            .stderr(std::fs::File::create(log).unwrap()),
+    );
     let ready = receive(socket);
     assert!(ready.starts_with("READY=1\n"), "{ready}");
     child
@@ -134,14 +135,14 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
 
-    let child = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(&config)
-        .env("NOTIFY_SOCKET", &notify)
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(&config)
+            .env("NOTIFY_SOCKET", &notify)
+            .stderr(Stdio::piped()),
+    );
 
     let ready = receive(&socket);
     assert!(
@@ -168,7 +169,7 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
     assert!(kill.success());
     assert_eq!(receive(&socket), "STOPPING=1\n");
 
-    let output = child.wait_with_output().unwrap();
+    let output = child.into_child().wait_with_output().unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -215,7 +216,7 @@ fn with_peer_links(_: &Path, text: String) -> String {
 // rrdcached of its metric store itself, so that it starts again on the same store. Without the
 // Cargo feature php-hub the node has no peer links, so the test checks only a plain restart; the
 // default build checks the case where the peer links' methods hold the store beyond the stop.
-// Verifies: DAT-metrics-stay-local-sensor-excepted
+// Verifies: DAT-metrics-local-sensor-value-travels
 #[test]
 fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
     let Some(rrdcached) = program("rrdcached") else {
@@ -299,7 +300,7 @@ fn an_edge_node_without_allowed_networks_warns_once_at_start() {
             .unwrap();
         assert!(kill.success());
         assert_eq!(receive(&socket), "STOPPING=1\n");
-        let output = child.wait_with_output().unwrap();
+        let output = child.into_child().wait_with_output().unwrap();
         let stderr = std::fs::read_to_string(&log).unwrap();
         assert!(output.status.success(), "{stderr}");
         assert_eq!(stderr.matches(warning).count(), warnings, "{stderr}");

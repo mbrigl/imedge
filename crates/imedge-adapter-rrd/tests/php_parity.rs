@@ -108,7 +108,7 @@ fn info(dir: &Path, file: &str) -> Value {
     })
 }
 
-// Verifies: API-mixed-operation-compatible, DAT-metrics-stay-local-sensor-excepted
+// Verifies: API-mixed-operation-compatible, DAT-metrics-local-sensor-value-travels
 #[test]
 fn the_same_measurements_give_the_same_files_as_the_php_node() {
     if !available() {

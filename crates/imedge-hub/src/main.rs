@@ -24,6 +24,19 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Show how far the hub wrote the change stream of a node, and the error that stopped it;
+    /// with --clear, clear that error first, so that the hub reads the stream on within 12
+    /// seconds. The command reaches the running hub over its admin socket.
+    Stream {
+        /// The node's UUID.
+        node: uuid::Uuid,
+        /// Clear the error that stopped the stream.
+        #[arg(long)]
+        clear: bool,
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
     /// Write a consistent copy of the central inventory into a directory, as inventory.db:
     /// through the running hub over its admin socket, or from the database while no hub runs.
     Backup {
@@ -49,7 +62,23 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Run { config } => run_hub(&config),
         Command::Backup { directory, config } => back_up(&config, &directory),
+        Command::Stream {
+            node,
+            clear,
+            config,
+        } => stream(&config, node, clear),
     }
+}
+
+fn stream(path: &Path, node: uuid::Uuid, clear: bool) -> Result<(), String> {
+    let config = HubConfig::load(path).map_err(|e| e.to_string())?;
+    let state = imedge_adapter_admin::request_stream(&config.hub.admin_socket, node, clear)
+        .map_err(|e| e.to_string())?;
+    match state.error {
+        None => println!("{node}: written up to {}, flowing", state.position),
+        Some(error) => println!("{node}: written up to {}, stopped: {error}", state.position),
+    }
+    Ok(())
 }
 
 fn back_up(path: &Path, directory: &Path) -> Result<(), String> {

@@ -12,7 +12,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use bytes::BytesMut;
-use imedge_link::v1::{Hello, Ping, Refusal, Welcome, frame::Message};
+use imedge_link::v1::field::Value;
+use imedge_link::v1::{
+    Action, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges, Refusal,
+    Welcome, frame::Message,
+};
 use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
 use prost::Message as _;
 use prost_types::{DescriptorProto, FileDescriptorSet};
@@ -56,7 +60,71 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
             }),
         ),
         ("ping.bin", Message::Ping(Ping {})),
+        (
+            "read_changes.bin",
+            Message::ReadChanges(ReadChanges {
+                id: 7,
+                deadline_ms: 60_000,
+                after: Some(position(1_795_293_387_319, 2)),
+                entries_at_most: 10_000,
+                bytes_at_most: 16 * 1024 * 1024,
+            }),
+        ),
+        (
+            "changes.bin",
+            Message::Changes(Changes {
+                id: 7,
+                entries: vec![
+                    ChangeEntry {
+                        position: Some(position(1_795_293_387_320, 0)),
+                        target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                        action: Action::Create.into(),
+                        record_type: "interface_config".into(),
+                        key: vec![field("if_index", Value::Integer(3))],
+                        fields: vec![
+                            field("speed", Value::WideInteger("18446744073709551615".into())),
+                            field("xff", Value::Float(0.5)),
+                            field("promiscuous", Value::Boolean(false)),
+                            field("name", Value::Text("eth0".into())),
+                            field("mac", Value::Octets(vec![0, 0x1b, 0x21, 0xaa, 0xbb, 0xcc])),
+                        ],
+                        checksum: (0..20).collect(),
+                    },
+                    ChangeEntry {
+                        position: Some(position(1_795_293_387_320, 1)),
+                        target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                        action: Action::Delete.into(),
+                        record_type: "interface_config".into(),
+                        key: vec![field("if_index", Value::Integer(-4))],
+                        fields: Vec::new(),
+                        checksum: Vec::new(),
+                    },
+                ],
+                gone: None,
+            }),
+        ),
+        (
+            "changes_gone.bin",
+            Message::Changes(Changes {
+                id: 8,
+                entries: Vec::new(),
+                gone: Some(Gone {
+                    kept_above: Some(position(1_795_293_000_000, 0)),
+                }),
+            }),
+        ),
     ]
+}
+
+fn position(ms: u64, seq: u64) -> Position {
+    Position { ms, seq }
+}
+
+fn field(name: &str, value: Value) -> Field {
+    Field {
+        name: name.into(),
+        value: Some(value),
+    }
 }
 
 fn hex16(text: &str) -> Vec<u8> {

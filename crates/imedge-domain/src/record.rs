@@ -70,6 +70,51 @@ impl InventoryRecord {
         }
     }
 
+    /// The SHA-1 of the record: of its type, its key, and its fields in their order, each name
+    /// and value with its length and the kind of its value, so that no two records share one by
+    /// their encoding. The change stream entries of the hub link carry it
+    /// (API-hub-node-protocol §7), and the hub writes no record whose fields do not match it.
+    pub fn checksum(&self) -> [u8; 20] {
+        use sha1::{Digest, Sha1};
+        fn part(hash: &mut Sha1, bytes: &[u8]) {
+            hash.update((bytes.len() as u64).to_be_bytes());
+            hash.update(bytes);
+        }
+        fn fields(hash: &mut Sha1, fields: &Fields) {
+            hash.update((fields.len() as u64).to_be_bytes());
+            for (name, value) in fields {
+                part(hash, name.as_bytes());
+                match value {
+                    FieldValue::Integer(i) => {
+                        hash.update([1]);
+                        part(hash, &i.to_be_bytes());
+                    }
+                    FieldValue::Float(x) => {
+                        hash.update([2]);
+                        part(hash, &x.to_bits().to_be_bytes());
+                    }
+                    FieldValue::Boolean(b) => {
+                        hash.update([3]);
+                        part(hash, &[u8::from(*b)]);
+                    }
+                    FieldValue::Text(t) => {
+                        hash.update([4]);
+                        part(hash, t.as_bytes());
+                    }
+                    FieldValue::Octets(o) => {
+                        hash.update([5]);
+                        part(hash, o);
+                    }
+                }
+            }
+        }
+        let mut hash = Sha1::new();
+        part(&mut hash, self.kind.as_bytes());
+        fields(&mut hash, &self.key);
+        fields(&mut hash, &self.fields);
+        hash.finalize().into()
+    }
+
     /// The value of the key part or field `name`.
     pub fn get(&self, name: &str) -> Option<&FieldValue> {
         self.key
@@ -77,5 +122,49 @@ impl InventoryRecord {
             .chain(&self.fields)
             .find(|(n, _)| n == name)
             .map(|(_, v)| v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(fields: Fields) -> InventoryRecord {
+        InventoryRecord {
+            kind: "interface_config".into(),
+            key: vec![("if_index".into(), FieldValue::Integer(1))],
+            fields,
+        }
+    }
+
+    // A change of any part of a record changes its checksum, and so does the kind of a value
+    // that reads alike.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_checksum_changes_with_every_part_of_a_record() {
+        let base = record(vec![("mtu".into(), FieldValue::Integer(1500))]);
+        assert_eq!(base.checksum(), base.clone().checksum());
+        let others = [
+            record(vec![("mtu".into(), FieldValue::Integer(1501))]),
+            record(vec![("mtu".into(), FieldValue::Float(1500.0))]),
+            record(vec![("mtu".into(), FieldValue::Text("1500".into()))]),
+            record(vec![("mt".into(), FieldValue::Integer(1500))]),
+            record(Vec::new()),
+            InventoryRecord {
+                kind: "interface_status".into(),
+                ..base.clone()
+            },
+            InventoryRecord {
+                key: Vec::new(),
+                fields: vec![
+                    ("if_index".into(), FieldValue::Integer(1)),
+                    ("mtu".into(), FieldValue::Integer(1500)),
+                ],
+                ..base.clone()
+            },
+        ];
+        for other in others {
+            assert_ne!(base.checksum(), other.checksum(), "{other:?}");
+        }
     }
 }
