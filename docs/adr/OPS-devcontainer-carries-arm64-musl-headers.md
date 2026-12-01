@@ -1,6 +1,6 @@
 # OPS-devcontainer-carries-arm64-musl-headers: The Dev Container and CI carry the musl headers of arm64, so that SQLite builds for aarch64
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-01
 - **Deciders:** Project maintainer
 - **Applies to:** .devcontainer/, bench/setup.sh, the build job of .github/workflows/checks.yml, and the C flags of the aarch64 musl build in scripts/check-build.sh

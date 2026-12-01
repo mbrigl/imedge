@@ -1,6 +1,6 @@
 # DAT-central-store-own-schema: The hub keeps the central inventory in an embedded SQLite database with a schema of its own
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the SQLite adapter of the inventory repository and the configuration source, its schema and migrations, and the import from the MySQL database of a PHP hub

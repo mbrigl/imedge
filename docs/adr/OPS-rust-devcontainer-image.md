@@ -1,6 +1,6 @@
 # OPS-rust-devcontainer-image: The Dev Container uses the Rust image of Dev Containers
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [OPS-devcontainer-carries-arm64-musl-headers](OPS-devcontainer-carries-arm64-musl-headers.md)
 - **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** .devcontainer/

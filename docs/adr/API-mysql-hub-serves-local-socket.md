@@ -1,6 +1,6 @@
 # API-mysql-hub-serves-local-socket: The hub runs as its own user with an admin socket, serves the local socket in MySQL mode alone, and the edge node beside it moves off it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-01
 - **Deciders:** Project maintainer
 - **Applies to:** the hub's service user imedge-hub, its state directory /var/lib/imedge-hub, its admin socket /run/imedge-hub/admin.sock and the hub's command line that calls it, the local socket /run/imedge/node.sock and its directory on a host that runs the hub, the group imedge-web, the compat RPC of the hub, the socket setting of the edge node on such a host, and the units and tmpfiles entries of both programs
