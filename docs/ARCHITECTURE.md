@@ -24,7 +24,8 @@ step 2 is not built yet. The PHP node that this project replaces,
 and the interfaces it keeps, are described in [`reference/README.md`](reference/README.md). The
 structure follows [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
-[`plan/rust-migration/`](plan/rust-migration/spec.md).
+[`plan/rust-migration/`](plan/rust-migration/spec.md), and for the hub the plan under
+[`plan/hub/`](plan/hub/spec.md).
 
 Outside the system, once built: monitored devices (SNMP and further protocols), PHP nodes of the
 same mesh during the mixed operation, the central MySQL database, rrdcached and rrdtool, Icinga 2,
@@ -573,7 +574,7 @@ golden path and the test pattern an agent copies from are named here.
   on `cc`, and the musl release binaries of x86_64 and aarch64 without a shared library, each
   binary an installation runs (`imedge` and `imedge-shadow-compare`). The ADR
   allows `libsqlite3-sys` with its bundled SQLite as well; both gates refuse it until the hub
-  needs SQLite (`docs/backlog/libsqlite3-sys-refused-until-the-hub.md`). It runs
+  needs SQLite (`docs/plan/hub/02-hub-store-in-sqlite.md`). It runs
   the tests of `imedge-node` with the `edge` feature and the support of the PHP hub, with the
   `edge` feature alone, linted too, so that the feature `php-hub` stays one the node can leave out,
   and with the feature `bench`; the run with the `hub` feature alone pauses until an adapter sits

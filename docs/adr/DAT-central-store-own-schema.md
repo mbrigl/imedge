@@ -1,7 +1,7 @@
 # DAT-central-store-own-schema: The hub keeps the central inventory in an embedded SQLite database with a schema of its own
 
 - **Status:** 🟡 proposed
-- **Date:** 2026-11-18
+- **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the SQLite adapter of the inventory repository and the configuration source, its schema and migrations, and the import from the MySQL database of a PHP hub
 
@@ -10,90 +10,261 @@
 The PHP hub keeps the central inventory, targets, credentials, and tenants in MySQL or MariaDB,
 in the schema of `inventory-feature`. The Icinga Web 2 module reads and writes that database
 directly ([target architecture](../reference/de/zielarchitektur.md)). The PHP hub has no high
-availability: a lock in the database keeps a second instance from running. G-4 compares the
-central database of a Rust hub with the one of a PHP hub. G-7 asks for a management interface
-without SQL terms.
+availability. The hub becomes Rust in step 2 of the migration, after every edge node runs Rust
+([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). An installation with
+Icinga Web 2 runs the hub on the PHP hub's MySQL database
+([DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md)). This ADR decides the
+default store of every other installation.
 
-The hub becomes Rust in step 2 of the migration, after every edge node runs Rust
-([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). An installation without
-Icinga Web 2 has no client of the central database but the hub, and one hub serves an installation.
-An installation with Icinga Web 2 runs the hub on the PHP hub's MySQL database instead
-([DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md)). A database server adds a
-service to every installation without serving a second client. The mission asks for fewer moving
-parts. Q-6 sizes the database at about 200,000 targets and 1,000 changes per second, all written by
-the one hub.
+On 2026-11-30 the maintainer asked to evaluate that store again for its purpose and to choose the
+best alternative, other than MySQL. MySQL or MariaDB stays only as the optional compatibility mode
+for today's Icinga Web 2, compiled in only through an explicit Cargo feature, which a separate ADR
+decides.
+
+**What the store holds.** Inventory records, targets, credentials, tenants, nodes, discovery
+rules and candidates, places, racks, devices, RRD file entries, reference data, and the stream
+position of each node. The PHP schema has about 40 tables in eight areas, with few foreign keys
+and a tenant column on most objects ([central schema](../../schema/php-hub/central-schema.md)).
+Measurements stay in RRD files on the nodes
+([DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md)), so the store
+holds no time series.
+
+**The workload.** One hub process writes; it has no high availability (Non-Goals). It writes
+batched upserts from the change streams of up to 100 edge nodes, in order per node. Q-6 asks for
+1,000 changes per second and about 200,000 targets. After an outage of up to 72 hours, the edge
+nodes send their buffers, and the hub catches up above that rate. The hub reads for the REST
+interface with filters, joins, search, paging, and tenant scoping. It hands each edge node only
+the targets and credentials of its assignment and tenant (G-9). It takes backups while it runs,
+migrates its schema, and encrypts the credentials at rest (Q-4).
+
+**The forces.**
+
+- G-4: after the import, the Rust hub holds the same inventory records, targets, and tenants as
+  the PHP hub. A relational schema maps the PHP tables one to one.
+- G-7: clients use the hub through REST, without SQL terms. REST serves Grafana and scripts, and
+  every read and write of today's Icinga Web 2 module, for the module's later move. The store
+  answers all of those queries. No client but the hub opens the store, so no other program reads
+  its format.
+- Q-1: the hub stores at least as many changes per second as the PHP hub on the same hardware.
+  The baseline benchmark measured the PHP hub at 19,169 changes per second on 2026-11-29. That
+  figure is context; clause 17 compares with the PHP figure of the same window. The maintainer
+  decided on 2026-11-30 that the judgement is strict: no tolerance below the PHP figure.
+  One batched writer serves it, as the PHP hub's ingest batches. WAL lets the reads of REST run
+  beside that writer.
+- Durability: the position the hub asks from acknowledges every change up to it, and the edge node
+  may then trim them ([API-hub-node-protocol §7](API-hub-node-protocol.md)). In WAL mode,
+  `synchronous=NORMAL` lets a power loss or an operating system crash roll back the last commits.
+  A position acknowledged from such a commit would lose changes the edge node no longer holds. So
+  every ingest commit must reach the disk before the hub acknowledges it. `synchronous=FULL` syncs
+  the WAL at each commit; batched commits spread that sync over many changes, and the benchmark of
+  Q-1 judges what it costs
+  ([pragma synchronous](https://www.sqlite.org/pragma.html#pragma_synchronous)).
+- Q-2: static musl binaries without shared libraries. Only `ring` and `libsqlite3-sys` may
+  compile C code ([SEC-no-system-libraries](SEC-no-system-libraries.md)). Any other crate that
+  compiles C or C++ needs a change of the specification.
+- Q-4: credentials never rest in plain text on a hub in this mode.
+- The mission asks for fewer moving parts. A database server adds a service per installation and
+  serves no client but the hub.
+- [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md) keeps the store behind the
+  inventory repository and the configuration source. A later store replaces one adapter.
+- [DAT-embedded-store-replaces-redis](DAT-embedded-store-replaces-redis.md) puts the state store
+  of every node into redb, a key-value store without a query language.
+
+**The evaluation.** Each candidate was judged on fit to the workload, operating cost, Q-2, crate
+maturity, backup, and query capability for the REST interface. The versions are those published
+on 2026-11-30.
+
+- SQLite fits a store that one server process owns. Its authors name this use: the server
+  serializes the requests, so one writer is no limit
+  ([appropriate uses](https://www.sqlite.org/whentouse.html)). WAL mode lets readers and the one
+  writer proceed together ([WAL](https://www.sqlite.org/wal.html)). `VACUUM INTO` and the backup
+  API copy a live database consistently. The bundled source is the one C crate Q-2 already
+  allows. SQLite 3.54.1 is the current release; `libsqlite3-sys` 0.40 and `sqlx` 0.9.1
+  bundle an SQLite source, whose version this evaluation did not check.
+- A server database fits many clients over a network, which this hub does not have.
+- Pure Rust stores are key-value stores, or not yet production ready, as the alternatives below
+  record.
 
 ## Decision
 
-We will keep the central inventory of a Rust hub by default in an SQLite database embedded in the
-hub, with a schema this project owns, and import the database of a PHP hub once at the switch in
-step 2.
+We will keep the central inventory of a Rust hub by default in an embedded SQLite database with a
+schema this project owns.
 
-1. The central inventory includes targets, credentials, and tenants.
-2. The hub opens one SQLite database file in its state directory.
-3. Only the hub process opens the file, and only the service user may read it.
-4. The hub runs SQLite in WAL mode with one writing connection and a pool of reading connections.
-5. The hub writes changes in batched transactions.
-6. The schema changes only through the project's migrations.
-7. The schema keeps every entity and every tenant column of the `inventory-feature` schema at the
-   analysed commit.
-8. A backup command writes a consistent copy of the database while the hub runs.
-9. An import command reads the MySQL database of a PHP hub and writes the SQLite database.
-10. The import never writes to the database of the PHP hub, so the rollback finds it unchanged.
-11. The import encrypts each credential before it writes it.
-12. The import refuses a target database that already holds inventory.
-13. The repository keeps its SQL portable to PostgreSQL where SQLite allows it.
+1. The central inventory must include targets, credentials, and tenants.
+2. The hub must open one SQLite database file in its state directory.
+3. Only the hub process may open the file while the hub runs, and only the service user may read
+   it.
+4. The hub must run SQLite in WAL mode with one writing connection and a pool of reading
+   connections.
+5. The hub must write changes in batched transactions.
+6. The schema must change only through the project's migrations.
+7. The schema must keep every entity and every tenant column of the `inventory-feature` schema at
+   the analysed commit.
+8. A backup command must write a consistent copy of the database while the hub runs.
+   - The command must ask the running hub for the copy, and the hub must write it.
+   - While no hub runs, a command of the hub's program may open the file and copy it.
+9. An import command must read the MySQL database of a PHP hub and write the SQLite database.
+   An operator may run it before shadow operation and once more at the switch in step 2. Each run
+   must write into an empty database.
+   The switch discards the shadow import, so the hub's data comes from the one import at the switch.
+10. The import must never write to the database of the PHP hub, so the rollback finds it unchanged.
+11. The hub must encrypt each credential before it writes it, in the import and in every other
+    write.
+12. The import must refuse a target database that already holds inventory.
+13. The repository must keep its SQL portable to PostgreSQL where SQLite allows it.
+14. The build must compile SQLite only from the source that `libsqlite3-sys` bundles.
+15. The build must not enable the loading of SQLite extensions.
+16. A reading connection must not hold a read transaction beyond the one request it serves.
+17. The hub must store at least as many changes per second in the central database as the PHP
+    hub (Q-1). The benchmark must measure both back to back in one quiet window on the same
+    hardware. A figure below the PHP figure is a finding the plan must resolve, not a tolerance.
+18. The writer must commit the stream position of each node in the same transaction as that
+    node's changes.
+19. The writing connection must run SQLite with `synchronous=FULL`. The hub must acknowledge a
+    stream position only after the transaction that holds it has committed.
 
-**Out of scope:** high availability of the hub, and the optional MySQL mode, which
-[DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) decides.
+**Out of scope:**
+
+- high availability of the hub;
+- the optional MySQL mode, which
+  [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) decides, and
+  the Cargo feature that compiles the MySQL client in;
+- where the key of the credentials lives.
 
 ## Latitude
 
-None.
+- The SQL client crate is the one [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md)
+  names; this decision needs only bundled SQLite through `libsqlite3-sys`.
+- How the schema stores the fields of an inventory record, as columns or as JSON text, needs no
+  ADR.
+- How search works, by index, by `LIKE`, or by the full-text module of the bundled source, needs
+  no ADR.
 
 ## Alternatives considered
 
-- **PostgreSQL** — a server for one client; the maintainer's first answer before SQLite was
-  weighed.
-- **PostgreSQL and MySQL side by side** — every migration and query twice; the maintainer's second
-  answer before SQLite was weighed.
-- **MySQL with the frozen schema of the PHP project as the only store** — every installation
-  would need a database server; it is the optional mode of
-  [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) instead.
-- **redb, as on the edge nodes** — pure Rust, but without SQL; filters, joins, and searches of the
-  REST interface would be built by hand.
-- **A pure Rust SQLite, such as Turso** — not yet ready for production.
+- **PostgreSQL** (current major 19) — strong SQL and a mature pure Rust client
+  (`tokio-postgres` 0.7, `sqlx`). The client keeps Q-2. But every installation gains a server to
+  install, upgrade, back up, and secure, and that server serves one client. It is the path for
+  high availability later; clause 13 keeps that path open.
+- **PostgreSQL and SQLite side by side** — every migration and query twice, with no client that
+  needs the second one today.
+- **MySQL or MariaDB as the default** — excluded by the maintainer. It stays the compatibility
+  mode for Icinga Web 2.
+- **redb, as on the edge nodes** (5.0) — pure Rust, ACID, MVCC with one writer, stable file
+  format, already in the build. But it is a sorted key-value map. Filters, joins, secondary
+  indexes, search, paging, schema migrations, and backup are hand-built for about 40 tables. G-4
+  then compares through code of this project and not through a query.
+- **fjall** (3.1) — pure Rust LSM tree with keyspaces and serializable transactions. It has the
+  gaps of redb, its README describes no backup, and it names no production user.
+- **Turso, the Rust rewrite of SQLite** (`turso` 0.8.4) — not at 1.0, not fully compatible with
+  SQLite, encryption at rest experimental. Its README advises independent backups until 1.0. Its
+  core depends on `aegis`, which compiles C by default, so it breaks Q-2 as well. It is the
+  candidate to weigh again at 1.0, since it would remove the C of SQLite.
+- **libSQL** — a C fork of SQLite with replication. It compiles C outside `libsqlite3-sys`, so it
+  needs a change of Q-2. Nothing here needs its replication yet.
+- **SQLCipher for file encryption** — `libsqlite3-sys` bundles it only with OpenSSL, which
+  [SEC-no-system-libraries](SEC-no-system-libraries.md) bans. Clause 11 encrypts the credential
+  columns instead.
+- **DuckDB** (`duckdb` crate 1.x) — C++, so it needs a change of Q-2. It is built for analytical
+  reads; its optimistic concurrency fails conflicting row updates and asks for a retry. The
+  workload is many small upserts.
+- **sled** — beta by its own README, file format to change before 1.0, last release 0.34.7 in
+  2024.
+- **GlueSQL** (0.21) — a pure Rust SQL engine over pluggable storage, redb among them. It is young
+  and little used, with about 220,000 downloads against the hundreds of millions of the SQLite
+  crates.
+- **SurrealDB embedded** (4.0) — Business Source License 1.1, not an open source licence, and a
+  large dependency tree for one store.
+- **RocksDB or LMDB** (`rocksdb`, `heed`) — key-value stores in C++ or C. They have the gaps of
+  redb and need a change of Q-2.
 
 ## Sources / Prior art
 
-- [SQLite, appropriate uses](https://www.sqlite.org/whentouse.html),
+- SQLite: [appropriate uses](https://www.sqlite.org/whentouse.html),
   [write-ahead logging](https://www.sqlite.org/wal.html),
-  [backup API](https://www.sqlite.org/backup.html)
-- [sqlx](https://docs.rs/sqlx), SQLite with the bundled source, MySQL driver in pure Rust for the
-  import
+  [backup API](https://www.sqlite.org/backup.html),
+  [`VACUUM INTO`](https://www.sqlite.org/lang_vacuum.html),
+  [release history](https://www.sqlite.org/changes.html)
+- `libsqlite3-sys` features:
+  <https://github.com/rusqlite/rusqlite/blob/master/libsqlite3-sys/Cargo.toml>,
+  [`sqlx` 0.9.1 features](https://docs.rs/crate/sqlx/latest/features),
+  [crates.io API](https://crates.io/api/v1/crates/sqlx) for versions and dependencies
+- [PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
+- [redb](https://github.com/cberner/redb), [fjall](https://github.com/fjall-rs/fjall),
+  [sled](https://github.com/spacejam/sled)
+- [Turso](https://github.com/tursodatabase/turso),
+  [`aegis` crate](https://docs.rs/crate/aegis/latest)
+- [DuckDB concurrency](https://duckdb.org/docs/2.0/connect/concurrency.html)
+- [SurrealDB licence](https://github.com/surrealdb/surrealdb/blob/main/LICENSE),
+  [GlueSQL](https://github.com/gluesql/gluesql)
+- [Central schema of the PHP hub](../../schema/php-hub/central-schema.md)
 - [Target architecture, sections 2 and 11](../reference/de/zielarchitektur.md)
+- Prior art: the unreviewed branch `wip/rust-migration-14`, a SQLite adapter on `sqlx` 0.9 with
+  its bundled source, WAL mode, and AES-GCM sealed credentials
 
 ## Consequences
 
-- Positive: no database server per installation; backup is one command; an all-in-one node needs
-  no further service.
-- Positive: the hub owns its schema; credentials are encrypted from the import on.
+- Positive: no database server per installation; an all-in-one host needs no further service.
+- Positive: SQL covers the filters, joins, and paging of the REST interface. G-4 compares two
+  relational schemas.
+- Positive: backup is one command; the hub owns its schema; credentials rest encrypted.
+- Positive: Q-2 holds without a change of the specification.
 - Negative / trade-offs: SQLite compiles C into the binary, as
-  [SEC-no-system-libraries](SEC-no-system-libraries.md) now allows.
-- Negative / trade-offs: high availability later needs replication of the file or a second adapter
-  for a database server.
-- Negative / trade-offs: operators cannot query the database with SQL from another host.
+  [SEC-no-system-libraries](SEC-no-system-libraries.md) allows.
+- Negative / trade-offs: one writer serializes all ingest. The catch-up after an outage of the
+  hub is bounded by that writer and by the size of its batches.
+- Negative / trade-offs: each ingest commit waits for a sync of the WAL, so larger batches must
+  carry the throughput of clause 17.
+- Negative / trade-offs: a read transaction that stays open keeps the WAL from its checkpoint, and
+  the file grows; clause 16 bounds that.
+- Negative / trade-offs: the database file lies on a local filesystem, since WAL needs shared
+  memory.
+- Negative / trade-offs: high availability later needs replication of the file or the
+  PostgreSQL adapter.
+- Negative / trade-offs: operators cannot query the database with SQL from another host; REST
+  serves them.
 - Negative / trade-offs: Icinga Web 2 cannot read an SQLite database; an installation with Icinga
   Web 2 runs the MySQL mode.
-- Follow-ups: the size of the schema, since not every entity of the PHP schema serves collection.
+- Follow-ups: the build that carries the MySQL client for the import, since the separate ADR puts
+  that client behind a Cargo feature.
+- Follow-ups: the key of the credentials at rest, where it lives and how a backup carries it.
+- Follow-ups: Turso at 1.0, weighed against Q-2 and this decision.
 
 ## Enforcement
 
 Integration tests cite this ADR with `Verifies:`. They assert:
 
 - an imported MySQL database of a PHP hub yields the same inventory, targets, and tenants;
-- every imported credential is encrypted;
+- every credential in the database is encrypted, after the import and after a write through the
+  hub;
 - the import refuses a non-empty target database;
 - the database of the PHP hub is unchanged after the import;
-- a backup taken while the hub writes opens and holds the same inventory;
-- the database file is readable by the service user only.
+- a backup taken while the hub writes opens and holds the same inventory, and the hub writes it;
+- the database file is readable by the service user only;
+- a second hub refuses to open a database file that a running hub holds.
+
+The build script asserts:
+
+- `libsqlite3-sys` builds with its bundled source;
+- no feature that loads SQLite extensions is enabled;
+- `cargo tree -i cc` lists only `ring` and `libsqlite3-sys`.
+
+Two further tests hold clauses 18 and 19:
+
+- A test of the SQLite adapter asserts that the writing connection reports `synchronous` as FULL,
+  the value 2 of the pragma.
+- An integration test kills the hub's process during ingest. It asserts that the hub then asks
+  from no position above the changes it committed, and that no change is lost or written twice.
+
+**Not mechanically decidable:** that a commit survives a power loss. A test cannot cut the power
+of the Dev Container. A copy of the files without the sync of the WAL models the operating system
+only roughly. The pragma test holds the setting, and SQLite's documentation holds what FULL
+promises.
+
+**Not mechanically decidable:** clause 13, since SQLite allows SQL that PostgreSQL refuses and no
+test of the suite runs PostgreSQL. A review judges each query of the repository. It flags a
+construct only SQLite knows, unless SQLite offers no portable form.
+
+**Not mechanically decidable:** clause 16 depends on how each read handler ends its transaction;
+review holds it. The maintainer judges clause 17 by the baseline benchmark, run back to
+back with the PHP hub in one quiet window. No test of the suite holds that window.

@@ -14,9 +14,9 @@ use x509_cert::ext::pkix::name::{DirectoryString, GeneralName};
 /// UTF8String with the names of [`Role`]. It sits in the arc of the PHP node's permission
 /// extension, which the PHP nodes define and never write.
 ///
-/// Provisional: the enterprise number 26840 is registered to NETWAYS GmbH. Before the CA of
-/// step 2 issues the extension, the project needs NETWAYS' consent or an enterprise number of
-/// its own (`docs/backlog/roles-extension-oid-unconfirmed.md`).
+/// Provisional: the enterprise number 26840 is registered to NETWAYS GmbH. The hub plan moves
+/// the extension under a base a build variable sets
+/// (`docs/plan/hub/14-hub-ca-issues-certificates.md`).
 pub const ROLES_EXTENSION: ObjectIdentifier =
     ObjectIdentifier::new_unwrap("1.3.6.1.4.1.26840.5670.509.2");
 

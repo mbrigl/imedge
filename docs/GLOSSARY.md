@@ -31,9 +31,13 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   or inventory; the import keeps the settings of each under `[features.<name>]`. Not a Cargo
   feature, which selects the node roles a build carries.
 - **Mesh** — The network of nodes connected by peer links, with routing across several hops.
-- **Peer link** — An mTLS connection between two nodes that carries remote procedure calls in
-  JSON-RPC over netstrings.
+- **Peer link** — An mTLS connection between two nodes of the PHP mesh that carries remote
+  procedure calls in JSON-RPC over netstrings. Not a hub link.
   _Avoid:_ RPC connection.
+- **Hub link** — The mTLS connection that a Rust edge node opens to a Rust hub, carrying versioned
+  Protocol Buffers messages of its own. Not a peer link.
+- **Sealing key** — The key pair an edge node generates for each hello on a hub link and holds in
+  memory only; the hub seals each secret of a credential to its public key with HPKE.
 - **Node certificate** — The X.509 certificate of a node, carrying its UUID and its roles.
 - **Certificate role** — A permission in a node certificate: peer, control, or admin.
   _Avoid:_ permission extension.
@@ -44,13 +48,33 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Compat RPC** — The adapter that offers the PHP node's JSON-RPC methods on the local socket,
   for Icinga Web 2 and the PHP nodes.
   _Avoid:_ legacy API.
+- **Admin socket** — The Unix socket of a running hub over which the hub's own commands reach it,
+  such as the backup or the management of tenants and tokens. Only root and the hub's service
+  account may open it. Not the local socket.
 - **Compatibility contract** — The recorded requests and responses of the PHP node that the
   compat RPC must reproduce.
+- **Coverage table** — The test data that maps today's Icinga Web 2 module onto the REST
+  interface: one row per table of the central schema, with whether the module reads or writes it
+  and what serves each access, and single rows for the special operations, the methods of the
+  module's JSON API, its Grafana endpoints, and its calls of the compat RPC. Each row names a
+  resource type, a special operation, why the module never reaches the table, the ticket that
+  builds it, or a gap the maintainer accepted.
 - **Contract case** — One request of the compatibility contract, as Icinga Web 2 sends it, with
   the response the PHP node gave and the places compared by structure instead of exactly.
 - **Contract fixture** — The state a node holds for the compatibility contract to run against
   it: a credential, a device that answers and one that does not, discovery responders, and a
   metric store with RRD files.
+- **Resource type** — An object type of the REST interface, described once by its fields, its
+  reference fields, its tenant binding, the token roles that read and write it, its operations, its
+  filters, its validation rules, and its extensions; one generic core derives its operations and
+  checks from that description.
+- **Tenant binding** — How a resource type ties its objects to a tenant: to their own tenant,
+  through a parent object, or shared and read-only for every tenant.
+- **Distribution hook** — The extension of a resource type by which each committed write of it
+  passes the point that starts the distribution of configuration to the edge nodes.
+- **Special operation** — An operation of the REST interface that does more than storing and that
+  no extension of a resource type serves: measurements and the Grafana endpoints of measurements,
+  and calls to edge nodes.
 - **Routing target** — The node or metric store a call on the local socket or a peer link is
   meant for, named by the `target` member of the request; a node passes a call for another on.
   Not a target in the sense above.
@@ -61,6 +85,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   Known only to the PHP-hub adapter; no call depends on it. Not a certificate role.
 - **Own hub** — A hub that a node links to itself, by its configured peers, and whose calls of the
   access class `OwnHubs` it takes; it learns no route to an own hub through another peer.
+- **Followed hub** — The one hub, PHP or Rust, whose assignment an edge node applies and whose
+  acknowledgements bound what the node keeps of its change stream. In shadow operation a node links
+  to two hubs and follows one of them.
 - **Mixed operation** — The period in which PHP nodes and Rust nodes run in one mesh.
 - **Target** — A device or service that a node queries, with its address and its credential.
   _Avoid:_ SNMP agent.
@@ -71,6 +98,13 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Tenant** — The owner of a set of targets, inventory, and measurements, kept apart from other
   tenants.
   _Avoid:_ customer.
+- **Default tenant** — The one shared tenant of every node, target, credential, and record that
+  names no tenant and is bound to its own tenant. A record bound through a parent takes its
+  parent's tenant instead. An RRD file without a target belongs to the default tenant only where
+  the hub records it so
+  ([API-versioned-rest-management §14](adr/API-versioned-rest-management.md)). The shared
+  lifecycles and environments (the defaults and those the hub's administrator creates with the
+  hub's command) and the reference data belong to no tenant and are shared with every tenant.
 - **Scenario** — A definition of what to collect: a source, a mapping, and a destination.
   _Avoid:_ poll task.
 - **Scenario definition** — The data file under `scenarios/` that defines one scenario; the
@@ -129,6 +163,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Stream position** — The place in a change stream up to which a reader has processed changes.
   On the local socket and the peer link it has the form of a Redis stream ID, `<ms>-<n>`, and
   a request may also name `+` (the last entry), `-` (the first), or `0-0` (before the first).
+- **Trap stream** — The ordered log of the SNMP traps and informs an edge node received, which it
+  offers over the hub link only to its followed hub. It keeps its own bounds per target and in age.
 - **Central schema** — The MySQL schema of the PHP hub's central inventory, from
   `inventory-feature`, described in `schema/php-hub/central-schema.md`. Its tables, columns, key
   properties, and checksums are known only to the PHP-hub adapter.
@@ -143,4 +179,5 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   mapping, and for inventory records through the PHP-hub adapter, must equal.
 - **Baseline** — The measured performance of the PHP node that Q-1 compares against.
 - **Shadow operation** — PHP and Rust nodes querying the same targets into separate stores, for
-  comparison.
+  comparison. For the hubs: the Rust hub reads the same edge nodes' change streams beside the PHP
+  hub into a store of its own, while the edge nodes follow the PHP hub.
