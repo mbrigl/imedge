@@ -41,6 +41,13 @@ keeps each composition crate off the other and off the adapters only the other w
 (ARC-roles-by-composition, *Enforcement*). The build of the hub with the MySQL mode is added by
 `docs/plan/hub/16-mysql-mode-opens-the-php-hub-database.md`, which brings that feature.
 
+Packaging the hub is not in this ticket's scope: `packaging/` gains no unit, service account, or
+install step for `imedge-hub` here, and the edge's files there stay as they are. The hub's unit and
+install step come with `docs/plan/hub/21-shadow-operation-of-the-hubs.md`, whose installation puts
+`imedge-hub` and its unit in place. The service account comes from the ADR on the hub's service
+account and local sockets that `docs/plan/hub/02-hub-store-in-sqlite.md` builds on (clause 1 of
+`API-mysql-hub-serves-local-socket`).
+
 Once this lands, the *Observed* of the backlog entry on the paused test run of the hub feature no
 longer holds, since the feature is gone. The maintainer did not take that entry into this plan
 (2026-11-30): the session leaves the entry as it is and names in its hand-off what the change
@@ -77,7 +84,7 @@ means for it.
   `crates/imedge-node/src/import_php.rs`, `crates/imedge-node/tests/import_php.rs`,
   `crates/imedge-node/tests/architecture.rs`, `crates/imedge-adapter-compat/src/node.rs`,
   `crates/imedge-domain/src/node.rs`, `crates/imedge-app/`, `deny.toml`,
-  `scripts/check-build.sh`, `scripts/test-check-build.sh`, `packaging/`, `docs/CONVENTIONS.md`,
+  `scripts/check-build.sh`, `scripts/test-check-build.sh`, `docs/CONVENTIONS.md`,
   `docs/ARCHITECTURE.md`, `docs/GLOSSARY.md` (*Composition root*, *Node role*)
 - ARC-roles-by-composition (whole), SEC-no-system-libraries, OPS-rust-stable-cargo.
 - Glossary: **Hub node**, **Node role**, **Composition root**.

@@ -109,12 +109,10 @@ database moves in step 2 is planned in [`docs/plan/hub/spec.md`](../hub/spec.md)
 
 ## Out of scope
 
-- The move of the Icinga Web 2 module to REST, which a later plan builds; until then the module
-  keeps its database access through the MySQL mode of the hub, as a bridge.
-- Compatibility of the Rust hub with PHP edge nodes; the hub switches after the last edge node.
+- The Rust hub, step 2 of the migration, which
+  [`docs/plan/hub/spec.md`](../hub/spec.md) plans with its own scope.
 - Collection techniques beyond TCP, ICMP, and SNMP.
 - Storage of raw flow records, write operations to devices, and a user interface.
-- High availability of the hub.
 
 ## ADR impact
 

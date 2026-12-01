@@ -433,26 +433,23 @@ The defects of the PHP hub listed under *Problem* are not copied.
 
 ## ADR impact
 
-ADRs in force that bind this work:
+Accepted ADRs in force that bind this work:
 
 - ARC-roles-by-composition, ARC-hexagonal-ports-adapters, ARC-php-hub-rows-in-adapter,
   ARC-protocol-neutral-scenarios.
-- API-hub-node-protocol, API-versioned-rest-management, API-mixed-operation-compatible,
-  API-icinga-via-compat-adapter.
-- DAT-central-store-own-schema, DAT-hub-optionally-on-php-mysql,
-  DAT-embedded-store-replaces-redis, DAT-metrics-stay-local-sensor-excepted (until the ADR of
+- API-mixed-operation-compatible, API-icinga-via-compat-adapter.
+- DAT-embedded-store-replaces-redis, DAT-metrics-stay-local-sensor-excepted (until the ADR of
   decision 7 below supersedes it).
-- SEC-mtls-node-identity-roles, SEC-rest-tokens-per-tenant, SEC-no-system-libraries,
-  SEC-collectors-only-read.
-- OPS-hub-link-crates-chosen, OPS-crates-chosen-per-port, OPS-edges-switch-one-by-one,
-  OPS-rust-stable-cargo, OPS-rust-devcontainer-image, OPS-claude-code-human-merges.
+- SEC-mtls-node-identity-roles, SEC-no-system-libraries, SEC-collectors-only-read.
+- OPS-crates-chosen-per-port, OPS-edges-switch-one-by-one, OPS-rust-stable-cargo,
+  OPS-rust-devcontainer-image, OPS-claude-code-human-merges.
 - The `NUC-` base, NUC-large-work-is-planned, NUC-decisions-are-proposed-then-accepted, and
   NUC-decisions-cite-tests among it.
 
-The maintainer accepted these ADRs in substance on 2026-11-30. Each stays proposed in its status
-line until the first ticket whose tests cite it with `Verifies:` lands. That ticket flips the
-status line to accepted, carrying the maintainer's recorded acceptance, and the human's merge of
-the `feat/` branch lands it:
+Proposed ADRs that bind this work too, not yet in force. The maintainer accepted them in substance
+on 2026-11-30. Each stays proposed in its status line until the first ticket whose tests cite it
+with `Verifies:` lands. That ticket flips the status line to accepted, carrying the maintainer's
+recorded acceptance, and the human's merge of the `feat/` branch lands it:
 
 | ADR | The ticket that flips it |
 | --- | --- |
@@ -463,17 +460,21 @@ the `feat/` branch lands it:
 | API-versioned-rest-management | REST of nodes and inventory (ticket 06) |
 | DAT-hub-optionally-on-php-mysql | the MySQL mode on the PHP hub's database (ticket 16) |
 
-Asked about ticket 06, the maintainer accepted SEC-rest-tokens-per-tenant on 2026-11-30. Its
-status line flips with ticket 06, as the table says. On 2026-12-01 the maintainer decided that REST
-is built as generic resources plus a few special operations, and API-versioned-rest-management was
-revised in place to say so. On the same day the maintainer decided that the default lifecycles and
-environments are shared and read-only for tenants, and that no access crosses tenants over REST,
-with tenants and tokens managed by the hub's command alone. The maintainer further decided that
-only the hub's administrator creates and changes shared lifecycles and environments, while a token
-of the default tenant creates its own; that the gaps across tenants are accepted as a class; that
-only the hub's command moves a node to another tenant; and that an RRD file without a target as
-its parent belongs to the default tenant. The revision carries all of these. Ticket 06 starts
-after the maintainer has reviewed that revision.
+On 2026-12-01 the maintainer decided that REST is built as generic resources plus a few special
+operations, and API-versioned-rest-management was revised in place to say so. On the same day the
+maintainer decided that the default lifecycles and environments are shared and read-only for
+tenants, and that no access crosses tenants over REST, with tenants and tokens managed by the
+hub's command alone. The maintainer further decided that only the hub's administrator creates and
+changes shared lifecycles and environments, while a token of the default tenant creates its own;
+that the gaps across tenants are accepted as a class; that only the hub's command moves a node to
+another tenant; that an RRD file that never had a target as its parent belongs to the default
+tenant, which leaves a file of another tenant's deleted target to no token of the default tenant;
+and that the hub serves REST only in SQLite mode, so a hub in MySQL mode starts no REST interface.
+A file that a node's change stream first reports without a target gets no recorded tenant, and no
+token reaches it.
+The revision carries all of these. Ticket 06 starts after the maintainer has reviewed that
+revision; the merge of the plan's pull request to `main` is that review, and ticket 06 stops
+before any code without it.
 
 Decisions no ADR in force takes, each needed before the ticket named. For each, the session of
 that ticket proposes it with `propose-adr` before any code. The maintainer reviews it before code

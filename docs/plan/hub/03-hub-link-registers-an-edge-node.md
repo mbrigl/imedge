@@ -70,8 +70,9 @@ the PHP hub, near lines 1056, 1106, and 1206, and the comment near line 127 of t
       on neither `imedge-wire` nor `imedge-adapter-php-hub`, name nothing API-hub-node-protocol §11
       forbids, and each adapter is wired only by its role's composition crate.
 - [ ] Given the change, when `grep -rniE 'hub[ _]link' crates/imedge-adapter-php-hub/
-      crates/imedge-node/tests/php_hub_peer_link.rs` runs, then it finds nothing, and
-      `crates/imedge-node/tests/hub_link.rs` no longer exists.
+      crates/imedge-node/tests/php_hub_peer_link.rs` runs, then it finds nothing,
+      `crates/imedge-node/tests/hub_link.rs` no longer exists, and `docs/ARCHITECTURE.md` names
+      `tests/php_hub_peer_link.rs` where it named `tests/hub_link.rs`.
 
 ## Read first
 
