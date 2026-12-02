@@ -31,6 +31,12 @@ allow = ["BSD-3-Clause"]
 name = "foldhash"
 allow = ["Zlib"]
 
+# BSD-3-Clause, compatible with MIT, for matchit alone, the router of axum, which the REST adapter
+# needs (OPS-crates-chosen-per-port §7).
+[[licenses.exceptions]]
+name = "matchit"
+allow = ["BSD-3-Clause"]
+
 [licenses.private]
 ignore = true
 

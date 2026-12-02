@@ -37,6 +37,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -1645,6 +1646,7 @@ def run_hub(args, out, workdir):
         "hardware": hardware(workdir),
         "software": {"versions": versions(), "rust_hub": {
             "binary": os.path.abspath(args.hub_binary),
+            "build": binary_build(args.hub_binary),
             "load_binary": os.path.abspath(args.load_binary),
             "commit": first_line(["git", "-C", REPO, "rev-parse", "HEAD"])}},
         "settings": {"changes": args.changes, "hub_nodes": args.hub_nodes,
@@ -1665,6 +1667,9 @@ def run_hub(args, out, workdir):
             "The scale of Q-6: each node is a change source of imedge-hub-load and a registered "
             "node of the hub; the lag is the stream time between a node's stored position and "
             "the newest change it pushed.",
+            f"The hub binary measured is linked {binary_build(args.hub_binary)} "
+            "(`software.rust_hub.build`). A release ships static musl builds (Q-2); a "
+            "dynamic glibc binary leaves what musl costs the hub unmeasured.",
         ],
     }
     if aborted:
@@ -2054,6 +2059,31 @@ def run(args, out, workdir):
                         warmup, aborted)
 
 
+def binary_build(path):
+    """How the ELF binary at path is linked: "static" without a program interpreter, as a static
+    musl build is, else "dynamic, <interpreter>", which names glibc's or musl's loader. None when
+    the file is no little-endian 64-bit ELF or cannot be read."""
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(64)
+            if header[:4] != b"\x7fELF" or header[4:6] != b"\x02\x01":
+                return None
+            (phoff,) = struct.unpack_from("<Q", header, 0x20)
+            size, count = struct.unpack_from("<HH", header, 0x36)
+            handle.seek(phoff)
+            table = handle.read(size * count)
+            for at in range(0, size * count, size):
+                if struct.unpack_from("<I", table, at)[0] == 3:  # PT_INTERP
+                    (offset,) = struct.unpack_from("<Q", table, at + 8)
+                    (length,) = struct.unpack_from("<Q", table, at + 32)
+                    handle.seek(offset)
+                    loader = handle.read(length).rstrip(b"\0").decode("utf-8", "replace")
+                    return f"dynamic, {loader}"
+            return "static"
+    except (OSError, struct.error):
+        return None
+
+
 def first_line(cmd):
     try:
         return subprocess.run(cmd, capture_output=True, text=True,
@@ -2221,6 +2251,10 @@ def versus(php_path, rust_path, markdown=None):
     with open(rust_path, encoding="utf-8") as handle:
         rust = json.load(handle)
     kind = rust.get("node", "rust")
+    if kind not in DECISIVE_VERSUS:
+        print(f"refused: the second report is of the node {kind!r}, not of a Rust run; the "
+              "comparison decides nothing")
+        return 1
     decisive, ticket = DECISIVE_VERSUS[kind]
     rows = ["| Figure | PHP | Rust | Rust/PHP | Limited by (PHP / Rust) | Verdict |",
             "| --- | ---: | ---: | ---: | --- | --- |"]
@@ -2257,13 +2291,18 @@ def versus(php_path, rust_path, markdown=None):
             lines.append(f"{name}, {key}: {figure.get('evidence')}")
             lines.append("")
     if kind == "hub":
+        # The hub is compared as it ships (criterion 2) and at the scale of Q-6, or not at all.
         writer = (rust.get("settings") or {}).get("writer")
-        lines.append(f"Rust hub, its writing connection: {writer}")
+        durable = (writer or {}).get("synchronous") == "FULL"
+        lines.append(f"Rust hub, its writing connection: {writer}"
+                     + ("" if durable else "; not synchronous=FULL as it ships, so the "
+                        "comparison decides nothing"))
         lines.append("")
         scale = rust.get("scale") or {}
         lines.append(f"Rust hub, scale of Q-6: {'held' if scale.get('held') else 'NOT held'}; "
                      f"{scale.get('evidence')}")
         lines.append("")
+        met &= durable and bool(scale.get("held"))
     text = "\n".join(lines)
     print(text)
     if markdown:

@@ -9,6 +9,9 @@ publish.workspace = true
 
 [dependencies]
 imedge-app.workspace = true
+# The random bytes of a new API token and its hash (SEC-rest-tokens-per-tenant §3), RustCrypto.
+getrandom = { version = "0.4", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 uuid.workspace = true
 
 [dev-dependencies]

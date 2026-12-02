@@ -33,6 +33,7 @@ imedge-link = { path = "crates/imedge-link" }
 imedge-adapter-hub-link = { path = "crates/imedge-adapter-hub-link" }
 imedge-adapter-node-link = { path = "crates/imedge-adapter-node-link" }
 imedge-hub-load = { path = "crates/imedge-hub-load" }
+imedge-adapter-rest = { path = "crates/imedge-adapter-rest" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",

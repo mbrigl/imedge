@@ -8,7 +8,10 @@
 use std::path::{Path, PathBuf};
 
 use imedge_adapter_sqlite::{DATABASE, SqliteInventory};
-use imedge_app::ports::{InventoryRepository, NodeEntries, StreamEntry, StreamState};
+use imedge_app::ports::{
+    InventoryRepository, NodeEntries, StreamEntry, StreamState, TenantDeleted,
+};
+use imedge_app::resources::{Owner, ResourceRepository, Value};
 use imedge_domain::metric_file::{self, Archive, DataSource, MetricFile};
 use imedge_domain::{ChangeAction, FieldValue, InventoryRecord, NodeIdentity, StreamPosition};
 use sqlx::ConnectOptions;
@@ -297,7 +300,8 @@ fn two_tenants(dir: &Path) -> (Uuid, Uuid) {
 }
 
 // Criterion 13 of ticket 04 of the hub: the records of two nodes of two tenants each carry the
-// tenant of their target, a target the hub does not know none, and each node's position and
+// tenant of their target, a target the hub does not know no recorded tenant (ticket 06 of the
+// hub), and each node's position and
 // error stay its own; the positions survive a restart of the store.
 // Verifies: DAT-central-store-own-schema, API-hub-node-protocol
 #[test]
@@ -332,7 +336,7 @@ fn each_record_carries_the_tenant_of_its_target() {
         .unwrap();
     drop(store);
     let store = SqliteInventory::open(&dir).unwrap();
-    let tenants = |node| -> Vec<(Uuid, Option<Uuid>)> {
+    let tenants = |node| -> Vec<(Uuid, Owner)> {
         store
             .inventory_records(node)
             .unwrap()
@@ -340,8 +344,17 @@ fn each_record_carries_the_tenant_of_its_target() {
             .map(|r| (r.target, r.tenant))
             .collect()
     };
-    assert_eq!(tenants(EDGE), [(DEVICE, Some(first)), (unknown, None)]);
-    assert_eq!(tenants(OTHER), [(SECOND_DEVICE, Some(second))]);
+    assert_eq!(
+        tenants(EDGE),
+        [
+            (DEVICE, Owner::Tenant(Some(first))),
+            (unknown, Owner::Nobody)
+        ]
+    );
+    assert_eq!(
+        tenants(OTHER),
+        [(SECOND_DEVICE, Owner::Tenant(Some(second)))]
+    );
     assert_eq!(
         store.stream_state(EDGE).unwrap(),
         Some(StreamState {
@@ -440,6 +453,148 @@ fn a_create_of_a_node_of_a_tenant_under_a_target_without_one_stops_its_stream() 
         "{error}"
     );
     assert_eq!(records(&store, EDGE), [(DEVICE, interface(1, 1500))]);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A record of a target of the default tenant records the default tenant; one of a target the hub
+// does not know records none, which no token reaches, apart from the default tenant.
+// Verifies: API-versioned-rest-management
+#[test]
+fn a_record_of_an_unknown_target_records_no_tenant_apart_from_the_default_one() {
+    let dir = temp_dir("default-tenant");
+    drop(store(&dir, &[EDGE]));
+    execute(
+        &dir,
+        &[
+            "INSERT INTO credentials (uuid, tenant_uuid, name, snmp_version, security_level, \
+             auth_protocol, priv_protocol) VALUES ('00000000-0000-0000-0000-0000000000c1', NULL, \
+             'public', '2c', 'noAuthNoPriv', NULL, NULL)"
+                .into(),
+            target(DEVICE, "NULL", EDGE, "192.0.2.1"),
+        ],
+    );
+    let store = SqliteInventory::open(&dir).unwrap();
+    let unknown = Uuid::from_u128(0xd9);
+    store
+        .write_streams(&[batch(
+            EDGE,
+            vec![
+                entry(1, DEVICE, ChangeAction::Create, interface(1, 1500)),
+                entry(2, unknown, ChangeAction::Create, interface(1, 1500)),
+            ],
+        )])
+        .unwrap();
+    let owners: Vec<(Uuid, Owner)> = store
+        .inventory_records(EDGE)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.target, r.tenant))
+        .collect();
+    assert_eq!(
+        owners,
+        [(DEVICE, Owner::Tenant(None)), (unknown, Owner::Nobody)]
+    );
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The store hands the management port its nodes, targets, and inventory records by kind, each
+// node and target with its tenant, filtered by the fields a list names, and gets each by its
+// identifier.
+// Verifies: API-versioned-rest-management
+#[test]
+fn the_store_lists_and_gets_nodes_targets_and_records() {
+    let dir = temp_dir("resources");
+    drop(store(&dir, &[EDGE, OTHER]));
+    let (first, second) = two_tenants(&dir);
+    let store = SqliteInventory::open(&dir).unwrap();
+    store
+        .write_streams(&[
+            batch(
+                EDGE,
+                vec![
+                    entry(1, DEVICE, ChangeAction::Create, interface(1, 1500)),
+                    entry(2, DEVICE, ChangeAction::Create, interface(2, 9000)),
+                ],
+            ),
+            batch(
+                OTHER,
+                vec![entry(
+                    3,
+                    SECOND_DEVICE,
+                    ChangeAction::Create,
+                    interface(1, 1400),
+                )],
+            ),
+        ])
+        .unwrap();
+    let nodes = store.list("node", &[]).unwrap();
+    let owners: Vec<(Uuid, Owner)> = nodes.iter().map(|n| (n.id, n.owner)).collect();
+    assert_eq!(
+        owners,
+        [
+            (EDGE, Owner::Tenant(Some(first))),
+            (OTHER, Owner::Tenant(Some(second)))
+        ]
+    );
+    let targets = store
+        .list("target", &[("node".into(), Value::Uuid(OTHER))])
+        .unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].id, SECOND_DEVICE);
+    assert_eq!(targets[0].fields["port"], Value::Integer(161));
+    assert_eq!(targets[0].fields["node"], Value::Uuid(OTHER));
+    let records = store
+        .list(
+            "inventory-record",
+            &[("target".into(), Value::Uuid(DEVICE))],
+        )
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    for record in &records {
+        // A record of a target the hub knew: its tenant was recorded, the core takes the target's.
+        assert_eq!(record.owner, Owner::Parent);
+        assert_eq!(record.fields["target"], Value::Uuid(DEVICE));
+        assert_eq!(
+            record.fields["record-type"],
+            Value::Text("interface_config".into())
+        );
+        let got = store.get("inventory-record", record.id).unwrap();
+        assert_eq!(got.as_ref(), Some(record));
+    }
+    let Value::Object(key) = &records[0].fields["key"] else {
+        panic!("a key is an object")
+    };
+    assert!(matches!(key["if_index"], Value::Integer(1 | 2)));
+    assert_eq!(store.get("target", Uuid::from_u128(0xff)).unwrap(), None);
+    assert!(store.list("credential", &[]).is_err());
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The hub's command creates, renames, lists, and deletes a tenant through the store; a name is
+// taken once, and a tenant that holds an object is not deleted.
+// Verifies: API-versioned-rest-management
+#[test]
+fn a_tenant_is_created_renamed_listed_and_deleted_while_it_holds_nothing() {
+    let dir = temp_dir("tenant-admin");
+    drop(store(&dir, &[EDGE, OTHER]));
+    let (first, _) = two_tenants(&dir);
+    let store = SqliteInventory::open(&dir).unwrap();
+    let empty = store.create_tenant("empty").unwrap().unwrap();
+    assert_eq!(store.create_tenant("empty").unwrap(), None);
+    assert!(store.rename_tenant(empty, "vacant").unwrap());
+    assert!(!store.rename_tenant(Uuid::from_u128(0xff), "x").unwrap());
+    let names: Vec<String> = store.tenants().unwrap().into_iter().map(|t| t.1).collect();
+    assert_eq!(names, ["first", "second", "vacant"]);
+    assert_eq!(
+        store.delete_tenant(first).unwrap(),
+        TenantDeleted::Holds("a node".into())
+    );
+    assert_eq!(store.delete_tenant(empty).unwrap(), TenantDeleted::Deleted);
+    assert_eq!(store.delete_tenant(empty).unwrap(), TenantDeleted::Unknown);
+    assert_eq!(store.tenants().unwrap().len(), 2);
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

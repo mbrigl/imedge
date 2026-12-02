@@ -379,6 +379,40 @@ pub trait InventoryRepository: Send + Sync {
         let _ = node;
         Err(unsupported("keep inventory records"))
     }
+
+    /// The tenants, by name, which the hub's command manages (API-versioned-rest-management §5).
+    /// A store that keeps no tenants refuses it.
+    fn tenants(&self) -> io::Result<Vec<(Uuid, String)>> {
+        Err(unsupported("keep tenants"))
+    }
+
+    /// Creates a tenant of the name `name`, with a new UUID; none where a tenant holds the name.
+    fn create_tenant(&self, name: &str) -> io::Result<Option<Uuid>> {
+        let _ = name;
+        Err(unsupported("keep tenants"))
+    }
+
+    /// Renames the tenant of the UUID given; false where it does not exist.
+    fn rename_tenant(&self, tenant: Uuid, name: &str) -> io::Result<bool> {
+        let _ = (tenant, name);
+        Err(unsupported("keep tenants"))
+    }
+
+    /// Deletes the tenant of the UUID given where it holds no object.
+    fn delete_tenant(&self, tenant: Uuid) -> io::Result<TenantDeleted> {
+        let _ = tenant;
+        Err(unsupported("keep tenants"))
+    }
+}
+
+/// What [`InventoryRepository::delete_tenant`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TenantDeleted {
+    Deleted,
+    /// No tenant has the UUID.
+    Unknown,
+    /// The tenant holds an object, such as a target, which it names; nothing is deleted.
+    Holds(String),
 }
 
 /// How far the hub wrote the change stream of a node.
@@ -422,9 +456,10 @@ pub struct StreamEntry {
 pub struct HubRecord {
     pub target: Uuid,
     pub record: InventoryRecord,
-    /// The tenant of the target when the hub wrote the record; none for a target of no tenant or
-    /// one the hub does not know.
-    pub tenant: Option<Uuid>,
+    /// The tenant of the target when the hub wrote the record: `Tenant(None)` for a target of
+    /// the default tenant, and [`crate::resources::Owner::Nobody`], no recorded tenant, for a
+    /// target the hub did not know (API-versioned-rest-management §14).
+    pub tenant: crate::resources::Owner,
 }
 
 /// What [`InventoryRepository::register_node`] found and did.

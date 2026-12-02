@@ -24,6 +24,11 @@ isolation tests over the registry cover them. This ticket builds the two extensi
   `docs/plan/hub/08-configuration-over-the-hub-link.md` connects that point to the hub link; this
   ticket proves that each write reaches it.
 
+The core checks the references of a write and the reached object on a reader connection today,
+and writes on the writer afterwards; this ticket must run that check and the write in one writer
+transaction, or have the repository's write check the owner again in SQL, so that a move of an
+object to another tenant between the two leaves no reference across tenants.
+
 Every write that changes what an edge node receives passes that point
 ([API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md)). The
 configuration source names the object types its selection reads: nodes, targets, credentials,

@@ -77,7 +77,9 @@ adds that to the hub's command over the admin socket: it changes a shared lifecy
 environment, and it creates one. Moving a node to another tenant is a command of the hub over the
 admin socket, not REST, by the maintainer's decision of 2026-12-01
 ([API-versioned-rest-management §5](../../adr/API-versioned-rest-management.md)); this ticket adds
-it. Each such write of the command passes the point of the distribution, as a write over REST does
+it. The move must handle the references the old tenant's objects hold to the node, such as a
+target that the node polls, since the move would make each of them a reference across tenants.
+Each such write of the command passes the point of the distribution, as a write over REST does
 ([API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md)).
 
 ## Acceptance criteria

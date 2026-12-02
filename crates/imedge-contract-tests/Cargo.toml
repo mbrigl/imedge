@@ -10,6 +10,13 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 
+[dev-dependencies]
+# The coverage table and the extract of the module's accesses, read as TOML, and the hub's
+# registry of resource types they are held against (API-versioned-rest-management §8).
+imedge-adapter-rest.workspace = true
+serde.workspace = true
+toml.workspace = true
+
 [lints]
 workspace = true
 

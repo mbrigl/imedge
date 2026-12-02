@@ -18,6 +18,7 @@ pub mod node;
 pub mod peer;
 mod plan;
 pub mod ports;
+pub mod resources;
 mod run;
 pub mod snmp;
 mod snmp_collect;

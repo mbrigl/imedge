@@ -21,10 +21,12 @@ TCP, and ICMP targets its PHP hub hands it, keeps their measurements in RRD file
 inventory records in a state store, joins the PHP mesh as a PHP edge node does, serves Icinga Web 2
 through the compat RPC, and takes over a PHP edge node in place (`imedge migrate-php`). The hub of
 step 2 is the program `imedge-hub`, so far a process that reads a configuration of the role hub,
-opens its central database in SQLite, serves its admin socket, reports ready, and stops; its
-command `backup` copies the central database. The PHP node that this project replaces,
-and the interfaces it keeps, are described in [`reference/README.md`](reference/README.md). The
-structure follows [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
+opens its central database in SQLite, serves its admin socket, the hub link, and, where
+configured, the REST interface under `/api/v1`, reports ready, and stops; its commands copy the
+central database and its tokens, and manage tenants and API tokens over the admin socket. The PHP
+node that this project replaces, and the interfaces it keeps, are described in
+[`reference/README.md`](reference/README.md). The structure follows
+[ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
 [`plan/rust-migration/`](plan/rust-migration/spec.md), and for the hub the plan under
 [`plan/hub/`](plan/hub/spec.md).
@@ -203,6 +205,11 @@ golden path and the test pattern an agent copies from are named here.
   (`InventoryRecord::checksum` of the domain), and answers each link with the node's position once
   the batch is durable; a link looks every 12 seconds (`STOPPED_LOOK_EVERY`) whether an operator
   cleared a stopped stream's error.
+  `resources.rs` is the management port of the hub's resources, which the REST interface calls
+  alone ([API-versioned-rest-management §1](adr/API-versioned-rest-management.md)): the port
+  `ResourceRepository`, the objects of the central inventory by kind as fields of values, each
+  with its owner (a tenant, the default tenant, shared, or no one), and the port
+  `TokenAuthority`, which answers for a presented token its tenant and role.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
@@ -630,7 +637,12 @@ golden path and the test pattern an agent copies from are named here.
   a table each for tenants, nodes, targets, credentials, places, racks, and reference data, and
   the records the change streams write in `inventory_records` by node, target, record type, and
   key, with the tenant of the target, their key and fields JSON objects in the record's order
-  (migration 2); a test reads the schema description and holds the map. `streams.rs` writes a
+  (migration 2), and an identifier of each record with the mark whether its tenant is recorded:
+  a record of a target the hub did not know has none, apart from the default tenant (migration
+  3); a test reads the schema description and holds the map. `resources.rs` offers the port
+  `ResourceRepository` of the REST interface: the nodes and targets with their tenant and the
+  inventory records by kind, filtered by the fields a list names, and the tenants the hub's
+  command manages. `streams.rs` writes a
   batch of the change streams in one transaction on the writing connection, each entry in a
   savepoint: a create of a record that exists keeps it, an update or a delete of one that does
   not exist changes nothing, and an entry whose record of an RRD file names a definition the node
@@ -651,7 +663,36 @@ golden path and the test pattern an agent copies from are named here.
   the copy is written. `request_backup` keeps it where the command names, written beside it into
   a file of the run's own and renamed once whole, so the command opens no database file. The
   requests `stream` and `clear-stream` show and clear the error that stopped a node's change
-  stream (`request_stream`).
+  stream (`request_stream`). The requests `tenants`, `tenant-create`, `tenant-rename`, and
+  `tenant-delete` manage the tenants, and refuse to delete one that holds an object or a token
+  ([API-versioned-rest-management §5](adr/API-versioned-rest-management.md)); `token-issue`,
+  `tokens`, and `token-revoke` manage the API tokens (`request`). `tokens.rs` keeps them in the
+  token file `api-tokens` of the state directory, mode 0600, apart from the database: per token
+  its id, tenant, role, the SHA-256 hash of the 32 random bytes the hub shows once, and the
+  expiry of a token issued with a lifetime
+  ([SEC-rest-tokens-per-tenant](adr/SEC-rest-tokens-per-tenant.md)). An expired token is refused
+  as a revoked one is, and `tokens` marks it. A request line holds up to 2,048 bytes, room for
+  the longest tenant name of 255 characters. A backup sends the token
+  file after the copy of the database, as a second file the command keeps beside it.
+- **`imedge-adapter-rest`** — the REST interface of the hub
+  ([API-versioned-rest-management](adr/API-versioned-rest-management.md), on `axum` and `utoipa`
+  by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
+  resource description, as data (`description.rs`): its fields and their types, its reference
+  fields, its tenant binding (own tenant, through a parent, shared, or own and shared), the roles
+  that read and write it, its operations, its filters, and its validation rules. The registry
+  checks the descriptions as a whole. The generic core (`core.rs`) derives list with filter and
+  paging, get, create, update, and delete from a description, with the role check, the tenant
+  check, and the rules of references of
+  [API-versioned-rest-management §17](adr/API-versioned-rest-management.md), over the port
+  `ResourceRepository` of
+  `imedge-app::resources`; an object of another tenant, and a reference to one, answer as a
+  missing one. `http.rs` routes exactly the operations the registry offers and the OpenAPI
+  document, which `openapi.rs` generates from the registry; a request's tenant and role come
+  from its bearer token through the port `TokenAuthority`. The hub's registry (`hub.rs`) holds
+  the nodes, the targets, and the inventory records, read-only, a record bound through its target.
+  The tests build a registry of their own, with writable, parent-bound, and shared types, and
+  run the isolation tests over both registries. The coverage table of today's module and the
+  extract of its accesses lie in `imedge-contract-tests/coverage/`, with their test.
 - **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
   ([ARC-roles-by-composition §5](adr/ARC-roles-by-composition.md)). It reads a configuration of
   the role hub, `/etc/imedge-hub/hub.toml` by default, with `[hub] state_directory` and
@@ -660,9 +701,18 @@ golden path and the test pattern an agent copies from are named here.
   central database, records the hub in it as a node, serves the admin socket, and then wires the
   service manager and the stop request of systemd to `run_node`, so it reports ready only with
   its store open. `imedge-hub backup <directory>` writes `inventory.db` there through the running
-  hub's admin socket, or, where no hub answers, from the database under the hub's lock;
+  hub's admin socket, or, where no hub answers, from the database under the hub's lock, and the
+  token file `api-tokens` beside it;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
-  stream through the admin socket alone. Where
+  stream through the admin socket alone, and `imedge-hub tenant` and `imedge-hub token` manage
+  tenants and API tokens there. The hub opens its token file at the start and, where `[rest]`
+  names a `listen` address, serves `imedge-adapter-rest` with the hub's registry over the store
+  and the token file, on a thread and a runtime of its own; `tests/rest.rs` runs it as a process.
+  Where `[rest]` names a `certificate` and a `key`, the interface speaks HTTPS on rustls with
+  `ring` through `tokio-rustls`, each handshake in a task of its own within ten seconds; without
+  them it speaks plain HTTP, and the configuration refuses a `listen` address beyond the loopback
+  then ([SEC-rest-over-tls-in-hub](adr/SEC-rest-over-tls-in-hub.md)).
+  Where
   `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
   serves `imedge-adapter-node-link` on a runtime of its own, with the hub's certificate, which must
   carry its UUID, and the CAs of `ca` under the strict identity policy alone; the section takes no

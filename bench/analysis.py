@@ -68,6 +68,11 @@ STEP_GRAIN = 50
 HUB_LAG_AT_MOST_S = 10
 HUB_DRAINED_S = 2
 HUB_DRAIN_WITHIN_S = 60
+# The load of Q-6 itself: at least this many nodes pushing this many changes per second in all
+# for this long. A smaller load holds nothing about Q-6.
+HUB_NODES_AT_LEAST = 100
+HUB_RATE_AT_LEAST = 1000
+HUB_SECONDS_AT_LEAST = 600
 
 
 def _round(targets, grain):
@@ -361,8 +366,18 @@ def hub_scale(load):
     """Whether the hub held the load of Q-6, from the report of its change sources: (held,
     evidence) as a dict. It holds when no node's lag exceeded HUB_LAG_AT_MOST_S while the load
     ran, every node's lag fell to HUB_DRAINED_S or less within HUB_DRAIN_WITHIN_S of its end, and
-    the hub confirms each node's position as the newest change the node pushed."""
+    the hub confirms each node's position as the newest change the node pushed. It holds only for
+    the load of Q-6: at least HUB_NODES_AT_LEAST nodes, which pushed HUB_RATE_AT_LEAST changes
+    per second over at least HUB_SECONDS_AT_LEAST."""
     reasons = []
+    nodes, pushed, seconds = load.get("nodes"), load.get("pushed"), load.get("seconds")
+    if nodes is None or nodes < HUB_NODES_AT_LEAST:
+        reasons.append(f"the load had {_fmt(nodes)} nodes, fewer than {HUB_NODES_AT_LEAST}")
+    if seconds is None or seconds < HUB_SECONDS_AT_LEAST:
+        reasons.append(f"the load ran {_fmt(seconds)} s, less than {HUB_SECONDS_AT_LEAST} s")
+    if pushed is None or pushed < HUB_RATE_AT_LEAST * HUB_SECONDS_AT_LEAST:
+        reasons.append(f"the load pushed {_fmt(pushed)} changes, fewer than "
+                       f"{HUB_RATE_AT_LEAST:,} changes/s over {HUB_SECONDS_AT_LEAST} s")
     lag, drain = load.get("lag_max_s"), load.get("drain_s")
     if lag is None or lag > HUB_LAG_AT_MOST_S:
         reasons.append(f"a node lagged {_fmt(lag)} s, more than {HUB_LAG_AT_MOST_S} s "

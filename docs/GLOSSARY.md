@@ -78,6 +78,11 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Special operation** — An operation of the REST interface that does more than storing and that
   no extension of a resource type serves: measurements and the Grafana endpoints of measurements,
   and calls to edge nodes.
+- **API token** — The bearer secret a REST client presents, which the hub's command issues bound
+  to one tenant and one role, `read` or `admin`, and shows once; the hub keeps its hash alone.
+  _Avoid:_ API key.
+- **Token file** — The file `api-tokens` in the hub's state directory, apart from the central
+  database, that holds the identifier, tenant, role, and hash of each API token.
 - **Routing target** — The node or metric store a call on the local socket or a peer link is
   meant for, named by the `target` member of the request; a node passes a call for another on.
   Not a target in the sense above.

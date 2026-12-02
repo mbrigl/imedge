@@ -14,6 +14,7 @@
 //! (§5, §18), and their state is read there too, so that it is what the last commit left.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod resources;
 mod streams;
 
 use std::borrow::Cow;
@@ -23,7 +24,10 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use imedge_app::ports::{HubRecord, InventoryRepository, NodeEntries, NodeRegistered, StreamState};
+use imedge_app::ports::{
+    HubRecord, InventoryRepository, NodeEntries, NodeRegistered, StreamState, TenantDeleted,
+};
+use imedge_app::resources::{ResourceRepository, Stored, Value};
 use imedge_domain::NodeIdentity;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::sqlite::{
@@ -67,6 +71,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         2,
         "inventory records by target",
         include_str!("migrations/0002_inventory_records_by_target.sql"),
+    ),
+    (
+        3,
+        "records by identifier",
+        include_str!("migrations/0003_records_by_identifier.sql"),
     ),
 ];
 
@@ -261,6 +270,31 @@ impl InventoryRepository for SqliteInventory {
             .map_err(|e| failed(&self.path, e))
     }
 
+    fn tenants(&self) -> io::Result<Vec<(Uuid, String)>> {
+        self.on_readers(async |c| resources::tenants(c).await)
+    }
+
+    fn create_tenant(&self, name: &str) -> io::Result<Option<Uuid>> {
+        self.on_writer(async |c| resources::create_tenant(c, name).await)
+    }
+
+    fn rename_tenant(&self, tenant: Uuid, name: &str) -> io::Result<bool> {
+        self.on_writer(async |c| resources::rename_tenant(c, tenant, name).await)
+    }
+
+    /// Looks for an object of the tenant and deletes it in one transaction of the one writing
+    /// connection, so that no object of the tenant arrives between the two.
+    fn delete_tenant(&self, tenant: Uuid) -> io::Result<TenantDeleted> {
+        self.runtime
+            .block_on(async {
+                let mut transaction = self.writer.begin().await?;
+                let deleted = resources::delete_tenant(&mut transaction, tenant).await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(deleted)
+            })
+            .map_err(|e| failed(&self.path, e))
+    }
+
     /// Looks for the UUID and the name and inserts the node in one transaction of the one
     /// writing connection, so that two registrations cannot both take a name. The name compares
     /// as the unique index `nodes_name` compares it, by `lower()`, which folds ASCII letters
@@ -299,7 +333,30 @@ impl InventoryRepository for SqliteInventory {
     }
 }
 
+impl ResourceRepository for SqliteInventory {
+    fn list(&self, kind: &str, filters: &[(String, Value)]) -> io::Result<Vec<Stored>> {
+        self.on_readers(async |c| resources::list(c, kind, filters).await)
+    }
+
+    fn get(&self, kind: &str, id: Uuid) -> io::Result<Option<Stored>> {
+        self.on_readers(async |c| resources::get(c, kind, id).await)
+    }
+}
+
 impl SqliteInventory {
+    /// Runs `f` on a reading connection.
+    fn on_readers<T>(
+        &self,
+        f: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> Result<T, sqlx::Error>,
+    ) -> io::Result<T> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.readers.acquire().await?;
+                f(&mut connection).await
+            })
+            .map_err(|e| failed(&self.path, e))
+    }
+
     /// Runs `f` on the writing connection.
     fn on_writer<T>(
         &self,

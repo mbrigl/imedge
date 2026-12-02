@@ -1,0 +1,265 @@
+//! Resource descriptions and their registry (API-versioned-rest-management §13 to §15): each
+//! object type is described once, as data, and the generic core derives its operations, its
+//! checks, and its part of the OpenAPI document from that description.
+
+use std::collections::BTreeSet;
+
+use imedge_app::resources::Role;
+
+/// A generic operation a resource type may offer (§19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Operation {
+    List,
+    Get,
+    Create,
+    Update,
+    Delete,
+}
+
+impl Operation {
+    /// Whether the operation writes.
+    pub fn writes(self) -> bool {
+        matches!(
+            self,
+            Operation::Create | Operation::Update | Operation::Delete
+        )
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Operation::List => "list",
+            Operation::Get => "get",
+            Operation::Create => "create",
+            Operation::Update => "update",
+            Operation::Delete => "delete",
+        }
+    }
+}
+
+/// The tenant binding of a resource type (§14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binding {
+    /// Each object carries its tenant; an object without one is the default tenant's.
+    OwnTenant,
+    /// The object takes the tenant of the object its reference field `field` names, its parent.
+    Parent(&'static str),
+    /// Every token reads and references the objects; no token writes them.
+    Shared,
+    /// The shared objects of §15 and, beside them, objects of their own tenant.
+    OwnTenantAndShared,
+}
+
+impl Binding {
+    pub fn name(self) -> &'static str {
+        match self {
+            Binding::OwnTenant => "own",
+            Binding::Parent(_) => "parent",
+            Binding::Shared => "shared",
+            Binding::OwnTenantAndShared => "own-and-shared",
+        }
+    }
+
+    /// Whether the binding ties the objects to a tenant, their own or through a parent.
+    pub fn bound_to_a_tenant(self) -> bool {
+        !matches!(self, Binding::Shared)
+    }
+
+    /// Whether the binding holds shared objects.
+    pub fn shares(self) -> bool {
+        matches!(self, Binding::Shared | Binding::OwnTenantAndShared)
+    }
+}
+
+/// The type of a field's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Text,
+    Integer,
+    Boolean,
+    /// A nested object of names and values.
+    Object,
+    /// The identifier of an object of the named resource type.
+    Reference(&'static str),
+}
+
+/// A validation rule of a field (§13).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rule {
+    /// A text of at least one and at most this many characters.
+    Length(usize),
+    /// An integer within the bounds, both included.
+    Range(i64, i64),
+    /// One of the texts.
+    OneOf(&'static [&'static str]),
+}
+
+/// A field of a resource type.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Field {
+    pub name: &'static str,
+    pub kind: FieldKind,
+    /// A create must name it, and no write may set it to null.
+    pub required: bool,
+    pub rule: Option<Rule>,
+    pub description: &'static str,
+}
+
+/// The description of one resource type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Description {
+    /// The name of the type, singular, such as `target`.
+    pub name: &'static str,
+    /// The path of its collection under `/api/v1`, such as `targets`.
+    pub path: &'static str,
+    pub summary: &'static str,
+    pub fields: Vec<Field>,
+    pub binding: Binding,
+    /// The role that reads it, and the role that writes it.
+    pub read_role: Role,
+    pub write_role: Role,
+    pub operations: Vec<Operation>,
+    /// The fields a list filters by equality.
+    pub filters: Vec<&'static str>,
+}
+
+impl Description {
+    pub fn offers(&self, operation: Operation) -> bool {
+        self.operations.contains(&operation)
+    }
+
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+
+    /// The reference fields and the type each names.
+    pub fn references(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        self.fields.iter().filter_map(|f| match f.kind {
+            FieldKind::Reference(kind) => Some((f.name, kind)),
+            _ => None,
+        })
+    }
+
+    /// The field that names the parent, for a type bound through one.
+    pub fn parent_field(&self) -> Option<&'static str> {
+        match self.binding {
+            Binding::Parent(field) => Some(field),
+            _ => None,
+        }
+    }
+
+    /// Every name the description gives: its own, its path, its fields, and its filters.
+    pub fn names(&self) -> Vec<&'static str> {
+        let mut names = vec![self.name, self.path];
+        names.extend(self.fields.iter().map(|f| f.name));
+        names.extend(self.filters.iter().copied());
+        names
+    }
+}
+
+/// Why a registry was refused.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("the resource type {kind}: {problem}")]
+pub struct RegistryError {
+    pub kind: String,
+    pub problem: String,
+}
+
+/// The registered resource types, checked as a whole.
+#[derive(Debug, Clone)]
+pub struct Registry {
+    types: Vec<Description>,
+}
+
+/// The names a description may not use for a field: the identifier the core gives each object.
+const RESERVED: &[&str] = &["id"];
+
+impl Registry {
+    /// Checks the descriptions and registers them:
+    ///
+    /// - names and paths are unique, and a name is lower-case words joined by `-`;
+    /// - each reference field names a registered type;
+    /// - the parent field of a type bound through a parent is a required reference field to a
+    ///   type bound to a tenant, and a filter of the type;
+    /// - each filter names a field;
+    /// - a shared type offers no write, and the role that writes is at least the one that reads.
+    ///
+    /// # Errors
+    /// The first description that breaks one of these.
+    pub fn new(types: Vec<Description>) -> Result<Registry, RegistryError> {
+        let registry = Registry { types };
+        let mut names = BTreeSet::new();
+        for d in &registry.types {
+            let problem = |problem: String| RegistryError {
+                kind: d.name.to_owned(),
+                problem,
+            };
+            if !names.insert(d.name) || !names.insert(d.path) {
+                return Err(problem("its name or path is registered twice".into()));
+            }
+            for name in d.names() {
+                if !plain_name(name) {
+                    return Err(problem(format!("{name:?} is no name of its own")));
+                }
+            }
+            if let Some(f) = d.fields.iter().find(|f| RESERVED.contains(&f.name)) {
+                return Err(problem(format!("the field {} is the core's", f.name)));
+            }
+            for (field, kind) in d.references() {
+                if registry.get(kind).is_none() {
+                    return Err(problem(format!("{field} names no registered type {kind}")));
+                }
+            }
+            for filter in &d.filters {
+                if d.field(filter).is_none() {
+                    return Err(problem(format!("the filter {filter} names no field")));
+                }
+            }
+            if let Some(field) = d.parent_field() {
+                let parent = d.field(field).and_then(|f| match f.kind {
+                    FieldKind::Reference(kind) if f.required => registry.get(kind),
+                    _ => None,
+                });
+                match parent {
+                    Some(p) if p.binding.bound_to_a_tenant() => {}
+                    _ => {
+                        return Err(problem(format!(
+                            "its parent field {field} names no type bound to a tenant"
+                        )));
+                    }
+                }
+                if !d.filters.contains(&field) {
+                    return Err(problem(format!("its parent field {field} is no filter")));
+                }
+            }
+            if d.binding == Binding::Shared && d.operations.iter().any(|o| o.writes()) {
+                return Err(problem("a shared type offers a write".into()));
+            }
+            if d.write_role < d.read_role {
+                return Err(problem(
+                    "its role that writes is below the one that reads".into(),
+                ));
+            }
+        }
+        Ok(registry)
+    }
+
+    pub fn types(&self) -> &[Description] {
+        &self.types
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Description> {
+        self.types.iter().find(|d| d.name == name)
+    }
+
+    pub fn by_path(&self, path: &str) -> Option<&Description> {
+        self.types.iter().find(|d| d.path == path)
+    }
+}
+
+/// Lower-case ASCII words joined by single `-`.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .split('-')
+            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase()))
+}

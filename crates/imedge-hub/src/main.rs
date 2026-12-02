@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use imedge_adapter_admin::tenant_name_ok;
 use imedge_app::text::printable;
 use imedge_hub::composition;
 use imedge_hub::config::{self, HubConfig};
@@ -37,7 +38,27 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
-    /// Write a consistent copy of the central inventory into a directory, as inventory.db:
+    /// Manage the tenants: list them, create one, rename one, or delete one that holds nothing.
+    /// The command reaches the running hub over its admin socket.
+    Tenant {
+        #[command(subcommand)]
+        action: TenantAction,
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
+    /// Manage the API tokens of the REST interface: issue one, bound to one tenant and one role,
+    /// list them, or revoke one at once. The command reaches the running hub over its admin
+    /// socket; the hub keeps a token's hash alone and shows the token once, when it issues it.
+    Token {
+        #[command(subcommand)]
+        action: TokenAction,
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
+    /// Write a consistent copy of the central inventory into a directory, as inventory.db, and
+    /// the token file beside it, as api-tokens:
     /// through the running hub over its admin socket, or from the database while no hub runs.
     Backup {
         /// The directory of the copy; it is created where it does not exist.
@@ -46,6 +67,36 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+enum TenantAction {
+    /// List the tenants: UUID and name.
+    List,
+    /// Create a tenant and print its UUID.
+    Create { name: String },
+    /// Rename a tenant.
+    Rename { tenant: uuid::Uuid, name: String },
+    /// Delete a tenant that holds no object and no token.
+    Delete { tenant: uuid::Uuid },
+}
+
+#[derive(Subcommand)]
+enum TokenAction {
+    /// Issue a token of a tenant, its UUID or `default`, and a role, `read` or `admin`, and print
+    /// it once. Without --expires, the token does not expire.
+    Issue {
+        tenant: String,
+        role: String,
+        /// The token's lifetime, such as 3600s, 90m, 12h, or 90d; an expired token is refused as
+        /// a revoked one is.
+        #[arg(long, value_parser = imedge_adapter_admin::tokens::parse_lifetime)]
+        expires: Option<std::time::Duration>,
+    },
+    /// List the tokens: id, tenant, and role, and when a token expires or that it expired.
+    List,
+    /// Revoke a token by its id, at once.
+    Revoke { id: uuid::Uuid },
 }
 
 fn main() -> ExitCode {
@@ -67,7 +118,59 @@ fn run(command: Command) -> Result<(), String> {
             clear,
             config,
         } => stream(&config, node, clear),
+        Command::Tenant { action, config } => {
+            let request = match action {
+                TenantAction::List => "tenants".to_owned(),
+                TenantAction::Create { name } => {
+                    format!("tenant-create {}", tenant_name_ok(&name)?)
+                }
+                TenantAction::Rename { tenant, name } => {
+                    format!("tenant-rename {tenant} {}", tenant_name_ok(&name)?)
+                }
+                TenantAction::Delete { tenant } => format!("tenant-delete {tenant}"),
+            };
+            administer(&config, &request)
+        }
+        Command::Token { action, config } => match action {
+            TokenAction::Issue {
+                tenant,
+                role,
+                expires,
+            } => {
+                let lifetime = expires.map_or_else(String::new, |l| format!(" {}", l.as_secs()));
+                let answer = ask(&config, &format!("token-issue {tenant} {role}{lifetime}"))?;
+                let mut parts = answer.first().map(|a| a.split(' ')).into_iter().flatten();
+                let (Some(id), Some(token)) = (parts.next(), parts.next()) else {
+                    return Err("the hub answered no token".into());
+                };
+                let expiry = match parts.next().map(str::parse::<u64>) {
+                    None => "does not expire".to_owned(),
+                    Some(Ok(at)) => format!("expires {}", imedge_adapter_admin::tokens::utc(at)),
+                    Some(Err(_)) => return Err("the hub answered no expiry".into()),
+                };
+                println!(
+                    "token {id} of the tenant {tenant}, role {role}, {expiry}; shown this once:"
+                );
+                println!("{token}");
+                Ok(())
+            }
+            TokenAction::List => administer(&config, "tokens"),
+            TokenAction::Revoke { id } => administer(&config, &format!("token-revoke {id}")),
+        },
     }
+}
+
+/// Sends a request over the admin socket and prints each line of its answer.
+fn administer(path: &Path, request: &str) -> Result<(), String> {
+    for line in ask(path, request)? {
+        println!("{}", printable(&line));
+    }
+    Ok(())
+}
+
+fn ask(path: &Path, request: &str) -> Result<Vec<String>, String> {
+    let config = HubConfig::load(path).map_err(|e| e.to_string())?;
+    imedge_adapter_admin::request(&config.hub.admin_socket, request).map_err(|e| e.to_string())
 }
 
 fn stream(path: &Path, node: uuid::Uuid, clear: bool) -> Result<(), String> {
@@ -89,7 +192,7 @@ fn back_up(path: &Path, directory: &Path) -> Result<(), String> {
         composition::BackupWay::WithoutAHub => "no hub runs, so it was copied from the database",
     };
     println!(
-        "imedge-hub: the backup is {}; {how}",
+        "imedge-hub: the backup is {} with the tokens beside it; {how}",
         directory.join(imedge_adapter_sqlite::DATABASE).display()
     );
     Ok(())

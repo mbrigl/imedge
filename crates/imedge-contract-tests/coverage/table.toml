@@ -1,0 +1,1010 @@
+# The coverage table of API-versioned-rest-management §8: the project's own mapping of the 39
+# tables of schema/php-hub/central-schema.md, the special operations, the calls, and the accesses
+# across tenants of extract.toml onto the REST interface's resource types. `module` follows the
+# modes of extract.toml.
+
+[[special]]
+name = "measurements"
+writes = false
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "time series and graphs of a metric store: the Grafana endpoint of metrics and the reads rrd.*"
+
+[[special]]
+name = "node-calls"
+writes = true
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "typed actions to edge nodes that replace snmp.*, discovery jobs, and the actions on metric stores"
+
+[[table]]
+table = "datanode"
+module = "read"
+type = "node"
+binding = "own"
+operations = ["list", "get"]
+note = "node.getName, metrics.getStores and the node's details come over calls to edge nodes"
+
+[[table]]
+table = "datanode_table_sync"
+module = "never"
+never = "only the hub writes it; the module's table sync view asks the node (node.getDbStream) and reads no row of it"
+
+[[table]]
+table = "datanode_table_action_history"
+module = "never"
+never = "only the hub writes it; the module reads no row of it"
+
+[[table]]
+table = "tenant"
+module = "both"
+gap = "every access of the module to tenants crosses tenants, in the class across-tenants the maintainer accepted as a whole (§10); no REST type serves tenants (§5), the operator manages them with the hub's command imedge-hub tenant list|create|rename|delete over the admin socket"
+accepted = "2026-12-01"
+
+[[table]]
+table = "system_lifecycle"
+module = "read"
+type = "lifecycle"
+binding = "own-and-shared"
+operations = []
+ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
+
+[[table]]
+table = "system_environment"
+module = "read"
+type = "environment"
+binding = "own-and-shared"
+operations = []
+ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
+
+[[table]]
+table = "snmp_agent"
+module = "both"
+type = "target"
+binding = "own"
+operations = ["list", "get"]
+ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
+note = "writes: the target form and the discovery command"
+
+[[table]]
+table = "snmp_credential"
+module = "both"
+type = "credential"
+binding = "own"
+operations = []
+ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
+note = "secrets write-only (§21)"
+
+[[table]]
+table = "snmp_target_health"
+module = "read"
+type = "inventory-record"
+binding = "parent"
+parent_column = "uuid"
+operations = ["list", "get"]
+
+[[table]]
+table = "snmp_discovery_rule"
+module = "both"
+type = "discovery-rule"
+binding = "own"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+
+[[table]]
+table = "snmp_discovery_candidate"
+module = "never"
+never = "the module's only reads of it are commented out (DiscoveryController.php:248-312, SnmpScanTarget.php:37-44) or in DiscoveryCandidatesTable, which nothing builds; only the hub reads it"
+
+[[table]]
+table = "snmp_system_info"
+module = "read"
+type = "inventory-record"
+binding = "parent"
+parent_column = "uuid"
+operations = ["list", "get"]
+
+[[table]]
+table = "snmp_interface_config"
+module = "read"
+type = "inventory-record"
+binding = "parent"
+parent_column = "system_uuid"
+operations = ["list", "get"]
+
+[[table]]
+table = "snmp_interface_status"
+module = "read"
+type = "inventory-record"
+binding = "parent"
+parent_column = "system_uuid"
+operations = ["list", "get"]
+
+[[table]]
+table = "inventory_physical_entity"
+module = "read"
+type = "inventory-record"
+binding = "parent"
+parent_column = "device_uuid"
+operations = ["list", "get"]
+
+[[table]]
+table = "inventory_physical_entity_sensor"
+module = "read"
+type = "inventory-record"
+binding = "parent"
+parent_column = "device_uuid"
+operations = ["list", "get"]
+
+[[table]]
+table = "inventory_entity_ifmap"
+module = "read"
+type = "inventory-record"
+binding = "parent"
+parent_column = "device_uuid"
+operations = ["list", "get"]
+
+[[table]]
+table = "inventory_address"
+module = "read"
+type = "address"
+binding = "own"
+operations = []
+ticket = "docs/plan/hub/23-rest-places-racks-and-devices.md"
+
+[[table]]
+table = "inventory_site"
+module = "read"
+type = "site"
+binding = "own"
+operations = []
+ticket = "docs/plan/hub/23-rest-places-racks-and-devices.md"
+
+[[table]]
+table = "inventory_facility"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_raw_svg"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_vendor"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_rack_model"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_rack"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_facility_rack_map"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_device_model"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_device"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "inventory_rack_device_map"
+module = "never"
+never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+
+[[table]]
+table = "rrd_archive_set"
+module = "never"
+never = "the module reads the archives by the set's UUID that the RRD file names, never a row of the set itself"
+
+[[table]]
+table = "rrd_archive"
+module = "read"
+field_of = "rrd-file"
+link_column = "rrd_file.rrd_archive_set_checksum"
+binding = "parent"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+note = "the owning type rrd-file names its target in rrd_file.device_uuid"
+
+[[table]]
+table = "rrd_datasource_list"
+module = "never"
+never = "the module reads the data sources by the list's UUID that the RRD file names, never a row of the list itself"
+
+[[table]]
+table = "rrd_datasource"
+module = "read"
+field_of = "rrd-file"
+link_column = "rrd_file.rrd_datasource_list_checksum"
+binding = "parent"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+note = "the owning type rrd-file names its target in rrd_file.device_uuid"
+
+[[table]]
+table = "rrd_file"
+module = "read"
+type = "rrd-file"
+binding = "parent"
+parent_column = "device_uuid"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+note = "the module deletes files only over calls to edge nodes (metricStore.scheduleForDeletion, rrd.delete)"
+
+[[table]]
+table = "data_mac_address_block"
+module = "both"
+type = "mac-address-block"
+binding = "shared"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+note = "writes: the import command (ImportCommand.php:49); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+
+[[table]]
+table = "data_known_zipcode"
+module = "both"
+type = "postal-code"
+binding = "shared"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+note = "writes: the import command (ImportCommand.php:32); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+
+[[table]]
+table = "data_autonomous_system"
+module = "both"
+type = "autonomous-system"
+binding = "shared"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+note = "writes: the import command (ImportCommand.php:58); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+
+[[table]]
+table = "data_ip_country_lite"
+module = "both"
+type = "ip-country-range"
+binding = "shared"
+operations = []
+ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+note = "writes: the import command (ImportCommand.php:67); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+
+[[table]]
+table = "schema_migration"
+module = "read"
+gap = "the module reads it only to check that the schema exists before it queries the database (DbTrait.php:32); a hub-wide record no tenant-bound or shared type may serve, and a REST client finds the interface's version in its path instead"
+proposed = true
+
+[[table]]
+table = "daemon_info"
+module = "never"
+never = "only the hub writes it; the module reads no row of it"
+
+[[call]]
+kind = "json-api"
+name = "runForApi"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the REST core's own error responses replace it"
+
+[[call]]
+kind = "json-api"
+name = "notForApi"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the router of the REST core answers an unknown route"
+
+[[call]]
+kind = "json-api"
+name = "assertApiRequest"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the REST core serves only API requests"
+
+[[call]]
+kind = "json-api"
+name = "sendJsonError"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the REST core's own error responses"
+
+[[call]]
+kind = "json-api"
+name = "utf8Only"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the REST core's own encoding"
+
+[[call]]
+kind = "json-api"
+name = "sendJsonResponse"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the REST core's own responses"
+
+[[call]]
+kind = "json-api"
+name = "sendJsonResponseHeaders"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the REST core's own responses"
+
+[[call]]
+kind = "json-api"
+name = "showApiOnly"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "no counterpart needed"
+
+[[call]]
+kind = "json-api"
+name = "checkBearerToken"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the hub's tokens of SEC-rest-tokens-per-tenant, managed with imedge-hub token issue|revoke|list"
+
+[[call]]
+kind = "json-api"
+name = "getTokenPermissions"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "the hub's tokens of SEC-rest-tokens-per-tenant, managed with imedge-hub token issue|revoke|list"
+
+[[call]]
+kind = "grafana"
+name = "devices"
+type = "target"
+operation = "list"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "with each target's system info, an inventory record; across tenants today, see [[across]]"
+
+[[call]]
+kind = "grafana"
+name = "snmp-interfaces"
+type = "inventory-record"
+filter = "target"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "the interface configuration of one target"
+
+[[call]]
+kind = "grafana"
+name = "metrics"
+special = "measurements"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+
+[[call]]
+kind = "compat"
+name = "node.getIdentifier"
+type = "node"
+operation = "get"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "node.getName"
+type = "node"
+operation = "get"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "node.getAvailableMethods"
+gap = "the remote-control view lists and runs any JSON-RPC method of a node; REST offers only typed actions (§23) and names no compat method (§2)"
+proposed = true
+
+[[call]]
+kind = "compat"
+name = "node.getFeatures"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "node.getConnections"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "node.getSettings"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "node.listListeners"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "node.getDbStream"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "metrics.getStores"
+type = "node"
+operation = "get"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "the state of a node's metric stores is a field of the node filled from the hub link"
+
+[[call]]
+kind = "compat"
+name = "metricStore.getFilesScheduledForDeletion"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "an action on a metric store of an edge node"
+
+[[call]]
+kind = "compat"
+name = "metricStore.scheduleForDeletion"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "an action on a metric store of an edge node"
+
+[[call]]
+kind = "compat"
+name = "rrd.pending"
+special = "measurements"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+
+[[call]]
+kind = "compat"
+name = "rrd.first"
+special = "measurements"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+
+[[call]]
+kind = "compat"
+name = "rrd.last"
+special = "measurements"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+
+[[call]]
+kind = "compat"
+name = "rrd.calculate"
+special = "measurements"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+
+[[call]]
+kind = "compat"
+name = "rrd.data"
+special = "measurements"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+
+[[call]]
+kind = "compat"
+name = "rrd.graph"
+special = "measurements"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+
+[[call]]
+kind = "compat"
+name = "rrd.flush"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "an action on a metric store of an edge node"
+
+[[call]]
+kind = "compat"
+name = "rrd.forget"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "an action on a metric store of an edge node"
+
+[[call]]
+kind = "compat"
+name = "rrd.flushAndForget"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "an action on a metric store of an edge node"
+
+[[call]]
+kind = "compat"
+name = "rrd.delete"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "an action on a metric store of an edge node"
+
+[[call]]
+kind = "compat"
+name = "snmp.getScenarioDefinitions"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "snmp.getKnownTargetsHealth"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "snmp.scenario"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "snmp.scenarioObject"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "snmp.triggerScenario"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "snmp.walk"
+special = "node-calls"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+
+[[call]]
+kind = "compat"
+name = "snmp.scanRanges"
+special = "node-calls"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "a discovery job on its node"
+
+[[call]]
+kind = "compat"
+name = "snmp.getDiscoveryJobs"
+special = "node-calls"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "a discovery job on its node"
+
+[[call]]
+kind = "compat"
+name = "snmp.getDiscoveryJobResults"
+special = "node-calls"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "a discovery job on its node"
+
+[[call]]
+kind = "compat"
+name = "snmp.streamDiscoveryJobResults"
+special = "node-calls"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "a discovery job on its node"
+
+[[call]]
+kind = "compat"
+name = "snmp.stopDiscoveryJob"
+special = "node-calls"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "a discovery job on its node"
+
+[[call]]
+kind = "compat"
+name = "snmp.deleteDiscoveryJobResults"
+special = "node-calls"
+ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+note = "a discovery job on its node"
+
+[[call]]
+kind = "compat"
+name = "inventory.shipConfigForLocalFeatures"
+gap = "the hub starts the distribution itself after each write that changes what an edge node receives (§22), so no client asks for it"
+accepted = "2026-12-01"
+
+[[call]]
+kind = "compat"
+name = "inventory.shipConfigForConnectedPeers"
+gap = "the hub starts the distribution itself after each write that changes what an edge node receives (§22), so no client asks for it"
+accepted = "2026-12-01"
+
+[[call]]
+kind = "compat"
+name = "*"
+gap = "the remote-control view lists and runs any JSON-RPC method of a node; REST offers only typed actions (§23) and names no compat method (§2)"
+proposed = true
+
+[[across]]
+access = "snmp-devices-table"
+class = "across-tenants"
+gap = "lists the targets of every tenant with their system info and health for a user without restriction; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "target-form-load"
+class = "across-tenants"
+gap = "loads the target the URL names, of any tenant for a user without restriction; a token gets only its tenant's targets"
+
+[[across]]
+access = "target-form-save"
+class = "across-tenants"
+gap = "creates or changes a target with a tenant, credential, and node of any tenant; a client writes each tenant's objects with that tenant's token"
+
+[[across]]
+access = "target-form-delete"
+class = "across-tenants"
+gap = "deletes the target the URL names, of any tenant for a user without restriction; a client writes each tenant's objects with that tenant's token"
+
+[[across]]
+access = "target-form-credential-lookup"
+class = "across-tenants"
+gap = "offers and resolves the credentials of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "target-form-node-lookup"
+class = "across-tenants"
+gap = "offers and resolves the nodes of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "form-tenant-options"
+class = "across-tenants"
+gap = "lists every tenant as a choice for a user without restriction; a token names no other tenant, the operator lists tenants with the hub's command"
+command = "imedge-hub tenant list"
+
+[[across]]
+access = "target-form-lifecycle-options"
+class = "across-tenants"
+gap = "lists the lifecycles of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "target-form-environment-options"
+class = "across-tenants"
+gap = "lists the environments of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "device-target-load"
+class = "across-tenants"
+gap = "loads the target the URL names, of any tenant for a user without restriction; a token gets only its tenant's targets"
+
+[[across]]
+access = "device-sysinfo-get"
+class = "across-tenants"
+gap = "loads the system info of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "device-sysinfo-require"
+class = "across-tenants"
+gap = "loads the system info of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "device-reachability-node"
+class = "across-tenants"
+gap = "loads the node of the shown target, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "device-reachability-health"
+class = "across-tenants"
+gap = "reads the health of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "interface-config-load"
+class = "across-tenants"
+gap = "loads an interface of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "interface-status-load"
+class = "across-tenants"
+gap = "loads an interface status of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "entities-entity"
+class = "across-tenants"
+gap = "reads the entities of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "entities-sensor"
+class = "across-tenants"
+gap = "reads the sensors of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "entities-interface-config"
+class = "across-tenants"
+gap = "reads the interfaces of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "entities-interface-status"
+class = "across-tenants"
+gap = "reads the interface states of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "entities-table"
+class = "across-tenants"
+gap = "lists the entities of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "sensors-table"
+class = "across-tenants"
+gap = "lists the sensors of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "interfaces-table"
+class = "across-tenants"
+gap = "lists the interfaces of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "interface-cards"
+class = "across-tenants"
+gap = "lists the interfaces of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "measurements-table"
+class = "across-tenants"
+gap = "lists the RRD files of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "credential-form-load"
+class = "across-tenants"
+gap = "loads the credential the URL names, with its secrets, of any tenant; a token gets only its tenant's credentials"
+
+[[across]]
+access = "credential-form-save"
+class = "across-tenants"
+gap = "creates or changes a credential of any tenant; a client writes each tenant's objects with that tenant's token"
+
+[[across]]
+access = "credential-form-delete"
+class = "across-tenants"
+gap = "deletes the credential the URL names, of any tenant; a client writes each tenant's objects with that tenant's token"
+
+[[across]]
+access = "credentials-table"
+class = "across-tenants"
+gap = "lists the credentials of every tenant for a user without restriction, and of all restricted tenants for one with several; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "tenant-form-load"
+class = "across-tenants"
+gap = "loads any tenant; tenants are the hub's command's, not REST's"
+command = "imedge-hub tenant list"
+
+[[across]]
+access = "tenant-form-save"
+class = "across-tenants"
+gap = "creates or renames a tenant; tenants are the hub's command's, not REST's"
+command = "imedge-hub tenant create|rename"
+
+[[across]]
+access = "tenant-form-delete"
+class = "across-tenants"
+gap = "deletes a tenant; tenants are the hub's command's, not REST's"
+command = "imedge-hub tenant delete"
+
+[[across]]
+access = "tenants-table"
+class = "across-tenants"
+gap = "lists every tenant; tenants are the hub's command's, not REST's"
+command = "imedge-hub tenant list"
+
+[[across]]
+access = "discovery-rule-form-load"
+class = "across-tenants"
+gap = "loads the discovery rule the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "discovery-rule-form-save"
+class = "across-tenants"
+gap = "creates a rule without tenant or changes a rule of any tenant; a client writes each tenant's objects with that tenant's token"
+
+[[across]]
+access = "discovery-rule-form-delete"
+class = "across-tenants"
+gap = "deletes the discovery rule the form names, of any tenant; a client writes each tenant's objects with that tenant's token"
+
+[[across]]
+access = "discovery-rule-form-credential-lookup"
+class = "across-tenants"
+gap = "offers and resolves the credentials of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "discovery-rule-load"
+class = "across-tenants"
+gap = "loads the discovery rule the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "discovery-rules-table"
+class = "across-tenants"
+gap = "lists the discovery rules of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "trigger-discovery-node-options"
+class = "across-tenants"
+gap = "lists the nodes of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "trigger-discovery-rule-options"
+class = "across-tenants"
+gap = "lists the discovery rules of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "discovery-results-target-match"
+class = "across-tenants"
+gap = "matches the results against the targets of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "node-filter-lookup"
+class = "across-tenants"
+gap = "offers and resolves the nodes of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "lookup-node"
+class = "across-tenants"
+gap = "searches the nodes of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "lookup-credential"
+class = "across-tenants"
+gap = "searches the credentials of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "nodes-table"
+class = "across-tenants"
+gap = "lists the nodes of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "table-sync-node-names"
+class = "across-tenants"
+gap = "lists the node names of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "db-stream-node-names"
+class = "across-tenants"
+gap = "lists the node names of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "metric-store-nodes"
+class = "across-tenants"
+gap = "reads every node of every tenant to find the metric stores; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "rrd-archives"
+class = "across-tenants"
+gap = "reads the archives of the RRD file the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "rrd-datasources"
+class = "across-tenants"
+gap = "reads the data sources of the RRD file the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "rrd-files-of-device"
+class = "across-tenants"
+gap = "reads the RRD files of the target the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "rrd-file-by-uuid"
+class = "across-tenants"
+gap = "reads the RRD file the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "rrd-file-by-name"
+class = "across-tenants"
+gap = "reads the RRD file the URL names by file name, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "rrd-file-device"
+class = "across-tenants"
+gap = "reads the target of the RRD file the URL names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "metric-store-summaries"
+class = "across-tenants"
+gap = "sums the RRD files of every tenant per metric store; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "metric-store-summary"
+class = "across-tenants"
+gap = "sums the RRD files of every tenant in a metric store; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "metric-store-unreferenced-files"
+class = "across-tenants"
+gap = "reads the files without target of every tenant in a store to delete them; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "metric-store-device-files"
+class = "across-tenants"
+gap = "reads the RRD files of the target the URL names, of any tenant, to delete them; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "metric-store-files-table"
+class = "across-tenants"
+gap = "lists the RRD files of every tenant in a metric store; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "sites-table"
+class = "across-tenants"
+gap = "lists the sites and addresses of every tenant for a user without restriction, and of all restricted tenants for one with several; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "director-interfaces-lifecycle-options"
+class = "across-tenants"
+gap = "lists the lifecycles of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "director-interfaces-environment-options"
+class = "across-tenants"
+gap = "lists the environments of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "director-interfaces-import"
+class = "across-tenants"
+gap = "imports the interfaces of the targets of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "director-devices-lifecycle-options"
+class = "across-tenants"
+gap = "lists the lifecycles of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "director-devices-environment-options"
+class = "across-tenants"
+gap = "lists the environments of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "director-devices-import"
+class = "across-tenants"
+gap = "imports the targets of every tenant with their credentials; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "mibs-scan-targets"
+class = "across-tenants"
+gap = "lists the targets of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "mibs-scan-target"
+class = "across-tenants"
+gap = "reads the target the mibs module names, of any tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "cli-discovery-candidates-rule"
+class = "across-tenants"
+gap = "finds a discovery rule by label among those of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "cli-discovery-run-rule"
+class = "across-tenants"
+gap = "finds a discovery rule by label among those of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "cli-discovery-lifecycle"
+class = "across-tenants"
+gap = "finds a lifecycle by label among those of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "cli-discovery-environment"
+class = "across-tenants"
+gap = "finds an environment by label among those of every tenant; a token sees its own and the shared ones"
+
+[[across]]
+access = "cli-discovery-create-target"
+class = "across-tenants"
+gap = "creates targets without tenant from a credential, node, lifecycle, and environment of any tenant; a client writes each tenant's objects with that tenant's token"
+
+[[across]]
+access = "cli-discovery-target-match"
+class = "across-tenants"
+gap = "matches a discovered address against the targets of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "cli-discovery-node"
+class = "across-tenants"
+gap = "finds a node by label among those of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "cli-lab-node"
+class = "across-tenants"
+gap = "finds a node by label among those of every tenant; a client reads each tenant with that tenant's token"
+
+[[across]]
+access = "grafana-devices"
+class = "across-tenants"
+gap = "lists the targets of every tenant to any valid bearer token; a Grafana data source uses one token per tenant"
+
+[[across]]
+access = "grafana-snmp-interfaces"
+class = "across-tenants"
+gap = "reads the interfaces of the target the request names, of any tenant; a Grafana data source uses one token per tenant"
+
+[[across]]
+access = "grafana-metrics"
+class = "across-tenants"
+gap = "reads the measurements of the target the request names, of any tenant; a Grafana data source uses one token per tenant"

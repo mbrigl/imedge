@@ -114,17 +114,22 @@ impl NodeCredentials {
     /// # Errors
     /// When either holds nothing usable.
     pub fn from_pem(chain: &[u8], key: &[u8]) -> Result<Self, PkiError> {
+        Self::named(chain, "the node's certificate", key, "the node's key")
+    }
+
+    fn named(chain: &[u8], chain_is: &str, key: &[u8], key_is: &str) -> Result<Self, PkiError> {
         let key = PrivateKeyDer::from_pem_slice(key).map_err(|e| PkiError::Read {
-            what: "the node's key".into(),
+            what: key_is.to_owned(),
             reason: e.to_string(),
         })?;
         Ok(Self {
-            chain: certificates(chain, "the node's certificate")?,
+            chain: certificates(chain, chain_is)?,
             key,
         })
     }
 
-    /// The credentials of the files of the certificate chain and of the key.
+    /// The credentials of the files of the certificate chain and of the key. An error names the
+    /// file it concerns, whatever the credentials serve.
     ///
     /// # Errors
     /// When a file cannot be read or holds nothing usable.
@@ -135,7 +140,12 @@ impl NodeCredentials {
                 reason: e.to_string(),
             })
         };
-        Self::from_pem(&read(chain)?, &read(key)?)
+        Self::named(
+            &read(chain)?,
+            &chain.display().to_string(),
+            &read(key)?,
+            &key.display().to_string(),
+        )
     }
 
     /// The certificate chain and the key, for the TLS configuration of a link.

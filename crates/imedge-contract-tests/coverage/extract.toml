@@ -1,0 +1,1495 @@
+# Derived from im-edge/icingaweb2-module-imedge@30a3efb (see NOTICE.md): the accesses of the module
+# to the central database, its JSON API, Grafana endpoints, and compat RPC calls, with file and
+# line. Paths are relative to the module's root; a line is the line of the statement or the call.
+# limited is false for every access: no access of the module is held to one tenant for every user.
+# TenantRestrictions::applyFilter (library/Imedge/Auth/TenantRestrictions.php:22-40) filters by a
+# chosen tenant, else by the user's restricted tenants, which may be several, and adds no condition
+# for a user without restriction. The chosen tenant comes from getTenantUuid()
+# (application/controllers/TenantTrait.php:14), which is null for a user without restriction, since
+# nothing calls TenantHandler::activate. Each entry's comment names the condition it has, if any.
+# Accesses through libraries outside the module (imedge/web-data lookups and importers,
+# gipfl/db-migration) are recorded at the module's call site; their tables were read from
+# imedge/web-data v0.14.1 and gipfl/db-migration as installed beside the module. Not recorded,
+# being dead code at this commit: the commented-out candidate views
+# (DiscoveryController.php:248-312, SnmpScanTarget.php:37-44), DiscoveryCandidatesTable and
+# DiscoveryForm (no caller), and RrdFileInfoLoader.php:122, :170, :178 (no caller).
+
+# gipfl\DbMigration\Migrations::hasSchema -> getLastMigrationNumber reads MAX(schema_version) FROM
+# schema_migration (library of the incubator module, not in this repository); on every new
+# connection; no tenant data
+[[access]]
+id = "db-schema-check-connect"
+kind = "table"
+name = "schema_migration"
+at = "application/controllers/DbTrait.php:32"
+mode = "read"
+tables = ["schema_migration"]
+limited = false
+
+# gipfl\DbMigration\Migrations::hasSchema -> getLastMigrationNumber reads MAX(schema_version) FROM
+# schema_migration (library of the incubator module, not in this repository); called by
+# ConfigurationController.php:38; no tenant data
+[[access]]
+id = "db-schema-check-configuration"
+kind = "table"
+name = "schema_migration"
+at = "application/controllers/DbTrait.php:52"
+mode = "read"
+tables = ["schema_migration"]
+limited = false
+
+# gipfl\DbMigration\Migrations::hasSchema -> getLastMigrationNumber reads MAX(schema_version) FROM
+# schema_migration (library of the incubator module, not in this repository); after a failed load
+# of a device; no tenant data
+[[access]]
+id = "db-schema-check-snmp"
+kind = "table"
+name = "schema_migration"
+at = "application/controllers/SnmpController.php:709"
+mode = "read"
+tables = ["schema_migration"]
+limited = false
+
+# tenant condition on sa.tenant_uuid at SnmpDevicesTable.php:151-152 with the tenant of
+# SnmpController.php:95; the chosen tenant is getTenantUuid()
+# (application/controllers/TenantTrait.php:14), null for a user without restriction since nothing
+# calls TenantHandler::activate (library/Imedge/Auth/TenantHandler.php:32-37,
+# library/Imedge/Auth/TenantRestrictions.php:50-57); applyFilter then adds no condition
+# (library/Imedge/Auth/TenantRestrictions.php:27-31); SnmpController.php:101 adds only a node
+# condition to this query
+[[access]]
+id = "snmp-devices-table"
+kind = "table"
+name = "snmp_system_info"
+at = "library/Imedge/Web/Table/Snmp/SnmpDevicesTable.php:132"
+mode = "read"
+tables = ["snmp_system_info", "snmp_agent", "snmp_target_health"]
+limited = false
+
+# IpToCountryLiteLookup of imedge/web-data; reference data, no tenant
+[[access]]
+id = "snmp-devices-ip-country"
+kind = "table"
+name = "data_ip_country_lite"
+at = "library/Imedge/Web/Table/Snmp/SnmpDevicesTable.php:43"
+mode = "read"
+tables = ["data_ip_country_lite"]
+limited = false
+
+# SnmpAgentForm built at SnmpController.php:128 with getTenantUuid(); UuidObjectForm checks the
+# loaded object's tenant only when the form got a tenant
+# (library/Imedge/Web/Form/UuidObjectForm.php:42-46); the chosen tenant is getTenantUuid()
+# (application/controllers/TenantTrait.php:14), null for a user without restriction since nothing
+# calls TenantHandler::activate (library/Imedge/Auth/TenantHandler.php:32-37,
+# library/Imedge/Auth/TenantRestrictions.php:50-57); applyFilter then adds no condition
+# (library/Imedge/Auth/TenantRestrictions.php:27-31)
+[[access]]
+id = "target-form-load"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:40"
+mode = "read"
+tables = ["snmp_agent"]
+limited = false
+
+# store() of SnmpAgentForm::onSuccess (Snmp/SnmpAgentForm.php:115): insert or update; the tenant,
+# credential, and node are form values, checked against no tenant; UuidObjectForm checks the loaded
+# object's tenant only when the form got a tenant
+# (library/Imedge/Web/Form/UuidObjectForm.php:42-46)
+[[access]]
+id = "target-form-save"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:172"
+mode = "write"
+tables = ["snmp_agent"]
+limited = false
+
+# delete of SnmpAgentForm, allowed at SnmpController.php:133; UuidObjectForm checks the loaded
+# object's tenant only when the form got a tenant
+# (library/Imedge/Web/Form/UuidObjectForm.php:42-46); the chosen tenant is getTenantUuid()
+# (application/controllers/TenantTrait.php:14), null for a user without restriction since nothing
+# calls TenantHandler::activate (library/Imedge/Auth/TenantHandler.php:32-37,
+# library/Imedge/Auth/TenantRestrictions.php:50-57); applyFilter then adds no condition
+# (library/Imedge/Auth/TenantRestrictions.php:27-31)
+[[access]]
+id = "target-form-delete"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:128"
+mode = "write"
+tables = ["snmp_agent"]
+limited = false
+
+# SnmpCredentialLookup of imedge/web-data resolves the chosen credential; no tenant condition
+[[access]]
+id = "target-form-credential-lookup"
+kind = "table"
+name = "snmp_credential"
+at = "library/Imedge/Web/Form/Snmp/SnmpAgentForm.php:58"
+mode = "read"
+tables = ["snmp_credential"]
+limited = false
+
+# DatanodeLookup of imedge/web-data resolves the chosen node; no tenant condition
+[[access]]
+id = "target-form-node-lookup"
+kind = "table"
+name = "datanode"
+at = "library/Imedge/Web/Form/Snmp/SnmpAgentForm.php:66"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# enum('tenant') of the target and credential forms (Snmp/SnmpAgentForm.php:62,
+# Inventory/SnmpCredentialForm.php:32), query at UuidObjectForm.php:215; applyFilter on uuid at
+# UuidObjectForm.php:217; TenantRestrictions::applyFilter without a chosen tenant: IN the user's
+# restricted tenants, which may be several, and no condition at all for a user without restriction
+# (library/Imedge/Auth/TenantRestrictions.php:30-39)
+[[access]]
+id = "form-tenant-options"
+kind = "table"
+name = "tenant"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:189"
+mode = "read"
+tables = ["tenant"]
+limited = false
+
+# enum('system_lifecycle'), query at UuidObjectForm.php:215; UuidObjectForm.php:218 skips the
+# tenant filter for lifecycles
+[[access]]
+id = "target-form-lifecycle-options"
+kind = "table"
+name = "system_lifecycle"
+at = "library/Imedge/Web/Form/Snmp/SnmpAgentForm.php:72"
+mode = "read"
+tables = ["system_lifecycle"]
+limited = false
+
+# enum('system_environment'), query at UuidObjectForm.php:215; UuidObjectForm.php:218 skips the
+# tenant filter for environments
+[[access]]
+id = "target-form-environment-options"
+kind = "table"
+name = "system_environment"
+at = "library/Imedge/Web/Form/Snmp/SnmpAgentForm.php:78"
+mode = "read"
+tables = ["system_environment"]
+limited = false
+
+# TenantRestrictions::allows at SnmpController.php:798 compares the target's own UUID with the
+# restricted tenants (TenantRestrictions.php:96) and passes every target for a user without
+# restriction (TenantRestrictions.php:92-94)
+[[access]]
+id = "device-target-load"
+kind = "table"
+name = "snmp_agent"
+at = "application/controllers/SnmpController.php:789"
+mode = "read"
+tables = ["snmp_agent"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "device-sysinfo-get"
+kind = "table"
+name = "snmp_system_info"
+at = "application/controllers/SnmpController.php:696"
+mode = "read"
+tables = ["snmp_system_info"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "device-sysinfo-require"
+kind = "table"
+name = "snmp_system_info"
+at = "application/controllers/SnmpController.php:716"
+mode = "read"
+tables = ["snmp_system_info"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "device-reachability-node"
+kind = "table"
+name = "datanode"
+at = "library/Imedge/Web/Widget/Snmp/ReachabilityHint.php:31"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "device-reachability-health"
+kind = "table"
+name = "snmp_target_health"
+at = "library/Imedge/Web/Widget/Snmp/ReachabilityHint.php:81"
+mode = "read"
+tables = ["snmp_target_health"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "interface-config-load"
+kind = "table"
+name = "snmp_interface_config"
+at = "application/controllers/SnmpController.php:486"
+mode = "read"
+tables = ["snmp_interface_config"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "interface-status-load"
+kind = "table"
+name = "snmp_interface_status"
+at = "application/controllers/SnmpController.php:487"
+mode = "read"
+tables = ["snmp_interface_status"]
+limited = false
+
+# MacAddressBlockLookup of imedge/web-data; reference data, no tenant
+[[access]]
+id = "interface-mac-vendor"
+kind = "table"
+name = "data_mac_address_block"
+at = "application/controllers/SnmpController.php:484"
+mode = "read"
+tables = ["data_mac_address_block"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "entities-entity"
+kind = "table"
+name = "inventory_physical_entity"
+at = "application/controllers/SnmpController.php:326"
+mode = "read"
+tables = ["inventory_physical_entity"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "entities-sensor"
+kind = "table"
+name = "inventory_physical_entity_sensor"
+at = "application/controllers/SnmpController.php:336"
+mode = "read"
+tables = ["inventory_physical_entity_sensor"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "entities-interface-config"
+kind = "table"
+name = "snmp_interface_config"
+at = "application/controllers/SnmpController.php:343"
+mode = "read"
+tables = ["snmp_interface_config", "inventory_entity_ifmap"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "entities-interface-status"
+kind = "table"
+name = "snmp_interface_status"
+at = "application/controllers/SnmpController.php:360"
+mode = "read"
+tables = ["snmp_interface_status", "inventory_entity_ifmap"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "entities-table"
+kind = "table"
+name = "inventory_physical_entity"
+at = "library/Imedge/Web/Table/Snmp/SnmpEntitiesTable.php:69"
+mode = "read"
+tables = ["inventory_physical_entity"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "sensors-table"
+kind = "table"
+name = "inventory_physical_entity"
+at = "library/Imedge/Web/Table/Snmp/SnmpEntitySensorsTable.php:141"
+mode = "read"
+tables = ["inventory_physical_entity", "inventory_physical_entity_sensor"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "interfaces-table"
+kind = "table"
+name = "snmp_interface_config"
+at = "library/Imedge/Web/Table/Snmp/SnmpInterfacesTable.php:237"
+mode = "read"
+tables = ["snmp_interface_config", "snmp_interface_status", "inventory_entity_ifmap", "inventory_physical_entity"]
+limited = false
+
+# MacAddressBlockLookup of imedge/web-data; reference data, no tenant
+[[access]]
+id = "interfaces-table-mac-vendor"
+kind = "table"
+name = "data_mac_address_block"
+at = "library/Imedge/Web/Table/Snmp/SnmpInterfacesTable.php:47"
+mode = "read"
+tables = ["data_mac_address_block"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "interface-cards"
+kind = "table"
+name = "snmp_interface_config"
+at = "library/Imedge/Web/Cards/SnmpInterfaceCards.php:253"
+mode = "read"
+tables = ["snmp_interface_config", "snmp_interface_status", "inventory_entity_ifmap", "inventory_physical_entity"]
+limited = false
+
+# MacAddressBlockLookup of imedge/web-data; reference data, no tenant
+[[access]]
+id = "interface-cards-mac-vendor"
+kind = "table"
+name = "data_mac_address_block"
+at = "library/Imedge/Web/Cards/SnmpInterfaceCards.php:54"
+mode = "read"
+tables = ["data_mac_address_block"]
+limited = false
+
+# AutonomousSystemLookup of imedge/web-data, for the inspect view (SnmpController.php:456);
+# reference data, no tenant
+[[access]]
+id = "live-result-as-lookup"
+kind = "table"
+name = "data_autonomous_system"
+at = "library/Imedge/Web/Widget/Rpc/LiveSnmpResult.php:22"
+mode = "read"
+tables = ["data_autonomous_system"]
+limited = false
+
+# no tenant condition; SnmpController.php:412 filters by the target the URL names
+[[access]]
+id = "measurements-table"
+kind = "table"
+name = "rrd_file"
+at = "library/Imedge/Web/Table/Measurement/MeasurementsTable.php:65"
+mode = "read"
+tables = ["rrd_file", "snmp_agent"]
+limited = false
+
+# SnmpCredentialForm built at SnmpController.php:568 without a tenant, so the check at
+# UuidObjectForm.php:42-46 never runs
+[[access]]
+id = "credential-form-load"
+kind = "table"
+name = "snmp_credential"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:40"
+mode = "read"
+tables = ["snmp_credential"]
+limited = false
+
+# store() of SnmpCredentialForm::onSuccess (Inventory/SnmpCredentialForm.php:259); the tenant is a
+# form value; no tenant check
+[[access]]
+id = "credential-form-save"
+kind = "table"
+name = "snmp_credential"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:172"
+mode = "write"
+tables = ["snmp_credential"]
+limited = false
+
+# delete of SnmpCredentialForm, allowed at SnmpController.php:574; no tenant check
+[[access]]
+id = "credential-form-delete"
+kind = "table"
+name = "snmp_credential"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:128"
+mode = "write"
+tables = ["snmp_credential"]
+limited = false
+
+# applyFilter at CredentialsTable.php:42; TenantRestrictions::applyFilter without a chosen tenant:
+# IN the user's restricted tenants, which may be several, and no condition at all for a user
+# without restriction (library/Imedge/Auth/TenantRestrictions.php:30-39)
+[[access]]
+id = "credentials-table"
+kind = "table"
+name = "snmp_credential"
+at = "library/Imedge/Web/Table/Inventory/CredentialsTable.php:45"
+mode = "read"
+tables = ["snmp_credential"]
+limited = false
+
+# TenantForm built at TenantController.php:37 without a tenant; no check
+[[access]]
+id = "tenant-form-load"
+kind = "table"
+name = "tenant"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:40"
+mode = "read"
+tables = ["tenant"]
+limited = false
+
+# store() via UuidObjectForm::onSuccess (UuidObjectForm.php:165) of TenantForm
+[[access]]
+id = "tenant-form-save"
+kind = "table"
+name = "tenant"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:172"
+mode = "write"
+tables = ["tenant"]
+limited = false
+
+# delete of TenantForm, allowed at TenantController.php:43
+[[access]]
+id = "tenant-form-delete"
+kind = "table"
+name = "tenant"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:128"
+mode = "write"
+tables = ["tenant"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "tenants-table"
+kind = "table"
+name = "tenant"
+at = "library/Imedge/Web/Table/Inventory/TenantsTable.php:33"
+mode = "read"
+tables = ["tenant"]
+limited = false
+
+# DiscoveryRuleForm built at DiscoveryController.php:58 and Discovery/TriggerDiscoveryForm.php:53
+# without a tenant; no check
+[[access]]
+id = "discovery-rule-form-load"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:40"
+mode = "read"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# store() of DiscoveryRuleForm::onSuccess (Discovery/DiscoveryRuleForm.php:120); the form has no
+# tenant field and changes a rule of any tenant
+[[access]]
+id = "discovery-rule-form-save"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:172"
+mode = "write"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# delete of DiscoveryRuleForm, allowed only at Discovery/TriggerDiscoveryForm.php:54; no tenant
+# check
+[[access]]
+id = "discovery-rule-form-delete"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "library/Imedge/Web/Form/UuidObjectForm.php:128"
+mode = "write"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# SnmpCredentialLookup of imedge/web-data; no tenant condition
+[[access]]
+id = "discovery-rule-form-credential-lookup"
+kind = "table"
+name = "snmp_credential"
+at = "library/Imedge/Web/Form/Discovery/DiscoveryRuleForm.php:51"
+mode = "read"
+tables = ["snmp_credential"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "discovery-rule-load"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "application/controllers/DiscoveryController.php:60"
+mode = "read"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "discovery-rules-table"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "library/Imedge/Web/Table/Discovery/DiscoveryRulesTable.php:30"
+mode = "read"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# enum('datanode'), query at TriggerDiscoveryForm.php:67; no tenant condition
+[[access]]
+id = "trigger-discovery-node-options"
+kind = "table"
+name = "datanode"
+at = "library/Imedge/Web/Form/Discovery/TriggerDiscoveryForm.php:39"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# enum('snmp_discovery_rule'), query at TriggerDiscoveryForm.php:67; no tenant condition
+[[access]]
+id = "trigger-discovery-rule-options"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "library/Imedge/Web/Form/Discovery/TriggerDiscoveryForm.php:46"
+mode = "read"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# matches a result's address and port against the targets of every tenant; no tenant condition
+[[access]]
+id = "discovery-results-target-match"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/Web/Table/Discovery/DiscoverResultsTable.php:72"
+mode = "read"
+tables = ["snmp_agent"]
+limited = false
+
+# IpToCountryLiteLookup of imedge/web-data; reference data, no tenant
+[[access]]
+id = "discovery-results-ip-country"
+kind = "table"
+name = "data_ip_country_lite"
+at = "library/Imedge/Web/Table/Discovery/DiscoverResultsTable.php:36"
+mode = "read"
+tables = ["data_ip_country_lite"]
+limited = false
+
+# DatanodeLookup of imedge/web-data; no tenant condition
+[[access]]
+id = "node-filter-lookup"
+kind = "table"
+name = "datanode"
+at = "library/Imedge/Web/Form/Filter/NodeFilterForm.php:34"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# Place lookup of imedge/web-data, JSON for a select element; reference data, no tenant
+[[access]]
+id = "lookup-place"
+kind = "table"
+name = "data_known_zipcode"
+at = "application/controllers/LookupController.php:18"
+mode = "read"
+tables = ["data_known_zipcode"]
+limited = false
+
+# DatanodeLookup, JSON for a select element; no tenant condition
+[[access]]
+id = "lookup-node"
+kind = "table"
+name = "datanode"
+at = "application/controllers/LookupController.php:23"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# SnmpCredentialLookup, JSON for a select element; no tenant condition
+[[access]]
+id = "lookup-credential"
+kind = "table"
+name = "snmp_credential"
+at = "application/controllers/LookupController.php:28"
+mode = "read"
+tables = ["snmp_credential"]
+limited = false
+
+# for IndexController.php:93 and NodesController.php:50; no tenant condition
+[[access]]
+id = "nodes-table"
+kind = "table"
+name = "datanode"
+at = "library/Imedge/Web/Table/Node/NodesTable.php:104"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "table-sync-node-names"
+kind = "table"
+name = "datanode"
+at = "application/controllers/HistoryController.php:41"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# no tenant condition
+[[access]]
+id = "db-stream-node-names"
+kind = "table"
+name = "datanode"
+at = "application/controllers/NodeController.php:264"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# SELECT * FROM datanode, then node.getName and metrics.getStores per node; no tenant condition
+[[access]]
+id = "metric-store-nodes"
+kind = "table"
+name = "datanode"
+at = "library/Imedge/NodeControl/MetricStoreLookup.php:73"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# archives of a file's archive set, for every file the loader reads; no tenant condition
+[[access]]
+id = "rrd-archives"
+kind = "table"
+name = "rrd_archive"
+at = "library/Imedge/Graphing/RrdFileInfoLoader.php:35"
+mode = "read"
+tables = ["rrd_archive"]
+limited = false
+
+# data sources of a file's list, for every file the loader reads; no tenant condition
+[[access]]
+id = "rrd-datasources"
+kind = "table"
+name = "rrd_datasource"
+at = "library/Imedge/Graphing/RrdFileInfoLoader.php:51"
+mode = "read"
+tables = ["rrd_datasource"]
+limited = false
+
+# for the graphs of a device (RrdImageLoader.php:117); no tenant condition
+[[access]]
+id = "rrd-files-of-device"
+kind = "table"
+name = "rrd_file"
+at = "library/Imedge/Graphing/RrdFileInfoLoader.php:84"
+mode = "read"
+tables = ["rrd_file"]
+limited = false
+
+# load() (RrdFileInfoLoader.php:91), for GraphController and MeasurementController; no tenant
+# condition
+[[access]]
+id = "rrd-file-by-uuid"
+kind = "table"
+name = "rrd_file"
+at = "library/Imedge/Graphing/RrdFileInfoLoader.php:193"
+mode = "read"
+tables = ["rrd_file"]
+limited = false
+
+# loadByName() for MeasurementController.php:214; no tenant condition
+[[access]]
+id = "rrd-file-by-name"
+kind = "table"
+name = "rrd_file"
+at = "library/Imedge/Graphing/RrdFileInfoLoader.php:199"
+mode = "read"
+tables = ["rrd_file"]
+limited = false
+
+# getDeviceUuidForFile() for GraphController.php:258; no tenant condition
+[[access]]
+id = "rrd-file-device"
+kind = "table"
+name = "rrd_file"
+at = "library/Imedge/Graphing/RrdFileInfoLoader.php:186"
+mode = "read"
+tables = ["rrd_file"]
+limited = false
+
+# query at MetricsController.php:260-297, sums over every file; no tenant condition
+[[access]]
+id = "metric-store-summaries"
+kind = "table"
+name = "rrd_file"
+at = "application/controllers/MetricsController.php:298"
+mode = "read"
+tables = ["rrd_file", "rrd_datasource", "rrd_archive", "snmp_agent"]
+limited = false
+
+# query at MetricsController.php:303-341, sums over every file of one store; no tenant condition
+[[access]]
+id = "metric-store-summary"
+kind = "table"
+name = "rrd_file"
+at = "application/controllers/MetricsController.php:343"
+mode = "read"
+tables = ["rrd_file", "rrd_datasource", "rrd_archive", "snmp_agent"]
+limited = false
+
+# files of a store without a target, before metricStore.scheduleForDeletion; no tenant condition
+[[access]]
+id = "metric-store-unreferenced-files"
+kind = "table"
+name = "rrd_file"
+at = "application/controllers/MetricsController.php:200"
+mode = "read"
+tables = ["rrd_file", "snmp_agent"]
+limited = false
+
+# files of the device the URL names, before metricStore.scheduleForDeletion; no tenant condition
+[[access]]
+id = "metric-store-device-files"
+kind = "table"
+name = "rrd_file"
+at = "application/controllers/MetricsController.php:223"
+mode = "read"
+tables = ["rrd_file"]
+limited = false
+
+# MetricsController.php:254 adds the store condition; no tenant condition
+[[access]]
+id = "metric-store-files-table"
+kind = "table"
+name = "snmp_system_info"
+at = "library/Imedge/Web/Table/Measurement/RrdFilesTable.php:50"
+mode = "read"
+tables = ["snmp_system_info", "rrd_file"]
+limited = false
+
+# applyFilter on s.tenant_uuid at SitesTable.php:47-58; TenantRestrictions::applyFilter without a
+# chosen tenant: IN the user's restricted tenants, which may be several, and no condition at all
+# for a user without restriction (library/Imedge/Auth/TenantRestrictions.php:30-39); the joined
+# addresses get no condition of their own
+[[access]]
+id = "sites-table"
+kind = "table"
+name = "inventory_site"
+at = "library/Imedge/Web/Table/Inventory/SitesTable.php:50"
+mode = "read"
+tables = ["inventory_site", "inventory_address"]
+limited = false
+
+# MacAddressBlockLookup of imedge/web-data; reference data, no tenant
+[[access]]
+id = "mac-vendor-showcase"
+kind = "table"
+name = "data_mac_address_block"
+at = "library/Imedge/Web/Table/ShowCase/SampleMacAddressTable.php:65"
+mode = "read"
+tables = ["data_mac_address_block"]
+limited = false
+
+# MacAddressBlockLookup for other modules; no caller in this module; reference data, no tenant
+[[access]]
+id = "mac-vendor-public-widget"
+kind = "table"
+name = "data_mac_address_block"
+at = "library/Imedge/Web/PublicWidget/MacAddress.php:49"
+mode = "read"
+tables = ["data_mac_address_block"]
+limited = false
+
+# ZipCode::import of imedge/web-data deletes a country's rows and inserts them; reference data, no
+# tenant
+[[access]]
+id = "cli-import-zip"
+kind = "table"
+name = "data_known_zipcode"
+at = "application/clicommands/ImportCommand.php:32"
+mode = "write"
+tables = ["data_known_zipcode"]
+limited = false
+
+# MacAddressBlockImporter of imedge/web-data deletes all rows and inserts them; reference data, no
+# tenant
+[[access]]
+id = "cli-import-mac-vendors"
+kind = "table"
+name = "data_mac_address_block"
+at = "application/clicommands/ImportCommand.php:49"
+mode = "write"
+tables = ["data_mac_address_block"]
+limited = false
+
+# AutonomousSystemImporter of imedge/web-data deletes all rows and inserts them; reference data, no
+# tenant
+[[access]]
+id = "cli-import-as"
+kind = "table"
+name = "data_autonomous_system"
+at = "application/clicommands/ImportCommand.php:58"
+mode = "write"
+tables = ["data_autonomous_system"]
+limited = false
+
+# IpToCountryLiteImporter of imedge/web-data deletes all rows and inserts them; reference data, no
+# tenant
+[[access]]
+id = "cli-import-ip-country"
+kind = "table"
+name = "data_ip_country_lite"
+at = "application/clicommands/ImportCommand.php:67"
+mode = "write"
+tables = ["data_ip_country_lite"]
+limited = false
+
+# fetchEnum, query at NetworkInterfaceImportSource.php:38; no tenant condition
+[[access]]
+id = "director-interfaces-lifecycle-options"
+kind = "table"
+name = "system_lifecycle"
+at = "library/Imedge/ProvidedHook/Director/NetworkInterfaceImportSource.php:26"
+mode = "read"
+tables = ["system_lifecycle"]
+limited = false
+
+# fetchEnum, query at NetworkInterfaceImportSource.php:38; no tenant condition
+[[access]]
+id = "director-interfaces-environment-options"
+kind = "table"
+name = "system_environment"
+at = "library/Imedge/ProvidedHook/Director/NetworkInterfaceImportSource.php:30"
+mode = "read"
+tables = ["system_environment"]
+limited = false
+
+# Director import source; conditions on lifecycle and environment only; no tenant condition
+[[access]]
+id = "director-interfaces-import"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/ProvidedHook/Director/NetworkInterfaceImportSource.php:48"
+mode = "read"
+tables = ["snmp_agent", "snmp_system_info", "snmp_interface_config"]
+limited = false
+
+# fetchEnum, query at SnmpDeviceImportSource.php:36; no tenant condition
+[[access]]
+id = "director-devices-lifecycle-options"
+kind = "table"
+name = "system_lifecycle"
+at = "library/Imedge/ProvidedHook/Director/SnmpDeviceImportSource.php:24"
+mode = "read"
+tables = ["system_lifecycle"]
+limited = false
+
+# fetchEnum, query at SnmpDeviceImportSource.php:36; no tenant condition
+[[access]]
+id = "director-devices-environment-options"
+kind = "table"
+name = "system_environment"
+at = "library/Imedge/ProvidedHook/Director/SnmpDeviceImportSource.php:28"
+mode = "read"
+tables = ["system_environment"]
+limited = false
+
+# Director import source with the credentials' secrets; conditions on lifecycle and environment
+# only; no tenant condition
+[[access]]
+id = "director-devices-import"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/ProvidedHook/Director/SnmpDeviceImportSource.php:46"
+mode = "read"
+tables = ["snmp_agent", "snmp_system_info", "snmp_credential"]
+limited = false
+
+# hook of the mibs module; no tenant condition
+[[access]]
+id = "mibs-scan-targets"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/ProvidedHook/Mibs/SnmpScanTarget.php:24"
+mode = "read"
+tables = ["snmp_agent", "snmp_system_info"]
+limited = false
+
+# hook of the mibs module, one target by UUID; no tenant condition
+[[access]]
+id = "mibs-scan-target"
+kind = "table"
+name = "snmp_agent"
+at = "library/Imedge/ProvidedHook/Mibs/SnmpScanTarget.php:74"
+mode = "read"
+tables = ["snmp_agent"]
+limited = false
+
+# rule by label; no tenant condition
+[[access]]
+id = "cli-discovery-candidates-rule"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "application/clicommands/DiscoveryCommand.php:34"
+mode = "read"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# rule by label; no tenant condition
+[[access]]
+id = "cli-discovery-run-rule"
+kind = "table"
+name = "snmp_discovery_rule"
+at = "application/clicommands/DiscoveryCommand.php:60"
+mode = "read"
+tables = ["snmp_discovery_rule"]
+limited = false
+
+# lifecycle by label; no tenant condition
+[[access]]
+id = "cli-discovery-lifecycle"
+kind = "table"
+name = "system_lifecycle"
+at = "application/clicommands/DiscoveryCommand.php:160"
+mode = "read"
+tables = ["system_lifecycle"]
+limited = false
+
+# environment by label; no tenant condition
+[[access]]
+id = "cli-discovery-environment"
+kind = "table"
+name = "system_environment"
+at = "application/clicommands/DiscoveryCommand.php:172"
+mode = "read"
+tables = ["system_environment"]
+limited = false
+
+# inserts a target without tenant_uuid with the node, credential, lifecycle, and environment of any
+# tenant (DiscoveryCommand.php:182-192)
+[[access]]
+id = "cli-discovery-create-target"
+kind = "table"
+name = "snmp_agent"
+at = "application/clicommands/DiscoveryCommand.php:194"
+mode = "write"
+tables = ["snmp_agent"]
+limited = false
+
+# address and port among the targets of every tenant; no tenant condition
+[[access]]
+id = "cli-discovery-target-match"
+kind = "table"
+name = "snmp_agent"
+at = "application/clicommands/DiscoveryCommand.php:202"
+mode = "read"
+tables = ["snmp_agent"]
+limited = false
+
+# node by label; no tenant condition
+[[access]]
+id = "cli-discovery-node"
+kind = "table"
+name = "datanode"
+at = "application/clicommands/DiscoveryCommand.php:223"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# node by label; no tenant condition
+[[access]]
+id = "cli-lab-node"
+kind = "table"
+name = "datanode"
+at = "application/clicommands/LabCommand.php:50"
+mode = "read"
+tables = ["datanode"]
+limited = false
+
+# runs an endpoint and turns its exceptions into JSON errors
+[[access]]
+id = "json-api-runforapi"
+kind = "json-api"
+name = "runForApi"
+at = "application/controllers/GrafanaController.php:39"
+mode = "read"
+tables = []
+limited = false
+
+# no caller in the module; defined here
+[[access]]
+id = "json-api-notforapi"
+kind = "json-api"
+name = "notForApi"
+at = "application/controllers/RestApiMethods.php:32"
+mode = "read"
+tables = []
+limited = false
+
+# refuses a request that is not an API request
+[[access]]
+id = "json-api-assertapirequest"
+kind = "json-api"
+name = "assertApiRequest"
+at = "application/controllers/GrafanaController.php:33"
+mode = "read"
+tables = []
+limited = false
+
+# JSON error with a stack trace
+[[access]]
+id = "json-api-sendjsonerror"
+kind = "json-api"
+name = "sendJsonError"
+at = "application/controllers/RestApiMethods.php:121"
+mode = "read"
+tables = []
+limited = false
+
+# strips invalid UTF-8 from a message
+[[access]]
+id = "json-api-utf8only"
+kind = "json-api"
+name = "utf8Only"
+at = "application/controllers/RestApiMethods.php:59"
+mode = "read"
+tables = []
+limited = false
+
+# encodes and sends a JSON body; also used by LookupController.php:35
+[[access]]
+id = "json-api-sendjsonresponse"
+kind = "json-api"
+name = "sendJsonResponse"
+at = "application/controllers/GrafanaController.php:53"
+mode = "read"
+tables = []
+limited = false
+
+# status and content type
+[[access]]
+id = "json-api-sendjsonresponseheaders"
+kind = "json-api"
+name = "sendJsonResponseHeaders"
+at = "application/controllers/RestApiMethods.php:86"
+mode = "read"
+tables = []
+limited = false
+
+# no caller in the module; defined here
+[[access]]
+id = "json-api-showapionly"
+kind = "json-api"
+name = "showApiOnly"
+at = "application/controllers/RestApiMethods.php:104"
+mode = "read"
+tables = []
+limited = false
+
+# bearer token of config.ini [grafana] tokens or of the table api_token, which is not one of the 39
+# tables of the central schema
+[[access]]
+id = "json-api-checkbearertoken"
+kind = "json-api"
+name = "checkBearerToken"
+at = "application/controllers/GrafanaController.php:34"
+mode = "read"
+tables = []
+limited = false
+
+# reads api_token.permissions by the token's UUID; api_token is not one of the 39 tables of the
+# central schema, so `tables` stays empty
+[[access]]
+id = "json-api-gettokenpermissions"
+kind = "json-api"
+name = "getTokenPermissions"
+at = "application/controllers/RestApiMethods.php:151"
+mode = "read"
+tables = []
+limited = false
+
+# every target with system info; the bearer token (GrafanaController.php:34) is bound to no tenant;
+# no tenant condition
+[[access]]
+id = "grafana-devices"
+kind = "grafana"
+name = "devices"
+at = "application/controllers/GrafanaController.php:49"
+mode = "read"
+tables = ["snmp_system_info", "snmp_agent"]
+limited = false
+
+# interfaces of the device the request names; no tenant condition
+[[access]]
+id = "grafana-snmp-interfaces"
+kind = "grafana"
+name = "snmp-interfaces"
+at = "application/controllers/GrafanaController.php:69"
+mode = "read"
+tables = ["snmp_interface_config"]
+limited = false
+
+# files and data sources of the device the request names, then rrd.data on the store
+# (GrafanaController.php:171); no tenant condition
+[[access]]
+id = "grafana-metrics"
+kind = "grafana"
+name = "metrics"
+at = "application/controllers/GrafanaController.php:102"
+mode = "read"
+tables = ["rrd_file", "rrd_datasource"]
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-getidentifier"
+kind = "compat"
+name = "node.getIdentifier"
+at = "application/controllers/IndexController.php:44"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-getname"
+kind = "compat"
+name = "node.getName"
+at = "library/Imedge/NodeControl/MetricStoreLookup.php:79"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-getavailablemethods"
+kind = "compat"
+name = "node.getAvailableMethods"
+at = "application/controllers/NodeController.php:242"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-getfeatures"
+kind = "compat"
+name = "node.getFeatures"
+at = "application/controllers/NodeController.php:243"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-getconnections"
+kind = "compat"
+name = "node.getConnections"
+at = "application/controllers/NodeController.php:244"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-getsettings"
+kind = "compat"
+name = "node.getSettings"
+at = "application/controllers/NodeController.php:245"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-listlisteners"
+kind = "compat"
+name = "node.listListeners"
+at = "application/controllers/NodeController.php:246"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-node-getdbstream"
+kind = "compat"
+name = "node.getDbStream"
+at = "library/Imedge/Web/Table/Node/NodeDbStreamTable.php:30"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-metrics-getstores"
+kind = "compat"
+name = "metrics.getStores"
+at = "library/Imedge/NodeControl/MetricStoreLookup.php:80"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-metricstore-getfilesscheduledfordeletion"
+kind = "compat"
+name = "metricStore.getFilesScheduledForDeletion"
+at = "application/controllers/MetricsController.php:115"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-metricstore-schedulefordeletion"
+kind = "compat"
+name = "metricStore.scheduleForDeletion"
+at = "application/controllers/MetricsController.php:145"
+mode = "write"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-rrd-pending"
+kind = "compat"
+name = "rrd.pending"
+at = "application/controllers/MeasurementController.php:47"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-rrd-first"
+kind = "compat"
+name = "rrd.first"
+at = "application/controllers/MeasurementController.php:93"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-rrd-last"
+kind = "compat"
+name = "rrd.last"
+at = "application/controllers/MeasurementController.php:234"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-rrd-calculate"
+kind = "compat"
+name = "rrd.calculate"
+at = "application/controllers/MeasurementController.php:223"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-rrd-data"
+kind = "compat"
+name = "rrd.data"
+at = "application/controllers/GraphController.php:74"
+mode = "read"
+tables = []
+limited = false
+
+# sent by RrdImage::getGraphInfo of imedge/web-grapher, which the module calls here
+[[access]]
+id = "compat-rrd-graph"
+kind = "compat"
+name = "rrd.graph"
+at = "application/controllers/GraphController.php:182"
+mode = "read"
+tables = []
+limited = false
+
+# composed as 'rrd.' . $method at MeasurementFileActions.php:117
+[[access]]
+id = "compat-rrd-flush"
+kind = "compat"
+name = "rrd.flush"
+at = "library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php:71"
+mode = "write"
+tables = []
+limited = false
+
+# composed as 'rrd.' . $method at MeasurementFileActions.php:117
+[[access]]
+id = "compat-rrd-forget"
+kind = "compat"
+name = "rrd.forget"
+at = "library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php:79"
+mode = "write"
+tables = []
+limited = false
+
+# composed as 'rrd.' . $method at MeasurementFileActions.php:117
+[[access]]
+id = "compat-rrd-flushandforget"
+kind = "compat"
+name = "rrd.flushAndForget"
+at = "library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php:91"
+mode = "write"
+tables = []
+limited = false
+
+# composed as 'rrd.' . $method at MeasurementFileActions.php:117
+[[access]]
+id = "compat-rrd-delete"
+kind = "compat"
+name = "rrd.delete"
+at = "library/Imedge/Web/Widget/Measurement/MeasurementFileActions.php:101"
+mode = "write"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-getscenariodefinitions"
+kind = "compat"
+name = "snmp.getScenarioDefinitions"
+at = "application/controllers/SnmpController.php:595"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-getknowntargetshealth"
+kind = "compat"
+name = "snmp.getKnownTargetsHealth"
+at = "application/clicommands/LabCommand.php:34"
+mode = "read"
+tables = []
+limited = false
+
+# name chosen at SnmpController.php:443
+[[access]]
+id = "compat-snmp-scenario"
+kind = "compat"
+name = "snmp.scenario"
+at = "application/controllers/SnmpController.php:446"
+mode = "read"
+tables = []
+limited = false
+
+# name chosen at SnmpController.php:443; switched off at SnmpController.php:442
+[[access]]
+id = "compat-snmp-scenarioobject"
+kind = "compat"
+name = "snmp.scenarioObject"
+at = "application/controllers/SnmpController.php:446"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-triggerscenario"
+kind = "compat"
+name = "snmp.triggerScenario"
+at = "application/controllers/SnmpController.php:174"
+mode = "write"
+tables = []
+limited = false
+
+# for the mibs module's scan targets
+[[access]]
+id = "compat-snmp-walk"
+kind = "compat"
+name = "snmp.walk"
+at = "library/Imedge/NodeControl/RemoteSnmpClient.php:33"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-scanranges"
+kind = "compat"
+name = "snmp.scanRanges"
+at = "library/Imedge/Web/Form/Discovery/TriggerDiscoveryForm.php:77"
+mode = "write"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-getdiscoveryjobs"
+kind = "compat"
+name = "snmp.getDiscoveryJobs"
+at = "application/controllers/DiscoveryController.php:159"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-getdiscoveryjobresults"
+kind = "compat"
+name = "snmp.getDiscoveryJobResults"
+at = "application/controllers/DiscoveryController.php:223"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-streamdiscoveryjobresults"
+kind = "compat"
+name = "snmp.streamDiscoveryJobResults"
+at = "application/clicommands/DiscoveryCommand.php:94"
+mode = "read"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-stopdiscoveryjob"
+kind = "compat"
+name = "snmp.stopDiscoveryJob"
+at = "library/Imedge/Web/Form/Discovery/StopDiscoveryJobForm.php:40"
+mode = "write"
+tables = []
+limited = false
+
+# the module reaches no central table with it
+[[access]]
+id = "compat-snmp-deletediscoveryjobresults"
+kind = "compat"
+name = "snmp.deleteDiscoveryJobResults"
+at = "library/Imedge/Web/Form/Discovery/DropDiscoveryResultsForm.php:40"
+mode = "write"
+tables = []
+limited = false
+
+# the PHP hub then reads the central tables of every tenant and ships them; that read is the hub's,
+# so `tables` stays empty
+[[access]]
+id = "compat-inventory-shipconfigforlocalfeatures"
+kind = "compat"
+name = "inventory.shipConfigForLocalFeatures"
+at = "application/controllers/SnmpController.php:172"
+mode = "write"
+tables = []
+limited = false
+
+# the PHP hub then reads the central tables of every tenant and ships them; that read is the hub's,
+# so `tables` stays empty
+[[access]]
+id = "compat-inventory-shipconfigforconnectedpeers"
+kind = "compat"
+name = "inventory.shipConfigForConnectedPeers"
+at = "application/controllers/SnmpController.php:173"
+mode = "write"
+tables = []
+limited = false
+
+# any method the node lists in node.getAvailableMethods, run from the remote-control form
+# (NodeController.php:146-165)
+[[access]]
+id = "compat-any-node-method"
+kind = "compat"
+name = "*"
+at = "application/controllers/NodeController.php:150"
+mode = "write"
+tables = []
+limited = false

@@ -10,11 +10,24 @@
 //!
 //! The protocol is a line of request and a line of answer:
 //!
-//! - `backup` — the hub answers `ok <length>`, followed by the copy's `<length>` bytes;
+//! - `backup` — the hub answers `ok <length>`, followed by the copy's `<length>` bytes; where it
+//!   keeps a token file, a line `file api-tokens <length>` and the file's bytes follow, which the
+//!   command keeps beside the copy;
 //! - `stream <node UUID>` — the hub answers `ok <position>` while the node's change stream
 //!   flows, and `ok <position> stopped <error>` once an error stopped it, the position that of
 //!   the last entry the hub wrote, `<milliseconds>-<sequence>`;
 //! - `clear-stream <node UUID>` — the hub clears the error and answers as for `stream`;
+//! - `tenants` — the hub answers `ok list <count>`, followed by a line `<UUID> <name>` per tenant;
+//! - `tenant-create <name>`, `tenant-rename <UUID> <name>`, `tenant-delete <UUID>` — the hub
+//!   manages a tenant (API-versioned-rest-management §5) and answers `ok <UUID>` or `ok`; it
+//!   deletes no tenant that holds an object or a token;
+//! - `token-issue <tenant UUID or default> <read or admin> [<lifetime in seconds>]` — the hub
+//!   issues an API token (SEC-rest-tokens-per-tenant), which expires after the lifetime where one
+//!   is given, and answers `ok <id> <token>`, followed by ` <expiry>` for a token that expires,
+//!   in seconds since the Unix epoch: the one time the token is shown;
+//! - `tokens` — `ok list <count>`, followed by a line `<id> <tenant> <role>` per token, and
+//!   ` expires <time>` or ` expired <time>` in UTC for a token that expires;
+//! - `token-revoke <id>` — the hub revokes the token at once and answers `ok`;
 //! - any request may be answered `error <message>`;
 //! - before its answer, the hub sends a line `wait` each [`PROGRESS`] while it still works.
 //!
@@ -23,6 +36,8 @@
 //! [`IDLE_LIMIT`] is closed. So the command waits for a copy of any size while the hub reports
 //! that it works on it, and gives up on a hub that falls silent.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+pub mod tokens;
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -34,8 +49,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use imedge_app::ports::{InventoryRepository, StreamState};
+use imedge_app::ports::{InventoryRepository, StreamState, TenantDeleted};
+use imedge_app::resources::Role;
 use uuid::Uuid;
+
+use crate::tokens::{DEFAULT_TENANT, TOKEN_FILE, TokenFile, parse_tenant, tenant_name};
 
 /// The mode of the admin socket: its owner, the hub's user, alone opens it, and root.
 pub const SOCKET_MODE: u32 = 0o600;
@@ -43,8 +61,13 @@ pub const SOCKET_MODE: u32 = 0o600;
 /// The mode of a copy the command keeps.
 pub const COPY_MODE: u32 = 0o600;
 
-/// The longest request line, its newline included.
-pub const REQUEST_LIMIT: usize = 64;
+/// The longest request line, its newline included: room for the longest request of a tenant
+/// with a name of [`TENANT_NAME_LIMIT`] characters of four bytes each.
+pub const REQUEST_LIMIT: usize = 2048;
+
+/// The longest request a valid tenant name makes: `tenant-rename <UUID> <name>` and its newline.
+const LONGEST_TENANT_REQUEST: usize = "tenant-rename ".len() + 36 + 1 + 4 * TENANT_NAME_LIMIT + 1;
+const _: () = assert!(LONGEST_TENANT_REQUEST <= REQUEST_LIMIT);
 
 /// The longest answer line, its newline included.
 pub const ANSWER_LIMIT: usize = 4096;
@@ -63,6 +86,7 @@ const STAGING: &str = "admin-backup.db";
 pub struct AdminSocket {
     listener: UnixListener,
     path: PathBuf,
+    tokens: Option<Arc<TokenFile>>,
 }
 
 /// The admin socket while the hub serves it; dropping it removes the socket's file.
@@ -100,10 +124,18 @@ pub fn bind(path: &Path) -> io::Result<AdminSocket> {
     Ok(AdminSocket {
         listener,
         path: path.to_owned(),
+        tokens: None,
     })
 }
 
 impl AdminSocket {
+    /// Serves the requests of tenants and tokens too, with the hub's token file.
+    #[must_use]
+    pub fn with_tokens(mut self, tokens: Arc<TokenFile>) -> AdminSocket {
+        self.tokens = Some(tokens);
+        self
+    }
+
     /// Serves the socket on a thread of its own until the process ends. A backup is written into
     /// `staging`, the hub's state directory, and removed once sent.
     ///
@@ -123,7 +155,12 @@ impl AdminSocket {
                 for stream in self.listener.incoming() {
                     let Ok(stream) = stream else { continue };
                     // A connection that fails ends alone; the next one is served.
-                    let _ = answer(stream, repository.as_ref(), &staging);
+                    let _ = answer(
+                        stream,
+                        repository.as_ref(),
+                        self.tokens.as_deref(),
+                        &staging,
+                    );
                 }
             })?;
         Ok(serving)
@@ -134,6 +171,7 @@ impl AdminSocket {
 fn answer(
     stream: UnixStream,
     repository: &dyn InventoryRepository,
+    tokens: Option<&TokenFile>,
     staging: &Path,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(IDLE_LIMIT))?;
@@ -142,7 +180,9 @@ fn answer(
     let request = read_line(&mut reader, REQUEST_LIMIT)?;
     let mut writer = BufWriter::new(&stream);
     match request.split_once(' ') {
-        None if request == "backup" => send_backup(&mut writer, repository, &staging.join(STAGING)),
+        None if request == "backup" => {
+            send_backup(&mut writer, repository, tokens, &staging.join(STAGING))
+        }
         Some((verb @ ("stream" | "clear-stream"), node)) => {
             let answer = Uuid::parse_str(node)
                 .map_err(|_| format!("{node:?} is no node UUID"))
@@ -172,7 +212,11 @@ fn answer(
                 Err(e) => writeln!(writer, "error {}", one_line(&e)),
             }
         }
-        _ => writeln!(writer, "error unknown request {request:?}"),
+        _ => match administer(&request, repository, tokens) {
+            Some(Ok(lines)) => lines.iter().try_for_each(|l| writeln!(writer, "{l}")),
+            Some(Err(e)) => writeln!(writer, "error {}", one_line(&e)),
+            None => writeln!(writer, "error unknown request {request:?}"),
+        },
     }?;
     writer.flush()
 }
@@ -182,6 +226,7 @@ fn answer(
 fn send_backup(
     writer: &mut impl Write,
     repository: &dyn InventoryRepository,
+    tokens: Option<&TokenFile>,
     staged: &Path,
 ) -> io::Result<()> {
     // A copy a hub that stopped while sending left behind goes first.
@@ -215,11 +260,15 @@ fn send_backup(
             let length = copy.metadata()?.len();
             writeln!(writer, "ok {length}")?;
             let copied = io::copy(&mut copy, writer)?;
-            if copied == length {
-                Ok(())
-            } else {
-                Err(io::Error::other("the copy changed while it was sent"))
+            if copied != length {
+                return Err(io::Error::other("the copy changed while it was sent"));
             }
+            if let Some(tokens) = tokens {
+                let contents = tokens.contents();
+                writeln!(writer, "file {TOKEN_FILE} {}", contents.len())?;
+                writer.write_all(&contents)?;
+            }
+            Ok(())
         }),
         Err(e) => writeln!(writer, "error {}", one_line(&e.to_string())),
     });
@@ -295,7 +344,250 @@ pub fn request_backup(socket: &Path, into: &Path) -> Result<(), RequestError> {
     if kept.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
-    kept.map_err(failed)
+    kept.map_err(failed)?;
+    receive_files(&mut reader, into).map_err(failed)
+}
+
+/// Receives the further files of a backup, each into a new file of its name beside `into`, until
+/// the hub closes the connection. Only the token file is such a file.
+fn receive_files(reader: &mut impl Read, into: &Path) -> io::Result<()> {
+    loop {
+        let line = match read_line(reader, ANSWER_LIMIT) {
+            Ok(line) => line,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let mut parts = line.splitn(3, ' ');
+        let (Some("file"), Some(TOKEN_FILE), Some(length)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(io::Error::other(format!("the hub sent {line:?}")));
+        };
+        let length: u64 = length
+            .parse()
+            .map_err(|_| io::Error::other(format!("the hub sent {line:?}")))?;
+        let path = into.with_file_name(TOKEN_FILE);
+        let partial = partial(&path);
+        let kept = receive(reader, length, &partial).and_then(|()| {
+            if path.exists() {
+                Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} exists", path.display()),
+                ))
+            } else {
+                std::fs::rename(&partial, &path)
+            }
+        });
+        if kept.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        kept?;
+    }
+}
+
+/// Sends `request` to the hub at `socket` and returns its answer: the text after `ok`, or, for an
+/// answer `ok list <count>`, the lines that follow it. The command opens no file of the hub.
+///
+/// # Errors
+/// [`RequestError::NoHub`] when no hub answers at the socket; [`RequestError::Failed`] when the
+/// hub refuses.
+pub fn request(socket: &Path, request: &str) -> Result<Vec<String>, RequestError> {
+    let failed = RequestError::Failed;
+    if request.contains(['\n', '\r']) {
+        return Err(failed(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a request is one line",
+        )));
+    }
+    if request.len() >= REQUEST_LIMIT {
+        return Err(failed(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "the request is longer than the {} bytes the hub reads",
+                REQUEST_LIMIT - 1
+            ),
+        )));
+    }
+    let stream = UnixStream::connect(socket).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+            RequestError::NoHub(named(e, socket))
+        }
+        _ => failed(named(e, socket)),
+    })?;
+    stream.set_read_timeout(Some(IDLE_LIMIT)).map_err(failed)?;
+    (&stream)
+        .write_all(format!("{request}\n").as_bytes())
+        .map_err(failed)?;
+    let mut reader = BufReader::new(&stream);
+    let line = read_line(&mut reader, ANSWER_LIMIT).map_err(failed)?;
+    let refused = || failed(io::Error::other(format!("the hub answered {line:?}")));
+    if line == "ok" {
+        return Ok(Vec::new());
+    }
+    match line.split_once(' ') {
+        Some(("ok", rest)) => match rest.strip_prefix("list ") {
+            Some(count) => {
+                let count: usize = count.parse().map_err(|_| refused())?;
+                (0..count)
+                    .map(|_| read_line(&mut reader, ANSWER_LIMIT).map_err(failed))
+                    .collect()
+            }
+            None => Ok(vec![rest.to_owned()]),
+        },
+        Some(("error", message)) => Err(failed(io::Error::other(message.to_owned()))),
+        _ => Err(refused()),
+    }
+}
+
+/// The answer lines to a request of tenants or tokens; none for a request of no such verb.
+fn administer(
+    request: &str,
+    repository: &dyn InventoryRepository,
+    tokens: Option<&TokenFile>,
+) -> Option<Result<Vec<String>, String>> {
+    let (verb, rest) = request.split_once(' ').unwrap_or((request, ""));
+    let tenant_uuid =
+        |text: &str| Uuid::parse_str(text).map_err(|_| format!("{text:?} is no tenant UUID"));
+    let store = |e: io::Error| e.to_string();
+    let no_tokens = || "the hub keeps no token file".to_owned();
+    Some(match verb {
+        "tenants" => repository.tenants().map_err(store).map(|tenants| {
+            list(
+                tenants
+                    .iter()
+                    .map(|(id, name)| format!("{id} {}", one_line(name))),
+            )
+        }),
+        "tenant-create" => tenant_name_ok(rest).and_then(|name| {
+            match repository.create_tenant(name).map_err(store)? {
+                Some(id) => Ok(vec![format!("ok {id}")]),
+                None => Err(format!("a tenant is named {name:?} already")),
+            }
+        }),
+        "tenant-rename" => rest
+            .split_once(' ')
+            .ok_or_else(|| "tenant-rename takes a UUID and a name".to_owned())
+            .and_then(|(id, name)| {
+                let id = tenant_uuid(id)?;
+                let name = tenant_name_ok(name)?;
+                if repository.rename_tenant(id, name).map_err(store)? {
+                    Ok(vec!["ok".into()])
+                } else {
+                    Err(format!("the hub knows no tenant {id}"))
+                }
+            }),
+        "tenant-delete" => tenant_uuid(rest).and_then(|id| {
+            let tokens = tokens.ok_or_else(no_tokens)?;
+            if tokens.list().iter().any(|t| t.tenant == Some(id)) {
+                return Err(format!("the tenant {id} holds a token; revoke it first"));
+            }
+            match repository.delete_tenant(id).map_err(store)? {
+                TenantDeleted::Deleted => Ok(vec!["ok".into()]),
+                TenantDeleted::Unknown => Err(format!("the hub knows no tenant {id}")),
+                TenantDeleted::Holds(what) => Err(format!("the tenant {id} holds {what}")),
+            }
+        }),
+        "token-issue" => {
+            let tokens = match tokens.ok_or_else(no_tokens) {
+                Ok(tokens) => tokens,
+                Err(e) => return Some(Err(e)),
+            };
+            issue(rest, repository, tokens)
+        }
+        "tokens" => tokens.ok_or_else(no_tokens).map(|tokens| {
+            let now = SystemTime::now();
+            list(tokens.list().iter().map(|t| {
+                let expiry = match t.expires {
+                    None => String::new(),
+                    Some(e) if t.expired_at(now) => format!(" expired {}", tokens::utc(e)),
+                    Some(e) => format!(" expires {}", tokens::utc(e)),
+                };
+                format!(
+                    "{} {} {}{expiry}",
+                    t.id,
+                    tenant_name(t.tenant),
+                    t.role.name()
+                )
+            }))
+        }),
+        "token-revoke" => tokens.ok_or_else(no_tokens).and_then(|tokens| {
+            let id = Uuid::parse_str(rest).map_err(|_| format!("{rest:?} is no token id"))?;
+            if tokens.revoke(id).map_err(store)? {
+                Ok(vec!["ok".into()])
+            } else {
+                Err(format!("the hub knows no token {id}"))
+            }
+        }),
+        _ => return None,
+    })
+}
+
+fn issue(
+    rest: &str,
+    repository: &dyn InventoryRepository,
+    tokens: &TokenFile,
+) -> Result<Vec<String>, String> {
+    let parts: Vec<&str> = rest.split(' ').collect();
+    let (tenant, role, lifetime) = match parts[..] {
+        [tenant, role] => (tenant, role, None),
+        [tenant, role, seconds] => {
+            let seconds = seconds
+                .parse::<u64>()
+                .map_err(|_| format!("{seconds:?} is no lifetime in seconds"))?;
+            (tenant, role, Some(Duration::from_secs(seconds)))
+        }
+        _ => {
+            return Err(
+                "token-issue takes a tenant, a role, and a lifetime in seconds or none".to_owned(),
+            );
+        }
+    };
+    let tenant = parse_tenant(tenant)
+        .ok_or_else(|| format!("{tenant:?} is neither a tenant UUID nor {DEFAULT_TENANT}"))?;
+    let role = Role::parse(role).ok_or_else(|| format!("{role:?} is no role: read or admin"))?;
+    if let Some(id) = tenant {
+        let known = repository.tenants().map_err(|e| e.to_string())?;
+        if !known.iter().any(|t| t.0 == id) {
+            return Err(format!("the hub knows no tenant {id}"));
+        }
+    }
+    let (issued, token) = tokens
+        .issue(tenant, role, lifetime)
+        .map_err(|e| e.to_string())?;
+    let expires = issued.expires.map_or_else(String::new, |e| format!(" {e}"));
+    Ok(vec![format!("ok {} {token}{expires}", issued.id)])
+}
+
+/// The answer of a list.
+fn list(lines: impl Iterator<Item = String>) -> Vec<String> {
+    let lines: Vec<String> = lines.collect();
+    let mut answer = vec![format!("ok list {}", lines.len())];
+    answer.extend(lines);
+    answer
+}
+
+/// The longest name of a tenant.
+pub const TENANT_NAME_LIMIT: usize = 255;
+
+/// The name `name` where it is a valid name of a tenant; the reason otherwise. The hub's command
+/// checks a name before it sends it, and the hub checks it again.
+///
+/// # Errors
+/// For an empty name, one beyond [`TENANT_NAME_LIMIT`] characters, one with a control character,
+/// or one with a space at either end.
+pub fn tenant_name_ok(name: &str) -> Result<&str, String> {
+    if name.is_empty()
+        || name.chars().count() > TENANT_NAME_LIMIT
+        || name.chars().any(char::is_control)
+        || name.trim() != name
+    {
+        Err(format!(
+            "a tenant's name has 1 to {TENANT_NAME_LIMIT} characters, no control character, and \
+             no space at either end"
+        ))
+    } else {
+        Ok(name)
+    }
 }
 
 /// Asks the hub at `socket` how far it wrote the change stream of `node`, and where `clear`,

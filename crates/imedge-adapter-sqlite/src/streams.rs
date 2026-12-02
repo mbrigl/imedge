@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 
 use imedge_app::ports::{HubRecord, NodeEntries, StreamEntry, StreamState};
+use imedge_app::resources::Owner;
 use imedge_domain::{ChangeAction, FieldValue, Fields, InventoryRecord, metric_file};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
@@ -171,17 +172,21 @@ async fn apply(
         }
     }
     let statement = match entry.action {
-        ChangeAction::Create => sqlx::query(
+        ChangeAction::Create => sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO inventory_records \
-             (node_uuid, target_uuid, record_type, record_key, fields, tenant_uuid) \
-             VALUES (?, ?, ?, ?, ?, (SELECT tenant_uuid FROM targets WHERE uuid = ?)) \
+             (node_uuid, target_uuid, record_type, record_key, fields, tenant_uuid, \
+             tenant_recorded, uuid) \
+             VALUES (?, ?, ?, ?, ?, (SELECT tenant_uuid FROM targets WHERE uuid = ?), \
+             EXISTS (SELECT 1 FROM targets WHERE uuid = ?), {}) \
              ON CONFLICT DO NOTHING",
-        )
+            crate::resources::NEW_UUID
+        )))
         .bind(&node)
         .bind(&target)
         .bind(&record.kind)
         .bind(&key)
         .bind(text(&record.fields))
+        .bind(&target)
         .bind(&target),
         ChangeAction::Update => sqlx::query(
             "UPDATE inventory_records SET fields = ? WHERE node_uuid = ? AND target_uuid = ? \
@@ -211,7 +216,7 @@ pub(crate) async fn records(
     node: Uuid,
 ) -> Result<Vec<HubRecord>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT target_uuid, record_type, record_key, fields, tenant_uuid \
+        "SELECT target_uuid, record_type, record_key, fields, tenant_uuid, tenant_recorded \
          FROM inventory_records WHERE node_uuid = ? \
          ORDER BY target_uuid, record_type, record_key",
     )
@@ -222,6 +227,7 @@ pub(crate) async fn records(
         .map(|row| {
             let uuid = |text: String| Uuid::parse_str(&text).map_err(decode);
             let tenant: Option<String> = row.try_get(4)?;
+            let recorded: bool = row.try_get(5)?;
             Ok(HubRecord {
                 target: uuid(row.try_get(0)?)?,
                 record: InventoryRecord {
@@ -229,7 +235,11 @@ pub(crate) async fn records(
                     key: fields(&row.try_get::<String, _>(2)?).map_err(decode)?,
                     fields: fields(&row.try_get::<String, _>(3)?).map_err(decode)?,
                 },
-                tenant: tenant.map(uuid).transpose()?,
+                tenant: if recorded {
+                    Owner::Tenant(tenant.map(uuid).transpose()?)
+                } else {
+                    Owner::Nobody
+                },
             })
         })
         .collect()

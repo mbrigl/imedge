@@ -30,6 +30,32 @@ pub struct HubConfig {
     /// (API-hub-node-protocol); without the section, the hub accepts none.
     #[serde(default, rename = "hub-link")]
     pub hub_link: Option<HubLinkSection>,
+    /// The REST interface (API-versioned-rest-management); absent, the hub serves none.
+    #[serde(default)]
+    pub rest: Option<RestSection>,
+}
+
+/// The settings of the REST interface (SEC-rest-over-tls-in-hub): HTTPS where it names a
+/// certificate and a key, plain HTTP on a loopback address alone otherwise.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestSection {
+    /// The address and port it listens on, such as `[::]:8443`.
+    pub listen: std::net::SocketAddr,
+    /// The file of the server's certificate, with the certificates between it and its CA, a PEM
+    /// document.
+    #[serde(default)]
+    pub certificate: Option<PathBuf>,
+    /// The file of the certificate's key, readable by the hub alone.
+    #[serde(default)]
+    pub key: Option<PathBuf>,
+}
+
+impl RestSection {
+    /// The files of the certificate and its key, where the section names both.
+    pub fn tls(&self) -> Option<(&Path, &Path)> {
+        self.certificate.as_deref().zip(self.key.as_deref())
+    }
 }
 
 /// Where the hub keeps its key and certificates for the hub link, by default.
@@ -116,6 +142,21 @@ pub enum ConfigError {
          of the role hub, and imedge one of the role edge"
     )]
     AllInOneRole { path: PathBuf },
+    #[error(
+        "{path}: [rest] listen = \"{listen}\" is no loopback address, and [rest] names no \
+         certificate and key; the hub serves plain HTTP on a loopback address alone \
+         (SEC-rest-over-tls-in-hub §5): name [rest] certificate and key, or listen on a loopback \
+         address"
+    )]
+    RestPlainBeyondLoopback {
+        path: PathBuf,
+        listen: std::net::SocketAddr,
+    },
+    #[error(
+        "{path}: [rest] names a certificate or a key without the other; TLS needs both \
+         (SEC-rest-over-tls-in-hub §6)"
+    )]
+    RestHalfTls { path: PathBuf },
 }
 
 impl HubConfig {
@@ -136,10 +177,22 @@ impl HubConfig {
         })?;
         let path = path.to_owned();
         match config.node.role {
-            NodeRole::Hub => Ok(config),
-            NodeRole::Edge => Err(ConfigError::EdgeRole { path }),
-            NodeRole::AllInOne => Err(ConfigError::AllInOneRole { path }),
+            NodeRole::Hub => {}
+            NodeRole::Edge => return Err(ConfigError::EdgeRole { path }),
+            NodeRole::AllInOne => return Err(ConfigError::AllInOneRole { path }),
         }
+        if let Some(rest) = &config.rest {
+            if rest.certificate.is_some() != rest.key.is_some() {
+                return Err(ConfigError::RestHalfTls { path });
+            }
+            if rest.tls().is_none() && !rest.listen.ip().is_loopback() {
+                return Err(ConfigError::RestPlainBeyondLoopback {
+                    path,
+                    listen: rest.listen,
+                });
+            }
+        }
+        Ok(config)
     }
 
     /// The identity of the hub.
@@ -239,6 +292,64 @@ role = "ROLE"
         let transition = format!("{text}transition-mode = true\n");
         let refused = HubConfig::parse(&transition, Path::new("hub.toml")).unwrap_err();
         assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
+    }
+
+    fn rest(section: &str) -> Result<HubConfig, ConfigError> {
+        let text = format!("{}[rest]\n{section}", MINIMAL.replace("ROLE", "hub"));
+        HubConfig::parse(&text, Path::new("hub.toml"))
+    }
+
+    // Plain HTTP is served on a loopback address, of either family, alone; any other address
+    // needs a certificate and a key, and the refusal names the setting.
+    // Verifies: SEC-rest-over-tls-in-hub
+    #[test]
+    fn plain_http_beyond_the_loopback_is_refused_naming_the_setting() {
+        for loopback in ["127.0.0.1:8080", "127.1.2.3:8080", "[::1]:8080"] {
+            let config = rest(&format!("listen = \"{loopback}\"\n")).unwrap();
+            assert!(config.rest.unwrap().tls().is_none(), "{loopback}");
+        }
+        for beyond in ["0.0.0.0:8080", "[::]:8080", "192.0.2.7:8080"] {
+            let refused = rest(&format!("listen = \"{beyond}\"\n")).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::RestPlainBeyondLoopback { .. }),
+                "{beyond}: {refused:?}"
+            );
+            let message = refused.to_string();
+            assert!(
+                message.contains(&format!("[rest] listen = \"{beyond}\""))
+                    && message.contains("certificate and key"),
+                "{message}"
+            );
+        }
+        let tls = rest(
+            "listen = \"[::]:8443\"\ncertificate = \"/etc/imedge-hub/rest.pem\"\n\
+             key = \"/etc/imedge-hub/rest.key\"\n",
+        )
+        .unwrap()
+        .rest
+        .unwrap();
+        assert_eq!(
+            tls.tls(),
+            Some((
+                Path::new("/etc/imedge-hub/rest.pem"),
+                Path::new("/etc/imedge-hub/rest.key")
+            ))
+        );
+    }
+
+    // Verifies: SEC-rest-over-tls-in-hub
+    #[test]
+    fn a_certificate_without_its_key_is_refused() {
+        for half in [
+            "certificate = \"/etc/imedge-hub/rest.pem\"\n",
+            "key = \"/etc/imedge-hub/rest.key\"\n",
+        ] {
+            let refused = rest(&format!("listen = \"127.0.0.1:8443\"\n{half}")).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::RestHalfTls { .. }),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]

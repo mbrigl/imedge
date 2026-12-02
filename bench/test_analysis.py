@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -897,13 +898,38 @@ class RustNode(unittest.TestCase):
         self.assertEqual(written["aborted"], "TimeoutError: timed out")
 
 
-# The report of imedge-hub-load for the load of Q-6, as a run of it wrote one, trimmed.
+# The recorded window of 2026-12-01 (boot 52c51372), trimmed from its reports: the PHP node's
+# ingest alone (`--only ingest`, 23:14:34) and the Rust hub at 4ca4748 (23:14:50), back to back.
+# RECORDED_LOAD is the `load` of the hub's report: its `lag_by_second` (600 samples), its `usage`,
+# and 99 of its 100 positions are left out; every value kept is as the run wrote it.
+RECORDED_BOOT = {"boot_id": "52c51372-dd46-4c93-bfa6-b5eef5358815",
+                 "kernel": "6.1.0-recorded.x86_64"}
 RECORDED_LOAD = {
-    "nodes": 100, "rate": 1000.0, "pushed": 600000, "seconds": 600.0, "lag_max_s": 1.21,
-    "lag_max_node": "0b5e4f2a-0000-4000-8000-000000000001", "drained_below_s": 2.0,
-    "drain_s": 0.05, "unconfirmed": [],
-    "positions": [{"node": "0b5e4f2a-0000-4000-8000-000000000001",
-                   "stored": "1764633600000-3", "newest": "1764633600000-3"}],
+    "nodes": 100, "rate": 1000.0, "pushed": 600000, "seconds": 600.001946704, "lag_max_s": 0.107,
+    "lag_max_node": "fdf3f8ba-d181-54f0-9e3a-318c37771aa8", "drained_below_s": 2.0,
+    "drain_s": 5.805e-06, "unconfirmed": [],
+    "positions": [{"newest": "1796167499258-0", "node": "074871b5-0738-5fbd-8c50-0e1a2e8d0a39",
+                   "stored": "1796167499258-0"}],
+}
+RECORDED_HUB = {
+    "started": "2026-12-01T23:14:50+00:00", "node": "hub", "hardware": RECORDED_BOOT,
+    "settings": {"writer": {"journal_mode": "wal", "synchronous": "FULL"}},
+    "figures": {"central_db_changes_per_s": {
+        "value": 37595.31159636379, "limited_by": "cpu",
+        "evidence": "200000 of a backlog of 200000 changes of one node over the hub link stored "
+                    "in 5.3 s from the hub's first read to its read from the last change, "
+                    "position 1796166893600-200000 confirmed by the hub; imedge-hub-4ca4748 "
+                    "used 90% of a core"}},
+    "measured": ["central_db_changes_per_s"], "other_load_max_cores": 0.09726724107086057,
+}
+RECORDED_PHP = {
+    "started": "2026-12-01T23:14:34+00:00", "hardware": RECORDED_BOOT,
+    "figures": {"central_db_changes_per_s": {
+        "value": 21520.272684692405, "limited_by": "not saturated",
+        "evidence": "188867 of a backlog of 200000 changes in the ingest stream applied in 8.8 s "
+                    "after the push; no resource reached its threshold; the inventory streamer "
+                    "applies one statement per change in a single process"}},
+    "measured": ["central_db_changes_per_s"], "other_load_max_cores": 0.15249999689197377,
 }
 
 
@@ -962,6 +988,80 @@ class RustHub(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("Rust run aborted: RuntimeError: the sources failed; the comparison "
                       "decides nothing.", text)
+
+    def test_the_recorded_window_meets_the_baseline(self):
+        hub = dict(RECORDED_HUB, scale=analysis.hub_scale(RECORDED_LOAD))
+        status, text = RustNode.versus(self, RECORDED_PHP, hub)
+        self.assertEqual(status, 0, text)
+        self.assertIn("| central_db_changes_per_s | 21,520.3 | 37,595.3 | 1.75 | not saturated "
+                      "/ cpu | met |", text)
+        self.assertIn("same boot: True", text)
+        self.assertIn("scale of Q-6: held; 100 nodes pushed 600000 changes in 600.0 s", text)
+
+    def test_a_hub_not_as_it_ships_or_short_of_the_scale_decides_nothing(self):
+        php = self.php_report(1.0)
+        for writer in (None, {"journal_mode": "wal", "synchronous": "NORMAL"}):
+            report = self.hub_report(2.0)
+            report["settings"]["writer"] = writer
+            status, text = RustNode.versus(self, php, report)
+            self.assertEqual(status, 1, writer)
+            self.assertIn("not synchronous=FULL as it ships", text)
+        report = self.hub_report(2.0)
+        del report["settings"]
+        self.assertEqual(RustNode.versus(self, php, report)[0], 1)
+        for scale in ({"held": False, "evidence": "e"}, None):
+            report = self.hub_report(2.0)
+            report["scale"] = scale
+            status, text = RustNode.versus(self, php, report)
+            self.assertEqual(status, 1, scale)
+            self.assertIn("scale of Q-6: NOT held", text)
+
+    def test_a_second_report_of_the_php_node_decides_nothing(self):
+        status, text = RustNode.versus(self, self.php_report(1.0),
+                                       dict(self.php_report(2.0), node="php"))
+        self.assertEqual(status, 1)
+        self.assertIn("not of a Rust run", text)
+
+    def test_a_load_smaller_than_that_of_q6_holds_nothing(self):
+        for change, why in ((dict(nodes=3), "3 nodes, fewer than 100"),
+                            (dict(nodes=None), "fewer than 100"),
+                            (dict(seconds=10.0), "less than 600 s"),
+                            (dict(seconds=None), "less than 600 s"),
+                            (dict(pushed=300000), "fewer than 1,000 changes/s over 600 s"),
+                            (dict(pushed=None), "fewer than 1,000 changes/s")):
+            scale = analysis.hub_scale(dict(RECORDED_LOAD, **change))
+            self.assertFalse(scale["held"], change)
+            self.assertIn(why, scale["evidence"])
+        self.assertTrue(analysis.hub_scale(dict(RECORDED_LOAD, nodes=100, seconds=600.0,
+                                                pushed=600000))["held"], "the bounds hold")
+
+    def test_the_report_names_how_the_hub_binary_is_linked(self):
+        def elf(segments):
+            # A little-endian ELF64 header, its program headers at 64, then the interpreter.
+            header = bytearray(64)
+            header[:6] = b"\x7fELF\x02\x01"
+            struct.pack_into("<Q", header, 0x20, 64)
+            struct.pack_into("<HH", header, 0x36, 56, len(segments))
+            table = bytearray()
+            loader = b"/lib/ld-musl-x86_64.so.1\0"
+            for kind in segments:
+                entry = bytearray(56)
+                struct.pack_into("<IIQ", entry, 0, kind, 4, 64 + 56 * len(segments))
+                struct.pack_into("<Q", entry, 32, len(loader))
+                table += entry
+            return bytes(header + table + loader)
+
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, "imedge-hub")
+            for segments, build in (([6, 1], "static"),
+                                    ([6, 3, 1], "dynamic, /lib/ld-musl-x86_64.so.1")):
+                with open(path, "wb") as handle:
+                    handle.write(elf(segments))
+                self.assertEqual(baseline.binary_build(path), build)
+            with open(path, "wb") as handle:
+                handle.write(b"#!/bin/sh\n")
+            self.assertIsNone(baseline.binary_build(path))
+            self.assertIsNone(baseline.binary_build(os.path.join(work, "missing")))
 
     def test_the_recorded_load_holds_the_scale(self):
         scale = analysis.hub_scale(RECORDED_LOAD)

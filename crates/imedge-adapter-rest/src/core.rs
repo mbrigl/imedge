@@ -1,0 +1,449 @@
+//! The generic core (API-versioned-rest-management §17, §19): list, get, create, update, and
+//! delete of every registered resource type, with the role check, the tenant check, the rules of
+//! references, and the validation each derives from the type's description. It speaks to the
+//! management port alone (§1) and knows nothing of HTTP.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
+
+use imedge_app::resources::{Fields, Grant, Owner, ResourceRepository, Stored, Value};
+use serde_json::{Map, Value as Json};
+use uuid::Uuid;
+
+use crate::description::{Binding, Description, FieldKind, Registry, Rule};
+
+/// The page size of a list that names none, and the largest a list takes.
+pub const PAGE_SIZE: usize = 100;
+pub const PAGE_SIZE_LIMIT: usize = 1000;
+
+/// Why the core refused a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The token lacks the role the description names for the operation.
+    Forbidden(String),
+    /// No object the token reaches has the identifier: it does not exist, or it is another
+    /// tenant's. Both answer alike (§17).
+    NotFound,
+    /// The request breaks the description: an unknown field, a value of the wrong type, a missing
+    /// required field, or a broken validation rule.
+    Invalid(String),
+    /// A reference field names no object the token reaches: it does not exist, or it is another
+    /// tenant's. Both answer alike (§17).
+    MissingReference(String),
+    /// The store failed.
+    Store(String),
+}
+
+impl From<io::Error> for Refusal {
+    fn from(error: io::Error) -> Self {
+        Refusal::Store(error.to_string())
+    }
+}
+
+/// A page of a list: the objects of the page, and how many objects the list holds in all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub items: Vec<Json>,
+    pub total: usize,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+/// The core over a registry and the repository that keeps its objects.
+pub struct Core {
+    registry: Registry,
+    repository: Arc<dyn ResourceRepository>,
+}
+
+impl Core {
+    pub fn new(registry: Registry, repository: Arc<dyn ResourceRepository>) -> Core {
+        Core {
+            registry,
+            repository,
+        }
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// The objects of the type `d` the token reaches whose fields match the filters, in pages of
+    /// `limit` from `offset`; the total counts only the objects the token reaches.
+    ///
+    /// # Errors
+    /// A refusal for a token without the role that reads, an unknown filter, or a filter value of
+    /// the wrong type.
+    pub fn list(
+        &self,
+        grant: Grant,
+        d: &Description,
+        query: &[(String, String)],
+    ) -> Result<Page, Refusal> {
+        may(grant, d.read_role, d)?;
+        let mut filters = Vec::new();
+        let mut offset = 0;
+        let mut limit = PAGE_SIZE;
+        for (name, text) in query {
+            match name.as_str() {
+                "offset" => offset = number(name, text, usize::MAX)?,
+                "limit" => limit = number(name, text, PAGE_SIZE_LIMIT)?.max(1),
+                _ if d.filters.contains(&name.as_str()) => {
+                    let kind = d.field(name).map(|f| f.kind).ok_or_else(|| unknown(name))?;
+                    filters.push((name.clone(), from_text(name, kind, text)?));
+                }
+                _ => return Err(unknown(name)),
+            }
+        }
+        let mut owners = BTreeMap::new();
+        let mut reached = Vec::new();
+        for stored in self.repository.list(d.name, &filters)? {
+            if self.reaches(grant, d, &stored, &mut owners)? {
+                reached.push(stored);
+            }
+        }
+        let total = reached.len();
+        let items = reached
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|s| to_json(d, s))
+            .collect();
+        Ok(Page {
+            items,
+            total,
+            offset,
+            limit,
+        })
+    }
+
+    /// The object `id` of the type `d`.
+    ///
+    /// # Errors
+    /// [`Refusal::NotFound`] where the token reaches no such object.
+    pub fn get(&self, grant: Grant, d: &Description, id: &str) -> Result<Json, Refusal> {
+        may(grant, d.read_role, d)?;
+        let stored = self.reached(grant, d, id)?;
+        Ok(to_json(d, &stored))
+    }
+
+    /// Creates an object of the type `d` with the fields of `body`; it takes the token's tenant,
+    /// or, bound through a parent, its parent's.
+    ///
+    /// # Errors
+    /// A refusal for a missing role, a body that breaks the description, or a reference to an
+    /// object the token does not reach; nothing is stored then.
+    pub fn create(&self, grant: Grant, d: &Description, body: &Json) -> Result<Json, Refusal> {
+        may(grant, d.write_role, d)?;
+        let fields = parse(d, body)?;
+        for field in d.fields.iter().filter(|f| f.required) {
+            if !fields.contains_key(field.name) {
+                return Err(Refusal::Invalid(format!(
+                    "the field {} is required",
+                    field.name
+                )));
+            }
+        }
+        self.check_references(grant, d, &fields)?;
+        let owner = match d.binding {
+            Binding::Parent(_) => Owner::Parent,
+            _ => Owner::Tenant(grant.tenant),
+        };
+        let id = self.repository.create(d.name, owner, &fields)?;
+        let stored = self.repository.get(d.name, id)?.ok_or(Refusal::NotFound)?;
+        Ok(to_json(d, &stored))
+    }
+
+    /// Writes the fields `body` names into the object `id`, and only those; the tenant and the
+    /// parent of the object never change.
+    ///
+    /// # Errors
+    /// A refusal as for [`Core::create`], [`Refusal::NotFound`] where the token reaches no such
+    /// object, and [`Refusal::Forbidden`] for a shared object.
+    pub fn update(
+        &self,
+        grant: Grant,
+        d: &Description,
+        id: &str,
+        body: &Json,
+    ) -> Result<Json, Refusal> {
+        may(grant, d.write_role, d)?;
+        let stored = self.reached(grant, d, id)?;
+        if stored.owner == Owner::Shared {
+            return Err(shared(d));
+        }
+        let fields = parse(d, body)?;
+        if let Some(parent) = d.parent_field().filter(|p| fields.contains_key(*p)) {
+            return Err(Refusal::Invalid(format!(
+                "the field {parent} names the parent, which does not change"
+            )));
+        }
+        self.check_references(grant, d, &fields)?;
+        if !self.repository.update(d.name, stored.id, &fields)? {
+            return Err(Refusal::NotFound);
+        }
+        let stored = self
+            .repository
+            .get(d.name, stored.id)?
+            .ok_or(Refusal::NotFound)?;
+        Ok(to_json(d, &stored))
+    }
+
+    /// Deletes the object `id`.
+    ///
+    /// # Errors
+    /// As for [`Core::update`].
+    pub fn delete(&self, grant: Grant, d: &Description, id: &str) -> Result<(), Refusal> {
+        may(grant, d.write_role, d)?;
+        let stored = self.reached(grant, d, id)?;
+        if stored.owner == Owner::Shared {
+            return Err(shared(d));
+        }
+        if self.repository.delete(d.name, stored.id)? {
+            Ok(())
+        } else {
+            Err(Refusal::NotFound)
+        }
+    }
+
+    /// The object `id` of `d` where the token reaches it.
+    fn reached(&self, grant: Grant, d: &Description, id: &str) -> Result<Stored, Refusal> {
+        let id = Uuid::parse_str(id).map_err(|_| Refusal::NotFound)?;
+        let stored = self.repository.get(d.name, id)?.ok_or(Refusal::NotFound)?;
+        if self.reaches(grant, d, &stored, &mut BTreeMap::new())? {
+            Ok(stored)
+        } else {
+            Err(Refusal::NotFound)
+        }
+    }
+
+    /// Whether the token reaches the object: one of its tenant, or a shared one. An object bound
+    /// through a parent is its parent's; `owners` keeps the parents already looked up.
+    fn reaches(
+        &self,
+        grant: Grant,
+        d: &Description,
+        stored: &Stored,
+        owners: &mut BTreeMap<(&'static str, Uuid), Owner>,
+    ) -> Result<bool, Refusal> {
+        Ok(reached_by(grant, self.owner(d, stored, owners)?))
+    }
+
+    /// Whose the object is: its own tenant, shared, or, bound through a parent, its parent's;
+    /// never [`Owner::Parent`].
+    fn owner(
+        &self,
+        d: &Description,
+        stored: &Stored,
+        owners: &mut BTreeMap<(&'static str, Uuid), Owner>,
+    ) -> Result<Owner, Refusal> {
+        let Some(field) = d.parent_field() else {
+            return Ok(match (d.binding, stored.owner) {
+                // Only the bindings that share may hold a shared object, and only a type bound
+                // through a parent follows one.
+                (Binding::OwnTenant, Owner::Shared) | (_, Owner::Parent) => Owner::Nobody,
+                (Binding::Shared, _) => Owner::Shared,
+                (_, owner) => owner,
+            });
+        };
+        // An object whose tenant was never recorded stays no one's, whatever its parent field
+        // names: a target that appears later with that identifier does not take it.
+        if stored.owner != Owner::Parent {
+            return Ok(Owner::Nobody);
+        }
+        let Some(parent) = d.references().find(|r| r.0 == field).map(|r| r.1) else {
+            return Ok(Owner::Nobody);
+        };
+        let Some(Value::Uuid(id)) = stored.fields.get(field) else {
+            return Ok(Owner::Nobody);
+        };
+        if let Some(owner) = owners.get(&(parent, *id)) {
+            return Ok(*owner);
+        }
+        let pd = self.registry.get(parent).ok_or(Refusal::NotFound)?;
+        let owner = match self.repository.get(parent, *id)? {
+            Some(p) => match self.owner(pd, &p, owners)? {
+                // A parent is bound to a tenant: a shared parent gives its children no tenant.
+                Owner::Shared => Owner::Nobody,
+                owner => owner,
+            },
+            None => Owner::Nobody,
+        };
+        owners.insert((parent, *id), owner);
+        Ok(owner)
+    }
+
+    /// Refuses a reference field of `fields` that names no object the token reaches, and a
+    /// parent field that names a shared object, which would give its child no tenant.
+    fn check_references(
+        &self,
+        grant: Grant,
+        d: &Description,
+        fields: &Fields,
+    ) -> Result<(), Refusal> {
+        for (field, kind) in d.references() {
+            let Some(Value::Uuid(id)) = fields.get(field) else {
+                continue;
+            };
+            let rd = self.registry.get(kind).ok_or(Refusal::NotFound)?;
+            let owner = match self.repository.get(kind, *id)? {
+                Some(target) => self.owner(rd, &target, &mut BTreeMap::new())?,
+                None => Owner::Nobody,
+            };
+            let reached = match owner {
+                Owner::Shared if d.parent_field() == Some(field) => false,
+                owner => reached_by(grant, owner),
+            };
+            if !reached {
+                return Err(Refusal::MissingReference(format!(
+                    "the field {field} names no {kind}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether a token of `grant` reaches an object of `owner`: one of its tenant, or a shared one.
+fn reached_by(grant: Grant, owner: Owner) -> bool {
+    match owner {
+        Owner::Tenant(tenant) => tenant == grant.tenant,
+        Owner::Shared => true,
+        Owner::Nobody | Owner::Parent => false,
+    }
+}
+
+fn may(grant: Grant, needed: imedge_app::resources::Role, d: &Description) -> Result<(), Refusal> {
+    if grant.role.holds(needed) {
+        Ok(())
+    } else {
+        Err(Refusal::Forbidden(format!(
+            "the role {} is needed for {}",
+            needed.name(),
+            d.name
+        )))
+    }
+}
+
+fn shared(d: &Description) -> Refusal {
+    Refusal::Forbidden(format!("a shared {} is read-only", d.name))
+}
+
+fn unknown(name: &str) -> Refusal {
+    Refusal::Invalid(format!("{name} is no parameter of this list"))
+}
+
+fn number(name: &str, text: &str, limit: usize) -> Result<usize, Refusal> {
+    text.parse::<usize>()
+        .ok()
+        .filter(|n| *n <= limit)
+        .ok_or_else(|| Refusal::Invalid(format!("{name} takes a number up to {limit}")))
+}
+
+/// The value of a filter, from the text of the query.
+fn from_text(name: &str, kind: FieldKind, text: &str) -> Result<Value, Refusal> {
+    let wrong = || Refusal::Invalid(format!("the filter {name} takes no {text:?}"));
+    Ok(match kind {
+        FieldKind::Text => Value::Text(text.to_owned()),
+        FieldKind::Integer => Value::Integer(text.parse().map_err(|_| wrong())?),
+        FieldKind::Boolean => Value::Boolean(text.parse().map_err(|_| wrong())?),
+        FieldKind::Reference(_) => Value::Uuid(Uuid::parse_str(text).map_err(|_| wrong())?),
+        FieldKind::Object => return Err(wrong()),
+    })
+}
+
+/// The fields of a request's body, checked against the description: each names a field, has its
+/// type, keeps its rule, and a required one is not null.
+fn parse(d: &Description, body: &Json) -> Result<Fields, Refusal> {
+    let Json::Object(map) = body else {
+        return Err(Refusal::Invalid("the body is no object".into()));
+    };
+    let mut fields = Fields::new();
+    for (name, value) in map {
+        let field = d
+            .field(name)
+            .ok_or_else(|| Refusal::Invalid(format!("{name} is no field of {}", d.name)))?;
+        let wrong = || Refusal::Invalid(format!("the field {name} takes no such value"));
+        let value = match (field.kind, value) {
+            (_, Json::Null) if field.required => {
+                return Err(Refusal::Invalid(format!("the field {name} is required")));
+            }
+            (_, Json::Null) => Value::Null,
+            (FieldKind::Text, Json::String(s)) => Value::Text(s.clone()),
+            (FieldKind::Integer, Json::Number(n)) => Value::Integer(n.as_i64().ok_or_else(wrong)?),
+            (FieldKind::Boolean, Json::Bool(b)) => Value::Boolean(*b),
+            (FieldKind::Reference(_), Json::String(s)) => {
+                Value::Uuid(Uuid::parse_str(s).map_err(|_| wrong())?)
+            }
+            (FieldKind::Object, Json::Object(o)) => object(o).ok_or_else(wrong)?,
+            _ => return Err(wrong()),
+        };
+        if let Some(rule) = field.rule
+            && !keeps(rule, &value)
+        {
+            return Err(Refusal::Invalid(format!(
+                "the field {name} breaks its rule"
+            )));
+        }
+        fields.insert(field.name.to_owned(), value);
+    }
+    Ok(fields)
+}
+
+/// Whether a value keeps a rule; null keeps every rule.
+pub(crate) fn keeps(rule: Rule, value: &Value) -> bool {
+    match (rule, value) {
+        (_, Value::Null) => true,
+        (Rule::Length(max), Value::Text(t)) => !t.is_empty() && t.chars().count() <= max,
+        (Rule::Range(min, max), Value::Integer(i)) => (min..=max).contains(i),
+        (Rule::OneOf(texts), Value::Text(t)) => texts.contains(&t.as_str()),
+        _ => false,
+    }
+}
+
+fn object(map: &Map<String, Json>) -> Option<Value> {
+    let mut fields = BTreeMap::new();
+    for (name, value) in map {
+        let value = match value {
+            Json::Null => Value::Null,
+            Json::Bool(b) => Value::Boolean(*b),
+            Json::Number(n) => match n.as_i64() {
+                Some(i) => Value::Integer(i),
+                None => Value::Float(n.as_f64()?),
+            },
+            Json::String(s) => Value::Text(s.clone()),
+            Json::Object(o) => object(o)?,
+            Json::Array(_) => return None,
+        };
+        fields.insert(name.clone(), value);
+    }
+    Some(Value::Object(fields))
+}
+
+/// The object as the interface shows it: its identifier and the fields its description names.
+pub fn to_json(d: &Description, stored: &Stored) -> Json {
+    let mut map = Map::new();
+    map.insert(
+        "id".into(),
+        Json::String(stored.id.hyphenated().to_string()),
+    );
+    for field in &d.fields {
+        let value = stored.fields.get(field.name).map_or(Json::Null, value_json);
+        map.insert(field.name.into(), value);
+    }
+    Json::Object(map)
+}
+
+fn value_json(value: &Value) -> Json {
+    match value {
+        Value::Null => Json::Null,
+        Value::Boolean(b) => Json::Bool(*b),
+        Value::Integer(i) => Json::from(*i),
+        Value::Float(f) => serde_json::Number::from_f64(*f).map_or(Json::Null, Json::Number),
+        Value::Text(t) => Json::String(t.clone()),
+        Value::Uuid(u) => Json::String(u.hyphenated().to_string()),
+        Value::Object(o) => {
+            Json::Object(o.iter().map(|(k, v)| (k.clone(), value_json(v))).collect())
+        }
+    }
+}
