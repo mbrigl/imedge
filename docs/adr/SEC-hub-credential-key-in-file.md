@@ -1,6 +1,6 @@
 # SEC-hub-credential-key-in-file: The hub seals credentials at rest with a key file apart from its database
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the key of the credentials at rest on a hub in SQLite mode, its file, its creation, its rotation, and its backup, and the sealing of credentials in the SQLite adapter
