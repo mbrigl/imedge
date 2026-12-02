@@ -1,6 +1,6 @@
 # API-versioned-rest-management: The management port is offered as a versioned REST interface for every client, Icinga Web 2 included
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-01
 - **Deciders:** Project maintainer
 - **Applies to:** the REST adapter and the management port

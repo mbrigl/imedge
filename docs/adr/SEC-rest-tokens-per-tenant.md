@@ -1,6 +1,6 @@
 # SEC-rest-tokens-per-tenant: REST clients authenticate with API tokens bound to one tenant
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-18
 - **Deciders:** Project maintainer
 - **Applies to:** the REST adapter, its authentication, and the storage of API tokens on the hub
