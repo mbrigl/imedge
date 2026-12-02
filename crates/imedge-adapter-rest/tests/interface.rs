@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use common::{Seed, TENANT_A, TENANT_B, TENANTS, World, body, paths, registries, token};
 use imedge_adapter_rest::core::Core;
-use imedge_adapter_rest::description::Binding;
+use imedge_adapter_rest::description::{Binding, is_set};
 use imedge_adapter_rest::http::{Route, route_of, routes};
 use imedge_adapter_rest::openapi::{document, schema_name};
 use imedge_app::resources::{Owner, Role, Value};
@@ -123,9 +123,13 @@ const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 async fn the_routes_are_exactly_those_the_core_derives() {
     for (registry, r) in registries() {
         let world = World::new(r.clone());
-        let derived: BTreeSet<Route> = routes(&Core::new(r.clone(), world.memory.clone()))
-            .into_iter()
-            .collect();
+        let derived: BTreeSet<Route> = routes(&Core::new(
+            r.clone(),
+            world.memory.clone(),
+            world.distributed.clone(),
+        ))
+        .into_iter()
+        .collect();
         let mut served = BTreeSet::new();
         let mut probed: Vec<String> = vec!["/api/v1/openapi.json".into()];
         // Children before their parents, so that the delete of a parent leaves no child unreached.
@@ -201,7 +205,12 @@ async fn the_routes_are_exactly_those_the_core_derives() {
 async fn a_read_only_type_refuses_writes_and_the_document_offers_none() {
     let world = World::new(imedge_adapter_rest::hub::registry());
     let doc = document(&world.registry);
-    for d in world.registry.types() {
+    let read_only = world
+        .registry
+        .types()
+        .iter()
+        .filter(|d| !d.operations.iter().any(|o| o.writes()));
+    for d in read_only {
         let (collection, item) = paths(d, world.id(d.name, Seed::Tenant(None)));
         let before = world.memory.snapshot();
         for (method, path) in [
@@ -237,7 +246,7 @@ async fn a_read_only_type_refuses_writes_and_the_document_offers_none() {
 }
 
 // The document describes each type's fields, filters, and operations as its description names
-// them.
+// them; a write-only field it marks so, and an object as read holds none, only whether it is set.
 // Verifies: API-versioned-rest-management
 #[test]
 fn the_document_describes_each_type_as_its_description_names_it() {
@@ -251,9 +260,21 @@ fn the_document_describes_each_type_as_its_description_names_it() {
                 .keys()
                 .map(String::as_str)
                 .collect();
-            let mut fields: BTreeSet<&str> = d.fields.iter().map(|f| f.name).collect();
+            let set: Vec<String> = d.write_only_fields().map(is_set).collect();
+            let mut fields: BTreeSet<&str> = d
+                .fields
+                .iter()
+                .map(|f| f.name)
+                .filter(|f| !d.write_only(f))
+                .chain(set.iter().map(String::as_str))
+                .collect();
             fields.insert("id");
             assert_eq!(properties, fields, "{registry} {}", d.name);
+            let written = &doc["components"]["schemas"][format!("{}Write", schema_name(d))];
+            for f in &d.fields {
+                let write_only = written["properties"][f.name]["writeOnly"] == true;
+                assert_eq!(write_only, d.write_only(f.name), "{registry} {}", f.name);
+            }
             let mut offered = BTreeSet::new();
             for (path, item) in doc["paths"].as_object().unwrap() {
                 for (method, operation) in item.as_object().unwrap() {

@@ -328,6 +328,12 @@ pub trait InventoryRepository: Send + Sync {
     /// exist yet, readable by the hub's user alone; writes that run meanwhile go on.
     fn back_up(&self, into: &Path) -> io::Result<()>;
 
+    /// The id of the key that the secrets of the credentials in a copy of the inventory need
+    /// (SEC-hub-credential-key-in-file §12); none for a store that seals no credentials.
+    fn credential_key_id(&self) -> Option<String> {
+        None
+    }
+
     /// How far the hub wrote the change stream of the node `node`, and the error that stopped
     /// it; none for a node the hub does not know. It reads what the last write committed. A store
     /// that keeps no streams refuses it.

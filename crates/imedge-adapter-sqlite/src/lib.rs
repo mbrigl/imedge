@@ -12,10 +12,17 @@
 //! [`InventoryRepository`]. The change streams of the nodes are written on the writing
 //! connection, each batch in one transaction with the position and error of every node it names
 //! (§5, §18), and their state is read there too, so that it is what the last commit left.
+//!
+//! The store seals each secret of a credential with the key of the credentials, a file apart from
+//! the database in the state directory (§11, SEC-hub-credential-key-in-file); it refuses to open
+//! a database whose key it does not find.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod resources;
+mod seal;
 mod streams;
+
+pub use seal::{KEY_DIRECTORY, KEY_FILE, KeyId, NEXT_KEY_FILE};
 
 use std::borrow::Cow;
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
@@ -27,7 +34,7 @@ use std::time::Duration;
 use imedge_app::ports::{
     HubRecord, InventoryRepository, NodeEntries, NodeRegistered, StreamState, TenantDeleted,
 };
-use imedge_app::resources::{ResourceRepository, Stored, Value};
+use imedge_app::resources::{Fields, Owner, ResourceRepository, Stored, Value, conflict};
 use imedge_domain::NodeIdentity;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::sqlite::{
@@ -77,6 +84,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "records by identifier",
         include_str!("migrations/0003_records_by_identifier.sql"),
     ),
+    (
+        4,
+        "credentials sealed and shared defaults",
+        include_str!("migrations/0004_credentials_sealed_and_shared_defaults.sql"),
+    ),
+    (
+        5,
+        "names unique per tenant",
+        include_str!("migrations/0005_names_unique_per_tenant.sql"),
+    ),
 ];
 
 /// The version of the schema the project's migrations bring a database to.
@@ -87,6 +104,8 @@ pub fn schema_version() -> i64 {
 /// The central inventory in an SQLite database file.
 pub struct SqliteInventory {
     path: PathBuf,
+    directory: PathBuf,
+    key: seal::CredentialKey,
     runtime: Runtime,
     writer: SqlitePool,
     readers: SqlitePool,
@@ -123,10 +142,14 @@ impl std::fmt::Display for WriterSettings {
 impl SqliteInventory {
     /// Opens the database in the state directory `directory`, creating the directory and the
     /// database where they do not exist, and brings its schema up to the project's migrations.
+    /// It reads the key of the credentials from `keys/credential.key` there, creating it where the
+    /// database expects none, and finishes a rotation of the key that broke off.
     ///
     /// # Errors
     /// When another hub holds the database, which the error names, or the database cannot be
-    /// opened, created, or migrated.
+    /// opened, created, or migrated; when the key is missing while the database expects one, does
+    /// not open the database's key check, or is open to others; the error names the key file and
+    /// the key id the database expects.
     pub fn open(directory: &Path) -> io::Result<Self> {
         DirBuilder::new()
             .recursive(true)
@@ -160,8 +183,15 @@ impl SqliteInventory {
                 Ok::<_, sqlx::Error>((writer, readers))
             })
             .map_err(|e| failed(&path, e))?;
+        let owner = hub_user(directory)?;
+        let key = runtime.block_on(async {
+            let mut connection = writer.acquire().await.map_err(|e| failed(&path, e))?;
+            seal::start(directory, owner, &mut connection).await
+        })?;
         Ok(SqliteInventory {
             path,
+            directory: directory.to_owned(),
+            key,
             runtime,
             writer,
             readers,
@@ -236,6 +266,10 @@ impl InventoryRepository for SqliteInventory {
 
     fn back_up(&self, into: &Path) -> io::Result<()> {
         vacuum_into(&self.runtime, &self.readers, &self.path, into)
+    }
+
+    fn credential_key_id(&self) -> Option<String> {
+        Some(self.key.id().to_string())
     }
 
     fn stream_state(&self, node: Uuid) -> io::Result<Option<StreamState>> {
@@ -341,9 +375,178 @@ impl ResourceRepository for SqliteInventory {
     fn get(&self, kind: &str, id: Uuid) -> io::Result<Option<Stored>> {
         self.on_readers(async |c| resources::get(c, kind, id).await)
     }
+
+    fn create(&self, kind: &str, owner: Owner, fields: &Fields) -> io::Result<Uuid> {
+        self.on_writer_writing(async |c| resources::create(c, &self.key, kind, owner, fields).await)
+    }
+
+    fn update(&self, kind: &str, id: Uuid, fields: &Fields) -> io::Result<bool> {
+        self.on_writer_writing(async |c| resources::update(c, &self.key, kind, id, fields).await)
+    }
+
+    fn delete(&self, kind: &str, id: Uuid) -> io::Result<bool> {
+        self.on_writer_writing(async |c| resources::delete(c, kind, id).await)
+    }
+
+    /// Runs `work` in one transaction of the one writing connection, whose reads see what `work`
+    /// wrote; it commits where `work` returns true and rolls back otherwise.
+    fn write(
+        &self,
+        work: &mut dyn FnMut(&dyn ResourceRepository) -> io::Result<bool>,
+    ) -> io::Result<()> {
+        let transaction = self
+            .runtime
+            .block_on(self.writer.begin())
+            .map_err(|e| failed(&self.path, e))?;
+        let writing = Writing {
+            store: self,
+            transaction: std::sync::Mutex::new(transaction),
+        };
+        let done = work(&writing);
+        let transaction = writing
+            .transaction
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match done {
+            Ok(true) => self
+                .runtime
+                .block_on(transaction.commit())
+                .map_err(|e| written_error(&self.path, e)),
+            other => {
+                let _ = self.runtime.block_on(transaction.rollback());
+                other.map(|_| ())
+            }
+        }
+    }
+}
+
+/// The store as a write sees it: each read and write runs in the write's one transaction.
+struct Writing<'a> {
+    store: &'a SqliteInventory,
+    transaction: std::sync::Mutex<sqlx::Transaction<'static, sqlx::Sqlite>>,
+}
+
+impl Writing<'_> {
+    fn run<T>(
+        &self,
+        f: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> Result<T, sqlx::Error>,
+    ) -> io::Result<T> {
+        let mut transaction = self
+            .transaction
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.store
+            .runtime
+            .block_on(f(&mut transaction))
+            .map_err(|e| written_error(&self.store.path, e))
+    }
+}
+
+impl ResourceRepository for Writing<'_> {
+    fn list(&self, kind: &str, filters: &[(String, Value)]) -> io::Result<Vec<Stored>> {
+        self.run(async |c| resources::list(c, kind, filters).await)
+    }
+
+    fn get(&self, kind: &str, id: Uuid) -> io::Result<Option<Stored>> {
+        self.run(async |c| resources::get(c, kind, id).await)
+    }
+
+    fn create(&self, kind: &str, owner: Owner, fields: &Fields) -> io::Result<Uuid> {
+        let key = &self.store.key;
+        self.run(async |c| resources::create(c, key, kind, owner, fields).await)
+    }
+
+    fn update(&self, kind: &str, id: Uuid, fields: &Fields) -> io::Result<bool> {
+        let key = &self.store.key;
+        self.run(async |c| resources::update(c, key, kind, id, fields).await)
+    }
+
+    fn delete(&self, kind: &str, id: Uuid) -> io::Result<bool> {
+        self.run(async |c| resources::delete(c, kind, id).await)
+    }
+
+    /// A write within a write joins its transaction.
+    fn write(
+        &self,
+        work: &mut dyn FnMut(&dyn ResourceRepository) -> io::Result<bool>,
+    ) -> io::Result<()> {
+        work(self).map(|_| ())
+    }
+}
+
+/// The message with which the triggers of migration 5 refuse a lifecycle or an environment of a
+/// tenant that takes the name of a shared one.
+const SHARED_NAME: &str = "a shared object holds that name";
+
+/// The error of a write: a conflict where another object of the tenant or a shared one holds the
+/// name, or other objects still name the object; the store's failure otherwise. A conflict names
+/// no value.
+fn written_error(path: &Path, error: sqlx::Error) -> io::Error {
+    if let sqlx::Error::Database(e) = &error {
+        if e.is_unique_violation() {
+            return conflict("another object of its owner holds that name");
+        }
+        if e.message() == SHARED_NAME {
+            return conflict(SHARED_NAME);
+        }
+        if e.is_foreign_key_violation() {
+            return conflict("other objects still name the object");
+        }
+    }
+    failed(path, error)
 }
 
 impl SqliteInventory {
+    /// The secrets of the credential `id`, opened with the key of the credentials, by the names
+    /// of their fields; none where no such credential exists.
+    ///
+    /// # Errors
+    /// When the database cannot be read, or a secret does not open with the key.
+    pub fn credential_secrets(
+        &self,
+        id: Uuid,
+    ) -> io::Result<Option<std::collections::BTreeMap<String, zeroize::Zeroizing<String>>>> {
+        self.on_writer(async |c| resources::credential_secrets(c, &self.key, id).await)
+    }
+
+    /// The id of the key of the credentials.
+    pub fn credential_key(&self) -> KeyId {
+        self.key.id()
+    }
+
+    /// Replaces the key of the credentials (SEC-hub-credential-key-in-file §13): writes a new key
+    /// to `keys/credential.key.next`, seals every secret and the key check anew in one
+    /// transaction, and renames the new file over the old one. The store holds the hub's lock, so
+    /// no hub runs meanwhile. Returns the old and the new key id.
+    ///
+    /// # Errors
+    /// When the new key cannot be written, a secret does not open, or the transaction fails; the
+    /// old key stays then.
+    pub fn rotate_credential_key(self) -> io::Result<(KeyId, KeyId)> {
+        self.runtime.block_on(async {
+            let mut connection = self
+                .writer
+                .acquire()
+                .await
+                .map_err(|e| failed(&self.path, e))?;
+            let owner = hub_user(&self.directory)?;
+            seal::rotate(&self.directory, owner, &self.key, &mut connection).await
+        })
+    }
+
+    /// Runs `f`, which writes, on the writing connection.
+    fn on_writer_writing<T>(
+        &self,
+        f: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> Result<T, sqlx::Error>,
+    ) -> io::Result<T> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.writer.acquire().await?;
+                f(&mut connection).await
+            })
+            .map_err(|e| written_error(&self.path, e))
+    }
+
     /// Runs `f` on a reading connection.
     fn on_readers<T>(
         &self,
@@ -392,10 +595,13 @@ impl Drop for SqliteInventory {
 /// a path in the operator's directory, where another writer could swap in a link. The state
 /// directory needs room for a second copy of the database meanwhile.
 ///
+/// Returns the id of the key that the secrets of the credentials in the copy need, none where
+/// the database holds no key check (SEC-hub-credential-key-in-file §12). It never copies the key.
+///
 /// # Errors
 /// When the directory holds no database, a hub holds the database, `into` exists, or the copy
 /// fails.
-pub fn back_up_stopped(directory: &Path, into: &Path) -> io::Result<()> {
+pub fn back_up_stopped(directory: &Path, into: &Path) -> io::Result<Option<String>> {
     let path = directory.join(DATABASE);
     // Before the lock: a directory without a database gets no lock file, which root would own.
     if !path.is_file() {
@@ -420,8 +626,16 @@ pub fn back_up_stopped(directory: &Path, into: &Path) -> io::Result<()> {
     let staged = directory.join(STAGING);
     // A copy that a backup which broke off left behind goes first; the lock keeps out any other.
     let _ = std::fs::remove_file(&staged);
-    let copied =
-        vacuum_into(&runtime, &pool, &path, &staged).and_then(|()| copy_out(&staged, into));
+    let copied = vacuum_into(&runtime, &pool, &path, &staged)
+        .and_then(|()| copy_out(&staged, into))
+        .and_then(|()| {
+            runtime
+                .block_on(async {
+                    let mut connection = pool.acquire().await?;
+                    seal::checked_id(&mut connection).await
+                })
+                .map_err(|e| failed(&path, e))
+        });
     runtime.block_on(pool.close());
     let _ = std::fs::remove_file(&staged);
     copied
@@ -520,8 +734,16 @@ fn open_lock(directory: &Path, lock_path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// The owner a new lock file created by the user `creator` must take: the owner `directory` of
-/// the state directory where root created it in a directory of another user, none otherwise.
+/// The hub's user and group: those that own the state directory `directory`.
+fn hub_user(directory: &Path) -> io::Result<(u32, u32)> {
+    let metadata =
+        std::fs::metadata(directory).map_err(|e| context(e, directory, "cannot read"))?;
+    Ok((metadata.uid(), metadata.gid()))
+}
+
+/// The owner a new file or directory created by the user `creator` must take: the owner
+/// `directory` of the state directory where root created it in a directory of another user, none
+/// otherwise.
 fn lock_owner(creator: u32, directory: (u32, u32)) -> Option<(u32, u32)> {
     (creator == 0 && directory.0 != 0).then_some(directory)
 }
@@ -550,7 +772,11 @@ fn runtime() -> io::Result<Runtime> {
 }
 
 fn migrator() -> Migrator {
-    let migrations: Vec<Migration> = MIGRATIONS
+    migrator_of(MIGRATIONS)
+}
+
+fn migrator_of(migrations: &'static [(i64, &str, &str)]) -> Migrator {
+    let migrations: Vec<Migration> = migrations
         .iter()
         .map(|(version, description, sql)| {
             Migration::new(
@@ -578,7 +804,88 @@ fn context(error: io::Error, path: &Path, what: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::lock_owner;
+    use sqlx::{ConnectOptions, Row};
+
+    use super::{MIGRATIONS, lock_owner, migrator, migrator_of, runtime};
+
+    /// The rows a database of version 4 holds before migration 5: credentials, lifecycles, and
+    /// environments, and the targets, discovery rules, and candidates that name them.
+    const VERSION_4_ROWS: &str = "
+        INSERT INTO credentials (uuid, name, snmp_version, security_level, user_name, auth_key)
+          VALUES ('c1', 'core', '3', 'authNoPriv', 'monitor', x'0102');
+        INSERT INTO lifecycles (uuid, tenant_uuid, name, configurable, enabled, alarming,
+          monitoring, discovery) VALUES ('l1', 't1', 'Burn-in', 1, 1, 0, 1, 0);
+        INSERT INTO environments (uuid, tenant_uuid, name, configurable, enabled)
+          VALUES ('e1', 't1', 'Staging', 1, 1);
+        INSERT INTO targets (uuid, credential_uuid, lifecycle_uuid, environment_uuid, address,
+          port) VALUES ('g1', 'c1', 'l1', 'e1', '192.0.2.7', 161);
+        INSERT INTO discovery_rules (uuid, credential_uuid, name, implementation, settings)
+          VALUES ('r1', 'c1', 'sweep', 'range', '{}');
+        INSERT INTO discovery_candidates (uuid, rule_uuid, node_uuid, credential_uuid, address,
+          port, state) VALUES ('d1', 'r1', 'n1', 'c1', '192.0.2.8', 161, 'new');";
+
+    // Migration 5 makes the three tables anew with checked foreign keys, in its transaction: every
+    // row of them and of the tables that name them stays, each reference holds, a foreign key
+    // still refuses a missing parent, and a name is unique per tenant.
+    // Verifies: DAT-central-store-own-schema, API-versioned-rest-management
+    #[test]
+    fn migration_5_keeps_every_row_and_reference() {
+        runtime().unwrap().block_on(async {
+            let mut c = sqlx::sqlite::SqliteConnectOptions::new()
+                .in_memory(true)
+                .foreign_keys(true)
+                .connect()
+                .await
+                .unwrap();
+            migrator_of(&MIGRATIONS[..4]).run(&mut c).await.unwrap();
+            sqlx::raw_sql(VERSION_4_ROWS).execute(&mut c).await.unwrap();
+            migrator().run(&mut c).await.unwrap();
+            let count = async |c: &mut sqlx::SqliteConnection, sql: &'static str| -> i64 {
+                sqlx::query(sql).fetch_one(c).await.unwrap().get(0)
+            };
+            assert_eq!(
+                count(&mut c, "SELECT count(*) FROM pragma_foreign_key_check").await,
+                0
+            );
+            for (table, rows) in [
+                ("credentials", 1),
+                ("lifecycles", 6),
+                ("environments", 4),
+                ("targets", 1),
+                ("discovery_rules", 1),
+                ("discovery_candidates", 1),
+            ] {
+                let n: i64 =
+                    sqlx::query(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                        .fetch_one(&mut c)
+                        .await
+                        .unwrap()
+                        .get(0);
+                assert_eq!(n, rows, "{table}");
+            }
+            let shared = "SELECT count(*) FROM lifecycles WHERE shared = 1";
+            assert_eq!(count(&mut c, shared).await, 5);
+            let key = "SELECT count(*) FROM credentials WHERE auth_key = x'0102'";
+            assert_eq!(count(&mut c, key).await, 1);
+            let orphan = sqlx::query(
+                "INSERT INTO targets (uuid, credential_uuid, lifecycle_uuid, environment_uuid, \
+                 address, port) VALUES ('g2', 'none', 'l1', 'e1', '192.0.2.9', 161)",
+            )
+            .execute(&mut c)
+            .await;
+            assert!(orphan.is_err(), "a target named a missing credential");
+            let parent = sqlx::query("DELETE FROM credentials WHERE uuid = 'c1'")
+                .execute(&mut c)
+                .await;
+            assert!(parent.is_err(), "a named credential was deleted");
+            let other_tenant = "INSERT INTO credentials (uuid, tenant_uuid, name, snmp_version, \
+                 security_level) VALUES ('c2', 't2', 'core', '2c', 'noAuthNoPriv')";
+            sqlx::query(other_tenant).execute(&mut c).await.unwrap();
+            let same_tenant = "INSERT INTO credentials (uuid, name, snmp_version, \
+                 security_level) VALUES ('c3', 'core', '2c', 'noAuthNoPriv')";
+            assert!(sqlx::query(same_tenant).execute(&mut c).await.is_err());
+        });
+    }
 
     // A lock file that root creates in the state directory of the hub's user goes to that user,
     // so that the hub can open it on its next start; any other creator keeps its own file.

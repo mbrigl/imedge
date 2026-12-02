@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::serve::Listener;
-use imedge_app::resources::{ResourceRepository, TokenAuthority};
+use imedge_app::resources::TokenAuthority;
 pub use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::{TcpListener, TcpStream};
@@ -27,7 +27,6 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use crate::core::Core;
-use crate::description::Registry;
 
 /// How long a client may take for its TLS handshake before the hub closes the connection.
 pub const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
@@ -72,9 +71,9 @@ pub fn tls_config(
     Ok(Arc::new(config))
 }
 
-/// Serves the interface of `registry` over `repository` on `address`, on a thread and a runtime
-/// of its own, authorising each request through `tokens`: over TLS with `tls`, plain HTTP
-/// without. Whether plain HTTP is allowed on the address is the composition's to decide
+/// Serves the interface of `core` on `address`, on a thread and a runtime of its own,
+/// authorising each request through `tokens`: over TLS with `tls`, plain HTTP without. Whether
+/// plain HTTP is allowed on the address is the composition's to decide
 /// (SEC-rest-over-tls-in-hub §4).
 ///
 /// # Errors
@@ -82,8 +81,7 @@ pub fn tls_config(
 pub fn serve(
     address: SocketAddr,
     tls: Option<Arc<ServerConfig>>,
-    registry: Registry,
-    repository: Arc<dyn ResourceRepository>,
+    core: Core,
     tokens: Arc<dyn TokenAuthority>,
 ) -> io::Result<Serving> {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -93,7 +91,7 @@ pub fn serve(
         .build()?;
     let listener = runtime.block_on(TcpListener::bind(address))?;
     let address = listener.local_addr()?;
-    let app = http::router(Core::new(registry, repository), tokens);
+    let app = http::router(core, tokens);
     let (stop, stopped) = oneshot::channel::<()>();
     std::thread::Builder::new()
         .name("imedge-rest".into())

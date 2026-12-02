@@ -60,6 +60,7 @@ enum Command {
     /// Write a consistent copy of the central inventory into a directory, as inventory.db, and
     /// the token file beside it, as api-tokens:
     /// through the running hub over its admin socket, or from the database while no hub runs.
+    /// The copy never holds the key of the credentials; the command prints the key id it needs.
     Backup {
         /// The directory of the copy; it is created where it does not exist.
         directory: PathBuf,
@@ -67,6 +68,23 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Manage the key of the credentials at rest, the file keys/credential.key of the state
+    /// directory.
+    CredentialKey {
+        #[command(subcommand)]
+        action: CredentialKeyAction,
+        /// The configuration file of the hub, which names its state directory and admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum CredentialKeyAction {
+    /// Replace the key that seals the credentials at rest while the hub is stopped: seal every
+    /// secret anew with a new key and delete the old key; print the old and the new key id. A
+    /// backup made before needs the old key, so archive it first where such backups matter.
+    Rotate,
 }
 
 #[derive(Subcommand)]
@@ -113,6 +131,18 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Run { config } => run_hub(&config),
         Command::Backup { directory, config } => back_up(&config, &directory),
+        Command::CredentialKey {
+            action: CredentialKeyAction::Rotate,
+            config,
+        } => {
+            let config = HubConfig::load(&config).map_err(|e| e.to_string())?;
+            let (old, new) = composition::rotate_credential_key(&config)?;
+            println!(
+                "imedge-hub: the key of the credentials was {old} and is {new}; the old key is \
+                 deleted"
+            );
+            Ok(())
+        }
         Command::Stream {
             node,
             clear,
@@ -186,7 +216,7 @@ fn stream(path: &Path, node: uuid::Uuid, clear: bool) -> Result<(), String> {
 
 fn back_up(path: &Path, directory: &Path) -> Result<(), String> {
     let config = HubConfig::load(path).map_err(|e| e.to_string())?;
-    let way = composition::back_up(&config, directory)?;
+    let (way, key) = composition::back_up(&config, directory)?;
     let how = match way {
         composition::BackupWay::ThroughTheHub => "the running hub wrote it",
         composition::BackupWay::WithoutAHub => "no hub runs, so it was copied from the database",
@@ -195,6 +225,13 @@ fn back_up(path: &Path, directory: &Path) -> Result<(), String> {
         "imedge-hub: the backup is {} with the tokens beside it; {how}",
         directory.join(imedge_adapter_sqlite::DATABASE).display()
     );
+    if let Some(key) = key {
+        println!(
+            "imedge-hub: its credentials need the key {key}, which the backup does not hold; \
+             a restore puts back the key file of that key id as keys/{} of the state directory",
+            imedge_adapter_sqlite::KEY_FILE
+        );
+    }
     Ok(())
 }
 

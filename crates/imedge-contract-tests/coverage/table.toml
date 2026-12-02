@@ -44,34 +44,32 @@ table = "system_lifecycle"
 module = "read"
 type = "lifecycle"
 binding = "own-and-shared"
-operations = []
-ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
+operations = ["list", "get", "create", "update", "delete"]
+note = "the five defaults and those of the hub's command are shared, read-only for every token; a token writes its tenant's own"
 
 [[table]]
 table = "system_environment"
 module = "read"
 type = "environment"
 binding = "own-and-shared"
-operations = []
-ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
+operations = ["list", "get", "create", "update", "delete"]
+note = "the three defaults and those of the hub's command are shared, read-only for every token; a token writes its tenant's own"
 
 [[table]]
 table = "snmp_agent"
 module = "both"
 type = "target"
 binding = "own"
-operations = ["list", "get"]
-ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
-note = "writes: the target form and the discovery command"
+operations = ["list", "get", "create", "update", "delete"]
+note = "writes: the target form and the discovery command; the assignment to a node is the target's field node"
 
 [[table]]
 table = "snmp_credential"
 module = "both"
 type = "credential"
 binding = "own"
-operations = []
-ticket = "docs/plan/hub/07-rest-writes-targets-and-credentials.md"
-note = "secrets write-only (§21)"
+operations = ["list", "get", "create", "update", "delete"]
+note = "its secrets write-only (§21): community, auth-key, and priv-key, sealed at rest"
 
 [[table]]
 table = "snmp_target_health"

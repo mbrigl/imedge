@@ -12,7 +12,9 @@
 //!
 //! - `backup` — the hub answers `ok <length>`, followed by the copy's `<length>` bytes; where it
 //!   keeps a token file, a line `file api-tokens <length>` and the file's bytes follow, which the
-//!   command keeps beside the copy;
+//!   command keeps beside the copy; where its store seals credentials, a line `key <key id>`
+//!   closes the answer, the id of the key the copy's credentials need, which the backup never
+//!   carries (SEC-hub-credential-key-in-file §12);
 //! - `stream <node UUID>` — the hub answers `ok <position>` while the node's change stream
 //!   flows, and `ok <position> stopped <error>` once an error stopped it, the position that of
 //!   the last entry the hub wrote, `<milliseconds>-<sequence>`;
@@ -268,6 +270,9 @@ fn send_backup(
                 writeln!(writer, "file {TOKEN_FILE} {}", contents.len())?;
                 writer.write_all(&contents)?;
             }
+            if let Some(id) = repository.credential_key_id() {
+                writeln!(writer, "key {id}")?;
+            }
             Ok(())
         }),
         Err(e) => writeln!(writer, "error {}", one_line(&e.to_string())),
@@ -299,12 +304,13 @@ impl std::error::Error for RequestError {}
 /// Asks the hub at `socket` for a backup and keeps the copy in the new file `into`, with
 /// [`COPY_MODE`]. The copy is written beside it first, into a file named for this run, and renamed
 /// once complete, so `into` holds a whole copy or nothing. A command that dies leaves that file
-/// behind, and it blocks no later run.
+/// behind, and it blocks no later run. Returns the id of the key the copy's credentials need,
+/// where the hub names one.
 ///
 /// # Errors
 /// [`RequestError::NoHub`] when no hub answers at the socket; [`RequestError::Failed`] when
 /// `into` exists, the hub refuses, or the copy breaks off.
-pub fn request_backup(socket: &Path, into: &Path) -> Result<(), RequestError> {
+pub fn request_backup(socket: &Path, into: &Path) -> Result<Option<String>, RequestError> {
     let failed = RequestError::Failed;
     if into.exists() {
         return Err(failed(io::Error::new(
@@ -348,15 +354,20 @@ pub fn request_backup(socket: &Path, into: &Path) -> Result<(), RequestError> {
     receive_files(&mut reader, into).map_err(failed)
 }
 
-/// Receives the further files of a backup, each into a new file of its name beside `into`, until
-/// the hub closes the connection. Only the token file is such a file.
-fn receive_files(reader: &mut impl Read, into: &Path) -> io::Result<()> {
+/// Receives the further files of a backup, each into a new file of its name beside `into`, and
+/// the key id, until the hub closes the connection. Only the token file is such a file.
+fn receive_files(reader: &mut impl Read, into: &Path) -> io::Result<Option<String>> {
+    let mut key = None;
     loop {
         let line = match read_line(reader, ANSWER_LIMIT) {
             Ok(line) => line,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(key),
             Err(e) => return Err(e),
         };
+        if let Some(id) = line.strip_prefix("key ") {
+            key = Some(id.to_owned());
+            continue;
+        }
         let mut parts = line.splitn(3, ' ');
         let (Some("file"), Some(TOKEN_FILE), Some(length)) =
             (parts.next(), parts.next(), parts.next())

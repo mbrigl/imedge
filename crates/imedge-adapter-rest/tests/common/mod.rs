@@ -1,7 +1,8 @@
 //! What the tests of the generic core share: a repository in memory, tokens of three tenants, a
-//! registry of the tests' own with a writable type with references, a type bound through a
-//! parent, a shared type, a type of own and shared objects, and one only `admin` reads, and the
-//! objects every registered type gets for each tenant.
+//! registry of the tests' own with a writable type with references, a write-only field, and the
+//! distribution hook, a type bound through a parent, a shared type, a type of own and shared
+//! objects, and one only `admin` reads, the objects every registered type gets for each tenant,
+//! and a point of the distribution that records what reaches it.
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashMap};
@@ -14,10 +15,11 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use imedge_adapter_rest::core::Core;
 use imedge_adapter_rest::description::{
-    Binding, Description, Field, FieldKind, Operation, Registry, Rule,
+    Binding, Description, Extension, Field, FieldKind, Operation, Registry, Requirement, Rule,
 };
 use imedge_app::resources::{
-    Fields, Grant, Owner, ResourceRepository, Role, Stored, TokenAuthority, Value,
+    Change, DistributionPoint, Fields, Grant, Owner, ResourceRepository, Role, Stored,
+    TokenAuthority, Value,
 };
 use serde_json::Value as Json;
 use tower::ServiceExt;
@@ -56,10 +58,12 @@ impl TokenAuthority for Tokens {
     }
 }
 
-/// A repository in memory, by kind.
+/// A repository in memory, by kind. A write holds its own lock, and keeps nothing of a write
+/// that fails or that its work refuses.
 #[derive(Default)]
 pub struct Memory {
     objects: Mutex<HashMap<String, BTreeMap<Uuid, Stored>>>,
+    writer: Mutex<()>,
 }
 
 impl Memory {
@@ -139,6 +143,40 @@ impl ResourceRepository for Memory {
         let mut objects = self.objects.lock().unwrap();
         Ok(objects.get_mut(kind).and_then(|m| m.remove(&id)).is_some())
     }
+
+    fn write(
+        &self,
+        work: &mut dyn FnMut(&dyn ResourceRepository) -> io::Result<bool>,
+    ) -> io::Result<()> {
+        let _writer = self.writer.lock().unwrap();
+        let before = self.objects.lock().unwrap().clone();
+        match work(self) {
+            Ok(true) => Ok(()),
+            kept => {
+                *self.objects.lock().unwrap() = before;
+                kept.map(|_| ())
+            }
+        }
+    }
+}
+
+/// A point of the distribution that records each change that reaches it.
+#[derive(Default)]
+pub struct Distributed {
+    changes: Mutex<Vec<Change>>,
+}
+
+impl Distributed {
+    /// The changes that reached the point, and forgets them.
+    pub fn take(&self) -> Vec<Change> {
+        std::mem::take(&mut self.changes.lock().unwrap())
+    }
+}
+
+impl DistributionPoint for Distributed {
+    fn changed(&self, change: &Change) {
+        self.changes.lock().unwrap().push(change.clone());
+    }
 }
 
 fn field(name: &'static str, kind: FieldKind, required: bool, rule: Option<Rule>) -> Field {
@@ -161,6 +199,13 @@ fn all() -> Vec<Operation> {
     ]
 }
 
+/// The requirement of a widget: a square one has a size and a secret.
+const SQUARE: Requirement = Requirement {
+    when: "shape",
+    is: &["square"],
+    requires: &["size", "secret"],
+};
+
 /// The registry of the core's tests, apart from the hub's.
 pub fn test_descriptions() -> Vec<Description> {
     let own = |name, path, fields, filters| Description {
@@ -173,6 +218,8 @@ pub fn test_descriptions() -> Vec<Description> {
         write_role: Role::Admin,
         operations: all(),
         filters,
+        requirements: Vec::new(),
+        extensions: vec![],
     };
     vec![
         own(
@@ -200,24 +247,29 @@ pub fn test_descriptions() -> Vec<Description> {
                 vec![],
             )
         },
-        own(
-            "widget",
-            "widgets",
-            vec![
-                field("name", FieldKind::Text, true, Some(Rule::Length(20))),
-                field("size", FieldKind::Integer, false, Some(Rule::Range(0, 100))),
-                field(
-                    "shape",
-                    FieldKind::Text,
-                    false,
-                    Some(Rule::OneOf(&["round", "square"])),
-                ),
-                field("part", FieldKind::Reference("part"), false, None),
-                field("colour", FieldKind::Reference("colour"), false, None),
-                field("stage", FieldKind::Reference("stage"), false, None),
-            ],
-            vec!["name", "part", "size"],
-        ),
+        Description {
+            requirements: vec![SQUARE],
+            extensions: vec![Extension::WriteOnly("secret"), Extension::Distribution],
+            ..own(
+                "widget",
+                "widgets",
+                vec![
+                    field("name", FieldKind::Text, true, Some(Rule::Length(20))),
+                    field("size", FieldKind::Integer, false, Some(Rule::Range(0, 100))),
+                    field(
+                        "shape",
+                        FieldKind::Text,
+                        false,
+                        Some(Rule::OneOf(&["round", "square"])),
+                    ),
+                    field("part", FieldKind::Reference("part"), false, None),
+                    field("colour", FieldKind::Reference("colour"), false, None),
+                    field("stage", FieldKind::Reference("stage"), false, None),
+                    field("secret", FieldKind::Text, false, Some(Rule::Length(20))),
+                ],
+                vec!["name", "part", "size"],
+            )
+        },
         Description {
             binding: Binding::Parent("widget"),
             ..own(
@@ -272,6 +324,7 @@ pub fn registries() -> Vec<(&'static str, Registry)> {
 pub struct World {
     pub registry: Registry,
     pub memory: Arc<Memory>,
+    pub distributed: Arc<Distributed>,
     pub app: Router,
     /// The objects of each type by owner: per tenant of [`TENANTS`], and one shared.
     pub seeded: BTreeMap<(&'static str, Seed), Uuid>,
@@ -289,11 +342,13 @@ impl World {
     /// shares, each with valid values; a parent of the object's own tenant.
     pub fn new(registry: Registry) -> World {
         let memory = Arc::new(Memory::default());
-        let core = Core::new(registry.clone(), memory.clone());
+        let distributed = Arc::new(Distributed::default());
+        let core = Core::new(registry.clone(), memory.clone(), distributed.clone());
         let app = imedge_adapter_rest::http::router(core, Arc::new(Tokens));
         let mut world = World {
             registry,
             memory,
+            distributed,
             app,
             seeded: BTreeMap::new(),
         };
@@ -399,8 +454,10 @@ impl World {
 /// A valid value of a field that is no reference.
 pub fn valid(f: &Field) -> Value {
     match (f.kind, f.rule) {
+        (_, Some(Rule::Address)) => Value::Text("192.0.2.7".into()),
         (_, Some(Rule::OneOf(texts))) => Value::Text(texts[0].to_owned()),
         (_, Some(Rule::Range(min, _))) => Value::Integer(min),
+        (_, Some(Rule::Octets(min, _))) => Value::Text("x".repeat(min)),
         (FieldKind::Integer, _) => Value::Integer(7),
         (FieldKind::Boolean, _) => Value::Boolean(true),
         (FieldKind::Object, _) => Value::Object(BTreeMap::new()),

@@ -4,8 +4,9 @@
 #![allow(dead_code, reason = "each test uses a part")]
 
 use std::ops::{Deref, DerefMut};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -331,4 +332,18 @@ impl StateStore for NoEntries {
 /// Issues a node certificate of `ca` with the peer role for the node `node`.
 pub fn peer(ca: &TestCa, node: Uuid) -> Issued {
     ca.issue(&Holder::node(node, &[Role::Peer]))
+}
+
+/// Puts the key of the credentials of the state directory `from` into the state directory `to`,
+/// as a restore of a backup does (SEC-hub-credential-key-in-file §12): a backup holds no key.
+pub fn restore_key(from: &Path, to: &Path) {
+    let keys = to.join(imedge_adapter_sqlite::KEY_DIRECTORY);
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::copy(
+        from.join(imedge_adapter_sqlite::KEY_DIRECTORY)
+            .join(imedge_adapter_sqlite::KEY_FILE),
+        keys.join(imedge_adapter_sqlite::KEY_FILE),
+    )
+    .unwrap();
 }

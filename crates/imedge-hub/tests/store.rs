@@ -129,8 +129,12 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-/// The nodes a copy in `directory` holds, opened as a store of its own.
-fn nodes_of_copy(directory: &Path) -> Vec<String> {
+/// The nodes a copy in `directory` holds, opened as a store of its own, with the key of the
+/// credentials of the state directory `state` put back beside it as a restore does.
+fn nodes_of_copy(directory: &Path, state: &Path) -> Vec<String> {
+    if directory != state {
+        common::restore_key(state, directory);
+    }
     let copy = SqliteInventory::open(directory).unwrap();
     copy.nodes()
         .unwrap()
@@ -157,7 +161,10 @@ fn the_hub_creates_its_database_on_the_first_start_and_reports_ready() {
         log.contains("writes with journal_mode=wal synchronous=FULL"),
         "{log}"
     );
-    assert_eq!(nodes_of_copy(&setup.state()), [format!("{HUB} hub-01")]);
+    assert_eq!(
+        nodes_of_copy(&setup.state(), &setup.state()),
+        [format!("{HUB} hub-01")]
+    );
 }
 
 // Verifies: DAT-central-store-own-schema
@@ -219,7 +226,10 @@ fn the_backup_of_a_running_hub_is_written_by_the_hub() {
     let again = setup.back_up(&copy);
     assert!(!again.status.success());
     setup.stop(hub);
-    assert_eq!(nodes_of_copy(&copy), [format!("{HUB} hub-01")]);
+    assert_eq!(
+        nodes_of_copy(&copy, &setup.state()),
+        [format!("{HUB} hub-01")]
+    );
 }
 
 // Verifies: DAT-central-store-own-schema
@@ -238,5 +248,8 @@ fn the_backup_of_a_stopped_hub_copies_the_database_itself() {
     );
     assert!(stdout.contains("no hub runs"), "{stdout}");
     assert_eq!(mode(&copy.join(DATABASE)), 0o600);
-    assert_eq!(nodes_of_copy(&copy), [format!("{HUB} hub-01")]);
+    assert_eq!(
+        nodes_of_copy(&copy, &setup.state()),
+        [format!("{HUB} hub-01")]
+    );
 }

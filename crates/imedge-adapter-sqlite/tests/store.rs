@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 use imedge_adapter_sqlite::{
-    DATABASE, FILE_MODE, LOCK, SqliteInventory, back_up_stopped, schema_version,
+    DATABASE, FILE_MODE, KEY_DIRECTORY, KEY_FILE, LOCK, SqliteInventory, back_up_stopped,
+    schema_version,
 };
 use imedge_app::ports::{InventoryRepository, NodeRegistered};
 use imedge_domain::NodeIdentity;
@@ -198,6 +199,7 @@ fn a_copy_taken_while_the_store_writes_opens_and_is_consistent() {
         text(c, "PRAGMA integrity_check").await
     });
     assert_eq!(integrity, "ok");
+    restore_key(&dir, &copy_dir);
     let copy = SqliteInventory::open(&copy_dir).unwrap();
     let nodes = copy.nodes().unwrap();
     let len = u32::try_from(nodes.len()).unwrap();
@@ -222,6 +224,15 @@ fn a_copy_refuses_a_file_that_exists_and_leaves_it_alone() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Puts the key of the credentials of the state directory `from` beside a copy in `to`, as a
+/// restore does (SEC-hub-credential-key-in-file §12): a copy holds no key.
+fn restore_key(from: &Path, to: &Path) {
+    let keys = to.join(KEY_DIRECTORY);
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::copy(from.join(KEY_DIRECTORY).join(KEY_FILE), keys.join(KEY_FILE)).unwrap();
+}
+
 /// The names in the directory `dir`, sorted.
 fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -244,7 +255,8 @@ fn a_stopped_store_is_copied_without_a_hub() {
     back_up_stopped(&dir, &copy_dir.join(DATABASE)).unwrap();
     assert_eq!(mode(&copy_dir.join(DATABASE)), FILE_MODE);
     // The copy staged in the state directory is gone.
-    assert_eq!(names(&dir), [DATABASE, LOCK]);
+    assert_eq!(names(&dir), [DATABASE, LOCK, KEY_DIRECTORY]);
+    restore_key(&dir, &copy_dir);
     let copy = SqliteInventory::open(&copy_dir).unwrap();
     assert_eq!(copy.nodes().unwrap(), [node(7)]);
     drop(copy);
@@ -256,7 +268,7 @@ fn a_stopped_store_is_copied_without_a_hub() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
     assert!(back_up_stopped(&dir, &link).is_err());
     assert_eq!(std::fs::read(&target).unwrap(), b"an operator's file");
-    assert_eq!(names(&dir), [DATABASE, LOCK]);
+    assert_eq!(names(&dir), [DATABASE, LOCK, KEY_DIRECTORY]);
 
     // A directory without a database has nothing to copy, and gets no lock file.
     let empty = temp_dir("stopped-empty");

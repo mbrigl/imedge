@@ -101,6 +101,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   _Avoid:_ SNMP agent.
 - **Credential** — The secret data needed to query a target, such as an SNMP community or SNMPv3
   user keys.
+- **Credential key** — The key of a hub in SQLite mode that seals the secrets of the credentials
+  at rest, a file apart from the database and its backups. Not the sealing key of a hub link.
 - **Allowed networks** — The IPv4 and IPv6 prefixes an operator names for a node, outside which it
   sends no credential. Absent, they allow every address; an empty list allows none.
 - **Tenant** — The owner of a set of targets, inventory, and measurements, kept apart from other

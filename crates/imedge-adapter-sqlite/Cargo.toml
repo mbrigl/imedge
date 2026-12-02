@@ -26,6 +26,14 @@ thiserror.workspace = true
 # The runtime the pools of sqlx run on, behind the blocking port; the pools need its timers.
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 uuid.workspace = true
+# The secrets of the credentials sealed at rest with AES-256-GCM of RustCrypto
+# (SEC-hub-credential-key-in-file §1, OPS-crates-chosen-per-port §10), already in the build through
+# hpke; its key zeroed when dropped (§15), a key id of SHA-256 (§4), and keys and nonces from the
+# random generator of the operating system (§2).
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.11", default-features = false }
+getrandom = { version = "0.4", default-features = false }
 
 [lints]
 workspace = true

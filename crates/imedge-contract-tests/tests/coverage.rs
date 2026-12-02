@@ -602,7 +602,7 @@ fn the_coverage_table_maps_every_table_and_access_of_the_module() {
 #[test]
 fn a_written_table_on_a_read_only_type_fails() {
     breaks(
-        |_, c| row(c, "snmp_agent").ticket = None,
+        |_, c| row(c, "snmp_agent").operations = vec!["list".into(), "get".into()],
         "snmp_agent: the module writes it",
     );
 }
@@ -765,8 +765,8 @@ fn an_access_of_the_extract_without_its_row_fails() {
 #[test]
 fn a_row_whose_ticket_is_gone_fails() {
     breaks(
-        |_, c| row(c, "snmp_credential").ticket = Some("docs/plan/hub/99-gone.md".into()),
-        "snmp_credential: its ticket is gone",
+        |_, c| row(c, "snmp_discovery_rule").ticket = Some("docs/plan/hub/99-gone.md".into()),
+        "snmp_discovery_rule: its ticket is gone",
     );
     breaks(
         |_, c| {

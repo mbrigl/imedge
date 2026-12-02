@@ -208,8 +208,11 @@ golden path and the test pattern an agent copies from are named here.
   `resources.rs` is the management port of the hub's resources, which the REST interface calls
   alone ([API-versioned-rest-management §1](adr/API-versioned-rest-management.md)): the port
   `ResourceRepository`, the objects of the central inventory by kind as fields of values, each
-  with its owner (a tenant, the default tenant, shared, or no one), and the port
-  `TokenAuthority`, which answers for a presented token its tenant and role.
+  with its owner (a tenant, the default tenant, shared, or no one), with `write`, which runs a
+  write's checks and its write in one transaction of the store's writer; the port
+  `TokenAuthority`, which answers for a presented token its tenant and role; and the port
+  `DistributionPoint`, which receives each committed write of a type that the configuration
+  source reads (`CONFIGURATION_READS`).
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
@@ -639,10 +642,35 @@ golden path and the test pattern an agent copies from are named here.
   key, with the tenant of the target, their key and fields JSON objects in the record's order
   (migration 2), and an identifier of each record with the mark whether its tenant is recorded:
   a record of a target the hub did not know has none, apart from the default tenant (migration
-  3); a test reads the schema description and holds the map. `resources.rs` offers the port
-  `ResourceRepository` of the REST interface: the nodes and targets with their tenant and the
-  inventory records by kind, filtered by the fields a list names, and the tenants the hub's
-  command manages. `streams.rs` writes a
+  3). Migration 4 adds the secrets of a credential, each sealed, the key check, and the column
+  `shared` of the lifecycles and the environments: the hub's own schema records which ones are
+  shared, since the PHP hub's schema names no tenant for the defaults; the five default lifecycles
+  and the three default environments are shared, and a row of no tenant that is not shared is the
+  default tenant's. Migration 5 makes the credentials, the lifecycles, and the environments anew,
+  with the rows that name them kept aside meanwhile, so that a name is unique among the objects of
+  one tenant, the default tenant's sharing its names with the shared ones, and triggers refuse a
+  lifecycle or an environment of a tenant that takes a shared one's name. A test reads the schema
+  description and holds the map. `resources.rs` offers the port `ResourceRepository` of the REST
+  interface: the nodes, the targets, the credentials with only whether each secret is set, the
+  lifecycles and environments, shared or of a tenant, and the inventory records by kind,
+  filtered by the fields a list names; it writes the targets, the credentials, and the lifecycles
+  and environments, and a deleted target takes its inventory records with it,
+  so a later target of its identifier reaches none. A write runs in one transaction of the writing
+  connection (`write`); a name another object of the tenant or a shared one holds, and a delete
+  of an object others still name, are conflicts, which `imedge_app::resources::conflict` marks.
+  It also serves the tenants the hub's command manages. `seal.rs` seals each secret of a
+  credential with AES-256-GCM of `aes-gcm` under the key of the credentials, the file
+  `keys/credential.key` of the state directory, mode 0600 in a directory of mode 0700
+  ([SEC-hub-credential-key-in-file](adr/SEC-hub-credential-key-in-file.md)): a sealed value holds
+  the key id, a random nonce, and the ciphertext, bound to the credential, the field, and the key
+  id. `open` creates the key only where the database expects none, refuses a key that is missing,
+  does not open the key check, or is open to others, naming the file and the expected key id,
+  and finishes a rotation that broke off by the key check; `rotate_credential_key` seals every
+  secret anew in one transaction, renames `keys/credential.key.next` over the key, and then
+  rewrites the database with `VACUUM` and empties its WAL, so that no value sealed with the old
+  key stays in a free page. A key file or directory root creates goes to the owner of the state
+  directory, the hub's user, as the lock file does.
+  `streams.rs` writes a
   batch of the change streams in one transaction on the writing connection, each entry in a
   savepoint: a create of a record that exists keeps it, an update or a delete of one that does
   not exist changes nothing, and an entry whose record of an RRD file names a definition the node
@@ -651,7 +679,8 @@ golden path and the test pattern an agent copies from are named here.
   `synchronous=FULL`, a pool of reading connections serves the reads, and both run on a tokio
   runtime of the store's own behind the blocking port. A backup is `VACUUM INTO` a new file of
   mode 0600 on a reading connection; `back_up_stopped` refuses a directory without a database,
-  takes the lock, stages the copy in the state directory, and copies it into a file it creates.
+  takes the lock, stages the copy in the state directory, copies it into a file it creates, and
+  returns the key id the copy's credentials need; no backup copies the key.
   A lock file root creates goes to the owner of the state directory. The bundled SQLite is
   compiled with `SQLITE_OMIT_LOAD_EXTENSION` by `LIBSQLITE3_FLAGS` in `.cargo/config.toml`, which
   a test holds.
@@ -673,26 +702,42 @@ golden path and the test pattern an agent copies from are named here.
   ([SEC-rest-tokens-per-tenant](adr/SEC-rest-tokens-per-tenant.md)). An expired token is refused
   as a revoked one is, and `tokens` marks it. A request line holds up to 2,048 bytes, room for
   the longest tenant name of 255 characters. A backup sends the token
-  file after the copy of the database, as a second file the command keeps beside it.
+  file after the copy of the database, as a second file the command keeps beside it, and closes
+  with a line `key <id>`, the key id the copy's credentials need.
 - **`imedge-adapter-rest`** — the REST interface of the hub
   ([API-versioned-rest-management](adr/API-versioned-rest-management.md), on `axum` and `utoipa`
   by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
   resource description, as data (`description.rs`): its fields and their types, its reference
   fields, its tenant binding (own tenant, through a parent, shared, or own and shared), the roles
-  that read and write it, its operations, its filters, and its validation rules. The registry
+  that read and write it, its operations, its filters, its validation rules, and its extensions
+  of [API-versioned-rest-management §21](adr/API-versioned-rest-management.md): write-only
+  fields and the distribution hook. A validation rule is a rule of one field or a requirement
+  across fields: where one field holds one of some texts, others must be set. The registry
   checks the descriptions as a whole. The generic core (`core.rs`) derives list with filter and
   paging, get, create, update, and delete from a description, with the role check, the tenant
   check, and the rules of references of
   [API-versioned-rest-management §17](adr/API-versioned-rest-management.md), over the port
   `ResourceRepository` of
   `imedge-app::resources`; an object of another tenant, and a reference to one, answer as a
-  missing one. `http.rs` routes exactly the operations the registry offers and the OpenAPI
-  document, which `openapi.rs` generates from the registry; a request's tenant and role come
-  from its bearer token through the port `TokenAuthority`. The hub's registry (`hub.rs`) holds
-  the nodes, the targets, and the inventory records, read-only, a record bound through its target.
-  The tests build a registry of their own, with writable, parent-bound, and shared types, and
-  run the isolation tests over both registries. The coverage table of today's module and the
-  extract of its accesses lie in `imedge-contract-tests/coverage/`, with their test.
+  missing one. A write checks its object and its references and writes in one transaction of the
+  repository's `write`, and passes the point of the distribution once it is committed, where its
+  type declares the hook; no answer holds a write-only field, and a read shows of each only
+  whether it is set, as `<field>-set`. A requirement is checked against the object as the write
+  leaves it, and its refusal names the field. Only an error the repository marks as a conflict
+  answers 409. `http.rs` routes exactly the
+  operations the registry offers and the OpenAPI document, which `openapi.rs` generates from the
+  registry, a write-only field marked `writeOnly` and absent from an object as read; a request's
+  tenant and role come from its bearer token through the port `TokenAuthority`. The hub's
+  registry (`hub.rs`) holds the nodes and the inventory records, read-only, a record bound through
+  its target, and the targets, the credentials, whose community and passphrases are write-only
+  and which require what a node needs to poll with them (the user of SNMPv3, the community of
+  SNMPv1 and SNMPv2c, the protocols and passphrases of their level, passphrases of 8 octets),
+  and the lifecycles and environments, own and shared, all writable; the nodes, the targets, the
+  credentials, and the lifecycles declare the distribution hook. The tests build a registry of
+  their own, with writable, parent-bound, and shared types, a write-only field, and the hook, and
+  run the isolation tests and the tests of the extensions over both registries. The coverage
+  table of today's module and the extract of its accesses lie in
+  `imedge-contract-tests/coverage/`, with their test.
 - **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
   ([ARC-roles-by-composition §5](adr/ARC-roles-by-composition.md)). It reads a configuration of
   the role hub, `/etc/imedge-hub/hub.toml` by default, with `[hub] state_directory` and
@@ -702,16 +747,22 @@ golden path and the test pattern an agent copies from are named here.
   service manager and the stop request of systemd to `run_node`, so it reports ready only with
   its store open. `imedge-hub backup <directory>` writes `inventory.db` there through the running
   hub's admin socket, or, where no hub answers, from the database under the hub's lock, and the
-  token file `api-tokens` beside it;
+  token file `api-tokens` beside it, and prints the key id the copy's credentials need;
+  `imedge-hub credential-key rotate` replaces the key of the credentials while no hub answers on
+  the admin socket;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
   stream through the admin socket alone, and `imedge-hub tenant` and `imedge-hub token` manage
   tenants and API tokens there. The hub opens its token file at the start and, where `[rest]`
   names a `listen` address, serves `imedge-adapter-rest` with the hub's registry over the store
-  and the token file, on a thread and a runtime of its own; `tests/rest.rs` runs it as a process.
+  and the token file, on a thread and a runtime of its own; `tests/rest.rs` and
+  `tests/credentials.rs` run it as a process. Its point of the distribution logs each committed
+  write by kind and identifier, until the hub link carries configuration.
   Where `[rest]` names a `certificate` and a `key`, the interface speaks HTTPS on rustls with
   `ring` through `tokio-rustls`, each handshake in a task of its own within ten seconds; without
   them it speaks plain HTTP, and the configuration refuses a `listen` address beyond the loopback
-  then ([SEC-rest-over-tls-in-hub](adr/SEC-rest-over-tls-in-hub.md)).
+  then ([SEC-rest-over-tls-in-hub](adr/SEC-rest-over-tls-in-hub.md)). The hub refuses a key that
+  others may access, and one its group may read unless root or the hub's user, the owner of the
+  state directory, owns it.
   Where
   `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
   serves `imedge-adapter-node-link` on a runtime of its own, with the hub's certificate, which must

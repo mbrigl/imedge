@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use imedge_adapter_admin::RequestError;
 use imedge_adapter_admin::tokens::{self, TOKEN_FILE, TokenFile};
-use imedge_adapter_sqlite::{DATABASE, SqliteInventory, back_up_stopped};
+use imedge_adapter_sqlite::{DATABASE, KeyId, SqliteInventory, back_up_stopped};
 use imedge_adapter_systemd::{SdNotify, SignalStop};
 use imedge_app::ports::InventoryRepository;
+use imedge_app::resources::{Change, DistributionPoint, Written};
 use imedge_app::{RunError, run_node};
 use imedge_domain::NodeRole;
 
@@ -68,18 +69,17 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         Some(rest) => {
             // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-over-tls-in-hub).
             let tls = match rest.tls() {
-                Some((certificate, key)) => Some(rest_tls(certificate, key)?),
+                Some((certificate, key)) => Some(rest_tls(certificate, key, state)?),
                 None => None,
             };
             let over = if tls.is_some() { "HTTPS" } else { "plain HTTP" };
-            let serving = imedge_adapter_rest::serve(
-                rest.listen,
-                tls,
+            let core = imedge_adapter_rest::core::Core::new(
                 imedge_adapter_rest::hub::registry(),
                 store.clone(),
-                tokens,
-            )
-            .map_err(HubError::Rest)?;
+                Arc::new(Distribution),
+            );
+            let serving = imedge_adapter_rest::serve(rest.listen, tls, core, tokens)
+                .map_err(HubError::Rest)?;
             eprintln!(
                 "imedge-hub: the REST interface listens on {} over {over}",
                 serving.address()
@@ -97,7 +97,9 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
 }
 
 /// The TLS of the REST interface from the files of its certificate and its key. The key must be
-/// open to the hub's user alone: a mode that grants its group or others any access refuses it.
+/// readable by the hub's user, and its group may read it too where root or the hub's user owns
+/// it, as `/etc/ssl/private` keeps keys; any other access refuses it. The hub's user is the owner
+/// of the state directory `state`, as for the lock file.
 ///
 /// # Errors
 /// When the key is open to others, or either file cannot be read or holds nothing usable; the
@@ -105,25 +107,62 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
 fn rest_tls(
     certificate: &Path,
     key: &Path,
+    state: &Path,
 ) -> Result<Arc<imedge_adapter_rest::ServerConfig>, HubError> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::MetadataExt;
     let refused = |reason: String| HubError::RestTls(reason);
-    let mode = std::fs::metadata(key)
-        .map_err(|e| refused(format!("cannot read {}: {e}", key.display())))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
-        return Err(refused(format!(
-            "the key {} is open to others than the hub's user (mode {:04o}); it must be \
-             readable by the hub alone, such as with mode 0600",
-            key.display(),
-            mode & 0o7777
-        )));
+    let metadata = std::fs::metadata(key)
+        .map_err(|e| refused(format!("cannot read {}: {e}", key.display())))?;
+    let hub = std::fs::metadata(state)
+        .map_err(|e| refused(format!("cannot read {}: {e}", state.display())))?
+        .uid();
+    if let Some(reason) = key_refusal(metadata.mode(), metadata.uid(), hub) {
+        return Err(refused(format!("the key {} {reason}", key.display())));
     }
     let (chain, key) = imedge_adapter_pki::NodeCredentials::load(certificate, key)
         .map_err(|e| refused(e.to_string()))?
         .into_parts();
     imedge_adapter_rest::tls_config(chain, key).map_err(|e| refused(e.to_string()))
+}
+
+/// Why the REST key of mode `mode`, owned by the user `owner`, is refused to the hub's user `hub`,
+/// if it is: others may access it, its group may do more than read it, or its group reads a key
+/// that neither root nor the hub's user owns.
+fn key_refusal(mode: u32, owner: u32, hub: u32) -> Option<String> {
+    let mode = mode & 0o7777;
+    if mode & 0o037 != 0 {
+        return Some(format!(
+            "is open to others (mode {mode:04o}); it must be readable by the hub's user, and by \
+             its group at most, such as with mode 0600 or 0640"
+        ));
+    }
+    if mode & 0o040 != 0 && owner != 0 && owner != hub {
+        return Some(format!(
+            "is readable by its group, and its owner {owner} is neither root nor the hub's user \
+             {hub} (mode {mode:04o})"
+        ));
+    }
+    None
+}
+
+/// The point that starts the distribution of configuration to the edge nodes
+/// (API-versioned-rest-management §21): each committed write over REST that changes what an edge
+/// node receives reaches it once. It logs the change, by kind and identifier alone; the hub link
+/// sends the edge nodes their configuration from it once it carries configuration.
+struct Distribution;
+
+impl DistributionPoint for Distribution {
+    fn changed(&self, change: &Change) {
+        let written = match change.written {
+            Written::Created => "created",
+            Written::Updated => "updated",
+            Written::Deleted => "deleted",
+        };
+        eprintln!(
+            "imedge-hub: the configuration of the edge nodes changed: {} {} {written}",
+            change.kind, change.id
+        );
+    }
 }
 
 /// How a backup was taken.
@@ -138,23 +177,81 @@ pub enum BackupWay {
 /// Writes a consistent copy of the central inventory into the directory `directory`, as the file
 /// `inventory.db` (DAT-central-store-own-schema §8), and the token file beside it, as
 /// `api-tokens`: through the running hub over its admin socket, or, where no hub answers there,
-/// from the files themselves. The directory is created where it does not exist.
+/// from the files themselves. The directory is created where it does not exist. It never copies
+/// the key of the credentials, and returns the id of the key the copy needs, where the copy holds
+/// a key check (SEC-hub-credential-key-in-file §12).
 ///
 /// # Errors
 /// When the copy exists already, the hub refuses, or neither way can copy.
-pub fn back_up(config: &HubConfig, directory: &Path) -> Result<BackupWay, String> {
+pub fn back_up(
+    config: &HubConfig,
+    directory: &Path,
+) -> Result<(BackupWay, Option<String>), String> {
     std::fs::create_dir_all(directory)
         .map_err(|e| format!("cannot create {}: {e}", directory.display()))?;
     let into = directory.join(DATABASE);
     match imedge_adapter_admin::request_backup(&config.hub.admin_socket, &into) {
-        Ok(()) => Ok(BackupWay::ThroughTheHub),
+        Ok(key) => Ok((BackupWay::ThroughTheHub, key)),
         Err(RequestError::NoHub(_)) => {
             let state = &config.hub.state_directory;
-            back_up_stopped(state, &into)
-                .and_then(|()| tokens::copy_stopped(state, &directory.join(TOKEN_FILE)))
-                .map(|_| BackupWay::WithoutAHub)
-                .map_err(|e| e.to_string())
+            let key = back_up_stopped(state, &into).map_err(|e| e.to_string())?;
+            tokens::copy_stopped(state, &directory.join(TOKEN_FILE)).map_err(|e| e.to_string())?;
+            Ok((BackupWay::WithoutAHub, key))
         }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Replaces the key of the credentials while the hub is stopped
+/// (SEC-hub-credential-key-in-file §13), and returns the old and the new key id.
+///
+/// # Errors
+/// When the hub's admin socket answers, another process holds the database, or the rotation
+/// fails; the old key stays then.
+pub fn rotate_credential_key(config: &HubConfig) -> Result<(KeyId, KeyId), String> {
+    let socket = &config.hub.admin_socket;
+    if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+        return Err(format!(
+            "the hub answers on its admin socket {}; stop it before the key is replaced",
+            socket.display()
+        ));
+    }
+    SqliteInventory::open(&config.hub.state_directory)
+        .and_then(SqliteInventory::rotate_credential_key)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_refusal;
+
+    // A REST key of mode 0600 passes whoever owns it; one of mode 0640 passes where root or the
+    // hub's user owns it; a key its group may write or execute, or others may access, never does.
+    // Verifies: SEC-rest-over-tls-in-hub
+    #[test]
+    fn a_rest_key_may_be_read_by_its_group_where_root_or_the_hubs_user_owns_it() {
+        let hub = 990;
+        for owner in [0, hub, 1000] {
+            assert_eq!(key_refusal(0o100_600, owner, hub), None);
+            assert_eq!(key_refusal(0o400, owner, hub), None);
+        }
+        assert_eq!(key_refusal(0o640, 0, hub), None);
+        assert_eq!(key_refusal(0o640, hub, hub), None);
+        assert_eq!(key_refusal(0o440, hub, hub), None);
+        let foreign = key_refusal(0o640, 1000, hub).unwrap();
+        assert!(
+            foreign.contains("neither root nor the hub's user"),
+            "{foreign}"
+        );
+        for mode in [0o644, 0o604, 0o660, 0o650, 0o601, 0o620] {
+            for owner in [0, hub] {
+                let refused = key_refusal(mode, owner, hub).unwrap();
+                assert!(
+                    refused.starts_with("is open to others"),
+                    "{mode:o}: {refused}"
+                );
+                assert!(refused.contains(&format!("(mode {mode:04o})")), "{refused}");
+            }
+        }
     }
 }

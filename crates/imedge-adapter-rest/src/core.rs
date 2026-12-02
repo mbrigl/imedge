@@ -1,17 +1,24 @@
 //! The generic core (API-versioned-rest-management §17, §19): list, get, create, update, and
 //! delete of every registered resource type, with the role check, the tenant check, the rules of
-//! references, and the validation each derives from the type's description. It speaks to the
-//! management port alone (§1) and knows nothing of HTTP.
+//! references, and the validation each derives from the type's description, and the extensions it
+//! declares (§21): write-only fields, which no answer holds, and the distribution hook, which each
+//! committed write passes. It speaks to the management port alone (§1) and knows nothing of HTTP.
+//!
+//! A write reads its checks and writes in one transaction of the store's writer, so an object
+//! that another write moves or deletes meanwhile cannot slip past the tenant check.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
-use imedge_app::resources::{Fields, Grant, Owner, ResourceRepository, Stored, Value};
+use imedge_app::resources::{
+    Change, DistributionPoint, Fields, Grant, Owner, ResourceRepository, Stored, Value, Written,
+    conflict_message,
+};
 use serde_json::{Map, Value as Json};
 use uuid::Uuid;
 
-use crate::description::{Binding, Description, FieldKind, Registry, Rule};
+use crate::description::{Binding, Description, FieldKind, Registry, Rule, is_set};
 
 /// The page size of a list that names none, and the largest a list takes.
 pub const PAGE_SIZE: usize = 100;
@@ -31,13 +38,21 @@ pub enum Refusal {
     /// A reference field names no object the token reaches: it does not exist, or it is another
     /// tenant's. Both answer alike (§17).
     MissingReference(String),
+    /// Another object stands against the write: it holds the name, or it still names the object
+    /// to delete.
+    Conflict(String),
     /// The store failed.
     Store(String),
 }
 
 impl From<io::Error> for Refusal {
+    /// A conflict the repository reports (`imedge_app::resources::conflict`) answers as one; any
+    /// other error is the store's, whatever its kind.
     fn from(error: io::Error) -> Self {
-        Refusal::Store(error.to_string())
+        match conflict_message(&error) {
+            Some(message) => Refusal::Conflict(message.to_owned()),
+            None => Refusal::Store(error.to_string()),
+        }
     }
 }
 
@@ -50,17 +65,24 @@ pub struct Page {
     pub limit: usize,
 }
 
-/// The core over a registry and the repository that keeps its objects.
+/// The core over a registry, the repository that keeps its objects, and the point of the
+/// distribution.
 pub struct Core {
     registry: Registry,
     repository: Arc<dyn ResourceRepository>,
+    distribution: Arc<dyn DistributionPoint>,
 }
 
 impl Core {
-    pub fn new(registry: Registry, repository: Arc<dyn ResourceRepository>) -> Core {
+    pub fn new(
+        registry: Registry,
+        repository: Arc<dyn ResourceRepository>,
+        distribution: Arc<dyn DistributionPoint>,
+    ) -> Core {
         Core {
             registry,
             repository,
+            distribution,
         }
     }
 
@@ -95,10 +117,11 @@ impl Core {
                 _ => return Err(unknown(name)),
             }
         }
+        let repository = self.repository.as_ref();
         let mut owners = BTreeMap::new();
         let mut reached = Vec::new();
-        for stored in self.repository.list(d.name, &filters)? {
-            if self.reaches(grant, d, &stored, &mut owners)? {
+        for stored in repository.list(d.name, &filters)? {
+            if self.reaches(repository, grant, d, &stored, &mut owners)? {
                 reached.push(stored);
             }
         }
@@ -123,7 +146,7 @@ impl Core {
     /// [`Refusal::NotFound`] where the token reaches no such object.
     pub fn get(&self, grant: Grant, d: &Description, id: &str) -> Result<Json, Refusal> {
         may(grant, d.read_role, d)?;
-        let stored = self.reached(grant, d, id)?;
+        let stored = self.reached(self.repository.as_ref(), grant, d, id)?;
         Ok(to_json(d, &stored))
     }
 
@@ -144,13 +167,17 @@ impl Core {
                 )));
             }
         }
-        self.check_references(grant, d, &fields)?;
+        check_requirements(d, &fields)?;
         let owner = match d.binding {
             Binding::Parent(_) => Owner::Parent,
             _ => Owner::Tenant(grant.tenant),
         };
-        let id = self.repository.create(d.name, owner, &fields)?;
-        let stored = self.repository.get(d.name, id)?.ok_or(Refusal::NotFound)?;
+        let stored = self.in_transaction(|repository| {
+            self.check_references(repository, grant, d, &fields)?;
+            let id = repository.create(d.name, owner, &fields)?;
+            repository.get(d.name, id)?.ok_or(Refusal::NotFound)
+        })?;
+        self.distribute(d, stored.id, Written::Created);
         Ok(to_json(d, &stored))
     }
 
@@ -168,24 +195,27 @@ impl Core {
         body: &Json,
     ) -> Result<Json, Refusal> {
         may(grant, d.write_role, d)?;
-        let stored = self.reached(grant, d, id)?;
-        if stored.owner == Owner::Shared {
-            return Err(shared(d));
-        }
-        let fields = parse(d, body)?;
-        if let Some(parent) = d.parent_field().filter(|p| fields.contains_key(*p)) {
-            return Err(Refusal::Invalid(format!(
-                "the field {parent} names the parent, which does not change"
-            )));
-        }
-        self.check_references(grant, d, &fields)?;
-        if !self.repository.update(d.name, stored.id, &fields)? {
-            return Err(Refusal::NotFound);
-        }
-        let stored = self
-            .repository
-            .get(d.name, stored.id)?
-            .ok_or(Refusal::NotFound)?;
+        let stored = self.in_transaction(|repository| {
+            let stored = self.reached(repository, grant, d, id)?;
+            if stored.owner == Owner::Shared {
+                return Err(shared(d));
+            }
+            let fields = parse(d, body)?;
+            if let Some(parent) = d.parent_field().filter(|p| fields.contains_key(*p)) {
+                return Err(Refusal::Invalid(format!(
+                    "the field {parent} names the parent, which does not change"
+                )));
+            }
+            let mut left = stored.fields.clone();
+            left.extend(fields.clone());
+            check_requirements(d, &left)?;
+            self.check_references(repository, grant, d, &fields)?;
+            if !repository.update(d.name, stored.id, &fields)? {
+                return Err(Refusal::NotFound);
+            }
+            repository.get(d.name, stored.id)?.ok_or(Refusal::NotFound)
+        })?;
+        self.distribute(d, stored.id, Written::Updated);
         Ok(to_json(d, &stored))
     }
 
@@ -195,22 +225,65 @@ impl Core {
     /// As for [`Core::update`].
     pub fn delete(&self, grant: Grant, d: &Description, id: &str) -> Result<(), Refusal> {
         may(grant, d.write_role, d)?;
-        let stored = self.reached(grant, d, id)?;
-        if stored.owner == Owner::Shared {
-            return Err(shared(d));
+        let deleted = self.in_transaction(|repository| {
+            let stored = self.reached(repository, grant, d, id)?;
+            if stored.owner == Owner::Shared {
+                return Err(shared(d));
+            }
+            if repository.delete(d.name, stored.id)? {
+                Ok(stored.id)
+            } else {
+                Err(Refusal::NotFound)
+            }
+        })?;
+        self.distribute(d, deleted, Written::Deleted);
+        Ok(())
+    }
+
+    /// Runs `work` in one transaction of the repository's writer, which keeps its writes only
+    /// where it succeeds.
+    fn in_transaction<T>(
+        &self,
+        mut work: impl FnMut(&dyn ResourceRepository) -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
+        let mut outcome = None;
+        let written = self.repository.write(&mut |repository| {
+            let result = work(repository);
+            let commit = result.is_ok();
+            outcome = Some(result);
+            Ok(commit)
+        });
+        match (outcome, written) {
+            (Some(Err(refusal)), _) => Err(refusal),
+            (_, Err(e)) => Err(Refusal::from(e)),
+            (Some(Ok(value)), Ok(())) => Ok(value),
+            (None, Ok(())) => Err(Refusal::Store("the store ran no write".into())),
         }
-        if self.repository.delete(d.name, stored.id)? {
-            Ok(())
-        } else {
-            Err(Refusal::NotFound)
+    }
+
+    /// Passes a committed write to the point of the distribution, where the type declares the
+    /// hook.
+    fn distribute(&self, d: &Description, id: Uuid, written: Written) {
+        if d.distributes() {
+            self.distribution.changed(&Change {
+                kind: d.name.to_owned(),
+                id,
+                written,
+            });
         }
     }
 
     /// The object `id` of `d` where the token reaches it.
-    fn reached(&self, grant: Grant, d: &Description, id: &str) -> Result<Stored, Refusal> {
+    fn reached(
+        &self,
+        repository: &dyn ResourceRepository,
+        grant: Grant,
+        d: &Description,
+        id: &str,
+    ) -> Result<Stored, Refusal> {
         let id = Uuid::parse_str(id).map_err(|_| Refusal::NotFound)?;
-        let stored = self.repository.get(d.name, id)?.ok_or(Refusal::NotFound)?;
-        if self.reaches(grant, d, &stored, &mut BTreeMap::new())? {
+        let stored = repository.get(d.name, id)?.ok_or(Refusal::NotFound)?;
+        if self.reaches(repository, grant, d, &stored, &mut BTreeMap::new())? {
             Ok(stored)
         } else {
             Err(Refusal::NotFound)
@@ -221,18 +294,23 @@ impl Core {
     /// through a parent is its parent's; `owners` keeps the parents already looked up.
     fn reaches(
         &self,
+        repository: &dyn ResourceRepository,
         grant: Grant,
         d: &Description,
         stored: &Stored,
         owners: &mut BTreeMap<(&'static str, Uuid), Owner>,
     ) -> Result<bool, Refusal> {
-        Ok(reached_by(grant, self.owner(d, stored, owners)?))
+        Ok(reached_by(
+            grant,
+            self.owner(repository, d, stored, owners)?,
+        ))
     }
 
     /// Whose the object is: its own tenant, shared, or, bound through a parent, its parent's;
     /// never [`Owner::Parent`].
     fn owner(
         &self,
+        repository: &dyn ResourceRepository,
         d: &Description,
         stored: &Stored,
         owners: &mut BTreeMap<(&'static str, Uuid), Owner>,
@@ -261,8 +339,8 @@ impl Core {
             return Ok(*owner);
         }
         let pd = self.registry.get(parent).ok_or(Refusal::NotFound)?;
-        let owner = match self.repository.get(parent, *id)? {
-            Some(p) => match self.owner(pd, &p, owners)? {
+        let owner = match repository.get(parent, *id)? {
+            Some(p) => match self.owner(repository, pd, &p, owners)? {
                 // A parent is bound to a tenant: a shared parent gives its children no tenant.
                 Owner::Shared => Owner::Nobody,
                 owner => owner,
@@ -277,6 +355,7 @@ impl Core {
     /// parent field that names a shared object, which would give its child no tenant.
     fn check_references(
         &self,
+        repository: &dyn ResourceRepository,
         grant: Grant,
         d: &Description,
         fields: &Fields,
@@ -286,8 +365,8 @@ impl Core {
                 continue;
             };
             let rd = self.registry.get(kind).ok_or(Refusal::NotFound)?;
-            let owner = match self.repository.get(kind, *id)? {
-                Some(target) => self.owner(rd, &target, &mut BTreeMap::new())?,
+            let owner = match repository.get(kind, *id)? {
+                Some(target) => self.owner(repository, rd, &target, &mut BTreeMap::new())?,
                 None => Owner::Nobody,
             };
             let reached = match owner {
@@ -390,6 +469,29 @@ fn parse(d: &Description, body: &Json) -> Result<Fields, Refusal> {
     Ok(fields)
 }
 
+/// Refuses an object, as a write leaves it, that breaks a requirement of `d`: a field a
+/// requirement asks for is missing or null. The refusal names the field and the text of the
+/// requirement, never a value of the object.
+fn check_requirements(d: &Description, object: &Fields) -> Result<(), Refusal> {
+    for requirement in &d.requirements {
+        let Some(Value::Text(value)) = object.get(requirement.when) else {
+            continue;
+        };
+        let Some(is) = requirement.is.iter().find(|is| **is == value.as_str()) else {
+            continue;
+        };
+        for field in requirement.requires {
+            if object.get(*field).is_none_or(|v| *v == Value::Null) {
+                return Err(Refusal::Invalid(format!(
+                    "the field {field} is required where {} is {is}",
+                    requirement.when
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether a value keeps a rule; null keeps every rule.
 pub(crate) fn keeps(rule: Rule, value: &Value) -> bool {
     match (rule, value) {
@@ -397,6 +499,8 @@ pub(crate) fn keeps(rule: Rule, value: &Value) -> bool {
         (Rule::Length(max), Value::Text(t)) => !t.is_empty() && t.chars().count() <= max,
         (Rule::Range(min, max), Value::Integer(i)) => (min..=max).contains(i),
         (Rule::OneOf(texts), Value::Text(t)) => texts.contains(&t.as_str()),
+        (Rule::Address, Value::Text(t)) => t.parse::<std::net::IpAddr>().is_ok(),
+        (Rule::Octets(min, max), Value::Text(t)) => (min..=max).contains(&t.len()),
         _ => false,
     }
 }
@@ -420,16 +524,22 @@ fn object(map: &Map<String, Json>) -> Option<Value> {
     Some(Value::Object(fields))
 }
 
-/// The object as the interface shows it: its identifier and the fields its description names.
+/// The object as the interface shows it: its identifier and the fields its description names,
+/// but of each write-only field only whether it is set, as `<field>-set`. A repository reports a
+/// set write-only field by any value but null.
 pub fn to_json(d: &Description, stored: &Stored) -> Json {
     let mut map = Map::new();
     map.insert(
         "id".into(),
         Json::String(stored.id.hyphenated().to_string()),
     );
-    for field in &d.fields {
+    for field in d.fields.iter().filter(|f| !d.write_only(f.name)) {
         let value = stored.fields.get(field.name).map_or(Json::Null, value_json);
         map.insert(field.name.into(), value);
+    }
+    for field in d.write_only_fields() {
+        let set = stored.fields.get(field).is_some_and(|v| *v != Value::Null);
+        map.insert(is_set(field), Json::Bool(set));
     }
     Json::Object(map)
 }
@@ -445,5 +555,28 @@ fn value_json(value: &Value) -> Json {
         Value::Object(o) => {
             Json::Object(o.iter().map(|(k, v)| (k.clone(), value_json(v))).collect())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use imedge_app::resources::conflict;
+
+    use super::Refusal;
+
+    // Only an error the repository makes a conflict answers as one; a store's error of the kind
+    // AlreadyExists stays the store's, so its text, a path for example, reaches no client.
+    // Verifies: API-versioned-rest-management
+    #[test]
+    fn only_a_conflict_answers_as_one() {
+        let message = "another object of its owner holds that name";
+        assert_eq!(
+            Refusal::from(conflict(message)),
+            Refusal::Conflict(message.into())
+        );
+        let store = io::Error::new(io::ErrorKind::AlreadyExists, "/var/lib/imedge/x exists");
+        assert!(matches!(Refusal::from(store), Refusal::Store(_)));
     }
 }

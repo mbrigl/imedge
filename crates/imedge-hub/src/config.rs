@@ -46,7 +46,8 @@ pub struct RestSection {
     /// document.
     #[serde(default)]
     pub certificate: Option<PathBuf>,
-    /// The file of the certificate's key, readable by the hub alone.
+    /// The file of the certificate's key, readable by the hub's user, and by its group at most
+    /// where root or the hub's user owns it.
     #[serde(default)]
     pub key: Option<PathBuf>,
 }

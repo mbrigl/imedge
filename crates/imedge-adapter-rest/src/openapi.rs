@@ -13,7 +13,7 @@ use utoipa::openapi::{
 };
 
 use crate::core::PAGE_SIZE_LIMIT;
-use crate::description::{Description, Field, FieldKind, Operation, Registry, Rule};
+use crate::description::{Description, Field, FieldKind, Operation, Registry, Rule, is_set};
 use crate::http::{DOCUMENT, route_of};
 
 const JSON: &str = "application/json";
@@ -100,9 +100,20 @@ fn reference(d: &Description, suffix: &str) -> RefOr<Schema> {
 /// The schema of an object of `d`: as read, with its identifier and every required field, or as
 /// written, without them; a create names the required fields, which the operation states.
 fn object(d: &Description, read: bool) -> Schema {
+    let mut summary = d.summary.to_owned();
+    if !read {
+        for r in &d.requirements {
+            summary.push_str(&format!(
+                "; where {} is {}, a write must leave {} set",
+                r.when,
+                r.is.join(" or "),
+                r.requires.join(" and ")
+            ));
+        }
+    }
     let mut object = ObjectBuilder::new()
         .schema_type(Type::Object)
-        .description(Some(d.summary));
+        .description(Some(summary));
     if read {
         object = object
             .property(
@@ -114,10 +125,32 @@ fn object(d: &Description, read: bool) -> Schema {
             )
             .required("id");
     }
-    for field in &d.fields {
-        object = object.property(field.name, field_schema(field));
+    // A write-only field is no part of an object as read.
+    for field in d.fields.iter().filter(|f| !read || !d.write_only(f.name)) {
+        let mut schema = field_schema(field);
+        if d.write_only(field.name)
+            && let Schema::Object(object) = &mut schema
+        {
+            object.write_only = Some(true);
+        }
+        object = object.property(field.name, schema);
         if read && field.required {
             object = object.required(field.name);
+        }
+    }
+    // Of a write-only field, a read shows only whether it is set.
+    if read {
+        for field in d.write_only_fields() {
+            let name = is_set(field);
+            object = object
+                .property(
+                    &name,
+                    ObjectBuilder::new()
+                        .schema_type(Type::Boolean)
+                        .read_only(Some(true))
+                        .description(Some(format!("Whether the write-only {field} is set"))),
+                )
+                .required(name);
         }
     }
     if !read {
@@ -148,6 +181,11 @@ fn field_schema(field: &Field) -> Schema {
         Some(Rule::Length(max)) => schema.min_length(Some(1)).max_length(Some(max)),
         Some(Rule::Range(min, max)) => schema.minimum(Some(min as f64)).maximum(Some(max as f64)),
         Some(Rule::OneOf(texts)) => schema.enum_values(Some(texts.iter().copied())),
+        // JSON Schema counts characters, of which a text of `max` octets has at most `max`.
+        Some(Rule::Octets(_, max)) => schema.max_length(Some(max)),
+        Some(Rule::Address) => schema.format(Some(utoipa::openapi::SchemaFormat::Custom(
+            "ip-address".into(),
+        ))),
         None => schema,
     };
     Schema::Object(schema.build())
@@ -214,6 +252,18 @@ fn operation_of(d: &Description, operation: Operation) -> utoipa::openapi::path:
                 ResponseBuilder::new()
                     .description("The body breaks the description, or a reference names no object"),
             );
+    }
+    if matches!(
+        operation,
+        Operation::Create | Operation::Update | Operation::Delete
+    ) {
+        builder = builder.response(
+            "409",
+            ResponseBuilder::new().description(
+                "Another object of the same owner or a shared one holds the name, or other \
+                     objects still name this one",
+            ),
+        );
     }
     match operation {
         Operation::List => {

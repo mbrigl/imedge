@@ -46,7 +46,8 @@ pub enum Owner {
     Parent,
 }
 
-/// An object as the repository holds it.
+/// An object as the repository holds it. Of a secret, a repository may report only whether it
+/// is set: any value but null where it is set, and null where it is not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stored {
     pub id: Uuid,
@@ -76,11 +77,81 @@ pub trait ResourceRepository: Send + Sync {
         Err(unsupported(kind, "update"))
     }
 
-    /// Deletes the object `id` of `kind`; false where it does not exist.
+    /// Deletes the object `id` of `kind`; false where it does not exist. A repository deletes
+    /// with the object what is no one's without it, such as the inventory records of a target.
     fn delete(&self, kind: &str, id: Uuid) -> io::Result<bool> {
         let _ = id;
         Err(unsupported(kind, "delete"))
     }
+
+    /// Runs `work` on a view of the store in which its reads see what it wrote, as one
+    /// transaction of the store's one writer: it commits where `work` returns true, and keeps
+    /// nothing of it where `work` returns false or fails. So a check that `work` reads and the
+    /// write that follows it see the same objects, and no other write comes between them.
+    ///
+    /// # Errors
+    /// Where `work` or the store fails; nothing is kept then.
+    fn write(
+        &self,
+        work: &mut dyn FnMut(&dyn ResourceRepository) -> io::Result<bool>,
+    ) -> io::Result<()>;
+}
+
+/// The error of a write that another object stands against: another object holds the name, or
+/// other objects still name the object to delete. The REST interface answers it as a conflict,
+/// with `message`, which must name neither a value nor another tenant. Only an error this function
+/// makes is a conflict; no kind of [`io::Error`] makes another one, so a store's error of the same
+/// kind never reaches a client.
+pub fn conflict(message: &str) -> io::Error {
+    io::Error::other(Conflict(message.to_owned()))
+}
+
+/// The message of `error` where [`conflict`] made it.
+pub fn conflict_message(error: &io::Error) -> Option<&str> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Conflict>())
+        .map(|c| c.0.as_str())
+}
+
+/// The marker of a conflict inside an [`io::Error`].
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct Conflict(String);
+
+/// How a committed write changed an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    Created,
+    Updated,
+    Deleted,
+}
+
+/// One committed write of an object, as the point of the distribution receives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    /// The kind of the object, the name of its resource type.
+    pub kind: String,
+    pub id: Uuid,
+    pub written: Written,
+}
+
+/// The object types the configuration source reads, by the names of their resource types: what
+/// an edge node receives depends on them (the hub plan's *Distribution*). Each such type the hub
+/// registers declares the distribution hook (API-versioned-rest-management §22).
+pub const CONFIGURATION_READS: &[&str] = &[
+    "node",
+    "target",
+    "credential",
+    "lifecycle",
+    "discovery-candidate",
+];
+
+/// The point that starts the distribution of configuration to the edge nodes
+/// (API-versioned-rest-management §21): it receives each committed write of a type that declares
+/// the distribution hook, once, and no refused write.
+pub trait DistributionPoint: Send + Sync {
+    fn changed(&self, change: &Change);
 }
 
 /// The role a token carries (SEC-rest-tokens-per-tenant §2).

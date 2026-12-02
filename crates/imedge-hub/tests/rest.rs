@@ -381,6 +381,7 @@ fn a_token_outlives_a_new_database_and_travels_with_the_backup() {
     for file in ["inventory.db", "api-tokens"] {
         std::fs::copy(backup.join(file), restored_state.join(file)).unwrap();
     }
+    common::restore_key(&state, &restored_state);
     let child = restored.start();
     assert_eq!(get(&restored_address, "/api/v1/nodes", Some(&token)).0, 200);
     assert_eq!(
@@ -515,14 +516,15 @@ fn refused_start(hub: &Hub) -> String {
     log
 }
 
-// The program refuses to start on a REST key that its group or others may read, naming the file;
-// an unreadable certificate or key is refused naming its file and not as the node's.
+// The program refuses to start on a REST key that others may read or its group may write, naming
+// the file, and starts on one its group may read; an unreadable certificate or key is refused
+// naming its file and not as the node's.
 // Verifies: SEC-rest-over-tls-in-hub
 #[test]
 fn the_hub_refuses_a_rest_key_open_to_others_and_names_its_files() {
     let (hub, _) = tls_hub("rest-key-mode");
     let key = hub.dir.join("rest.key");
-    for mode in [0o644, 0o640, 0o604] {
+    for mode in [0o644, 0o660, 0o604] {
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(mode)).unwrap();
         let log = refused_start(&hub);
         assert!(
@@ -531,6 +533,12 @@ fn the_hub_refuses_a_rest_key_open_to_others_and_names_its_files() {
         );
         assert!(log.contains(&format!("(mode {mode:04o})")), "{log}");
     }
+
+    // Its group may read a key the hub's user owns.
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let child = hub.start();
+    let log = stop(&hub, child);
+    assert!(log.contains("over HTTPS"), "{log}");
 
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
     let certificate = hub.dir.join("rest.pem");

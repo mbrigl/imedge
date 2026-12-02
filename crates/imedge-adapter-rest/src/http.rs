@@ -261,6 +261,7 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         Refusal::Invalid(m) | Refusal::MissingReference(m) => {
             (StatusCode::UNPROCESSABLE_ENTITY, m.as_str())
         }
+        Refusal::Conflict(m) => (StatusCode::CONFLICT, m.as_str()),
         // The cause goes to the hub's log, which holds no token; the answer names none.
         Refusal::Store(cause) => {
             eprintln!(

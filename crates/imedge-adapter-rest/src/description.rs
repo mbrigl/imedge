@@ -91,6 +91,20 @@ pub enum Rule {
     Range(i64, i64),
     /// One of the texts.
     OneOf(&'static [&'static str]),
+    /// An IPv4 or IPv6 address in its text form, such as `192.0.2.7` or `2001:db8::7`.
+    Address,
+    /// A text of at least the first and at most the second number of octets in UTF-8.
+    Octets(usize, usize),
+}
+
+/// A validation rule across the fields of a resource type (§13): where the field `when` holds one
+/// of the texts `is`, each field of `requires` must be set. The core checks it against the object
+/// as a write leaves it, with a write-only field set where the object holds a value of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Requirement {
+    pub when: &'static str,
+    pub is: &'static [&'static str],
+    pub requires: &'static [&'static str],
 }
 
 /// A field of a resource type.
@@ -102,6 +116,17 @@ pub struct Field {
     pub required: bool,
     pub rule: Option<Rule>,
     pub description: &'static str,
+}
+
+/// An extension of a resource type, which the generic core carries out (§21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extension {
+    /// The text field of this name is write-only: a client writes it, and no response, list, or
+    /// error returns it. The repository seals it before it stores it.
+    WriteOnly(&'static str),
+    /// Each committed write of the type passes the point that starts the distribution of
+    /// configuration to the edge nodes; a refused write does not.
+    Distribution,
 }
 
 /// The description of one resource type.
@@ -120,6 +145,10 @@ pub struct Description {
     pub operations: Vec<Operation>,
     /// The fields a list filters by equality.
     pub filters: Vec<&'static str>,
+    /// The validation rules across its fields.
+    pub requirements: Vec<Requirement>,
+    /// The extensions of the type (§21).
+    pub extensions: Vec<Extension>,
 }
 
 impl Description {
@@ -129,6 +158,26 @@ impl Description {
 
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.name == name)
+    }
+
+    /// Whether the field `name` is write-only.
+    pub fn write_only(&self, name: &str) -> bool {
+        self.extensions
+            .iter()
+            .any(|e| matches!(e, Extension::WriteOnly(field) if *field == name))
+    }
+
+    /// The write-only fields.
+    pub fn write_only_fields(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.extensions.iter().filter_map(|e| match e {
+            Extension::WriteOnly(field) => Some(*field),
+            Extension::Distribution => None,
+        })
+    }
+
+    /// Whether the type declares the distribution hook.
+    pub fn distributes(&self) -> bool {
+        self.extensions.contains(&Extension::Distribution)
     }
 
     /// The reference fields and the type each names.
@@ -181,6 +230,9 @@ impl Registry {
     /// - the parent field of a type bound through a parent is a required reference field to a
     ///   type bound to a tenant, and a filter of the type;
     /// - each filter names a field;
+    /// - a write-only field is an optional text field and no filter, and no field takes the name
+    ///   under which a read shows whether it is set;
+    /// - each requirement names fields, and depends on no write-only field;
     /// - a shared type offers no write, and the role that writes is at least the one that reads.
     ///
     /// # Errors
@@ -231,6 +283,40 @@ impl Registry {
                     return Err(problem(format!("its parent field {field} is no filter")));
                 }
             }
+            for extension in &d.extensions {
+                if let Extension::WriteOnly(name) = extension {
+                    match d.field(name) {
+                        Some(f) if f.kind == FieldKind::Text && !f.required => {}
+                        _ => {
+                            return Err(problem(format!(
+                                "the write-only {name} names no optional text field"
+                            )));
+                        }
+                    }
+                    if d.filters.contains(name) {
+                        return Err(problem(format!("the write-only {name} is a filter")));
+                    }
+                    if d.field(&is_set(name)).is_some() {
+                        return Err(problem(format!(
+                            "the field {} is the core's, for the write-only {name}",
+                            is_set(name)
+                        )));
+                    }
+                }
+            }
+            for requirement in &d.requirements {
+                for name in std::iter::once(&requirement.when).chain(requirement.requires) {
+                    if d.field(name).is_none() {
+                        return Err(problem(format!("a requirement names no field {name}")));
+                    }
+                }
+                if d.write_only(requirement.when) {
+                    return Err(problem(format!(
+                        "a requirement depends on the write-only {}",
+                        requirement.when
+                    )));
+                }
+            }
             if d.binding == Binding::Shared && d.operations.iter().any(|o| o.writes()) {
                 return Err(problem("a shared type offers a write".into()));
             }
@@ -254,6 +340,11 @@ impl Registry {
     pub fn by_path(&self, path: &str) -> Option<&Description> {
         self.types.iter().find(|d| d.path == path)
     }
+}
+
+/// The name under which a read shows whether the write-only field `field` is set.
+pub fn is_set(field: &str) -> String {
+    format!("{field}-set")
 }
 
 /// Lower-case ASCII words joined by single `-`.
