@@ -353,6 +353,8 @@ async fn serve(hub: Hub, node: Node, index: usize, source: Arc<Source>) -> io::R
             name: format!("bench-{}", node.uuid),
             program_version: env!("CARGO_PKG_VERSION").into(),
             sealing_key: sealing.public().to_vec(),
+            // The load takes no assignment, so the hub sends it none.
+            kinds: Vec::new(),
         })))
         .await?;
     match framed.next().await.transpose()?.map(|f| decode(&f)) {

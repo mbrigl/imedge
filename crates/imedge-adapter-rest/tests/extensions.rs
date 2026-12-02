@@ -9,8 +9,8 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::{Seed, TENANT_A, TENANT_B, World, body, paths, registries, token};
-use imedge_adapter_rest::description::{Description, Operation, is_set};
-use imedge_app::resources::{CONFIGURATION_READS, Change, Role, Value, Written};
+use imedge_adapter_rest::description::{Description, Operation, Rule, is_set};
+use imedge_app::resources::{CONFIGURATION_READS, Change, Fields, Role, Value, Written};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -161,9 +161,41 @@ async fn a_read_shows_only_whether_a_write_only_field_is_set() {
     }
 }
 
-// A write that leaves an object without a field a requirement of its type asks for is refused,
-// whether a create leaves it out or an update clears it, and the refusal names the field and no
-// value; nothing changes. A write that satisfies the requirement is stored.
+/// Makes `fields` keep what each requirement of `d` allows, apart from the field `fixed`, which the
+/// test set: where `fixed` is the limited field, the field the requirement depends on moves to a
+/// text that asks for no limit; any other limited field takes an allowed text.
+fn keep_allowed(d: &Description, fields: &mut Fields, fixed: &str) {
+    for r in &d.requirements {
+        let Some(Value::Text(when)) = fields.get(r.when).cloned() else {
+            continue;
+        };
+        if !r.is.contains(&when.as_str()) {
+            continue;
+        }
+        for (field, allowed) in r.allows {
+            let Some(Value::Text(held)) = fields.get(*field) else {
+                continue;
+            };
+            if allowed.contains(&held.as_str()) {
+                continue;
+            }
+            if *field == fixed {
+                let Some(Rule::OneOf(texts)) = d.field(r.when).and_then(|f| f.rule) else {
+                    panic!("{}: the requirement depends on no field of texts", d.name);
+                };
+                let other = texts.iter().find(|t| !r.is.contains(t)).unwrap();
+                fields.insert(r.when.to_owned(), Value::Text((*other).to_owned()));
+            } else {
+                fields.insert((*field).to_owned(), Value::Text(allowed[0].to_owned()));
+            }
+        }
+    }
+}
+
+// A write that leaves an object without a field a requirement of its type asks for, or with
+// another text in a field it limits, is refused, whether a create leaves it so or an update makes
+// it so, and the refusal names the field and no value; nothing changes. A write that satisfies the
+// requirement is stored.
 // Verifies: API-versioned-rest-management
 #[tokio::test]
 async fn a_write_that_breaks_a_requirement_is_refused_naming_the_field() {
@@ -178,6 +210,7 @@ async fn a_write_that_breaks_a_requirement_is_refused_naming_the_field() {
                 for is in requirement.is {
                     let mut fields = world.valid_fields(d, Seed::Tenant(Some(TENANT_A))).unwrap();
                     fields.insert(requirement.when.to_owned(), Value::Text((*is).to_owned()));
+                    keep_allowed(d, &mut fields, requirement.when);
                     let made = world
                         .call("POST", &collection, Some(&admin), Some(body(&fields)))
                         .await;
@@ -204,6 +237,36 @@ async fn a_write_that_breaks_a_requirement_is_refused_naming_the_field() {
                                     && t.len() > 1
                                 {
                                     assert!(!message.contains(t.as_str()) || t == is);
+                                }
+                            }
+                        }
+                        assert_eq!(world.memory.snapshot(), before, "{registry} {}", d.name);
+                    }
+                    for (field, allowed) in requirement.allows {
+                        covered += 1;
+                        let Some(Rule::OneOf(texts)) = d.field(field).and_then(|f| f.rule) else {
+                            panic!("{registry} {}: {field} holds no texts", d.name);
+                        };
+                        let other = texts.iter().find(|t| !allowed.contains(t)).unwrap();
+                        let before = world.memory.snapshot();
+                        let mut limited = fields.clone();
+                        limited.insert((*field).to_owned(), Value::Text((*other).to_owned()));
+                        let created = world
+                            .call("POST", &collection, Some(&admin), Some(body(&limited)))
+                            .await;
+                        let changed = world
+                            .call("PATCH", &item, Some(&admin), Some(json!({ *field: other })))
+                            .await;
+                        for refused in [created, changed] {
+                            assert_eq!(refused.0, 422, "{registry} {} {field}", d.name);
+                            let message = refused.1["error"].as_str().unwrap();
+                            assert!(message.contains(field), "{registry} {message}");
+                            for value in limited.values() {
+                                if let Value::Text(t) = value
+                                    && t.len() > 1
+                                {
+                                    let named = t == is || allowed.contains(&t.as_str());
+                                    assert!(!message.contains(t.as_str()) || named, "{message}");
                                 }
                             }
                         }

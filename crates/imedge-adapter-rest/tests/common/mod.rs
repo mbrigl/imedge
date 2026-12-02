@@ -204,6 +204,7 @@ const SQUARE: Requirement = Requirement {
     when: "shape",
     is: &["square"],
     requires: &["size", "secret"],
+    allows: &[],
 };
 
 /// The registry of the core's tests, apart from the hub's.

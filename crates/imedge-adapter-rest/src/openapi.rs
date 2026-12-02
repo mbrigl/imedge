@@ -109,6 +109,9 @@ fn object(d: &Description, read: bool) -> Schema {
                 r.is.join(" or "),
                 r.requires.join(" and ")
             ));
+            for (field, allowed) in r.allows {
+                summary.push_str(&format!(" and {field} {}", allowed.join(" or ")));
+            }
         }
     }
     let mut object = ObjectBuilder::new()

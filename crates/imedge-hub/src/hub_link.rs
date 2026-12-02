@@ -10,6 +10,7 @@ use imedge_adapter_node_link::{NodeLinkSettings, STOPPED_LOOK_EVERY, serve};
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_app::distribution::Distribution;
 use imedge_app::ingest::Ingest;
 use imedge_app::peer::Strict;
 use imedge_app::ports::InventoryRepository;
@@ -25,8 +26,9 @@ use crate::config::{HubConfig, HubLinkSection};
 const WORKERS: usize = 2;
 
 /// Binds the listener of the hub link the configuration names, and accepts links on a runtime
-/// of their own, registering each node in `inventory` and writing its change stream there
-/// through the writer of the ingest. None without the section `[hub-link]`.
+/// of their own, registering each node in `inventory`, writing its change stream there through
+/// the writer of the ingest, and sending it its assignment from `distribution`. None without the
+/// section `[hub-link]`.
 /// The hub stops the runtime when it stops.
 ///
 /// # Errors
@@ -35,6 +37,7 @@ const WORKERS: usize = 2;
 pub fn listen(
     config: &HubConfig,
     inventory: Arc<dyn InventoryRepository>,
+    distribution: Arc<Distribution>,
 ) -> Result<Option<Runtime>, HubError> {
     let Some(section) = &config.hub_link else {
         return Ok(None);
@@ -55,7 +58,7 @@ pub fn listen(
     let address = section.listen.clone();
     runtime.spawn(async move {
         match tokio::net::TcpListener::from_std(listener) {
-            Ok(listener) => serve(listener, settings, inventory, ingest).await,
+            Ok(listener) => serve(listener, settings, inventory, ingest, distribution).await,
             Err(e) => eprintln!("<3>imedge-hub: the hub link listener on {address}: {e}"),
         }
     });

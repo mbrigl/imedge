@@ -98,13 +98,15 @@ pub enum Rule {
 }
 
 /// A validation rule across the fields of a resource type (§13): where the field `when` holds one
-/// of the texts `is`, each field of `requires` must be set. The core checks it against the object
-/// as a write leaves it, with a write-only field set where the object holds a value of it.
+/// of the texts `is`, each field of `requires` must be set, and each field of `allows`, where set,
+/// must hold one of its texts. The core checks it against the object as a write leaves it, with a
+/// write-only field set where the object holds a value of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Requirement {
     pub when: &'static str,
     pub is: &'static [&'static str],
     pub requires: &'static [&'static str],
+    pub allows: &'static [(&'static str, &'static [&'static str])],
 }
 
 /// A field of a resource type.
@@ -232,7 +234,7 @@ impl Registry {
     /// - each filter names a field;
     /// - a write-only field is an optional text field and no filter, and no field takes the name
     ///   under which a read shows whether it is set;
-    /// - each requirement names fields, and depends on no write-only field;
+    /// - each requirement names fields, and depends on and limits no write-only field;
     /// - a shared type offers no write, and the role that writes is at least the one that reads.
     ///
     /// # Errors
@@ -305,16 +307,21 @@ impl Registry {
                 }
             }
             for requirement in &d.requirements {
-                for name in std::iter::once(&requirement.when).chain(requirement.requires) {
+                let allowed = requirement.allows.iter().map(|(name, _)| name);
+                for name in std::iter::once(&requirement.when)
+                    .chain(requirement.requires)
+                    .chain(allowed.clone())
+                {
                     if d.field(name).is_none() {
                         return Err(problem(format!("a requirement names no field {name}")));
                     }
                 }
-                if d.write_only(requirement.when) {
-                    return Err(problem(format!(
-                        "a requirement depends on the write-only {}",
-                        requirement.when
-                    )));
+                for name in std::iter::once(&requirement.when).chain(allowed) {
+                    if d.write_only(name) {
+                        return Err(problem(format!(
+                            "a requirement depends on or limits the write-only {name}"
+                        )));
+                    }
                 }
             }
             if d.binding == Binding::Shared && d.operations.iter().any(|o| o.writes()) {

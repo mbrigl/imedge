@@ -114,7 +114,30 @@ impl KnownTargets {
     ///
     /// # Errors
     /// When the state store failed; the node then keeps the targets it held.
-    pub fn set_targets(&self, mut targets: Vec<KnownTarget>) -> io::Result<Vec<Duplicate>> {
+    pub fn set_targets(&self, targets: Vec<KnownTarget>) -> io::Result<Vec<Duplicate>> {
+        self.replace(None, targets)
+    }
+
+    /// Replaces the credentials and the targets together, as [`Self::set_targets`] replaces the
+    /// targets: the credentials change under the same lock as the targets, so that a poll sees
+    /// both of the old assignment or both of the new one.
+    ///
+    /// # Errors
+    /// When the state store failed before the targets changed; the node then keeps the
+    /// credentials and the targets it held.
+    pub fn set_credentials_and_targets(
+        &self,
+        credentials: Vec<NamedCredential>,
+        targets: Vec<KnownTarget>,
+    ) -> io::Result<Vec<Duplicate>> {
+        self.replace(Some(credentials), targets)
+    }
+
+    fn replace(
+        &self,
+        credentials: Option<Vec<NamedCredential>>,
+        mut targets: Vec<KnownTarget>,
+    ) -> io::Result<Vec<Duplicate>> {
         targets.sort_by_key(|t| t.uuid);
         let mut by_target: HashMap<Target, Uuid> = HashMap::new();
         let mut left_out: BTreeMap<String, Duplicate> = BTreeMap::new();
@@ -145,6 +168,9 @@ impl KnownTargets {
         }
         {
             let mut held = self.write();
+            if let Some(credentials) = credentials {
+                held.credentials = credentials.into_iter().map(|c| (c.uuid, c)).collect();
+            }
             held.targets = targets.into_iter().map(|t| (t.uuid, t)).collect();
             self.identities.replace(by_target);
             held.generation += 1;

@@ -17,6 +17,8 @@ message Frame {
     Ping ping = 4;
     ReadChanges read_changes = 5;
     Changes changes = 6;
+    Assignment assignment = 7;
+    AssignmentTaken assignment_taken = 8;
   }
 }
 
@@ -33,6 +35,9 @@ message Hello {
   // The public half of the node's sealing key for this link: a P-256 point in the uncompressed
   // form of SEC 1, 65 bytes, for DHKEM(P-256, HKDF-SHA256) (API-hub-node-protocol §8).
   bytes sealing_key = 5;
+  // The numbers of the message kinds of `Frame` beyond those of the first release that the node
+  // takes, such as 7 for an assignment; the hub sends no other kind (API-hub-node-protocol §5).
+  repeated uint32 kinds = 6;
 }
 
 // The hub's answer to a hello it accepts: the major version both sides speak from now on.
@@ -132,4 +137,76 @@ message Field {
     // Octets that are no text, such as a MAC address.
     bytes octets = 7;
   }
+}
+
+// The hub's whole assignment of an edge node: its targets and the credentials they and the
+// node's discovery candidates use, with a generation (API-hub-node-protocol §8). The node applies
+// it at once and in full, in place of the one before, and acknowledges its generation.
+message Assignment {
+  // The number of this assignment; a later one of a link carries a higher number. It binds each
+  // sealed secret of the assignment.
+  uint64 generation = 1;
+  // The targets the node polls, ordered by address.
+  repeated AssignedTarget targets = 2;
+  repeated AssignedCredential credentials = 3;
+}
+
+// The health of a target as the hub knows it.
+enum Health {
+  HEALTH_PENDING = 0;
+  HEALTH_REACHABLE = 1;
+  HEALTH_FAILING = 2;
+}
+
+// A target the node polls.
+message AssignedTarget {
+  // The target's UUID, 16 bytes in the order of RFC 9562.
+  bytes target = 1;
+  // The IPv4 or IPv6 address in its text form.
+  string address = 2;
+  uint32 port = 3;
+  // The UUID of the credential the node polls it with.
+  bytes credential = 4;
+  Health health = 5;
+}
+
+// An SNMP credential, its secrets each sealed to the node.
+message AssignedCredential {
+  // The credential's UUID, 16 bytes in the order of RFC 9562.
+  bytes credential = 1;
+  string name = 2;
+  // `1`, `2c`, or `3`.
+  string snmp_version = 3;
+  // `noAuthNoPriv`, `authNoPriv`, or `authPriv`.
+  string security_level = 4;
+  // The SNMPv3 user; empty for SNMPv1 and SNMPv2c.
+  string user = 5;
+  // Such as `sha256`; empty where the level authenticates nothing.
+  string auth_protocol = 6;
+  // Such as `aes128`; empty where the level keeps nothing private.
+  string priv_protocol = 7;
+  // The community of SNMPv1 and SNMPv2c.
+  Sealed community = 8;
+  // The SNMPv3 authentication passphrase.
+  Sealed auth_key = 9;
+  // The SNMPv3 privacy passphrase.
+  Sealed priv_key = 10;
+}
+
+// A secret sealed to the node with HPKE under the sealing key of its hello: DHKEM(P-256,
+// HKDF-SHA256), HKDF-SHA256, and AES-256-GCM, the node UUID in the info, and the credential UUID,
+// the generation, and the name of the field in the associated data (API-hub-node-protocol §8).
+message Sealed {
+  // The encapsulated key of the sender, an uncompressed P-256 point, 65 bytes.
+  bytes encapsulated_key = 1;
+  // The secret, encrypted and authenticated.
+  bytes ciphertext = 2;
+}
+
+// The node's acknowledgement of an assignment: whether it applied it, and why not.
+message AssignmentTaken {
+  uint64 generation = 1;
+  bool applied = 2;
+  // Why the node left it unapplied, for the hub's log; empty where it applied it.
+  string reason = 3;
 }

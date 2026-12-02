@@ -115,28 +115,33 @@ fn node() -> Description {
     }
 }
 
-/// What a credential must hold to be usable: the community for SNMPv1 and SNMPv2c, the user for
-/// SNMPv3, and the protocol and the passphrase of each security its level asks for.
+/// What a credential must hold to be usable: the community and the security level noAuthNoPriv
+/// for SNMPv1 and SNMPv2c, the user for SNMPv3, and the protocol and the passphrase of each
+/// security its level asks for.
 const CREDENTIAL_REQUIREMENTS: &[Requirement] = &[
     Requirement {
         when: "snmp-version",
         is: &["1", "2c"],
         requires: &["community"],
+        allows: &[("security-level", &["noAuthNoPriv"])],
     },
     Requirement {
         when: "snmp-version",
         is: &["3"],
         requires: &["user"],
+        allows: &[],
     },
     Requirement {
         when: "security-level",
         is: &["authNoPriv", "authPriv"],
         requires: &["auth-protocol", "auth-key"],
+        allows: &[],
     },
     Requirement {
         when: "security-level",
         is: &["authPriv"],
         requires: &["priv-protocol", "priv-key"],
+        allows: &[],
     },
 ];
 
@@ -169,7 +174,7 @@ fn credential() -> Description {
                 text,
                 true,
                 Some(Rule::OneOf(SECURITY_LEVELS)),
-                "The SNMPv3 security level; noAuthNoPriv for SNMPv1 and SNMPv2c",
+                "The SNMPv3 security level; SNMPv1 and SNMPv2c allow noAuthNoPriv alone",
             ),
             field(
                 "user",

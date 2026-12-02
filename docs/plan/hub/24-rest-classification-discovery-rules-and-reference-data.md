@@ -27,7 +27,9 @@ their change streams*, *Tenants and classification*, *Targets, credentials, disc
   candidate names its rule, its node, and its credential as reference fields. The selection of the
   distribution reads the credentials of a node's candidates, so the type of candidates declares
   the distribution hook
-  ([API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md));
+  ([API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md)). The name of
+  a discovery rule is unique among the rules of its tenant, compared regardless of case, as the
+  names of credentials are, by the maintainer's decisions 31 and 32 of 2026-12-02;
 - **the health of a target** carries no tenant and is bound through its target as parent; it is
   read-only;
 - **the entries of RRD files** carry no tenant in the central schema. An entry is bound through
@@ -74,13 +76,19 @@ them read-only for tenants. Only the hub's administrator creates and changes sha
 environments; a token of the default tenant creates only its own
 ([API-versioned-rest-management §15](../../adr/API-versioned-rest-management.md)). This ticket
 adds that to the hub's command over the admin socket: it changes a shared lifecycle or
-environment, and it creates one. Moving a node to another tenant is a command of the hub over the
-admin socket, not REST, by the maintainer's decision of 2026-12-01
+environment, and it creates one. The command refuses to create or rename a shared lifecycle or
+environment with a name that one of any tenant already holds, compared regardless of case, and its
+refusal names the conflicting object and its tenant, by the maintainer's decision 34 of
+2026-12-02. Moving a node to another tenant is a command of the hub over the admin socket, not
+REST, by the maintainer's decision of 2026-12-01
 ([API-versioned-rest-management §5](../../adr/API-versioned-rest-management.md)); this ticket adds
 it. The move must handle the references the old tenant's objects hold to the node, such as a
 target that the node polls, since the move would make each of them a reference across tenants.
 Each such write of the command passes the point of the distribution, as a write over REST does
 ([API-versioned-rest-management §22](../../adr/API-versioned-rest-management.md)).
+Today only REST calls `Distribution::changed` after its commit, so the command that moves a node
+and the command that changes a shared lifecycle must call it too, or the edge nodes keep a stale
+assignment until an unrelated write (the review of ticket 08, lesser finding 6).
 
 ## Acceptance criteria
 
@@ -119,6 +127,9 @@ Each such write of the command passes the point of the distribution, as a write 
 - [ ] Given a running hub, when the hub's command creates a shared lifecycle and a shared
       environment, then a token of every tenant reads and references them, and a write of them by
       any token is refused.
+- [ ] Given a lifecycle of tenant A named `Burn-in`, when the hub's command creates or renames a
+      shared lifecycle to `burn-in`, then it refuses, names that lifecycle and tenant A, and
+      changes nothing.
 - [ ] Given a running hub, when the hub's command moves a node to another tenant, then a token of
       the new tenant reads the node, a token of the old one does not, and the point of the
       distribution receives the change once.

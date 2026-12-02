@@ -1,8 +1,9 @@
 //! The node's hub link to the Rust hub (API-hub-node-protocol): the PKI adapter's key,
 //! certificates, and TLS 1.3, under the strict identity policy alone, joined to the hub-link
-//! adapter, which opens the link and holds it and answers the hub's reads of the change stream of
-//! the state store. The link stands beside the peer links of the PHP mesh and shares nothing with
-//! them: neither their CAs nor their transition mode (§2, §12).
+//! adapter, which opens the link and holds it, answers the hub's reads of the change stream of
+//! the state store, and applies the hub's assignments to the targets the node polls while the
+//! node follows that hub (§8, §12). The link stands beside the peer links of the PHP mesh and
+//! shares nothing with them: neither their CAs nor their transition mode (§2, §12).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +13,10 @@ use imedge_adapter_hub_link::{HubLinkSettings, RECONNECT_DELAY, keep_linked};
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_app::hub_stream::Reader;
 use imedge_app::peer::Strict;
 use imedge_app::ports::StateStore;
+use imedge_app::targets::KnownTargets;
 use imedge_link::Liveness;
 
 use crate::config::{Config, HubLinkSection};
@@ -25,17 +28,25 @@ pub struct HubLink {
     runtime: tokio::runtime::Runtime,
 }
 
-/// The hub link the configuration names, over which the hub reads the change stream of `state`;
+/// The hub link the configuration names, over which the hub reads the change stream of `state`
+/// and hands the node its assignment, which goes to `known` where the node follows that hub;
 /// none without the section `[hub-link]`.
 ///
 /// # Errors
 /// When a file of the section cannot be read, the node's certificate does not carry the node's
 /// UUID, or the TLS or the runtime cannot be built.
-pub fn open(config: &Config, state: &Arc<dyn StateStore>) -> Result<Option<HubLink>, String> {
+pub fn open(
+    config: &Config,
+    state: &Arc<dyn StateStore>,
+    known: &Arc<KnownTargets>,
+) -> Result<Option<HubLink>, String> {
     let Some(section) = &config.hub_link else {
         return Ok(None);
     };
-    let settings = settings(config, section, state.clone())?;
+    let mut settings = settings(config, section, state.clone())?;
+    if follows(config, section) {
+        settings.assignments = Some(known.clone());
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -83,7 +94,16 @@ fn settings(
         liveness: Liveness::default(),
         reconnect_after: RECONNECT_DELAY,
         stream,
+        assignments: None,
     })
+}
+
+/// Whether the node follows the hub of `section`, whose assignment it then applies; while it
+/// follows the PHP hub, it leaves the assignment unapplied (API-hub-node-protocol §12).
+fn follows(config: &Config, section: &HubLinkSection) -> bool {
+    config
+        .retention()
+        .is_some_and(|retention| retention.followed == Reader::Hub(section.uuid))
 }
 
 impl HubLink {
@@ -96,5 +116,46 @@ impl HubLink {
             }
             link.abort();
         });
+    }
+}
+
+// The test needs a `[mesh]` section, which a build without the feature php-hub refuses.
+#[cfg(all(test, feature = "php-hub"))]
+mod tests {
+    use super::*;
+
+    fn load(name: &str, text: &str) -> Config {
+        let dir =
+            std::env::temp_dir().join(format!("imedge-hub-link-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("node.toml");
+        std::fs::write(&path, text).unwrap();
+        let config = Config::load(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        config
+    }
+
+    // Criterion 5 of ticket 08 of the hub, in the composition: the node hands the Rust hub's
+    // assignment to the targets it polls only while it follows that hub; while it follows the PHP
+    // hub of a peer link, it leaves the assignment unapplied and polls the PHP hub's targets.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_node_applies_the_assignment_of_the_hub_it_follows_alone() {
+        let node = "[node]\nuuid = \"4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40\"\nname = \"edge-01\"\n\
+                    role = \"edge\"\n";
+        let hub = "\n[hub-link]\naddress = \"192.0.2.30:5670\"\n\
+                   uuid = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\n";
+        let mesh = "\n[mesh]\nca = \"/nonexistent/ca.pem\"\n[mesh.peers]\n\
+                    \"192.0.2.10:5661\" = \"6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b\"\n";
+        let alone = load("follows-rust", &format!("{node}{hub}"));
+        assert!(follows(&alone, alone.hub_link.as_ref().unwrap()));
+        let shadow = load("follows-php", &format!("{node}{hub}{mesh}"));
+        assert!(!follows(&shadow, shadow.hub_link.as_ref().unwrap()));
+        let named = node.replace(
+            "role = \"edge\"",
+            "role = \"edge\"\nfollowed-hub = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"",
+        );
+        let switched = load("follows-named", &format!("{named}{hub}{mesh}"));
+        assert!(follows(&switched, switched.hub_link.as_ref().unwrap()));
     }
 }

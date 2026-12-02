@@ -148,7 +148,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = links::open(config, &info)?;
-    let hub_link = crate::hub_link::open(config, &state).map_err(NodeError::HubLink)?;
+    let hub_link = crate::hub_link::open(config, &state, &known).map_err(NodeError::HubLink)?;
     let links = peer_links.as_ref().map(links::port);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     // The hub takes the changes of the targets it named alone; a target the node named by a

@@ -105,6 +105,39 @@ pub struct Hub {
     pub ca: TestCa,
     pub php_ca: TestCa,
     pub address: String,
+    /// The ports the hub binds, which [`reserve`] holds.
+    ports: Vec<socket2::Socket>,
+}
+
+/// Reserves a port of the loopback for a hub of the test, which `held` keeps, and returns its
+/// address.
+///
+/// A port the test bound and released is free for anyone until the hub binds it: another test's
+/// bind of port 0, or a connection's local port, may take it, and the hub then fails to start on
+/// "Address already in use". So the test keeps the port bound, with `SO_REUSEADDR` and without
+/// listening. The kernel then gives the port to no bind of port 0 and to no connection, and it
+/// lets the hub, whose listeners set `SO_REUSEADDR` too, bind and listen on it, again after each
+/// restart.
+///
+/// The hub sets no `SO_REUSEADDR` itself: `std::net::TcpListener::bind` of the hub link and mio's
+/// `TcpListener::bind` under tokio's of the REST interface set it on every platform but Windows.
+/// A listener built another way, with socket2 for one, must set it too, or the hub fails to start
+/// in these tests on "Address already in use".
+pub fn reserve(held: &mut Vec<socket2::Socket>) -> String {
+    use socket2::{Domain, Socket, Type};
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket.set_reuse_address(true).unwrap();
+    socket
+        .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let address = socket
+        .local_addr()
+        .unwrap()
+        .as_socket()
+        .unwrap()
+        .to_string();
+    held.push(socket);
+    address
 }
 
 impl Hub {
@@ -116,7 +149,11 @@ impl Hub {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (ca, php_ca) = (TestCa::new("hub CA"), TestCa::new("PHP hub CA"));
-        let own = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Admin]));
+        // The control role lets the hub send credentials (API-hub-node-protocol §9).
+        let own = ca.issue(&Holder::node(
+            HUB,
+            &[Role::Peer, Role::Control, Role::Admin],
+        ));
         std::fs::write(
             dir.join("ca.pem"),
             format!("{}{}", ca.certificate(), php_ca.certificate()),
@@ -124,12 +161,8 @@ impl Hub {
         .unwrap();
         std::fs::write(dir.join("node.pem"), &own.certificate).unwrap();
         std::fs::write(dir.join("node.key"), &own.key).unwrap();
-        // A free port of the loopback, which the hub binds again.
-        let address = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string();
+        let mut ports = Vec::new();
+        let address = reserve(&mut ports);
         let config = dir.join("hub.toml");
         std::fs::write(
             &config,
@@ -153,12 +186,22 @@ impl Hub {
             ca,
             php_ca,
             address,
+            ports,
         }
     }
 
+    /// A port of the loopback that this hub alone may bind, as its REST interface does, held
+    /// while the hub lives.
+    pub fn reserve(&mut self) -> String {
+        reserve(&mut self.ports)
+    }
+
     /// Starts the hub and waits for its readiness, which follows the bind of its hub link.
+    ///
+    /// When the hub exits before it reports ready, or reports nothing within 30 seconds, the
+    /// panic carries its exit status and its log, so that the failure names its cause.
     pub fn start(&self) -> Running {
-        let child = Running::start(
+        let mut child = Running::start(
             Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
                 .arg("run")
                 .arg("--config")
@@ -167,7 +210,35 @@ impl Hub {
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped()),
         );
-        assert!(self.receive().starts_with("READY=1\n"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut buf = [0u8; 512];
+        self.notify
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let received = loop {
+            match self.notify.recv(&mut buf) {
+                Ok(n) => break String::from_utf8_lossy(&buf[..n]).into_owned(),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => panic!("a notification: {e}"),
+            }
+            let exited = child.try_wait().unwrap();
+            if exited.is_some() || std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let output = child.into_child().wait_with_output().unwrap();
+                panic!(
+                    "the hub reported no readiness ({}); its log:\n{}",
+                    exited.map_or_else(
+                        || "none within 30 seconds".to_owned(),
+                        |status| format!("it exited with {status}")
+                    ),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        };
+        self.notify
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        assert!(received.starts_with("READY=1\n"), "{received}");
         child
     }
 
@@ -252,6 +323,7 @@ pub fn streaming(
         liveness: Liveness::default(),
         reconnect_after: Duration::from_millis(100),
         stream,
+        assignments: None,
     }
 }
 

@@ -11,6 +11,12 @@
 //! A read below what the node keeps gets the defined answer that names the position above which
 //! it keeps every entry. The node holds one read at a time, so no more than one answer of
 //! [`ANSWER_AT_MOST`] waits for the hub (§3).
+//!
+//! The node takes the hub's assignments (§8): it names their message kind in its hello, opens
+//! each sealed secret in memory with the sealing key of that hello, and applies the assignment at
+//! once and in full through the use case of the targets, where the hub is the hub it follows and
+//! its certificate carries the control role, which a message that sends a credential requires
+//! (§9, §12). It acknowledges the generation of each assignment, saying whether it applied it.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;
@@ -18,16 +24,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use imedge_app::distribution::{AssignedTarget, Assignment, Credential, apply};
 use imedge_app::hub_stream::{Read, read_changes};
-use imedge_app::peer::VerifiedPeers;
+use imedge_app::inventory::Health;
+use imedge_app::peer::{Role, VerifiedPeers};
 use imedge_app::ports::StateStore;
+use imedge_app::snmp::Secret;
+use imedge_app::targets::KnownTargets;
 use imedge_domain::{Change, ChangeAction, FieldValue, NodeIdentity, StreamPosition};
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
-    Action, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges, field,
+    Action, AssignmentTaken, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges,
+    field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, Liveness, SealingKey, VERSIONS, WAIT_AT_MOST, codec, decode, encode,
+    ALPN, ANSWER_AT_MOST, KINDS, Liveness, SealingKey, VERSIONS, WAIT_AT_MOST, codec, decode,
+    encode,
 };
 use prost::Message as _;
 use rustls::ClientConfig;
@@ -76,6 +88,9 @@ pub struct HubLinkSettings {
     pub reconnect_after: Duration,
     /// The state store, whose change stream the hub reads.
     pub stream: Arc<dyn StateStore>,
+    /// The use case of the targets that applies the hub's assignments, where the node follows
+    /// this hub; none where it follows another hub and leaves this hub's assignments unapplied.
+    pub assignments: Option<Arc<KnownTargets>>,
 }
 
 /// Why a link could not be opened, or ended.
@@ -112,7 +127,9 @@ type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
 pub struct Linked {
     framed: Link,
     version: u32,
-    _sealing: SealingKey,
+    sealing: SealingKey,
+    /// Whether the hub's certificate carries the control role, which an assignment requires.
+    control: bool,
 }
 
 impl Linked {
@@ -124,7 +141,11 @@ impl Linked {
     /// Holds the link up until it ends, answering the hub's reads of the change stream of
     /// `settings`, and says why it ended.
     pub async fn run(self, settings: &HubLinkSettings) -> LinkError {
-        keep_alive(self.framed, settings).await
+        let assigned = Assigned {
+            sealing: self.sealing,
+            control: self.control,
+        };
+        keep_alive(self.framed, settings, &assigned).await
     }
 }
 
@@ -175,6 +196,7 @@ async fn open(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
             name: settings.node.name.clone(),
             program_version: settings.program_version.clone(),
             sealing_key: sealing.public().to_vec(),
+            kinds: KINDS.to_vec(),
         })))
         .await?;
     let answer = match framed.next().await {
@@ -187,7 +209,8 @@ async fn open(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
         Some(Message::Welcome(welcome)) if VERSIONS.contains(&welcome.version) => Ok(Linked {
             framed,
             version: welcome.version,
-            _sealing: sealing,
+            sealing,
+            control: hub.identity.roles.contains(Role::Control),
         }),
         Some(Message::Welcome(welcome)) => Err(LinkError::Version(welcome.version)),
         Some(Message::Refusal(refusal)) => Err(LinkError::Refused(refusal.reason)),
@@ -212,11 +235,21 @@ pub async fn keep_linked(settings: HubLinkSettings) {
     }
 }
 
+/// What the node needs of a link to take the hub's assignments.
+struct Assigned {
+    sealing: SealingKey,
+    control: bool,
+}
+
 /// Holds the link up: sends a ping after `liveness.ping_after` without a frame sent, and ends the
 /// link after `liveness.silence_at_most` without a frame received. A ping or a message kind this
-/// build does not know keeps the link; a read of the change stream is answered; a refusal or any
-/// other message ends it.
-async fn keep_alive(mut framed: Link, settings: &HubLinkSettings) -> LinkError {
+/// build does not know keeps the link; a read of the change stream is answered; an assignment is
+/// applied or left unapplied and acknowledged; a refusal or any other message ends it.
+async fn keep_alive(
+    mut framed: Link,
+    settings: &HubLinkSettings,
+    assigned: &Assigned,
+) -> LinkError {
     let liveness = settings.liveness;
     let (mut sent, mut received) = (Instant::now(), Instant::now());
     let mut reading: Option<std::pin::Pin<Box<dyn Future<Output = Answer> + Send>>> = None;
@@ -233,6 +266,15 @@ async fn keep_alive(mut framed: Link, settings: &HubLinkSettings) -> LinkError {
                             // A read replaces one the node still holds: the hub asks one at a
                             // time.
                             reading = Some(Box::pin(answer(settings.clone(), read)));
+                        }
+                        Ok(Some(Message::Assignment(assignment))) => {
+                            let taken = take(settings, assigned, assignment).await;
+                            let ack = framed.send(encode(Message::AssignmentTaken(taken)));
+                            match timeout(liveness.silence_at_most, ack).await {
+                                Ok(Ok(())) => sent = Instant::now(),
+                                Ok(Err(e)) => return LinkError::Io(e),
+                                Err(_) => return LinkError::Silent(liveness.silence_at_most),
+                            }
                         }
                         Ok(Some(Message::Refusal(refusal))) => {
                             return LinkError::Refused(refusal.reason);
@@ -272,6 +314,130 @@ async fn keep_alive(mut framed: Link, settings: &HubLinkSettings) -> LinkError {
             },
         }
     }
+}
+
+/// Takes the assignment `assignment` of the hub of `settings`: applies it where the node follows
+/// that hub and its certificate carries the control role, and leaves it unapplied otherwise;
+/// returns the acknowledgement of its generation. The secrets are opened in memory alone, and no
+/// log line holds one.
+async fn take(
+    settings: &HubLinkSettings,
+    assigned: &Assigned,
+    assignment: imedge_link::v1::Assignment,
+) -> AssignmentTaken {
+    let generation = assignment.generation;
+    let hub = settings.hub;
+    let unapplied = |reason: String| {
+        eprintln!(
+            "<5>imedge: leaves the assignment of generation {generation} of the hub {hub} \
+             unapplied: {reason}"
+        );
+        AssignmentTaken {
+            generation,
+            applied: false,
+            reason,
+        }
+    };
+    if !assigned.control {
+        return unapplied("the hub's certificate carries no control role".into());
+    }
+    let Some(known) = settings.assignments.clone() else {
+        return unapplied("the node follows another hub".into());
+    };
+    let opened = match received(&settings.node, &assigned.sealing, assignment) {
+        Ok(opened) => opened,
+        Err(why) => return unapplied(why),
+    };
+    let (targets, credentials) = (opened.targets.len(), opened.credentials.len());
+    let applied = tokio::task::spawn_blocking(move || apply(&known, &opened)).await;
+    match applied {
+        Ok(Ok(lines)) => {
+            for line in lines {
+                eprintln!("<4>imedge: {line}");
+            }
+            eprintln!(
+                "<6>imedge: applied the assignment of generation {generation} of the hub {hub}: \
+                 {targets} targets, {credentials} credentials"
+            );
+            AssignmentTaken {
+                generation,
+                applied: true,
+                reason: String::new(),
+            }
+        }
+        Ok(Err(e)) => unapplied(format!("the state store: {e}")),
+        Err(e) => unapplied(format!("the use case of the targets failed: {e}")),
+    }
+}
+
+/// The assignment `assignment` to the node `node` in the words of the domain, each secret opened
+/// with `sealing`; why the node cannot read it otherwise, naming no secret.
+fn received(
+    node: &NodeIdentity,
+    sealing: &SealingKey,
+    assignment: imedge_link::v1::Assignment,
+) -> Result<Assignment, String> {
+    let generation = assignment.generation;
+    let uuid_of = |bytes: &[u8], what: &str| {
+        Uuid::from_slice(bytes).map_err(|_| format!("{what} names no UUID"))
+    };
+    let mut targets = Vec::with_capacity(assignment.targets.len());
+    for t in assignment.targets {
+        let uuid = uuid_of(&t.target, "a target")?;
+        targets.push(AssignedTarget {
+            uuid,
+            address: t
+                .address
+                .parse()
+                .map_err(|_| format!("the target {uuid} has no IP address"))?,
+            port: u16::try_from(t.port).map_err(|_| format!("the target {uuid} has no port"))?,
+            credential: uuid_of(&t.credential, "the credential of a target")?,
+            health: match imedge_link::v1::Health::try_from(t.health) {
+                Ok(imedge_link::v1::Health::Reachable) => Health::Reachable,
+                Ok(imedge_link::v1::Health::Failing) => Health::Failing,
+                _ => Health::Pending,
+            },
+        });
+    }
+    let mut credentials = Vec::with_capacity(assignment.credentials.len());
+    for c in assignment.credentials {
+        let uuid = uuid_of(&c.credential, "a credential")?;
+        let open = |field: &str, sealed: Option<&imedge_link::v1::Sealed>| {
+            sealed
+                .map(|sealed| {
+                    let plain = sealing
+                        .open(
+                            node.uuid.as_bytes(),
+                            uuid.as_bytes(),
+                            generation,
+                            field,
+                            sealed,
+                        )
+                        .map_err(|e| format!("the {field} of the credential {uuid}: {e}"))?;
+                    std::str::from_utf8(&plain)
+                        .map(Secret::new)
+                        .map_err(|_| format!("the {field} of the credential {uuid} is no text"))
+                })
+                .transpose()
+        };
+        let text = |t: String| (!t.is_empty()).then_some(t);
+        credentials.push(Credential {
+            uuid,
+            name: c.name,
+            snmp_version: c.snmp_version,
+            security_level: c.security_level,
+            user: text(c.user),
+            auth_protocol: text(c.auth_protocol),
+            priv_protocol: text(c.priv_protocol),
+            community: open("community", c.community.as_ref())?,
+            auth_key: open("auth-key", c.auth_key.as_ref())?,
+            priv_key: open("priv-key", c.priv_key.as_ref())?,
+        });
+    }
+    Ok(Assignment {
+        targets,
+        credentials,
+    })
 }
 
 /// What becomes of a read: an answer to send, or a read the node drops, saying why.

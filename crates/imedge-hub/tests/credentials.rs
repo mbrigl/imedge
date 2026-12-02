@@ -30,12 +30,8 @@ const SECRETS: [&str; 4] = [
 
 /// A hub of the test that serves the REST interface on a free port of the loopback, returned.
 fn rest_hub(name: &str) -> (Hub, String) {
-    let hub = Hub::new(name);
-    let address = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let mut hub = Hub::new(name);
+    let address = hub.reserve();
     let mut config = std::fs::read_to_string(&hub.config).unwrap();
     config.push_str(&format!("[rest]\nlisten = \"{address}\"\n"));
     std::fs::write(&hub.config, config).unwrap();
@@ -255,6 +251,8 @@ fn unusable_credentials(c: &Client, admin: &str, answers: &mut Vec<Answer>) {
             json!({"snmp-version": "2c", "community": null}),
             "community",
         ),
+        (json!({"snmp-version": "2c"}), "security-level"),
+        (json!({"snmp-version": "1"}), "security-level"),
         (
             json!({"security-level": "authNoPriv", "auth-key": null}),
             "auth-key",

@@ -16,6 +16,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use imedge_adapter_hub_link::{LinkError, link};
 use imedge_adapter_node_link::{NodeLinkSettings, STOPPED_LOOK_EVERY, serve};
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
+use imedge_app::distribution::{ConfigurationSource, Distribution, NodeConfiguration};
 use imedge_app::ingest::Ingest;
 use imedge_app::peer::Role;
 use imedge_app::ports::{InventoryRepository, NodeRegistered};
@@ -60,6 +61,7 @@ fn hello(node: Uuid, name: &str) -> Bytes {
         name: name.into(),
         program_version: "0.1.0".into(),
         sealing_key: SealingKey::generate().public().to_vec(),
+        kinds: Vec::new(),
     }))
 }
 
@@ -263,7 +265,14 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let ingest = Arc::new(Ingest::start(store.clone()).unwrap());
-    let hub = tokio::spawn(serve(listener, settings, store.clone(), ingest));
+    let distribution = Arc::new(Distribution::new(store.clone()));
+    let hub = tokio::spawn(serve(
+        listener,
+        settings,
+        store.clone(),
+        ingest,
+        distribution,
+    ));
 
     let issued = ca.issue(&Holder::node(EDGE, &[Role::Peer]));
     let mut node = raw(&address, &issued, &[&ca], true).await;
@@ -295,6 +304,13 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
 /// The nodes of a hub in memory, for the hub's adapter run without its program.
 #[derive(Default)]
 struct Nodes(std::sync::Mutex<Vec<NodeIdentity>>);
+
+/// A node of the test takes no assignment, so the hub asks for none.
+impl ConfigurationSource for Nodes {
+    fn configuration(&self, _: Uuid) -> std::io::Result<Option<NodeConfiguration>> {
+        Ok(None)
+    }
+}
 
 impl InventoryRepository for Nodes {
     fn put_node(&self, node: &NodeIdentity) -> std::io::Result<()> {

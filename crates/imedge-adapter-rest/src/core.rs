@@ -470,8 +470,8 @@ fn parse(d: &Description, body: &Json) -> Result<Fields, Refusal> {
 }
 
 /// Refuses an object, as a write leaves it, that breaks a requirement of `d`: a field a
-/// requirement asks for is missing or null. The refusal names the field and the text of the
-/// requirement, never a value of the object.
+/// requirement asks for is missing or null, or a field it limits holds another text. The refusal
+/// names the field and the text of the requirement, never a value of the object.
 fn check_requirements(d: &Description, object: &Fields) -> Result<(), Refusal> {
     for requirement in &d.requirements {
         let Some(Value::Text(value)) = object.get(requirement.when) else {
@@ -484,6 +484,17 @@ fn check_requirements(d: &Description, object: &Fields) -> Result<(), Refusal> {
             if object.get(*field).is_none_or(|v| *v == Value::Null) {
                 return Err(Refusal::Invalid(format!(
                     "the field {field} is required where {} is {is}",
+                    requirement.when
+                )));
+            }
+        }
+        for (field, allowed) in requirement.allows {
+            if let Some(Value::Text(value)) = object.get(*field)
+                && !allowed.contains(&value.as_str())
+            {
+                return Err(Refusal::Invalid(format!(
+                    "the field {field} must be {} where {} is {is}",
+                    allowed.join(" or "),
                     requirement.when
                 )));
             }

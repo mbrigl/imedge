@@ -59,6 +59,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Vendored crates
+
+A crate this repository builds from a copy of its own stands under [`vendor/`](vendor/NOTICE.md)
+beside its licence files and a notice that says what differs from its release.
+
 ## Other third-party data
 
 Data copied under another licence stands in its own directory beside that licence and a notice,

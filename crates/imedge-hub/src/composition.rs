@@ -11,8 +11,8 @@ use imedge_adapter_admin::RequestError;
 use imedge_adapter_admin::tokens::{self, TOKEN_FILE, TokenFile};
 use imedge_adapter_sqlite::{DATABASE, KeyId, SqliteInventory, back_up_stopped};
 use imedge_adapter_systemd::{SdNotify, SignalStop};
+use imedge_app::distribution::Distribution;
 use imedge_app::ports::InventoryRepository;
-use imedge_app::resources::{Change, DistributionPoint, Written};
 use imedge_app::{RunError, run_node};
 use imedge_domain::NodeRole;
 
@@ -65,6 +65,11 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
                 .serve(store.clone(), state.clone())
         })
         .map_err(HubError::Admin)?;
+    // The point that starts the distribution of configuration to the edge nodes
+    // (API-versioned-rest-management §21, API-hub-node-protocol §8): each committed write over
+    // REST that changes what an edge node receives passes it once, and the hub link sends the
+    // edge nodes their assignments from it.
+    let distribution = Arc::new(Distribution::new(store.clone()));
     let _rest = match &config.rest {
         Some(rest) => {
             // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-over-tls-in-hub).
@@ -76,7 +81,7 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
             let core = imedge_adapter_rest::core::Core::new(
                 imedge_adapter_rest::hub::registry(),
                 store.clone(),
-                Arc::new(Distribution),
+                distribution.clone(),
             );
             let serving = imedge_adapter_rest::serve(rest.listen, tls, core, tokens)
                 .map_err(HubError::Rest)?;
@@ -88,7 +93,7 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         }
         None => None,
     };
-    let links = crate::hub_link::listen(config, store)?;
+    let links = crate::hub_link::listen(config, store, distribution)?;
     run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop)?;
     if let Some(links) = links {
         links.shutdown_background();
@@ -143,26 +148,6 @@ fn key_refusal(mode: u32, owner: u32, hub: u32) -> Option<String> {
         ));
     }
     None
-}
-
-/// The point that starts the distribution of configuration to the edge nodes
-/// (API-versioned-rest-management §21): each committed write over REST that changes what an edge
-/// node receives reaches it once. It logs the change, by kind and identifier alone; the hub link
-/// sends the edge nodes their configuration from it once it carries configuration.
-struct Distribution;
-
-impl DistributionPoint for Distribution {
-    fn changed(&self, change: &Change) {
-        let written = match change.written {
-            Written::Created => "created",
-            Written::Updated => "updated",
-            Written::Deleted => "deleted",
-        };
-        eprintln!(
-            "imedge-hub: the configuration of the edge nodes changed: {} {} {written}",
-            change.kind, change.id
-        );
-    }
 }
 
 /// How a backup was taken.

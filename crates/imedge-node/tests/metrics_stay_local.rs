@@ -694,6 +694,7 @@ impl Edge {
                 liveness: imedge_link::Liveness::default(),
                 reconnect_after: std::time::Duration::from_secs(60),
                 stream: self.state.clone(),
+                assignments: None,
             };
             let edge = tokio::spawn(keep_linked(settings));
             let (tcp, _) = listener.accept().await.unwrap();

@@ -213,6 +213,16 @@ golden path and the test pattern an agent copies from are named here.
   `TokenAuthority`, which answers for a presented token its tenant and role; and the port
   `DistributionPoint`, which receives each committed write of a type that the configuration
   source reads (`CONFIGURATION_READS`).
+  `distribution.rs` is the distribution of configuration to the edge nodes
+  ([API-hub-node-protocol §8](adr/API-hub-node-protocol.md)): the port `ConfigurationSource`,
+  which reads for one node its tenant, its targets with what their lifecycles enable and their
+  health, its discovery candidates, and the credentials they name with their secrets; `select`,
+  which keeps the targets whose lifecycle enables monitoring or discovery, ordered by address,
+  and the credentials they and the candidates use, and withholds, with the reason, a target or a
+  candidate whose tenant or whose credential's tenant is not the node's; `Distribution`, the hub's
+  `DistributionPoint`, which logs each change by kind and identifier and tells the links that
+  subscribed; and, on the edge node, `apply`, which hands a received assignment to
+  `KnownTargets`, the use case of the targets that the PHP-hub adapter feeds as well.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
@@ -256,13 +266,15 @@ golden path and the test pattern an agent copies from are named here.
   otherwise. A collector returns raw values and maps nothing; the pattern a collector copies.
 - **`imedge-adapter-snmp`** — `SnmpPort` on async-snmp with its RustCrypto backend, for v1, v2c,
   and SNMPv3 with every authentication and privacy protocol of G-2
-  ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). It owns a tokio runtime and
-  shares one UDP socket per core across all targets; a collector-wide limit caps the targets in
-  flight. It keeps three bounded caches: the engine of each address, the master keys of each
-  credential, and a client per target and credential that keeps the localized keys, which the
-  key extension of Reeder makes costly to derive. It drops a client and its engine on a changed
-  engine, a wrong digest, a decryption error, or three timeouts in a row, so a replaced device is
-  queried again. A query waits for a
+  ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds
+  async-snmp from a copy under `vendor/async-snmp/` that accepts a whole block of DES and 3DES
+  padding ([OPS-async-snmp-patched-locally](adr/OPS-async-snmp-patched-locally.md)). It owns a
+  tokio runtime and shares one UDP socket per core across all targets; a collector-wide limit
+  caps the targets in flight. It keeps three bounded caches: the engine of each address, the
+  master keys of each credential, and a client per target and credential that keeps the
+  localized keys, which the key extension of Reeder makes costly to derive. It drops a client and
+  its engine on a changed engine, a wrong digest, a decryption error, or three timeouts in a row,
+  so a replaced device is queried again. A query waits for a
   target as long as its profile's timeout says, where it names one. The boots epoch of DES and
   3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
@@ -420,7 +432,11 @@ golden path and the test pattern an agent copies from are named here.
   `prost-build`, so that no build calls `protoc`; the messages of a frame so far, `Hello`,
   `Welcome`, `Refusal`, `Ping`, the hub's read of a change stream `ReadChanges`, and the node's
   answer `Changes` of `ChangeEntry`s or `Gone`, with the bounds `WAIT_AT_MOST` (30 seconds) and
-  `ANSWER_AT_MOST` (16 MiB); the frame codec of tokio-util with its 4-byte length and its
+  `ANSWER_AT_MOST` (16 MiB); the hub's `Assignment` of targets and credentials with a generation,
+  each secret a `Sealed`, and the node's `AssignmentTaken`, which a node takes only where the
+  `kinds` of its hello name it (`KINDS`); `seal` and `SealingKey::open`, HPKE of `hpke` with the
+  node UUID in the info and the credential UUID, the generation, and the field in the associated
+  data; the frame codec of tokio-util with its 4-byte length and its
   bound of 64 MiB; the ALPN protocol `imedge-link/1`; the choice of the highest version both sides
   speak; the default ping after 15 seconds and the end after 45 seconds of silence; and the
   sealing key of a hello, a P-256 key pair of `hpke` held in memory. It performs no I/O.
@@ -433,7 +449,12 @@ golden path and the test pattern an agent copies from are named here.
   answers the hub's reads of the change stream of the state store through `read_changes`, one at
   a time: at once where an entry follows, else once one arrives, which it looks for every 200
   ms, or when the wait ends, within the read's bounds, at most 10,000 entries and 16 MiB, and at
-  least one entry; a read past its deadline is dropped.
+  least one entry; a read past its deadline is dropped. It names the assignment in the kinds of its
+  hello, and takes an assignment where `HubLinkSettings::assignments` holds the use case of the
+  targets, which the composition gives it only while the node follows that hub, and where the
+  hub's certificate carries the control role: it opens each secret in memory with the sealing key
+  of the hello, applies the assignment through `distribution::apply`, and acknowledges its
+  generation, applied or not, with the reason.
 - **`imedge-adapter-node-link`** — the hub's side of the hub link: it accepts links, each on a
   task of its own, at most `HANDSHAKES_AT_MOST` (256) handshakes at once, eight of one address
   or IPv6 /64, and each within `HANDSHAKE_TIMEOUT` (10 seconds), so that a peer that stalls holds
@@ -447,7 +468,11 @@ golden path and the test pattern an agent copies from are named here.
   transaction. Once the link is up, it reads the node's change stream: from the position `Ingest`
   holds for the node, 10,000 entries and 16 MiB at most, with a deadline of 60 seconds; it hands
   each answer to `Ingest` and asks again from the position it returns. An entry it cannot decode,
-  or the node's answer `Gone`, stops the node's stream with the error.
+  or the node's answer `Gone`, stops the node's stream with the error. Where the node's hello names
+  the assignment among its kinds, the link sends the node its assignment from `Distribution` after
+  the welcome, and again after a change passed the point where the assignment differs from the one
+  sent last, with a new generation and each secret sealed to the key of the hello; it logs each
+  object withheld with its UUID and reason, and each acknowledgement.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the records of RRD files into
@@ -557,7 +582,8 @@ golden path and the test pattern an agent copies from are named here.
   `uuid`, with the node's certificate and key of the hub's CA and the CAs it trusts there;
   `hub_link.rs` joins the PKI adapter's TLS 1.3, under the strict identity policy alone, to
   `imedge-adapter-hub-link`, on a runtime of its own beside the peer links, which it shares
-  nothing with, and hands it the state store, whose change stream the hub reads. `[node]
+  nothing with, and hands it the state store, whose change stream the hub reads, and, while the
+  node follows that hub, the targets it polls, which the hub's assignment replaces. `[node]
   followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
   `[mesh.peers]`; without it the node follows the PHP hub while `[mesh.peers]` names one, else the
   Rust hub. `Config::retention` gives the retention of `hub_stream.rs`, which a thread applies
@@ -649,7 +675,8 @@ golden path and the test pattern an agent copies from are named here.
   default tenant's. Migration 5 makes the credentials, the lifecycles, and the environments anew,
   with the rows that name them kept aside meanwhile, so that a name is unique among the objects of
   one tenant, the default tenant's sharing its names with the shared ones, and triggers refuse a
-  lifecycle or an environment of a tenant that takes a shared one's name. A test reads the schema
+  lifecycle or an environment of a tenant that takes a shared one's name. Migration 6 compares
+  these names regardless of ASCII case, by `lower(name)` as for the nodes. A test reads the schema
   description and holds the map. `resources.rs` offers the port `ResourceRepository` of the REST
   interface: the nodes, the targets, the credentials with only whether each secret is set, the
   lifecycles and environments, shared or of a tenant, and the inventory records by kind,
@@ -658,8 +685,12 @@ golden path and the test pattern an agent copies from are named here.
   so a later target of its identifier reaches none. A write runs in one transaction of the writing
   connection (`write`); a name another object of the tenant or a shared one holds, and a delete
   of an object others still name, are conflicts, which `imedge_app::resources::conflict` marks.
-  It also serves the tenants the hub's command manages. `seal.rs` seals each secret of a
-  credential with AES-256-GCM of `aes-gcm` under the key of the credentials, the file
+  It also serves the tenants the hub's command manages. `configuration.rs` is the
+  `ConfigurationSource` of the distribution: in one read transaction, a node's tenant, its targets
+  with their lifecycles and the health of their records, its candidates, and the credentials they
+  name with their secrets opened; a test holds its tables to `CONFIGURATION_READS`. `seal.rs`
+  seals each secret of a credential with AES-256-GCM of `aes-gcm` under the key of the
+  credentials, the file
   `keys/credential.key` of the state directory, mode 0600 in a directory of mode 0700
   ([SEC-hub-credential-key-in-file](adr/SEC-hub-credential-key-in-file.md)): a sealed value holds
   the key id, a random nonce, and the ciphertext, bound to the credential, the field, and the key
@@ -667,9 +698,11 @@ golden path and the test pattern an agent copies from are named here.
   does not open the key check, or is open to others, naming the file and the expected key id,
   and finishes a rotation that broke off by the key check; `rotate_credential_key` seals every
   secret anew in one transaction, renames `keys/credential.key.next` over the key, and then
-  rewrites the database with `VACUUM` and empties its WAL, so that no value sealed with the old
-  key stays in a free page. A key file or directory root creates goes to the owner of the state
-  directory, the hub's user, as the lock file does.
+  rewrites the database with `VACUUM` and empties its WAL, failing where a reader keeps the WAL,
+  so that no value sealed with the old key stays in a free page; an `open` that finishes a
+  rotation does the same. The writer runs with `secure_delete`, so a changed or deleted secret
+  leaves no ciphertext in a free page either. A key file or directory root creates goes to the
+  owner of the state directory, the hub's user, as the lock file does.
   `streams.rs` writes a
   batch of the change streams in one transaction on the writing connection, each entry in a
   savepoint: a create of a record that exists keeps it, an update or a delete of one that does
@@ -755,8 +788,10 @@ golden path and the test pattern an agent copies from are named here.
   tenants and API tokens there. The hub opens its token file at the start and, where `[rest]`
   names a `listen` address, serves `imedge-adapter-rest` with the hub's registry over the store
   and the token file, on a thread and a runtime of its own; `tests/rest.rs` and
-  `tests/credentials.rs` run it as a process. Its point of the distribution logs each committed
-  write by kind and identifier, until the hub link carries configuration.
+  `tests/credentials.rs` run it as a process. Its point of the distribution is `Distribution` over
+  the store as its `ConfigurationSource`, which the REST interface passes and the hub link
+  subscribes to; `tests/distribution.rs` runs it as a process against nodes of the test and the
+  edge's adapter.
   Where `[rest]` names a `certificate` and a `key`, the interface speaks HTTPS on rustls with
   `ring` through `tokio-rustls`, each handshake in a task of its own within ten seconds; without
   them it speaks plain HTTP, and the configuration refuses a `listen` address beyond the loopback

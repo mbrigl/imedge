@@ -318,8 +318,9 @@ fn store(error: sqlx::Error) -> io::Error {
 }
 
 /// The key of the database at `connection`, whose files lie in the state directory `directory`
-/// and belong to the user and group `owner`, the hub's. It finishes a rotation that broke off, creates the key where
-/// the database expects none, and writes the key check where the database holds none.
+/// and belong to the user and group `owner`, the hub's. It finishes a rotation that broke off, as
+/// the rotation would have, creates the key where the database expects none, and writes the key
+/// check where the database holds none.
 ///
 /// # Errors
 /// Where the directory or the file of the key is open to others or another user owns it, the
@@ -343,7 +344,8 @@ pub(crate) async fn start(
         ),
         _ => error,
     };
-    let key = key_file(directory, owner, check.as_ref(), expected.as_deref()).map_err(expecting)?;
+    let (key, rotated) =
+        key_file(directory, owner, check.as_ref(), expected.as_deref()).map_err(expecting)?;
     match &check {
         Some((id, sealed)) if *id == key.id().to_string() && key.opens_check(sealed) => {}
         None if expected
@@ -363,17 +365,23 @@ pub(crate) async fn start(
             ));
         }
     }
+    if rotated {
+        compact(connection)
+            .await
+            .map_err(|e| io::Error::other(format!("the rotation to the key {}: {e}", key.id())))?;
+    }
     Ok(key)
 }
 
-/// The key of the file in the state directory `directory`: it finishes a rotation that broke off
-/// by the key check `check`, and creates the key where the database expects none.
+/// The key of the file in the state directory `directory`, and whether it finished a rotation that
+/// broke off after its transaction: it finishes such a rotation by the key check `check`, and
+/// creates the key where the database expects none.
 fn key_file(
     directory: &Path,
     owner: (u32, u32),
     check: Option<&(String, Vec<u8>)>,
     expected: Option<&str>,
-) -> io::Result<CredentialKey> {
+) -> io::Result<(CredentialKey, bool)> {
     let (path, next) = key_paths(directory);
     let keys = directory.join(KEY_DIRECTORY);
     match std::fs::symlink_metadata(&keys) {
@@ -389,19 +397,21 @@ fn key_file(
         Err(e) => return Err(refused(&keys, &e.to_string())),
     }
     // A rotation that broke off: the key the key check names stays, the other goes (§14).
+    let mut rotated = false;
     if std::fs::symlink_metadata(&next).is_ok() {
         let named = read_key(&next, owner.0)?.is_some_and(|key| {
             check.is_some_and(|(id, sealed)| *id == key.id().to_string() && key.opens_check(sealed))
         });
         if named {
             std::fs::rename(&next, &path).map_err(|e| refused(&next, &e.to_string()))?;
+            rotated = true;
         } else {
             std::fs::remove_file(&next).map_err(|e| refused(&next, &e.to_string()))?;
         }
         sync_directory(&path)?;
     }
-    match read_key(&path, owner.0)? {
-        Some(key) => Ok(key),
+    let key = match read_key(&path, owner.0)? {
+        Some(key) => key,
         None => match expected {
             Some(id) => Err(refused(
                 &path,
@@ -409,10 +419,11 @@ fn key_file(
                     "it is missing, and the database expects the key {id}; put back the key \
                      file of that key id"
                 ),
-            )),
-            None => write_new_key(&path, owner),
+            ))?,
+            None => write_new_key(&path, owner)?,
         },
-    }
+    };
+    Ok((key, rotated))
 }
 
 /// The columns of the sealed secrets of a credential, by the names of their fields.
@@ -473,22 +484,46 @@ pub(crate) async fn rotate(
     transaction.commit().await.map_err(store)?;
     std::fs::rename(&next, &path).map_err(|e| refused(&next, &e.to_string()))?;
     sync_directory(&path)?;
-    // The old key, which an archive keeps for old backups, must open nothing of the live
-    // database: the free pages and the WAL may still hold values sealed with it, of deleted
-    // credentials too. VACUUM rewrites the database from its live pages alone, and the
-    // checkpoint empties the WAL.
-    sqlx::raw_sql("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+    compact(connection).await.map_err(|e| {
+        io::Error::other(format!(
+            "the key {} replaced the key {}: {e}",
+            new.id(),
+            old.id()
+        ))
+    })?;
+    Ok((old.id(), new.id()))
+}
+
+/// Rewrites the database at `connection` from its live pages alone and empties its WAL, after a
+/// rotation: the old key, which an archive keeps for old backups, must open nothing of the live
+/// database, and the free pages and the WAL may still hold values sealed with it, of deleted
+/// credentials too.
+///
+/// # Errors
+/// Where the `VACUUM` fails, or a reader keeps the checkpoint from emptying the WAL, which
+/// `PRAGMA wal_checkpoint` reports in its row and not as an error.
+async fn compact(connection: &mut SqliteConnection) -> io::Result<()> {
+    let still = |why: String| {
+        io::Error::other(format!(
+            "the database may still hold values sealed with the old key in its free pages or its \
+             WAL: {why}"
+        ))
+    };
+    sqlx::raw_sql("VACUUM")
         .execute(&mut *connection)
         .await
-        .map_err(|e| {
-            io::Error::other(format!(
-                "the key {} replaced the key {}, but the database still holds values sealed \
-                 with the old one in its free pages or its WAL: {e}",
-                new.id(),
-                old.id()
-            ))
-        })?;
-    Ok((old.id(), new.id()))
+        .map_err(|e| still(e.to_string()))?;
+    let busy: i64 = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .fetch_one(&mut *connection)
+        .await
+        .and_then(|row| row.try_get(0))
+        .map_err(|e| still(e.to_string()))?;
+    if busy != 0 {
+        return Err(still(
+            "a reader kept the WAL; stop it and run the rotation again".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The key id the key check of the database at `connection` names, if it holds one; none for a

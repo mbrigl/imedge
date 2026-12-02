@@ -18,6 +18,7 @@
 //! a database whose key it does not find.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod configuration;
 mod resources;
 mod seal;
 mod streams;
@@ -94,6 +95,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "names unique per tenant",
         include_str!("migrations/0005_names_unique_per_tenant.sql"),
     ),
+    (
+        6,
+        "names unique regardless of case",
+        include_str!("migrations/0006_names_unique_regardless_of_case.sql"),
+    ),
 ];
 
 /// The version of the schema the project's migrations bring a database to.
@@ -114,11 +120,13 @@ pub struct SqliteInventory {
 }
 
 /// What the writing connection reports of the settings that keep a commit: its journal mode and
-/// its `synchronous`, 2 for FULL.
+/// its `synchronous`, 2 for FULL; and whether it overwrites deleted content with zeros
+/// (`secure_delete`), so that an old sealed secret does not stay in a free page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriterSettings {
     pub journal_mode: String,
     pub synchronous: i64,
+    pub secure_delete: bool,
 }
 
 impl std::fmt::Display for WriterSettings {
@@ -168,19 +176,22 @@ impl SqliteInventory {
         let writer_options = options
             .clone()
             .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Full);
+            .synchronous(SqliteSynchronous::Full)
+            .pragma("secure_delete", "ON");
         let (writer, readers) = runtime
             .block_on(async {
                 let writer = SqlitePoolOptions::new()
                     .max_connections(1)
                     .connect_with(writer_options)
-                    .await?;
-                migrator().run(&writer).await?;
+                    .await
+                    .map_err(|e| e.to_string())?;
+                migrate(&mut *writer.acquire().await.map_err(|e| e.to_string())?).await?;
                 let readers = SqlitePoolOptions::new()
                     .max_connections(READERS)
                     .connect_with(options.read_only(true))
-                    .await?;
-                Ok::<_, sqlx::Error>((writer, readers))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok::<_, String>((writer, readers))
             })
             .map_err(|e| failed(&path, e))?;
         let owner = hub_user(directory)?;
@@ -204,7 +215,7 @@ impl SqliteInventory {
         &self.path
     }
 
-    /// The journal mode and the `synchronous` of the writing connection.
+    /// The journal mode, the `synchronous`, and the `secure_delete` of the writing connection.
     ///
     /// # Errors
     /// When the database cannot be read.
@@ -220,9 +231,14 @@ impl SqliteInventory {
                     .fetch_one(&mut *connection)
                     .await?
                     .try_get(0)?;
+                let secure_delete: i64 = sqlx::query("PRAGMA secure_delete")
+                    .fetch_one(&mut *connection)
+                    .await?
+                    .try_get(0)?;
                 Ok::<_, sqlx::Error>(WriterSettings {
                     journal_mode,
                     synchronous,
+                    secure_delete: secure_delete == 1,
                 })
             })
             .map_err(|e| failed(&self.path, e))
@@ -474,8 +490,8 @@ impl ResourceRepository for Writing<'_> {
     }
 }
 
-/// The message with which the triggers of migration 5 refuse a lifecycle or an environment of a
-/// tenant that takes the name of a shared one.
+/// The message with which the triggers of migrations 5 and 6 refuse a lifecycle or an
+/// environment of a tenant that takes the name of a shared one.
 const SHARED_NAME: &str = "a shared object holds that name";
 
 /// The error of a write: a conflict where another object of the tenant or a shared one holds the
@@ -494,6 +510,15 @@ fn written_error(path: &Path, error: sqlx::Error) -> io::Error {
         }
     }
     failed(path, error)
+}
+
+impl imedge_app::distribution::ConfigurationSource for SqliteInventory {
+    fn configuration(
+        &self,
+        node: uuid::Uuid,
+    ) -> io::Result<Option<imedge_app::distribution::NodeConfiguration>> {
+        self.on_readers(async |c| configuration::configuration(c, &self.key, node).await)
+    }
 }
 
 impl SqliteInventory {
@@ -775,6 +800,53 @@ fn migrator() -> Migrator {
     migrator_of(MIGRATIONS)
 }
 
+/// The names that differ only in case within one tenant, which migration 6 makes one name: each
+/// set by its kind, its tenant, and its names.
+const CASE_COLLISIONS: &str = "\
+    SELECT 'credentials', tenant_uuid, group_concat('\"' || name || '\"', ', ') FROM credentials \
+      GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1 \
+    UNION ALL SELECT 'lifecycles', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
+      FROM lifecycles GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1 \
+    UNION ALL SELECT 'environments', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
+      FROM environments GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1";
+
+/// Brings the database on `connection` up to the project's migrations. A migration that fails
+/// rolls back in its transaction; where names of one tenant differ only in case, which migration
+/// 6 refuses on its unique index, the error names them, so that the operator knows what to
+/// rename.
+async fn migrate(connection: &mut sqlx::SqliteConnection) -> Result<(), String> {
+    let Err(error) = migrator().run(&mut *connection).await else {
+        return Ok(());
+    };
+    let collisions = sqlx::query(CASE_COLLISIONS)
+        .fetch_all(&mut *connection)
+        .await
+        .unwrap_or_default();
+    if collisions.is_empty() {
+        return Err(error.to_string());
+    }
+    let named: Vec<String> = collisions
+        .iter()
+        .map(|row| {
+            let tenant: Option<String> = row.get(1);
+            format!(
+                "{} {} of {}",
+                row.get::<String, _>(0),
+                row.get::<String, _>(2),
+                tenant.map_or_else(
+                    || "the default tenant".into(),
+                    |t| format!("the tenant {t}")
+                )
+            )
+        })
+        .collect();
+    Err(format!(
+        "{error}; names that differ only in case are one name since version 6 of the schema: \
+         {}; rename all but one of each, and start the hub again",
+        named.join("; ")
+    ))
+}
+
 fn migrator_of(migrations: &'static [(i64, &str, &str)]) -> Migrator {
     let migrations: Vec<Migration> = migrations
         .iter()
@@ -806,7 +878,7 @@ fn context(error: io::Error, path: &Path, what: &str) -> io::Error {
 mod tests {
     use sqlx::{ConnectOptions, Row};
 
-    use super::{MIGRATIONS, lock_owner, migrator, migrator_of, runtime};
+    use super::{MIGRATIONS, lock_owner, migrate, migrator, migrator_of, runtime};
 
     /// The rows a database of version 4 holds before migration 5: credentials, lifecycles, and
     /// environments, and the targets, discovery rules, and candidates that name them.
@@ -884,6 +956,56 @@ mod tests {
             let same_tenant = "INSERT INTO credentials (uuid, name, snmp_version, \
                  security_level) VALUES ('c3', 'core', '2c', 'noAuthNoPriv')";
             assert!(sqlx::query(same_tenant).execute(&mut c).await.is_err());
+        });
+    }
+
+    // Migration 6 on a database of version 5 that holds two names of one tenant differing only in
+    // case fails in its transaction: the database stays at version 5 with both names, and the
+    // error names them with their kind and tenant; the names of different tenants pass.
+    // Verifies: DAT-central-store-own-schema
+    #[test]
+    fn migration_6_names_the_names_that_differ_only_in_case() {
+        runtime().unwrap().block_on(async {
+            let mut c = sqlx::sqlite::SqliteConnectOptions::new()
+                .in_memory(true)
+                .foreign_keys(true)
+                .connect()
+                .await
+                .unwrap();
+            migrator_of(&MIGRATIONS[..5]).run(&mut c).await.unwrap();
+            sqlx::raw_sql(
+                "INSERT INTO credentials (uuid, tenant_uuid, name, snmp_version, security_level) \
+                   VALUES ('c1', 't1', 'Core', '2c', 'noAuthNoPriv'), \
+                   ('c2', 't1', 'core', '2c', 'noAuthNoPriv'), \
+                   ('c3', 't2', 'CORE', '2c', 'noAuthNoPriv');",
+            )
+            .execute(&mut c)
+            .await
+            .unwrap();
+            let error = migrate(&mut c).await.unwrap_err();
+            assert!(
+                error.contains("credentials \"Core\", \"core\" of the tenant t1")
+                    || error.contains("credentials \"core\", \"Core\" of the tenant t1"),
+                "{error}"
+            );
+            assert!(!error.contains("CORE"), "{error}");
+            let version: i64 = sqlx::query("SELECT max(version) FROM _sqlx_migrations")
+                .fetch_one(&mut c)
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(version, 5);
+            let names: i64 = sqlx::query("SELECT count(*) FROM credentials")
+                .fetch_one(&mut c)
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(names, 3);
+            sqlx::query("UPDATE credentials SET name = 'core-2' WHERE uuid = 'c2'")
+                .execute(&mut c)
+                .await
+                .unwrap();
+            migrate(&mut c).await.unwrap();
         });
     }
 

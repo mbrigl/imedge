@@ -57,6 +57,10 @@ deny = [
   { name = "rrd", reason = "links librrd (SEC-no-system-libraries)" },
 ]
 
+# vendor/async-snmp, the patched copy of async-snmp that [patch.crates-io] builds, is a path and
+# no source; its manifest's licence is checked as any other (OPS-async-snmp-patched-locally).
+# A path dependency has no source in Cargo.lock, so cargo deny skips the advisories and yanked
+# checks for async-snmp itself; only its dependencies get them.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

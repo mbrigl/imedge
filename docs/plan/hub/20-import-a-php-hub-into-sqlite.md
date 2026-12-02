@@ -45,6 +45,13 @@ distinctions the hub's own schema makes:
   ([API-versioned-rest-management §17](../../adr/API-versioned-rest-management.md)). The import
   counts such references; the stop below hands them to the maintainer.
 
+The PHP hub does not hold references across tenants apart: a target of tenant A may name a
+credential, a lifecycle, or an environment of tenant B. The import refuses such a reference or
+reports it per table, since the hub answers a delete through it with a conflict, by the
+maintainer's decision 30 of 2026-12-02. A passphrase of the PHP hub's database longer than 64
+octets is reported with its credential, not silently refused: the hub refuses it on every later
+write of that credential.
+
 ## Acceptance criteria
 
 - [ ] Given a MySQL database of a PHP hub, when it is imported, then the SQLite database holds the
@@ -75,6 +82,10 @@ distinctions the hub's own schema makes:
 - [ ] Given a PHP hub's database with an object of a tenant that references an object without a
       tenant, other than a shared lifecycle or environment or the reference data, when it is
       imported, then the import reports the number of such references per table.
+- [ ] Given a PHP hub's database with a target of tenant A that names a credential of tenant B,
+      when it is imported, then the import refuses the reference or reports it with its table.
+- [ ] Given a PHP hub's database with a passphrase longer than 64 octets, when it is imported,
+      then the import reports the credential, naming no secret.
 
 ## Read first
 

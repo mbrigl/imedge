@@ -20,12 +20,18 @@ use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_adapter_store::RedbStateStore;
+use imedge_app::Identities;
+use imedge_app::inventory::Health;
 use imedge_app::peer::{Role, Strict};
 use imedge_app::ports::StateStore;
+use imedge_app::targets::{KnownTarget, KnownTargets};
 use imedge_domain::NodeIdentity;
 use imedge_domain::{InventoryRecord, RecordUpdate, StreamPosition};
 use imedge_link::v1::frame::Message;
-use imedge_link::v1::{Action, Hello, Ping, Position, ReadChanges, Welcome};
+use imedge_link::v1::{
+    Action, AssignedCredential, AssignedTarget, Assignment, AssignmentTaken, Hello, Ping, Position,
+    ReadChanges, Welcome,
+};
 use imedge_link::{ALPN, Liveness, codec, decode, encode};
 use imedge_node::config::Config;
 use tokio::net::{TcpListener, TcpStream};
@@ -272,6 +278,7 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
         },
         reconnect_after: Duration::from_millis(50),
         stream: Arc::new(RedbStateStore::open(&temp_dir("silent").join("state.redb")).unwrap()),
+        assignments: None,
     };
     let edge = tokio::spawn(keep_linked(settings));
 
@@ -372,4 +379,208 @@ async fn changes(link: &mut Link) -> imedge_link::v1::Changes {
             other => panic!("{other:?}"),
         }
     }
+}
+
+/// The secrets of the assignments of the tests, which no log and no file of the node may hold.
+const SECRETS: [&str; 2] = [
+    "auth-passphrase-of-the-rust-hub",
+    "priv-passphrase-of-the-rust-hub",
+];
+
+const TARGET: Uuid = Uuid::from_u128(0x7a7a);
+const CREDENTIAL: Uuid = Uuid::from_u128(0xc7c7);
+
+/// An assignment of one target and one SNMPv3 credential to the node `node`, of the generation
+/// `generation`, its secrets sealed to the sealing key of the hello `hello`.
+fn assignment(hello: &Hello, node: Uuid, generation: u64) -> Message {
+    let sealed = |field: &str, secret: &str| {
+        Some(
+            imedge_link::seal(
+                &hello.sealing_key,
+                node.as_bytes(),
+                CREDENTIAL.as_bytes(),
+                generation,
+                field,
+                secret.as_bytes(),
+            )
+            .unwrap(),
+        )
+    };
+    Message::Assignment(Assignment {
+        generation,
+        targets: vec![AssignedTarget {
+            target: TARGET.as_bytes().to_vec(),
+            address: "192.0.2.7".into(),
+            port: 161,
+            credential: CREDENTIAL.as_bytes().to_vec(),
+            health: 0,
+        }],
+        credentials: vec![AssignedCredential {
+            credential: CREDENTIAL.as_bytes().to_vec(),
+            name: "secure".into(),
+            snmp_version: "3".into(),
+            security_level: "authPriv".into(),
+            user: "monitor".into(),
+            auth_protocol: "sha256".into(),
+            priv_protocol: "aes128".into(),
+            community: None,
+            auth_key: sealed("auth-key", SECRETS[0]),
+            priv_key: sealed("priv-key", SECRETS[1]),
+        }],
+    })
+}
+
+/// The node's acknowledgement on `link`, past pings and its answers to reads.
+async fn taken(link: &mut Link) -> AssignmentTaken {
+    loop {
+        match next(link).await {
+            Some(Message::AssignmentTaken(taken)) => return taken,
+            Some(Message::Ping(_) | Message::Changes(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn holds_a_secret(bytes: &[u8]) -> Option<&'static str> {
+    SECRETS
+        .into_iter()
+        .find(|s| bytes.windows(s.len()).any(|w| w == s.as_bytes()))
+}
+
+// Criteria 8 and 10 of ticket 08 of the hub, on the node's side: the program says in its hello
+// that it takes assignments, opens the secrets the hub sealed to the key of that hello, applies
+// the assignment of the hub it follows, and acknowledges its generation; no secret reaches its
+// log or its state store's file.
+// Verifies: API-hub-node-protocol, Q-4
+#[tokio::test]
+async fn the_node_applies_the_assignment_of_its_hub_and_keeps_its_secrets_in_memory() {
+    let dir = temp_dir("assignment");
+    let ca = TestCa::new("hub CA");
+    let issued = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Control]));
+    let hub = TestHub::new(&ca, &issued).await;
+    let (config, node) = configure(&dir, &ca, &hub.address(), HUB);
+    let child = start(&dir, &config);
+
+    let (mut link, hello) = hub.welcome().await;
+    assert_eq!(hello.kinds, imedge_link::KINDS);
+    link.send(encode(assignment(&hello, node.uuid, 41)))
+        .await
+        .unwrap();
+    let applied = taken(&mut link).await;
+    // A secret sealed to another generation does not open, and the node applies nothing of it.
+    let Message::Assignment(mut forged) = assignment(&hello, node.uuid, 41) else {
+        unreachable!()
+    };
+    forged.generation = 42;
+    link.send(encode(Message::Assignment(forged)))
+        .await
+        .unwrap();
+    let refused = taken(&mut link).await;
+    stop(child);
+
+    assert_eq!(
+        (applied.generation, applied.applied),
+        (41, true),
+        "{applied:?}"
+    );
+    assert_eq!((refused.generation, refused.applied), (42, false));
+    assert!(
+        refused.reason.contains("does not open"),
+        "{}",
+        refused.reason
+    );
+    let log = std::fs::read_to_string(dir.join("node.log")).unwrap();
+    assert!(
+        log.contains("applied the assignment of generation 41"),
+        "{log}"
+    );
+    assert_eq!(holds_a_secret(log.as_bytes()), None, "{log}");
+    let state = std::fs::read(dir.join("state.redb")).unwrap();
+    assert_eq!(holds_a_secret(&state), None, "the state store's file");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The settings of the node's adapter for `node`, linking to `hub`, whose assignments go to
+/// `assignments`.
+fn adapter(
+    hub: &TestHub,
+    ca: &TestCa,
+    node: Uuid,
+    assignments: Option<Arc<KnownTargets>>,
+) -> HubLinkSettings {
+    let tls = tls(&ca.issue(&Holder::node(node, &[Role::Peer])), ca);
+    let store: Arc<dyn StateStore> =
+        Arc::new(RedbStateStore::open(&temp_dir(&format!("{node}")).join("state.redb")).unwrap());
+    HubLinkSettings {
+        node: NodeIdentity {
+            uuid: node,
+            name: "edge-01".into(),
+        },
+        program_version: "0.1.0".into(),
+        address: hub.address(),
+        hub: HUB,
+        client: tls.client,
+        verified: tls.verified,
+        liveness: Liveness::default(),
+        reconnect_after: Duration::from_millis(50),
+        stream: store,
+        assignments,
+    }
+}
+
+// Criterion 5 of ticket 08 of the hub, in the node's adapter: a node that follows the PHP hub
+// leaves the Rust hub's assignment unapplied, keeps polling the targets the PHP hub handed it,
+// and says so in its acknowledgement; and a hub whose certificate lacks the control role, which a
+// message that sends a credential requires, gets its assignment left unapplied too.
+// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_node_leaves_the_assignment_of_a_hub_it_does_not_follow_unapplied() {
+    let ca = TestCa::new("hub CA");
+    let control = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Control]));
+    let node = Uuid::from_u128(0xe5);
+    let php_target = KnownTarget {
+        uuid: Uuid::from_u128(0x9a),
+        target: "192.0.2.99:161".parse().unwrap(),
+        credential: Uuid::from_u128(0x9c),
+        health: Health::Pending,
+    };
+
+    // The node follows the PHP hub, which handed it a target: the composition gives the adapter
+    // no use case of the targets.
+    let hub = TestHub::new(&ca, &control).await;
+    let edge = tokio::spawn(keep_linked(adapter(&hub, &ca, node, None)));
+    let (mut link, hello) = hub.welcome().await;
+    link.send(encode(assignment(&hello, node, 7)))
+        .await
+        .unwrap();
+    let left = taken(&mut link).await;
+    edge.abort();
+    assert_eq!((left.generation, left.applied), (7, false));
+    assert!(
+        left.reason.contains("follows another hub"),
+        "{}",
+        left.reason
+    );
+
+    // A hub without the control role.
+    let peer_only = ca.issue(&Holder::node(HUB, &[Role::Peer]));
+    let hub = TestHub::new(&ca, &peer_only).await;
+    let store: Arc<dyn StateStore> =
+        Arc::new(RedbStateStore::open(&temp_dir("php-targets").join("state.redb")).unwrap());
+    let known = Arc::new(KnownTargets::new(store, Identities::default()));
+    known.set_targets(vec![php_target.clone()]).unwrap();
+    let edge = tokio::spawn(keep_linked(adapter(&hub, &ca, node, Some(known.clone()))));
+    let (mut link, hello) = hub.welcome().await;
+    link.send(encode(assignment(&hello, node, 8)))
+        .await
+        .unwrap();
+    let refused = taken(&mut link).await;
+    edge.abort();
+    assert_eq!((refused.generation, refused.applied), (8, false));
+    assert!(
+        refused.reason.contains("control role"),
+        "{}",
+        refused.reason
+    );
+    assert_eq!(known.targets(), [php_target]);
 }

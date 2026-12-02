@@ -179,6 +179,16 @@ impl Simulator {
 
     /// Starts one snmpsim that listens on each of `addresses`, as `start` does.
     pub fn start_on(name: &str, addresses: &[SocketAddr]) -> Option<Self> {
+        Self::launch(name, addresses, "auto")
+    }
+
+    /// Starts snmpsim on one endpoint with a fixed engine ID in hex, as `start` does. snmpsim's
+    /// own engine ID holds the host name, so only a fixed one fixes the length of its answers.
+    pub fn start_with_engine_id(name: &str, engine_id: &str) -> Option<Self> {
+        Self::launch(name, &free_endpoints(1), engine_id)
+    }
+
+    fn launch(name: &str, addresses: &[SocketAddr], engine_id: &str) -> Option<Self> {
         if Command::new(RESPONDER)
             .arg("--version")
             .stdout(Stdio::null())
@@ -213,9 +223,9 @@ impl Simulator {
         let dir = scratch(&format!("sim-{name}"));
         write_data(&dir.join("data"));
         let child = Command::new(RESPONDER)
-            .args(arguments(&dir, addresses))
+            .args(arguments(&dir, addresses, engine_id))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(fs::File::create(dir.join("stderr")).unwrap())
             .spawn()
             .unwrap();
         let simulator = Simulator {
@@ -282,10 +292,24 @@ fn pysnmp_decrypts() -> bool {
 }
 
 impl Drop for Simulator {
+    /// Stops snmpsim and removes its directory; when the test fails, it keeps the directory and
+    /// prints snmpsim's log and standard error, so that the failure shows what snmpsim did.
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.dir);
+        if std::thread::panicking() {
+            for file in ["log", "stderr"] {
+                let path = self.dir.join(file);
+                let text = fs::read(&path).unwrap_or_default();
+                eprintln!(
+                    "--- the {file} of snmpsim, {} ---\n{}",
+                    path.display(),
+                    String::from_utf8_lossy(&text)
+                );
+            }
+        } else {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -316,7 +340,7 @@ pub fn free_endpoints(n: usize) -> Vec<SocketAddr> {
     sockets.iter().map(|s| s.local_addr().unwrap()).collect()
 }
 
-fn arguments(dir: &Path, addresses: &[SocketAddr]) -> Vec<String> {
+fn arguments(dir: &Path, addresses: &[SocketAddr], engine_id: &str) -> Vec<String> {
     let mut args = vec![
         format!("--cache-dir={}", dir.join("cache").display()),
         format!("--logging-method=file:{}", dir.join("log").display()),
@@ -325,7 +349,7 @@ fn arguments(dir: &Path, addresses: &[SocketAddr]) -> Vec<String> {
             "--variation-modules-dir={}",
             dir.join("variation").display()
         ),
-        "--v3-engine-id=auto".to_owned(),
+        format!("--v3-engine-id={engine_id}"),
         "--v3-user=noauth".to_owned(),
     ];
     for (_, a) in AUTH {

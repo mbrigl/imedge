@@ -4,6 +4,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The vendored crates patch a dependency and are no members, so the workspace's lints and tests
+# do not reach them.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -58,6 +61,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false }
 uuid = { version = "1", features = ["serde"] }
+
+# async-snmp 0.18.1 with one change: it accepts a whole block of DES and 3DES padding
+# (OPS-async-snmp-patched-locally). The patch goes once a release of async-snmp fixes it.
+[patch.crates-io]
+async-snmp = { path = "vendor/async-snmp" }
 
 [workspace.lints.rust]
 dead_code = "warn"

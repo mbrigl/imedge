@@ -10,6 +10,14 @@
 //! time. A stream that stopped on an error is read on once an operator cleared the error, which
 //! the link looks for every [`STOPPED_LOOK_EVERY`].
 //!
+//! Over each link whose node takes assignments, the hub sends the node its whole assignment from
+//! the distribution of the application crate (§8): after the hello, and again whenever a change
+//! passes the point of the distribution and the node's assignment differs from the one sent last.
+//! Each assignment carries a new generation, and each secret in it is sealed to the node under
+//! the sealing key of its hello, with the node UUID in the info and the credential UUID, the
+//! generation, and the field in the associated data. A target or a candidate withheld for its
+//! tenant is logged with its UUID and the reason, never a secret.
+//!
 //! The listener never waits for one peer: each connection runs its handshake and its hello on a
 //! task of its own, within [`HANDSHAKE_TIMEOUT`], at most [`HANDSHAKES_AT_MOST`] at once and at
 //! most [`HANDSHAKES_PER_SOURCE_AT_MOST`] of one source, as the listener of the peer links does.
@@ -23,6 +31,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use imedge_app::distribution::{Assignment, Distribution, Withheld};
 use imedge_app::hub_link::{NodeHello, Registration, register};
 use imedge_app::ingest::Ingest;
 pub use imedge_app::ingest::STOPPED_LOOK_EVERY;
@@ -33,15 +42,16 @@ use imedge_domain::{
 };
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
-    Action, ChangeEntry, Changes, Ping, Position, ReadChanges, Refusal, Welcome, field,
+    Action, AssignedCredential, AssignedTarget, ChangeEntry, Changes, Health, Ping, Position,
+    ReadChanges, Refusal, Welcome, field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, Liveness, WAIT_AT_MOST, choose_version, codec, decode, encode,
-    is_sealing_key,
+    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, Liveness, WAIT_AT_MOST, choose_version, codec, decode,
+    encode, is_sealing_key, seal,
 };
 use rustls::ServerConfig;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -124,14 +134,20 @@ impl std::fmt::Display for Refused {
 }
 
 /// Accepts hub links on `listener` until the task is dropped, each on a task of its own,
-/// registers each node in `inventory`, and reads its change stream into `ingest`. A failed accept
-/// is logged, and the listener goes on after a short rest.
+/// registers each node in `inventory`, reads its change stream into `ingest`, and sends it its
+/// assignment from `distribution`. A failed accept is logged, and the listener goes on after a
+/// short rest.
 pub async fn serve(
     listener: TcpListener,
     settings: NodeLinkSettings,
     inventory: Arc<dyn InventoryRepository>,
     ingest: Arc<Ingest>,
+    distribution: Arc<Distribution>,
 ) {
+    let (changed, changes) = watch::channel(0u64);
+    distribution.subscribe(Box::new(move || {
+        changed.send_modify(|n| *n = n.wrapping_add(1));
+    }));
     let mut tls = (*settings.server).clone();
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let acceptor = TlsAcceptor::from(Arc::new(tls));
@@ -170,6 +186,10 @@ pub async fn serve(
             inventory.clone(),
             ingest.clone(),
         );
+        let configuration = Configuration {
+            distribution: distribution.clone(),
+            changes: changes.clone(),
+        };
         tokio::spawn(async move {
             let opened = timeout(
                 HANDSHAKE_TIMEOUT,
@@ -178,8 +198,9 @@ pub async fn serve(
             .await;
             drop(permit);
             match opened {
-                Ok(Ok((framed, node))) => {
-                    let ended = follow(framed, &node, &settings, ingest).await;
+                Ok(Ok((framed, node, sealing))) => {
+                    let ended =
+                        follow(framed, &node, &settings, ingest, configuration, sealing).await;
                     eprintln!(
                         "<6>imedge-hub: the hub link of {} ({}) from {address} ended: {ended}",
                         node.name, node.uuid
@@ -198,6 +219,15 @@ pub async fn serve(
 }
 
 type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
+
+/// What a link needs of the distribution: the use case, and the changes that passed its point.
+struct Configuration {
+    distribution: Arc<Distribution>,
+    changes: watch::Receiver<u64>,
+}
+
+/// The public half of the sealing key of a hello, where the node takes assignments.
+type Sealing = Option<Vec<u8>>;
 
 /// A handshake the listener runs: it holds a permit of [`HANDSHAKES_AT_MOST`] and counts toward
 /// the [`HANDSHAKES_PER_SOURCE_AT_MOST`] of its source until it is dropped. The count holds as
@@ -262,7 +292,7 @@ async fn open(
     tcp: TcpStream,
     settings: &NodeLinkSettings,
     inventory: Arc<dyn InventoryRepository>,
-) -> Result<(Link, NodeIdentity), Refused> {
+) -> Result<(Link, NodeIdentity, Sealing), Refused> {
     let stream = acceptor.accept(tcp).await.map_err(Refused::Tls)?;
     let connection = stream.get_ref().1;
     if connection.alpn_protocol() != Some(ALPN) {
@@ -285,13 +315,17 @@ async fn open(
     let Some(Message::Hello(hello)) = first else {
         return Err(Refused::NoHello(format!("{first:?}")));
     };
+    let sealing = hello
+        .kinds
+        .contains(&ASSIGNMENT_KIND)
+        .then(|| hello.sealing_key.clone());
     match accept_hello(&peer.identity, hello, inventory).await {
         Ok((version, node)) => {
             framed
                 .send(encode(Message::Welcome(Welcome { version })))
                 .await
                 .map_err(Refused::Tls)?;
-            Ok((framed, node))
+            Ok((framed, node, sealing))
         }
         Err(reason) => {
             // The refusal is a courtesy to the node's log; the link ends either way.
@@ -380,19 +414,44 @@ impl std::fmt::Display for Ended {
 /// What the link waits for, beside the node's frames: the position to ask the node's stream from.
 type Next = std::pin::Pin<Box<dyn Future<Output = StreamPosition> + Send>>;
 
+/// The assignment the link waits for from the distribution, sealed as its frame; none where it is
+/// the one sent last or the hub cannot make it, which the future has logged.
+type Assigning = std::pin::Pin<Box<dyn Future<Output = Option<(Assignment, Message)>> + Send>>;
+
 /// Holds the link of `node` up and reads its change stream: sends a ping after
 /// `liveness.ping_after` without a frame sent, and ends the link after `liveness.silence_at_most`
 /// without a frame received, or when the node answers no read by its deadline. A ping or a
 /// message kind this build does not know keeps the link; the answer to the read the hub holds
-/// goes to the ingest; any other message from a node ends it, since the hub accepts from a node
-/// only what this version reads (API-hub-node-protocol §9).
+/// goes to the ingest; the acknowledgement of an assignment is logged; any other message from a
+/// node ends it, since the hub accepts from a node only what this version reads
+/// (API-hub-node-protocol §9). Where the node takes assignments, the link sends its assignment
+/// after the welcome and after each change that passed the point of the distribution.
 async fn follow(
     mut framed: Link,
     node: &NodeIdentity,
     settings: &NodeLinkSettings,
     ingest: Arc<Ingest>,
+    mut configuration: Configuration,
+    sealing: Sealing,
 ) -> Ended {
     let liveness = settings.liveness;
+    // The assignment sent last, its generation, and the one the link makes.
+    let mut sent_last: Option<Assignment> = None;
+    let mut generation = imedge_app::clock::now_ms();
+    // The objects withheld from the node that the link logged last.
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let assign = |last: Option<Assignment>, generation: u64| -> Option<Assigning> {
+        let public = sealing.clone()?;
+        Some(Box::pin(assignment(
+            configuration.distribution.clone(),
+            node.clone(),
+            public,
+            last,
+            told.clone(),
+            generation,
+        )))
+    };
+    let mut assigning = assign(None, generation.wrapping_add(1));
     let every = settings.stopped_look_every;
     let (mut sent, mut received) = (Instant::now(), Instant::now());
     let mut next: Option<Next> = Some(Box::pin(position(ingest.clone(), node.clone(), every)));
@@ -416,6 +475,9 @@ async fn follow(
                             let written = written(ingest.clone(), node.clone(), changes, every);
                             next = Some(Box::pin(written));
                         }
+                        Ok(Some(Message::AssignmentTaken(taken))) if sealing.is_some() => {
+                            log_taken(node, &taken);
+                        }
                         Ok(Some(other)) => return Ended::Unexpected(format!("{other:?}")),
                         Err(e) => return Ended::Broken(io::Error::new(io::ErrorKind::InvalidData, e)),
                     }
@@ -438,6 +500,23 @@ async fn follow(
                 }
                 asked = Some((id, sent + READ_DEADLINE));
             },
+            Ok(()) = configuration.changes.changed(), if sealing.is_some() => {
+                // A change passed the point: the assignment is made again from the store, and
+                // sent where it differs from the one sent last.
+                assigning = assign(sent_last.clone(), generation.wrapping_add(1));
+            },
+            made = async { assigning.as_mut().expect("guarded").await }, if assigning.is_some() => {
+                assigning = None;
+                if let Some((assignment, message)) = made {
+                    match timeout(liveness.silence_at_most, framed.send(encode(message))).await {
+                        Ok(Ok(())) => sent = Instant::now(),
+                        Ok(Err(e)) => return Ended::Broken(e),
+                        Err(_) => return Ended::Silent(liveness.silence_at_most),
+                    }
+                    generation = generation.wrapping_add(1).max(imedge_app::clock::now_ms());
+                    sent_last = Some(assignment);
+                }
+            },
             () = sleep_until(answer_due), if asked.is_some() => {
                 return Ended::NoAnswer(READ_DEADLINE);
             },
@@ -454,6 +533,160 @@ async fn follow(
             },
         }
     }
+}
+
+/// Logs the node's acknowledgement `taken` of an assignment.
+fn log_taken(node: &NodeIdentity, taken: &imedge_link::v1::AssignmentTaken) {
+    if taken.applied {
+        eprintln!(
+            "<6>imedge-hub: the node {} ({}) applied the assignment of generation {}",
+            node.name, node.uuid, taken.generation
+        );
+    } else {
+        eprintln!(
+            "<5>imedge-hub: the node {} ({}) left the assignment of generation {} unapplied: {}",
+            node.name, node.uuid, taken.generation, taken.reason
+        );
+    }
+}
+
+/// The assignment of `node` from `distribution`, with the generation `generation` and each secret
+/// sealed to the public half `public` of the sealing key of its hello, as the frame that carries
+/// it; none where it equals `last`, the one the link sent last, or the hub cannot make it, which
+/// is logged. Each object withheld for its tenant is logged with its UUID and the reason, where
+/// the withheld objects differ from those `told` holds, the ones the link logged last: every
+/// write recomputes the assignment of every link, and the log tells each change once.
+async fn assignment(
+    distribution: Arc<Distribution>,
+    node: NodeIdentity,
+    public: Vec<u8>,
+    last: Option<Assignment>,
+    told: Arc<Mutex<Vec<Withheld>>>,
+    generation: u64,
+) -> Option<(Assignment, Message)> {
+    let uuid = node.uuid;
+    let made = tokio::task::spawn_blocking(move || distribution.assignment(uuid))
+        .await
+        .unwrap_or_else(|e| Err(io::Error::other(e.to_string())));
+    let (assignment, withheld) = match made {
+        Ok(Some(made)) => made,
+        Ok(None) => {
+            eprintln!(
+                "<4>imedge-hub: the central inventory does not know the node {} ({}); it gets no \
+                 assignment",
+                node.name, node.uuid
+            );
+            return None;
+        }
+        Err(e) => {
+            eprintln!(
+                "<3>imedge-hub: the assignment of the node {} ({}): {e}",
+                node.name, node.uuid
+            );
+            return None;
+        }
+    };
+    for w in &untold(&told, withheld) {
+        eprintln!(
+            "<4>imedge-hub: withholds the {} {} from the node {} ({}): {}",
+            w.kind, w.id, node.name, node.uuid, w.reason
+        );
+    }
+    if last.as_ref() == Some(&assignment) {
+        return None;
+    }
+    match sealed(&assignment, uuid, &public, generation) {
+        Ok(message) => {
+            eprintln!(
+                "<6>imedge-hub: sends the node {} ({}) the assignment of generation {generation}: \
+                 {} targets, {} credentials",
+                node.name,
+                node.uuid,
+                assignment.targets.len(),
+                assignment.credentials.len()
+            );
+            Some((assignment, message))
+        }
+        Err(e) => {
+            eprintln!(
+                "<3>imedge-hub: cannot seal the assignment of the node {} ({}): {e}",
+                node.name, node.uuid
+            );
+            None
+        }
+    }
+}
+
+/// The objects of `withheld` to log: all of them where they differ from those `told` holds,
+/// which they replace, and none where they are the same.
+fn untold(told: &Mutex<Vec<Withheld>>, withheld: Vec<Withheld>) -> Vec<Withheld> {
+    let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+    if *told == withheld {
+        return Vec::new();
+    }
+    told.clone_from(&withheld);
+    withheld
+}
+
+/// The frame of `assignment` to the node `node`, its secrets sealed to `public`.
+fn sealed(
+    assignment: &Assignment,
+    node: Uuid,
+    public: &[u8],
+    generation: u64,
+) -> Result<Message, imedge_link::SealError> {
+    let mut credentials = Vec::with_capacity(assignment.credentials.len());
+    for c in &assignment.credentials {
+        let id = c.uuid.as_bytes();
+        let sealed = |field: &str, secret: Option<&imedge_app::snmp::Secret>| {
+            secret
+                .map(|s| {
+                    seal(
+                        public,
+                        node.as_bytes(),
+                        id,
+                        generation,
+                        field,
+                        s.expose().as_bytes(),
+                    )
+                })
+                .transpose()
+        };
+        let [community, auth_key, priv_key] = c.secrets();
+        credentials.push(AssignedCredential {
+            credential: id.to_vec(),
+            name: c.name.clone(),
+            snmp_version: c.snmp_version.clone(),
+            security_level: c.security_level.clone(),
+            user: c.user.clone().unwrap_or_default(),
+            auth_protocol: c.auth_protocol.clone().unwrap_or_default(),
+            priv_protocol: c.priv_protocol.clone().unwrap_or_default(),
+            community: sealed(community.0, community.1)?,
+            auth_key: sealed(auth_key.0, auth_key.1)?,
+            priv_key: sealed(priv_key.0, priv_key.1)?,
+        });
+    }
+    let targets = assignment
+        .targets
+        .iter()
+        .map(|t| AssignedTarget {
+            target: t.uuid.as_bytes().to_vec(),
+            address: t.address.to_string(),
+            port: u32::from(t.port),
+            credential: t.credential.as_bytes().to_vec(),
+            health: match t.health {
+                imedge_app::Health::Pending => Health::Pending,
+                imedge_app::Health::Reachable => Health::Reachable,
+                imedge_app::Health::Failing => Health::Failing,
+            }
+            .into(),
+        })
+        .collect();
+    Ok(Message::Assignment(imedge_link::v1::Assignment {
+        generation,
+        targets,
+        credentials,
+    }))
 }
 
 /// Hands the answer `changes` of `node` to the ingest, and returns the position to ask from next
@@ -626,6 +859,28 @@ fn fields(fields: Vec<imedge_link::v1::Field>) -> Result<Fields, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The withheld objects are logged when they change, not on each recomputation of the
+    // assignment, and again once they change back.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn withheld_objects_are_logged_once_per_change() {
+        let told = Mutex::new(Vec::new());
+        let withheld = |n: u128| Withheld {
+            kind: "target",
+            id: Uuid::from_u128(n),
+            reason: "it belongs to the tenant t, the node to the default tenant".into(),
+        };
+        assert!(untold(&told, Vec::new()).is_empty());
+        assert_eq!(untold(&told, vec![withheld(1)]), [withheld(1)]);
+        assert!(untold(&told, vec![withheld(1)]).is_empty());
+        assert_eq!(
+            untold(&told, vec![withheld(1), withheld(2)]),
+            [withheld(1), withheld(2)]
+        );
+        assert!(untold(&told, Vec::new()).is_empty());
+        assert_eq!(untold(&told, vec![withheld(1)]), [withheld(1)]);
+    }
 
     // The review of ticket 03 of the hub: one host may not hold every handshake of the listener.
     // Verifies: API-hub-node-protocol

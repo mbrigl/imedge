@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use bytes::BytesMut;
 use imedge_link::v1::field::Value;
 use imedge_link::v1::{
-    Action, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges, Refusal,
-    Welcome, frame::Message,
+    Action, AssignedCredential, AssignedTarget, Assignment, AssignmentTaken, ChangeEntry, Changes,
+    Field, Gone, Health, Hello, Ping, Position, ReadChanges, Refusal, Sealed, Welcome,
+    frame::Message,
 };
 use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
 use prost::Message as _;
@@ -37,11 +38,17 @@ fn recorded(path: &Path, current: &[u8]) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The golden frames of version 1, by file name: one of each message kind.
-fn golden_v1() -> Vec<(&'static str, Message)> {
+/// A public sealing key of the golden frames.
+fn sealing_key() -> Vec<u8> {
     let mut sealing_key = vec![0x04];
     sealing_key.extend((1..=64).map(|i: u8| i.wrapping_mul(37)));
-    vec![
+    sealing_key
+}
+
+/// The golden frames of version 1, by file name: one of each message kind.
+fn golden_v1() -> Vec<(&'static str, Message)> {
+    let sealing_key = sealing_key();
+    let mut frames = vec![
         (
             "hello.bin",
             Message::Hello(Hello {
@@ -49,7 +56,8 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
                 node: hex16("0b7c8e7e5f3a4c1d9e2f3a4b5c6d7e8f"),
                 name: "edge-01".into(),
                 program_version: "0.1.0".into(),
-                sealing_key,
+                sealing_key: sealing_key.clone(),
+                kinds: Vec::new(),
             }),
         ),
         ("welcome.bin", Message::Welcome(Welcome { version: 1 })),
@@ -111,6 +119,66 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
                 gone: Some(Gone {
                     kept_above: Some(position(1_795_293_000_000, 0)),
                 }),
+            }),
+        ),
+    ];
+    frames.extend(golden_v1_assignment());
+    frames
+}
+
+/// The golden frames of the assignment that version 1 added: a hello that names its kind, the
+/// assignment, and its acknowledgement.
+fn golden_v1_assignment() -> Vec<(&'static str, Message)> {
+    let sealing_key = sealing_key();
+    vec![
+        (
+            "hello_kinds.bin",
+            Message::Hello(Hello {
+                versions: vec![1],
+                node: hex16("0b7c8e7e5f3a4c1d9e2f3a4b5c6d7e8f"),
+                name: "edge-01".into(),
+                program_version: "0.1.0".into(),
+                sealing_key: sealing_key.clone(),
+                kinds: vec![7],
+            }),
+        ),
+        (
+            "assignment.bin",
+            Message::Assignment(Assignment {
+                generation: 1_795_293_387_321,
+                targets: vec![AssignedTarget {
+                    target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                    address: "192.0.2.7".into(),
+                    port: 161,
+                    credential: hex16("7c2e4a103b5d4e6f8a9b0c1d2e3f4a02"),
+                    health: Health::Reachable.into(),
+                }],
+                credentials: vec![AssignedCredential {
+                    credential: hex16("7c2e4a103b5d4e6f8a9b0c1d2e3f4a02"),
+                    name: "secure".into(),
+                    snmp_version: "3".into(),
+                    security_level: "authPriv".into(),
+                    user: "monitor".into(),
+                    auth_protocol: "sha256".into(),
+                    priv_protocol: "aes128".into(),
+                    community: None,
+                    auth_key: Some(Sealed {
+                        encapsulated_key: sealing_key.clone(),
+                        ciphertext: (0..32).collect(),
+                    }),
+                    priv_key: Some(Sealed {
+                        encapsulated_key: sealing_key,
+                        ciphertext: (32..64).collect(),
+                    }),
+                }],
+            }),
+        ),
+        (
+            "assignment_taken.bin",
+            Message::AssignmentTaken(AssignmentTaken {
+                generation: 1_795_293_387_321,
+                applied: false,
+                reason: "the node follows another hub".into(),
             }),
         ),
     ]
@@ -349,7 +417,7 @@ fn the_comparison_finds_each_breaking_change() {
     let mut added = compiled();
     let mut field = message(&mut added, "Hello").field[0].clone();
     field.name = Some("added".into());
-    field.number = Some(6);
+    field.number = Some(99);
     message(&mut added, "Hello").field.push(field);
     assert!(
         breaks(&release, &added).is_empty(),

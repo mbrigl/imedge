@@ -81,6 +81,8 @@ deny.toml             # the dependency gates of cargo deny (SEC-no-system-librar
 clippy.toml           # the calls clippy refuses: queues and reads without a bound (OPS-rust-stable-cargo)
 .cargo/               # cargo settings: the linker of the aarch64 release binary
 crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
+vendor/               # crates built from a patched copy through [patch.crates-io], each beside
+                      # its licences; NOTICE.md says what differs (OPS-async-snmp-patched-locally)
 scenarios/            # the scenario definitions, checked when the domain crate builds
 profiles/             # the device profiles, checked against the scenarios when the domain crate
                       # builds

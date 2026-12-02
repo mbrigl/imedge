@@ -35,7 +35,8 @@ says. It never copies `keys/ca.key`.
 The hub's own node certificate, which it presents on the hub link and at enrollment, follows the
 maintainer's decision of 2026-12-01 (SEC-hub-ca-one-online-key §22): the hub issues it from its
 own CA when it creates the CA, with its node UUID and its roles, and renews it like a node
-certificate.
+certificate. Its roles include control: an edge node applies an assignment of credentials only
+from a hub whose certificate carries the control role (API-hub-node-protocol §9).
 
 The roles extension moves out of the arc of NETWAYS' enterprise number. The maintainer decided on
 2026-11-30 that its object identifier lies under the test base `1.3.6.1.4.1.32473`, the enterprise

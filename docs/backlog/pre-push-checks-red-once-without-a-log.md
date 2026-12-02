@@ -14,7 +14,7 @@ Suspects, none confirmed:
 - the scenario test that binds a freed port (`docs/backlog/scenario-test-rebinds-a-freed-port.md`);
 - a test with a fixed limit on elapsed time, such as `took < 800ms` in
   `crates/imedge-adapter-php-hub/tests/links.rs` or the simulator test of
-  `docs/backlog/simulator-privacy-cases-time-out-once.md`;
+  `docs/backlog/simulator-privacy-cases-time-out.md`;
 - a network error of `cargo deny check`, which reads the advisory database and, for
   `yanked = "deny"`, the crates.io index.
 

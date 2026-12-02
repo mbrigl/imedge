@@ -35,6 +35,10 @@ which the coverage table assigns to this ticket. Each description states:
   ([API-versioned-rest-management §16](../../adr/API-versioned-rest-management.md));
 - the operations it offers, and the validation rules the module applies.
 
+The name of a site is unique among the sites of its tenant, compared regardless of case, as the
+names of credentials, lifecycles, and environments are, by the maintainer's decisions 31 and 32 of
+2026-12-02.
+
 A map table of the PHP hub may become a field of a resource type rather than a type of its own, if
 the coverage table names the type that maps it.
 

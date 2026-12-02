@@ -361,8 +361,28 @@ fn a_rotation_opens_every_credential_with_the_new_key_and_none_with_the_old() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The free pages of the database in `dir`, while no store holds it.
+fn free_pages(dir: &Path) -> i64 {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut c = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(dir.join(DATABASE))
+                .connect()
+                .await
+                .unwrap();
+            sqlx::query("PRAGMA freelist_count")
+                .fetch_one(&mut c)
+                .await
+                .unwrap()
+                .get(0)
+        })
+}
+
 // A rotation that broke off after its transaction and before its rename starts with the new key,
-// which the key check names, at keys/credential.key; one that broke off before its transaction
+// which the key check names, at keys/credential.key, and finishes as the rotation would have: the
+// database keeps no free page and its WAL is empty. One that broke off before its transaction
 // starts with the old key, and the new file is gone.
 // Verifies: SEC-hub-credential-key-in-file
 #[test]
@@ -377,12 +397,23 @@ fn a_rotation_broken_off_starts_with_the_key_the_check_names() {
     // After the commit, before the rename: the new key waits beside the old one.
     std::fs::rename(key_file(&dir), &next).unwrap();
     std::fs::write(key_file(&dir), &old_key).unwrap();
+    // Free pages, as the old sealed values of a broken rotation would leave them.
+    execute(
+        &dir,
+        "CREATE TABLE spare AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
+         WHERE i < 200) SELECT i, randomblob(2000) AS b FROM n",
+    );
+    execute(&dir, "DROP TABLE spare");
+    assert!(free_pages(&dir) > 0);
     let store = SqliteInventory::open(&dir).unwrap();
     assert_eq!(store.credential_key(), is);
     assert!(opens(&store, id, 1));
     assert_eq!(std::fs::read(key_file(&dir)).unwrap(), new_key);
     assert!(!next.exists());
+    let wal = dir.join(format!("{DATABASE}-wal"));
+    assert_eq!(std::fs::metadata(&wal).map_or(0, |m| m.len()), 0);
     drop(store);
+    assert_eq!(free_pages(&dir), 0);
 
     // Before the commit: a new key no key check names.
     std::fs::write(&next, [5u8; 32]).unwrap();
@@ -391,6 +422,42 @@ fn a_rotation_broken_off_starts_with_the_key_the_check_names() {
     assert_eq!(store.credential_key(), is);
     assert!(opens(&store, id, 1));
     assert!(!next.exists());
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A rotation whose checkpoint a reader keeps from emptying the WAL fails and says so, rather than
+// report success while the WAL may still hold values sealed with the old key; the new key stays.
+// Verifies: SEC-hub-credential-key-in-file
+#[test]
+fn a_rotation_fails_where_a_reader_keeps_the_wal() {
+    let dir = temp_dir("busy");
+    let store = SqliteInventory::open(&dir).unwrap();
+    let id = credential(&store, 1);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut reader = runtime.block_on(async {
+        let mut c = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.join(DATABASE))
+            .read_only(true)
+            .connect()
+            .await
+            .unwrap();
+        sqlx::raw_sql("BEGIN; SELECT count(*) FROM credentials;")
+            .execute(&mut c)
+            .await
+            .unwrap();
+        c
+    });
+    let failed = store.rotate_credential_key().unwrap_err().to_string();
+    assert!(failed.contains("a reader kept the WAL"), "{failed}");
+    runtime.block_on(async {
+        sqlx::raw_sql("COMMIT").execute(&mut reader).await.unwrap();
+    });
+    drop(reader);
+    let store = SqliteInventory::open(&dir).unwrap();
+    assert!(opens(&store, id, 1));
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -629,5 +696,184 @@ fn a_name_is_unique_within_its_tenant_and_no_tenant_takes_a_shared_one() {
         );
     }
     drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Names compare regardless of case for their uniqueness, as the names of nodes do: "Prod" and
+// "prod" are one name within a tenant, by a create or a rename, and two tenants may each hold one
+// of them; no lifecycle or environment of a tenant takes a shared name in another case.
+// Verifies: API-versioned-rest-management
+#[test]
+fn names_are_unique_regardless_of_case() {
+    let dir = temp_dir("case");
+    let store = SqliteInventory::open(&dir).unwrap();
+    let other = Owner::Tenant(Some(TENANT));
+    let credential = |name: &str| {
+        fields(&[
+            ("name", text(name)),
+            ("snmp-version", text("2c")),
+            ("security-level", text("noAuthNoPriv")),
+        ])
+    };
+    for (kind, body) in [
+        ("credential", credential("Prod")),
+        ("lifecycle", fields(&[("name", text("Prod"))])),
+        ("environment", fields(&[("name", text("Prod"))])),
+    ] {
+        let lower = |f: &Fields| {
+            let mut f = f.clone();
+            f.insert("name".into(), text("prod"));
+            f
+        };
+        store.create(kind, other, &body).unwrap();
+        let taken = store.create(kind, other, &lower(&body)).unwrap_err();
+        assert!(conflict_message(&taken).is_some(), "{kind}: {taken}");
+        assert!(
+            store
+                .create(kind, Owner::Tenant(None), &lower(&body))
+                .is_ok()
+        );
+        let mut free = body.clone();
+        free.insert("name".into(), text("Staging-own"));
+        let renamed = store.create(kind, other, &free).unwrap();
+        let refused = store
+            .update(kind, renamed, &fields(&[("name", text("PROD"))]))
+            .unwrap_err();
+        assert!(conflict_message(&refused).is_some(), "{kind}: {refused}");
+        assert!(
+            store
+                .update(kind, renamed, &fields(&[("name", text("STAGING-OWN"))]))
+                .unwrap(),
+            "{kind}: a rename to its own name in another case"
+        );
+    }
+    for (kind, shared) in [("lifecycle", "maintenance"), ("environment", "PRODUCTION")] {
+        let name = fields(&[("name", text(shared))]);
+        for owner in [other, Owner::Tenant(None)] {
+            let refused = store.create(kind, owner, &name).unwrap_err();
+            assert_eq!(
+                conflict_message(&refused),
+                Some("a shared object holds that name"),
+                "{kind}"
+            );
+        }
+        let own = store
+            .create(kind, other, &fields(&[("name", text("Mine"))]))
+            .unwrap();
+        let refused = store.update(kind, own, &name).unwrap_err();
+        assert_eq!(
+            conflict_message(&refused),
+            Some("a shared object holds that name"),
+            "{kind}"
+        );
+    }
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The configuration source opens the secrets of the credentials of the node's tenant alone: a
+// credential of another tenant that a target of the node names, as a database written outside
+// REST may hold, comes without its secrets, so that its plain text never passes through the
+// hub's memory; the selection withholds it anyway.
+// Verifies: API-hub-node-protocol, SEC-hub-credential-key-in-file
+#[test]
+fn the_source_opens_the_secrets_of_the_nodes_tenant_alone() {
+    use imedge_app::distribution::ConfigurationSource;
+    let dir = temp_dir("source-tenant");
+    let store = SqliteInventory::open(&dir).unwrap();
+    let node = Uuid::from_u128(0xe1);
+    store
+        .put_node(&imedge_domain::NodeIdentity {
+            uuid: node,
+            name: "edge-01".into(),
+        })
+        .unwrap();
+    let own = credential(&store, 1);
+    let mut other = fields(&[
+        ("name", text("credential-2")),
+        ("snmp-version", text("2c")),
+        ("security-level", text("noAuthNoPriv")),
+    ]);
+    other.insert("community".into(), text("community-secret-2"));
+    let other = store
+        .create("credential", Owner::Tenant(Some(TENANT)), &other)
+        .unwrap();
+    let mine = target(&store, own);
+    drop(store);
+    execute(
+        &dir,
+        &format!("UPDATE targets SET node_uuid = '{node}' WHERE uuid = '{mine}'"),
+    );
+    execute(
+        &dir,
+        &format!(
+            "INSERT INTO targets (uuid, tenant_uuid, node_uuid, credential_uuid, lifecycle_uuid, \
+             environment_uuid, address, port) VALUES ('{}', NULL, '{node}', '{other}', \
+             '{MAINTENANCE}', '{PRODUCTION}', '192.0.2.8', 161)",
+            Uuid::from_u128(0x7a2)
+        ),
+    );
+    let store = SqliteInventory::open(&dir).unwrap();
+    let configuration = store.configuration(node).unwrap().unwrap();
+    let secrets = |id: Uuid| {
+        let c = configuration
+            .credentials
+            .iter()
+            .find(|c| c.credential.uuid == id)
+            .unwrap();
+        [
+            &c.credential.community,
+            &c.credential.auth_key,
+            &c.credential.priv_key,
+        ]
+        .iter()
+        .filter(|s| s.is_some())
+        .count()
+    };
+    assert_eq!(secrets(own), 3);
+    assert_eq!(secrets(other), 0);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A changed or deleted secret leaves no ciphertext in a free page, where the next rotation of the
+// key would not reach it: the writer overwrites deleted content, so that once the store closed,
+// no file of the database holds the sealed values of the secret it replaced or of the credential
+// it deleted.
+// Verifies: SEC-hub-credential-key-in-file
+#[test]
+fn a_changed_or_deleted_secret_leaves_no_ciphertext_in_the_database() {
+    let dir = temp_dir("secure-delete");
+    let store = SqliteInventory::open(&dir).unwrap();
+    assert!(store.writer_settings().unwrap().secure_delete);
+    let changed = credential(&store, 1);
+    drop(store);
+    let first = sealed_values(&dir);
+    let store = SqliteInventory::open(&dir).unwrap();
+    store
+        .update(
+            "credential",
+            changed,
+            &fields(&[("community", text("community-secret-9"))]),
+        )
+        .unwrap();
+    let deleted = credential(&store, 2);
+    drop(store);
+    let second: Vec<Vec<u8>> = sealed_values(&dir)
+        .into_iter()
+        .filter(|v| !first.contains(v))
+        .collect();
+    let store = SqliteInventory::open(&dir).unwrap();
+    assert!(store.delete("credential", deleted).unwrap());
+    drop(store);
+    let gone: Vec<Vec<u8>> = first
+        .iter()
+        .chain(&second)
+        .filter(|v| !sealed_values(&dir).contains(v))
+        .cloned()
+        .collect();
+    // The old community of the first credential and the three secrets of the second.
+    assert_eq!(gone.len(), 4);
+    assert!(!holds_any(&database_files(&dir), &gone));
     std::fs::remove_dir_all(&dir).unwrap();
 }

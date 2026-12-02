@@ -26,12 +26,8 @@ const DEFAULT_DEVICE: Uuid = Uuid::from_u128(0xd2);
 
 /// A hub of the test that serves the REST interface on a free port of the loopback, returned.
 fn rest_hub(name: &str) -> (Hub, String) {
-    let hub = Hub::new(name);
-    let address = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let mut hub = Hub::new(name);
+    let address = hub.reserve();
     let mut config = std::fs::read_to_string(&hub.config).unwrap();
     config.push_str(&format!("[rest]\nlisten = \"{address}\"\n"));
     std::fs::write(&hub.config, config).unwrap();
@@ -403,7 +399,7 @@ fn a_token_outlives_a_new_database_and_travels_with_the_backup() {
 /// A hub of the test that serves the REST interface over TLS on a free port of the loopback,
 /// with a certificate for `localhost` of its CA; returns the address.
 fn tls_hub(name: &str) -> (Hub, String) {
-    let hub = Hub::new(name);
+    let mut hub = Hub::new(name);
     let issued = hub.ca.issue(&Holder {
         common_name: "localhost".into(),
         dns: Some("localhost".into()),
@@ -416,11 +412,7 @@ fn tls_hub(name: &str) -> (Hub, String) {
         std::fs::Permissions::from_mode(0o600),
     )
     .unwrap();
-    let address = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let address = hub.reserve();
     let mut config = std::fs::read_to_string(&hub.config).unwrap();
     config.push_str(&format!(
         "[rest]\nlisten = \"{address}\"\ncertificate = \"{0}/rest.pem\"\nkey = \"{0}/rest.key\"\n",
@@ -486,13 +478,15 @@ fn a_client_reads_the_interface_over_tls() {
         401
     );
 
+    // `write!` writes the request in parts, and the hub may close the connection on the first
+    // part, which is no TLS, before the rest arrives: the write may then fail with a broken
+    // pipe, and what counts is that no HTTP answer comes.
     let mut plain = TcpStream::connect(&address).unwrap();
-    write!(
+    let _ = write!(
         plain,
         "GET /api/v1/nodes HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer {token}\r\n\
          Connection: close\r\n\r\n"
-    )
-    .unwrap();
+    );
     let mut answer = Vec::new();
     let _ = plain.read_to_end(&mut answer);
     assert!(!answer.starts_with(b"HTTP/"), "{answer:?}");

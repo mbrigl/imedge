@@ -8,10 +8,13 @@ use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
-use hpke::Serializable as _;
+use hpke::aead::AesGcm256;
+use hpke::kdf::HkdfSha256;
 use hpke::kem::{DhP256HkdfSha256, Kem as _};
+use hpke::{Deserializable as _, OpModeR, OpModeS, Serializable as _};
 use prost::Message as _;
 use tokio_util::codec::LengthDelimitedCodec;
+use zeroize::Zeroizing;
 
 /// The messages of major version 1, as `prost` generates them from `proto/`.
 #[allow(clippy::all, clippy::pedantic, missing_docs, reason = "generated code")]
@@ -29,6 +32,13 @@ pub const ALPN: &[u8] = b"imedge-link/1";
 
 /// The major versions of the protocol this build speaks, the highest last.
 pub const VERSIONS: &[u32] = &[1];
+
+/// The number of the message kind of an assignment in a frame, which a node names in the kinds
+/// of its hello where it takes assignments (API-hub-node-protocol §5, §8).
+pub const ASSIGNMENT_KIND: u32 = 7;
+
+/// The message kinds beyond those of the first release that an edge node of this build takes.
+pub const KINDS: &[u32] = &[ASSIGNMENT_KIND];
 
 /// The most bytes the encoded message of one frame may take (API-hub-node-protocol §3). A
 /// receiver refuses a longer frame once its length arrives and ends the link.
@@ -112,7 +122,7 @@ pub fn choose_version(offered: &[u32]) -> Option<u32> {
 /// DHKEM(P-256, HKDF-SHA256), new for each hello and held in memory only. The hub seals each
 /// secret of a credential to its public half.
 pub struct SealingKey {
-    _private: <DhP256HkdfSha256 as hpke::Kem>::PrivateKey,
+    private: <DhP256HkdfSha256 as hpke::Kem>::PrivateKey,
     public: Vec<u8>,
 }
 
@@ -124,15 +134,102 @@ impl SealingKey {
     pub fn generate() -> Self {
         let (private, public) = DhP256HkdfSha256::gen_keypair();
         SealingKey {
-            _private: private,
+            private,
             public: public.to_bytes().to_vec(),
         }
+    }
+
+    /// The secret `sealed` of the field `field` of the credential `credential` in the assignment
+    /// `generation`, sealed to the node `node` under this key, opened in memory alone.
+    ///
+    /// # Errors
+    /// When it was sealed to another key, another node, another credential, field, or
+    /// generation, or was changed on the way.
+    pub fn open(
+        &self,
+        node: &[u8; 16],
+        credential: &[u8; 16],
+        generation: u64,
+        field: &str,
+        sealed: &v1::Sealed,
+    ) -> Result<Zeroizing<Vec<u8>>, SealError> {
+        let encapped =
+            <DhP256HkdfSha256 as hpke::Kem>::EncappedKey::from_bytes(&sealed.encapsulated_key)
+                .map_err(|_| SealError)?;
+        hpke::single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeR::Base,
+            &self.private,
+            &encapped,
+            &info(node),
+            &sealed.ciphertext,
+            &associated(credential, generation, field),
+        )
+        .map(Zeroizing::new)
+        .map_err(|_| SealError)
     }
 
     /// The public half, as a hello carries it: an uncompressed P-256 point, 65 bytes.
     pub fn public(&self) -> &[u8] {
         &self.public
     }
+}
+
+/// A secret that could not be sealed or opened; it names neither the secret nor the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealError;
+
+impl fmt::Display for SealError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the sealed secret does not open, or the sealing key is no P-256 point")
+    }
+}
+
+impl std::error::Error for SealError {}
+
+/// The HPKE info of a secret sealed to the node `node`: the protocol and the node UUID.
+fn info(node: &[u8; 16]) -> Vec<u8> {
+    let mut info = b"imedge-link/1 credential\0".to_vec();
+    info.extend_from_slice(node);
+    info
+}
+
+/// The associated data of a secret: the credential UUID, the generation, and the field's name.
+fn associated(credential: &[u8; 16], generation: u64, field: &str) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(16 + 8 + field.len());
+    aad.extend_from_slice(credential);
+    aad.extend_from_slice(&generation.to_be_bytes());
+    aad.extend_from_slice(field.as_bytes());
+    aad
+}
+
+/// Seals the secret `plain` of the field `field` of the credential `credential` in the assignment
+/// `generation` to the node `node`, under the public half `public` of the sealing key of its hello
+/// (API-hub-node-protocol §8).
+///
+/// # Errors
+/// When `public` is no P-256 point, or the system has no randomness to give.
+pub fn seal(
+    public: &[u8],
+    node: &[u8; 16],
+    credential: &[u8; 16],
+    generation: u64,
+    field: &str,
+    plain: &[u8],
+) -> Result<v1::Sealed, SealError> {
+    let public =
+        <DhP256HkdfSha256 as hpke::Kem>::PublicKey::from_bytes(public).map_err(|_| SealError)?;
+    let (encapped, ciphertext) = hpke::single_shot_seal::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+        &OpModeS::Base,
+        &public,
+        &info(node),
+        plain,
+        &associated(credential, generation, field),
+    )
+    .map_err(|_| SealError)?;
+    Ok(v1::Sealed {
+        encapsulated_key: encapped.to_bytes().to_vec(),
+        ciphertext,
+    })
 }
 
 /// Whether `public` is the public half of a sealing key, as a hello carries it.
@@ -173,7 +270,102 @@ mod tests {
         assert!(is_sealing_key(first.public()));
         assert!(!is_sealing_key(&first.public()[1..]));
         assert!(!is_sealing_key(&[0x04; 65]), "a point off the curve");
-        assert!(!format!("{first:?}").contains("_private"));
+        assert!(!format!("{first:?}").contains("private"));
+    }
+
+    // A sealed secret opens with the key of the hello it was sealed to, for its node, credential,
+    // generation, and field alone, and holds no plain text.
+    // Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+    #[test]
+    fn a_sealed_secret_opens_for_its_key_node_credential_generation_and_field_alone() {
+        let key = SealingKey::generate();
+        let other = SealingKey::generate();
+        let (node, credential) = ([1u8; 16], [2u8; 16]);
+        let secret = b"auth-passphrase-of-the-hub";
+        let sealed = seal(key.public(), &node, &credential, 7, "auth-key", secret).unwrap();
+        assert!(!sealed.ciphertext.windows(secret.len()).any(|w| w == secret));
+        assert_eq!(
+            key.open(&node, &credential, 7, "auth-key", &sealed)
+                .unwrap()
+                .as_slice(),
+            secret
+        );
+        assert!(
+            other
+                .open(&node, &credential, 7, "auth-key", &sealed)
+                .is_err()
+        );
+        assert!(
+            key.open(&[3; 16], &credential, 7, "auth-key", &sealed)
+                .is_err()
+        );
+        assert!(key.open(&node, &[3; 16], 7, "auth-key", &sealed).is_err());
+        assert!(
+            key.open(&node, &credential, 8, "auth-key", &sealed)
+                .is_err()
+        );
+        assert!(
+            key.open(&node, &credential, 7, "priv-key", &sealed)
+                .is_err()
+        );
+        let mut tampered = sealed.clone();
+        *tampered.ciphertext.last_mut().unwrap() ^= 1;
+        assert!(
+            key.open(&node, &credential, 7, "auth-key", &tampered)
+                .is_err()
+        );
+        assert!(seal(&[0x04; 65], &node, &credential, 7, "auth-key", secret).is_err());
+        assert!(!SealError.to_string().contains("passphrase"));
+    }
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    // A secret sealed once by this build, recorded with its encapsulated key, opens with the key
+    // derived from the same seed: the HPKE info (the label and the node UUID) and the associated
+    // data (the credential UUID, the generation big-endian, and the field's name) are a contract
+    // between the builds of hub and node, and a change of their layout fails here, not at an
+    // older node.
+    // Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+    #[test]
+    fn a_recorded_sealed_secret_opens_with_the_key_of_its_seed() {
+        let (private, public) =
+            DhP256HkdfSha256::derive_keypair(b"imedge-link known-answer test key");
+        let key = SealingKey {
+            private,
+            public: public.to_bytes().to_vec(),
+        };
+        assert_eq!(
+            key.public(),
+            bytes(
+                "0412054d20122c263332d85e6837a05e32ea0c80ec981898b37ad1d25e65681f1c\
+                 55a51104c619a0f4a56f09e9b7063199c2e09e5b0e503d9fc8c6cb5583277330"
+            )
+        );
+        let sealed = v1::Sealed {
+            encapsulated_key: bytes(
+                "04e823af3d4083cf3e1d939c5e5b000bb5436c02207f7698f14629d9f376369198\
+                 c6bd0d2d9630399dd9dae8d36f57dde90f99a716630aac30d34aa050dd6651f2",
+            ),
+            ciphertext: bytes(
+                "0064f92f63590a3c6aedbaf1b061f3bc2c5c3d476545a2a02e374deb74e1ce487a\
+                 ec195a18a51485c990ebbb88",
+            ),
+        };
+        let opened = key
+            .open(
+                &[0x11; 16],
+                &[0x22; 16],
+                0x0102_0304_0506_0708,
+                "priv-key",
+                &sealed,
+            )
+            .unwrap();
+        assert_eq!(opened.as_slice(), b"priv-passphrase-of-the-vector");
     }
 
     // Verifies: API-hub-node-protocol
