@@ -1,6 +1,6 @@
 # SEC-rest-over-tls-in-hub: The hub serves its REST interface over TLS itself, plain HTTP on a loopback address alone
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-02
 - **Deciders:** Project maintainer
 - **Applies to:** the listener of the REST interface, the section `[rest]` of the hub's configuration, its certificate and key, and the TLS of the REST adapter

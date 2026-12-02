@@ -130,7 +130,7 @@ is the table a session reads.
 | [SEC-hub-credential-key-in-file](SEC-hub-credential-key-in-file.md) | The hub seals credentials at rest with a key file apart from its database | the key of the credentials at rest on a hub in SQLite mode, its file, its creation, its rotation, and its backup, and the sealing of credentials in the SQLite adapter | 🟡 proposed |
 | [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) | Peer links verify node identity and roles in the certificate | peer links, node certificates, the CA, and every remote procedure call | 🟢 accepted |
 | [SEC-no-system-libraries](SEC-no-system-libraries.md) | Rust before C, and no system libraries | every dependency in Cargo.toml and Cargo.lock | 🟢 accepted |
-| [SEC-rest-over-tls-in-hub](SEC-rest-over-tls-in-hub.md) | The hub serves its REST interface over TLS itself, plain HTTP on a loopback address alone | the listener of the REST interface, the section `[rest]` of the hub's configuration, its certificate and key, and the TLS of the REST adapter | 🟡 proposed |
+| [SEC-rest-over-tls-in-hub](SEC-rest-over-tls-in-hub.md) | The hub serves its REST interface over TLS itself, plain HTTP on a loopback address alone | the listener of the REST interface, the section `[rest]` of the hub's configuration, its certificate and key, and the TLS of the REST adapter | 🟢 accepted |
 | [SEC-rest-tokens-per-tenant](SEC-rest-tokens-per-tenant.md) | REST clients authenticate with API tokens bound to one tenant | the REST adapter, its authentication, and the storage of API tokens on the hub | 🟢 accepted |
 
 ### Superseded and rejected
