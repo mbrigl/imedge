@@ -291,16 +291,21 @@ impl Node {
         }
     }
 
-    /// Acknowledges the generation `generation` as applied, and returns once the hub took the
-    /// acknowledgement: the node answers the hub's read after it, and the hub reads again only
-    /// once it handled every frame before that answer.
-    async fn acknowledge(&mut self, generation: u64) {
+    /// Sends the acknowledgement of the generation `generation` as applied, and no more.
+    async fn taken(&mut self, generation: u64) {
         let taken = Message::AssignmentTaken(AssignmentTaken {
             generation,
             applied: true,
             reason: String::new(),
         });
         self.link.send(encode(taken)).await.unwrap();
+    }
+
+    /// Acknowledges the generation `generation` as applied, and returns once the hub took the
+    /// acknowledgement: the node answers the hub's read after it, and the hub reads again only
+    /// once it handled every frame before that answer.
+    async fn acknowledge(&mut self, generation: u64) {
+        self.taken(generation).await;
         let id = loop {
             if let Some(id) = self.read.take() {
                 break id;
@@ -445,6 +450,65 @@ async fn each_node_receives_its_own_targets_and_credentials_sealed_to_it() {
             "{log}"
         );
     }
+}
+
+// The must-fix of the fifth review of ticket 09 of the hub: a flood of writes over REST while the
+// node has not acknowledged its assignment sends it no further assignment. Before, the hub sent
+// one assignment per write, so a node that stopped reading held the hub in its send, and the
+// hub read nothing, the node's answers neither. Once the node acknowledges, it receives one
+// assignment, the newest state, and none of the states between; after its acknowledgement no
+// further one follows.
+// Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writes_while_an_assignment_is_unacknowledged_send_only_the_newest_after_it() {
+    const WRITES: u16 = 20;
+    let (hub, address) = rest_hub("distribution-unacknowledged");
+    let made = made(&hub, &address);
+    let child = hub.start();
+
+    let (mut a, _) = raw(&hub, EDGE_A, "edge-a").await;
+    let (_, first) = a.assignment().await;
+    let (target, token) = (made.acme_target, made.acme.clone());
+    let written = tokio::task::spawn_blocking(move || {
+        for port in 2001..=2000 + WRITES {
+            let (status, body) = call(
+                &address,
+                "PATCH",
+                &format!("/api/v1/targets/{target}"),
+                &token,
+                Some(json!({ "port": port })),
+            );
+            assert_eq!(status, 200, "{body}");
+        }
+    });
+    within(written).await.unwrap();
+    // Without the pace each write reaches the node within milliseconds; the hub sends none while
+    // the first assignment waits for its acknowledgement.
+    let quiet = tokio::time::timeout(Duration::from_secs(2), a.assignment()).await;
+    assert!(
+        quiet.is_err(),
+        "an assignment while one is unacknowledged: {quiet:?}"
+    );
+
+    a.taken(first.generation).await;
+    let (_, newest) = a.assignment().await;
+    assert!(newest.generation > first.generation);
+    assert_eq!(
+        newest.targets[0].port,
+        u32::from(2000 + WRITES),
+        "the newest state"
+    );
+    a.taken(newest.generation).await;
+    let none = tokio::time::timeout(Duration::from_secs(1), a.assignment()).await;
+    assert!(none.is_err(), "a state between: {none:?}");
+    drop(a);
+
+    let log = stop(&hub, child);
+    let sent = log
+        .lines()
+        .filter(|l| l.contains(&format!("sends the node edge-a ({EDGE_A}) the assignment")))
+        .count();
+    assert_eq!(sent, 2, "{log}");
 }
 
 /// Waits, at most 10 seconds, until `known` holds the targets `expected` with a credential, and

@@ -15,12 +15,22 @@ use utoipa::openapi::{
 use crate::core::PAGE_SIZE_LIMIT;
 use crate::description::{Description, Field, FieldKind, Operation, Registry, Rule, is_set};
 use crate::http::{DOCUMENT, route_of};
+use crate::special::{self, At, Special};
 
 const JSON: &str = "application/json";
 const BEARER: &str = "bearer";
 
 /// The document of the registry's types, as JSON.
 pub fn document(registry: &Registry) -> serde_json::Value {
+    built(registry, false)
+}
+
+/// The document of the registry's types and of the hub's special operations, as JSON.
+pub fn document_with_specials(registry: &Registry) -> serde_json::Value {
+    built(registry, true)
+}
+
+fn built(registry: &Registry, specials: bool) -> serde_json::Value {
     let mut paths = PathsBuilder::new();
     let mut components = ComponentsBuilder::new().security_scheme(
         BEARER,
@@ -51,6 +61,19 @@ pub fn document(registry: &Registry) -> serde_json::Value {
                 ),
         ),
     );
+    if specials {
+        for special in special::ROUTES {
+            let method = if special.method == "POST" {
+                HttpMethod::Post
+            } else {
+                HttpMethod::Get
+            };
+            paths = paths.path(
+                special.path,
+                PathItem::new(method, special_operation(special)),
+            );
+        }
+    }
     let api = OpenApiBuilder::new()
         .info(
             InfoBuilder::new()
@@ -290,6 +313,121 @@ fn operation_of(d: &Description, operation: Operation) -> utoipa::openapi::path:
         }
     }
     builder.build()
+}
+
+/// The operation of a special operation: its parameters, its body, and its answers.
+fn special_operation(special: &Special) -> utoipa::openapi::path::Operation {
+    let name = special
+        .path
+        .trim_start_matches("/api/v1/")
+        .replace(['{', '}'], "")
+        .replace('/', "-");
+    let mut builder = OperationBuilder::new()
+        .tag("special operations")
+        .operation_id(Some(format!(
+            "{}-{name}",
+            special.method.to_ascii_lowercase()
+        )))
+        .summary(Some(special.summary))
+        .description(Some(format!(
+            "Needs the role {}. The hub calls the node over the hub link; it answers 503 where \
+             the node is not linked, 502 where the node refused the call or it failed, and 504 \
+             where no answer came in time.",
+            special.role.name()
+        )))
+        .response(
+            "401",
+            ResponseBuilder::new().description("No valid bearer token"),
+        )
+        .response(
+            "403",
+            ResponseBuilder::new().description("The token lacks the role"),
+        )
+        .response(
+            "404",
+            ResponseBuilder::new().description("No such target, file, node, or job"),
+        )
+        .response(
+            "422",
+            ResponseBuilder::new().description("A parameter breaks its rule"),
+        );
+    builder = special_parameters(special, builder);
+    let (status, answer) = if special.method == "POST" && special.path.ends_with("jobs") {
+        ("201", "The job that started")
+    } else {
+        ("200", "The answer of the node")
+    };
+    let content = if special.image {
+        ContentBuilder::new()
+            .schema(Some(ObjectBuilder::new().schema_type(Type::String).format(
+                Some(utoipa::openapi::SchemaFormat::Custom("binary".into())),
+            )))
+            .build()
+    } else {
+        ContentBuilder::new()
+            .schema(Some(ObjectBuilder::new().schema_type(Type::Object)))
+            .build()
+    };
+    builder
+        .response(
+            status,
+            ResponseBuilder::new()
+                .description(answer)
+                .content(if special.image { "image/png" } else { JSON }, content),
+        )
+        .build()
+}
+
+/// The parameters of a special operation in its query and its path, and the fields of its body.
+fn special_parameters(special: &Special, mut builder: OperationBuilder) -> OperationBuilder {
+    let mut body = ObjectBuilder::new()
+        .schema_type(Type::Object)
+        .additional_properties(Some(
+            utoipa::openapi::schema::AdditionalProperties::<Schema>::FreeForm(false),
+        ));
+    let mut has_body = false;
+    for (name, at, required, about) in special.parameters {
+        let required_too = if *required {
+            Required::True
+        } else {
+            Required::False
+        };
+        let schema = ObjectBuilder::new()
+            .schema_type(Type::String)
+            .description(Some(*about));
+        match at {
+            At::Query | At::Path => {
+                builder = builder.parameter(
+                    ParameterBuilder::new()
+                        .name(*name)
+                        .parameter_in(if *at == At::Path {
+                            ParameterIn::Path
+                        } else {
+                            ParameterIn::Query
+                        })
+                        .required(required_too)
+                        .description(Some(*about))
+                        .schema(Some(schema)),
+                );
+            }
+            At::Body => {
+                has_body = true;
+                body = body.property(*name, schema);
+                if *required {
+                    body = body.required(*name);
+                }
+            }
+        }
+    }
+    if has_body {
+        builder = builder.request_body(Some(
+            RequestBodyBuilder::new()
+                .required(Some(Required::True))
+                .content(JSON, ContentBuilder::new().schema(Some(body)).build())
+                .build(),
+        ));
+    }
+    builder
 }
 
 /// The filters of the type's list, and its paging.

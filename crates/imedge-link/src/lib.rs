@@ -37,8 +37,61 @@ pub const VERSIONS: &[u32] = &[1];
 /// of its hello where it takes assignments (API-hub-node-protocol §5, §8).
 pub const ASSIGNMENT_KIND: u32 = 7;
 
+/// The number of the message kind of a call in a frame, which a node names in the kinds of its
+/// hello where it answers calls (API-hub-node-protocol §5, §9).
+pub const CALL_KIND: u32 = 9;
+
+/// The number of the message kind of a question for the health in a frame, which a node names in
+/// the kinds of its hello where it reports its health (API-hub-node-protocol §5, §10).
+pub const HEALTH_KIND: u32 = 11;
+
 /// The message kinds beyond those of the first release that an edge node of this build takes.
-pub const KINDS: &[u32] = &[ASSIGNMENT_KIND];
+pub const KINDS: &[u32] = &[ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND];
+
+/// The certificate role a message requires of its sender (API-hub-node-protocol §9): a peer role,
+/// which every node certificate of the hub link carries, or the control role, which an operation
+/// that changes a metric store or sends a credential requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Required {
+    Peer,
+    Control,
+}
+
+/// The role the sender of `message` must hold, which the receiver checks before it handles the
+/// message: the control role for an assignment, which sends credentials, and for a call whose
+/// operation changes a metric store or the node's discovery jobs; the peer role for every other
+/// kind (API-hub-node-protocol §9).
+pub fn required_role(message: &v1::frame::Message) -> Required {
+    use v1::call::Operation;
+    use v1::frame::Message;
+    match message {
+        Message::Assignment(_) => Required::Control,
+        Message::Call(call) => match call.operation {
+            Some(
+                Operation::FlushFile(_)
+                | Operation::StartDiscovery(_)
+                | Operation::StopDiscovery(_),
+            ) => Required::Control,
+            Some(
+                Operation::ReadSeries(_)
+                | Operation::RenderGraph(_)
+                | Operation::ListDiscoveryJobs(_)
+                | Operation::ReadDiscoveryJob(_),
+            )
+            | None => Required::Peer,
+        },
+        Message::Hello(_)
+        | Message::Welcome(_)
+        | Message::Refusal(_)
+        | Message::Ping(_)
+        | Message::ReadChanges(_)
+        | Message::Changes(_)
+        | Message::AssignmentTaken(_)
+        | Message::Answer(_)
+        | Message::ReadHealth(_)
+        | Message::HealthReport(_) => Required::Peer,
+    }
+}
 
 /// The most bytes the encoded message of one frame may take (API-hub-node-protocol §3). A
 /// receiver refuses a longer frame once its length arrives and ends the link.
@@ -366,6 +419,46 @@ mod tests {
             )
             .unwrap();
         assert_eq!(opened.as_slice(), b"priv-passphrase-of-the-vector");
+    }
+
+    // Each message kind declares its role: what sends a credential or changes a metric store or
+    // the node's jobs requires the control role, every other kind the peer role.
+    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+    #[test]
+    fn each_message_kind_declares_the_role_it_requires() {
+        use v1::call::Operation;
+        use v1::frame::Message;
+        let call = |operation| {
+            Message::Call(v1::Call {
+                operation: Some(operation),
+                ..v1::Call::default()
+            })
+        };
+        let control = [
+            Message::Assignment(v1::Assignment::default()),
+            call(Operation::FlushFile(v1::FlushFile::default())),
+            call(Operation::StartDiscovery(v1::StartDiscovery::default())),
+            call(Operation::StopDiscovery(v1::StopDiscovery::default())),
+        ];
+        for message in &control {
+            assert_eq!(required_role(message), Required::Control, "{message:?}");
+        }
+        let peer = [
+            Message::Hello(v1::Hello::default()),
+            Message::Ping(v1::Ping {}),
+            Message::Changes(v1::Changes::default()),
+            Message::AssignmentTaken(v1::AssignmentTaken::default()),
+            Message::Answer(v1::Answer::default()),
+            Message::ReadHealth(v1::ReadHealth::default()),
+            Message::HealthReport(v1::HealthReport::default()),
+            call(Operation::ReadSeries(v1::ReadSeries::default())),
+            call(Operation::RenderGraph(v1::RenderGraph::default())),
+            call(Operation::ListDiscoveryJobs(v1::ListDiscoveryJobs {})),
+            call(Operation::ReadDiscoveryJob(v1::ReadDiscoveryJob::default())),
+        ];
+        for message in &peer {
+            assert_eq!(required_role(message), Required::Peer, "{message:?}");
+        }
     }
 
     // Verifies: API-hub-node-protocol

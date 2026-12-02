@@ -10,7 +10,8 @@ use std::time::UNIX_EPOCH;
 
 use imedge_app::MetricFileRecords;
 use imedge_app::management::{
-    ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
+    Column, FUNCTIONS, GraphRequest, ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput,
+    Series, SeriesRequest, Summary,
 };
 use imedge_app::sync::lock;
 use imedge_domain::metric_file::MetricFile;
@@ -710,6 +711,81 @@ impl RrdStore {
             .map_err(|f| ManagementError::Refused(f.0))
     }
 
+    /// The values the file of `request` holds for its period: an `xport` of each data source by
+    /// each function, in the rows [`SeriesRequest::rows_asked`] names, within the bounds of
+    /// [`SeriesRequest::bounded`]. The file must lie in the data directory, and each data source and
+    /// function must be a name rrdtool takes, so that the command holds nothing else.
+    pub fn series(&self, request: &SeriesRequest) -> Result<Series, ManagementError> {
+        request.bounded().map_err(ManagementError::Refused)?;
+        let file = self.definable(&request.file, &request.data_sources)?;
+        let mut columns = Vec::new();
+        let mut command = format!(
+            "xport --json --start {} --end {} --maxrows {}",
+            request.start,
+            request.end,
+            request.rows_asked()
+        );
+        for function in &request.functions {
+            function_of(function)?;
+            for ds in &request.data_sources {
+                let index = columns.len();
+                command.push_str(&format!(
+                    " DEF:v{index}={file}:{ds}:{function} XPORT:v{index}:\"{ds}\""
+                ));
+                columns.push(Column {
+                    data_source: ds.clone(),
+                    function: function.clone(),
+                });
+            }
+        }
+        if columns.is_empty() {
+            return Err(ManagementError::Refused(
+                "a series names a data source and a function at least".into(),
+            ));
+        }
+        let output = self.rrdtool(&["xport"], &command)?;
+        exported(&output.output, columns)
+    }
+
+    /// The PNG image rrdtool renders of the data sources of the file of `request`, each a line of
+    /// its own, on a canvas of at most [`GRAPH_PIXELS_AT_MOST`] on each side.
+    pub fn image(&self, request: &GraphRequest) -> Result<Vec<u8>, ManagementError> {
+        request.bounded().map_err(ManagementError::Refused)?;
+        let file = self.definable(&request.file, &request.data_sources)?;
+        let function = function_of(&request.function)?;
+        let mut command = format!(
+            "graph - --imgformat PNG --start {} --end {} --width {} --height {}",
+            request.start,
+            request.end,
+            request.width.clamp(10, GRAPH_PIXELS_AT_MOST),
+            request.height.clamp(10, GRAPH_PIXELS_AT_MOST)
+        );
+        for (index, ds) in request.data_sources.iter().enumerate() {
+            let colour = COLOURS[index % COLOURS.len()];
+            command.push_str(&format!(
+                " DEF:v{index}={file}:{ds}:{function} LINE1:v{index}#{colour}:\"{ds}\""
+            ));
+        }
+        Ok(self.rrdtool(&["graph"], &command)?.output)
+    }
+
+    /// The file `file` as a `DEF` names it, where it lies in the data directory and each of
+    /// `data_sources` is a name of a data source.
+    fn definable(&self, file: &str, data_sources: &[String]) -> Result<String, ManagementError> {
+        self.path_of(file)?;
+        if data_sources.is_empty() {
+            return Err(ManagementError::Refused(
+                "a read names a data source at least".into(),
+            ));
+        }
+        if let Some(ds) = data_sources.iter().find(|ds| !is_data_source(ds)) {
+            return Err(ManagementError::Refused(format!(
+                "{ds:?} is no name of a data source"
+            )));
+        }
+        quote(file).map_err(ManagementError::Refused)
+    }
+
     pub fn summarize(
         &self,
         files: &[String],
@@ -800,6 +876,55 @@ impl RrdStore {
         }
         Ok(self.layout.data().join(relative))
     }
+}
+
+/// The most pixels a graph's canvas takes on each side.
+pub const GRAPH_PIXELS_AT_MOST: u32 = 4_000;
+
+/// The colours of the lines of a graph, in the order of its data sources.
+const COLOURS: [&str; 6] = ["1f77b4", "ff7f0e", "2ca02c", "d62728", "9467bd", "8c564b"];
+
+/// Whether `name` is a name rrdtool gives a data source: 1 to 19 letters, digits, or `_`.
+fn is_data_source(name: &str) -> bool {
+    (1..=19).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// The consolidation function `name`, where rrdtool knows it.
+fn function_of(name: &str) -> Result<&str, ManagementError> {
+    FUNCTIONS
+        .iter()
+        .find(|f| **f == name)
+        .copied()
+        .ok_or_else(|| ManagementError::Refused(format!("{name:?} is no consolidation function")))
+}
+
+/// The series of rrdtool's `xport --json` output `output`, whose columns are `columns` in order.
+fn exported(output: &[u8], columns: Vec<Column>) -> Result<Series, ManagementError> {
+    #[derive(serde::Deserialize)]
+    struct Export {
+        meta: Meta,
+        data: Vec<Vec<Option<f64>>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Meta {
+        start: i64,
+        step: u32,
+    }
+    let export: Export = serde_json::from_slice(output)
+        .map_err(|e| ManagementError::Refused(format!("rrdtool answered no export: {e}")))?;
+    if let Some(row) = export.data.iter().find(|row| row.len() != columns.len()) {
+        return Err(ManagementError::Refused(format!(
+            "rrdtool answered a row of {} values for {} columns",
+            row.len(),
+            columns.len()
+        )));
+    }
+    Ok(Series {
+        start: export.meta.start,
+        step: export.meta.step,
+        columns,
+        rows: export.data,
+    })
 }
 
 fn number(verb: &str, lines: &[String]) -> Result<i64, ManagementError> {

@@ -92,6 +92,11 @@ fn the_openapi_document_names_no_table_redis_or_icinga_term() {
             "{registry}"
         );
     }
+    // Criterion 10 of ticket 09 of the hub: with the special operations too.
+    let hub = imedge_adapter_rest::hub::registry();
+    let text = imedge_adapter_rest::openapi::document_with_specials(&hub).to_string();
+    assert!(text.contains("/api/v1/measurements") && text.contains("image/png"));
+    assert_eq!(forbidden_in(&text, &tables), Vec::<String>::new());
 }
 
 // The names of each resource description of the hub hold no table name of the central schema.

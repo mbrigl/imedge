@@ -53,6 +53,7 @@ impl TokenAuthority for Tokens {
                 .map(|role| Grant {
                     tenant: *tenant,
                     role,
+                    token: Uuid::nil(),
                 })
         })
     }
@@ -342,9 +343,21 @@ impl World {
     /// The registry with one object of each type per tenant, one shared object of each type that
     /// shares, each with valid values; a parent of the object's own tenant.
     pub fn new(registry: Registry) -> World {
+        World::calling(registry, None)
+    }
+
+    /// The world of [`World::new`] whose core serves the special operations over `calls`, where
+    /// given.
+    pub fn calling(
+        registry: Registry,
+        calls: Option<Arc<dyn imedge_app::calls::NodeCalls>>,
+    ) -> World {
         let memory = Arc::new(Memory::default());
         let distributed = Arc::new(Distributed::default());
-        let core = Core::new(registry.clone(), memory.clone(), distributed.clone());
+        let mut core = Core::new(registry.clone(), memory.clone(), distributed.clone());
+        if let Some(calls) = calls {
+            core = core.with_calls(calls);
+        }
         let app = imedge_adapter_rest::http::router(core, Arc::new(Tokens));
         let mut world = World {
             registry,
@@ -420,6 +433,36 @@ impl World {
 
     pub fn id(&self, kind: &'static str, seed: Seed) -> Uuid {
         self.seeded[&(kind, seed)]
+    }
+
+    /// Sends a request and returns the status, the content type, and the body as it came.
+    pub async fn raw(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Json>,
+    ) -> (StatusCode, String, Vec<u8>) {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let kind = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, kind, bytes.to_vec())
     }
 
     /// Sends a request and returns the status and the body, null where it is empty.

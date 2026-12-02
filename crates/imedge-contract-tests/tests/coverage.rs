@@ -210,10 +210,22 @@ fn problems(extract: &Extract, coverage: &Coverage, schema: &Schema) -> Vec<Stri
         ));
     }
     for special in &coverage.special {
-        if special.ticket.as_deref().is_none_or(|t| !open(t)) {
+        let routes: Vec<_> = imedge_adapter_rest::special::ROUTES
+            .iter()
+            .filter(|r| r.operation == special.name)
+            .collect();
+        if routes.is_empty() && special.ticket.as_deref().is_none_or(|t| !open(t)) {
             found.push(format!(
-                "the special operation {}: no open ticket builds it",
+                "the special operation {}: the REST adapter offers no route of it, and no open \
+                 ticket builds it",
                 special.name
+            ));
+        }
+        let writes = routes.iter().any(|r| r.method != "GET");
+        if !routes.is_empty() && writes != special.writes {
+            found.push(format!(
+                "the special operation {}: its routes write {writes}, its row says {}",
+                special.name, special.writes
             ));
         }
     }
@@ -778,6 +790,75 @@ fn a_row_whose_ticket_is_gone_fails() {
             call.ticket = Some("docs/plan/hub/99-gone.md".into());
         },
         "its ticket is gone",
+    );
+}
+
+// Criterion 11 of ticket 09 of the hub: the module's reads of measurements and graphs and its
+// discovery calls name a special operation the REST adapter offers, and each Grafana endpoint a
+// resource type the hub registers or such a special operation, none of them waiting for a ticket.
+// Verifies: API-versioned-rest-management
+#[test]
+fn the_reads_of_measurements_the_discovery_and_grafana_name_what_serves_them() {
+    let (_, coverage) = data();
+    let offered = |special: &str| {
+        imedge_adapter_rest::special::ROUTES
+            .iter()
+            .any(|r| r.operation == special)
+    };
+    let registry = registered();
+    let served: [(&str, &str); 7] = [
+        ("rrd.data", "measurements"),
+        ("rrd.graph", "measurements"),
+        ("snmp.scanRanges", "node-calls"),
+        ("snmp.getDiscoveryJobs", "node-calls"),
+        ("snmp.getDiscoveryJobResults", "node-calls"),
+        ("snmp.streamDiscoveryJobResults", "node-calls"),
+        ("snmp.stopDiscoveryJob", "node-calls"),
+    ];
+    for (name, special) in served {
+        let row = coverage.call.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(row.special.as_deref(), Some(special), "{name}");
+        assert!(offered(special) && row.ticket.is_none(), "{name}");
+    }
+    let grafana: Vec<_> = coverage
+        .call
+        .iter()
+        .filter(|c| c.kind == "grafana")
+        .collect();
+    assert_eq!(grafana.len(), 3);
+    for row in grafana {
+        let by_type = row
+            .kind_of
+            .as_ref()
+            .is_some_and(|t| registry.contains_key(t));
+        let by_special = row.special.as_deref().is_some_and(offered);
+        assert!(by_type || by_special, "{}", row.name);
+        assert!(row.ticket.is_none(), "{}", row.name);
+    }
+}
+
+// Criterion 11 of ticket 09 of the hub: a special operation that the REST adapter offers no route
+// of needs an open ticket that builds it, and a row's writes agree with its routes.
+// Verifies: API-versioned-rest-management
+#[test]
+fn a_special_operation_without_routes_or_ticket_fails() {
+    breaks(
+        |_, c| {
+            let special = &mut c.special[0];
+            special.name = "forecasts".into();
+            special.ticket = None;
+        },
+        "the special operation forecasts: the REST adapter offers no route of it",
+    );
+    breaks(
+        |_, c| {
+            c.special
+                .iter_mut()
+                .find(|s| s.name == "measurements")
+                .unwrap()
+                .writes = true;
+        },
+        "the special operation measurements: its routes write false",
     );
 }
 

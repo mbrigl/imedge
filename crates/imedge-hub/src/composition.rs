@@ -70,6 +70,9 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     // REST that changes what an edge node receives passes it once, and the hub link sends the
     // edge nodes their assignments from it.
     let distribution = Arc::new(Distribution::new(store.clone()));
+    // The links of the edge nodes that are up, over which REST calls the nodes and from which it
+    // shows their health (API-hub-node-protocol §9, §10).
+    let node_links = Arc::new(imedge_adapter_node_link::Links::new());
     let _rest = match &config.rest {
         Some(rest) => {
             // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-over-tls-in-hub).
@@ -78,11 +81,14 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
                 None => None,
             };
             let over = if tls.is_some() { "HTTPS" } else { "plain HTTP" };
+            let calls: Arc<dyn imedge_app::calls::NodeCalls> = node_links.clone();
+            let repository = imedge_app::calls::WithHealth::new(store.clone(), calls.clone());
             let core = imedge_adapter_rest::core::Core::new(
                 imedge_adapter_rest::hub::registry(),
-                store.clone(),
+                Arc::new(repository),
                 distribution.clone(),
-            );
+            )
+            .with_calls(calls);
             let serving = imedge_adapter_rest::serve(rest.listen, tls, core, tokens)
                 .map_err(HubError::Rest)?;
             eprintln!(
@@ -93,7 +99,7 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         }
         None => None,
     };
-    let links = crate::hub_link::listen(config, store, distribution)?;
+    let links = crate::hub_link::listen(config, store, distribution, node_links)?;
     run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop)?;
     if let Some(links) = links {
         links.shutdown_background();

@@ -148,9 +148,11 @@ golden path and the test pattern an agent copies from are named here.
   `testing` bringing `MetricQueue::measurements`, which copies what the queue holds, for tests
   only; the management
   port of the metric stores, `MetricStoreManagement` (`management.rs`), in the words of
-  rrdcached and rrdtool; the management port of the change stream, `ChangeStream`, which reads it
-  forwards and backwards; the port `StateStore` and the use case `Inventory` (`inventory.rs`),
-  which hands the records of each poll to the state store, records a target as reachable or
+  rrdcached and rrdtool, with the typed reads `series`, the values a file holds for a period, and
+  `image`, the PNG image rrdtool renders of it, which the hub's calls name; the management port
+  of the change stream, `ChangeStream`, which reads it forwards and backwards; the port
+  `StateStore` and the use case `Inventory` (`inventory.rs`), which hands the records of each
+  poll to the state store, records a target as reachable or
   failing by its health scenario, and lets the other scenarios poll a target with a health
   scenario only while it is reachable, as the PHP poller does, and which has the state store
   delete a target's unconfirmed records once every scenario of the target's plan got its whole
@@ -213,6 +215,20 @@ golden path and the test pattern an agent copies from are named here.
   `TokenAuthority`, which answers for a presented token its tenant and role; and the port
   `DistributionPoint`, which receives each committed write of a type that the configuration
   source reads (`CONFIGURATION_READS`).
+  `calls.rs` holds the calls of the hub to its edge nodes in the words of the domain
+  ([API-hub-node-protocol §9, §10](adr/API-hub-node-protocol.md),
+  [API-hub-calls-edge-nodes](adr/API-hub-calls-edge-nodes.md)): `Origin`, the hub itself, the
+  local socket, or a token with its tenant and identifier; `Call`, an operation of the node's
+  management port: series and graphs of a metric store, the flush of a file, and the discovery
+  jobs; `Answer` and `CallError`; the node's `HealthReport` and the hub's `NodeHealth`. The port
+  `NodeCalls` is the hub's way to its nodes, which the adapter of the hub link implements;
+  `WithHealth` lays the health of each node over the objects of `ResourceRepository` as fields of
+  the node. `Answering` is the node's side: it holds a token's call to the node's tenant at the
+  calling hub, which that hub's assignment names, refuses a call that changes the node from a hub
+  it does not follow, refuses a read past the bounds of its answer (`Call::bounded`, with
+  `SeriesRequest::bounded` and `GraphRequest::bounded` of `management.rs`: no name twice, at most
+  `SERIES_VALUES_AT_MOST` values of a series, `GRAPH_DATA_SOURCES_AT_MOST` data sources of a
+  graph), and runs the call on the metric stores and on `Discovery`.
   `distribution.rs` is the distribution of configuration to the edge nodes
   ([API-hub-node-protocol §8](adr/API-hub-node-protocol.md)): the port `ConfigurationSource`,
   which reads for one node its tenant, its targets with what their lifecycles enable and their
@@ -433,8 +449,13 @@ golden path and the test pattern an agent copies from are named here.
   `Welcome`, `Refusal`, `Ping`, the hub's read of a change stream `ReadChanges`, and the node's
   answer `Changes` of `ChangeEntry`s or `Gone`, with the bounds `WAIT_AT_MOST` (30 seconds) and
   `ANSWER_AT_MOST` (16 MiB); the hub's `Assignment` of targets and credentials with a generation,
-  each secret a `Sealed`, and the node's `AssignmentTaken`, which a node takes only where the
-  `kinds` of its hello name it (`KINDS`); `seal` and `SealingKey::open`, HPKE of `hpke` with the
+  each secret a `Sealed`, and the node's tenant in `NodeTenant`, and the node's `AssignmentTaken`;
+  the hub's `Call` of an operation of the node's management port with its `Origin` and a deadline,
+  and the node's `Answer` by the call's id; the hub's `ReadHealth` and the node's `HealthReport`;
+  a node takes an assignment, a call, or a question for its health only where the `kinds` of its
+  hello name it (`KINDS`); `required_role`, the certificate role each message kind requires, the
+  control role for an assignment and for a call that changes a metric store or the discovery jobs;
+  `seal` and `SealingKey::open`, HPKE of `hpke` with the
   node UUID in the info and the credential UUID, the generation, and the field in the associated
   data; the frame codec of tokio-util with its 4-byte length and its
   bound of 64 MiB; the ALPN protocol `imedge-link/1`; the choice of the highest version both sides
@@ -454,7 +475,19 @@ golden path and the test pattern an agent copies from are named here.
   targets, which the composition gives it only while the node follows that hub, and where the
   hub's certificate carries the control role: it opens each secret in memory with the sealing key
   of the hello, applies the assignment through `distribution::apply`, and acknowledges its
-  generation, applied or not, with the reason.
+  generation, applied or not, with the reason. An assignment names the node's tenant at that hub,
+  which it hands to `Answering` where `HubLinkSettings::answering` holds it; the node then names
+  the call and the question for the health among its kinds, checks the role each call requires of
+  the hub's certificate with `required_role`, hands the call to `Answering`, and answers by the
+  call's id, at most 16 calls at once (`CALLS_AT_MOST`), counted until each answer is sent; an
+  answer whose call's deadline passed before it is sent is dropped, a call that changes the node
+  and waited until its deadline does not run, and an answer over `CALL_ANSWER_AT_MOST` (2 MiB) is
+  replaced by the failure that says so. A reader and a writer of the link's frames run side by
+  side on bounded queues, so the node reads each frame of the hub as it arrives, also while it
+  sends a long answer. The writer sends the answer to a read of the change stream and the
+  acknowledgements before the queued answers to calls, and sends the pings; the socket's send
+  buffer is held to `SEND_BUFFER` (256 KiB), so that the answers to calls keep the stream's answer
+  within its deadline on an uplink of 1 Mbit/s (`UPLINK_AT_LEAST`).
 - **`imedge-adapter-node-link`** — the hub's side of the hub link: it accepts links, each on a
   task of its own, at most `HANDSHAKES_AT_MOST` (256) handshakes at once, eight of one address
   or IPv6 /64, and each within `HANDSHAKE_TIMEOUT` (10 seconds), so that a peer that stalls holds
@@ -472,7 +505,17 @@ golden path and the test pattern an agent copies from are named here.
   the assignment among its kinds, the link sends the node its assignment from `Distribution` after
   the welcome, and again after a change passed the point where the assignment differs from the one
   sent last, with a new generation and each secret sealed to the key of the hello; it logs each
-  object withheld with its UUID and reason, and each acknowledgement.
+  object withheld with its UUID and reason, and each acknowledgement. The assignment names the
+  node's tenant. `Links` (`calls.rs`) holds the links that are up by node and implements
+  `NodeCalls`: a call goes to its node's link, which sends it with its origin and what is left of
+  its deadline of 30 seconds (`CALL_DEADLINE`), counted from the caller's question, and drops a
+  call that waited in the queue past it. A call counts until the link drops it, at most 64 per
+  node (`WAITING_AT_MOST`), 128 per tenant (`TENANT_CALLING_AT_MOST`), and 256 for all nodes
+  (`CALLING_AT_MOST`); the link hands back the answer by its id;
+  where the hello names the question for the health, the link asks for it once the link is up and
+  every 60 seconds (`HEALTH_EVERY`), and `Links` keeps the report, the version of the hello, and
+  whether the node is linked. The hello requires the role peer, as every kind the hub accepts from
+  a node does; any other kind ends the link.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the records of RRD files into
@@ -583,7 +626,9 @@ golden path and the test pattern an agent copies from are named here.
   `hub_link.rs` joins the PKI adapter's TLS 1.3, under the strict identity policy alone, to
   `imedge-adapter-hub-link`, on a runtime of its own beside the peer links, which it shares
   nothing with, and hands it the state store, whose change stream the hub reads, and, while the
-  node follows that hub, the targets it polls, which the hub's assignment replaces. `[node]
+  node follows that hub, the targets it polls, which the hub's assignment replaces, and
+  `Answering` over its metric stores, its discovery, and the fill of its queue of measurements,
+  which answers the hub's calls and questions for its health. `[node]
   followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
   `[mesh.peers]`; without it the node follows the PHP hub while `[mesh.peers]` names one, else the
   Rust hub. `Config::retention` gives the retention of `hub_stream.rs`, which a thread applies
@@ -768,8 +813,19 @@ golden path and the test pattern an agent copies from are named here.
   and the lifecycles and environments, own and shared, all writable; the nodes, the targets, the
   credentials, and the lifecycles declare the distribution hook. The tests build a registry of
   their own, with writable, parent-bound, and shared types, a write-only field, and the hook, and
-  run the isolation tests and the tests of the extensions over both registries. The coverage
-  table of today's module and the extract of its accesses lie in
+  run the isolation tests and the tests of the extensions over both registries. The node shows
+  the health the hub link reports as its fields `connected`, `version`, `buffers`, and
+  `metric-stores`. The special operations of
+  [API-versioned-rest-management §23](adr/API-versioned-rest-management.md) (`special.rs`) are
+  routed where the core holds the port `NodeCalls` (`Core::with_calls`), and the OpenAPI document
+  describes them then: `GET /api/v1/measurements` and `GET /api/v1/graphs` read the series and
+  the PNG image of the RRD file of a target's metric, which the target's inventory records of
+  type `metric_file` name, on the node that reported the file; `/api/v1/discovery-jobs` lists,
+  starts, reads, and stops the discovery jobs of a node. Each takes the role check and reads the
+  target, the node, the records, and the credential through the core's tenant check before it
+  calls the node with the token as the origin, so a refused request calls no node; a node that is
+  not linked answers 503, a refusal or a failure of the node 502, and no answer in time 504.
+  The coverage table of today's module and the extract of its accesses lie in
   `imedge-contract-tests/coverage/`, with their test.
 - **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
   ([ARC-roles-by-composition §5](adr/ARC-roles-by-composition.md)). It reads a configuration of
@@ -791,7 +847,10 @@ golden path and the test pattern an agent copies from are named here.
   `tests/credentials.rs` run it as a process. Its point of the distribution is `Distribution` over
   the store as its `ConfigurationSource`, which the REST interface passes and the hub link
   subscribes to; `tests/distribution.rs` runs it as a process against nodes of the test and the
-  edge's adapter.
+  edge's adapter. The REST interface reaches the edge nodes through the `Links` of the hub link,
+  which it holds as its `NodeCalls`, and shows their health through `WithHealth` over the store;
+  `tests/calls.rs` runs it as a process against the edge's adapter with a metric store on
+  rrdcached and rrdtool.
   Where `[rest]` names a `certificate` and a `key`, the interface speaks HTTPS on rustls with
   `ring` through `tokio-rustls`, each handshake in a task of its own within ten seconds; without
   them it speaks plain HTTP, and the configuration refuses a `listen` address beyond the loopback

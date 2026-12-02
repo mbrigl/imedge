@@ -118,10 +118,11 @@ pub struct AssignedTarget {
     pub health: Health,
 }
 
-/// The whole assignment of one edge node: its targets, ordered by address, and the credentials
-/// they and its discovery candidates use, ordered by UUID.
+/// The whole assignment of one edge node: its tenant, `None` for the default tenant, its targets,
+/// ordered by address, and the credentials they and its discovery candidates use, ordered by UUID.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Assignment {
+    pub tenant: Option<Uuid>,
     pub targets: Vec<AssignedTarget>,
     pub credentials: Vec<Credential>,
 }
@@ -223,6 +224,7 @@ pub fn select(configuration: NodeConfiguration) -> (Assignment, Vec<Withheld>) {
     credentials.dedup_by_key(|c| c.uuid);
     (
         Assignment {
+            tenant,
             targets: assigned,
             credentials,
         },
@@ -604,6 +606,7 @@ mod tests {
         let mut first = assigned(1, 1, "192.0.2.1");
         first.uuid = identities.uuid(&"192.0.2.1:161".parse().unwrap());
         let first = Assignment {
+            tenant: None,
             targets: vec![first],
             credentials: vec![credential(1, None).credential],
         };
@@ -611,6 +614,7 @@ mod tests {
         // A target of the hub names 192.0.2.2 by another UUID than the node derived for it, so
         // the node forgets the records under the derived one, which the store refuses.
         let second = Assignment {
+            tenant: None,
             targets: vec![assigned(2, 2, "192.0.2.2")],
             credentials: vec![credential(2, None).credential],
         };

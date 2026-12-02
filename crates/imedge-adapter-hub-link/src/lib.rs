@@ -17,6 +17,21 @@
 //! once and in full through the use case of the targets, where the hub is the hub it follows and
 //! its certificate carries the control role, which a message that sends a credential requires
 //! (§9, §12). It acknowledges the generation of each assignment, saying whether it applied it.
+//! An assignment names the node's tenant too, which the node holds each call to.
+//!
+//! The node answers the hub's calls of its management port and the hub's questions for its
+//! health (§9, §10), where it has the use case of the answers: it names their message kinds in
+//! its hello, checks the role each call requires of the hub's certificate before it hands the
+//! call to that use case, which holds the call's origin to the node's tenant, and answers each
+//! call by its id at most [`CALLS_AT_MOST`] at once. An answer whose call's deadline passes
+//! before the answer is sent is dropped. A reader and a writer of the link's frames run side by
+//! side, so the node reads each frame of the hub as it arrives, also while it sends a long
+//! answer, until 64 answers to reads and acknowledgements wait to be sent: then the reader waits
+//! for room, and TCP holds the hub's frames back. An answer to a call holds at most
+//! [`CALL_ANSWER_AT_MOST`] bytes, the writer sends the answer to a read of the change stream
+//! before the queued answers to calls, and the socket holds at most [`SEND_BUFFER`] bytes for the
+//! hub, so that the answers to calls keep the answer to a read within its deadline on an uplink
+//! of [`UPLINK_AT_LEAST`] (API-hub-calls-edge-nodes §4).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;
@@ -24,10 +39,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use imedge_app::calls::{self, Answering, Origin, OriginKind};
 use imedge_app::distribution::{AssignedTarget, Assignment, Credential, apply};
 use imedge_app::hub_stream::{Read, read_changes};
 use imedge_app::inventory::Health;
-use imedge_app::peer::{Role, VerifiedPeers};
+use imedge_app::management::{GraphRequest, SeriesRequest};
+use imedge_app::peer::{Role, Roles, VerifiedPeers};
 use imedge_app::ports::StateStore;
 use imedge_app::snmp::Secret;
 use imedge_app::targets::KnownTargets;
@@ -35,19 +52,23 @@ use imedge_domain::{Change, ChangeAction, FieldValue, NodeIdentity, StreamPositi
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
     Action, AssignmentTaken, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges,
-    field,
+    answer, call, field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, KINDS, Liveness, SealingKey, VERSIONS, WAIT_AT_MOST, codec, decode,
-    encode,
+    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, KINDS, Liveness, Required, SealingKey, VERSIONS,
+    WAIT_AT_MOST, codec, decode, encode, required_role,
 };
 use prost::Message as _;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpSocket, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
+use tokio_util::bytes::{Bytes, BytesMut};
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 use uuid::Uuid;
 
@@ -64,6 +85,33 @@ pub const ENTRIES_AT_MOST: usize = 10_000;
 
 /// How often a read that waits for an entry looks into the change stream again.
 pub const LOOK_EVERY: Duration = Duration::from_millis(200);
+
+/// The most calls and questions for the health the node answers at once; it refuses a call
+/// beyond them.
+pub const CALLS_AT_MOST: usize = 16;
+
+/// The most bytes an answer to a call encodes to; the node answers a larger one with the failure
+/// that says so. The largest read of series the node takes fits (API-hub-calls-edge-nodes §4).
+pub const CALL_ANSWER_AT_MOST: usize = 2 * 1024 * 1024;
+
+/// The send buffer the node asks of the socket of its hub link, in bytes. Linux doubles it and
+/// keeps it from growing, so the bytes that wait in the kernel ahead of an answer stay bounded.
+pub const SEND_BUFFER: u32 = 256 * 1024;
+
+/// The most answers to reads of the change stream and acknowledgements of assignments that wait
+/// to be sent; the reader waits for room beyond them, and reads no frame of the hub meanwhile. A
+/// hub that keeps API-hub-calls-edge-nodes §4 never fills them.
+const FIRST_QUEUED_AT_MOST: usize = 64;
+
+/// The most answers to calls and refusals for want of room that wait to be sent. A refusal that
+/// finds them full is dropped; an answer waits for room, behind at most this many small frames.
+const CALLS_QUEUED_AT_MOST: usize = 2 * CALLS_AT_MOST;
+
+/// The slowest uplink of an edge node, in bits per second of IP packets, on which an answer to a
+/// call ends no link: the largest answer arrives within the silence of a link, and the answers
+/// to calls ahead of an answer to a read arrive before the read's deadline
+/// (API-hub-calls-edge-nodes §4).
+pub const UPLINK_AT_LEAST: u64 = 1_000_000;
 
 /// What the edge node's side of the hub link needs.
 #[derive(Clone)]
@@ -91,6 +139,21 @@ pub struct HubLinkSettings {
     /// The use case of the targets that applies the hub's assignments, where the node follows
     /// this hub; none where it follows another hub and leaves this hub's assignments unapplied.
     pub assignments: Option<Arc<KnownTargets>>,
+    /// The use case that answers the hub's calls and its questions for the health; none where the
+    /// node takes neither.
+    pub answering: Option<Arc<Answering>>,
+}
+
+impl HubLinkSettings {
+    /// The message kinds beyond the first release that the node names in its hello: the
+    /// assignment always, the call and the question for the health where it answers them.
+    fn kinds(&self) -> Vec<u32> {
+        KINDS
+            .iter()
+            .copied()
+            .filter(|kind| *kind == ASSIGNMENT_KIND || self.answering.is_some())
+            .collect()
+    }
 }
 
 /// Why a link could not be opened, or ended.
@@ -128,8 +191,8 @@ pub struct Linked {
     framed: Link,
     version: u32,
     sealing: SealingKey,
-    /// Whether the hub's certificate carries the control role, which an assignment requires.
-    control: bool,
+    /// The roles of the hub's certificate.
+    roles: Roles,
 }
 
 impl Linked {
@@ -143,7 +206,7 @@ impl Linked {
     pub async fn run(self, settings: &HubLinkSettings) -> LinkError {
         let assigned = Assigned {
             sealing: self.sealing,
-            control: self.control,
+            roles: self.roles,
         };
         keep_alive(self.framed, settings, &assigned).await
     }
@@ -162,12 +225,36 @@ pub async fn link(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
         .map_err(|_| LinkError::Timeout)?
 }
 
+/// The TCP connection to `address`, `host:port`, tried at each of its addresses in turn, with a
+/// send buffer of [`SEND_BUFFER`].
+async fn connect(address: &str) -> io::Result<TcpStream> {
+    let mut failed = None;
+    for at in tokio::net::lookup_host(address).await? {
+        let socket = if at.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
+        socket.set_send_buffer_size(SEND_BUFFER)?;
+        match socket.connect(at).await {
+            Ok(tcp) => return Ok(tcp),
+            Err(e) => failed = Some(e),
+        }
+    }
+    Err(failed.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{address} names no address"),
+        )
+    }))
+}
+
 async fn open(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
     let mut tls = (*settings.client).clone();
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let name = ServerName::try_from(settings.hub.to_string())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let tcp = TcpStream::connect(&settings.address).await?;
+    let tcp = connect(&settings.address).await?;
     let stream = TlsConnector::from(Arc::new(tls)).connect(name, tcp).await?;
     let connection = stream.get_ref().1;
     if connection.alpn_protocol() != Some(ALPN) {
@@ -196,7 +283,7 @@ async fn open(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
             name: settings.node.name.clone(),
             program_version: settings.program_version.clone(),
             sealing_key: sealing.public().to_vec(),
-            kinds: KINDS.to_vec(),
+            kinds: settings.kinds(),
         })))
         .await?;
     let answer = match framed.next().await {
@@ -210,7 +297,7 @@ async fn open(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
             framed,
             version: welcome.version,
             sealing,
-            control: hub.identity.roles.contains(Role::Control),
+            roles: hub.identity.roles,
         }),
         Some(Message::Welcome(welcome)) => Err(LinkError::Version(welcome.version)),
         Some(Message::Refusal(refusal)) => Err(LinkError::Refused(refusal.reason)),
@@ -235,46 +322,159 @@ pub async fn keep_linked(settings: HubLinkSettings) {
     }
 }
 
-/// What the node needs of a link to take the hub's assignments.
+/// What the node needs of a link to take the hub's assignments and calls.
 struct Assigned {
     sealing: SealingKey,
-    control: bool,
+    roles: Roles,
 }
 
-/// Holds the link up: sends a ping after `liveness.ping_after` without a frame sent, and ends the
-/// link after `liveness.silence_at_most` without a frame received. A ping or a message kind this
-/// build does not know keeps the link; a read of the change stream is answered; an assignment is
-/// applied or left unapplied and acknowledged; a refusal or any other message ends it.
-async fn keep_alive(
-    mut framed: Link,
+impl Assigned {
+    /// Whether the hub's certificate carries the role `message` requires.
+    fn may(&self, message: &Message) -> bool {
+        match required_role(message) {
+            Required::Peer => self.roles.contains(Role::Peer),
+            Required::Control => self.roles.contains(Role::Control),
+        }
+    }
+}
+
+/// Holds the link up until it ends, and says why. A reader and a writer of its frames run side by
+/// side, so that the node reads each frame of the hub as it arrives, also while it sends a long
+/// answer (API-hub-calls-edge-nodes §4).
+async fn keep_alive<T>(
+    framed: Framed<T, LengthDelimitedCodec>,
     settings: &HubLinkSettings,
     assigned: &Assigned,
-) -> LinkError {
+) -> LinkError
+where
+    T: AsyncRead + AsyncWrite + Send + Unpin,
+{
+    let (sink, frames) = framed.split();
+    let (first, first_out) = mpsc::channel(FIRST_QUEUED_AT_MOST);
+    let (calls, calls_out) = mpsc::channel(CALLS_QUEUED_AT_MOST);
+    let outbox = Outbox { first, calls };
+    tokio::select! {
+        ended = read(frames, settings, assigned, outbox) => ended,
+        ended = write(sink, first_out, calls_out, settings.liveness) => ended,
+    }
+}
+
+/// The queues of the frames the reader of a link hands its writer: one for the answers to reads
+/// of the change stream and the acknowledgements of assignments, which go first, and one for the
+/// answers to calls and to questions for the health. The hub holds at most one read and one
+/// unacknowledged assignment (API-hub-calls-edge-nodes §4), so `first` holds at most two frames
+/// of a hub that keeps the rules. The reader waits for room in `first` only for a hub that
+/// breaks them: TCP holds such a hub back, and where it reads nothing while it sends, the two
+/// sides block each other once its frames fill the socket buffers, until a send times out (after
+/// the silence of the link, 45 seconds by default) and ends the link. The reader never waits for room in `calls`: an answer's own task waits, and a
+/// refusal is dropped.
+struct Outbox {
+    first: mpsc::Sender<Message>,
+    calls: mpsc::Sender<Outgoing>,
+}
+
+/// An answer to a call or to a question for the health on its way to the hub. The writer drops
+/// it where its deadline passed when its turn to be sent comes. Its room among the
+/// [`CALLS_AT_MOST`] answers the node prepares at once is free once it is sent or dropped.
+struct Outgoing {
+    message: Message,
+    due: Option<Instant>,
+    room: Option<OwnedSemaphorePermit>,
+}
+
+/// Reads the frames of the hub until the link ends, and says why: a read of the change stream is
+/// answered, an assignment is applied or left unapplied and acknowledged, a call or a question
+/// for the health is answered at most [`CALLS_AT_MOST`] at once, each through `outbox`. A ping or
+/// a message kind this build does not know keeps the link. A refusal or any other message ends
+/// it, and so does `liveness.silence_at_most` without a frame received while the reader listens:
+/// a wait for room in `outbox.first` is not the hub's silence, since the reader reads nothing
+/// then, and the writer's timeout of each send ends a link whose hub takes nothing.
+async fn read<S>(
+    mut frames: S,
+    settings: &HubLinkSettings,
+    assigned: &Assigned,
+    outbox: Outbox,
+) -> LinkError
+where
+    S: futures_util::Stream<Item = io::Result<BytesMut>> + Unpin,
+{
     let liveness = settings.liveness;
-    let (mut sent, mut received) = (Instant::now(), Instant::now());
+    let mut received = Instant::now();
+    // When the reader last heard the hub or, after a wait for room, began to listen again.
+    let mut heard = received;
     let mut reading: Option<std::pin::Pin<Box<dyn Future<Output = Answer> + Send>>> = None;
+    // The room of the answers the node prepares or has not sent yet, and the tasks that prepare
+    // them, which end with the link.
+    let room = Arc::new(Semaphore::new(CALLS_AT_MOST));
+    let mut preparing: JoinSet<()> = JoinSet::new();
     loop {
         tokio::select! {
-            next = framed.next() => match next {
+            answered = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
+                reading = None;
+                match answered {
+                    Answer::Send(changes) => match queue_first(&outbox.first, changes).await {
+                        Ok(true) => heard = Instant::now(),
+                        Ok(false) => {}
+                        Err(ended) => return ended,
+                    },
+                    Answer::Drop(why) => {
+                        eprintln!("<4>imedge: dropped a read of the hub {}: {why}", settings.hub);
+                    }
+                }
+            },
+            next = frames.next() => match next {
                 None => return LinkError::Closed,
                 Some(Err(e)) => return LinkError::Io(e),
                 Some(Ok(payload)) => {
                     received = Instant::now();
+                    heard = received;
                     match decode(&payload) {
                         Ok(None | Some(Message::Ping(_))) => {}
                         Ok(Some(Message::ReadChanges(read))) => {
                             // A read replaces one the node still holds: the hub asks one at a
                             // time.
-                            reading = Some(Box::pin(answer(settings.clone(), read)));
+                            reading = Some(Box::pin(answer(settings.clone(), read, received)));
                         }
                         Ok(Some(Message::Assignment(assignment))) => {
-                            let taken = take(settings, assigned, assignment).await;
-                            let ack = framed.send(encode(Message::AssignmentTaken(taken)));
-                            match timeout(liveness.silence_at_most, ack).await {
-                                Ok(Ok(())) => sent = Instant::now(),
-                                Ok(Err(e)) => return LinkError::Io(e),
-                                Err(_) => return LinkError::Silent(liveness.silence_at_most),
+                            let taken = Message::AssignmentTaken(
+                                take(settings, assigned, assignment).await,
+                            );
+                            match queue_first(&outbox.first, taken).await {
+                                Ok(true) => heard = Instant::now(),
+                                Ok(false) => {}
+                                Err(ended) => return ended,
                             }
+                        }
+                        Ok(Some(message @ (Message::Call(_) | Message::ReadHealth(_))))
+                            if settings.answering.is_some() =>
+                        {
+                            let answering = settings.answering.clone().expect("guarded");
+                            let due = due_of(&message, received);
+                            let Ok(held) = room.clone().try_acquire_owned() else {
+                                let Some(busy) = busy(&message) else { continue };
+                                let busy = Outgoing { message: busy, due, room: None };
+                                if outbox.calls.try_send(busy).is_err() {
+                                    eprintln!(
+                                        "<4>imedge: dropped the refusal of a call of the hub {}: \
+                                         {CALLS_QUEUED_AT_MOST} answers wait to be sent",
+                                        settings.hub
+                                    );
+                                }
+                                continue;
+                            };
+                            let allowed = assigned.may(&message);
+                            let follows = settings.assignments.is_some();
+                            let (hub, calls) = (settings.hub, outbox.calls.clone());
+                            preparing.spawn(async move {
+                                let answered =
+                                    respond(answering, hub, message, allowed, follows, received);
+                                if let Some(message) = answered.await {
+                                    let ready = Outgoing { message, due, room: Some(held) };
+                                    // Refusals may fill the queue ahead of it; the writer sends
+                                    // them at once, and the answer waits for room meanwhile.
+                                    let _ = calls.send(ready).await;
+                                }
+                            });
                         }
                         Ok(Some(Message::Refusal(refusal))) => {
                             return LinkError::Refused(refusal.reason);
@@ -286,33 +486,83 @@ async fn keep_alive(
                     }
                 }
             },
-            answered = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
-                reading = None;
-                let message = match answered {
-                    Answer::Send(changes) => changes,
-                    Answer::Drop(why) => {
-                        eprintln!("<4>imedge: dropped a read of the hub {}: {why}", settings.hub);
-                        continue;
-                    }
-                };
-                match timeout(liveness.silence_at_most, framed.send(encode(message))).await {
-                    Ok(Ok(())) => sent = Instant::now(),
-                    Ok(Err(e)) => return LinkError::Io(e),
-                    Err(_) => return LinkError::Silent(liveness.silence_at_most),
-                }
-            },
-            () = sleep_until(sent + liveness.ping_after) => {
-                let ping = framed.send(encode(Message::Ping(Ping {})));
-                match timeout(liveness.silence_at_most, ping).await {
-                    Ok(Ok(())) => sent = Instant::now(),
-                    Ok(Err(e)) => return LinkError::Io(e),
-                    Err(_) => return LinkError::Silent(liveness.silence_at_most),
-                }
-            },
-            () = sleep_until(received + liveness.silence_at_most) => {
+            Some(_) = preparing.join_next(), if !preparing.is_empty() => {},
+            () = sleep_until(heard + liveness.silence_at_most) => {
                 return LinkError::Silent(liveness.silence_at_most);
             },
         }
+    }
+}
+
+/// Puts `message` into the queue `first`, and waits for room where the writer is that far behind.
+/// Says whether it waited; the writer drains `first` without the reader, so the wait ends.
+async fn queue_first(first: &mpsc::Sender<Message>, message: Message) -> Result<bool, LinkError> {
+    match first.try_send(message) {
+        Ok(()) => Ok(false),
+        Err(mpsc::error::TrySendError::Full(message)) => first
+            .send(message)
+            .await
+            .map(|()| true)
+            .map_err(|_| LinkError::Closed),
+        Err(mpsc::error::TrySendError::Closed(_)) => Err(LinkError::Closed),
+    }
+}
+
+/// The deadline of `message`, a call that arrived at `arrived`; none for a question for the
+/// health.
+fn due_of(message: &Message, arrived: Instant) -> Option<Instant> {
+    match message {
+        Message::Call(call) => Some(arrived + Duration::from_millis(u64::from(call.deadline_ms))),
+        _ => None,
+    }
+}
+
+/// Sends the frames of `first` and of `calls` to the hub until the link ends, and says why: a
+/// frame of `first` before any of `calls`, one frame at a time, and a ping after
+/// `liveness.ping_after` without a frame sent. It drops an answer of `calls` whose deadline passed
+/// when its turn comes, and ends the link when a frame takes longer than
+/// `liveness.silence_at_most` to send.
+async fn write<K>(
+    mut sink: K,
+    mut first: mpsc::Receiver<Message>,
+    mut calls: mpsc::Receiver<Outgoing>,
+    liveness: Liveness,
+) -> LinkError
+where
+    K: futures_util::Sink<Bytes, Error = io::Error> + Unpin,
+{
+    let mut sent = Instant::now();
+    loop {
+        // Biased: the answer to a read of the change stream goes before the answers to calls,
+        // so that no queued answer to a call keeps it past its deadline.
+        let (message, room) = tokio::select! {
+            biased;
+            message = first.recv() => match message {
+                Some(message) => (message, None),
+                None => return LinkError::Closed,
+            },
+            outgoing = calls.recv() => match outgoing {
+                Some(Outgoing { message, due: Some(due), .. }) if Instant::now() >= due => {
+                    if let Message::Answer(answer) = message {
+                        eprintln!(
+                            "<4>imedge: dropped the answer to the call {} of the hub: its \
+                             deadline passed before it was sent",
+                            answer.id
+                        );
+                    }
+                    continue;
+                }
+                Some(Outgoing { message, room, .. }) => (message, room),
+                None => return LinkError::Closed,
+            },
+            () = sleep_until(sent + liveness.ping_after) => (Message::Ping(Ping {}), None),
+        };
+        match timeout(liveness.silence_at_most, sink.send(encode(message))).await {
+            Ok(Ok(())) => sent = Instant::now(),
+            Ok(Err(e)) => return LinkError::Io(e),
+            Err(_) => return LinkError::Silent(liveness.silence_at_most),
+        }
+        drop(room);
     }
 }
 
@@ -338,8 +588,14 @@ async fn take(
             reason,
         }
     };
-    if !assigned.control {
+    if !assigned.roles.contains(Role::Control) {
         return unapplied("the hub's certificate carries no control role".into());
+    }
+    if let (Some(answering), Some(tenant)) = (&settings.answering, &assignment.tenant) {
+        match optional_uuid(&tenant.tenant) {
+            Some(tenant) => answering.learn_tenant(settings.hub, tenant),
+            None => return unapplied("the assignment names no tenant UUID".into()),
+        }
     }
     let Some(known) = settings.assignments.clone() else {
         return unapplied("the node follows another hub".into());
@@ -435,9 +691,280 @@ fn received(
         });
     }
     Ok(Assignment {
+        tenant: None,
         targets,
         credentials,
     })
+}
+
+/// The UUID of 16 bytes, none for no bytes; nothing for any other length.
+#[allow(
+    clippy::option_option,
+    reason = "none for no bytes, nothing for a broken field"
+)]
+fn optional_uuid(bytes: &[u8]) -> Option<Option<Uuid>> {
+    if bytes.is_empty() {
+        return Some(None);
+    }
+    Uuid::from_slice(bytes).ok().map(Some)
+}
+
+/// The refusal of `message` for want of room: the node answers at most [`CALLS_AT_MOST`] at once.
+fn busy(message: &Message) -> Option<Message> {
+    match message {
+        Message::Call(call) => Some(Message::Answer(imedge_link::v1::Answer {
+            id: call.id,
+            result: Some(answer::Result::Refused(format!(
+                "the node answers {CALLS_AT_MOST} calls at once"
+            ))),
+        })),
+        _ => None,
+    }
+}
+
+/// The answer to `message`, a call or a question for the health that arrived at `arrived`, from
+/// `answering`: the refusal of a call whose role the hub's certificate lacks where `allowed` is
+/// false, which runs nothing; none for a call whose deadline passed before its answer was ready.
+/// `hub` is the hub that calls, and `follows` says whether the node follows it.
+async fn respond(
+    answering: Arc<Answering>,
+    hub: Uuid,
+    message: Message,
+    allowed: bool,
+    follows: bool,
+    arrived: Instant,
+) -> Option<Message> {
+    match message {
+        Message::ReadHealth(read) => {
+            let health = tokio::task::spawn_blocking(move || answering.health())
+                .await
+                .ok()?;
+            Some(Message::HealthReport(report(read.id, health)))
+        }
+        Message::Call(call) => {
+            let id = call.id;
+            let deadline = arrived + Duration::from_millis(u64::from(call.deadline_ms));
+            let result = run(answering, hub, call, allowed, follows, deadline).await;
+            if let answer::Result::Refused(why) = &result {
+                eprintln!("<4>imedge: refused the call {id} of the hub: {why}");
+            }
+            if Instant::now() >= deadline {
+                eprintln!(
+                    "<4>imedge: dropped the answer to the call {id} of the hub: its deadline \
+                     passed before it was ready"
+                );
+                return None;
+            }
+            Some(Message::Answer(within_bound(imedge_link::v1::Answer {
+                id,
+                result: Some(result),
+            })))
+        }
+        _ => None,
+    }
+}
+
+/// The result of the call `call` from `answering` on a blocking thread, with the deadline
+/// `deadline`: the refusal of a call whose role the hub's certificate lacks where `allowed` is
+/// false, and of a call that changes the node and waited for a thread until its deadline. Neither
+/// runs anything. `hub` is the hub that calls, and `follows` says whether the node follows it.
+async fn run(
+    answering: Arc<Answering>,
+    hub: Uuid,
+    call: imedge_link::v1::Call,
+    allowed: bool,
+    follows: bool,
+    deadline: Instant,
+) -> answer::Result {
+    if !allowed {
+        return answer::Result::Refused(
+            "the hub's certificate lacks the role the call requires".into(),
+        );
+    }
+    let (origin, call) = match called(call) {
+        Ok(called) => called,
+        Err(why) => return answer::Result::Refused(why),
+    };
+    let ran = tokio::task::spawn_blocking(move || {
+        // A call that changes the node and waited until its deadline for a thread does not run:
+        // the hub has given up on it, and a retry would change the node twice.
+        if call.changes() && Instant::now() >= deadline {
+            return Err(calls::CallError::Refused(
+                "the call's deadline passed before it ran".into(),
+            ));
+        }
+        answering.answer(hub, &origin, call, follows)
+    })
+    .await;
+    match ran {
+        Ok(answer) => result_of(answer),
+        Err(e) => answer::Result::Failed(format!("the call failed: {e}")),
+    }
+}
+
+/// `answer`, where it encodes to at most [`CALL_ANSWER_AT_MOST`] bytes; else the failure that
+/// says so, so that no answer holds the link past its timers (API-hub-calls-edge-nodes §4).
+fn within_bound(answer: imedge_link::v1::Answer) -> imedge_link::v1::Answer {
+    let size = answer.encoded_len();
+    if size <= CALL_ANSWER_AT_MOST {
+        return answer;
+    }
+    eprintln!(
+        "<4>imedge: refused to send the answer to the call {} of the hub: {size} bytes",
+        answer.id
+    );
+    imedge_link::v1::Answer {
+        id: answer.id,
+        result: Some(answer::Result::Failed(format!(
+            "the answer of {size} bytes exceeds the {CALL_ANSWER_AT_MOST} bytes an answer holds"
+        ))),
+    }
+}
+
+/// The health report of `health` for the question `id`.
+fn report(id: u64, health: calls::HealthReport) -> imedge_link::v1::HealthReport {
+    imedge_link::v1::HealthReport {
+        id,
+        program_version: health.program_version,
+        buffers: health
+            .buffers
+            .into_iter()
+            .map(|b| imedge_link::v1::Buffer {
+                name: b.name,
+                used: b.used,
+                capacity: b.capacity,
+                dropped: b.dropped,
+            })
+            .collect(),
+        metric_stores: health
+            .stores
+            .into_iter()
+            .map(|s| imedge_link::v1::MetricStoreState {
+                store: s.uuid.as_bytes().to_vec(),
+                name: s.name,
+                files: s.files.unwrap_or_default(),
+                scheduled_deletions: s.scheduled_deletions,
+            })
+            .collect(),
+    }
+}
+
+/// The origin and the operation of `call` in the words of the domain; why the node cannot read
+/// them otherwise.
+fn called(call: imedge_link::v1::Call) -> Result<(Origin, calls::Call), String> {
+    let origin = call.origin.ok_or("the call names no origin")?;
+    let kind = match imedge_link::v1::origin::Kind::try_from(origin.kind) {
+        Ok(imedge_link::v1::origin::Kind::Hub) => OriginKind::Hub,
+        Ok(imedge_link::v1::origin::Kind::LocalSocket) => OriginKind::LocalSocket,
+        Ok(imedge_link::v1::origin::Kind::Token) => OriginKind::Token,
+        _ => return Err(format!("the origin's kind {} is unknown", origin.kind)),
+    };
+    let origin = Origin {
+        kind,
+        tenant: optional_uuid(&origin.tenant).ok_or("the origin names no tenant UUID")?,
+        id: origin.id,
+    };
+    let uuid = |bytes: &[u8], what: &str| {
+        Uuid::from_slice(bytes).map_err(|_| format!("the call names no {what} UUID"))
+    };
+    let operation = match call.operation.ok_or("the call names no operation")? {
+        call::Operation::ReadSeries(read) => calls::Call::Series {
+            store: uuid(&read.store, "metric store")?,
+            request: SeriesRequest {
+                file: read.file,
+                data_sources: read.data_sources,
+                functions: read.functions,
+                start: read.start,
+                end: read.end,
+                rows: read.rows,
+            },
+        },
+        call::Operation::RenderGraph(graph) => calls::Call::Graph {
+            store: uuid(&graph.store, "metric store")?,
+            request: GraphRequest {
+                file: graph.file,
+                data_sources: graph.data_sources,
+                function: graph.function,
+                start: graph.start,
+                end: graph.end,
+                width: graph.width,
+                height: graph.height,
+            },
+        },
+        call::Operation::ListDiscoveryJobs(_) => calls::Call::DiscoveryJobs,
+        call::Operation::ReadDiscoveryJob(read) => calls::Call::DiscoveryJob { job: read.job },
+        call::Operation::StartDiscovery(start) => calls::Call::StartDiscovery {
+            credential: uuid(&start.credential, "credential")?,
+            seed: start.seed,
+        },
+        call::Operation::StopDiscovery(stop) => calls::Call::StopDiscovery { job: stop.job },
+        call::Operation::FlushFile(flush) => calls::Call::Flush {
+            store: uuid(&flush.store, "metric store")?,
+            file: flush.file,
+        },
+    };
+    Ok((origin, operation))
+}
+
+/// The result of an answer of the use case.
+fn result_of(answer: Result<calls::Answer, calls::CallError>) -> answer::Result {
+    let job = |job: calls::DiscoveryJob, candidates: Vec<imedge_app::discovery::Candidate>| {
+        imedge_link::v1::DiscoveryJob {
+            job: job.job,
+            state: calls::state_name(job.progress.state).into(),
+            started_ms: job.progress.started_ms.unwrap_or_default(),
+            ended_ms: job.progress.ended_ms.unwrap_or_default(),
+            sent: job.progress.sent,
+            results: u32::try_from(job.results).unwrap_or(u32::MAX),
+            candidates: candidates
+                .into_iter()
+                .map(|c| imedge_link::v1::Candidate {
+                    peer: c.peer,
+                    credential: c.credential.as_bytes().to_vec(),
+                    label: c.label,
+                })
+                .collect(),
+        }
+    };
+    match answer {
+        Ok(calls::Answer::Series(series)) => answer::Result::Series(imedge_link::v1::Series {
+            start: series.start,
+            step: series.step,
+            columns: series
+                .columns
+                .into_iter()
+                .map(|c| imedge_link::v1::Column {
+                    data_source: c.data_source,
+                    function: c.function,
+                })
+                .collect(),
+            rows: series
+                .rows
+                .into_iter()
+                .map(|row| imedge_link::v1::Row {
+                    values: row
+                        .into_iter()
+                        .map(|value| imedge_link::v1::OptionalValue { value })
+                        .collect(),
+                })
+                .collect(),
+        }),
+        Ok(calls::Answer::Image(image)) => answer::Result::Image(image),
+        Ok(calls::Answer::DiscoveryJobs(jobs)) => {
+            answer::Result::DiscoveryJobs(imedge_link::v1::DiscoveryJobs {
+                jobs: jobs.into_iter().map(|j| job(j, Vec::new())).collect(),
+            })
+        }
+        Ok(calls::Answer::DiscoveryJob(Some((found, candidates)))) => {
+            answer::Result::DiscoveryJob(job(found, candidates))
+        }
+        Ok(calls::Answer::DiscoveryJob(None)) => answer::Result::Failed(calls::NO_SUCH_JOB.into()),
+        Ok(calls::Answer::Started(job)) => answer::Result::Started(job),
+        Ok(calls::Answer::Stopped(stopped)) => answer::Result::Stopped(stopped),
+        Ok(calls::Answer::Flushed) => answer::Result::Flushed(imedge_link::v1::Done {}),
+        Err(calls::CallError::Refused(why)) => answer::Result::Refused(why),
+        Err(e) => answer::Result::Failed(e.to_string()),
+    }
 }
 
 /// What becomes of a read: an answer to send, or a read the node drops, saying why.
@@ -446,13 +973,12 @@ enum Answer {
     Drop(String),
 }
 
-/// The answer to `read` from the change stream of `settings`: the entries after its position
-/// once one follows, or none after the wait, or the defined answer for a position below what the
-/// node keeps. The wait ends at [`WAIT_AT_MOST`], and at half the read's deadline, so that the
-/// answer reaches the hub in time; a read whose deadline passes is dropped
-/// (API-hub-node-protocol §4).
-async fn answer(settings: HubLinkSettings, read: ReadChanges) -> Answer {
-    let arrived = Instant::now();
+/// The answer to `read`, which arrived at `arrived`, from the change stream of `settings`: the
+/// entries after its position once one follows, or none after the wait, or the defined answer for
+/// a position below what the node keeps. The wait ends at [`WAIT_AT_MOST`], and at half the
+/// read's deadline, so that the answer reaches the hub in time; a read whose deadline passes is
+/// dropped (API-hub-node-protocol §4).
+async fn answer(settings: HubLinkSettings, read: ReadChanges, arrived: Instant) -> Answer {
     let deadline = arrived + Duration::from_millis(u64::from(read.deadline_ms));
     let wait_until =
         arrived + WAIT_AT_MOST.min(Duration::from_millis(u64::from(read.deadline_ms) / 2));
@@ -603,6 +1129,560 @@ mod tests {
         assert_eq!(bounded(&changes, 3 * one - 1).len(), 2);
         assert_eq!(bounded(&changes, 0).len(), 1, "at least one");
         assert_eq!(bounded(&changes, usize::MAX).len(), 10);
+    }
+
+    // The largest reads of series the node takes encode within an answer to a call, in either
+    // shape, and an answer past the bound is replaced by the failure that says so, not sent.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn an_answer_past_its_bound_is_a_failure_and_the_largest_series_fits() {
+        use imedge_app::management::{
+            Column, SERIES_ROWS_AT_LEAST, SERIES_ROWS_AT_MOST, SERIES_VALUES_AT_MOST, Series,
+        };
+        for rows in [SERIES_ROWS_AT_MOST, SERIES_ROWS_AT_LEAST] {
+            let columns = usize::try_from(SERIES_VALUES_AT_MOST / u64::from(rows)).unwrap();
+            let rows = usize::try_from(rows).unwrap();
+            let series = Series {
+                start: 0,
+                step: 60,
+                // The longest name of a data source the node reads holds 19 characters.
+                columns: (0..columns)
+                    .map(|i| Column {
+                        data_source: format!("d{i:018}"),
+                        function: "AVERAGE".into(),
+                    })
+                    .collect(),
+                rows: vec![vec![Some(f64::MAX); columns]; rows],
+            };
+            let largest = imedge_link::v1::Answer {
+                id: 1,
+                result: Some(result_of(Ok(calls::Answer::Series(series)))),
+            };
+            assert!(
+                largest.encoded_len() < CALL_ANSWER_AT_MOST,
+                "{columns} columns: {}",
+                largest.encoded_len()
+            );
+            assert_eq!(within_bound(largest.clone()), largest);
+        }
+
+        let image = imedge_link::v1::Answer {
+            id: 2,
+            result: Some(answer::Result::Image(vec![0; CALL_ANSWER_AT_MOST + 1])),
+        };
+        let sent = within_bound(image);
+        assert_eq!(sent.id, 2);
+        assert!(matches!(sent.result, Some(answer::Result::Failed(_))));
+        assert!(sent.encoded_len() < 1024);
+    }
+
+    // On the slowest uplink the bounds are sized for, the largest answer to a call arrives well
+    // within the silence of a link. The legs of a read of the change stream, counted from the
+    // hub's send of the read as the hub counts its deadline, end within seven eighths of that
+    // deadline before the first byte of the stream's answer goes out:
+    // - the node's wait, at most `WAIT_AT_MOST` from the read's arrival;
+    // - one answer to a call in the middle of its send, and the send buffer Linux doubles, which
+    //   wait ahead of the stream's answer; every queued answer to a call goes after it
+    //   (`a_ready_answer_to_a_read_goes_before_the_queued_answers_to_calls`).
+    // The bytes count as they leave on the uplink: a TLS 1.3 record adds 22 bytes to 16 KiB, and
+    // a TCP segment of 1,448 bytes travels in an IP packet of 1,500 bytes. Framing below IP is
+    // not counted: 1 Mbit/s is the rate of IP packets. The legs take 51.75 s of the 60 s, 0.75 s
+    // below the seven eighths. The 8.25 s left cover:
+    // - the read's way to the node. No answer of the node holds the read
+    //   (`a_read_that_arrives_while_an_answer_is_sent_is_taken_at_once`), but frames of the hub
+    //   ahead of it do, and so does a flood of assignments whose acknowledgements fill the queue
+    //   `first`;
+    // - the bytes of the stream's answer itself, about 1 MB at 1 Mbit/s. An answer found at the
+    //   wait's last look may hold up to 10,000 entries and 16 MiB, which no uplink of 1 Mbit/s
+    //   sends in time; that limit of the change stream predates API-hub-calls-edge-nodes.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn an_answer_to_a_call_ends_no_link_on_the_slowest_uplink() {
+        use imedge_link::SILENCE_AT_MOST;
+        // The bytes of `payload` on the uplink: TLS records of 16 KiB with 22 bytes each, in
+        // TCP segments of 1,448 bytes with 52 bytes of TCP and IP headers each.
+        let on_the_uplink = |payload: usize| {
+            let payload = u64::try_from(payload).unwrap();
+            payload * (16_384 + 22) / 16_384 * 1_500 / 1_448
+        };
+        let millis = |payload: usize| on_the_uplink(payload) * 8 * 1_000 / UPLINK_AT_LEAST;
+        let largest = millis(CALL_ANSWER_AT_MOST);
+        assert!(
+            u128::from(largest) * 2 < SILENCE_AT_MOST.as_millis(),
+            "{largest} ms"
+        );
+        let ahead = millis(CALL_ANSWER_AT_MOST + 2 * usize::try_from(SEND_BUFFER).unwrap());
+        // The hub's deadline of a read, `READ_DEADLINE` of `imedge-adapter-node-link`, is twice
+        // the node's wait.
+        let read_deadline = 2 * WAIT_AT_MOST.as_millis();
+        let after_send = WAIT_AT_MOST.as_millis() + u128::from(ahead);
+        assert!(
+            after_send * 8 < read_deadline * 7,
+            "{after_send} ms of {read_deadline} ms"
+        );
+    }
+
+    // The node's socket of the hub link keeps the send buffer it asked for, which Linux doubles.
+    // Verifies: API-hub-calls-edge-nodes
+    #[tokio::test]
+    async fn the_socket_of_the_hub_link_holds_a_bounded_send_buffer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let tcp = connect(&address).await.unwrap();
+        let socket = TcpSocket::from_std_stream(tcp.into_std().unwrap());
+        let size = socket.send_buffer_size().unwrap();
+        assert!(size <= 2 * SEND_BUFFER, "{size}");
+    }
+
+    use imedge_app::management::{ManagementError, RrdFileEntry, RrdtoolOutput, Summary};
+
+    /// One store that counts the flushes that reach it, and renders an image of [`IMAGE`] bytes.
+    #[derive(Default)]
+    struct Flushes(std::sync::atomic::AtomicUsize);
+
+    /// The size of the image `Flushes` renders: far more than the pipe of a test link holds.
+    const IMAGE: usize = 1024 * 1024;
+
+    impl imedge_app::management::MetricStoreManagement for Flushes {
+        fn image(&self, _: Uuid, _: &GraphRequest) -> Result<Vec<u8>, ManagementError> {
+            Ok(vec![7; IMAGE])
+        }
+        fn stores(&self) -> Vec<imedge_app::management::MetricStoreInfo> {
+            vec![imedge_app::management::MetricStoreInfo {
+                uuid: Uuid::from_u128(1),
+                name: "default".into(),
+                path: "/x".into(),
+            }]
+        }
+        fn flush(&self, _: Uuid, _: &str) -> Result<(), ManagementError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+        fn forget(&self, _: Uuid, _: &str) -> Result<bool, ManagementError> {
+            unreachable!()
+        }
+        fn delete(&self, _: Uuid, _: &str) -> Result<(), ManagementError> {
+            unreachable!()
+        }
+        fn pending(&self, _: Uuid, _: &str) -> Result<Vec<String>, ManagementError> {
+            unreachable!()
+        }
+        fn first(&self, _: Uuid, _: &str, _: u32) -> Result<i64, ManagementError> {
+            unreachable!()
+        }
+        fn last(&self, _: Uuid, _: &str) -> Result<i64, ManagementError> {
+            unreachable!()
+        }
+        fn graph(&self, _: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+            unreachable!()
+        }
+        fn export(&self, _: Uuid, _: &str) -> Result<RrdtoolOutput, ManagementError> {
+            unreachable!()
+        }
+        fn summarize(
+            &self,
+            _: Uuid,
+            _: &[String],
+            _: &[String],
+            _: i64,
+            _: i64,
+        ) -> Result<Vec<Summary>, ManagementError> {
+            unreachable!()
+        }
+        fn schedule_deletion(&self, _: Uuid, _: Vec<RrdFileEntry>) -> Result<(), ManagementError> {
+            unreachable!()
+        }
+        fn scheduled_deletions(&self, _: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError> {
+            Ok(Vec::new())
+        }
+    }
+
+    // A call that changes the node and whose deadline passed before it found a thread is refused
+    // and changes nothing; the same call within its deadline runs.
+    // Verifies: API-hub-calls-edge-nodes
+    #[tokio::test]
+    async fn a_change_whose_deadline_passed_before_it_ran_is_refused_and_runs_nothing() {
+        let flushes = Arc::new(Flushes::default());
+        let answering = Arc::new(Answering::new(
+            "0.1.0".into(),
+            flushes.clone(),
+            None,
+            Box::new(Vec::new),
+        ));
+        let hub = Uuid::from_u128(0x40b);
+        let flush = |deadline_ms: u32| imedge_link::v1::Call {
+            id: 1,
+            deadline_ms,
+            origin: Some(imedge_link::v1::Origin {
+                kind: i32::from(imedge_link::v1::origin::Kind::Hub),
+                tenant: Vec::new(),
+                id: String::new(),
+            }),
+            operation: Some(call::Operation::FlushFile(imedge_link::v1::FlushFile {
+                store: Uuid::from_u128(1).as_bytes().to_vec(),
+                file: "a.rrd".into(),
+            })),
+        };
+        let now = Instant::now();
+        let late = run(answering.clone(), hub, flush(0), true, true, now).await;
+        assert!(
+            matches!(&late, answer::Result::Refused(why) if why.contains("deadline passed")),
+            "{late:?}"
+        );
+        assert_eq!(flushes.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+        // Through the whole answer, the late call runs nothing and gets no answer.
+        assert_eq!(
+            respond(
+                answering.clone(),
+                hub,
+                Message::Call(flush(0)),
+                true,
+                true,
+                Instant::now()
+            )
+            .await,
+            None,
+            "an answer past its deadline is dropped"
+        );
+        assert_eq!(flushes.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+        let due = Instant::now() + Duration::from_secs(30);
+        let ran = run(answering, hub, flush(30_000), true, true, due).await;
+        assert!(matches!(ran, answer::Result::Flushed(_)), "{ran:?}");
+        assert_eq!(flushes.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    /// A change stream without entries that says when a read looks into it.
+    struct Watched(std::sync::mpsc::SyncSender<()>);
+
+    impl StateStore for Watched {
+        fn apply(&self, _: &imedge_domain::RecordUpdate) -> io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn after(&self, _: StreamPosition, _: usize) -> io::Result<Vec<Change>> {
+            let _ = self.0.try_send(());
+            Ok(Vec::new())
+        }
+        fn before(&self, _: StreamPosition, _: usize) -> io::Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn record(
+            &self,
+            _: Uuid,
+            _: &str,
+            _: Uuid,
+            _: &imedge_domain::Fields,
+        ) -> io::Result<Option<InventoryRecord>> {
+            Ok(None)
+        }
+        fn start_above(&self, _: StreamPosition) -> io::Result<()> {
+            Ok(())
+        }
+        fn horizon(&self) -> io::Result<StreamPosition> {
+            Ok(StreamPosition::ZERO)
+        }
+        fn acknowledge(&self, _: Uuid, _: StreamPosition) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Nobody;
+
+    impl VerifiedPeers for Nobody {
+        fn verified(&self, _: &[u8]) -> Option<imedge_app::peer::VerifiedPeer> {
+            None
+        }
+    }
+
+    /// The frame of `message` as the hub writes it.
+    fn framed(message: Message) -> BytesMut {
+        use tokio_util::codec::Encoder as _;
+        let mut bytes = BytesMut::new();
+        codec().encode(encode(message), &mut bytes).unwrap();
+        bytes
+    }
+
+    /// A call of the hub itself with the deadline of 30 seconds.
+    fn call_of_the_hub(id: u64, operation: call::Operation) -> Message {
+        Message::Call(imedge_link::v1::Call {
+            id,
+            deadline_ms: 30_000,
+            origin: Some(imedge_link::v1::Origin {
+                kind: i32::from(imedge_link::v1::origin::Kind::Hub),
+                tenant: Vec::new(),
+                id: String::new(),
+            }),
+            operation: Some(operation),
+        })
+    }
+
+    /// A node over a test link that answers calls with `Flushes`, follows no hub, and whose hub
+    /// carries the peer role alone, so it leaves each assignment unapplied at once.
+    fn answering_node(stream: Arc<dyn StateStore>) -> (HubLinkSettings, Assigned) {
+        let client =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth();
+        let settings = HubLinkSettings {
+            node: NodeIdentity {
+                uuid: Uuid::from_u128(0xed6e),
+                name: "edge".into(),
+            },
+            program_version: "0.1.0".into(),
+            address: "127.0.0.1:1".into(),
+            hub: Uuid::from_u128(0x40b),
+            client: Arc::new(client),
+            verified: Arc::new(Nobody),
+            liveness: Liveness {
+                ping_after: Duration::from_secs(60),
+                silence_at_most: Duration::from_secs(60),
+            },
+            reconnect_after: Duration::from_secs(1),
+            stream,
+            assignments: None,
+            answering: Some(Arc::new(Answering::new(
+                "0.1.0".into(),
+                Arc::new(Flushes::default()),
+                None,
+                Box::new(Vec::new),
+            ))),
+        };
+        let assigned = Assigned {
+            sealing: SealingKey::generate(),
+            roles: Roles::of(&[Role::Peer]),
+        };
+        (settings, assigned)
+    }
+
+    /// A call to render a graph, which `Flushes` answers with an image of [`IMAGE`] bytes.
+    fn graph_of_an_image() -> call::Operation {
+        call::Operation::RenderGraph(imedge_link::v1::RenderGraph {
+            store: Uuid::from_u128(1).as_bytes().to_vec(),
+            file: "a.rrd".into(),
+            data_sources: vec!["x".into()],
+            function: "AVERAGE".into(),
+            start: 0,
+            end: 60,
+            width: 100,
+            height: 100,
+        })
+    }
+
+    // The must-fix of the third review of ticket 09: the node reads a read of the change stream
+    // while it still sends a long answer to a call. Before, the link's one loop read no frame
+    // during the send, so the node's wait of the read began only after the send. The hub here
+    // reads the first bytes of the answer and no more, so the send cannot end; the node must
+    // still look into its change stream for the read. Then the answer to the call ends and the
+    // answer to the read follows it.
+    // Verifies: API-hub-calls-edge-nodes
+    #[tokio::test]
+    async fn a_read_that_arrives_while_an_answer_is_sent_is_taken_at_once() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (looked, looks) = std::sync::mpsc::sync_channel(16);
+        let (settings, assigned) = answering_node(Arc::new(Watched(looked)));
+        let (node_end, mut hub_end) = tokio::io::duplex(4096);
+        let hub = async {
+            hub_end
+                .write_all(&framed(call_of_the_hub(1, graph_of_an_image())))
+                .await
+                .unwrap();
+            // The length of the answer's frame: the node is in the middle of its send.
+            let length = usize::try_from(hub_end.read_u32().await.unwrap()).unwrap();
+            assert!(length > IMAGE, "{length}");
+            let read = Message::ReadChanges(ReadChanges {
+                id: 1,
+                deadline_ms: 400,
+                after: None,
+                entries_at_most: 10,
+                bytes_at_most: 1024,
+            });
+            hub_end.write_all(&framed(read)).await.unwrap();
+            let looked =
+                tokio::task::spawn_blocking(move || looks.recv_timeout(Duration::from_secs(10)));
+            assert!(
+                looked.await.unwrap().is_ok(),
+                "the node took no read while it sent an answer"
+            );
+            let mut answer = vec![0; length];
+            hub_end.read_exact(&mut answer).await.unwrap();
+            assert!(
+                matches!(decode(&answer), Ok(Some(Message::Answer(a))) if a.id == 1),
+                "the answer to the call"
+            );
+            let mut rest = Framed::new(hub_end, codec());
+            let next = decode(&rest.next().await.unwrap().unwrap()).unwrap();
+            assert!(
+                matches!(next, Some(Message::Changes(ref c)) if c.id == 1 && c.entries.is_empty()),
+                "{next:?}"
+            );
+        };
+        let link = keep_alive(Framed::new(node_end, codec()), &settings, &assigned);
+        let within = timeout(Duration::from_secs(20), async {
+            tokio::select! {
+                ended = link => panic!("the link ended: {ended}"),
+                () = hub => {}
+            }
+        });
+        within.await.expect("the test ends within 20 seconds");
+    }
+
+    // The must-fix of the fourth review of ticket 09: more assignments than the queue `first`
+    // holds arrive while the node sends a long answer to a call. The hub here breaks
+    // API-hub-calls-edge-nodes §4, which allows one unacknowledged assignment; the hub of this
+    // project sends no further one before the acknowledgement (the test
+    // `writes_while_an_assignment_is_unacknowledged_send_only_the_newest_after_it` of
+    // `imedge-hub`). The node holds such a hub back and ends no link for it: its reader waits for
+    // room, and the hub's further frames wait in the pipe, since they fit its buffers. Past the
+    // buffers, a hub that reads nothing while it sends would block the node's answer, and a send
+    // timeout would end the link. Once the hub reads the answer, every assignment is acknowledged,
+    // in the order the hub sent them. Before, the 65th acknowledgement ended the link. The pause
+    // gives such a reader the time to end it; the node that waits passes whatever the pause.
+    // Verifies: API-hub-calls-edge-nodes
+    #[tokio::test]
+    async fn more_assignments_than_wait_to_be_acknowledged_end_no_link_and_are_acknowledged_in_order()
+     {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (looked, _) = std::sync::mpsc::sync_channel(1);
+        let (settings, assigned) = answering_node(Arc::new(Watched(looked)));
+        let generations = u64::try_from(FIRST_QUEUED_AT_MOST).unwrap() + 36;
+        let (node_end, mut hub_end) = tokio::io::duplex(4096);
+        let hub = async {
+            hub_end
+                .write_all(&framed(call_of_the_hub(1, graph_of_an_image())))
+                .await
+                .unwrap();
+            // The length of the answer's frame: the node is in the middle of its send.
+            let length = usize::try_from(hub_end.read_u32().await.unwrap()).unwrap();
+            for generation in 1..=generations {
+                let assignment = Message::Assignment(imedge_link::v1::Assignment {
+                    generation,
+                    ..Default::default()
+                });
+                hub_end.write_all(&framed(assignment)).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut answer = vec![0; length];
+            hub_end.read_exact(&mut answer).await.unwrap();
+            assert!(
+                matches!(decode(&answer), Ok(Some(Message::Answer(a))) if a.id == 1),
+                "the answer to the call"
+            );
+            let mut rest = Framed::new(hub_end, codec());
+            for generation in 1..=generations {
+                let next = decode(&rest.next().await.unwrap().unwrap()).unwrap();
+                assert!(
+                    matches!(next, Some(Message::AssignmentTaken(ref t)) if t.generation == generation),
+                    "generation {generation}: {next:?}"
+                );
+            }
+        };
+        let link = keep_alive(Framed::new(node_end, codec()), &settings, &assigned);
+        let within = timeout(Duration::from_secs(20), async {
+            tokio::select! {
+                ended = link => panic!("the link ended: {ended}"),
+                () = hub => {}
+            }
+        });
+        within.await.expect("the test ends within 20 seconds");
+    }
+
+    /// The frames `write` sends of the queues `first` and `calls`, as the hub receives them, until
+    /// it has received `count`.
+    async fn written(
+        first: mpsc::Receiver<Message>,
+        calls: mpsc::Receiver<Outgoing>,
+        count: usize,
+    ) -> Vec<Message> {
+        let (node_end, hub_end) = tokio::io::duplex(64 * 1024);
+        let liveness = Liveness {
+            ping_after: Duration::from_secs(60),
+            silence_at_most: Duration::from_secs(60),
+        };
+        let sink = Framed::new(node_end, codec());
+        let mut hub = Framed::new(hub_end, codec());
+        let received = async {
+            let mut received = Vec::new();
+            while received.len() < count {
+                let payload = hub.next().await.unwrap().unwrap();
+                received.push(decode(&payload).unwrap().unwrap());
+            }
+            received
+        };
+        tokio::select! {
+            ended = write(sink, first, calls, liveness) => panic!("the writer ended: {ended}"),
+            received = received => received,
+        }
+    }
+
+    fn answered(id: u64) -> Message {
+        Message::Answer(imedge_link::v1::Answer {
+            id,
+            result: Some(answer::Result::Flushed(imedge_link::v1::Done {})),
+        })
+    }
+
+    // A ready answer to a read of the change stream goes before the answers to calls that waited
+    // in the queue before it, which follow in their order. An unbiased writer would pick either
+    // queue at random, so the test asks several times.
+    // Verifies: API-hub-calls-edge-nodes
+    #[tokio::test]
+    async fn a_ready_answer_to_a_read_goes_before_the_queued_answers_to_calls() {
+        for _ in 0..16 {
+            let (first, first_out) = mpsc::channel(FIRST_QUEUED_AT_MOST);
+            let (calls, calls_out) = mpsc::channel(CALLS_QUEUED_AT_MOST);
+            for id in 1..=3 {
+                let due = Some(Instant::now() + Duration::from_secs(30));
+                let message = answered(id);
+                calls
+                    .try_send(Outgoing {
+                        message,
+                        due,
+                        room: None,
+                    })
+                    .unwrap();
+            }
+            let changes = Message::Changes(Changes {
+                id: 9,
+                entries: Vec::new(),
+                gone: None,
+            });
+            first.try_send(changes.clone()).unwrap();
+            let sent = written(first_out, calls_out, 4).await;
+            assert_eq!(sent, vec![changes, answered(1), answered(2), answered(3)]);
+        }
+    }
+
+    // Lesser 2 of the third review of ticket 09: an answer to a call whose deadline passed while
+    // it waited to be sent is dropped when its turn comes, not sent, and frees its room.
+    // Verifies: API-hub-calls-edge-nodes
+    #[tokio::test]
+    async fn an_answer_whose_deadline_passed_before_it_was_sent_is_dropped_and_frees_its_room() {
+        let room = Arc::new(Semaphore::new(1));
+        let (_first, first_out) = mpsc::channel(FIRST_QUEUED_AT_MOST);
+        let (calls, calls_out) = mpsc::channel(CALLS_QUEUED_AT_MOST);
+        let stale = Outgoing {
+            message: answered(1),
+            due: Some(Instant::now()),
+            room: Some(room.clone().try_acquire_owned().unwrap()),
+        };
+        calls.try_send(stale).unwrap();
+        let due = Some(Instant::now() + Duration::from_secs(30));
+        calls
+            .try_send(Outgoing {
+                message: answered(2),
+                due,
+                room: None,
+            })
+            .unwrap();
+        assert_eq!(room.available_permits(), 0);
+        let sent = written(first_out, calls_out, 1).await;
+        assert_eq!(sent, vec![answered(2)]);
+        assert_eq!(
+            room.available_permits(),
+            1,
+            "the dropped answer freed its room"
+        );
     }
 
     // A delete carries the key of the record before it, and neither fields nor a checksum; an

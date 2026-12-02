@@ -47,6 +47,121 @@ pub struct Summary {
     pub values: Vec<(String, f64)>,
 }
 
+/// The consolidation functions a read of series or a graph may name, as rrdtool names them.
+pub const FUNCTIONS: [&str; 4] = ["AVERAGE", "MIN", "MAX", "LAST"];
+
+/// A read of the values that the RRD file `file` holds for its data sources `data_sources`
+/// between `start` and `end`, in seconds since the Unix epoch: each data source read by each
+/// consolidation function of `functions`, in at most `rows` rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesRequest {
+    pub file: String,
+    pub data_sources: Vec<String>,
+    pub functions: Vec<String>,
+    pub start: i64,
+    pub end: i64,
+    pub rows: u32,
+}
+
+/// The most rows a read of series holds.
+pub const SERIES_ROWS_AT_MOST: u32 = 10_000;
+
+/// The fewest rows a read of series asks rrdtool for.
+pub const SERIES_ROWS_AT_LEAST: u32 = 10;
+
+/// The most values a read of series holds, its columns times its rows: an answer of about 1.1 MB,
+/// which a slow uplink of an edge node carries well within the timers of the hub link
+/// (API-hub-calls-edge-nodes §4).
+pub const SERIES_VALUES_AT_MOST: u64 = 100_000;
+
+/// The most data sources a graph draws.
+pub const GRAPH_DATA_SOURCES_AT_MOST: usize = 64;
+
+impl SeriesRequest {
+    /// The rows the read asks rrdtool for: `rows`, at least [`SERIES_ROWS_AT_LEAST`] and at most
+    /// [`SERIES_ROWS_AT_MOST`].
+    pub fn rows_asked(&self) -> u32 {
+        self.rows.clamp(SERIES_ROWS_AT_LEAST, SERIES_ROWS_AT_MOST)
+    }
+
+    /// Whether the read stays within its bounds: no data source and no function named twice, and
+    /// at most [`SERIES_VALUES_AT_MOST`] values, its columns times [`SeriesRequest::rows_asked`].
+    ///
+    /// # Errors
+    /// Why the read is out of bounds.
+    pub fn bounded(&self) -> Result<(), String> {
+        let columns = (self.data_sources.len() as u64).saturating_mul(self.functions.len() as u64);
+        let values = columns.saturating_mul(u64::from(self.rows_asked()));
+        if values > SERIES_VALUES_AT_MOST {
+            return Err(format!(
+                "a read of series holds at most {SERIES_VALUES_AT_MOST} values, and this one asks \
+                 {columns} columns of {} rows",
+                self.rows_asked()
+            ));
+        }
+        once(&self.data_sources, "data source")?;
+        once(&self.functions, "consolidation function")
+    }
+}
+
+impl GraphRequest {
+    /// Whether the graph stays within its bounds: no data source named twice, and at most
+    /// [`GRAPH_DATA_SOURCES_AT_MOST`] of them.
+    ///
+    /// # Errors
+    /// Why the graph is out of bounds.
+    pub fn bounded(&self) -> Result<(), String> {
+        if self.data_sources.len() > GRAPH_DATA_SOURCES_AT_MOST {
+            return Err(format!(
+                "a graph draws at most {GRAPH_DATA_SOURCES_AT_MOST} data sources"
+            ));
+        }
+        once(&self.data_sources, "data source")
+    }
+}
+
+/// Refuses a name `names` hold twice, in time linear in their number.
+fn once(names: &[String], what: &str) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::with_capacity(names.len());
+    for name in names {
+        if !seen.insert(name) {
+            return Err(format!("the {what} {name} is named twice"));
+        }
+    }
+    Ok(())
+}
+
+/// A column of a series: a data source read by a consolidation function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column {
+    pub data_source: String,
+    pub function: String,
+}
+
+/// The values of a read of series: one row per `step` seconds from `start`, one value per column
+/// in each row; none where the file holds no known value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Series {
+    pub start: i64,
+    pub step: u32,
+    pub columns: Vec<Column>,
+    pub rows: Vec<Vec<Option<f64>>>,
+}
+
+/// A graph of the data sources `data_sources` of the RRD file `file`, read by the consolidation
+/// function `function`, between `start` and `end`, as a PNG image of `width` by `height` pixels
+/// of its canvas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphRequest {
+    pub file: String,
+    pub data_sources: Vec<String>,
+    pub function: String,
+    pub start: i64,
+    pub end: i64,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Why the management port refused a call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ManagementError {
@@ -106,6 +221,33 @@ pub trait MetricStoreManagement: Send + Sync {
 
     /// The files scheduled for deletion and not deleted yet.
     fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError>;
+
+    /// The values a file of the store holds for a period (API-hub-node-protocol §9).
+    ///
+    /// # Errors
+    /// Where the store reads no series, the file or a data source does not exist, or rrdtool
+    /// refuses.
+    fn series(&self, store: Uuid, request: &SeriesRequest) -> Result<Series, ManagementError> {
+        let _ = (store, request);
+        Err(ManagementError::Refused("the store reads no series".into()))
+    }
+
+    /// The image rrdtool renders of a file of the store (API-hub-node-protocol §9).
+    ///
+    /// # Errors
+    /// As for [`MetricStoreManagement::series`].
+    fn image(&self, store: Uuid, request: &GraphRequest) -> Result<Vec<u8>, ManagementError> {
+        let _ = (store, request);
+        Err(ManagementError::Refused(
+            "the store renders no graph".into(),
+        ))
+    }
+
+    /// How many RRD files the store holds; none where it does not count them.
+    fn files(&self, store: Uuid) -> Option<usize> {
+        let _ = store;
+        None
+    }
 }
 
 /// The management port of the change stream (DAT-embedded-store-replaces-redis): it reads the

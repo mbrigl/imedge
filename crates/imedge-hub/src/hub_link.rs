@@ -1,12 +1,13 @@
 //! The hub's listener of the hub link (API-hub-node-protocol): the PKI adapter's key,
 //! certificates, and TLS 1.3, under the strict identity policy alone, joined to the node-link
 //! adapter, which accepts the links of edge nodes, registers them in the central inventory, and
-//! reads their change streams into it through the one writer of the ingest.
+//! reads their change streams into it through the one writer of the ingest. Its links carry the
+//! calls of the REST interface to the nodes and their health.
 //! The hub link knows no transition mode (§2): a certificate without the node UUID fails.
 
 use std::sync::Arc;
 
-use imedge_adapter_node_link::{NodeLinkSettings, STOPPED_LOOK_EVERY, serve};
+use imedge_adapter_node_link::{HEALTH_EVERY, Links, NodeLinkSettings, STOPPED_LOOK_EVERY, serve};
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
@@ -27,8 +28,8 @@ const WORKERS: usize = 2;
 
 /// Binds the listener of the hub link the configuration names, and accepts links on a runtime
 /// of their own, registering each node in `inventory`, writing its change stream there through
-/// the writer of the ingest, and sending it its assignment from `distribution`. None without the
-/// section `[hub-link]`.
+/// the writer of the ingest, sending it its assignment from `distribution`, and taking it up in
+/// `links`. None without the section `[hub-link]`.
 /// The hub stops the runtime when it stops.
 ///
 /// # Errors
@@ -38,6 +39,7 @@ pub fn listen(
     config: &HubConfig,
     inventory: Arc<dyn InventoryRepository>,
     distribution: Arc<Distribution>,
+    links: Arc<Links>,
 ) -> Result<Option<Runtime>, HubError> {
     let Some(section) = &config.hub_link else {
         return Ok(None);
@@ -58,7 +60,9 @@ pub fn listen(
     let address = section.listen.clone();
     runtime.spawn(async move {
         match tokio::net::TcpListener::from_std(listener) {
-            Ok(listener) => serve(listener, settings, inventory, ingest, distribution).await,
+            Ok(listener) => {
+                serve(listener, settings, inventory, ingest, distribution, links).await;
+            }
             Err(e) => eprintln!("<3>imedge-hub: the hub link listener on {address}: {e}"),
         }
     });
@@ -93,5 +97,6 @@ fn settings(config: &HubConfig, section: &HubLinkSection) -> Result<NodeLinkSett
         verified: tls.verified,
         liveness: Liveness::default(),
         stopped_look_every: STOPPED_LOOK_EVERY,
+        health_every: HEALTH_EVERY,
     })
 }

@@ -10,6 +10,7 @@ pub mod description;
 pub mod http;
 pub mod hub;
 pub mod openapi;
+pub mod special;
 
 use std::io;
 use std::net::SocketAddr;

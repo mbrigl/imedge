@@ -41,6 +41,10 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   Protocol Buffers messages of its own. Not a peer link.
 - **Sealing key** — The key pair an edge node generates for each hello on a hub link and holds in
   memory only; the hub seals each secret of a credential to its public key with HPKE.
+- **Origin** — Whom a call of the hub to an edge node is made for: the hub itself, the local
+  socket, or a REST token, with its tenant and an identifier that holds no secret.
+- **Health report** — What an edge node tells its hub of itself when asked: its version, the fill
+  of its buffers, and the state of its metric stores.
 - **Node certificate** — The X.509 certificate of a node, carrying its UUID and its roles.
 - **Certificate role** — A permission in a node certificate: peer, control, or admin.
   _Avoid:_ permission extension.

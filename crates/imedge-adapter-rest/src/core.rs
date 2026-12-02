@@ -11,9 +11,10 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
+use imedge_app::calls::NodeCalls;
 use imedge_app::resources::{
-    Change, DistributionPoint, Fields, Grant, Owner, ResourceRepository, Stored, Value, Written,
-    conflict_message,
+    Change, DistributionPoint, Fields, Grant, Owner, ResourceRepository, Role, Stored, Value,
+    Written, conflict_message,
 };
 use serde_json::{Map, Value as Json};
 use uuid::Uuid;
@@ -43,6 +44,12 @@ pub enum Refusal {
     Conflict(String),
     /// The store failed.
     Store(String),
+    /// The node of a call is not linked to the hub.
+    Unlinked(String),
+    /// The node refused a call or its operation failed.
+    NodeFailed(String),
+    /// The node answered a call not in time.
+    NodeTimeout(String),
 }
 
 impl From<io::Error> for Refusal {
@@ -71,6 +78,7 @@ pub struct Core {
     registry: Registry,
     repository: Arc<dyn ResourceRepository>,
     distribution: Arc<dyn DistributionPoint>,
+    calls: Option<Arc<dyn NodeCalls>>,
 }
 
 impl Core {
@@ -83,11 +91,41 @@ impl Core {
             registry,
             repository,
             distribution,
+            calls: None,
         }
+    }
+
+    /// The core that serves the special operations of the hub over `calls`, the port to the edge
+    /// nodes (API-versioned-rest-management §23).
+    #[must_use]
+    pub fn with_calls(mut self, calls: Arc<dyn NodeCalls>) -> Core {
+        self.calls = Some(calls);
+        self
     }
 
     pub fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// The port to the edge nodes, where the core serves the special operations.
+    pub fn calls(&self) -> Option<&Arc<dyn NodeCalls>> {
+        self.calls.as_ref()
+    }
+
+    /// The role check of the core for a special operation on `what`
+    /// (API-versioned-rest-management §25).
+    ///
+    /// # Errors
+    /// [`Refusal::Forbidden`] for a token without the role `needed`.
+    pub fn require(grant: Grant, needed: Role, what: &str) -> Result<(), Refusal> {
+        if grant.role.holds(needed) {
+            Ok(())
+        } else {
+            Err(Refusal::Forbidden(format!(
+                "the role {} is needed for {what}",
+                needed.name()
+            )))
+        }
     }
 
     /// The objects of the type `d` the token reaches whose fields match the filters, in pages of
@@ -392,16 +430,8 @@ fn reached_by(grant: Grant, owner: Owner) -> bool {
     }
 }
 
-fn may(grant: Grant, needed: imedge_app::resources::Role, d: &Description) -> Result<(), Refusal> {
-    if grant.role.holds(needed) {
-        Ok(())
-    } else {
-        Err(Refusal::Forbidden(format!(
-            "the role {} is needed for {}",
-            needed.name(),
-            d.name
-        )))
-    }
+fn may(grant: Grant, needed: Role, d: &Description) -> Result<(), Refusal> {
+    Core::require(grant, needed, d.name)
 }
 
 fn shared(d: &Description) -> Refusal {

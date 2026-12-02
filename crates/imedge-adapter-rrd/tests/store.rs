@@ -617,3 +617,141 @@ fn a_store_inside_a_terminal() {
     std::fs::write(record.join("rrdcached"), pid.to_string()).unwrap();
     stores.stop();
 }
+
+// Criteria 1 and 2 of ticket 09 of the hub, at the metric store: a read of series gives the
+// values the RRD file holds for the period, as rrdtool's own fetch gives them, and a graph is the
+// PNG image rrdtool renders. A file outside the data directory, a name that is no data source or
+// no function, and an empty read are refused before rrdtool runs.
+// Verifies: API-hub-node-protocol, API-versioned-rest-management
+#[test]
+fn a_read_of_series_gives_the_values_the_file_holds_and_a_graph_its_image() {
+    use imedge_app::management::{Column, GraphRequest, SeriesRequest};
+    if !available() {
+        return;
+    }
+    let dir = directory("series");
+    let stores = open(&dir);
+    for minute in 0..30u64 {
+        stores
+            .write(&[measurement(
+                "cpu",
+                None,
+                "load",
+                MetricKind::Gauge,
+                T + 60 * minute,
+                (minute % 5) as f64,
+            )])
+            .unwrap();
+    }
+    let file = files(&dir).remove(0);
+    stores.flush(STORE, &file).unwrap();
+    let (start, end) = (T as i64 + 300, T as i64 + 1500);
+    let request = SeriesRequest {
+        file: file.clone(),
+        data_sources: vec!["load".into()],
+        functions: vec!["AVERAGE".into()],
+        start,
+        end,
+        rows: 1000,
+    };
+    let series = stores.series(STORE, &request).unwrap();
+    assert_eq!(
+        series.columns,
+        [Column {
+            data_source: "load".into(),
+            function: "AVERAGE".into()
+        }]
+    );
+    let fetched = rrdtool(
+        &dir,
+        &[
+            "fetch",
+            &file,
+            "AVERAGE",
+            "--start",
+            &start.to_string(),
+            "--end",
+            &end.to_string(),
+            "-r",
+            &series.step.to_string(),
+        ],
+    );
+    let mut held = std::collections::BTreeMap::new();
+    for line in fetched.lines().filter(|l| l.contains(": ")) {
+        let (time, value) = line.split_once(": ").unwrap();
+        let value: f64 = value.trim().parse().unwrap();
+        held.insert(time.trim().parse::<i64>().unwrap(), value);
+    }
+    let mut compared = 0;
+    for (i, row) in series.rows.iter().enumerate() {
+        let time = series.start + i as i64 * i64::from(series.step);
+        if let (Some(value), Some(expected)) = (row[0], held.get(&time)) {
+            assert!(
+                (value - expected).abs() < 1e-9,
+                "{time}: {value} {expected}"
+            );
+            compared += 1;
+        }
+    }
+    assert!(
+        compared >= 15,
+        "{compared} values of {series:?} against {fetched}"
+    );
+
+    let image = stores
+        .image(
+            STORE,
+            &GraphRequest {
+                file: file.clone(),
+                data_sources: vec!["load".into()],
+                function: "MAX".into(),
+                start,
+                end,
+                width: 400,
+                height: 100,
+            },
+        )
+        .unwrap();
+    assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"), "{:?}", &image[..8]);
+
+    refuses_what_is_no_series(&stores, &request);
+    assert_eq!(stores.files(STORE), Some(1));
+    stores.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A file outside the data directory, a name that is no data source or no function, and a read
+/// of no function are refused before rrdtool runs.
+fn refuses_what_is_no_series(
+    stores: &imedge_adapter_rrd::RrdMetricStores,
+    request: &imedge_app::management::SeriesRequest,
+) {
+    use imedge_app::management::SeriesRequest;
+    let refusals = [
+        SeriesRequest {
+            file: "../x.rrd".into(),
+            ..request.clone()
+        },
+        SeriesRequest {
+            data_sources: vec!["load:x".into()],
+            ..request.clone()
+        },
+        SeriesRequest {
+            functions: vec!["SUM".into()],
+            ..request.clone()
+        },
+        SeriesRequest {
+            functions: Vec::new(),
+            ..request.clone()
+        },
+    ];
+    for refused_request in &refusals {
+        assert!(
+            matches!(
+                stores.series(STORE, refused_request),
+                Err(ManagementError::Refused(_))
+            ),
+            "{refused_request:?}"
+        );
+    }
+}

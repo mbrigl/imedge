@@ -1,6 +1,7 @@
 //! The router of the REST interface under `/api/v1` (API-versioned-rest-management §20): its
 //! routes are exactly those [`routes`] derives from the registry, the route of the OpenAPI
-//! document, and the routes of the special operations, of which there are none yet. A request
+//! document, and the routes of the special operations of [`crate::special`] where the core calls
+//! edge nodes (§23). A request
 //! carries its token as a bearer token (SEC-rest-tokens-per-tenant); its tenant comes from the
 //! token alone (§3).
 
@@ -16,6 +17,7 @@ use serde_json::{Value as Json, json};
 
 use crate::core::{Core, Refusal};
 use crate::description::{Description, Operation};
+use crate::special::{self, Reply};
 
 /// The prefix of every route; a breaking change raises its version (§7).
 pub const PREFIX: &str = "/api/v1";
@@ -66,20 +68,34 @@ pub fn routes(core: &Core) -> Vec<Route> {
         method: Method::GET.to_string(),
         path: DOCUMENT.into(),
     });
+    if core.calls().is_some() {
+        routes.extend(special::ROUTES.iter().map(|special| Route {
+            method: special.method.into(),
+            path: special.path.into(),
+        }));
+    }
     routes.sort();
     routes
 }
 
 /// The router of the interface over `core`, authorising each request through `tokens`.
 pub fn router(core: Core, tokens: Arc<dyn TokenAuthority>) -> Router {
-    let document = crate::openapi::document(core.registry());
+    let document = if core.calls().is_some() {
+        crate::openapi::document_with_specials(core.registry())
+    } else {
+        crate::openapi::document(core.registry())
+    };
     let types: Vec<Description> = core.registry().types().to_vec();
+    let specials = core.calls().is_some();
     let shared = Arc::new(Shared {
         core,
         tokens,
         document,
     });
     let mut router = Router::new().route(DOCUMENT, get(document_handler));
+    if specials {
+        router = special_routes(router);
+    }
     for d in types {
         let mut collection: Option<MethodRouter<Arc<Shared>>> = None;
         let mut item: Option<MethodRouter<Arc<Shared>>> = None;
@@ -144,6 +160,114 @@ pub fn router(core: Core, tokens: Arc<dyn TokenAuthority>) -> Router {
         }
     }
     router.with_state(shared)
+}
+
+/// The routes of the special operations of [`special::ROUTES`] on `router`.
+fn special_routes(router: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
+    router
+        .route(
+            "/api/v1/measurements",
+            get(
+                |s: State<Arc<Shared>>, h: HeaderMap, q: Query<Vec<(String, String)>>| {
+                    queried(s, h, q, special::measurements)
+                },
+            ),
+        )
+        .route(
+            "/api/v1/graphs",
+            get(
+                |s: State<Arc<Shared>>, h: HeaderMap, q: Query<Vec<(String, String)>>| {
+                    queried(s, h, q, special::graphs)
+                },
+            ),
+        )
+        .route(
+            "/api/v1/discovery-jobs",
+            get(
+                |s: State<Arc<Shared>>, h: HeaderMap, q: Query<Vec<(String, String)>>| {
+                    queried(s, h, q, special::jobs)
+                },
+            )
+            .post(start_handler),
+        )
+        .route(
+            "/api/v1/discovery-jobs/{node}/{job}",
+            get(
+                |s: State<Arc<Shared>>, h: HeaderMap, Path(p): Path<(String, String)>| {
+                    of_job(s, h, p, special::job)
+                },
+            ),
+        )
+        .route(
+            "/api/v1/discovery-jobs/{node}/{job}/stop",
+            post(
+                |s: State<Arc<Shared>>, h: HeaderMap, Path(p): Path<(String, String)>| {
+                    of_job(s, h, p, special::stop)
+                },
+            ),
+        )
+}
+
+/// A special operation over the query of its request.
+type Queried = fn(&Core, Grant, &[(String, String)]) -> Result<Reply, Refusal>;
+
+/// A special operation that reads its query.
+async fn queried(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Query(query): Query<Vec<(String, String)>>,
+    operation: Queried,
+) -> Response {
+    let Some(grant) = grant(&shared, &headers) else {
+        return unauthorised();
+    };
+    let answer = tokio::task::spawn_blocking(move || operation(&shared.core, grant, &query)).await;
+    replied(answer, StatusCode::OK)
+}
+
+/// A special operation on one discovery job of a node.
+async fn of_job(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    (node, job): (String, String),
+    operation: fn(&Core, Grant, &str, &str) -> Result<Reply, Refusal>,
+) -> Response {
+    let Some(grant) = grant(&shared, &headers) else {
+        return unauthorised();
+    };
+    let answer =
+        tokio::task::spawn_blocking(move || operation(&shared.core, grant, &node, &job)).await;
+    replied(answer, StatusCode::OK)
+}
+
+async fn start_handler(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let Some(grant) = grant(&shared, &headers) else {
+        return unauthorised();
+    };
+    let Ok(body) = serde_json::from_str::<Json>(&body) else {
+        return refused(&Refusal::Invalid("the body is no JSON".into()));
+    };
+    let answer =
+        tokio::task::spawn_blocking(move || special::start(&shared.core, grant, &body)).await;
+    replied(answer, StatusCode::CREATED)
+}
+
+fn replied(
+    answer: Result<Result<Reply, Refusal>, tokio::task::JoinError>,
+    status: StatusCode,
+) -> Response {
+    match answer {
+        Ok(Ok(Reply::Json(body))) => (status, axum::Json(body)).into_response(),
+        Ok(Ok(Reply::Png(image))) => {
+            (status, [(header::CONTENT_TYPE, "image/png")], image).into_response()
+        }
+        Ok(Err(refusal)) => refused(&refusal),
+        Err(e) => refused(&Refusal::Store(format!("the request failed: {e}"))),
+    }
 }
 
 async fn document_handler(State(shared): State<Arc<Shared>>) -> Response {
@@ -262,6 +386,9 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
             (StatusCode::UNPROCESSABLE_ENTITY, m.as_str())
         }
         Refusal::Conflict(m) => (StatusCode::CONFLICT, m.as_str()),
+        Refusal::Unlinked(m) => (StatusCode::SERVICE_UNAVAILABLE, m.as_str()),
+        Refusal::NodeFailed(m) => (StatusCode::BAD_GATEWAY, m.as_str()),
+        Refusal::NodeTimeout(m) => (StatusCode::GATEWAY_TIMEOUT, m.as_str()),
         // The cause goes to the hub's log, which holds no token; the answer names none.
         Refusal::Store(cause) => {
             eprintln!(

@@ -187,11 +187,13 @@ impl Role {
     }
 }
 
-/// What a valid token grants: its tenant, `None` for the default tenant, and its role.
+/// What a valid token grants: its tenant, `None` for the default tenant, and its role, with the
+/// token's identifier, which holds no secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grant {
     pub tenant: Option<Uuid>,
     pub role: Role,
+    pub token: Uuid,
 }
 
 /// The tokens the hub issued (SEC-rest-tokens-per-tenant): it answers for a presented token what

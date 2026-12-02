@@ -206,6 +206,7 @@ impl TokenFile {
             .map(|t| Grant {
                 tenant: t.tenant,
                 role: t.role,
+                token: t.id,
             })
     }
 }
@@ -407,6 +408,7 @@ mod tests {
         let grant = Grant {
             tenant: None,
             role: Role::Read,
+            token: expiring.id,
         };
         assert_eq!(file.authorise(&secret), Some(grant));
         let second = Duration::from_secs(1);

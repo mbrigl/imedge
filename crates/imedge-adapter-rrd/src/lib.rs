@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 use imedge_app::MetricFileRecords;
 use imedge_app::management::{
-    ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
+    GraphRequest, ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Series,
+    SeriesRequest, Summary,
 };
 use imedge_app::ports::{MetricStoreManagement, MetricWriter};
 use imedge_domain::Measurement;
@@ -224,5 +225,17 @@ impl MetricStoreManagement for RrdMetricStores {
 
     fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError> {
         Ok(self.store(store)?.scheduled_deletions())
+    }
+
+    fn series(&self, store: Uuid, request: &SeriesRequest) -> Result<Series, ManagementError> {
+        self.store(store)?.series(request)
+    }
+
+    fn image(&self, store: Uuid, request: &GraphRequest) -> Result<Vec<u8>, ManagementError> {
+        self.store(store)?.image(request)
+    }
+
+    fn files(&self, store: Uuid) -> Option<usize> {
+        self.store(store).ok().map(|s| s.files())
     }
 }

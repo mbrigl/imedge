@@ -2,8 +2,10 @@
 //! certificates, and TLS 1.3, under the strict identity policy alone, joined to the hub-link
 //! adapter, which opens the link and holds it, answers the hub's reads of the change stream of
 //! the state store, and applies the hub's assignments to the targets the node polls while the
-//! node follows that hub (§8, §12). The link stands beside the peer links of the PHP mesh and
-//! shares nothing with them: neither their CAs nor their transition mode (§2, §12).
+//! node follows that hub (§8, §12), and answers the hub's calls of the node's management port
+//! and its questions for the node's health (§9, §10). The link stands beside the peer links of
+//! the PHP mesh and shares nothing with them: neither their CAs nor their transition mode (§2,
+//! §12).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +15,7 @@ use imedge_adapter_hub_link::{HubLinkSettings, RECONNECT_DELAY, keep_linked};
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_app::calls::Answering;
 use imedge_app::hub_stream::Reader;
 use imedge_app::peer::Strict;
 use imedge_app::ports::StateStore;
@@ -28,9 +31,9 @@ pub struct HubLink {
     runtime: tokio::runtime::Runtime,
 }
 
-/// The hub link the configuration names, over which the hub reads the change stream of `state`
-/// and hands the node its assignment, which goes to `known` where the node follows that hub;
-/// none without the section `[hub-link]`.
+/// The hub link the configuration names, over which the hub reads the change stream of `state`,
+/// hands the node its assignment, which goes to `known` where the node follows that hub, and
+/// calls the node, which `answering` answers; none without the section `[hub-link]`.
 ///
 /// # Errors
 /// When a file of the section cannot be read, the node's certificate does not carry the node's
@@ -39,11 +42,13 @@ pub fn open(
     config: &Config,
     state: &Arc<dyn StateStore>,
     known: &Arc<KnownTargets>,
+    answering: &Arc<Answering>,
 ) -> Result<Option<HubLink>, String> {
     let Some(section) = &config.hub_link else {
         return Ok(None);
     };
     let mut settings = settings(config, section, state.clone())?;
+    settings.answering = Some(answering.clone());
     if follows(config, section) {
         settings.assignments = Some(known.clone());
     }
@@ -95,6 +100,7 @@ fn settings(
         reconnect_after: RECONNECT_DELAY,
         stream,
         assignments: None,
+        answering: None,
     })
 }
 

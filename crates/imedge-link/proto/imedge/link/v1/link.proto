@@ -19,6 +19,10 @@ message Frame {
     Changes changes = 6;
     Assignment assignment = 7;
     AssignmentTaken assignment_taken = 8;
+    Call call = 9;
+    Answer answer = 10;
+    ReadHealth read_health = 11;
+    HealthReport health_report = 12;
   }
 }
 
@@ -149,6 +153,15 @@ message Assignment {
   // The targets the node polls, ordered by address.
   repeated AssignedTarget targets = 2;
   repeated AssignedCredential credentials = 3;
+  // The tenant of the node, which the node holds the origin of each call to
+  // (API-hub-node-protocol §9).
+  NodeTenant tenant = 4;
+}
+
+// The tenant of a node: its UUID, 16 bytes in the order of RFC 9562, or empty for the default
+// tenant.
+message NodeTenant {
+  bytes tenant = 1;
 }
 
 // The health of a target as the hub knows it.
@@ -209,4 +222,198 @@ message AssignmentTaken {
   bool applied = 2;
   // Why the node left it unapplied, for the hub's log; empty where it applied it.
   string reason = 3;
+}
+
+// Who a call is made for (API-hub-node-protocol §9): the hub itself, the local socket, or a REST
+// token, with its tenant and an identifier that holds no secret.
+message Origin {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_HUB = 1;
+    KIND_LOCAL_SOCKET = 2;
+    KIND_TOKEN = 3;
+  }
+  Kind kind = 1;
+  // The tenant, 16 bytes in the order of RFC 9562, or empty for the default tenant.
+  bytes tenant = 2;
+  // Such as the token's identifier; never the token.
+  string id = 3;
+}
+
+// The hub's call of an operation of the node's management port (API-hub-node-protocol §9). The
+// node answers it with an `Answer` of the same id.
+message Call {
+  uint64 id = 1;
+  // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
+  // node drops a call past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  Origin origin = 3;
+  oneof operation {
+    ReadSeries read_series = 4;
+    RenderGraph render_graph = 5;
+    ListDiscoveryJobs list_discovery_jobs = 6;
+    ReadDiscoveryJob read_discovery_job = 7;
+    StartDiscovery start_discovery = 8;
+    StopDiscovery stop_discovery = 9;
+    FlushFile flush_file = 10;
+  }
+}
+
+// A read of the values an RRD file of a metric store holds for a period.
+message ReadSeries {
+  // The metric store, 16 bytes in the order of RFC 9562.
+  bytes store = 1;
+  // The file, relative to the data directory of the store.
+  string file = 2;
+  repeated string data_sources = 3;
+  // The consolidation functions, such as `AVERAGE`, each read of every data source.
+  repeated string functions = 4;
+  // The period, in seconds since the Unix epoch.
+  sint64 start = 5;
+  sint64 end = 6;
+  // The most rows the answer holds.
+  uint32 rows = 7;
+}
+
+// The image rrdtool renders of data sources of an RRD file over a period, as PNG.
+message RenderGraph {
+  bytes store = 1;
+  string file = 2;
+  repeated string data_sources = 3;
+  string function = 4;
+  sint64 start = 5;
+  sint64 end = 6;
+  uint32 width = 7;
+  uint32 height = 8;
+}
+
+// The discovery jobs of the node.
+message ListDiscoveryJobs {}
+
+// A discovery job with its results.
+message ReadDiscoveryJob {
+  uint32 job = 1;
+}
+
+// Starts a discovery job that sweeps the addresses of a seed with a credential the node holds.
+message StartDiscovery {
+  bytes credential = 1;
+  string seed = 2;
+}
+
+// Stops a running discovery job.
+message StopDiscovery {
+  uint32 job = 1;
+}
+
+// Writes what rrdcached holds of an RRD file to the file: it changes a metric store.
+message FlushFile {
+  bytes store = 1;
+  string file = 2;
+}
+
+// The node's answer to a call: the result of the operation, or why the node refused it or the
+// operation failed.
+message Answer {
+  uint64 id = 1;
+  oneof result {
+    Series series = 2;
+    // A PNG image.
+    bytes image = 3;
+    DiscoveryJobs discovery_jobs = 4;
+    DiscoveryJob discovery_job = 5;
+    // The number of the job that started.
+    uint32 started = 6;
+    // Whether the job ran until the call stopped it.
+    bool stopped = 7;
+    // The file was flushed.
+    Done flushed = 8;
+    // Why the node refused the call, such as for its origin or the hub's role; nothing ran.
+    string refused = 9;
+    // Why the operation failed.
+    string failed = 10;
+  }
+}
+
+message Done {}
+
+// The values of a read of series: one column per data source and function, one row per step from
+// `start`; a value that is not known is absent.
+message Series {
+  sint64 start = 1;
+  uint32 step = 2;
+  repeated Column columns = 3;
+  repeated Row rows = 4;
+}
+
+message Column {
+  string data_source = 1;
+  string function = 2;
+}
+
+message Row {
+  repeated OptionalValue values = 1;
+}
+
+message OptionalValue {
+  optional double value = 1;
+}
+
+message DiscoveryJobs {
+  repeated DiscoveryJob jobs = 1;
+}
+
+// A discovery job: its state, what it sent, and what it found.
+message DiscoveryJob {
+  uint32 job = 1;
+  // `pending`, `running`, `finished`, `aborted`, or `failed`.
+  string state = 2;
+  // When it started and ended sending, in milliseconds since the Unix epoch; 0 where it did not.
+  uint64 started_ms = 3;
+  uint64 ended_ms = 4;
+  // The requests it sent.
+  uint64 sent = 5;
+  // How many candidates it found.
+  uint32 results = 6;
+  // The candidates, where the call asked for them.
+  repeated Candidate candidates = 7;
+}
+
+// A device that answered a discovery job.
+message Candidate {
+  // Its address, `ip:port`.
+  string peer = 1;
+  bytes credential = 2;
+  string label = 3;
+}
+
+// The hub's question for the health of the node (API-hub-node-protocol §10).
+message ReadHealth {
+  uint64 id = 1;
+}
+
+// The node's health: its version, the fill of its buffers, and the state of its metric stores.
+message HealthReport {
+  uint64 id = 1;
+  string program_version = 2;
+  repeated Buffer buffers = 3;
+  repeated MetricStoreState metric_stores = 4;
+}
+
+// A buffer of the node, such as the queue of measurements to its metric stores.
+message Buffer {
+  string name = 1;
+  uint64 used = 2;
+  uint64 capacity = 3;
+  // What the buffer dropped since the node started, for want of room.
+  uint64 dropped = 4;
+}
+
+message MetricStoreState {
+  bytes store = 1;
+  string name = 2;
+  // The RRD files of the store.
+  uint64 files = 3;
+  // The files scheduled for deletion and not deleted yet.
+  uint64 scheduled_deletions = 4;
 }

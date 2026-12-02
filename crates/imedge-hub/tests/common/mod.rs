@@ -324,6 +324,7 @@ pub fn streaming(
         reconnect_after: Duration::from_millis(100),
         stream,
         assignments: None,
+        answering: None,
     }
 }
 

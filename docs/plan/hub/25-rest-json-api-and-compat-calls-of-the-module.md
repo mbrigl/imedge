@@ -17,8 +17,7 @@ These are the rows that the coverage table of
 The ticket maps each of them onto what the tickets before it built. Most methods of the JSON API
 read or write an object type, so their row names its resource type and the filter or operation
 that answers them. A call that reaches an edge node, `snmp.*` among them, names the special
-operation of the calls to edge nodes of
-`docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md`; where a call has no typed action
+operation of the calls to edge nodes that ticket 09 built; where a call has no typed action
 yet, this ticket adds that action to the special operation
 ([API-versioned-rest-management §23](../../adr/API-versioned-rest-management.md)). The ticket adds
 no new kind of special operation and no handler for one object type
@@ -29,6 +28,11 @@ maintainer's decision of 2026-12-01: its row is a gap with its reason that names
 across tenants, which the maintainer accepted as a whole that day, and where it manages tenants or
 tokens, the row names the hub's command that serves it
 ([API-versioned-rest-management §10](../../adr/API-versioned-rest-management.md)).
+
+Ticket 09 left these rows to this ticket, each a typed action the special operations lack:
+`rrd.pending`, `rrd.first`, `rrd.last`, and `rrd.calculate`, reads of a metric store beside the
+series and graphs of the measurements, and `snmp.deleteDiscoveryJobResults`, which drops a
+discovery job with its results.
 
 The calls `inventory.shipConfig*` are a gap: the hub starts the distribution itself after each
 write that changes what an edge node receives

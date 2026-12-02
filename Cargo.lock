@@ -1293,6 +1293,7 @@ dependencies = [
  "imedge-adapter-node-link",
  "imedge-adapter-pki",
  "imedge-adapter-rest",
+ "imedge-adapter-rrd",
  "imedge-adapter-sqlite",
  "imedge-adapter-store",
  "imedge-adapter-systemd",

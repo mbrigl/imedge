@@ -279,6 +279,7 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
         reconnect_after: Duration::from_millis(50),
         stream: Arc::new(RedbStateStore::open(&temp_dir("silent").join("state.redb")).unwrap()),
         assignments: None,
+        answering: None,
     };
     let edge = tokio::spawn(keep_linked(settings));
 
@@ -427,6 +428,7 @@ fn assignment(hello: &Hello, node: Uuid, generation: u64) -> Message {
             auth_key: sealed("auth-key", SECRETS[0]),
             priv_key: sealed("priv-key", SECRETS[1]),
         }],
+        tenant: None,
     })
 }
 
@@ -525,6 +527,7 @@ fn adapter(
         reconnect_after: Duration::from_millis(50),
         stream: store,
         assignments,
+        answering: None,
     }
 }
 
@@ -583,4 +586,274 @@ async fn the_node_leaves_the_assignment_of_a_hub_it_does_not_follow_unapplied() 
         refused.reason
     );
     assert_eq!(known.targets(), [php_target]);
+}
+
+/// The metric stores of a node of the tests: one store that counts what reaches it and answers a
+/// read of series with no row.
+#[derive(Default)]
+struct Counted(std::sync::atomic::AtomicUsize);
+
+impl imedge_app::management::MetricStoreManagement for Counted {
+    fn stores(&self) -> Vec<imedge_app::management::MetricStoreInfo> {
+        Vec::new()
+    }
+    fn flush(&self, _: Uuid, _: &str) -> Result<(), imedge_app::management::ManagementError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+    fn forget(&self, _: Uuid, _: &str) -> Result<bool, imedge_app::management::ManagementError> {
+        unreachable!()
+    }
+    fn delete(&self, _: Uuid, _: &str) -> Result<(), imedge_app::management::ManagementError> {
+        unreachable!()
+    }
+    fn pending(
+        &self,
+        _: Uuid,
+        _: &str,
+    ) -> Result<Vec<String>, imedge_app::management::ManagementError> {
+        unreachable!()
+    }
+    fn first(
+        &self,
+        _: Uuid,
+        _: &str,
+        _: u32,
+    ) -> Result<i64, imedge_app::management::ManagementError> {
+        unreachable!()
+    }
+    fn last(&self, _: Uuid, _: &str) -> Result<i64, imedge_app::management::ManagementError> {
+        unreachable!()
+    }
+    fn graph(
+        &self,
+        _: Uuid,
+        _: &str,
+    ) -> Result<imedge_app::management::RrdtoolOutput, imedge_app::management::ManagementError>
+    {
+        unreachable!()
+    }
+    fn export(
+        &self,
+        _: Uuid,
+        _: &str,
+    ) -> Result<imedge_app::management::RrdtoolOutput, imedge_app::management::ManagementError>
+    {
+        unreachable!()
+    }
+    fn summarize(
+        &self,
+        _: Uuid,
+        _: &[String],
+        _: &[String],
+        _: i64,
+        _: i64,
+    ) -> Result<Vec<imedge_app::management::Summary>, imedge_app::management::ManagementError> {
+        unreachable!()
+    }
+    fn schedule_deletion(
+        &self,
+        _: Uuid,
+        _: Vec<imedge_app::management::RrdFileEntry>,
+    ) -> Result<(), imedge_app::management::ManagementError> {
+        unreachable!()
+    }
+    fn scheduled_deletions(
+        &self,
+        _: Uuid,
+    ) -> Result<Vec<imedge_app::management::RrdFileEntry>, imedge_app::management::ManagementError>
+    {
+        Ok(Vec::new())
+    }
+    fn series(
+        &self,
+        _: Uuid,
+        _: &imedge_app::management::SeriesRequest,
+    ) -> Result<imedge_app::management::Series, imedge_app::management::ManagementError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(imedge_app::management::Series {
+            start: 0,
+            step: 60,
+            columns: Vec::new(),
+            rows: Vec::new(),
+        })
+    }
+}
+
+const TENANT: Uuid = Uuid::from_u128(0x7e7a);
+
+/// A call of the hub with the id `id` for `origin`, of `operation`.
+fn call(
+    id: u64,
+    origin: imedge_link::v1::Origin,
+    operation: imedge_link::v1::call::Operation,
+) -> Message {
+    Message::Call(imedge_link::v1::Call {
+        id,
+        deadline_ms: 30_000,
+        origin: Some(origin),
+        operation: Some(operation),
+    })
+}
+
+fn origin(kind: imedge_link::v1::origin::Kind, tenant: Option<Uuid>) -> imedge_link::v1::Origin {
+    imedge_link::v1::Origin {
+        kind: kind.into(),
+        tenant: tenant.map(|t| t.as_bytes().to_vec()).unwrap_or_default(),
+        id: "token-7".into(),
+    }
+}
+
+fn read_series() -> imedge_link::v1::call::Operation {
+    imedge_link::v1::call::Operation::ReadSeries(imedge_link::v1::ReadSeries {
+        store: Uuid::from_u128(1).as_bytes().to_vec(),
+        file: "a.rrd".into(),
+        data_sources: vec!["load".into()],
+        functions: vec!["AVERAGE".into()],
+        start: 0,
+        end: 60,
+        rows: 10,
+    })
+}
+
+fn flush() -> imedge_link::v1::call::Operation {
+    imedge_link::v1::call::Operation::FlushFile(imedge_link::v1::FlushFile {
+        store: Uuid::from_u128(1).as_bytes().to_vec(),
+        file: "a.rrd".into(),
+    })
+}
+
+/// The node's answer on `link`, past pings, its answers to reads, and its acknowledgements.
+async fn answer(link: &mut Link) -> imedge_link::v1::answer::Result {
+    loop {
+        match next(link).await {
+            Some(Message::Answer(answer)) => return answer.result.unwrap(),
+            Some(Message::Ping(_) | Message::Changes(_) | Message::AssignmentTaken(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The node's adapter for `hub` with the use case of its answers over `stores`, following the hub.
+fn answering(hub: &TestHub, ca: &TestCa, node: Uuid, stores: Arc<Counted>) -> HubLinkSettings {
+    let store: Arc<dyn StateStore> = Arc::new(
+        RedbStateStore::open(&temp_dir(&format!("calls-{node}")).join("state.redb")).unwrap(),
+    );
+    let known = Arc::new(KnownTargets::new(store, Identities::default()));
+    let mut settings = adapter(hub, ca, node, Some(known));
+    settings.answering = Some(Arc::new(imedge_app::calls::Answering::new(
+        "0.1.0".into(),
+        stores,
+        None,
+        Box::new(Vec::new),
+    )));
+    settings
+}
+
+// Criterion 6 of ticket 09 of the hub, in the node's adapter: the node names the kinds of calls
+// and of the health in its hello, takes its tenant from the hub's assignment, refuses a call
+// whose origin names another tenant, or any tenant before an assignment named one, and runs
+// nothing then; a call of its tenant's token, of the hub itself, or of the local socket passes.
+// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_node_refuses_a_call_whose_origin_names_another_tenant() {
+    use imedge_link::v1::answer::Result as Answered;
+    use imedge_link::v1::origin::Kind;
+    let ca = TestCa::new("hub CA");
+    let control = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Control]));
+    let node = Uuid::from_u128(0xe6);
+    let hub = TestHub::new(&ca, &control).await;
+    let stores = Arc::new(Counted::default());
+    let edge = tokio::spawn(keep_linked(answering(&hub, &ca, node, stores.clone())));
+    let (mut link, hello) = hub.welcome().await;
+    assert_eq!(hello.kinds, [7, 9, 11]);
+
+    link.send(encode(call(
+        1,
+        origin(Kind::Token, Some(TENANT)),
+        read_series(),
+    )))
+    .await
+    .unwrap();
+    let Answered::Refused(why) = answer(&mut link).await else {
+        panic!("refused before an assignment named the tenant");
+    };
+    assert!(why.contains("tenant"), "{why}");
+
+    let Message::Assignment(mut named) = assignment(&hello, node, 9) else {
+        unreachable!()
+    };
+    named.tenant = Some(imedge_link::v1::NodeTenant {
+        tenant: TENANT.as_bytes().to_vec(),
+    });
+    link.send(encode(Message::Assignment(named))).await.unwrap();
+    assert!(taken(&mut link).await.applied);
+    for (id, other) in [(2, Some(Uuid::from_u128(0x0e))), (3, None)] {
+        link.send(encode(call(id, origin(Kind::Token, other), read_series())))
+            .await
+            .unwrap();
+        let Answered::Refused(why) = answer(&mut link).await else {
+            panic!("refused for another tenant: {other:?}");
+        };
+        assert!(why.contains("another tenant"), "{why}");
+    }
+    assert_eq!(stores.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    for (id, kind, tenant) in [
+        (4, Kind::Token, Some(TENANT)),
+        (5, Kind::Hub, None),
+        (6, Kind::LocalSocket, Some(Uuid::from_u128(0x0e))),
+    ] {
+        link.send(encode(call(id, origin(kind, tenant), read_series())))
+            .await
+            .unwrap();
+        assert!(
+            matches!(answer(&mut link).await, Answered::Series(_)),
+            "{kind:?}"
+        );
+    }
+    assert_eq!(stores.0.load(std::sync::atomic::Ordering::Relaxed), 3);
+    edge.abort();
+}
+
+// Criterion 7 of ticket 09 of the hub, in the node's adapter: a hub whose certificate lacks the
+// control role gets an operation that changes a metric store refused, and the store is not
+// touched; a read, which requires the peer role, passes; a hub with the control role flushes.
+// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn the_node_refuses_a_change_of_a_metric_store_to_a_hub_without_the_control_role() {
+    use imedge_link::v1::answer::Result as Answered;
+    use imedge_link::v1::origin::Kind;
+    let ca = TestCa::new("hub CA");
+    let node = Uuid::from_u128(0xe7);
+    let stores = Arc::new(Counted::default());
+
+    let peer_only = ca.issue(&Holder::node(HUB, &[Role::Peer]));
+    let hub = TestHub::new(&ca, &peer_only).await;
+    let edge = tokio::spawn(keep_linked(answering(&hub, &ca, node, stores.clone())));
+    let (mut link, _) = hub.welcome().await;
+    link.send(encode(call(1, origin(Kind::Hub, None), flush())))
+        .await
+        .unwrap();
+    let Answered::Refused(why) = answer(&mut link).await else {
+        panic!("a flush refused to a hub without the control role");
+    };
+    assert!(why.contains("role"), "{why}");
+    assert_eq!(stores.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    link.send(encode(call(2, origin(Kind::Hub, None), read_series())))
+        .await
+        .unwrap();
+    assert!(matches!(answer(&mut link).await, Answered::Series(_)));
+    edge.abort();
+
+    let control = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Control]));
+    let hub = TestHub::new(&ca, &control).await;
+    let edge = tokio::spawn(keep_linked(answering(&hub, &ca, node, stores.clone())));
+    let (mut link, _) = hub.welcome().await;
+    link.send(encode(call(3, origin(Kind::Hub, None), flush())))
+        .await
+        .unwrap();
+    assert!(matches!(answer(&mut link).await, Answered::Flushed(_)));
+    assert_eq!(stores.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+    edge.abort();
 }

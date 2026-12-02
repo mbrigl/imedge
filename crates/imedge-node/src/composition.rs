@@ -24,6 +24,7 @@ use imedge_app::{
 use imedge_domain::Schedule;
 
 use crate::config::Config;
+use crate::hub_link;
 use crate::snmp_targets::HubTargets;
 
 /// Why the node failed to start or to run.
@@ -138,7 +139,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     );
     let snmp = snmp_targets(config, &state, &known, &inventory)?;
     let info = Arc::new(node_info(config, links::listening(config)));
-    let queue = MetricQueue::new(QUEUED_MEASUREMENTS);
+    let queue = Arc::new(MetricQueue::new(QUEUED_MEASUREMENTS));
     let written = WriterCounters::default();
     let events = CountingSink {
         inner: JournalEvents::stderr(),
@@ -148,7 +149,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = links::open(config, &info)?;
-    let hub_link = crate::hub_link::open(config, &state, &known).map_err(NodeError::HubLink)?;
+    let hub_link = open_hub_link(config, &state, &known, &stores, &snmp, &queue)?;
     let links = peer_links.as_ref().map(links::port);
     let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
     // The hub takes the changes of the targets it named alone; a target the node named by a
@@ -168,7 +169,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         STATS_INTERVAL
     };
     let collection = imedge_app::Collection {
-        store: &queue,
+        store: &*queue,
         sink: &events,
         inventory: &*inventory,
     };
@@ -225,6 +226,35 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         result
     })?;
     Ok(())
+}
+
+/// The hub link of the configuration, with the answers of the node to its hub's calls and
+/// questions for its health (API-hub-node-protocol §9, §10): the operations of its metric stores
+/// `stores` and its discovery jobs of `snmp`, and the fill of the queue of measurements `queue` to
+/// the metric store as its buffer.
+fn open_hub_link(
+    config: &Config,
+    state: &Arc<dyn StateStore>,
+    known: &Arc<KnownTargets>,
+    stores: &Arc<RrdMetricStores>,
+    snmp: &HubTargets,
+    queue: &Arc<MetricQueue>,
+) -> Result<Option<hub_link::HubLink>, NodeError> {
+    let queue = queue.clone();
+    let answers = imedge_app::calls::Answering::new(
+        env!("CARGO_PKG_VERSION").to_owned(),
+        stores.clone(),
+        Some(snmp.discovery.clone()),
+        Box::new(move || {
+            vec![imedge_app::calls::Buffer {
+                name: "measurements".into(),
+                used: queue.len() as u64,
+                capacity: queue.capacity() as u64,
+                dropped: queue.dropped(),
+            }]
+        }),
+    );
+    hub_link::open(config, state, known, &Arc::new(answers)).map_err(NodeError::HubLink)
 }
 
 /// Stops the rrdcached of the metric stores when it is dropped.

@@ -261,6 +261,7 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
             silence_at_most: Duration::from_millis(400),
         },
         stopped_look_every: STOPPED_LOOK_EVERY,
+        health_every: imedge_adapter_node_link::HEALTH_EVERY,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -272,6 +273,7 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
         store.clone(),
         ingest,
         distribution,
+        Arc::new(imedge_adapter_node_link::Links::new()),
     ));
 
     let issued = ca.issue(&Holder::node(EDGE, &[Role::Peer]));
@@ -341,4 +343,74 @@ impl InventoryRepository for Nodes {
                 error: None,
             }))
     }
+}
+
+// Criterion 8 of ticket 09 of the hub: the hub accepts from a node only the hello, stream
+// answers, acknowledgements, answers, and health reports. A node that sends a call, a question
+// for the health, or an assignment, which only the hub sends, gets its link ended and the
+// message named in the hub's log; so does a node that sends an answer or a health report where
+// its hello did not name the kinds of the call and of the question for the health. A node whose
+// certificate lacks the role peer, which a hello requires, gets the hello's refusal.
+// Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes, SEC-mtls-node-identity-roles
+#[tokio::test]
+async fn a_message_the_hub_does_not_accept_from_a_node_ends_its_link() {
+    use imedge_link::v1::{Answer, Assignment, Call, HealthReport, ReadHealth};
+    let hub = Hub::new("refuses-kinds");
+    let child = hub.start();
+    let issued = hub.ca.issue(&Holder::node(EDGE, &[Role::Peer]));
+    for refused in [
+        Message::Call(Call::default()),
+        Message::ReadHealth(ReadHealth { id: 1 }),
+        Message::Assignment(Assignment::default()),
+        // An answer and a health report are accepted only where the hello named the kinds of
+        // the call and of the question for the health, which this hello does not.
+        Message::Answer(Answer {
+            id: 1,
+            result: None,
+        }),
+        Message::HealthReport(HealthReport::default()),
+    ] {
+        let mut node = raw(&hub.address, &issued, &[&hub.ca], true).await;
+        node.send(hello(EDGE, "edge-01")).await.unwrap();
+        assert!(matches!(next(&mut node).await, Some(Message::Welcome(_))));
+        node.send(encode(refused)).await.unwrap();
+        loop {
+            match next(&mut node).await {
+                None => break,
+                Some(Message::ReadChanges(_) | Message::Ping(_)) => {}
+                Some(other) => panic!("{other:?}"),
+            }
+        }
+    }
+
+    let roleless = hub.ca.issue(&Holder::node(OTHER, &[]));
+    let mut node = raw(&hub.address, &roleless, &[&hub.ca], true).await;
+    node.send(hello(OTHER, "edge-02")).await.unwrap();
+    // The verifier lets the certificate pass; the hello's check of the role refuses it.
+    match next(&mut node).await {
+        Some(Message::Refusal(refusal)) => {
+            assert!(refusal.reason.contains("role peer"), "{refusal:?}");
+        }
+        other => panic!("the hello's refusal, not {other:?}"),
+    }
+
+    let (log, nodes) = hub.stop(child);
+    for kind in [
+        "Call(",
+        "ReadHealth(",
+        "Assignment(",
+        "Answer(",
+        "HealthReport(",
+    ] {
+        assert!(
+            log.lines()
+                .any(|l| l.contains(kind) && l.contains("which the hub refuses")),
+            "{kind}: {log}"
+        );
+    }
+    assert!(
+        log.contains("refused the hello: the node's certificate lacks the role peer"),
+        "{log}"
+    );
+    assert!(!nodes.iter().any(|n| n.uuid == OTHER), "{log}");
 }

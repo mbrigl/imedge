@@ -14,9 +14,12 @@ use std::path::{Path, PathBuf};
 use bytes::BytesMut;
 use imedge_link::v1::field::Value;
 use imedge_link::v1::{
-    Action, AssignedCredential, AssignedTarget, Assignment, AssignmentTaken, ChangeEntry, Changes,
-    Field, Gone, Health, Hello, Ping, Position, ReadChanges, Refusal, Sealed, Welcome,
-    frame::Message,
+    Action, Answer, AssignedCredential, AssignedTarget, Assignment, AssignmentTaken, Buffer, Call,
+    Candidate, ChangeEntry, Changes, Column, DiscoveryJob, DiscoveryJobs, Done, Field, FlushFile,
+    Gone, Health, HealthReport, Hello, ListDiscoveryJobs, MetricStoreState, NodeTenant,
+    OptionalValue, Origin, Ping, Position, ReadChanges, ReadDiscoveryJob, ReadHealth, ReadSeries,
+    Refusal, RenderGraph, Row, Sealed, Series, StartDiscovery, StopDiscovery, Welcome, answer,
+    call, frame::Message, origin,
 };
 use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
 use prost::Message as _;
@@ -123,7 +126,237 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
         ),
     ];
     frames.extend(golden_v1_assignment());
+    frames.extend(golden_v1_calls());
     frames
+}
+
+/// The golden frames of the calls and the health that version 1 added: a hello that names their
+/// kinds, an assignment that names the node's tenant, a call of each operation, an answer of each
+/// result, and the question for the health with its report.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one frame of each kind, as the contract records them"
+)]
+fn golden_v1_calls() -> Vec<(&'static str, Message)> {
+    let store = hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e10");
+    let credential = hex16("7c2e4a103b5d4e6f8a9b0c1d2e3f4a02");
+    let call = |id: u64, operation| {
+        Message::Call(Call {
+            id,
+            deadline_ms: 30_000,
+            origin: Some(Origin {
+                kind: origin::Kind::Token.into(),
+                tenant: hex16("0d0e0a0d0b0e4e0f8a0a0b0c0d0e0f10"),
+                id: "3f1a2b3c-4d5e-4f60-8172-8394a5b6c7d8".into(),
+            }),
+            operation: Some(operation),
+        })
+    };
+    let answer = |id: u64, result| {
+        Message::Answer(Answer {
+            id,
+            result: Some(result),
+        })
+    };
+    let job = DiscoveryJob {
+        job: 40_001,
+        state: "finished".into(),
+        started_ms: 1_795_293_387_000,
+        ended_ms: 1_795_293_397_000,
+        sent: 254,
+        results: 1,
+        candidates: vec![Candidate {
+            peer: "192.0.2.7:161".into(),
+            credential: credential.clone(),
+            label: "switch-01 (Linux 6.1)".into(),
+        }],
+    };
+    vec![
+        (
+            "hello_calls.bin",
+            Message::Hello(Hello {
+                versions: vec![1],
+                node: hex16("0b7c8e7e5f3a4c1d9e2f3a4b5c6d7e8f"),
+                name: "edge-01".into(),
+                program_version: "0.1.0".into(),
+                sealing_key: sealing_key(),
+                kinds: vec![7, 9, 11],
+            }),
+        ),
+        (
+            "assignment_tenant.bin",
+            Message::Assignment(Assignment {
+                generation: 1_795_293_387_322,
+                targets: Vec::new(),
+                credentials: Vec::new(),
+                tenant: Some(NodeTenant {
+                    tenant: hex16("0d0e0a0d0b0e4e0f8a0a0b0c0d0e0f10"),
+                }),
+            }),
+        ),
+        (
+            "call_read_series.bin",
+            call(
+                1,
+                call::Operation::ReadSeries(ReadSeries {
+                    store: store.clone(),
+                    file: "5b/5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e11.rrd".into(),
+                    data_sources: vec!["ifInOctets".into(), "ifOutOctets".into()],
+                    functions: vec!["AVERAGE".into(), "MAX".into()],
+                    start: 1_795_200_000,
+                    end: 1_795_286_400,
+                    rows: 1_000,
+                }),
+            ),
+        ),
+        (
+            "call_render_graph.bin",
+            call(
+                2,
+                call::Operation::RenderGraph(RenderGraph {
+                    store: store.clone(),
+                    file: "5b/5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e11.rrd".into(),
+                    data_sources: vec!["ifInOctets".into()],
+                    function: "AVERAGE".into(),
+                    start: 1_795_200_000,
+                    end: 1_795_286_400,
+                    width: 800,
+                    height: 200,
+                }),
+            ),
+        ),
+        (
+            "call_list_discovery_jobs.bin",
+            call(3, call::Operation::ListDiscoveryJobs(ListDiscoveryJobs {})),
+        ),
+        (
+            "call_read_discovery_job.bin",
+            call(
+                4,
+                call::Operation::ReadDiscoveryJob(ReadDiscoveryJob { job: 40_001 }),
+            ),
+        ),
+        (
+            "call_start_discovery.bin",
+            call(
+                5,
+                call::Operation::StartDiscovery(StartDiscovery {
+                    credential: credential.clone(),
+                    seed: "192.0.2.1-254".into(),
+                }),
+            ),
+        ),
+        (
+            "call_stop_discovery.bin",
+            call(
+                6,
+                call::Operation::StopDiscovery(StopDiscovery { job: 40_001 }),
+            ),
+        ),
+        (
+            "call_flush_file.bin",
+            call(
+                7,
+                call::Operation::FlushFile(FlushFile {
+                    store,
+                    file: "5b/5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e11.rrd".into(),
+                }),
+            ),
+        ),
+        (
+            "answer_series.bin",
+            answer(
+                1,
+                answer::Result::Series(Series {
+                    start: 1_795_200_000,
+                    step: 300,
+                    columns: vec![Column {
+                        data_source: "ifInOctets".into(),
+                        function: "AVERAGE".into(),
+                    }],
+                    rows: vec![
+                        Row {
+                            values: vec![OptionalValue { value: Some(1.5) }],
+                        },
+                        Row {
+                            values: vec![OptionalValue { value: None }],
+                        },
+                    ],
+                }),
+            ),
+        ),
+        (
+            "answer_image.bin",
+            answer(2, answer::Result::Image(b"\x89PNG\r\n\x1a\n".to_vec())),
+        ),
+        (
+            "answer_discovery_jobs.bin",
+            answer(
+                3,
+                answer::Result::DiscoveryJobs(DiscoveryJobs {
+                    jobs: vec![DiscoveryJob {
+                        candidates: Vec::new(),
+                        ..job.clone()
+                    }],
+                }),
+            ),
+        ),
+        (
+            "answer_discovery_job.bin",
+            answer(4, answer::Result::DiscoveryJob(job)),
+        ),
+        (
+            "answer_started.bin",
+            answer(5, answer::Result::Started(40_001)),
+        ),
+        (
+            "answer_stopped.bin",
+            answer(6, answer::Result::Stopped(true)),
+        ),
+        (
+            "answer_flushed.bin",
+            answer(7, answer::Result::Flushed(Done {})),
+        ),
+        (
+            "answer_refused.bin",
+            answer(
+                8,
+                answer::Result::Refused(
+                    "the call's origin names another tenant than the node's".into(),
+                ),
+            ),
+        ),
+        (
+            "answer_failed.bin",
+            answer(
+                9,
+                answer::Result::Failed("the store reads no series".into()),
+            ),
+        ),
+        (
+            "read_health.bin",
+            Message::ReadHealth(ReadHealth { id: 10 }),
+        ),
+        (
+            "health_report.bin",
+            Message::HealthReport(HealthReport {
+                id: 10,
+                program_version: "0.1.0".into(),
+                buffers: vec![Buffer {
+                    name: "measurements".into(),
+                    used: 12,
+                    capacity: 100_000,
+                    dropped: 0,
+                }],
+                metric_stores: vec![MetricStoreState {
+                    store: hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e10"),
+                    name: "snmp".into(),
+                    files: 1_024,
+                    scheduled_deletions: 2,
+                }],
+            }),
+        ),
+    ]
 }
 
 /// The golden frames of the assignment that version 1 added: a hello that names its kind, the
@@ -171,6 +404,7 @@ fn golden_v1_assignment() -> Vec<(&'static str, Message)> {
                         ciphertext: (32..64).collect(),
                     }),
                 }],
+                tenant: None,
             }),
         ),
         (

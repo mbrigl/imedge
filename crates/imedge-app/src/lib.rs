@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod answer;
+pub mod calls;
 pub mod clock;
 mod collect;
 pub mod discovery;

@@ -97,14 +97,47 @@ fn node() -> Description {
     Description {
         name: NODE,
         path: "nodes",
-        summary: "A node the hub knows: an edge node, or the hub itself",
-        fields: vec![field(
-            "name",
-            FieldKind::Text,
-            true,
-            Some(Rule::Length(NAME_LENGTH)),
-            "The name of the node, unique among the hub's nodes",
-        )],
+        summary: "A node the hub knows: an edge node, or the hub itself, with the health the hub \
+                  link reports",
+        fields: vec![
+            field(
+                "name",
+                FieldKind::Text,
+                true,
+                Some(Rule::Length(NAME_LENGTH)),
+                "The name of the node, unique among the hub's nodes",
+            ),
+            field(
+                "connected",
+                FieldKind::Boolean,
+                false,
+                None,
+                "Whether a hub link of the node is up",
+            ),
+            field(
+                "version",
+                FieldKind::Text,
+                false,
+                None,
+                "The version of the node's program, as its last hub link named it",
+            ),
+            field(
+                "buffers",
+                FieldKind::Object,
+                false,
+                None,
+                "The fill of the node's buffers by name, each with used, capacity, and dropped, \
+                 as the node last reported it",
+            ),
+            field(
+                "metric-stores",
+                FieldKind::Object,
+                false,
+                None,
+                "The state of the node's metric stores by UUID, each with name, files, and \
+                 scheduled-deletions, as the node last reported it",
+            ),
+        ],
         binding: Binding::OwnTenant,
         read_role: Role::Read,
         write_role: Role::Admin,

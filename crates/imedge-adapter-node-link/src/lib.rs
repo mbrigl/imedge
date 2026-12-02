@@ -18,10 +18,19 @@
 //! generation, and the field in the associated data. A target or a candidate withheld for its
 //! tenant is logged with its UUID and the reason, never a secret.
 //!
+//! Over each link whose node answers calls, the hub calls the operations of the node's management
+//! port for the REST interface through [`Links`] (§9), each with its origin and a deadline, and
+//! hands back the node's answer by its id. Over each link whose node reports its health, the hub
+//! asks for it once the link is up and every [`HEALTH_EVERY`] (§10); [`Links`] keeps it with
+//! whether the node is linked. Each message a node sends must be one the hub accepts from a node,
+//! and its certificate must carry the role the message requires; the hub ends the link otherwise.
+//!
 //! The listener never waits for one peer: each connection runs its handshake and its hello on a
 //! task of its own, within [`HANDSHAKE_TIMEOUT`], at most [`HANDSHAKES_AT_MOST`] at once and at
 //! most [`HANDSHAKES_PER_SOURCE_AT_MOST`] of one source, as the listener of the peer links does.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+mod calls;
 
 use std::collections::HashMap;
 use std::io;
@@ -31,23 +40,24 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use imedge_app::calls::{Answer, CallError};
 use imedge_app::distribution::{Assignment, Distribution, Withheld};
 use imedge_app::hub_link::{NodeHello, Registration, register};
 use imedge_app::ingest::Ingest;
 pub use imedge_app::ingest::STOPPED_LOOK_EVERY;
-use imedge_app::peer::{PeerIdentity, VerifiedPeers};
+use imedge_app::peer::{PeerIdentity, Role, Roles, VerifiedPeers};
 use imedge_app::ports::{InventoryRepository, StreamEntry, StreamState};
 use imedge_domain::{
     ChangeAction, FieldValue, Fields, InventoryRecord, NodeIdentity, StreamPosition,
 };
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
-    Action, AssignedCredential, AssignedTarget, ChangeEntry, Changes, Health, Ping, Position,
-    ReadChanges, Refusal, Welcome, field,
+    Action, AssignedCredential, AssignedTarget, ChangeEntry, Changes, Health, NodeTenant, Ping,
+    Position, ReadChanges, ReadHealth, Refusal, Welcome, field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, Liveness, WAIT_AT_MOST, choose_version, codec, decode,
-    encode, is_sealing_key, seal,
+    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND, Liveness, Required,
+    WAIT_AT_MOST, choose_version, codec, decode, encode, is_sealing_key, required_role, seal,
 };
 use rustls::ServerConfig;
 use tokio::net::{TcpListener, TcpStream};
@@ -57,6 +67,9 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 use uuid::Uuid;
+
+pub use crate::calls::{CALL_DEADLINE, HEALTH_EVERY, Links, WAITING_AT_MOST};
+use crate::calls::{Counted, Pending, answer_of, frame, report_of};
 
 /// How long an accepted connection may take for its TLS handshake and its hello.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -99,6 +112,8 @@ pub struct NodeLinkSettings {
     /// How often the link of a node whose stream stopped looks whether an operator cleared the
     /// error: [`STOPPED_LOOK_EVERY`] but in a test.
     pub stopped_look_every: Duration,
+    /// How often the hub asks a node for its health: [`HEALTH_EVERY`] but in a test.
+    pub health_every: Duration,
 }
 
 /// Why the hub refused a link before it was up.
@@ -134,15 +149,16 @@ impl std::fmt::Display for Refused {
 }
 
 /// Accepts hub links on `listener` until the task is dropped, each on a task of its own,
-/// registers each node in `inventory`, reads its change stream into `ingest`, and sends it its
-/// assignment from `distribution`. A failed accept is logged, and the listener goes on after a
-/// short rest.
+/// registers each node in `inventory`, reads its change stream into `ingest`, sends it its
+/// assignment from `distribution`, and takes it up in `links`, which hands it the hub's calls and
+/// keeps its health. A failed accept is logged, and the listener goes on after a short rest.
 pub async fn serve(
     listener: TcpListener,
     settings: NodeLinkSettings,
     inventory: Arc<dyn InventoryRepository>,
     ingest: Arc<Ingest>,
     distribution: Arc<Distribution>,
+    links: Arc<Links>,
 ) {
     let (changed, changes) = watch::channel(0u64);
     distribution.subscribe(Box::new(move || {
@@ -190,6 +206,7 @@ pub async fn serve(
             distribution: distribution.clone(),
             changes: changes.clone(),
         };
+        let links = links.clone();
         tokio::spawn(async move {
             let opened = timeout(
                 HANDSHAKE_TIMEOUT,
@@ -198,9 +215,25 @@ pub async fn serve(
             .await;
             drop(permit);
             match opened {
-                Ok(Ok((framed, node, sealing))) => {
+                Ok(Ok(opened)) => {
+                    let node = opened.node.clone();
+                    let (serial, calls) = links.up(
+                        node.uuid,
+                        &opened.version,
+                        opened.kinds.contains(&CALL_KIND),
+                    );
+                    let link = Linked {
+                        links: links.clone(),
+                        calls,
+                        health: opened.kinds.contains(&HEALTH_KIND),
+                        sealing: opened
+                            .kinds
+                            .contains(&ASSIGNMENT_KIND)
+                            .then_some(opened.sealing),
+                    };
                     let ended =
-                        follow(framed, &node, &settings, ingest, configuration, sealing).await;
+                        follow(opened.framed, &node, &settings, ingest, configuration, link).await;
+                    links.down(node.uuid, serial);
                     eprintln!(
                         "<6>imedge-hub: the hub link of {} ({}) from {address} ended: {ended}",
                         node.name, node.uuid
@@ -228,6 +261,26 @@ struct Configuration {
 
 /// The public half of the sealing key of a hello, where the node takes assignments.
 type Sealing = Option<Vec<u8>>;
+
+/// A link the hub took up: the node, the version and the message kinds its hello named, and the
+/// public half of its sealing key.
+struct Opened {
+    framed: Link,
+    node: NodeIdentity,
+    version: String,
+    kinds: Vec<u32>,
+    sealing: Vec<u8>,
+}
+
+/// What a link that is up needs beside its frames: [`Links`], where its calls come from, none
+/// where the node takes no calls, whether the node reports its health, and the public half of
+/// its sealing key, where the node takes assignments.
+struct Linked {
+    links: Arc<Links>,
+    calls: Option<tokio::sync::mpsc::Receiver<Pending>>,
+    health: bool,
+    sealing: Sealing,
+}
 
 /// A handshake the listener runs: it holds a permit of [`HANDSHAKES_AT_MOST`] and counts toward
 /// the [`HANDSHAKES_PER_SOURCE_AT_MOST`] of its source until it is dropped. The count holds as
@@ -292,7 +345,7 @@ async fn open(
     tcp: TcpStream,
     settings: &NodeLinkSettings,
     inventory: Arc<dyn InventoryRepository>,
-) -> Result<(Link, NodeIdentity, Sealing), Refused> {
+) -> Result<Opened, Refused> {
     let stream = acceptor.accept(tcp).await.map_err(Refused::Tls)?;
     let connection = stream.get_ref().1;
     if connection.alpn_protocol() != Some(ALPN) {
@@ -315,17 +368,21 @@ async fn open(
     let Some(Message::Hello(hello)) = first else {
         return Err(Refused::NoHello(format!("{first:?}")));
     };
-    let sealing = hello
-        .kinds
-        .contains(&ASSIGNMENT_KIND)
-        .then(|| hello.sealing_key.clone());
+    let (sealing, kinds) = (hello.sealing_key.clone(), hello.kinds.clone());
+    let program = hello.program_version.clone();
     match accept_hello(&peer.identity, hello, inventory).await {
         Ok((version, node)) => {
             framed
                 .send(encode(Message::Welcome(Welcome { version })))
                 .await
                 .map_err(Refused::Tls)?;
-            Ok((framed, node, sealing))
+            Ok(Opened {
+                framed,
+                node,
+                version: program,
+                kinds,
+                sealing,
+            })
         }
         Err(reason) => {
             // The refusal is a courtesy to the node's log; the link ends either way.
@@ -345,6 +402,14 @@ async fn accept_hello(
     hello: imedge_link::v1::Hello,
     inventory: Arc<dyn InventoryRepository>,
 ) -> Result<(u32, NodeIdentity), String> {
+    // The roles of the certificate hold for the whole link. Every kind the hub accepts from a
+    // node requires the role a hello requires, peer, so this check covers each message after it.
+    if !holds(
+        peer.roles,
+        required_role(&Message::Hello(imedge_link::v1::Hello::default())),
+    ) {
+        return Err("the node's certificate lacks the role peer, which a hello requires".into());
+    }
     let version = choose_version(&hello.versions).ok_or_else(|| {
         format!(
             "the hello offers the versions {:?}, the hub speaks {:?}",
@@ -422,19 +487,30 @@ type Assigning = std::pin::Pin<Box<dyn Future<Output = Option<(Assignment, Messa
 /// `liveness.ping_after` without a frame sent, and ends the link after `liveness.silence_at_most`
 /// without a frame received, or when the node answers no read by its deadline. A ping or a
 /// message kind this build does not know keeps the link; the answer to the read the hub holds
-/// goes to the ingest; the acknowledgement of an assignment is logged; any other message from a
-/// node ends it, since the hub accepts from a node only what this version reads
+/// goes to the ingest; the acknowledgement of an assignment is logged; an answer goes to its
+/// call, and a health report to [`Links`]. Any other message from a node ends it, since the hub
+/// accepts from a node only the hello, stream answers, acknowledgements, answers, and health
+/// reports, and so does a message whose role the node's certificate lacks
 /// (API-hub-node-protocol §9). Where the node takes assignments, the link sends its assignment
-/// after the welcome and after each change that passed the point of the distribution.
+/// after the welcome and after each change that passed the point of the distribution. It sends
+/// none while the node has not acknowledged the one it sent last: the changes meanwhile make one
+/// assignment, the newest, sent once the acknowledgement arrives (API-hub-calls-edge-nodes §4).
+/// Where it takes calls, each call of `link`; where it reports its health, a question for it at
+/// once and every `settings.health_every`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one select over every source of the link, which reads best as one"
+)]
 async fn follow(
     mut framed: Link,
     node: &NodeIdentity,
     settings: &NodeLinkSettings,
     ingest: Arc<Ingest>,
     mut configuration: Configuration,
-    sealing: Sealing,
+    mut link: Linked,
 ) -> Ended {
     let liveness = settings.liveness;
+    let sealing = link.sealing.take();
     // The assignment sent last, its generation, and the one the link makes.
     let mut sent_last: Option<Assignment> = None;
     let mut generation = imedge_app::clock::now_ms();
@@ -452,13 +528,27 @@ async fn follow(
         )))
     };
     let mut assigning = assign(None, generation.wrapping_add(1));
+    let mut pace = Pace::default();
     let every = settings.stopped_look_every;
     let (mut sent, mut received) = (Instant::now(), Instant::now());
     let mut next: Option<Next> = Some(Box::pin(position(ingest.clone(), node.clone(), every)));
     // The id and the deadline of the read the hub holds.
     let mut asked: Option<(u64, Instant)> = None;
     let mut id: u64 = 0;
+    // The calls sent and not answered yet, by id, each with its deadline and its count against
+    // the bounds, and the next question for the health.
+    let mut waiting: HashMap<u64, (Instant, ReplyTo, Counted)> = HashMap::new();
+    let mut next_health = Instant::now();
     loop {
+        let now = Instant::now();
+        waiting.retain(|_, (due, reply, _)| {
+            let open = *due > now;
+            if !open {
+                let _ = reply.send(Err(CallError::Timeout(CALL_DEADLINE.as_secs())));
+            }
+            open
+        });
+        let call_due = waiting.values().map(|(due, _, _)| *due).min();
         let answer_due = asked.map_or_else(|| Instant::now() + READ_DEADLINE, |(_, due)| due);
         tokio::select! {
             frame = framed.next() => match frame {
@@ -466,8 +556,22 @@ async fn follow(
                 Some(Err(e)) => return Ended::Broken(e),
                 Some(Ok(payload)) => {
                     received = Instant::now();
+                    // The role of each kind `from_node` accepts is peer, which `open` checked on
+                    // the hello, and a certificate's roles hold for the whole link; any other
+                    // kind ends the link, so no check of the role is due here.
                     match decode(&payload) {
+                        Ok(Some(other)) if !from_node(&other) => {
+                            return Ended::Unexpected(format!("{other:?}"));
+                        }
                         Ok(None | Some(Message::Ping(_))) => {}
+                        Ok(Some(Message::Answer(answer))) if link.calls.is_some() => {
+                            if let Some((_, reply, _)) = waiting.remove(&answer.id) {
+                                let _ = reply.send(answer_of(answer));
+                            }
+                        }
+                        Ok(Some(Message::HealthReport(report))) if link.health => {
+                            link.links.reported(node.uuid, report_of(report));
+                        }
                         Ok(Some(Message::Changes(changes)))
                             if asked.is_some_and(|(asked, _)| asked == changes.id) =>
                         {
@@ -477,6 +581,9 @@ async fn follow(
                         }
                         Ok(Some(Message::AssignmentTaken(taken))) if sealing.is_some() => {
                             log_taken(node, &taken);
+                            if pace.acknowledged(taken.generation) {
+                                assigning = assign(sent_last.clone(), generation.wrapping_add(1));
+                            }
                         }
                         Ok(Some(other)) => return Ended::Unexpected(format!("{other:?}")),
                         Err(e) => return Ended::Broken(io::Error::new(io::ErrorKind::InvalidData, e)),
@@ -500,10 +607,49 @@ async fn follow(
                 }
                 asked = Some((id, sent + READ_DEADLINE));
             },
+            Some(pending) = async { link.calls.as_mut().expect("guarded").recv().await },
+                if link.calls.is_some() =>
+            {
+                // The deadline counts from the caller's question: a call that waited in the queue
+                // past it is dropped, and the node is given only what is left of it.
+                let due = pending.due();
+                let Some(left) = pending.left(std::time::Instant::now()) else {
+                    let _ = pending.reply.send(Err(CallError::Timeout(CALL_DEADLINE.as_secs())));
+                    continue;
+                };
+                let Pending { origin, call, reply, counted, .. } = pending;
+                id = id.wrapping_add(1);
+                let call = encode(Message::Call(frame(id, &origin, call, left)));
+                match timeout(liveness.silence_at_most, framed.send(call)).await {
+                    Ok(Ok(())) => sent = Instant::now(),
+                    Ok(Err(e)) => return Ended::Broken(e),
+                    Err(_) => return Ended::Silent(liveness.silence_at_most),
+                }
+                waiting.insert(id, (Instant::from_std(due), reply, counted));
+            },
+            () = sleep_until(call_due.unwrap_or(now)), if call_due.is_some() => {
+                // A call's deadline passed: the next turn fails it and drops its count.
+            },
+            () = sleep_until(next_health), if link.health => {
+                id = id.wrapping_add(1);
+                let read = encode(Message::ReadHealth(ReadHealth { id }));
+                match timeout(liveness.silence_at_most, framed.send(read)).await {
+                    Ok(Ok(())) => sent = Instant::now(),
+                    Ok(Err(e)) => return Ended::Broken(e),
+                    Err(_) => return Ended::Silent(liveness.silence_at_most),
+                }
+                next_health = sent + settings.health_every;
+            },
             Ok(()) = configuration.changes.changed(), if sealing.is_some() => {
                 // A change passed the point: the assignment is made again from the store, and
-                // sent where it differs from the one sent last.
-                assigning = assign(sent_last.clone(), generation.wrapping_add(1));
+                // sent where it differs from the one sent last. While the node has not
+                // acknowledged that one, the change waits for the acknowledgement, and the
+                // changes meanwhile make one assignment, the newest.
+                // No assignment is made while one is unacknowledged, so none is dropped here.
+                assigning = pace
+                    .changed()
+                    .then(|| assign(sent_last.clone(), generation.wrapping_add(1)))
+                    .flatten();
             },
             made = async { assigning.as_mut().expect("guarded").await }, if assigning.is_some() => {
                 assigning = None;
@@ -513,7 +659,9 @@ async fn follow(
                         Ok(Err(e)) => return Ended::Broken(e),
                         Err(_) => return Ended::Silent(liveness.silence_at_most),
                     }
-                    generation = generation.wrapping_add(1).max(imedge_app::clock::now_ms());
+                    let sent_generation = generation.wrapping_add(1);
+                    pace.sent(sent_generation);
+                    generation = sent_generation.max(imedge_app::clock::now_ms());
                     sent_last = Some(assignment);
                 }
             },
@@ -532,6 +680,71 @@ async fn follow(
                 return Ended::Silent(liveness.silence_at_most);
             },
         }
+    }
+}
+
+/// The pace of the assignments of one link: the generation of the assignment sent last while the
+/// node has not acknowledged it, and whether a change passed the point meanwhile. The hub sends
+/// no assignment while one is unacknowledged, and makes the newest one on the acknowledgement
+/// instead (API-hub-calls-edge-nodes §4).
+#[derive(Default)]
+struct Pace {
+    unacknowledged: Option<u64>,
+    changed: bool,
+}
+
+impl Pace {
+    /// A change passed the point: whether the link makes the assignment now; otherwise it waits
+    /// for the acknowledgement.
+    fn changed(&mut self) -> bool {
+        self.changed = self.unacknowledged.is_some();
+        !self.changed
+    }
+
+    /// The node acknowledged `generation`: whether the link makes the assignment now, since it
+    /// was the one unacknowledged and a change waited for it.
+    fn acknowledged(&mut self, generation: u64) -> bool {
+        if self.unacknowledged != Some(generation) {
+            return false;
+        }
+        self.unacknowledged = None;
+        std::mem::take(&mut self.changed)
+    }
+
+    /// The link sent the assignment of `generation`.
+    fn sent(&mut self, generation: u64) {
+        self.unacknowledged = Some(generation);
+    }
+}
+
+/// Whether the hub accepts `message` from a node after its hello: pings, stream answers,
+/// acknowledgements, answers, and health reports (API-hub-node-protocol §9). Each requires the
+/// peer role, which the hello's check covers; a test holds them to `required_role`.
+fn from_node(message: &Message) -> bool {
+    match message {
+        Message::Ping(_)
+        | Message::Changes(_)
+        | Message::AssignmentTaken(_)
+        | Message::Answer(_)
+        | Message::HealthReport(_) => true,
+        Message::Hello(_)
+        | Message::Welcome(_)
+        | Message::Refusal(_)
+        | Message::ReadChanges(_)
+        | Message::Assignment(_)
+        | Message::Call(_)
+        | Message::ReadHealth(_) => false,
+    }
+}
+
+/// Where the answer to a call goes.
+type ReplyTo = std::sync::mpsc::SyncSender<Result<Answer, CallError>>;
+
+/// Whether `roles` hold the role `required`.
+fn holds(roles: Roles, required: Required) -> bool {
+    match required {
+        Required::Peer => roles.contains(Role::Peer),
+        Required::Control => roles.contains(Role::Control),
     }
 }
 
@@ -686,6 +899,12 @@ fn sealed(
         generation,
         targets,
         credentials,
+        tenant: Some(NodeTenant {
+            tenant: assignment
+                .tenant
+                .map(|t| t.as_bytes().to_vec())
+                .unwrap_or_default(),
+        }),
     }))
 }
 
@@ -859,6 +1078,87 @@ fn fields(fields: Vec<imedge_link::v1::Field>) -> Result<Fields, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The pace of the assignments: an acknowledgement of a generation other than the one sent
+    // last changes nothing, and the one sent last makes the newest assignment where a change
+    // waited for it.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn only_the_acknowledgement_of_the_assignment_sent_last_frees_the_pace() {
+        let mut pace = Pace::default();
+        assert!(
+            pace.changed(),
+            "nothing unacknowledged: the change goes out at once"
+        );
+        pace.sent(7);
+        assert!(!pace.changed(), "a change waits while 7 is unacknowledged");
+        assert!(!pace.acknowledged(6), "a stale generation frees nothing");
+        assert!(!pace.acknowledged(8), "an unknown generation frees nothing");
+        assert!(!pace.changed(), "the change still waits");
+        assert!(
+            pace.acknowledged(7),
+            "the acknowledgement of 7 makes the waiting change"
+        );
+        pace.sent(9);
+        assert!(!pace.acknowledged(9), "no change waited: nothing to make");
+        assert!(
+            pace.changed(),
+            "nothing unacknowledged again: the change goes out at once"
+        );
+    }
+
+    // Every kind the hub accepts from a node after its hello requires the peer role, so that the
+    // check of the hello covers each of them. The kinds come from the frame itself: each field
+    // number of the frame's message that decodes to a kind, so a kind added to the protocol is
+    // among them without a change of this test. The match below fails to build when a kind is
+    // added, and `from_node`'s match too.
+    // Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes
+    #[test]
+    fn every_kind_the_hub_accepts_from_a_node_requires_the_peer_role() {
+        // A frame whose field `number` holds an empty message, as protobuf encodes it: the key,
+        // the field number and the wire type 2 as a varint, and the length 0.
+        let frame = |number: u32| {
+            let mut bytes = Vec::new();
+            let mut key = (number << 3) | 2;
+            while key >= 0x80 {
+                bytes.push(u8::try_from(key & 0x7f).unwrap() | 0x80);
+                key >>= 7;
+            }
+            bytes.push(u8::try_from(key).unwrap());
+            bytes.push(0);
+            bytes
+        };
+        let every: Vec<Message> = (1..=2047)
+            .filter_map(|number| decode(&frame(number)).unwrap())
+            .collect();
+        // The twelve kinds of this build at least, one per field number.
+        assert!(every.len() >= 12, "{every:?}");
+        let mut accepted = 0;
+        for message in every {
+            match &message {
+                Message::Hello(_)
+                | Message::Welcome(_)
+                | Message::Refusal(_)
+                | Message::Ping(_)
+                | Message::ReadChanges(_)
+                | Message::Changes(_)
+                | Message::Assignment(_)
+                | Message::AssignmentTaken(_)
+                | Message::Call(_)
+                | Message::Answer(_)
+                | Message::ReadHealth(_)
+                | Message::HealthReport(_) => {}
+            }
+            if from_node(&message) {
+                accepted += 1;
+                assert!(
+                    holds(Roles::of(&[Role::Peer]), required_role(&message)),
+                    "{message:?}"
+                );
+            }
+        }
+        assert_eq!(accepted, 5);
+    }
 
     // The withheld objects are logged when they change, not on each recomputation of the
     // assignment, and again once they change back.

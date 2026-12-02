@@ -40,6 +40,11 @@ impl MetricQueue {
         self.lock().iter().cloned().collect()
     }
 
+    /// How many measurements the queue holds at most.
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     /// How many measurements are queued now.
     pub fn len(&self) -> usize {
         self.lock().len()

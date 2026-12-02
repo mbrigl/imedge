@@ -6,14 +6,12 @@
 [[special]]
 name = "measurements"
 writes = false
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
-note = "time series and graphs of a metric store: the Grafana endpoint of metrics and the reads rrd.*"
+note = "GET /api/v1/measurements and GET /api/v1/graphs: time series and graphs of a metric store, read on the edge node that stores them; the Grafana endpoint of metrics and the reads rrd.data and rrd.graph"
 
 [[special]]
 name = "node-calls"
 writes = true
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
-note = "typed actions to edge nodes that replace snmp.*, discovery jobs, and the actions on metric stores"
+note = "typed actions to edge nodes over the hub link that replace snmp.*, discovery jobs (/api/v1/discovery-jobs), and the actions on metric stores"
 
 [[table]]
 table = "datanode"
@@ -353,22 +351,19 @@ kind = "grafana"
 name = "devices"
 type = "target"
 operation = "list"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
-note = "with each target's system info, an inventory record; across tenants today, see [[across]]"
+note = "GET /api/v1/targets, with each target's system info as an inventory record; across tenants today, see [[across]]"
 
 [[call]]
 kind = "grafana"
 name = "snmp-interfaces"
 type = "inventory-record"
 filter = "target"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 note = "the interface configuration of one target"
 
 [[call]]
 kind = "grafana"
 name = "metrics"
 special = "measurements"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 
 [[call]]
 kind = "compat"
@@ -425,7 +420,6 @@ kind = "compat"
 name = "metrics.getStores"
 type = "node"
 operation = "get"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 note = "the state of a node's metric stores is a field of the node filled from the hub link"
 
 [[call]]
@@ -446,37 +440,39 @@ note = "an action on a metric store of an edge node"
 kind = "compat"
 name = "rrd.pending"
 special = "measurements"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
 
 [[call]]
 kind = "compat"
 name = "rrd.first"
 special = "measurements"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
 
 [[call]]
 kind = "compat"
 name = "rrd.last"
 special = "measurements"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
 
 [[call]]
 kind = "compat"
 name = "rrd.calculate"
 special = "measurements"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
 
 [[call]]
 kind = "compat"
 name = "rrd.data"
 special = "measurements"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 
 [[call]]
 kind = "compat"
 name = "rrd.graph"
 special = "measurements"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 
 [[call]]
 kind = "compat"
@@ -546,43 +542,40 @@ ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
 kind = "compat"
 name = "snmp.scanRanges"
 special = "node-calls"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 note = "a discovery job on its node"
 
 [[call]]
 kind = "compat"
 name = "snmp.getDiscoveryJobs"
 special = "node-calls"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 note = "a discovery job on its node"
 
 [[call]]
 kind = "compat"
 name = "snmp.getDiscoveryJobResults"
 special = "node-calls"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 note = "a discovery job on its node"
 
 [[call]]
 kind = "compat"
 name = "snmp.streamDiscoveryJobResults"
 special = "node-calls"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
+gap = "served without stream positions: GET /api/v1/discovery-jobs/{node}/{job} answers the job and all its candidates at once, at most the candidates a job keeps, and a client asks again for newer ones instead of reading on from a position"
+proposed = true
 note = "a discovery job on its node"
 
 [[call]]
 kind = "compat"
 name = "snmp.stopDiscoveryJob"
 special = "node-calls"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
 note = "a discovery job on its node"
 
 [[call]]
 kind = "compat"
 name = "snmp.deleteDiscoveryJobResults"
 special = "node-calls"
-ticket = "docs/plan/hub/09-calls-to-edge-nodes-and-rest-measurements.md"
-note = "a discovery job on its node"
+ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "a discovery job on its node; ticket 25 adds the typed action that drops a job"
 
 [[call]]
 kind = "compat"
