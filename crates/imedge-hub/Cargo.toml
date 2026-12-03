@@ -28,7 +28,12 @@ imedge-link.workspace = true
 # adapter of the hub's own metric store it writes into.
 imedge-adapter-icinga.workspace = true
 imedge-adapter-rrd.workspace = true
+# The export of the hub's measurements to ClickHouse
+# (DAT-icinga-measurements-optionally-to-clickhouse §4), which the hub alone wires.
+imedge-adapter-clickhouse.workspace = true
 clap.workspace = true
+# The flags of the open of a password file that follows no link (O_NOFOLLOW), from nix's libc.
+nix = { version = "0.31", default-features = false }
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true

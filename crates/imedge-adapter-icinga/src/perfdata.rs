@@ -54,7 +54,7 @@ pub fn size(data: &PerformanceData) -> usize {
     let values: usize = data
         .values
         .iter()
-        .map(|v| v.label.len() + std::mem::size_of::<PerformanceValue>())
+        .map(|v| v.label.len() + v.unit.len() + std::mem::size_of::<PerformanceValue>())
         .sum();
     std::mem::size_of::<PerformanceData>() + texts + values
 }
@@ -161,7 +161,7 @@ pub fn parse(
             label = rest.to_owned();
             current = None;
         }
-        let (number, kind) = value_of(&value)?;
+        let (number, kind, unit) = value_of(&value)?;
         let at = match current {
             Some(at) => at,
             None => {
@@ -191,12 +191,13 @@ pub fn parse(
             label,
             kind,
             value: number,
+            unit,
         };
         let values = &mut measured[at].values;
         match labels.get(&(at, new.label.clone())) {
             Some(held) => values[*held] = new,
             None => {
-                bytes += new.label.len() + std::mem::size_of::<PerformanceValue>();
+                bytes += new.label.len() + new.unit.len() + std::mem::size_of::<PerformanceValue>();
                 labels.insert((at, new.label.clone()), values.len());
                 values.push(new);
             }
@@ -313,10 +314,10 @@ fn check_multi(label: &str) -> Option<(&str, &str, &str)> {
     None
 }
 
-/// The number and the kind of a value: the first field of its `;`-separated text, as
+/// The number, the kind, and the unit of a value: the first field of its `;`-separated text, as
 /// `str_getcsv` with the quote `'` reads it, a number of the pattern
 /// `^(-?\d+(?:\.\d+)?(?:[eE]\+?\d{1,3})?)([a-zA-Z%°]+)?$`.
-fn value_of(text: &str) -> Result<(f64, MetricKind), String> {
+fn value_of(text: &str) -> Result<(f64, MetricKind, String), String> {
     let first = first_field(text);
     let invalid = || format!("'{first}' is no a valid PerfData value");
     let bytes = first.as_bytes();
@@ -368,7 +369,7 @@ fn value_of(text: &str) -> Result<(f64, MetricKind), String> {
     } else {
         MetricKind::Gauge
     };
-    Ok((value, kind))
+    Ok((value, kind, unit.to_owned()))
 }
 
 fn php_int_saturated(number: &str) -> f64 {
@@ -485,19 +486,20 @@ mod tests {
     fn values_are_numbers_with_a_unit_and_the_unit_c_counts() {
         assert_eq!(
             value_of("27.075ms;3000;5000").unwrap(),
-            (27.075, MetricKind::Gauge)
+            (27.075, MetricKind::Gauge, "ms".into())
         );
         assert_eq!(
             value_of("4636934887582c").unwrap(),
-            (4_636_934_887_582.0, MetricKind::Counter)
+            (4_636_934_887_582.0, MetricKind::Counter, "c".into())
         );
-        assert_eq!(value_of("1.5e1").unwrap(), (15.0, MetricKind::Gauge));
-        assert_eq!(value_of("-3.25").unwrap(), (-3.25, MetricKind::Gauge));
-        assert_eq!(value_of("21°C").unwrap(), (21.0, MetricKind::Gauge));
-        assert_eq!(value_of("'5';1").unwrap(), (5.0, MetricKind::Gauge));
+        let gauge = |value: f64, unit: &str| (value, MetricKind::Gauge, unit.to_owned());
+        assert_eq!(value_of("1.5e1").unwrap(), gauge(15.0, ""));
+        assert_eq!(value_of("-3.25").unwrap(), gauge(-3.25, ""));
+        assert_eq!(value_of("21°C").unwrap(), gauge(21.0, "°C"));
+        assert_eq!(value_of("'5';1").unwrap(), gauge(5.0, ""));
         assert_eq!(
             value_of("99999999999999999999").unwrap(),
-            (i64::MAX as f64, MetricKind::Gauge)
+            gauge(i64::MAX as f64, "")
         );
         for invalid in ["U", "1e-3", ".5", "5.", "1.2.3", "5 ms", "-", "", "ratio=1"] {
             assert!(value_of(invalid).is_err(), "{invalid}");

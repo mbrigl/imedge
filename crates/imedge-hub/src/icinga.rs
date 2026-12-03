@@ -3,36 +3,47 @@
 //! event stream of the Icinga API that write into it, and the records of its files with their
 //! tenant in the central inventory (API-versioned-rest-management §14). The store reports its
 //! files to no change stream, so that no measurement of it reaches a link
-//! (DAT-metrics-local-sensor-value-travels).
+//! (DAT-metrics-local-sensor-value-travels). Where `[icinga.clickhouse]` is set, the ingest hands
+//! what the store took to the export to ClickHouse as well, which sends it on a thread of its own
+//! (DAT-icinga-measurements-optionally-to-clickhouse); without it, the hub opens no connection to
+//! ClickHouse.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
+use imedge_adapter_clickhouse::ClickHouse;
 use imedge_adapter_icinga::api::{ApiSettings, IcingaApi, StreamReceiver};
 use imedge_adapter_icinga::spool::Spool;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, Settings};
 use imedge_adapter_sqlite::SqliteInventory;
+use imedge_app::export::{Export, ExportSettings};
 use imedge_app::management::MetricStoreInfo;
 use imedge_app::performance::PerformanceIngest;
 
 use crate::composition::HubError;
-use crate::config::{HubConfig, IcingaApiSection};
+use crate::config::{ClickHouseSection, HubConfig, IcingaApiSection};
 
-/// The running Icinga ingest: its store, and the threads of its receivers.
+/// The running Icinga ingest: its store, the threads of its receivers, and the export with its
+/// thread where one is set.
 pub struct Icinga {
     pub stores: Arc<RrdMetricStores>,
     stop: Arc<AtomicBool>,
     receivers: Vec<JoinHandle<()>>,
+    export: Option<(Arc<Export>, JoinHandle<()>)>,
 }
 
 impl Icinga {
-    /// Stops the receivers, waits for them, and stops the store's rrdcached.
+    /// Stops the receivers, waits for them, stops the export, and stops the store's rrdcached.
     pub fn stop(self) {
         self.stop.store(true, Ordering::Relaxed);
         for receiver in self.receivers {
             let _ = receiver.join();
+        }
+        if let Some((export, sending)) = self.export {
+            export.stop();
+            let _ = sending.join();
         }
         self.stores.stop();
     }
@@ -70,11 +81,21 @@ pub fn start(
             timezone: section.timezone.clone(),
         },
     };
-    // The API's settings are read before the store starts its rrdcached.
+    // The client of the API and the export are built before the store starts its rrdcached and
+    // before any thread starts, so that a refusal of either leaves nothing running.
     let api = section
         .api
         .as_ref()
-        .map(|api| api_settings(api, state))
+        .map(|api| {
+            let settings = api_settings(api, state)?;
+            let client = IcingaApi::new(&settings).map_err(|e| failed("the Icinga API", &e))?;
+            Ok::<_, HubError>((settings.url, client, api.queue.clone()))
+        })
+        .transpose()?;
+    let export = section
+        .clickhouse
+        .as_ref()
+        .map(|clickhouse| export(clickhouse, config.node.uuid, state))
         .transpose()?;
     let stores = Arc::new(
         RrdMetricStores::open(vec![info], None, &settings)
@@ -82,12 +103,19 @@ pub fn start(
     );
     let store = stores.stores()[0].clone();
     let ingest = match PerformanceIngest::new(store, inventory, section.files_at_most) {
-        Ok(ingest) => Arc::new(ingest),
+        Ok(ingest) => match &export {
+            Some(export) => Arc::new(ingest.with_export(export.clone())),
+            None => Arc::new(ingest),
+        },
         Err(e) => {
             stores.stop();
             return Err(failed("cannot read the records of the metric store", &e));
         }
     };
+    let export = export.map(|export| {
+        let sending = export.clone();
+        (export, std::thread::spawn(move || sending.run()))
+    });
     let stop = Arc::new(AtomicBool::new(false));
     let mut receivers = Vec::new();
     if let Some(spool) = &section.spool_directory {
@@ -99,14 +127,10 @@ pub fn start(
         );
         receivers.push(std::thread::spawn(move || receiver.run(&stopping)));
     }
-    if let (Some(settings), Some(section)) = (api, &section.api) {
-        let client = IcingaApi::new(&settings).map_err(|e| failed("the Icinga API", &e))?;
-        let receiver = StreamReceiver::new(client, section.queue.clone(), ingest);
+    if let Some((url, client, queue)) = api {
+        let receiver = StreamReceiver::new(client, queue, ingest);
         let stopping = stop.clone();
-        eprintln!(
-            "imedge-hub: the Icinga ingest follows the event stream of {}",
-            settings.url
-        );
+        eprintln!("imedge-hub: the Icinga ingest follows the event stream of {url}");
         receivers.push(std::thread::spawn(
             move || match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -121,28 +145,139 @@ pub fn start(
         stores,
         stop,
         receivers,
+        export,
     }))
+}
+
+/// The export of the section `[icinga.clickhouse]`: the password from its file, which must be
+/// the hub's user's and closed to everyone else (§6), and the CA from its file. It opens no
+/// connection: its first batch does.
+fn export(
+    section: &ClickHouseSection,
+    hub: uuid::Uuid,
+    state: &Path,
+) -> Result<Arc<Export>, HubError> {
+    let refused = |reason: String| HubError::Icinga(format!("[icinga.clickhouse] {reason}"));
+    let password = read_secret(&section.password_file, state, password_refusal).map_err(refused)?;
+    let ca = section
+        .ca
+        .as_ref()
+        .map(|ca| {
+            std::fs::read(ca).map_err(|e| refused(format!("cannot read {}: {e}", ca.display())))
+        })
+        .transpose()?;
+    let settings = imedge_adapter_clickhouse::Settings {
+        url: section.url.clone(),
+        database: section.database.clone(),
+        table: section.table.clone(),
+        user: section.user.clone(),
+        password: password.trim_end_matches(['\r', '\n']).to_owned(),
+        ca,
+    };
+    let clickhouse = ClickHouse::new(&settings).map_err(refused)?;
+    // The log names neither the user nor the password (§6).
+    eprintln!(
+        "imedge-hub: the Icinga ingest exports its measurements to ClickHouse at {} into {}.{}",
+        section.url, section.database, section.table
+    );
+    Ok(Arc::new(Export::new(
+        Arc::new(clickhouse),
+        hub,
+        ExportSettings {
+            rows_per_batch: section.batch_rows,
+            queue_batches: section.queue_batches,
+            ..ExportSettings::default()
+        },
+    )))
+}
+
+/// Why the password file of the export of mode `mode` and owner `owner` is refused, where the
+/// hub runs as `user`: it must belong to the hub's user and be closed to its group and to others
+/// (DAT-icinga-measurements-optionally-to-clickhouse §6).
+fn password_refusal(mode: u32, owner: u32, user: u32) -> Option<String> {
+    let mode = mode & 0o7777;
+    if owner != user {
+        return Some(format!(
+            "belongs to the user {owner}, not to the hub's user {user}; it must be the hub's, of \
+             mode 0600 or 0400"
+        ));
+    }
+    if mode & 0o077 != 0 {
+        return Some(format!(
+            "is open to its group or to others (mode {mode:04o}); it must be of mode 0600 or 0400"
+        ));
+    }
+    None
+}
+
+/// The most bytes a password file may hold.
+const SECRET_AT_MOST: u64 = 64 * 1024;
+
+/// The text of the password file `file`. The hub opens it once, following no link in its place,
+/// and takes the owner and the mode from the open file, so that no file put in its place between
+/// the check and the read is read. It refuses a file that is no regular file, one larger than
+/// [`SECRET_AT_MOST`], and one whose mode and owner `refusal` refuses for the hub's user, the
+/// owner of the state directory `state`.
+fn read_secret(
+    file: &Path,
+    state: &Path,
+    refusal: fn(u32, u32, u32) -> Option<String>,
+) -> Result<String, String> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let hub = std::fs::metadata(state)
+        .map_err(|e| format!("cannot read {}: {e}", state.display()))?
+        .uid();
+    let cannot = |e: std::io::Error| match e.raw_os_error() {
+        Some(nix::libc::ELOOP) => format!(
+            "the password file {} is a symbolic link; it must be a file of its own",
+            file.display()
+        ),
+        _ => format!("cannot read {}: {e}", file.display()),
+    };
+    let mut open = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
+        .open(file)
+        .map_err(cannot)?;
+    let metadata = open.metadata().map_err(cannot)?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "the password file {} is no regular file",
+            file.display()
+        ));
+    }
+    if metadata.len() > SECRET_AT_MOST {
+        return Err(format!(
+            "the password file {} holds more than {SECRET_AT_MOST} bytes",
+            file.display()
+        ));
+    }
+    if let Some(reason) = refusal(metadata.mode(), metadata.uid(), hub) {
+        return Err(format!("the password file {} {reason}", file.display()));
+    }
+    let mut text = String::new();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "bounded by Read::take to SECRET_AT_MOST"
+    )]
+    (&mut open)
+        .take(SECRET_AT_MOST)
+        .read_to_string(&mut text)
+        .map_err(cannot)?;
+    Ok(text)
 }
 
 /// The settings of the API from its section: the password from its file, which must be the
 /// hub's user's as a key of the REST interface must be, and the CA from its file.
 fn api_settings(section: &IcingaApiSection, state: &Path) -> Result<ApiSettings, HubError> {
-    use std::os::unix::fs::MetadataExt;
     let refused = |reason: String| HubError::Icinga(reason);
-    let file = &section.password_file;
-    let metadata = std::fs::metadata(file)
-        .map_err(|e| refused(format!("cannot read {}: {e}", file.display())))?;
-    let hub = std::fs::metadata(state)
-        .map_err(|e| refused(format!("cannot read {}: {e}", state.display())))?
-        .uid();
-    if let Some(reason) = crate::composition::key_refusal(metadata.mode(), metadata.uid(), hub) {
-        return Err(refused(format!(
-            "the password file {} {reason}",
-            file.display()
-        )));
-    }
-    let password = std::fs::read_to_string(file)
-        .map_err(|e| refused(format!("cannot read {}: {e}", file.display())))?;
+    let password = read_secret(
+        &section.password_file,
+        state,
+        crate::composition::key_refusal,
+    )
+    .map_err(refused)?;
     let ca = std::fs::read(&section.ca)
         .map_err(|e| refused(format!("cannot read {}: {e}", section.ca.display())))?;
     Ok(ApiSettings {
@@ -151,4 +286,61 @@ fn api_settings(section: &IcingaApiSection, state: &Path) -> Result<ApiSettings,
         password: password.trim_end_matches(['\r', '\n']).to_owned(),
         ca,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{password_refusal, read_secret};
+
+    // The review of ticket 11 of the hub: a password file is opened once, without following a
+    // link, and checked on the open file; a link in its place or a directory is refused, and the
+    // owner and mode are the open file's.
+    // Verifies: DAT-icinga-measurements-optionally-to-clickhouse
+    #[test]
+    fn a_password_file_is_read_from_the_file_checked_and_never_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("imedge-hub-secret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("password");
+        std::fs::write(&file, "secret\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            read_secret(&file, &dir, password_refusal).unwrap(),
+            "secret\n"
+        );
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let reason = read_secret(&link, &dir, password_refusal).unwrap_err();
+        assert!(reason.contains("symbolic link"), "{reason}");
+        let reason = read_secret(&dir, &dir, password_refusal).unwrap_err();
+        assert!(reason.contains("no regular file"), "{reason}");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let reason = read_secret(&file, &dir, password_refusal).unwrap_err();
+        assert!(reason.contains("open to its group"), "{reason}");
+        assert!(!reason.contains("secret\n"), "{reason}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // §6: the password file of the export belongs to the hub's user, of mode 0600 or 0400; one of
+    // another user, root among them, or open to its group or to others is refused.
+    // Verifies: DAT-icinga-measurements-optionally-to-clickhouse
+    #[test]
+    fn the_password_file_of_the_export_is_the_hubs_users_alone() {
+        let hub = 990;
+        for mode in [0o100_600, 0o100_400, 0o600] {
+            assert_eq!(password_refusal(mode, hub, hub), None, "{mode:o}");
+        }
+        for mode in [0o640, 0o604, 0o660, 0o644, 0o610, 0o601] {
+            let reason = password_refusal(mode, hub, hub).unwrap();
+            assert!(
+                reason.contains("open to its group or to others"),
+                "{reason}"
+            );
+        }
+        for owner in [0, 1000] {
+            let reason = password_refusal(0o600, owner, hub).unwrap();
+            assert!(reason.contains("not to the hub's user"), "{reason}");
+        }
+    }
 }

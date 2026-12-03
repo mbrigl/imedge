@@ -744,3 +744,36 @@ fn a_hub_link_crate_on_the_php_mesh_or_wired_by_the_other_role_is_found() {
         ["\"0-0\"", "StreamId"]
     );
 }
+
+/// The adapter of the export to ClickHouse, which the composition crate of the hub alone wires
+/// (DAT-icinga-measurements-optionally-to-clickhouse §4).
+const CLICKHOUSE_ADAPTER: &str = "imedge-adapter-clickhouse";
+
+/// Every crate besides the hub's composition crate that depends on the adapter of the export.
+fn clickhouse_violations(graph: &Graph) -> Vec<String> {
+    let mut found: Vec<String> = graph
+        .deps
+        .iter()
+        .filter(|(user, deps)| deps.contains(CLICKHOUSE_ADAPTER) && user.as_str() != "imedge-hub")
+        .map(|(user, _)| format!("{user} wires {CLICKHOUSE_ADAPTER}, which imedge-hub alone wires"))
+        .collect();
+    found.sort();
+    found
+}
+
+// Verifies: DAT-icinga-measurements-optionally-to-clickhouse, ARC-roles-by-composition
+#[test]
+fn only_the_hub_wires_the_export_to_clickhouse() {
+    let graph = graph(&metadata());
+    assert!(
+        graph.deps["imedge-hub"].contains(CLICKHOUSE_ADAPTER),
+        "the hub wires the export"
+    );
+    assert_eq!(clickhouse_violations(&graph), Vec::<String>::new());
+    assert!(!closure(&graph, "imedge-node").contains(CLICKHOUSE_ADAPTER));
+    let crossed = with_dependency("imedge-node", CLICKHOUSE_ADAPTER);
+    assert_eq!(
+        clickhouse_violations(&crossed),
+        ["imedge-node wires imedge-adapter-clickhouse, which imedge-hub alone wires"]
+    );
+}

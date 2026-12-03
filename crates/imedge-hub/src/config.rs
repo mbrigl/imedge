@@ -73,6 +73,57 @@ pub struct IcingaSection {
     /// The event stream of the Icinga API; none follows no stream.
     #[serde(default)]
     pub api: Option<IcingaApiSection>,
+    /// The export of the measurements to ClickHouse; none exports nothing and opens no
+    /// connection to ClickHouse (DAT-icinga-measurements-optionally-to-clickhouse §2).
+    #[serde(default)]
+    pub clickhouse: Option<ClickHouseSection>,
+}
+
+/// The export of the measurements of the hub's metric store to ClickHouse
+/// (DAT-icinga-measurements-optionally-to-clickhouse).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClickHouseSection {
+    /// The HTTP interface of ClickHouse: an `https` URL, or an `http` URL whose host is an
+    /// address of the loopback, such as `https://clickhouse.example.com:8443`.
+    pub url: String,
+    /// The database of the table; `imedge` by default.
+    #[serde(default = "default_clickhouse_database")]
+    pub database: String,
+    /// The table the operator created from the reference DDL; `measurements` by default.
+    #[serde(default = "default_clickhouse_table")]
+    pub table: String,
+    /// The ClickHouse user of the export, which may insert into the table alone.
+    pub user: String,
+    /// The file of the user's password: the hub's user's, of mode 0600 or 0400.
+    pub password_file: PathBuf,
+    /// The certificates of the CA of ClickHouse, a PEM document; the system's trust store where
+    /// none.
+    #[serde(default)]
+    pub ca: Option<PathBuf>,
+    /// The most measurements of one batch.
+    #[serde(default = "default_batch_rows")]
+    pub batch_rows: usize,
+    /// The most batches the queue holds while ClickHouse cannot take them; past it, the export
+    /// drops the oldest.
+    #[serde(default = "default_queue_batches")]
+    pub queue_batches: usize,
+}
+
+fn default_clickhouse_database() -> String {
+    "imedge".into()
+}
+
+fn default_clickhouse_table() -> String {
+    "measurements".into()
+}
+
+fn default_batch_rows() -> usize {
+    imedge_app::export::ExportSettings::default().rows_per_batch
+}
+
+fn default_queue_batches() -> usize {
+    imedge_app::export::ExportSettings::default().queue_batches
 }
 
 /// The Icinga API whose event stream the hub follows.
@@ -128,6 +179,29 @@ impl IcingaSection {
     pub fn store_uuid(&self, hub: Uuid) -> Uuid {
         self.store_uuid
             .unwrap_or_else(|| imedge_domain::uuid_v5(&hub, b"icinga-performance-data"))
+    }
+}
+
+impl ClickHouseSection {
+    /// Refuses a URL the export may not send to, a name that is no plain name, and a batch or a
+    /// queue of none.
+    fn check(&self, path: PathBuf) -> Result<(), ConfigError> {
+        if let Err(reason) = imedge_adapter_clickhouse::check_url(&self.url) {
+            return Err(ConfigError::ClickHouseUrl { path, reason });
+        }
+        for (setting, name) in [("database", &self.database), ("table", &self.table)] {
+            if !imedge_adapter_clickhouse::check_name(name) {
+                return Err(ConfigError::ClickHouseName {
+                    path,
+                    setting,
+                    name: name.clone(),
+                });
+            }
+        }
+        if self.batch_rows == 0 || self.queue_batches == 0 {
+            return Err(ConfigError::ClickHouseNoBatch { path });
+        }
+        Ok(())
     }
 }
 
@@ -260,6 +334,21 @@ pub enum ConfigError {
     IcingaPlain { path: PathBuf, url: String },
     #[error("{path}: [icinga] files_at_most must be at least 1")]
     IcingaNoFiles { path: PathBuf },
+    #[error(
+        "{path}: [icinga.clickhouse] url: {reason} \
+         (DAT-icinga-measurements-optionally-to-clickhouse §5)"
+    )]
+    ClickHouseUrl { path: PathBuf, reason: String },
+    #[error(
+        "{path}: [icinga.clickhouse] {setting} = \"{name}\" is no name of letters, digits, and _"
+    )]
+    ClickHouseName {
+        path: PathBuf,
+        setting: &'static str,
+        name: String,
+    },
+    #[error("{path}: [icinga.clickhouse] batch_rows and queue_batches must be at least 1")]
+    ClickHouseNoBatch { path: PathBuf },
 }
 
 impl HubConfig {
@@ -306,6 +395,9 @@ impl HubConfig {
                     path,
                     url: api.url.clone(),
                 });
+            }
+            if let Some(clickhouse) = &icinga.clickhouse {
+                clickhouse.check(path)?;
             }
         }
         Ok(config)
@@ -511,5 +603,71 @@ role = "ROLE"
             matches!(refused, ConfigError::IcingaNoFiles { .. }),
             "{refused:?}"
         );
+    }
+
+    fn with_clickhouse(section: &str) -> Result<HubConfig, ConfigError> {
+        let text = format!(
+            "{}[icinga]\n[icinga.clickhouse]\n{section}",
+            MINIMAL.replace("ROLE", "hub")
+        );
+        HubConfig::parse(&text, Path::new("hub.toml"))
+    }
+
+    // The export is off without its section (§2); with it, its URL is https, or plain http to an
+    // address of the loopback alone (§5), and names no credential (§6); a name is plain.
+    // Verifies: DAT-icinga-measurements-optionally-to-clickhouse
+    #[test]
+    fn the_export_to_clickhouse_reads_its_section_and_refuses_plain_http_beyond_the_loopback() {
+        let text = format!("{}[icinga]\n", MINIMAL.replace("ROLE", "hub"));
+        let off = HubConfig::parse(&text, Path::new("hub.toml")).unwrap();
+        assert!(off.icinga.unwrap().clickhouse.is_none());
+        let credentials = "user = \"imedge_export\"\n\
+                           password_file = \"/etc/imedge-hub/clickhouse.password\"\n";
+        let section = |url: &str| format!("url = \"{url}\"\n{credentials}");
+        let on = with_clickhouse(&section("https://clickhouse.example.com:8443")).unwrap();
+        let clickhouse = on.icinga.unwrap().clickhouse.unwrap();
+        assert_eq!(
+            (clickhouse.database.as_str(), clickhouse.table.as_str()),
+            ("imedge", "measurements")
+        );
+        assert_eq!(clickhouse.ca, None);
+        assert_eq!(
+            (clickhouse.batch_rows, clickhouse.queue_batches),
+            (10_000, 100)
+        );
+        for loopback in ["http://127.0.0.1:8123", "http://[::1]:8123"] {
+            assert!(with_clickhouse(&section(loopback)).is_ok(), "{loopback}");
+        }
+        for refused in [
+            "http://clickhouse.example.com:8123",
+            "http://192.0.2.10:8123",
+            "https://imedge_export:secret@clickhouse.example.com:8443",
+        ] {
+            let error = with_clickhouse(&section(refused)).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::ClickHouseUrl { .. }),
+                "{error:?}"
+            );
+            assert!(!error.to_string().contains("secret"), "{error}");
+        }
+        let named = format!(
+            "{}table = \"measurements; DROP TABLE x\"\n",
+            section("https://clickhouse.example.com:8443")
+        );
+        assert!(matches!(
+            with_clickhouse(&named).unwrap_err(),
+            ConfigError::ClickHouseName {
+                setting: "table",
+                ..
+            }
+        ));
+        let none = format!(
+            "{}queue_batches = 0\n",
+            section("https://clickhouse.example.com:8443")
+        );
+        assert!(matches!(
+            with_clickhouse(&none).unwrap_err(),
+            ConfigError::ClickHouseNoBatch { .. }
+        ));
     }
 }

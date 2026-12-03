@@ -188,14 +188,27 @@ golden path and the test pattern an agent copies from are named here.
   the hub's own metric store, and records each file's tenant at the receivers' first write to it
   through the port `PerformanceFiles` (see *Tenant of a file of Icinga performance data* below);
   it hands the store the files of its records the receivers have not written yet, such as those
-  an import of the PHP hub records, so their next values go into them. `identities.rs` holds the
-  UUIDs of the targets, which the inventory, the RRD file records, and the change stream share as
-  they change while the node runs; a target without one is named by a UUID derived from its
-  address, whose records reach no hub. `targets.rs` holds `KnownTargets`, the targets and
-  credentials a node is handed, the credentials in memory alone (Q-4); a target handed its own
-  UUID loses the records of its derived one (`StateStore::forget_target`). It also holds the
-  allowed networks (`KnownTargets::allowing`): a target outside them is held but left out of
-  `with_credentials`, which every poll and every plan reads, and `untold_outside` names each such
+  an import of the PHP hub records, so their next values go into them. The store reports the
+  values it took of each batch; a value it refused, such as one not newer than the last of its
+  file or one of a new instance once it holds its bound of files, is not among them. With an
+  export set (`with_export`), the ingest hands those values alone to `export.rs` once the store
+  wrote them, and nothing of a batch whose write failed: `Export` queues
+  its measurements in memory and returns, seals batches of `rows_per_batch` measurements or 4 MiB,
+  or what waited five seconds, each with a deduplication token of its own, and holds at most
+  `queue_batches` batches and 64 MiB besides the one being sent; a batch past a bound drops the
+  oldest, which it counts and logs. Its loop sends the oldest batch through the port
+  `MeasurementExport`, sends it again with the same token while ClickHouse is unreachable or
+  answers 5xx, after a pause of one to 60 seconds that doubles, logging the outage once, and drops
+  and logs a batch ClickHouse refuses with 4xx. A measurement of more than 4 KiB of texts or of no
+  finite value is counted and not exported. The export follows
+  [DAT-icinga-measurements-optionally-to-clickhouse](adr/DAT-icinga-measurements-optionally-to-clickhouse.md).
+  `identities.rs` holds the UUIDs of the targets, which the inventory, the RRD file records, and
+  the change stream share as they change while the node runs; a target without one is named by a
+  UUID derived from its address, whose records reach no hub. `targets.rs` holds `KnownTargets`,
+  the targets and credentials a node is handed, the credentials in memory alone (Q-4); a target
+  handed its own UUID loses the records of its derived one (`StateStore::forget_target`). It also
+  holds the allowed networks (`KnownTargets::allowing`): a target outside them is held but left out
+  of `with_credentials`, which every poll and every plan reads, and `untold_outside` names each such
   target once for the log. `Plans` plans each
   target once, again after a minute where it did not answer, pins its variants in the state store
   (`pin_variants`), polls the health scenario on every target, and reads its SNMP contexts from its
@@ -337,6 +350,18 @@ golden path and the test pattern an agent copies from are named here.
   Its tests run against rrdcached and rrdtool, which CI installs, and fail in CI without them;
   `tests/php_parity.rs` compares its files with those the PHP node wrote from the same
   measurements, recorded by `bench/rrd_golden.py`.
+- **`imedge-adapter-clickhouse`** — the export of the hub's measurements to ClickHouse
+  ([DAT-icinga-measurements-optionally-to-clickhouse](adr/DAT-icinga-measurements-optionally-to-clickhouse.md)),
+  which the hub alone wires. `ClickHouse` is the port `MeasurementExport`: it posts each batch as
+  one `INSERT INTO <database>.<table> FORMAT JSONEachRow` with its `insert_deduplication_token`
+  to the HTTP interface, one line of JSON per measurement in the columns of the table below,
+  through `reqwest` on rustls with `ring`, on a runtime of its own. It speaks HTTPS, trusting the
+  configured CA or the system's trust store (`rustls-native-certs`), and plain HTTP only to an
+  address of the loopback; a URL with a user, a password, a query, or a fragment is refused. The
+  user and the password travel in `X-ClickHouse-User` and `X-ClickHouse-Key` alone, and every
+  message replaces them where an answer repeats them. It reads 1 KiB of an answer at most and
+  waits 10 seconds for a connection and 60 for an answer. Its tests run it against a test double
+  of the HTTP interface, plain and over TLS.
 - **`imedge-adapter-icinga`** — the Icinga ingest of the hub
   ([ARC-roles-by-composition §2](adr/ARC-roles-by-composition.md)), which the hub alone wires.
   `perfdata.rs` reads a line of the performance data spool and the performance data of a check
@@ -907,11 +932,20 @@ golden path and the test pattern an agent copies from are named here.
   derived from the hub's, with a bound of files (`files_at_most`, 100,000 by default), and starts
   the spool receiver on `spool_directory` and, where `[icinga.api]` names the API's `url`, `user`,
   `password_file`, and `ca`, the receiver of its event stream, each on a thread of its own; the
-  password file must be the hub's user's as the REST key must be. An installation is expected to
-  give the hub one source of a check's performance data, the spool or the event stream: with both,
-  each check result arrives twice, the RRD file refuses the second as not newer and counts it as
-  rejected, and a file the stream creates first carries no check command in its tags, since the
-  stream's events name none. The REST interface then reads
+  password file must be the hub's user's as the REST key must be, and unlike the REST key it must
+  be a regular file of at most 64 KiB, opened without following a link. An installation is
+  expected to give the hub one source of a check's performance data, the spool or the event
+  stream: with both, each check result arrives twice, the RRD file refuses the second as not
+  newer and counts it as rejected, and a file the stream creates first carries no check command
+  in its tags, since the stream's events name none. Where `[icinga.clickhouse]` names a `url`, a
+  `user`, and a `password_file`, with `database`, `table`, `ca`, `batch_rows`, and `queue_batches`
+  optional, the ingest exports the values the store took to ClickHouse on a thread of its own, so a
+  check result that arrives twice reaches ClickHouse once; the password file
+  must be the hub's user's and of mode 0600 or 0400, and the configuration refuses plain HTTP
+  beyond the loopback. Without the section, the hub opens no connection to ClickHouse;
+  `tests/clickhouse.rs` runs the hub as a process against a test double of ClickHouse, and
+  `tests/clickhouse_server.rs` against the program `clickhouse`, ignored everywhere, CI included,
+  since neither has it. The REST interface then reads
   that store through `WithOwnStores`, which answers a read of series or graphs that names the hub
   from the store and passes every other call to the `Links`; `tests/icinga.rs` runs it as a
   process with a spool and a peer on the hub link.
@@ -1168,6 +1202,39 @@ records it, and records no tenant where the target is gone by then.
 A deleted tenant's files become no one's for good: neither a later write nor the import gives
 them a tenant again. The special operation of measurements reaches a file by its recorded tenant
 alone.
+
+## The table of the ClickHouse export
+
+The operator creates the table of the export before setting `[icinga.clickhouse]`; the hub issues
+no DDL
+([DAT-icinga-measurements-optionally-to-clickhouse §8](adr/DAT-icinga-measurements-optionally-to-clickhouse.md)).
+The reference DDL, with the default names of the hub's configuration:
+
+```sql
+CREATE TABLE imedge.measurements
+(
+    time DateTime64(3, 'UTC'),
+    hub UUID,
+    host String,
+    service String,
+    metric String,
+    value Float64,
+    unit LowCardinality(String)
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(time)
+ORDER BY (host, service, metric, time)
+SETTINGS non_replicated_deduplication_window = 1000;
+```
+
+A row is one measurement: its time, the node UUID of the hub, the Icinga host and service (empty
+for a host check), the label of the performance data, its value, and its unit (empty where it
+has none). The deduplication window turns a batch the export sends again, under its token, into
+one insert. The operator grants the user of the export the right to insert into the table and
+nothing else, such as with `GRANT INSERT ON imedge.measurements TO imedge_export`, and sets the
+retention and the replication of the table in ClickHouse. The table has no tenant column and
+holds the measurements of every tenant's hosts, so the operator grants the right to read it only
+to those who may see all of them.
 
 ## How it runs
 

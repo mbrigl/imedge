@@ -95,14 +95,14 @@ RELEASE_BINARIES=(imedge-node:imedge imedge-hub:imedge-hub
 # role wires: the collectors, the state store, the peer link to the PHP hub, and the edge's side
 # of the hub link of an edge node (§1), and those of the hub: the central inventory in SQLite, the
 # admin socket, the hub's side of the hub link (API-hub-node-protocol §11), the REST interface
-# (API-versioned-rest-management), and the Icinga ingest. Each adapter joins its list with the
-# ticket that makes it.
+# (API-versioned-rest-management), the Icinga ingest, and its export to ClickHouse. Each adapter
+# joins its list with the ticket that makes it.
 EDGE_CRATE=imedge-node
 HUB_CRATE=imedge-hub
 EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp
   imedge-adapter-store imedge-adapter-php-hub imedge-adapter-hub-link)
 HUB_ONLY_ADAPTERS=(imedge-adapter-sqlite imedge-adapter-admin imedge-adapter-node-link
-  imedge-adapter-rest imedge-adapter-icinga)
+  imedge-adapter-rest imedge-adapter-icinga imedge-adapter-clickhouse)
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key

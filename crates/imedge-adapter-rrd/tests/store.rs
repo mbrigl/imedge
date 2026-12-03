@@ -755,3 +755,106 @@ fn refuses_what_is_no_series(
         );
     }
 }
+
+fn check(
+    host: &str,
+    seconds: u64,
+    values: &[(&str, f64)],
+) -> imedge_app::performance::PerformanceData {
+    imedge_app::performance::PerformanceData {
+        host: host.into(),
+        service: Some("ping".into()),
+        instance: None,
+        check_command: Some("ping4".into()),
+        timestamp: seconds,
+        values: values
+            .iter()
+            .map(|(label, value)| imedge_app::performance::PerformanceValue {
+                label: (*label).into(),
+                kind: MetricKind::Gauge,
+                value: *value,
+                unit: "ms".into(),
+            })
+            .collect(),
+    }
+}
+
+// The review of ticket 11 of the hub: the store reports the values it took, so that the export
+// carries no other (DAT-icinga-measurements-optionally-to-clickhouse §1). rrdcached refuses a
+// value not newer than the last of its file; the store refuses a new instance once it holds
+// `files_at_most` files, and a label its file holds no data source for.
+// Verifies: DAT-icinga-measurements-optionally-to-clickhouse
+#[test]
+fn the_store_reports_the_values_it_took_and_none_it_refused() {
+    use imedge_app::performance::PerformanceStore;
+    if !available() {
+        return;
+    }
+    let dir = directory("taken");
+    let stores = open(&dir);
+    let store = &stores.stores()[0];
+    let first =
+        PerformanceStore::write(&**store, &[check("web01", T + 1, &[("rta", 1.0)])], 1).unwrap();
+    assert_eq!(first.taken, vec![check("web01", T + 1, &[("rta", 1.0)])]);
+    let second = PerformanceStore::write(
+        &**store,
+        &[
+            check("web01", T + 1, &[("rta", 2.0)]),
+            check("web01", T + 2, &[("rta", 3.0), ("new", 5.0)]),
+            check("web02", T + 2, &[("rta", 4.0)]),
+        ],
+        1,
+    )
+    .unwrap();
+    assert_eq!(second.taken, vec![check("web01", T + 2, &[("rta", 3.0)])]);
+    assert_eq!(second.files.len(), 1);
+    assert_eq!(second.files[0].host, "web01");
+    assert_eq!(
+        store
+            .counters
+            .rejected
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+    assert_eq!(files(&dir).len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A file starts before its first measurement, also where that measurement is on the full hour:
+// rrdcached refuses an update at the start of a file as not newer, so a start on the
+// measurement's hour itself would lose it. Found by the export tests of ticket 11 of the hub,
+// which failed when run in the first minute of an hour.
+// Verifies: API-mixed-operation-compatible
+#[test]
+fn a_first_measurement_on_the_full_hour_is_written() {
+    if !available() {
+        return;
+    }
+    let hour = 1_795_291_200;
+    assert_eq!(hour % 3600, 0);
+    let dir = directory("hour");
+    let stores = open(&dir);
+    stores
+        .write(&[measurement(
+            "cpu",
+            None,
+            "load",
+            MetricKind::Gauge,
+            hour,
+            1.0,
+        )])
+        .unwrap();
+    let store = &stores.stores()[0];
+    assert_eq!(
+        store
+            .counters
+            .rejected
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    let file = files(&dir).remove(0);
+    stores.flush(STORE, &file).unwrap();
+    let info = rrdtool(&dir, &["info", &file]);
+    assert!(info.contains("last_update = 1795291200"), "{info}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

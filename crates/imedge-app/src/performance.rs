@@ -33,6 +33,7 @@ use imedge_domain::MetricKind;
 use imedge_domain::metric_file::MetricFile;
 use uuid::Uuid;
 
+use crate::export::Export;
 use crate::sync::lock;
 
 /// The namespace of the subject of a host whose name is no UUID: its subject is the UUID of
@@ -51,12 +52,14 @@ pub const OWN_METRIC_FILE: &str = "own-metric-file";
 /// written, so that no outside party makes the hub create a file of unbounded size.
 pub const VALUES_AT_MOST: usize = 256;
 
-/// One value of a check result: its label, whether it counts, and the value.
+/// One value of a check result: its label, whether it counts, the value, and its unit, empty
+/// where it has none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PerformanceValue {
     pub label: String,
     pub kind: MetricKind,
     pub value: f64,
+    pub unit: String,
 }
 
 /// The values of one measured instance of a check at one time: the host, the service (none for
@@ -104,6 +107,16 @@ pub struct WrittenFile {
     pub host: String,
 }
 
+/// What the store did with a batch of performance data.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Stored {
+    /// Each file the store sent an update to, once.
+    pub files: Vec<WrittenFile>,
+    /// The values the store took, one item per measured instance and time; a value it refused
+    /// is not among them.
+    pub taken: Vec<PerformanceData>,
+}
+
 /// A file of the hub's store that the receivers have not written yet, such as one the PHP hub
 /// created, as its record holds it: the subject of its host, its service (none for a host
 /// check), its instance, its tags as JSON text, and its data sources in the order of the file,
@@ -126,13 +139,14 @@ pub trait PerformanceStore: Send + Sync {
 
     /// Writes the values, one update per measured instance and time, and creates the file of a
     /// new instance while the store holds fewer than `files_at_most` files. Returns each file it
-    /// wrote into, once. A value the store cannot take, such as one older than the last of its
-    /// file, is counted by the store and does not fail the batch.
+    /// sent an update to, once, and the values it took. A value the store cannot take, such as
+    /// one not newer than the last of its file, one of a new instance once the store holds
+    /// `files_at_most` files, or one of a label its file holds no data source for, is counted
+    /// by the store, is not among the values taken, and does not fail the batch.
     ///
     /// # Errors
     /// When the batch as a whole was not written.
-    fn write(&self, data: &[PerformanceData], files_at_most: usize)
-    -> io::Result<Vec<WrittenFile>>;
+    fn write(&self, data: &[PerformanceData], files_at_most: usize) -> io::Result<Stored>;
 
     /// The file `file` with the facts the store gives of it; none where it holds no such file.
     ///
@@ -239,6 +253,8 @@ pub struct PerformanceIngest {
     open: Mutex<HashSet<Uuid>>,
     /// One batch at a time, so that the first write to a file is recorded once.
     writing: Mutex<()>,
+    /// The export of the measurements beside the store; none without one.
+    export: Option<Arc<Export>>,
     pub counters: IngestCounters,
 }
 
@@ -264,8 +280,18 @@ impl PerformanceIngest {
             recorded: Mutex::new(recorded),
             open: Mutex::new(open),
             writing: Mutex::new(()),
+            export: None,
             counters: IngestCounters::default(),
         })
+    }
+
+    /// The ingest that hands `export` the values the store took of each batch, after the store
+    /// wrote them (DAT-icinga-measurements-optionally-to-clickhouse §1, §3): a value the store
+    /// refused, and every value of a batch whose write failed, never reach the export.
+    #[must_use]
+    pub fn with_export(mut self, export: Arc<Export>) -> Self {
+        self.export = Some(export);
+        self
     }
 
     /// Whose the file of `host` is: the tenant of the target its name names, the default tenant
@@ -299,10 +325,11 @@ impl PerformanceSink for PerformanceIngest {
             return Ok(());
         }
         let _writing = lock(&self.writing);
-        for written in self.store.write(&data, self.files_at_most)? {
+        let stored = self.store.write(&data, self.files_at_most)?;
+        for written in &stored.files {
             if lock(&self.recorded).contains(&written.uuid) {
                 if lock(&self.open).contains(&written.uuid) {
-                    self.claim(&written)?;
+                    self.claim(written)?;
                 }
                 continue;
             }
@@ -315,6 +342,12 @@ impl PerformanceSink for PerformanceIngest {
             if owner == FileOwner::Nobody {
                 lock(&self.open).insert(written.uuid);
             }
+        }
+        // The export takes the values the store took, once their files are recorded, so that a
+        // batch the receiver hands again after a failure reaches the export once; it queues
+        // them and returns without waiting for ClickHouse.
+        if let Some(export) = &self.export {
+            export.offer(&stored.taken);
         }
         Ok(())
     }
@@ -367,10 +400,15 @@ mod tests {
         assert_eq!(host_uuid("web01"), None);
     }
 
+    /// A store that refuses as the RRD store does: a value not newer than the last of its file,
+    /// and every value of a new instance once it holds `files_at_most` files; and that fails a
+    /// whole batch while `fail` is set.
     #[derive(Default)]
     struct Store {
         written: Mutex<Vec<PerformanceData>>,
         taken: Mutex<Vec<KnownFile>>,
+        last: Mutex<BTreeMap<Uuid, u64>>,
+        fail: std::sync::atomic::AtomicBool,
     }
 
     fn file_of(host: &str) -> Uuid {
@@ -382,17 +420,32 @@ mod tests {
             Uuid::from_u128(7)
         }
 
-        fn write(&self, data: &[PerformanceData], _: usize) -> io::Result<Vec<WrittenFile>> {
+        fn write(&self, data: &[PerformanceData], files_at_most: usize) -> io::Result<Stored> {
+            if self.fail.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(io::Error::other("rrdcached is gone"));
+            }
             lock(&self.written).extend(data.iter().cloned());
-            let mut files: Vec<WrittenFile> = data
-                .iter()
-                .map(|d| WrittenFile {
-                    uuid: file_of(&d.host),
+            let mut stored = Stored::default();
+            let mut last = lock(&self.last);
+            for d in data {
+                let uuid = file_of(&d.host);
+                if !last.contains_key(&uuid) && last.len() >= files_at_most {
+                    continue;
+                }
+                let file = WrittenFile {
+                    uuid,
                     host: d.host.clone(),
-                })
-                .collect();
-            files.dedup();
-            Ok(files)
+                };
+                if !stored.files.contains(&file) {
+                    stored.files.push(file);
+                }
+                if last.get(&uuid).is_some_and(|at| *at >= d.timestamp) {
+                    continue;
+                }
+                last.insert(uuid, d.timestamp);
+                stored.taken.push(d.clone());
+            }
+            Ok(stored)
         }
 
         fn describe(&self, file: Uuid) -> io::Result<Option<MetricFile>> {
@@ -470,6 +523,7 @@ mod tests {
                     label: format!("v{i}"),
                     kind: MetricKind::Gauge,
                     value: 1.0,
+                    unit: String::new(),
                 })
                 .collect(),
         }
@@ -576,5 +630,122 @@ mod tests {
                 .load(std::sync::atomic::Ordering::Relaxed),
             1
         );
+    }
+
+    /// A ClickHouse that never answers until the test drops its gate, and reports the request
+    /// that reached it.
+    struct Hanging {
+        reached: Mutex<std::sync::mpsc::Sender<()>>,
+        gate: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl crate::export::MeasurementExport for Hanging {
+        fn send(&self, _: &crate::export::ExportBatch) -> Result<(), crate::export::ExportError> {
+            let _ = lock(&self.reached).send(());
+            let _ = lock(&self.gate).recv();
+            Err(crate::export::ExportError::Unreachable("gone".into()))
+        }
+    }
+
+    // Criterion 4 of ticket 11 of the hub: the ingest hands each batch to the store first and to
+    // the export second; while ClickHouse hangs on a request, every batch still reaches the
+    // store at once, and the export's full queue drops its oldest batches and counts them.
+    // Verifies: DAT-icinga-measurements-optionally-to-clickhouse
+    #[test]
+    fn a_full_export_queue_drops_its_oldest_batch_and_the_store_takes_every_measurement() {
+        use crate::export::{Export, ExportSettings};
+        use std::sync::atomic::Ordering;
+        let (reached, at_clickhouse) = std::sync::mpsc::channel();
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let clickhouse = Arc::new(Hanging {
+            reached: Mutex::new(reached),
+            gate: Mutex::new(gate),
+        });
+        let settings = ExportSettings {
+            rows_per_batch: 1,
+            queue_batches: 2,
+            ..ExportSettings::default()
+        };
+        let export = Arc::new(Export::new(clickhouse, Uuid::from_u128(1), settings));
+        let store = Arc::new(Store::default());
+        let ingest = PerformanceIngest::new(store.clone(), Arc::new(Files::default()), 10)
+            .unwrap()
+            .with_export(export.clone());
+        let worker = {
+            let export = export.clone();
+            std::thread::spawn(move || export.run())
+        };
+        let batch = |at: u64| {
+            let mut one = data("web01", 1);
+            one.timestamp = at;
+            ingest.take(vec![one]).unwrap();
+        };
+        batch(1);
+        at_clickhouse
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        for at in 2..=10 {
+            batch(at);
+        }
+        let stored: Vec<u64> = lock(&store.written).iter().map(|d| d.timestamp).collect();
+        assert_eq!(stored, (1..=10).collect::<Vec<_>>());
+        assert_eq!(export.counters.dropped.load(Ordering::Relaxed), 7);
+        export.stop();
+        drop(release);
+        worker.join().unwrap();
+    }
+
+    /// A ClickHouse the tests never reach: they read what the export queued.
+    struct Unused;
+
+    impl crate::export::MeasurementExport for Unused {
+        fn send(&self, _: &crate::export::ExportBatch) -> Result<(), crate::export::ExportError> {
+            Err(crate::export::ExportError::Unreachable("unused".into()))
+        }
+    }
+
+    // The review of ticket 11 of the hub: the export carries only the measurements the store
+    // took (DAT-icinga-measurements-optionally-to-clickhouse §1). A value not newer than the last
+    // of its file, and a new instance once the store holds `files_at_most` files, reach the
+    // store's refusal and not the export; a batch whose write failed offers nothing (§3).
+    // Verifies: DAT-icinga-measurements-optionally-to-clickhouse
+    #[test]
+    fn the_export_gets_only_the_values_the_store_took() {
+        use crate::export::{Export, ExportSettings};
+        let export = Arc::new(Export::new(
+            Arc::new(Unused),
+            Uuid::from_u128(1),
+            ExportSettings::default(),
+        ));
+        let store = Arc::new(Store::default());
+        let ingest = PerformanceIngest::new(store.clone(), Arc::new(Files::default()), 2)
+            .unwrap()
+            .with_export(export.clone());
+        let at = |host: &str, timestamp: u64| PerformanceData {
+            timestamp,
+            ..data(host, 1)
+        };
+        ingest
+            .take(vec![at("web01", 100), at("web02", 100)])
+            .unwrap();
+        ingest
+            .take(vec![at("web01", 100), at("web01", 101), at("web03", 100)])
+            .unwrap();
+        store.fail.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(ingest.take(vec![at("web01", 102)]).is_err());
+        let exported: Vec<(String, u64)> = export
+            .queued()
+            .into_iter()
+            .map(|row| (row.host, row.time_ms / 1000))
+            .collect();
+        assert_eq!(
+            exported,
+            vec![
+                ("web01".to_owned(), 100),
+                ("web02".to_owned(), 100),
+                ("web01".to_owned(), 101),
+            ]
+        );
+        assert_eq!(lock(&store.written).len(), 5);
     }
 }

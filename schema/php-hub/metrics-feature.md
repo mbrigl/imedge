@@ -130,6 +130,9 @@ and deviates where the PHP metrics feature loses values or reads without bound:
   hub writes its value. The golden files hold the PHP files' unknown values, and the parity test
   checks that the Rust files hold the values instead.
 - **The first measurement of a new instance.** The Rust hub writes it into the file it creates.
+- **A first measurement on the full hour.** A new file starts at the full hour strictly before
+  its first measurement, so that a measurement whose time is a full hour is written; a file that
+  started on that hour would refuse it as not newer. Only the start of such a new file differs.
 - **A label the file has no data source for.** The Rust hub counts it as an unknown value and
   does not change the file.
 - **The check command.** The Rust hub keys a file by host, service, and instance, and keeps the
