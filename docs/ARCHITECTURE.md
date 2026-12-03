@@ -182,7 +182,13 @@ golden path and the test pattern an agent copies from are named here.
   its rule `context` writes; `plan_targets`
   (`plan.rs`), which asks each target for its sysObjectID and sysDescr and the probes of its
   profile and selects its scenarios, `plan_targets_pinned` keeping the variants pinned to it, and
-  `planned_scenarios`, which gives each selected scenario its targets. `identities.rs` holds the
+  `planned_scenarios`, which gives each selected scenario its targets. `performance.rs` is the
+  Icinga ingest of the hub: `PerformanceIngest`, the `PerformanceSink` of the receivers, drops a
+  check result of more than 256 values, writes the rest through the port `PerformanceStore` into
+  the hub's own metric store, and records each file's tenant at the receivers' first write to it
+  through the port `PerformanceFiles` (see *Tenant of a file of Icinga performance data* below);
+  it hands the store the files of its records the receivers have not written yet, such as those
+  an import of the PHP hub records, so their next values go into them. `identities.rs` holds the
   UUIDs of the targets, which the inventory, the RRD file records, and the change stream share as
   they change while the node runs; a target without one is named by a UUID derived from its
   address, whose records reach no hub. `targets.rs` holds `KnownTargets`, the targets and
@@ -323,10 +329,44 @@ golden path and the test pattern an agent copies from are named here.
   rrdcached's `INFO` gives of it (`info.rs`), deletes the record of a file before its inventory
   line, and `report_unreported` reports the files of the inventory that have no record yet; a
   deletion waits for a report in progress. A new file's UUID derives from the store's UUID and the
-  instance, so two nodes measuring one address name their files apart.
+  instance, so two nodes measuring one address name their files apart. On the hub, a store is
+  also the `PerformanceStore` of the Icinga ingest: it writes the values of a check result by
+  their labels, creates a new instance's file only while it holds fewer files than the bound it
+  is given, describes a file by its UUID, and takes a file of a record whose instance and name it
+  holds neither, a name of its layout alone; such a store reports to no change stream.
   Its tests run against rrdcached and rrdtool, which CI installs, and fail in CI without them;
   `tests/php_parity.rs` compares its files with those the PHP node wrote from the same
   measurements, recorded by `bench/rrd_golden.py`.
+- **`imedge-adapter-icinga`** — the Icinga ingest of the hub
+  ([ARC-roles-by-composition §2](adr/ARC-roles-by-composition.md)), which the hub alone wires.
+  `perfdata.rs` reads a line of the performance data spool and the performance data of a check
+  as the PHP metrics feature reads them, quirks included
+  ([`schema/php-hub/metrics-feature.md`](../schema/php-hub/metrics-feature.md)). `spool.rs` is the
+  receiver of the spool: it takes the files `<name>.<digits>` in the order of their names, at most
+  10,000 a scan, reads each line of up to 256 KiB, logs a failed line with the file's name and
+  number, the first 10 of a file one by one and the number of the rest, hands the values to the
+  sink in batches of 1,000 lines and at most 16 MiB of values, and deletes the file once the
+  sink took them; a file it cannot open as a regular file without following a link, or of whose
+  lines none is performance data, it moves into `failed` of the spool, opened without following
+  a link, and logs, and past 1,000 files there, or where `failed` is a link or no directory, it
+  deletes it; where it cannot open `failed` otherwise, or the sink fails, the file stays, and
+  the receiver reads no later file until that is fixed, so the spool grows but loses no data. The
+  performance data of a check result fails whole past 4,096 labels or 4 MiB of values, so that
+  reading a line takes time in proportion to its length and bounded memory.
+  `api.rs` holds the client of the Icinga API, HTTPS alone with `reqwest` on rustls with `ring`,
+  trusting the configured CA alone, with the API user's basic authentication
+  ([OPS-crates-chosen-per-port §6](adr/OPS-crates-chosen-per-port.md)), and the receiver of the
+  event stream `POST /v1/events` of the type `CheckResult` in a queue of the hub's: it reads each
+  event of up to 1 MiB, skips a longer one, reads the host, the service, the end of the check,
+  and its performance data as the spool receiver does, opens the stream again after a pause of
+  one to 30 seconds, also after five minutes of silence, and writes no event of a check at a time
+  it wrote already, keeping the last time of 100,000 checks and 8 MiB of their names at most,
+  none of a check whose host and service are longer than 1 KiB together. Its tests run the receivers
+  against spool files, a TLS test double of the API, and the hub's store on rrdcached; and
+  `tests/php_parity.rs` compares the files of the golden spool with those of the PHP metrics
+  feature, recorded by `bench/icinga_golden.py`. `tests/icinga2.rs` runs both receivers against
+  the program `icinga2`; it is ignored everywhere, CI included, and runs only when asked for with
+  `--ignored`, failing where `icinga2` is not installed.
 - **`imedge-adapter-store`** — the state store in redb
   ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)), redb 4.4: the
   records of each target by type, the scenario's UUID, and key, so that two scenarios that write one
@@ -721,13 +761,20 @@ golden path and the test pattern an agent copies from are named here.
   with the rows that name them kept aside meanwhile, so that a name is unique among the objects of
   one tenant, the default tenant's sharing its names with the shared ones, and triggers refuse a
   lifecycle or an environment of a tenant that takes a shared one's name. Migration 6 compares
-  these names regardless of ASCII case, by `lower(name)` as for the nodes. A test reads the schema
-  description and holds the map. `resources.rs` offers the port `ResourceRepository` of the REST
-  interface: the nodes, the targets, the credentials with only whether each secret is set, the
-  lifecycles and environments, shared or of a tenant, and the inventory records by kind,
-  filtered by the fields a list names; it writes the targets, the credentials, and the lifecycles
-  and environments, and a deleted target takes its inventory records with it,
-  so a later target of its identifier reaches none. A write runs in one transaction of the writing
+  these names regardless of ASCII case, by `lower(name)` as for the nodes. Migration 7 adds
+  `hub_metric_files`, the files of the hub's own metric stores with their measured instance, layout,
+  matched target, and recorded tenant; `metric_files.rs` implements the port `PerformanceFiles` over
+  it, and `record_metric_file` records a file the receivers have not written yet, for the import of
+  a PHP hub, or records the tenant of an open file the receivers wrote before, other than the
+  default tenant. A deleted tenant's
+  files become no one's for good (`tenant_lost`). A test reads the schema description and holds
+  the map. `resources.rs` offers the port `ResourceRepository` of the REST interface: the nodes, the
+  targets, the credentials with only whether each secret is set, the lifecycles and environments,
+  shared or of a tenant, the inventory records by kind, and the written files of the hub's own
+  metric stores as the kind `own-metric-file`, each of its recorded tenant or no one's, filtered by
+  the fields a list names; it writes the targets, the credentials, and the lifecycles and
+  environments, and a deleted target takes its inventory records with it, so a later target of its
+  identifier reaches none. A write runs in one transaction of the writing
   connection (`write`); a name another object of the tenant or a shared one holds, and a delete
   of an object others still name, are conflicts, which `imedge_app::resources::conflict` marks.
   It also serves the tenants the hub's command manages. `configuration.rs` is the
@@ -820,7 +867,12 @@ golden path and the test pattern an agent copies from are named here.
   routed where the core holds the port `NodeCalls` (`Core::with_calls`), and the OpenAPI document
   describes them then: `GET /api/v1/measurements` and `GET /api/v1/graphs` read the series and
   the PNG image of the RRD file of a target's metric, which the target's inventory records of
-  type `metric_file` name, on the node that reported the file; `/api/v1/discovery-jobs` lists,
+  type `metric_file` name, on the node that reported the file. Where the core reads the hub's own
+  metric stores (`Core::with_own_files`), the two reads name a file by `target` or by `device`,
+  the measured device of a file of those stores, and find there the files of the kind
+  `own-metric-file` that the token's tenant reaches by the tenant their first write recorded, a
+  target's among them after the target is deleted; such a file is read through `NodeCalls` as a
+  call to the hub itself. `/api/v1/discovery-jobs` lists,
   starts, reads, and stops the discovery jobs of a node. Each takes the role check and reads the
   target, the node, the records, and the credential through the core's tenant check before it
   calls the node with the token as the origin, so a refused request calls no node; a node that is
@@ -850,7 +902,19 @@ golden path and the test pattern an agent copies from are named here.
   edge's adapter. The REST interface reaches the edge nodes through the `Links` of the hub link,
   which it holds as its `NodeCalls`, and shows their health through `WithHealth` over the store;
   `tests/calls.rs` runs it as a process against the edge's adapter with a metric store on
-  rrdcached and rrdtool.
+  rrdcached and rrdtool. Where `[icinga]` is set, `icinga.rs` opens the hub's own metric store of
+  Icinga performance data, `metrics/icinga` of the state directory by default under a UUID
+  derived from the hub's, with a bound of files (`files_at_most`, 100,000 by default), and starts
+  the spool receiver on `spool_directory` and, where `[icinga.api]` names the API's `url`, `user`,
+  `password_file`, and `ca`, the receiver of its event stream, each on a thread of its own; the
+  password file must be the hub's user's as the REST key must be. An installation is expected to
+  give the hub one source of a check's performance data, the spool or the event stream: with both,
+  each check result arrives twice, the RRD file refuses the second as not newer and counts it as
+  rejected, and a file the stream creates first carries no check command in its tags, since the
+  stream's events name none. The REST interface then reads
+  that store through `WithOwnStores`, which answers a read of series or graphs that names the hub
+  from the store and passes every other call to the `Links`; `tests/icinga.rs` runs it as a
+  process with a spool and a peer on the hub link.
   Where `[rest]` names a `certificate` and a `key`, the interface speaks HTTPS on rustls with
   `ring` through `tokio-rustls`, each handshake in a task of its own within ten seconds; without
   them it speaks plain HTTP, and the configuration refuses a `listen` address beyond the loopback
@@ -1021,7 +1085,14 @@ golden path and the test pattern an agent copies from are named here.
   measurements to the PHP node's metric store through its Lua script and writes what
   `rrdtool info` and `rrdtool fetch` read from each file under
   `crates/imedge-adapter-rrd/tests/golden/`. The PHP node loses the first measurement of an
-  instance whose file it creates; the Rust store writes it.
+  instance whose file it creates; the Rust store writes it. `bench/icinga_golden.py` gives the PHP
+  metrics feature's receiver `PerfDataSpool` a fixed set of spool files and records the files it
+  wrote, with the instance and subject of each, under `crates/imedge-adapter-icinga/tests/golden/`.
+- **Metrics feature description** —
+  [`schema/php-hub/metrics-feature.md`](../schema/php-hub/metrics-feature.md) describes how the
+  PHP metrics feature reads the performance data spool of Icinga 2 and the performance data, and
+  how it names files and data sources; its event stream receiver is unused at the analysed
+  commit. It names where the Rust hub deviates.
 - **Central schema description** —
   [`schema/php-hub/central-schema.md`](../schema/php-hub/central-schema.md) describes the MySQL
   schema of the PHP hub at the analysed commit of `inventory-feature`: its 39 tables with every
@@ -1057,6 +1128,46 @@ golden path and the test pattern an agent copies from are named here.
   program as a process in `crates/imedge-node/tests/service.rs` and
   `crates/imedge-hub/tests/service.rs`. The structural test of the shape
   is `crates/imedge-node/tests/architecture.rs`; it reads `cargo metadata`.
+
+## Tenant of a file of Icinga performance data
+
+The hub matches an Icinga host to a target by name: a host matches the target whose UUID its name
+is, in the forms the PHP metrics feature reads as a UUID (`imedge_app::performance::host_uuid`),
+as the PHP metrics feature makes such a name the subject of the host's files. A host of another
+name matches no target. The subject of a host, the `device` of its files, is that UUID, or the
+UUID of version 5 of its name in the PHP metrics feature's namespace.
+
+The receivers record the tenant of a file at their first write to it, in `hub_metric_files`, and
+keep it afterwards, when the target is deleted or the host's name changes
+([API-versioned-rest-management §14](adr/API-versioned-rest-management.md)):
+
+- a file of a host that matches a target belongs to that target's tenant;
+- a file of a host whose name is no UUID never had a target, since every target is named by a
+  UUID: it belongs to the default tenant, by the maintainer's decision of 2026-12-01;
+- a file of a host whose name is a UUID that names no target may be one of a deleted target, which
+  the hub cannot tell apart: it gets no tenant, and no token reaches it. This reading is stricter
+  than the maintainer's decision of 2026-12-01 ("the default tenant for a host that matches
+  none"), and fails closed; the maintainer accepts it or not at the pull request of `feat/hub`;
+- a file the import of a PHP hub recorded with a tenant keeps it; one recorded without a tenant
+  takes it at the receivers' first write by the same rules, which is how the hub shows that a
+  file of the PHP hub never had a target: its subject is a version 5 UUID of a name that is no
+  UUID.
+
+Such a file without a tenant stays open: it has neither a recorded tenant nor a target. Once a
+target of its host's UUID exists, such as one an operator creates or the import of a PHP hub
+brings after the receivers' first write, the receivers' next write to the file records that
+target and its tenant (`PerformanceFiles::claim`, on the file's device alone, the tenant read
+from the target in the statement that records it); and the import may record a tenant for it
+(`record_metric_file`), but never the default tenant for a file the receivers wrote. The
+repository assigns the UUID of a target, so a target of that UUID is the host's own; a deleted
+target's UUID does not come back, unless the import of a PHP hub re-creates a target of that
+UUID: then the open files of that host go to that target's tenant.
+The first write takes the tenant of a matched target the same way, in the statement that
+records it, and records no tenant where the target is gone by then.
+
+A deleted tenant's files become no one's for good: neither a later write nor the import gives
+them a tenant again. The special operation of measurements reaches a file by its recorded tenant
+alone.
 
 ## How it runs
 

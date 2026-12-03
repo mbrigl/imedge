@@ -79,6 +79,9 @@ pub struct Core {
     repository: Arc<dyn ResourceRepository>,
     distribution: Arc<dyn DistributionPoint>,
     calls: Option<Arc<dyn NodeCalls>>,
+    /// The hub, where it keeps metric stores of its own whose files the special operation of
+    /// measurements reads.
+    own_files: Option<Uuid>,
 }
 
 impl Core {
@@ -92,7 +95,45 @@ impl Core {
             repository,
             distribution,
             calls: None,
+            own_files: None,
         }
+    }
+
+    /// The core that reads the files of the hub's own metric stores too, through the port to the
+    /// nodes as calls to the hub `hub` itself (API-versioned-rest-management §14, §23).
+    #[must_use]
+    pub fn with_own_files(mut self, hub: Uuid) -> Core {
+        self.own_files = Some(hub);
+        self
+    }
+
+    /// The hub, where the core reads the files of its own metric stores.
+    pub fn own_files_of(&self) -> Option<Uuid> {
+        self.own_files
+    }
+
+    /// The files of the hub's own metric stores whose fields equal `filters` and that the token
+    /// reaches by their recorded tenant: by the tenant check of the core (§25), a file without a
+    /// recorded tenant reaches no token. None where the core reads no such files.
+    ///
+    /// # Errors
+    /// When the repository fails.
+    pub fn own_files(
+        &self,
+        grant: Grant,
+        filters: &[(String, Value)],
+    ) -> Result<Vec<Stored>, Refusal> {
+        if self.own_files.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut files = self
+            .repository
+            .list(imedge_app::performance::OWN_METRIC_FILE, filters)?;
+        files.retain(|f| match f.owner {
+            Owner::Tenant(_) => reached_by(grant, f.owner),
+            Owner::Shared | Owner::Nobody | Owner::Parent => false,
+        });
+        Ok(files)
     }
 
     /// The core that serves the special operations of the hub over `calls`, the port to the edge

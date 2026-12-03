@@ -4,14 +4,16 @@
 //! core first (§25): it reads the target, the node, the inventory records, and the credential it
 //! names through the core, as the token reaches them, and calls the node only then, with the
 //! token as the call's origin (API-hub-node-protocol §9). A measurement stays on the node that
-//! stores it (DAT-metrics-local-sensor-value-travels): the hub keeps no value of it.
+//! stores it (DAT-metrics-local-sensor-value-travels): the hub keeps no value of a node's. The
+//! files of the hub's own metric stores, such as those of the monitoring's performance data, the
+//! core reaches by the tenant their first write recorded, and the hub reads them itself.
 
 use std::collections::BTreeMap;
 
 use imedge_app::calls::{Answer, Call, CallError, DiscoveryJob, NodeCalls, Origin, state_name};
 use imedge_app::discovery::Candidate;
 use imedge_app::management::{FUNCTIONS, GraphRequest, SeriesRequest};
-use imedge_app::resources::{Grant, Role};
+use imedge_app::resources::{Grant, Role, Value};
 use serde_json::{Map, Value as Json, json};
 use uuid::Uuid;
 
@@ -64,9 +66,26 @@ pub struct Special {
     pub image: bool,
 }
 
-const SELECTION: [Parameter; 7] = [
-    ("target", At::Query, true, "The identifier of the target"),
-    ("metric", At::Query, true, "The metric, such as if_traffic"),
+const SELECTION: [Parameter; 8] = [
+    (
+        "target",
+        At::Query,
+        false,
+        "The identifier of the target; this or device is required",
+    ),
+    (
+        "device",
+        At::Query,
+        false,
+        "The identifier of the measured device of a file of the hub's own metric stores; this or \
+         target is required",
+    ),
+    (
+        "metric",
+        At::Query,
+        false,
+        "The metric, such as if_traffic; required with target, none for a device's own check",
+    ),
     (
         "instance",
         At::Query,
@@ -101,7 +120,7 @@ const SELECTION: [Parameter; 7] = [
     ),
 ];
 
-const MEASUREMENTS: [Parameter; 8] = [
+const MEASUREMENTS: [Parameter; 9] = [
     SELECTION[0],
     SELECTION[1],
     SELECTION[2],
@@ -109,6 +128,7 @@ const MEASUREMENTS: [Parameter; 8] = [
     SELECTION[4],
     SELECTION[5],
     SELECTION[6],
+    SELECTION[7],
     (
         "rows",
         At::Query,
@@ -117,7 +137,7 @@ const MEASUREMENTS: [Parameter; 8] = [
     ),
 ];
 
-const GRAPHS: [Parameter; 9] = [
+const GRAPHS: [Parameter; 10] = [
     SELECTION[0],
     SELECTION[1],
     SELECTION[2],
@@ -125,6 +145,7 @@ const GRAPHS: [Parameter; 9] = [
     SELECTION[4],
     SELECTION[5],
     SELECTION[6],
+    SELECTION[7],
     (
         "width",
         At::Query,
@@ -279,66 +300,81 @@ struct File {
     functions: Vec<String>,
 }
 
-/// The file of the target, metric, and instance that `found` names, through the core's checks: a
-/// target the token does not reach answers as a missing one, and so does a file of a node it
-/// does not reach.
+/// The file of the target or device, metric, and instance that `found` names, through the core's
+/// checks: a target the token does not reach answers as a missing one, and so does a file of a
+/// node it does not reach, or a file of the hub's own metric stores whose recorded tenant is not
+/// the token's (API-versioned-rest-management §14).
+///
+/// A target's files are those its nodes report, and those of the hub's own stores that the target
+/// had when the hub first wrote them, which stay its tenant's once the target is deleted. A
+/// device names the measured device of a file of the hub's own stores, such as the subject of a
+/// monitored host; a file of a host check has no metric, so a read by device may leave it out.
 fn file(core: &Core, grant: Grant, found: &BTreeMap<String, Vec<String>>) -> Result<File, Refusal> {
-    let target = required(found, "target")?;
-    let metric = required(found, "metric")?;
+    let (target, device) = match (one(found, "target")?, one(found, "device")?) {
+        (Some(target), None) => (Some(target), None),
+        (None, Some(device)) => (None, Some(device)),
+        _ => {
+            return Err(Refusal::Invalid(
+                "name the file by exactly one of the parameters target and device".into(),
+            ));
+        }
+    };
+    let metric = match target {
+        Some(_) => required(found, "metric")?,
+        None => one(found, "metric")?.unwrap_or(""),
+    };
     let instance = one(found, "instance")?;
-    let td = described(core, TARGET)?;
-    let polled_by = core
-        .get(grant, td, target)?
-        .get("node")
-        .and_then(Json::as_str)
-        .and_then(|n| Uuid::parse_str(n).ok());
-    let records = core.list(
-        grant,
-        described(core, INVENTORY_RECORD)?,
-        &[
-            ("target".into(), target.into()),
-            ("record-type".into(), FILE_RECORD.into()),
-            ("limit".into(), crate::core::PAGE_SIZE_LIMIT.to_string()),
-        ],
-    )?;
-    let text =
-        |object: &Json, name: &str| object.get(name).and_then(Json::as_str).map(str::to_owned);
     let mut matching: Vec<File> = Vec::new();
-    for record in &records.items {
-        let Some(fields) = record.get("fields") else {
-            continue;
-        };
-        if text(fields, "metric").as_deref() != Some(metric) {
-            continue;
+    let mut polled_by = None;
+    if let Some(target) = target {
+        let td = described(core, TARGET)?;
+        // A deleted target, or one of another tenant, leaves the files of the hub's own stores.
+        match core.get(grant, td, target) {
+            Ok(object) => {
+                polled_by = object
+                    .get("node")
+                    .and_then(Json::as_str)
+                    .and_then(|n| Uuid::parse_str(n).ok());
+                node_files(core, grant, target, metric, instance, &mut matching)?;
+            }
+            Err(Refusal::NotFound) if core.own_files_of().is_some() => {}
+            Err(refusal) => return Err(refusal),
         }
-        let file_instance = text(fields, "instance");
-        if instance.is_some() && file_instance.as_deref() != instance {
-            continue;
+    }
+    if let Some(hub) = core.own_files_of() {
+        let mut filters = vec![("metric".to_owned(), Value::Text(metric.to_owned()))];
+        match (target, device) {
+            (Some(target), _) => {
+                let Ok(target) = Uuid::parse_str(target) else {
+                    return Err(Refusal::NotFound);
+                };
+                filters.push(("target".into(), Value::Uuid(target)));
+            }
+            (None, Some(device)) => filters.push(("device".into(), Value::Text(device.into()))),
+            (None, None) => {}
         }
-        let (Some(node), Some(store), Some(filename)) = (
-            text(record, "node").and_then(|n| Uuid::parse_str(&n).ok()),
-            text(fields, "store").and_then(|s| Uuid::parse_str(&s).ok()),
-            text(fields, "filename"),
-        ) else {
-            continue;
-        };
-        matching.push(File {
-            node,
-            store,
-            filename,
-            metric: metric.to_owned(),
-            instance: file_instance,
-            data_sources: definitions(&text(fields, "data_sources").unwrap_or_default(), "DS:"),
-            functions: definitions(&text(fields, "archives").unwrap_or_default(), "RRA:")
-                .into_iter()
-                .filter(|f| FUNCTIONS.contains(&f.as_str()))
-                .fold(Vec::new(), |mut all, f| {
-                    if !all.contains(&f) {
-                        all.push(f);
-                    }
-                    all
-                }),
-        });
+        for stored in core.own_files(grant, &filters)? {
+            let text = |name: &str| match stored.fields.get(name) {
+                Some(Value::Text(text)) => Some(text.clone()),
+                _ => None,
+            };
+            let file_instance = text("instance");
+            if instance.is_some() && file_instance.as_deref() != instance {
+                continue;
+            }
+            let (Some(Value::Uuid(store)), Some(filename)) =
+                (stored.fields.get("store"), text("filename"))
+            else {
+                continue;
+            };
+            matching.push(laid_out(
+                (hub, *store, filename),
+                metric,
+                file_instance,
+                &text("data_sources").unwrap_or_default(),
+                &text("archives").unwrap_or_default(),
+            ));
+        }
     }
     // A target that moved to another node has a file of the instance on each: the node that
     // polls the target now holds the file that grows.
@@ -357,9 +393,90 @@ fn file(core: &Core, grant: Grant, found: &BTreeMap<String, Vec<String>>) -> Res
             ));
         }
     };
-    // The node of the file answers as a missing one where the token does not reach it.
-    core.get(grant, described(core, NODE)?, &file.node.to_string())?;
+    // The node of the file answers as a missing one where the token does not reach it; the
+    // hub's own files passed the tenant check by their recorded tenant.
+    if Some(file.node) != core.own_files_of() {
+        core.get(grant, described(core, NODE)?, &file.node.to_string())?;
+    }
     Ok(file)
+}
+
+/// The files of the metric `metric` of the target `target` that its nodes report, as inventory
+/// records the token reaches.
+fn node_files(
+    core: &Core,
+    grant: Grant,
+    target: &str,
+    metric: &str,
+    instance: Option<&str>,
+    matching: &mut Vec<File>,
+) -> Result<(), Refusal> {
+    let records = core.list(
+        grant,
+        described(core, INVENTORY_RECORD)?,
+        &[
+            ("target".into(), target.into()),
+            ("record-type".into(), FILE_RECORD.into()),
+            ("limit".into(), crate::core::PAGE_SIZE_LIMIT.to_string()),
+        ],
+    )?;
+    let text =
+        |object: &Json, name: &str| object.get(name).and_then(Json::as_str).map(str::to_owned);
+    for record in &records.items {
+        let Some(fields) = record.get("fields") else {
+            continue;
+        };
+        if text(fields, "metric").as_deref() != Some(metric) {
+            continue;
+        }
+        let file_instance = text(fields, "instance");
+        if instance.is_some() && file_instance.as_deref() != instance {
+            continue;
+        }
+        let (Some(node), Some(store), Some(filename)) = (
+            text(record, "node").and_then(|n| Uuid::parse_str(&n).ok()),
+            text(fields, "store").and_then(|s| Uuid::parse_str(&s).ok()),
+            text(fields, "filename"),
+        ) else {
+            continue;
+        };
+        matching.push(laid_out(
+            (node, store, filename),
+            metric,
+            file_instance,
+            &text(fields, "data_sources").unwrap_or_default(),
+            &text(fields, "archives").unwrap_or_default(),
+        ));
+    }
+    Ok(())
+}
+
+/// The file at `node`, `store`, and `filename`, with the data sources and the consolidation
+/// functions its definitions name.
+fn laid_out(
+    (node, store, filename): (Uuid, Uuid, String),
+    metric: &str,
+    instance: Option<String>,
+    data_sources: &str,
+    archives: &str,
+) -> File {
+    File {
+        node,
+        store,
+        filename,
+        metric: metric.to_owned(),
+        instance,
+        data_sources: definitions(data_sources, "DS:"),
+        functions: definitions(archives, "RRA:")
+            .into_iter()
+            .filter(|f| FUNCTIONS.contains(&f.as_str()))
+            .fold(Vec::new(), |mut all, f| {
+                if !all.contains(&f) {
+                    all.push(f);
+                }
+                all
+            }),
+    }
 }
 
 /// The second part of each definition of `text` that starts with `prefix`: the names of the data
@@ -439,7 +556,8 @@ fn column(ds: &str, function: &str) -> String {
     format!("{ds}_{}", function.to_ascii_lowercase())
 }
 
-/// `GET /api/v1/measurements`: the values the RRD file of a target's metric holds for a period.
+/// `GET /api/v1/measurements`: the values the RRD file of a target's or a device's metric holds
+/// for a period.
 pub fn measurements(
     core: &Core,
     grant: Grant,
@@ -450,6 +568,7 @@ pub fn measurements(
         query,
         &[
             "target",
+            "device",
             "metric",
             "instance",
             "start",
@@ -502,7 +621,8 @@ pub fn measurements(
         time = time.saturating_add(i64::from(series.step));
     }
     Ok(Reply::Json(json!({
-        "target": required(&found, "target")?,
+        "target": one(&found, "target")?,
+        "device": one(&found, "device")?,
         "metric": file.metric,
         "instance": file.instance,
         "start": series.start,
@@ -516,13 +636,15 @@ pub fn measurements(
     })))
 }
 
-/// `GET /api/v1/graphs`: the PNG image rrdtool renders of the RRD file of a target's metric.
+/// `GET /api/v1/graphs`: the PNG image rrdtool renders of the RRD file of a target's or a
+/// device's metric.
 pub fn graphs(core: &Core, grant: Grant, query: &[(String, String)]) -> Result<Reply, Refusal> {
     Core::require(grant, Role::Read, "graphs")?;
     let found = parameters(
         query,
         &[
             "target",
+            "device",
             "metric",
             "instance",
             "start",

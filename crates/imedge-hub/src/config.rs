@@ -33,6 +33,102 @@ pub struct HubConfig {
     /// The REST interface (API-versioned-rest-management); absent, the hub serves none.
     #[serde(default)]
     pub rest: Option<RestSection>,
+    /// The Icinga ingest: the receivers of the performance data of Icinga 2 and the hub's own
+    /// metric store they write into; absent, the hub receives none.
+    #[serde(default)]
+    pub icinga: Option<IcingaSection>,
+}
+
+/// The receivers of the performance data of Icinga 2, and the hub's own metric store they write
+/// into (ARC-roles-by-composition §2).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IcingaSection {
+    /// The directory of the metric store; `metrics/icinga` in the state directory by default.
+    #[serde(default)]
+    pub metric_store: Option<PathBuf>,
+    /// The UUID of the metric store; by default one the hub derives from its own UUID, the same
+    /// on every start.
+    #[serde(default)]
+    pub store_uuid: Option<Uuid>,
+    /// The spool directory into which the perfdata writer of Icinga 2 rotates its files; none
+    /// reads no spool.
+    #[serde(default)]
+    pub spool_directory: Option<PathBuf>,
+    /// The most files the metric store holds; a value of a new instance past it is not written.
+    #[serde(default = "default_files_at_most")]
+    pub files_at_most: usize,
+    /// The rrdcached the metric store starts.
+    #[serde(default = "default_rrdcached")]
+    pub rrdcached: PathBuf,
+    /// The rrdtool that draws graphs and exports data.
+    #[serde(default = "default_rrdtool")]
+    pub rrdtool: PathBuf,
+    /// `LC_ALL` of rrdtool.
+    #[serde(default = "default_locale")]
+    pub locale: String,
+    /// `TZ` of rrdtool; the hub's own where it is not set.
+    #[serde(default)]
+    pub timezone: Option<String>,
+    /// The event stream of the Icinga API; none follows no stream.
+    #[serde(default)]
+    pub api: Option<IcingaApiSection>,
+}
+
+/// The Icinga API whose event stream the hub follows.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IcingaApiSection {
+    /// The base of the API, an `https` URL such as `https://icinga.example.com:5665`.
+    pub url: String,
+    /// The API user.
+    pub user: String,
+    /// The file of the API user's password, readable by the hub's user, and by its group at most
+    /// where root or the hub's user owns it.
+    pub password_file: PathBuf,
+    /// The certificates of the CA of the Icinga 2 installation, a PEM document.
+    pub ca: PathBuf,
+    /// The name of the hub's queue of the event stream.
+    #[serde(default = "default_queue")]
+    pub queue: String,
+}
+
+/// The most files the hub's store of Icinga performance data holds, by default.
+pub const DEFAULT_FILES_AT_MOST: usize = 100_000;
+
+fn default_files_at_most() -> usize {
+    DEFAULT_FILES_AT_MOST
+}
+
+fn default_rrdcached() -> PathBuf {
+    PathBuf::from("/usr/bin/rrdcached")
+}
+
+fn default_rrdtool() -> PathBuf {
+    PathBuf::from("/usr/bin/rrdtool")
+}
+
+fn default_locale() -> String {
+    "C".into()
+}
+
+fn default_queue() -> String {
+    "imedge-hub".into()
+}
+
+impl IcingaSection {
+    /// The directory of the metric store, in the state directory `state` by default.
+    pub fn metric_store(&self, state: &Path) -> PathBuf {
+        self.metric_store
+            .clone()
+            .unwrap_or_else(|| state.join("metrics").join("icinga"))
+    }
+
+    /// The UUID of the metric store of the hub `hub`.
+    pub fn store_uuid(&self, hub: Uuid) -> Uuid {
+        self.store_uuid
+            .unwrap_or_else(|| imedge_domain::uuid_v5(&hub, b"icinga-performance-data"))
+    }
 }
 
 /// The settings of the REST interface (SEC-rest-over-tls-in-hub): HTTPS where it names a
@@ -158,6 +254,12 @@ pub enum ConfigError {
          (SEC-rest-over-tls-in-hub §6)"
     )]
     RestHalfTls { path: PathBuf },
+    #[error(
+        "{path}: [icinga.api] url = \"{url}\" is no https URL; the Icinga API speaks TLS alone"
+    )]
+    IcingaPlain { path: PathBuf, url: String },
+    #[error("{path}: [icinga] files_at_most must be at least 1")]
+    IcingaNoFiles { path: PathBuf },
 }
 
 impl HubConfig {
@@ -190,6 +292,19 @@ impl HubConfig {
                 return Err(ConfigError::RestPlainBeyondLoopback {
                     path,
                     listen: rest.listen,
+                });
+            }
+        }
+        if let Some(icinga) = &config.icinga {
+            if icinga.files_at_most == 0 {
+                return Err(ConfigError::IcingaNoFiles { path });
+            }
+            if let Some(api) = &icinga.api
+                && !api.url.starts_with("https://")
+            {
+                return Err(ConfigError::IcingaPlain {
+                    path,
+                    url: api.url.clone(),
                 });
             }
         }
@@ -358,5 +473,43 @@ role = "ROLE"
         let text = format!("{}colour = \"red\"\n", MINIMAL.replace("ROLE", "hub"));
         let refused = HubConfig::parse(&text, Path::new("hub.toml")).unwrap_err();
         assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
+    }
+
+    // The Icinga ingest is off without its section; its store lies in the state directory by
+    // default under a UUID derived from the hub's, and the API is reached over HTTPS alone.
+    // Verifies: ARC-roles-by-composition
+    #[test]
+    fn the_icinga_ingest_reads_where_its_section_says() {
+        assert!(parse("hub").unwrap().icinga.is_none());
+        let text = format!(
+            "{}[icinga]\nspool_directory = \"/var/spool/icinga2/perfdata\"\n\
+             [icinga.api]\nurl = \"https://icinga.example.com:5665\"\nuser = \"imedge\"\n\
+             password_file = \"/etc/imedge-hub/icinga-api.password\"\n\
+             ca = \"/etc/imedge-hub/icinga-ca.pem\"\n",
+            MINIMAL.replace("ROLE", "hub")
+        );
+        let config = HubConfig::parse(&text, Path::new("hub.toml")).unwrap();
+        let icinga = config.icinga.unwrap();
+        assert_eq!(
+            icinga.metric_store(Path::new("/var/lib/imedge-hub")),
+            Path::new("/var/lib/imedge-hub/metrics/icinga")
+        );
+        let hub = config.node.uuid;
+        assert_eq!(icinga.store_uuid(hub), icinga.store_uuid(hub));
+        assert_ne!(icinga.store_uuid(hub), hub);
+        assert_eq!(icinga.files_at_most, DEFAULT_FILES_AT_MOST);
+        assert_eq!(icinga.api.unwrap().queue, "imedge-hub");
+        let plain = text.replace("https://", "http://");
+        let refused = HubConfig::parse(&plain, Path::new("hub.toml")).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::IcingaPlain { .. }),
+            "{refused:?}"
+        );
+        let none = text.replace("[icinga]\n", "[icinga]\nfiles_at_most = 0\n");
+        let refused = HubConfig::parse(&none, Path::new("hub.toml")).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::IcingaNoFiles { .. }),
+            "{refused:?}"
+        );
     }
 }

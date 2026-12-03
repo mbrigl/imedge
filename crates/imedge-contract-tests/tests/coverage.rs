@@ -837,6 +837,45 @@ fn the_reads_of_measurements_the_discovery_and_grafana_name_what_serves_them() {
     }
 }
 
+// Criterion 11 of ticket 10 of the hub: the module's reads of the hub's own metric store, the
+// Grafana endpoint of metrics and the reads rrd.data and rrd.graph, name the special operation of
+// measurements, and each of its routes reaches a file of that store by its device, as a file
+// whose host matches no target has no target to be named by.
+// Verifies: API-versioned-rest-management
+#[test]
+fn the_reads_of_the_hubs_own_metric_store_name_the_special_operation_of_measurements() {
+    let (_, coverage) = data();
+    for (kind, name) in [
+        ("grafana", "metrics"),
+        ("compat", "rrd.data"),
+        ("compat", "rrd.graph"),
+    ] {
+        let row = coverage
+            .call
+            .iter()
+            .find(|c| c.kind == kind && c.name == name)
+            .unwrap_or_else(|| panic!("no row of the {kind} {name}"));
+        assert_eq!(
+            row.special.as_deref(),
+            Some("measurements"),
+            "{kind} {name}"
+        );
+        assert!(row.ticket.is_none() && row.gap.is_none(), "{kind} {name}");
+    }
+    let routes: Vec<_> = imedge_adapter_rest::special::ROUTES
+        .iter()
+        .filter(|r| r.operation == "measurements")
+        .collect();
+    assert_eq!(routes.len(), 2);
+    for route in routes {
+        assert!(
+            route.parameters.iter().any(|p| p.0 == "device"),
+            "{} reads no file by its device",
+            route.path
+        );
+    }
+}
+
 // Criterion 11 of ticket 09 of the hub: a special operation that the REST adapter offers no route
 // of needs an open ticket that builds it, and a row's writes agree with its routes.
 // Verifies: API-versioned-rest-management

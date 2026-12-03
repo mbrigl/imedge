@@ -19,10 +19,12 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod configuration;
+mod metric_files;
 mod resources;
 mod seal;
 mod streams;
 
+pub use resources::OWN_METRIC_FILE;
 pub use seal::{KEY_DIRECTORY, KEY_FILE, KeyId, NEXT_KEY_FILE};
 
 use std::borrow::Cow;
@@ -32,11 +34,13 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use imedge_app::performance::{FileOwner, KnownFile, PerformanceFiles};
 use imedge_app::ports::{
     HubRecord, InventoryRepository, NodeEntries, NodeRegistered, StreamState, TenantDeleted,
 };
 use imedge_app::resources::{Fields, Owner, ResourceRepository, Stored, Value, conflict};
 use imedge_domain::NodeIdentity;
+use imedge_domain::metric_file::MetricFile;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
@@ -99,6 +103,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         6,
         "names unique regardless of case",
         include_str!("migrations/0006_names_unique_regardless_of_case.sql"),
+    ),
+    (
+        7,
+        "hub metric files",
+        include_str!("migrations/0007_hub_metric_files.sql"),
     ),
 ];
 
@@ -380,6 +389,65 @@ impl InventoryRepository for SqliteInventory {
                 Ok::<_, sqlx::Error>(NodeRegistered::New)
             })
             .map_err(|e| failed(&self.path, e))
+    }
+}
+
+impl SqliteInventory {
+    /// Records a file of the hub's own metric store that the receivers have not written yet, such
+    /// as a file of the PHP hub that an import finds, with the tenant given where the import
+    /// knows it (`Some(None)`: the default tenant) and none otherwise. Where the store holds a
+    /// file of that UUID already, without a tenant, without a target, and not of a deleted
+    /// tenant, such as one the receivers wrote before the import, the tenant given becomes its
+    /// tenant, unless it is the default tenant and the receivers wrote the file: such a file is
+    /// one of a host named by a UUID that named no target, perhaps a deleted target's, which the
+    /// default tenant must not read.
+    ///
+    /// # Errors
+    /// When the store fails; when it holds a file of that name in its store under another UUID;
+    /// and when it holds a file of that UUID whose tenant it cannot record so, as one with a
+    /// tenant or a target, one of a deleted tenant, where no tenant is given, or where the default
+    /// tenant is given for a file the receivers wrote.
+    pub fn record_metric_file(
+        &self,
+        file: &MetricFile,
+        tenant: Option<Option<Uuid>>,
+    ) -> io::Result<()> {
+        if self.on_writer(async |c| metric_files::record(c, file, tenant).await)? {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "the store holds the metric file {} already, and its tenant stays",
+                file.uuid
+            ),
+        ))
+    }
+}
+
+impl PerformanceFiles for SqliteInventory {
+    fn target_tenant(&self, target: Uuid) -> io::Result<Option<Option<Uuid>>> {
+        self.on_readers(async |c| metric_files::target_tenant(c, target).await)
+    }
+
+    fn first_write(&self, file: &MetricFile, owner: FileOwner) -> io::Result<()> {
+        self.on_writer(async |c| metric_files::first_write(c, file, owner).await)
+    }
+
+    fn open(&self, store: Uuid) -> io::Result<Vec<Uuid>> {
+        self.on_readers(async |c| metric_files::open(c, store).await)
+    }
+
+    fn claim(&self, file: Uuid, target: Uuid) -> io::Result<bool> {
+        self.on_writer(async |c| metric_files::claim(c, file, target).await)
+    }
+
+    fn written(&self, store: Uuid) -> io::Result<Vec<Uuid>> {
+        self.on_readers(async |c| metric_files::written(c, store).await)
+    }
+
+    fn unwritten(&self, store: Uuid) -> io::Result<Vec<KnownFile>> {
+        self.on_readers(async |c| metric_files::unwritten(c, store).await)
     }
 }
 

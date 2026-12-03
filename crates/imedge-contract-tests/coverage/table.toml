@@ -6,7 +6,7 @@
 [[special]]
 name = "measurements"
 writes = false
-note = "GET /api/v1/measurements and GET /api/v1/graphs: time series and graphs of a metric store, read on the edge node that stores them; the Grafana endpoint of metrics and the reads rrd.data and rrd.graph"
+note = "GET /api/v1/measurements and GET /api/v1/graphs: time series and graphs of a metric store, read on the edge node that stores them, or on the hub for its own metric store of Icinga performance data, by target or by device; the Grafana endpoint of metrics and the reads rrd.data and rrd.graph"
 
 [[special]]
 name = "node-calls"

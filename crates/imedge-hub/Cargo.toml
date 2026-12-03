@@ -24,6 +24,10 @@ imedge-adapter-rest.workspace = true
 imedge-adapter-node-link.workspace = true
 imedge-adapter-pki.workspace = true
 imedge-link.workspace = true
+# The Icinga ingest (ARC-roles-by-composition §2), which the hub alone wires, and the shared RRD
+# adapter of the hub's own metric store it writes into.
+imedge-adapter-icinga.workspace = true
+imedge-adapter-rrd.workspace = true
 clap.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -40,9 +44,6 @@ imedge-adapter-hub-link.workspace = true
 # hub reads; a dev-dependency, as the edge's adapter above.
 imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
-# The edge node's metric store, on whose RRD files the calls of the tests read series and render
-# graphs; a dev-dependency, as the edge's adapter above.
-imedge-adapter-rrd.workspace = true
 # The change sources of the benchmark, whose test links them to the hub's program.
 imedge-hub-load.workspace = true
 bytes.workspace = true

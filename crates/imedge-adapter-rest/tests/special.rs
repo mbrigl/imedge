@@ -678,3 +678,214 @@ async fn the_special_operations_are_served_on_their_routes_alone() {
         }
     }
 }
+
+/// The hub whose own metric stores hold the performance data of Icinga 2.
+const HUB: Uuid = Uuid::from_u128(0x4b0b);
+const OWN_STORE: Uuid = Uuid::from_u128(0x1c1a);
+
+/// The world of [`world`] whose core reads the files of the hub's own metric stores too.
+fn own_world() -> (World, Arc<Recorded>) {
+    let recorded = Arc::new(Recorded::default());
+    let world = World::of_hub(
+        imedge_adapter_rest::hub::registry(),
+        Some(recorded.clone()),
+        Some(HUB),
+    );
+    (world, recorded)
+}
+
+/// Stores a written file of the hub's own store of `owner`, with its target (none where `target`
+/// is none), its device, and its metric; returns its name in the store.
+fn own_file(
+    world: &World,
+    owner: Owner,
+    target: Option<Uuid>,
+    device: &str,
+    metric: &str,
+) -> String {
+    let text = |t: &str| Value::Text(t.into());
+    let filename = format!("{}/{device}-{metric}.rrd", &device[..2]);
+    let fields: Fields = [
+        ("target", target.map_or(Value::Null, Value::Uuid)),
+        ("device", text(device)),
+        ("metric", text(metric)),
+        ("instance", Value::Null),
+        ("store", Value::Uuid(OWN_STORE)),
+        ("filename", text(&filename)),
+        (
+            "data_sources",
+            text("DS:rta:GAUGE:8640:U:U DS:pl:GAUGE:8640:U:U"),
+        ),
+        (
+            "archives",
+            text("RRA:AVERAGE:0.5:1:2880 RRA:MAX:0.5:1:2880"),
+        ),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    world
+        .memory
+        .insert(imedge_app::performance::OWN_METRIC_FILE, owner, fields);
+    filename
+}
+
+/// The status of a read of `path` for a token of each tenant: A, B, and the default tenant.
+async fn statuses(world: &World, path: &str) -> [u16; 3] {
+    let mut all = [0; 3];
+    for (i, tenant) in [Some(TENANT_A), Some(TENANT_B), None]
+        .into_iter()
+        .enumerate()
+    {
+        let (status, _, _) = world
+            .raw("GET", path, Some(&token(tenant, Role::Read)), None)
+            .await;
+        all[i] = status.as_u16();
+    }
+    all
+}
+
+// Criteria 6 and 10 of ticket 10 of the hub, at the REST adapter: a token of a target's tenant
+// reads the measurements and the graph of a file of the hub's own store that the target's host
+// wrote, from the hub itself; a token of another tenant, or of the default tenant, is refused
+// as for a missing file, and no call is made for it. The file of a host that matches no target
+// is read by its device with a token of the default tenant alone.
+// Verifies: API-versioned-rest-management, DAT-metrics-local-sensor-value-travels
+#[tokio::test]
+async fn a_file_of_the_hubs_own_store_is_read_by_its_recorded_tenant_alone() {
+    let (world, recorded) = own_world();
+    let target = world.id("target", Seed::Tenant(Some(TENANT_A)));
+    let device = target.to_string();
+    let filename = own_file(
+        &world,
+        Owner::Tenant(Some(TENANT_A)),
+        Some(target),
+        &device,
+        "ping",
+    );
+    let path = format!("/api/v1/measurements?target={target}&metric=ping&start=6000&end=9600");
+    let (status, body) = world
+        .call("GET", &path, Some(&token(Some(TENANT_A), Role::Read)), None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["rows"][0]["rta_average"], 1.5);
+    let calls = recorded.taken();
+    assert_eq!(calls.len(), 1);
+    let (node, origin, Call::Series { store, request }) = &calls[0] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!((*node, *store), (HUB, OWN_STORE));
+    assert_eq!(origin.tenant, Some(TENANT_A));
+    assert_eq!(request.file, filename);
+    assert_eq!(request.data_sources, ["rta", "pl"]);
+    let graph = format!("/api/v1/graphs?device={device}&metric=ping&start=6000&end=9600");
+    let (status, kind, image) = world
+        .raw(
+            "GET",
+            &graph,
+            Some(&token(Some(TENANT_A), Role::Read)),
+            None,
+        )
+        .await;
+    assert_eq!((status.as_u16(), kind.as_str()), (200, "image/png"));
+    assert_eq!(image, IMAGE);
+    recorded.taken();
+    assert_eq!(statuses(&world, &path).await, [200, 404, 404]);
+    assert_eq!(statuses(&world, &graph).await, [200, 404, 404]);
+    assert_eq!(
+        recorded.taken().len(),
+        2,
+        "a call for tenant A's tokens alone"
+    );
+
+    // The host check of a host that matches no target: its device, no metric.
+    let unmatched = "3ef7edb8-a6db-59fe-b015-5df6fe6a8c3e";
+    own_file(&world, Owner::Tenant(None), None, unmatched, "");
+    let host = format!("/api/v1/measurements?device={unmatched}&start=6000&end=9600");
+    assert_eq!(statuses(&world, &host).await, [404, 404, 200]);
+    let calls = recorded.taken();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, HUB);
+}
+
+// Criteria 7 and 8 of ticket 10 of the hub, at the REST adapter: the file of a deleted target of
+// tenant A stays tenant A's, by the target's identifier and by its device, and the default
+// tenant reads none of it; a file without a recorded tenant reaches no token.
+// Verifies: API-versioned-rest-management
+#[tokio::test]
+async fn a_file_keeps_its_tenant_after_its_target_and_a_file_of_no_tenant_reaches_no_token() {
+    let (world, recorded) = own_world();
+    let deleted = Uuid::from_u128(0xde1e7ed);
+    own_file(
+        &world,
+        Owner::Tenant(Some(TENANT_A)),
+        Some(deleted),
+        &deleted.to_string(),
+        "ping",
+    );
+    for path in [
+        format!("/api/v1/measurements?target={deleted}&metric=ping"),
+        format!("/api/v1/measurements?device={deleted}&metric=ping"),
+        format!("/api/v1/graphs?target={deleted}&metric=ping"),
+    ] {
+        assert_eq!(statuses(&world, &path).await, [200, 404, 404], "{path}");
+    }
+    recorded.taken();
+    let nobody = Uuid::from_u128(0xb0d1);
+    own_file(&world, Owner::Nobody, None, &nobody.to_string(), "ping");
+    for path in [
+        format!("/api/v1/measurements?device={nobody}&metric=ping"),
+        format!("/api/v1/graphs?device={nobody}&metric=ping"),
+    ] {
+        assert_eq!(statuses(&world, &path).await, [404, 404, 404], "{path}");
+    }
+    assert!(
+        recorded.taken().is_empty(),
+        "no call for a file of no tenant"
+    );
+}
+
+// A read names its file by exactly one of target and device; a read by target names its metric.
+// A core that keeps no own metric store reads no file of one.
+// Verifies: API-versioned-rest-management
+#[tokio::test]
+async fn a_read_names_its_file_by_target_or_device() {
+    let (own, recorded) = own_world();
+    let target = own.id("target", Seed::Tenant(Some(TENANT_A)));
+    own_file(
+        &own,
+        Owner::Tenant(Some(TENANT_A)),
+        Some(target),
+        &target.to_string(),
+        "ping",
+    );
+    let reader = token(Some(TENANT_A), Role::Read);
+    for (path, status) in [
+        (
+            format!("/api/v1/measurements?target={target}&device={target}&metric=ping"),
+            422,
+        ),
+        ("/api/v1/measurements?metric=ping".to_owned(), 422),
+        (format!("/api/v1/measurements?target={target}"), 422),
+        (
+            "/api/v1/measurements?target=not-a-uuid&metric=ping".to_owned(),
+            404,
+        ),
+    ] {
+        let (got, body) = own.call("GET", &path, Some(&reader), None).await;
+        assert_eq!(got.as_u16(), status, "{path}: {body}");
+    }
+    assert!(recorded.taken().is_empty());
+    // The same file in a world whose core keeps no own store.
+    let (plain, recorded) = world();
+    own_file(
+        &plain,
+        Owner::Tenant(Some(TENANT_A)),
+        Some(target),
+        &target.to_string(),
+        "ping",
+    );
+    let path = format!("/api/v1/measurements?device={target}&metric=ping");
+    assert_eq!(statuses(&plain, &path).await, [404, 404, 404]);
+    assert!(recorded.taken().is_empty());
+}

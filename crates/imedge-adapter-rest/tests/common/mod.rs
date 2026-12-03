@@ -352,11 +352,24 @@ impl World {
         registry: Registry,
         calls: Option<Arc<dyn imedge_app::calls::NodeCalls>>,
     ) -> World {
+        World::of_hub(registry, calls, None)
+    }
+
+    /// The world of [`World::calling`] whose core reads the files of the own metric stores of
+    /// the hub `own_files`, where given.
+    pub fn of_hub(
+        registry: Registry,
+        calls: Option<Arc<dyn imedge_app::calls::NodeCalls>>,
+        own_files: Option<Uuid>,
+    ) -> World {
         let memory = Arc::new(Memory::default());
         let distributed = Arc::new(Distributed::default());
         let mut core = Core::new(registry.clone(), memory.clone(), distributed.clone());
         if let Some(calls) = calls {
             core = core.with_calls(calls);
+        }
+        if let Some(hub) = own_files {
+            core = core.with_own_files(hub);
         }
         let app = imedge_adapter_rest::http::router(core, Arc::new(Tokens));
         let mut world = World {

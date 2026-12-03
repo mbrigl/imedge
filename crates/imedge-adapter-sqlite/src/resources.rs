@@ -131,7 +131,54 @@ fn kind(name: &str) -> Option<Kind> {
             writes: &[],
             defaults: &[],
         },
+        OWN_METRIC_FILE => own_metric_file_kind(),
         _ => return None,
+    })
+}
+
+/// The kind [`OWN_METRIC_FILE`]: the written files of the hub's own metric stores.
+fn own_metric_file_kind() -> Kind {
+    Kind {
+        select: "SELECT uuid, tenant_uuid, tenant_recorded, target_uuid, device, metric, \
+                 instance, store_uuid, filename, data_sources, archives FROM \
+                 hub_metric_files WHERE written = 1",
+        columns: &[
+            ("target", "target_uuid"),
+            ("device", "device"),
+            ("metric", "metric"),
+        ],
+        row: own_metric_file,
+        table: "hub_metric_files",
+        writes: &[],
+        defaults: &[],
+    }
+}
+
+pub use imedge_app::performance::OWN_METRIC_FILE;
+
+fn own_metric_file(row: &SqliteRow) -> Result<Stored, sqlx::Error> {
+    let optional = |index: usize| -> Result<Value, sqlx::Error> {
+        Ok(row
+            .try_get::<Option<String>, _>(index)?
+            .map_or(Value::Null, Value::Text))
+    };
+    Ok(Stored {
+        id: uuid(&row.try_get::<String, _>(0)?)?,
+        owner: if row.try_get::<bool, _>(2)? {
+            tenant(row, 1)?
+        } else {
+            Owner::Nobody
+        },
+        fields: BTreeMap::from([
+            ("target".to_owned(), reference(row, 3)?),
+            ("device".to_owned(), Value::Text(row.try_get(4)?)),
+            ("metric".to_owned(), Value::Text(row.try_get(5)?)),
+            ("instance".to_owned(), optional(6)?),
+            ("store".to_owned(), reference(row, 7)?),
+            ("filename".to_owned(), Value::Text(row.try_get(8)?)),
+            ("data_sources".to_owned(), Value::Text(row.try_get(9)?)),
+            ("archives".to_owned(), Value::Text(row.try_get(10)?)),
+        ]),
     })
 }
 
@@ -662,6 +709,7 @@ pub(crate) async fn delete_tenant(
             return Ok(TenantDeleted::Holds((*what).to_owned()));
         }
     }
+    crate::metric_files::tenant_deleted(&mut *connection, &id).await?;
     sqlx::query("DELETE FROM tenants WHERE uuid = ?")
         .bind(&id)
         .execute(&mut *connection)

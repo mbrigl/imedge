@@ -18,6 +18,7 @@ mod metric_files;
 mod metric_store;
 pub mod node;
 pub mod peer;
+pub mod performance;
 mod plan;
 pub mod ports;
 pub mod resources;

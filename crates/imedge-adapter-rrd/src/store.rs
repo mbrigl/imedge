@@ -1,6 +1,6 @@
 //! One metric store: its rrdcached, its RRD files with their inventory, and rrdtool for graphs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -13,6 +13,7 @@ use imedge_app::management::{
     Column, FUNCTIONS, GraphRequest, ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput,
     Series, SeriesRequest, Summary,
 };
+use imedge_app::performance::{self, KnownFile, PerformanceData, PerformanceStore, WrittenFile};
 use imedge_app::sync::lock;
 use imedge_domain::metric_file::MetricFile;
 use imedge_domain::{Measurement, MetricKind};
@@ -175,11 +176,21 @@ pub struct RrdStore {
     reporting: Mutex<()>,
 }
 
-/// The values of one measured instance at one time, in the order they came.
+/// The values of one measured instance at one time, in the order they came, and the tags a
+/// new file of the instance records, as JSON text.
 struct Update<'a> {
     instance: Instance,
     timestamp: u64,
     values: Vec<(&'a str, MetricKind, f64)>,
+    tags: String,
+}
+
+/// What a write did: the files it created, those it found removed behind the store's back, and
+/// the file of each update it sent.
+struct Written {
+    created: Vec<Entry>,
+    lost: Vec<Entry>,
+    files: Vec<Entry>,
 }
 
 impl RrdStore {
@@ -237,14 +248,28 @@ impl RrdStore {
     /// Writes the measurements: one update per measured instance and time, the files of new
     /// instances created first, in one batch to rrdcached.
     pub fn write(&self, measurements: &[Measurement]) -> io::Result<()> {
-        let updates = group(measurements);
+        self.write_grouped(&group(measurements), usize::MAX)
+            .map(|_| ())
+    }
+
+    /// Writes the updates, creating the file of a new instance while the inventory holds fewer
+    /// than `files_at_most` files; returns the file of each update it sent.
+    fn write_grouped(
+        &self,
+        updates: &[Update<'_>],
+        files_at_most: usize,
+    ) -> io::Result<Vec<Entry>> {
         let mut connection = lock(&self.connection);
         if connection.is_none() {
             *connection = Some(RrdCached::connect(&self.layout.socket())?);
         }
         let client = connection.as_mut().expect("connected above");
-        match self.write_updates(client, &updates) {
-            Ok((created, lost)) => {
+        match self.write_updates(client, updates, files_at_most) {
+            Ok(Written {
+                created,
+                lost,
+                files,
+            }) => {
                 // The measurements are written: a file whose report fails is reported by the
                 // next report of the unreported files, so the failure is logged and does not
                 // fail the batch.
@@ -265,7 +290,7 @@ impl RrdStore {
                     );
                     *connection = None;
                 }
-                Ok(())
+                Ok(files)
             }
             Err(e) => {
                 *connection = None;
@@ -274,21 +299,28 @@ impl RrdStore {
         }
     }
 
-    /// Writes the updates; returns the files it created, and those it found removed behind its
-    /// back and dropped from the inventory.
+    /// Writes the updates; returns the files it created, those it found removed behind its back
+    /// and dropped from the inventory, and the file of each update it sent. It creates no file
+    /// once the inventory holds `files_at_most`, and counts the update as refused.
     fn write_updates(
         &self,
         client: &mut RrdCached,
         updates: &[Update<'_>],
-    ) -> io::Result<(Vec<Entry>, Vec<Entry>)> {
+        files_at_most: usize,
+    ) -> io::Result<Written> {
         let mut inventory = lock(&self.inventory);
         let mut lines = Vec::with_capacity(updates.len());
         let mut files = Vec::with_capacity(updates.len());
+        let mut sent = Vec::with_capacity(updates.len());
         let mut created = Vec::new();
         let mut lost = Vec::new();
         for update in updates {
             let entry = match inventory.get(&update.instance) {
                 Some(entry) => entry.clone(),
+                None if inventory.len() >= files_at_most => {
+                    self.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
                 None => match self.create(client, update)? {
                     Some(entry) => {
                         inventory.insert(entry.clone())?;
@@ -323,7 +355,8 @@ impl RrdStore {
                 update.timestamp,
                 values.join(":")
             ));
-            files.push(entry.filename);
+            files.push(entry.filename.clone());
+            sent.push(entry);
         }
         for (index, message) in client.batch(&lines)? {
             self.counters.rejected.fetch_add(1, Ordering::Relaxed);
@@ -336,7 +369,11 @@ impl RrdStore {
                 lost.push(entry);
             }
         }
-        Ok((created, lost))
+        Ok(Written {
+            created,
+            lost,
+            files: sent,
+        })
     }
 
     /// Removes the records of files removed behind the store's back, so that the state store
@@ -578,7 +615,7 @@ impl RrdStore {
             uuid,
             filename,
             instance: update.instance.clone(),
-            tags: "[]".to_owned(),
+            tags: update.tags.clone(),
             data_sources,
         }))
     }
@@ -934,6 +971,121 @@ fn number(verb: &str, lines: &[String]) -> Result<i64, ManagementError> {
         .ok_or_else(|| ManagementError::Refused(format!("{verb}: rrdcached answered {lines:?}")))
 }
 
+/// The hub's own store of Icinga performance data: an instance is the subject of a host, its
+/// service, empty for a host check, and the instance of a value of check_multi, as the PHP
+/// metrics feature keys its files (by device UUID, measurement name, and instance).
+impl PerformanceStore for RrdStore {
+    fn store(&self) -> Uuid {
+        self.info.uuid
+    }
+
+    fn write(
+        &self,
+        data: &[PerformanceData],
+        files_at_most: usize,
+    ) -> io::Result<Vec<WrittenFile>> {
+        let mut updates: Vec<Update<'_>> = Vec::new();
+        let mut hosts = HashMap::new();
+        let mut index: HashMap<(Instance, u64), usize> = HashMap::new();
+        for d in data {
+            let instance = Instance {
+                device: performance::subject(&d.host).to_string(),
+                metric: d.service.clone().unwrap_or_default(),
+                instance: d.instance.clone(),
+            };
+            hosts.insert(instance.clone(), d.host.clone());
+            let tags = d.check_command.as_ref().map_or_else(
+                || "[]".to_owned(),
+                |c| serde_json::json!({ "check_command": c }).to_string(),
+            );
+            let at = *index
+                .entry((instance.clone(), d.timestamp))
+                .or_insert_with(|| {
+                    updates.push(Update {
+                        instance,
+                        timestamp: d.timestamp,
+                        values: Vec::new(),
+                        tags,
+                    });
+                    updates.len() - 1
+                });
+            for v in &d.values {
+                let values = &mut updates[at].values;
+                // A later value of a label takes the place of an earlier one, as the PHP
+                // metrics feature keeps one value per label.
+                match values.iter_mut().find(|(label, _, _)| *label == v.label) {
+                    Some(held) => *held = (&v.label, v.kind, v.value),
+                    None => values.push((&v.label, v.kind, v.value)),
+                }
+            }
+        }
+        let mut written: Vec<WrittenFile> = Vec::new();
+        let mut seen = HashSet::new();
+        for entry in self.write_grouped(&updates, files_at_most)? {
+            // A file of no host of the batch is not named, so that no one records it as the file
+            // of an empty host name, which would give it the default tenant.
+            let Some(host) = hosts.get(&entry.instance) else {
+                continue;
+            };
+            if seen.insert(entry.uuid) {
+                written.push(WrittenFile {
+                    uuid: entry.uuid,
+                    host: host.clone(),
+                });
+            }
+        }
+        Ok(written)
+    }
+
+    fn describe(&self, file: Uuid) -> io::Result<Option<MetricFile>> {
+        let Some(entry) = lock(&self.inventory)
+            .entries()
+            .find(|e| e.uuid == file)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let mut client = RrdCached::connect(&self.layout.socket())?;
+        self.describe(&mut client, &entry)
+    }
+
+    fn take(&self, files: Vec<KnownFile>) -> io::Result<usize> {
+        if let Some(file) = files.iter().find(|f| !layout::is_filename(&f.filename)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "the RRD file '{}' of {} is no <two hex digits>/<32 hex digits>.rrd below \
+                     the data directory; the store takes over no other file",
+                    file.filename, file.subject
+                ),
+            ));
+        }
+        let mut inventory = lock(&self.inventory);
+        let mut taken = 0;
+        for file in files {
+            let entry = Entry {
+                uuid: file.uuid,
+                filename: file.filename,
+                instance: Instance {
+                    device: file.subject.to_string(),
+                    metric: file.service.unwrap_or_default(),
+                    instance: file.instance,
+                },
+                tags: file.tags,
+                data_sources: file.data_sources,
+            };
+            let held = inventory.get(&entry.instance).is_some()
+                || inventory.by_filename(&entry.filename).is_some();
+            if held || !self.layout.data().join(&entry.filename).is_file() {
+                continue;
+            }
+            inventory.insert(entry)?;
+            taken += 1;
+        }
+        Ok(taken)
+    }
+}
+
 /// The UUID of the file of an instance in the store `store`: the same for the same instance, so
 /// that a file created before its instance reached the inventory is found again, and another in
 /// another store, so that two nodes that measure the same address, each with its own store, name
@@ -978,6 +1130,7 @@ fn group(measurements: &[Measurement]) -> Vec<Update<'_>> {
                     instance,
                     timestamp,
                     values: Vec::new(),
+                    tags: "[]".to_owned(),
                 });
                 updates.len() - 1
             });

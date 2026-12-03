@@ -1,8 +1,9 @@
 //! The wiring of the hub: the adapters of the role hub (ARC-roles-by-composition §2), wired to the
 //! ports of the application crate. So far the service manager and the stop request of systemd,
 //! the central inventory in SQLite (DAT-central-store-own-schema), and the admin socket
-//! (API-mysql-hub-serves-local-socket §1), and the listener of the hub link
-//! (API-hub-node-protocol); the further adapters join as their tickets add them.
+//! (API-mysql-hub-serves-local-socket §1), the listener of the hub link
+//! (API-hub-node-protocol), the REST interface, and the Icinga ingest with the hub's own metric
+//! store; the further adapters join as their tickets add them.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -35,6 +36,8 @@ pub enum HubError {
     RestTls(String),
     #[error("the hub link: {0}")]
     HubLink(String),
+    #[error("the Icinga ingest: {0}")]
+    Icinga(String),
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -73,6 +76,9 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     // The links of the edge nodes that are up, over which REST calls the nodes and from which it
     // shows their health (API-hub-node-protocol §9, §10).
     let node_links = Arc::new(imedge_adapter_node_link::Links::new());
+    // The Icinga ingest and the hub's own metric store it writes into, whose files REST reads
+    // from the hub itself.
+    let icinga = crate::icinga::start(config, store.clone())?;
     let _rest = match &config.rest {
         Some(rest) => {
             // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-over-tls-in-hub).
@@ -81,14 +87,24 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
                 None => None,
             };
             let over = if tls.is_some() { "HTTPS" } else { "plain HTTP" };
-            let calls: Arc<dyn imedge_app::calls::NodeCalls> = node_links.clone();
+            let mut calls: Arc<dyn imedge_app::calls::NodeCalls> = node_links.clone();
+            if let Some(icinga) = &icinga {
+                calls = Arc::new(imedge_app::calls::WithOwnStores::new(
+                    config.node.uuid,
+                    icinga.stores.clone(),
+                    calls,
+                ));
+            }
             let repository = imedge_app::calls::WithHealth::new(store.clone(), calls.clone());
-            let core = imedge_adapter_rest::core::Core::new(
+            let mut core = imedge_adapter_rest::core::Core::new(
                 imedge_adapter_rest::hub::registry(),
                 Arc::new(repository),
                 distribution.clone(),
             )
             .with_calls(calls);
+            if icinga.is_some() {
+                core = core.with_own_files(config.node.uuid);
+            }
             let serving = imedge_adapter_rest::serve(rest.listen, tls, core, tokens)
                 .map_err(HubError::Rest)?;
             eprintln!(
@@ -103,6 +119,9 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop)?;
     if let Some(links) = links {
         links.shutdown_background();
+    }
+    if let Some(icinga) = icinga {
+        icinga.stop();
     }
     Ok(())
 }
@@ -139,7 +158,7 @@ fn rest_tls(
 /// Why the REST key of mode `mode`, owned by the user `owner`, is refused to the hub's user `hub`,
 /// if it is: others may access it, its group may do more than read it, or its group reads a key
 /// that neither root nor the hub's user owns.
-fn key_refusal(mode: u32, owner: u32, hub: u32) -> Option<String> {
+pub(crate) fn key_refusal(mode: u32, owner: u32, hub: u32) -> Option<String> {
     let mode = mode & 0o7777;
     if mode & 0o037 != 0 {
         return Some(format!(

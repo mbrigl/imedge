@@ -27,6 +27,7 @@ imedge-adapter-pki = { path = "crates/imedge-adapter-pki" }
 imedge-adapter-php-hub = { path = "crates/imedge-adapter-php-hub" }
 imedge-adapter-snmp = { path = "crates/imedge-adapter-snmp" }
 imedge-adapter-rrd = { path = "crates/imedge-adapter-rrd" }
+imedge-adapter-icinga = { path = "crates/imedge-adapter-icinga" }
 imedge-adapter-compat = { path = "crates/imedge-adapter-compat" }
 imedge-adapter-store = { path = "crates/imedge-adapter-store" }
 imedge-adapter-sqlite = { path = "crates/imedge-adapter-sqlite" }

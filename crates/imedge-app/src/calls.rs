@@ -237,6 +237,56 @@ impl NodeCalls for Unlinked {
     }
 }
 
+/// The calls of the hub with its own metric stores: a read of a series or a graph that names the
+/// hub itself is answered from the hub's stores, such as the store of the performance data of
+/// Icinga 2, and every other call goes to the edge nodes through `links`. The caller has
+/// authorised the origin, as for a call to a node; the hub answers no other operation of its
+/// own.
+pub struct WithOwnStores {
+    hub: Uuid,
+    stores: Arc<dyn MetricStoreManagement>,
+    links: Arc<dyn NodeCalls>,
+}
+
+impl WithOwnStores {
+    pub fn new(
+        hub: Uuid,
+        stores: Arc<dyn MetricStoreManagement>,
+        links: Arc<dyn NodeCalls>,
+    ) -> Self {
+        WithOwnStores { hub, stores, links }
+    }
+}
+
+impl NodeCalls for WithOwnStores {
+    fn call(&self, node: Uuid, origin: &Origin, call: Call) -> Result<Answer, CallError> {
+        if node != self.hub {
+            return self.links.call(node, origin, call);
+        }
+        call.bounded().map_err(CallError::Refused)?;
+        let failed = |e: ManagementError| CallError::Failed(e.to_string());
+        match call {
+            Call::Series { store, request } => self
+                .stores
+                .series(store, &request)
+                .map(Answer::Series)
+                .map_err(failed),
+            Call::Graph { store, request } => self
+                .stores
+                .image(store, &request)
+                .map(Answer::Image)
+                .map_err(failed),
+            _ => Err(CallError::Refused(
+                "the hub answers reads of its own metric stores alone".into(),
+            )),
+        }
+    }
+
+    fn health(&self, node: Uuid) -> NodeHealth {
+        self.links.health(node)
+    }
+}
+
 /// The kind of the nodes, as the REST interface names their resource type.
 pub const NODE: &str = "node";
 
@@ -792,5 +842,28 @@ mod tests {
         ] {
             assert_eq!(state_of(state_name(state)), Some(state));
         }
+    }
+
+    // The hub answers a read of its own stores itself and passes a call to another node to the
+    // links; it runs no other operation of its own.
+    // Verifies: API-versioned-rest-management, DAT-metrics-local-sensor-value-travels
+    #[test]
+    fn the_hub_reads_its_own_stores_and_calls_the_nodes_for_the_rest() {
+        let stores = Arc::new(Counted::default());
+        let own = WithOwnStores::new(HUB, stores.clone(), Arc::new(Unlinked));
+        assert!(matches!(
+            own.call(HUB, &token(None), series()),
+            Ok(Answer::Series(_))
+        ));
+        assert_eq!(stores.0.load(Ordering::Relaxed), 1);
+        assert!(matches!(
+            own.call(Uuid::from_u128(9), &token(None), series()),
+            Err(CallError::Unlinked(_))
+        ));
+        assert!(matches!(
+            own.call(HUB, &token(None), Call::DiscoveryJobs),
+            Err(CallError::Refused(_))
+        ));
+        assert_eq!(stores.0.load(Ordering::Relaxed), 1);
     }
 }
