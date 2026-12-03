@@ -1,6 +1,6 @@
 # DAT-icinga-measurements-optionally-to-clickhouse: The hub exports the measurements of Icinga to ClickHouse only when configured
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the export of the hub's measurements to ClickHouse, the adapter `crates/imedge-adapter-clickhouse/`, its settings and its password in the hub's configuration, and the bans of deny.toml for the export's crates
