@@ -4,6 +4,10 @@
 //! (DAT-central-store-own-schema §8): the hub writes the copy, and the command receives it over
 //! the socket and keeps it where its caller names, so that the command opens no database file.
 //!
+//! A write of a request that changes what an edge node receives, a lifecycle or the tenant of a
+//! node, passes the point of the distribution once it is committed, as a write over REST does
+//! (API-versioned-rest-management §22).
+//!
 //! Its further requests show and clear the error that stopped a node's change stream
 //! (API-hub-node-protocol §7): the hub's link to the node looks every 12 seconds whether the error
 //! is gone, and reads the stream on.
@@ -30,6 +34,20 @@
 //! - `tokens` — `ok list <count>`, followed by a line `<id> <tenant> <role>` per token, and
 //!   ` expires <time>` or ` expired <time>` in UTC for a token that expires;
 //! - `token-revoke <id>` — the hub revokes the token at once and answers `ok`;
+//! - `lifecycles`, `environments` — `ok list <count>`, followed by a line
+//!   `<UUID> <flag>=<y or n> ... <name>` per shared lifecycle or environment
+//!   (API-versioned-rest-management §15), its flags `enabled`, `alarming`, `monitoring`, and
+//!   `discovery`, or `enabled` alone;
+//! - `lifecycle-create <flags> <name>`, `environment-create <flags> <name>` — the hub creates a
+//!   shared one and answers `ok <UUID>`; `<flags>` is `-` or such as `monitoring=y,alarming=n`,
+//!   and a flag it does not name takes its default;
+//! - `lifecycle-change <UUID> <flags> [<name>]`, `environment-change <UUID> <flags> [<name>]` —
+//!   the hub changes the flags, and the name where given, of a shared one and answers `ok`; it
+//!   refuses a change that names neither a flag nor a name;
+//! - a create or a rename is refused where an object of the kind holds the name regardless of
+//!   case, of any tenant or shared, and the refusal names it and its owner;
+//! - `node-move <node UUID> <tenant UUID or default>` — the hub moves the node to the tenant and
+//!   answers `ok`; it refuses while an object of another tenant names the node, naming them;
 //! - any request may be answered `error <message>`;
 //! - before its answer, the hub sends a line `wait` each [`PROGRESS`] while it still works.
 //!
@@ -51,8 +69,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use imedge_app::ports::{InventoryRepository, StreamState, TenantDeleted};
-use imedge_app::resources::Role;
+use imedge_app::ports::{
+    InventoryRepository, NodeMoved, SharedKind, SharedWritten, StreamState, TenantDeleted,
+};
+use imedge_app::resources::{Change, DistributionPoint, Role, Written};
 use uuid::Uuid;
 
 use crate::tokens::{DEFAULT_TENANT, TOKEN_FILE, TokenFile, parse_tenant, tenant_name};
@@ -89,6 +109,7 @@ pub struct AdminSocket {
     listener: UnixListener,
     path: PathBuf,
     tokens: Option<Arc<TokenFile>>,
+    distribution: Option<Arc<dyn DistributionPoint>>,
 }
 
 /// The admin socket while the hub serves it; dropping it removes the socket's file.
@@ -127,6 +148,7 @@ pub fn bind(path: &Path) -> io::Result<AdminSocket> {
         listener,
         path: path.to_owned(),
         tokens: None,
+        distribution: None,
     })
 }
 
@@ -135,6 +157,14 @@ impl AdminSocket {
     #[must_use]
     pub fn with_tokens(mut self, tokens: Arc<TokenFile>) -> AdminSocket {
         self.tokens = Some(tokens);
+        self
+    }
+
+    /// Passes each committed write of a request that changes what an edge node receives to the
+    /// point of the distribution `distribution`.
+    #[must_use]
+    pub fn with_distribution(mut self, distribution: Arc<dyn DistributionPoint>) -> AdminSocket {
+        self.distribution = Some(distribution);
         self
     }
 
@@ -159,8 +189,11 @@ impl AdminSocket {
                     // A connection that fails ends alone; the next one is served.
                     let _ = answer(
                         stream,
-                        repository.as_ref(),
-                        self.tokens.as_deref(),
+                        &Context {
+                            repository: repository.as_ref(),
+                            tokens: self.tokens.as_deref(),
+                            distribution: self.distribution.as_deref(),
+                        },
                         &staging,
                     );
                 }
@@ -169,13 +202,16 @@ impl AdminSocket {
     }
 }
 
+/// What the hub's side of the socket serves its requests with.
+struct Context<'a> {
+    repository: &'a dyn InventoryRepository,
+    tokens: Option<&'a TokenFile>,
+    distribution: Option<&'a dyn DistributionPoint>,
+}
+
 /// Answers the one request of the connection.
-fn answer(
-    stream: UnixStream,
-    repository: &dyn InventoryRepository,
-    tokens: Option<&TokenFile>,
-    staging: &Path,
-) -> io::Result<()> {
+fn answer(stream: UnixStream, context: &Context<'_>, staging: &Path) -> io::Result<()> {
+    let (repository, tokens) = (context.repository, context.tokens);
     stream.set_read_timeout(Some(IDLE_LIMIT))?;
     stream.set_write_timeout(Some(IDLE_LIMIT))?;
     let mut reader = BufReader::new(&stream);
@@ -214,7 +250,9 @@ fn answer(
                 Err(e) => writeln!(writer, "error {}", one_line(&e)),
             }
         }
-        _ => match administer(&request, repository, tokens) {
+        _ => match administer(&request, repository, tokens)
+            .or_else(|| classify(&request, repository, context.distribution))
+        {
             Some(Ok(lines)) => lines.iter().try_for_each(|l| writeln!(writer, "{l}")),
             Some(Err(e)) => writeln!(writer, "error {}", one_line(&e)),
             None => writeln!(writer, "error unknown request {request:?}"),
@@ -567,6 +605,192 @@ fn issue(
         .map_err(|e| e.to_string())?;
     let expires = issued.expires.map_or_else(String::new, |e| format!(" {e}"));
     Ok(vec![format!("ok {} {token}{expires}", issued.id)])
+}
+
+/// The answer lines to a request of the shared lifecycles and environments or of the move of a
+/// node; none for a request of no such verb. A committed write that changes what an edge node
+/// receives passes `distribution`, once.
+fn classify(
+    request: &str,
+    repository: &dyn InventoryRepository,
+    distribution: Option<&dyn DistributionPoint>,
+) -> Option<Result<Vec<String>, String>> {
+    let (verb, rest) = request.split_once(' ').unwrap_or((request, ""));
+    let store = |e: io::Error| e.to_string();
+    let distribute = |kind: &str, id: Uuid, written: Written| {
+        if let Some(point) = distribution {
+            point.changed(&Change {
+                kind: kind.to_owned(),
+                id,
+                written,
+            });
+        }
+    };
+    let (kind, action) = match verb {
+        "lifecycles" => (SharedKind::Lifecycle, ""),
+        "environments" => (SharedKind::Environment, ""),
+        "node-move" => return Some(move_node(rest, repository, &distribute)),
+        _ => match verb.split_once('-') {
+            Some(("lifecycle", action @ ("create" | "change"))) => (SharedKind::Lifecycle, action),
+            Some(("environment", action @ ("create" | "change"))) => {
+                (SharedKind::Environment, action)
+            }
+            _ => return None,
+        },
+    };
+    // Only a lifecycle carries what an edge node receives: the flags of monitoring and discovery.
+    let hooked = kind == SharedKind::Lifecycle;
+    let written = |done: SharedWritten, how: Written| match done {
+        SharedWritten::Written(id) => {
+            if hooked {
+                distribute(kind.name(), id, how);
+            }
+            Ok(id)
+        }
+        SharedWritten::Unknown => Err(format!("the hub knows no shared {}", kind.name())),
+        SharedWritten::NameTaken(holder) => Err(format!("{holder} holds that name")),
+    };
+    Some(match action {
+        "" => repository.shared(kind).map_err(store).map(|objects| {
+            list(objects.iter().map(|o| {
+                let flags: Vec<String> = o
+                    .flags
+                    .iter()
+                    .map(|(flag, on)| format!("{flag}={}", if *on { "y" } else { "n" }))
+                    .collect();
+                format!("{} {} {}", o.id, flags.join(" "), one_line(&o.name))
+            }))
+        }),
+        "create" => rest
+            .split_once(' ')
+            .ok_or_else(|| format!("{verb} takes flags and a name"))
+            .and_then(|(flags, name)| {
+                let flags = parse_flags(kind, flags)?;
+                let name = shared_name_ok(name)?;
+                let done = repository
+                    .create_shared(kind, name, &flags)
+                    .map_err(store)?;
+                Ok(vec![format!("ok {}", written(done, Written::Created)?)])
+            }),
+        _ => {
+            let mut parts = rest.splitn(3, ' ');
+            let (Some(id), Some(flags)) = (parts.next(), parts.next()) else {
+                return Some(Err(format!(
+                    "{verb} takes a UUID, flags, and a name or none"
+                )));
+            };
+            Uuid::parse_str(id)
+                .map_err(|_| format!("{id:?} is no UUID"))
+                .and_then(|id| {
+                    let flags = parse_flags(kind, flags)?;
+                    let name = parts.next().map(shared_name_ok).transpose()?;
+                    // A change that names nothing writes nothing, and so passes no point of the
+                    // distribution.
+                    if flags.is_empty() && name.is_none() {
+                        return Err(format!("{verb} names no flag and no name to change"));
+                    }
+                    let done = repository
+                        .change_shared(kind, id, name, &flags)
+                        .map_err(store)?;
+                    written(done, Written::Updated).map(|_| vec!["ok".into()])
+                })
+        }
+    })
+}
+
+/// Moves a node to a tenant, as `node-move <node UUID> <tenant UUID or default>` asks.
+fn move_node(
+    rest: &str,
+    repository: &dyn InventoryRepository,
+    distribute: &dyn Fn(&str, Uuid, Written),
+) -> Result<Vec<String>, String> {
+    let (node, tenant) = rest
+        .split_once(' ')
+        .ok_or_else(|| "node-move takes a node UUID and a tenant".to_owned())?;
+    let node = Uuid::parse_str(node).map_err(|_| format!("{node:?} is no node UUID"))?;
+    let tenant = parse_tenant(tenant)
+        .ok_or_else(|| format!("{tenant:?} is neither a tenant UUID nor {DEFAULT_TENANT}"))?;
+    match repository
+        .move_node(node, tenant)
+        .map_err(|e| e.to_string())?
+    {
+        NodeMoved::Moved => {
+            distribute("node", node, Written::Updated);
+            Ok(vec!["ok".into()])
+        }
+        NodeMoved::Unchanged => Err(format!(
+            "the node {node} belongs to the tenant {} already",
+            tenant_name(tenant)
+        )),
+        NodeMoved::UnknownNode => Err(format!("the hub knows no node {node}")),
+        NodeMoved::UnknownTenant => Err(format!("the hub knows no tenant {}", tenant_name(tenant))),
+        NodeMoved::Named(what) => Err(format!(
+            "the node {node} is named by {what}; assign them to another node or delete them \
+             first"
+        )),
+    }
+}
+
+/// The flags of `text`, `-` for none or such as `monitoring=y,alarming=n`, each a flag of `kind`.
+fn parse_flags(kind: SharedKind, text: &str) -> Result<Vec<(&'static str, bool)>, String> {
+    if text == "-" {
+        return Ok(Vec::new());
+    }
+    text.split(',')
+        .map(|part| {
+            let (flag, on) = part
+                .split_once('=')
+                .ok_or_else(|| format!("{part:?} is no flag=y or flag=n"))?;
+            let flag = kind
+                .flags()
+                .iter()
+                .map(|f| f.0)
+                .find(|f| *f == flag)
+                .ok_or_else(|| format!("a {} has no flag {flag:?}", kind.name()))?;
+            match on {
+                "y" => Ok((flag, true)),
+                "n" => Ok((flag, false)),
+                _ => Err(format!("{part:?} is no flag=y or flag=n")),
+            }
+        })
+        .collect()
+}
+
+/// The flags as a request names them: `-` for none, or such as `monitoring=y,alarming=n`.
+pub fn flags_text(flags: &[(&str, bool)]) -> String {
+    if flags.is_empty() {
+        return "-".to_owned();
+    }
+    flags
+        .iter()
+        .map(|(flag, on)| format!("{flag}={}", if *on { "y" } else { "n" }))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The longest name of a shared lifecycle or environment, as the REST interface takes the name of
+/// one of a tenant.
+pub const SHARED_NAME_LIMIT: usize = 64;
+
+/// The name `name` where it is a valid name of a shared lifecycle or environment; the reason
+/// otherwise. The hub's command checks a name before it sends it, and the hub checks it again.
+///
+/// # Errors
+/// For an empty name, one beyond [`SHARED_NAME_LIMIT`] characters, one with a control character,
+/// or one with a space at either end.
+pub fn shared_name_ok(name: &str) -> Result<&str, String> {
+    if name.is_empty()
+        || name.chars().count() > SHARED_NAME_LIMIT
+        || name.chars().any(char::is_control)
+        || name.trim() != name
+    {
+        Err(format!(
+            "a shared lifecycle's or environment's name has 1 to {SHARED_NAME_LIMIT} characters, \
+             no control character, and no space at either end"
+        ))
+    } else {
+        Ok(name)
+    }
 }
 
 /// The answer of a list.

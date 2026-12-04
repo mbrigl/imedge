@@ -1,9 +1,10 @@
-//! The hub's registry: the resource types the hub serves. The nodes, the inventory records, and
-//! the traps are read-only here: the hub link registers the nodes, the change streams of the nodes
-//! write the inventory, and their trap streams the traps. The targets, the credentials, the
-//! lifecycles and environments of a tenant, and the places, racks, and devices of `places` are
-//! written over REST; the shared lifecycles and environments only the hub's command writes
-//! (API-versioned-rest-management §15).
+//! The hub's registry: the resource types the hub serves. The nodes, the inventory records, the
+//! traps, and the RRD files of `metric_files` are read-only here: the hub link registers the
+//! nodes, the change streams of the nodes write the inventory and the RRD files, and their trap
+//! streams the traps. The targets, the credentials, the lifecycles and environments of a tenant,
+//! the discovery rules and candidates of `discovery`, and the places, racks, and devices of
+//! `places` are written over REST; the shared lifecycles and environments and the reference data of
+//! `reference` only the hub's command writes (API-versioned-rest-management §15).
 //!
 //! Each type that the configuration source reads declares the distribution hook (§22), as
 //! `imedge_app::resources::CONFIGURATION_READS` lists them.
@@ -14,7 +15,10 @@ use crate::description::{
     Binding, Description, Extension, Field, FieldKind, Operation, Registry, Requirement, Rule,
 };
 
+pub mod discovery;
+pub mod metric_files;
 pub mod places;
+pub mod reference;
 
 /// The longest name of a node, as the hub link takes it.
 const NAME_LENGTH: usize = 255;
@@ -65,8 +69,11 @@ pub fn descriptions() -> Vec<Description> {
         target(),
         inventory_record(),
         trap(),
+        metric_files::description(),
     ];
+    types.extend(discovery::descriptions());
     types.extend(places::descriptions());
+    types.extend(reference::descriptions());
     types
 }
 
@@ -152,6 +159,7 @@ fn node() -> Description {
         filters: vec!["name"],
         required: Vec::new(),
         requirements: Vec::new(),
+        recorded_tenant: false,
         extensions: vec![Extension::Distribution],
     }
 }
@@ -267,6 +275,7 @@ fn credential() -> Description {
         filters: vec!["name", "snmp-version"],
         required: Vec::new(),
         requirements: CREDENTIAL_REQUIREMENTS.to_vec(),
+        recorded_tenant: false,
         extensions: CREDENTIAL_SECRETS
             .iter()
             .map(|s| Extension::WriteOnly(s))
@@ -314,6 +323,7 @@ fn lifecycle() -> Description {
         filters: vec!["name"],
         required: Vec::new(),
         requirements: Vec::new(),
+        recorded_tenant: false,
         extensions: vec![Extension::Distribution],
     }
 }
@@ -347,6 +357,7 @@ fn environment() -> Description {
         filters: vec!["name"],
         required: Vec::new(),
         requirements: Vec::new(),
+        recorded_tenant: false,
         extensions: vec![],
     }
 }
@@ -409,6 +420,7 @@ fn target() -> Description {
         filters: vec!["node", "address", "credential", "lifecycle", "environment"],
         required: Vec::new(),
         requirements: Vec::new(),
+        recorded_tenant: false,
         extensions: vec![Extension::Distribution],
     }
 }
@@ -462,6 +474,7 @@ fn inventory_record() -> Description {
         filters: vec!["target", "node", "record-type"],
         required: Vec::new(),
         requirements: Vec::new(),
+        recorded_tenant: false,
         extensions: vec![],
     }
 }
@@ -541,6 +554,7 @@ fn trap() -> Description {
         // A hub keeps up to 1,000 traps of each target: a list names its target.
         required: vec!["target"],
         requirements: Vec::new(),
+        recorded_tenant: false,
         extensions: vec![],
     }
 }

@@ -18,10 +18,8 @@ use serde_json::{Map, Value as Json, json};
 use uuid::Uuid;
 
 use crate::core::{Core, Refusal};
-use crate::hub::{CREDENTIAL, INVENTORY_RECORD, NODE, TARGET};
-
-/// The record type of an RRD file in the inventory of a target.
-const FILE_RECORD: &str = "metric_file";
+use crate::hub::metric_files::METRIC_FILE;
+use crate::hub::{CREDENTIAL, NODE, TARGET};
 
 /// The period a read covers where it names none: the last day.
 const DAY: i64 = 86_400;
@@ -306,9 +304,10 @@ struct File {
 /// the token's (API-versioned-rest-management §14).
 ///
 /// A target's files are those its nodes report, and those of the hub's own stores that the target
-/// had when the hub first wrote them, which stay its tenant's once the target is deleted. A
-/// device names the measured device of a file of the hub's own stores, such as the subject of a
-/// monitored host; a file of a host check has no metric, so a read by device may leave it out.
+/// had when the hub first wrote them; both stay the tenant's the hub recorded for them once the
+/// target is deleted. A device names the measured device of a file of the hub's own stores, such
+/// as the subject of a monitored host; a file of a host check has no metric, so a read by device
+/// may leave it out.
 fn file(core: &Core, grant: Grant, found: &BTreeMap<String, Vec<String>>) -> Result<File, Refusal> {
     let (target, device) = match (one(found, "target")?, one(found, "device")?) {
         (Some(target), None) => (Some(target), None),
@@ -328,17 +327,20 @@ fn file(core: &Core, grant: Grant, found: &BTreeMap<String, Vec<String>>) -> Res
     let mut polled_by = None;
     if let Some(target) = target {
         let td = described(core, TARGET)?;
-        // A deleted target, or one of another tenant, leaves the files of the hub's own stores.
+        // A deleted target, or one of another tenant, leaves the files whose recorded tenant is
+        // the token's: the core's check of the type of RRD files decides.
         match core.get(grant, td, target) {
             Ok(object) => {
                 polled_by = object
                     .get("node")
                     .and_then(Json::as_str)
                     .and_then(|n| Uuid::parse_str(n).ok());
-                node_files(core, grant, target, metric, instance, &mut matching)?;
             }
-            Err(Refusal::NotFound) if core.own_files_of().is_some() => {}
+            Err(Refusal::NotFound) => {}
             Err(refusal) => return Err(refusal),
+        }
+        if Uuid::parse_str(target).is_ok() {
+            node_files(core, grant, target, metric, instance, &mut matching)?;
         }
     }
     if let Some(hub) = core.own_files_of() {
@@ -401,8 +403,8 @@ fn file(core: &Core, grant: Grant, found: &BTreeMap<String, Vec<String>>) -> Res
     Ok(file)
 }
 
-/// The files of the metric `metric` of the target `target` that its nodes report, as inventory
-/// records the token reaches.
+/// The files of the metric `metric` of the target `target` that its nodes report, as RRD files
+/// the token reaches.
 fn node_files(
     core: &Core,
     grant: Grant,
@@ -411,41 +413,56 @@ fn node_files(
     instance: Option<&str>,
     matching: &mut Vec<File>,
 ) -> Result<(), Refusal> {
-    let records = core.list(
+    let files = core.list(
         grant,
-        described(core, INVENTORY_RECORD)?,
+        described(core, METRIC_FILE)?,
         &[
             ("target".into(), target.into()),
-            ("record-type".into(), FILE_RECORD.into()),
+            ("metric".into(), metric.into()),
             ("limit".into(), crate::core::PAGE_SIZE_LIMIT.to_string()),
         ],
     )?;
     let text =
         |object: &Json, name: &str| object.get(name).and_then(Json::as_str).map(str::to_owned);
-    for record in &records.items {
-        let Some(fields) = record.get("fields") else {
-            continue;
-        };
-        if text(fields, "metric").as_deref() != Some(metric) {
-            continue;
-        }
-        let file_instance = text(fields, "instance");
+    for file in &files.items {
+        let file_instance = text(file, "instance");
         if instance.is_some() && file_instance.as_deref() != instance {
             continue;
         }
+        // A file of the hub's own stores names no node; the hub reads those itself.
         let (Some(node), Some(store), Some(filename)) = (
-            text(record, "node").and_then(|n| Uuid::parse_str(&n).ok()),
-            text(fields, "store").and_then(|s| Uuid::parse_str(&s).ok()),
-            text(fields, "filename"),
+            text(file, "node").and_then(|n| Uuid::parse_str(&n).ok()),
+            text(file, "store").and_then(|s| Uuid::parse_str(&s).ok()),
+            text(file, "filename"),
         ) else {
             continue;
         };
+        let named = |part: &str, name: &str| -> Vec<String> {
+            file.get(part)
+                .and_then(Json::as_object)
+                .map(|places| {
+                    places
+                        .values()
+                        .filter_map(|p| p.get(name).and_then(Json::as_str))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let data_sources: Vec<String> = named("data-sources", "name")
+            .iter()
+            .map(|n| format!("DS:{n}"))
+            .collect();
+        let archives: Vec<String> = named("archives", "function")
+            .iter()
+            .map(|f| format!("RRA:{f}"))
+            .collect();
         matching.push(laid_out(
             (node, store, filename),
             metric,
             file_instance,
-            &text(fields, "data_sources").unwrap_or_default(),
-            &text(fields, "archives").unwrap_or_default(),
+            &data_sources.join(" "),
+            &archives.join(" "),
         ));
     }
     Ok(())

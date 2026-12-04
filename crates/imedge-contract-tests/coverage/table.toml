@@ -82,13 +82,17 @@ table = "snmp_discovery_rule"
 module = "both"
 type = "discovery-rule"
 binding = "own"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
+operations = ["list", "get", "create", "update", "delete"]
+note = "its name unique among the rules of its tenant regardless of case, by the maintainer's decisions 31 and 32; its settings the JSON object of the module as text, since the core takes no list inside an object and the module's settings hold one (the seed lines)"
 
 [[table]]
 table = "snmp_discovery_candidate"
 module = "never"
 never = "the module's only reads of it are commented out (DiscoveryController.php:248-312, SnmpScanTarget.php:37-44) or in DiscoveryCandidatesTable, which nothing builds; only the hub reads it"
+type = "discovery-candidate"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
+note = "the configuration source reads the credential of each candidate of a node, so the type declares the distribution hook (§22); its rule, node, and credential are reference fields of its own tenant"
 
 [[table]]
 table = "snmp_system_info"
@@ -243,12 +247,11 @@ never = "the module reads the archives by the set's UUID that the RRD file names
 [[table]]
 table = "rrd_archive"
 module = "read"
-field_of = "rrd-file"
+field_of = "metric-file"
 link_column = "rrd_file.rrd_archive_set_checksum"
 binding = "parent"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
-note = "the owning type rrd-file names its target in rrd_file.device_uuid"
+operations = ["list", "get"]
+note = "the field archives of the owning type metric-file, each archive by its place in the file with its function, xff, steps, and rows; metric-file names its target in rrd_file.device_uuid"
 
 [[table]]
 table = "rrd_datasource_list"
@@ -258,58 +261,59 @@ never = "the module reads the data sources by the list's UUID that the RRD file 
 [[table]]
 table = "rrd_datasource"
 module = "read"
-field_of = "rrd-file"
+field_of = "metric-file"
 link_column = "rrd_file.rrd_datasource_list_checksum"
 binding = "parent"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
-note = "the owning type rrd-file names its target in rrd_file.device_uuid"
+operations = ["list", "get"]
+note = "the field data-sources of the owning type metric-file, each data source by its place in the file with its name, label, type, heartbeat, min, and max; metric-file names its target in rrd_file.device_uuid"
 
 [[table]]
 table = "rrd_file"
 module = "read"
-type = "rrd-file"
+type = "metric-file"
 binding = "parent"
 parent_column = "device_uuid"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
-note = "the module deletes files only over calls to edge nodes (metricStore.scheduleForDeletion, rrd.delete)"
+operations = ["list", "get"]
+note = "the type is named metric-file, since rrd-file holds the table's name; it lists the files of the edge nodes and of the hub's own metric stores, and the tenant the hub recorded when a file was first reported decides who reaches it (§14): it stays when the target is deleted, a file that never had a target is the default tenant's, and a file without a recorded tenant reaches no token; the module deletes files only over calls to edge nodes (metricStore.scheduleForDeletion, rrd.delete)"
 
 [[table]]
 table = "data_mac_address_block"
 module = "both"
 type = "mac-address-block"
 binding = "shared"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
-note = "writes: the import command (ImportCommand.php:49); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+operations = ["list", "get"]
+gap = "the module's import command (ImportCommand.php:49) writes the IEEE registry of MAC address blocks; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+proposed = true
+note = "a client finds the vendor of a MAC address as the module does, by up to three lists with the filters prefix and prefix-length (36, 28, then 24 bits), the first that holds an entry; the prefix is lower-case hex, where the PHP hub keeps its raw octets; the module's database compares company case-insensitively (central-schema.md, data_mac_address_block), while the filter company here compares by exact equality, a proposed deviation for the maintainer"
 
 [[table]]
 table = "data_known_zipcode"
 module = "both"
 type = "postal-code"
 binding = "shared"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
-note = "writes: the import command (ImportCommand.php:32); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+operations = ["list", "get"]
+gap = "the module's import command (ImportCommand.php:32) writes the postal codes of a country; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+proposed = true
+note = "proposed deviation, for the maintainer: the module's place lookup (LookupController.php:18) searches places and postal codes by a part of the text, which no filter of the generic core states, since a filter compares by equality; a further kind of filter needs a revision of the core and of API-versioned-rest-management §24, so that part stopped here, and a client lists by country-code, postal-code, place, or state; the module's database compares place case-insensitively (central-schema.md, data_known_zipcode), while the filter place here compares by exact equality, a proposed deviation for the maintainer"
 
 [[table]]
 table = "data_autonomous_system"
 module = "both"
 type = "autonomous-system"
 binding = "shared"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
-note = "writes: the import command (ImportCommand.php:58); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+operations = ["list", "get"]
+gap = "the module's import command (ImportCommand.php:58) writes the autonomous systems; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+proposed = true
 
 [[table]]
 table = "data_ip_country_lite"
 module = "both"
 type = "ip-country-range"
 binding = "shared"
-operations = []
-ticket = "docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md"
-note = "writes: the import command (ImportCommand.php:67); no token writes shared data (§14), so ticket 24 serves the import by the hub's command or proposes a gap"
+operations = ["list", "get"]
+gap = "the module's import command (ImportCommand.php:67) writes the countries of ranges of IP addresses; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+proposed = true
+note = "proposed deviation, for the maintainer: the module finds the country of an address by the range that holds it (DiscoverResultsTable.php:36, SnmpDevicesTable.php:43), which no filter of the generic core states, since a filter compares by equality; a filter by range needs a revision of the core and of API-versioned-rest-management §24, so that part stopped here, and a client lists by family, first-address, or country-code; the addresses are in their text form, the family ipv4 or ipv6, where the PHP hub keeps raw octets and IPv4 or IPv6"
 
 [[table]]
 table = "schema_migration"
@@ -884,12 +888,12 @@ gap = "reads every node of every tenant to find the metric stores; a client read
 [[across]]
 access = "rrd-archives"
 class = "across-tenants"
-gap = "reads the archives of the RRD file the URL names, of any tenant; a client reads each tenant with that tenant's token"
+gap = "reads the archives of each RRD file the loader loads, of any tenant; a client reads each tenant with that tenant's token"
 
 [[across]]
 access = "rrd-datasources"
 class = "across-tenants"
-gap = "reads the data sources of the RRD file the URL names, of any tenant; a client reads each tenant with that tenant's token"
+gap = "reads the data sources of each RRD file the loader loads, of any tenant; a client reads each tenant with that tenant's token"
 
 [[across]]
 access = "rrd-files-of-device"

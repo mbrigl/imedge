@@ -27,7 +27,10 @@ use uuid::Uuid;
 
 use crate::seal::{CredentialKey, SEALED};
 
+mod discovery;
+mod files;
 mod places;
+mod reference;
 
 use places::place_kind;
 
@@ -65,6 +68,9 @@ enum Reader {
     /// An object of its tenant: its identifier and its tenant in the first two columns, then the
     /// fields in this order, each null where its column is.
     Own(&'static [(&'static str, Column)]),
+    /// A shared object: its identifier in the first column, then the fields in this order, each
+    /// null where its column is.
+    Shared(&'static [(&'static str, Column)]),
 }
 
 /// The type of a column, as the store reads it into a field.
@@ -166,7 +172,12 @@ fn kind(name: &str) -> Option<Kind> {
         },
         OWN_METRIC_FILE => own_metric_file_kind(),
         "trap" => trap_kind(),
-        name => return place_kind(name),
+        name => {
+            return place_kind(name)
+                .or_else(|| discovery::kind(name))
+                .or_else(|| files::kind(name))
+                .or_else(|| reference::kind(name));
+        }
     })
 }
 
@@ -383,17 +394,18 @@ pub(crate) async fn list(
 
 /// The object a row of its kind's query holds.
 fn read(reader: Reader, row: &SqliteRow) -> Result<Stored, sqlx::Error> {
-    let columns = match reader {
+    let (columns, first, owner) = match reader {
         Reader::Custom(read) => return read(row),
-        Reader::Own(columns) => columns,
+        Reader::Own(columns) => (columns, 2, tenant(row, 1)?),
+        Reader::Shared(columns) => (columns, 1, Owner::Shared),
     };
     let mut fields = BTreeMap::new();
     for (index, (field, column)) in columns.iter().enumerate() {
-        fields.insert((*field).to_owned(), cell(row, index + 2, *column)?);
+        fields.insert((*field).to_owned(), cell(row, index + first, *column)?);
     }
     Ok(Stored {
         id: uuid(&row.try_get::<String, _>(0)?)?,
-        owner: tenant(row, 1)?,
+        owner,
         fields,
     })
 }
@@ -876,7 +888,9 @@ async fn drop_unnamed_drawings(
 }
 
 /// Deletes the object `id` of `name`; false where it does not exist. A target takes its
-/// inventory records with it, so that no later target of its identifier reaches them.
+/// inventory records and its traps with it, so that no later target of its identifier reaches
+/// them. Its RRD files stay, each with the tenant the hub recorded for it, which alone decides who
+/// reaches it (API-versioned-rest-management §14).
 pub(crate) async fn delete(
     connection: &mut SqliteConnection,
     name: &str,
@@ -885,8 +899,9 @@ pub(crate) async fn delete(
     let kind = writable(name)?;
     let text = id.hyphenated().to_string();
     if kind.table == "targets" {
-        sqlx::query("DELETE FROM inventory_records WHERE target_uuid = ?")
+        sqlx::query("DELETE FROM inventory_records WHERE target_uuid = ? AND record_type <> ?")
             .bind(&text)
+            .bind(imedge_domain::metric_file::FILE)
             .execute(&mut *connection)
             .await?;
         sqlx::query("DELETE FROM hub_traps WHERE target_uuid = ?")
@@ -1049,7 +1064,12 @@ const HELD_IN: &[(&str, &str)] = &[
     ("devices", "a device"),
 ];
 
-/// Deletes the tenant `id` where it holds no object, in one transaction.
+/// The condition on an inventory record that leaves out an RRD file whose target is deleted.
+const FILE_OF_A_DELETED_TARGET: &str = " AND NOT (record_type = 'metric_file' AND NOT EXISTS \
+     (SELECT 1 FROM targets WHERE targets.uuid = inventory_records.target_uuid))";
+
+/// Deletes the tenant `id` where it holds no object, in one transaction. Its RRD files whose
+/// target is deleted go to no one: no token reaches them any longer.
 pub(crate) async fn delete_tenant(
     connection: &mut SqliteConnection,
     id: Uuid,
@@ -1063,8 +1083,14 @@ pub(crate) async fn delete_tenant(
         return Ok(TenantDeleted::Unknown);
     }
     for (table, what) in HELD_IN {
+        // An RRD file whose target is deleted holds its tenant alone, and goes to no one with it.
+        let besides = if *table == "inventory_records" {
+            FILE_OF_A_DELETED_TARGET
+        } else {
+            ""
+        };
         let held = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT 1 FROM {table} WHERE tenant_uuid = ? LIMIT 1"
+            "SELECT 1 FROM {table} WHERE tenant_uuid = ?{besides} LIMIT 1"
         )))
         .bind(&id)
         .fetch_optional(&mut *connection)
@@ -1074,6 +1100,14 @@ pub(crate) async fn delete_tenant(
         }
     }
     crate::metric_files::tenant_deleted(&mut *connection, &id).await?;
+    sqlx::query(
+        "UPDATE inventory_records SET tenant_uuid = NULL, tenant_recorded = 0 \
+         WHERE tenant_uuid = ? AND record_type = ?",
+    )
+    .bind(&id)
+    .bind(imedge_domain::metric_file::FILE)
+    .execute(&mut *connection)
+    .await?;
     sqlx::query("DELETE FROM tenants WHERE uuid = ?")
         .bind(&id)
         .execute(&mut *connection)

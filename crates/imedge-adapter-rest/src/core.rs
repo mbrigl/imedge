@@ -190,8 +190,10 @@ impl Core {
                 "offset" => offset = number(name, text, usize::MAX)?,
                 "limit" => limit = number(name, text, PAGE_SIZE_LIMIT)?.max(1),
                 _ if d.filters.contains(&name.as_str()) => {
-                    let kind = d.field(name).map(|f| f.kind).ok_or_else(|| unknown(name))?;
-                    filters.push((name.clone(), from_text(name, kind, text)?));
+                    let field = d.field(name).ok_or_else(|| unknown(name))?;
+                    // A filter of an address names it as a write stores it, in its canonical form.
+                    let value = canonical(field.rule, from_text(name, field.kind, text)?);
+                    filters.push((name.clone(), value));
                 }
                 _ => return Err(unknown(name)),
             }
@@ -394,8 +396,8 @@ impl Core {
         ))
     }
 
-    /// Whose the object is: its own tenant, shared, or, bound through a parent, its parent's;
-    /// never [`Owner::Parent`].
+    /// Whose the object is: its own tenant, shared, or, bound through a parent, its parent's or
+    /// the tenant recorded for it; never [`Owner::Parent`].
     fn owner(
         &self,
         repository: &dyn ResourceRepository,
@@ -412,10 +414,16 @@ impl Core {
                 (_, owner) => owner,
             });
         };
-        // An object whose tenant was never recorded stays no one's, whatever its parent field
-        // names: a target that appears later with that identifier does not take it.
-        if stored.owner != Owner::Parent {
-            return Ok(Owner::Nobody);
+        match stored.owner {
+            Owner::Parent => {}
+            // The tenant the hub recorded for an RRD file decides, whatever its target is now
+            // (API-versioned-rest-management §14): the file stays its tenant's when its target is
+            // deleted, and a later target of that identifier does not take it. No other type
+            // carries a recorded tenant, so its objects follow their parent.
+            Owner::Tenant(tenant) if d.recorded_tenant => return Ok(Owner::Tenant(tenant)),
+            // An object whose tenant was never recorded stays no one's, whatever its parent field
+            // names: a target that appears later with that identifier does not take it.
+            Owner::Tenant(_) | Owner::Nobody | Owner::Shared => return Ok(Owner::Nobody),
         }
         let Some(parent) = d.references().find(|r| r.0 == field).map(|r| r.1) else {
             return Ok(Owner::Nobody);
@@ -551,7 +559,7 @@ fn parse(d: &Description, body: &Json) -> Result<Fields, Refusal> {
                 "the field {name} breaks its rule"
             )));
         }
-        fields.insert(field.name.to_owned(), value);
+        fields.insert(field.name.to_owned(), canonical(field.rule, value));
     }
     Ok(fields)
 }
@@ -596,6 +604,19 @@ fn check_requirements(d: &Description, object: &Fields) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The value as the core writes it: an address in its one canonical text form, an IPv4 address
+/// mapped into IPv6 as IPv4, and IPv6 in lower case with its zeros compressed, so that no two forms
+/// of one address are stored apart; any other value as it is.
+fn canonical(rule: Option<Rule>, value: Value) -> Value {
+    match (rule, value) {
+        (Some(Rule::Address), Value::Text(t)) => match t.parse::<std::net::IpAddr>() {
+            Ok(address) => Value::Text(address.to_canonical().to_string()),
+            Err(_) => Value::Text(t),
+        },
+        (_, value) => value,
+    }
+}
+
 /// Whether a value keeps a rule; null keeps every rule.
 pub(crate) fn keeps(rule: Rule, value: &Value) -> bool {
     match (rule, value) {
@@ -606,6 +627,9 @@ pub(crate) fn keeps(rule: Rule, value: &Value) -> bool {
         (Rule::Address, Value::Text(t)) => t.parse::<std::net::IpAddr>().is_ok(),
         (Rule::Octets(min, max), Value::Text(t)) => (min..=max).contains(&t.len()),
         (Rule::Between(min, max), Value::Float(f)) => (min..=max).contains(f),
+        (Rule::Json(max), Value::Text(t)) => {
+            t.len() <= max && serde_json::from_str::<Map<String, Json>>(t).is_ok()
+        }
         _ => false,
     }
 }

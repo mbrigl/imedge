@@ -568,7 +568,7 @@ fn the_store_lists_and_gets_nodes_targets_and_records() {
     };
     assert!(matches!(key["if_index"], Value::Integer(1 | 2)));
     assert_eq!(store.get("target", Uuid::from_u128(0xff)).unwrap(), None);
-    assert!(store.list("discovery-rule", &[]).is_err());
+    assert!(store.list("no-such-kind", &[]).is_err());
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

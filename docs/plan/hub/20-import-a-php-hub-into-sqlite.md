@@ -58,6 +58,32 @@ allow several. The import refuses a second placement of a rack or a device or re
 table, and writes none of them silently. The PHP hub keeps a drawing's checksum as the 20 raw bytes
 of its SHA-1; the SQLite schema keeps it as lower-case hex text, so the import hex-encodes it.
 
+The SQLite schema of `docs/plan/hub/24-rest-classification-discovery-rules-and-reference-data.md`
+keeps the reference data and the discovery in forms of its own, which the import converts:
+
+- the prefix of a block of MAC addresses as lower-case hex text of its 24, 28, or 36 bits, where
+  the PHP hub keeps raw octets;
+- the first and the last address of a range of `data_ip_country_lite` in their text form, with the
+  family `ipv4` or `ipv6`, where the PHP hub keeps raw octets and `IPv4` or `IPv6`;
+- the settings of a discovery rule as the text of their JSON object, as the PHP hub keeps them;
+- the address of a discovery candidate in the one canonical text form the REST interface writes:
+  the PHP hub keeps its raw octets with IPv4 mapped into IPv6 (`::ffff:a.b.c.d`), which the import
+  writes as the IPv4 address `a.b.c.d`, so that `::ffff:192.0.2.9` and `192.0.2.9` never stand
+  apart under the unique key of rule, node, and address;
+- every other address the import writes, the address of a target and both addresses of a range
+  included, in that same canonical text form: IPv4 mapped into IPv6 as IPv4, and IPv6 in lower
+  case with its longest run of zero groups compressed, since a list filter by an address finds
+  only that form;
+- a discovery candidate names a credential the hub knows, since migration 10 makes it a foreign
+  key, so the import refuses or reports a candidate whose credential is missing, with its table;
+- each row of the reference data gets an identifier of its own where the PHP hub keeps none; the
+  name of a discovery rule is unique within its tenant regardless of case, so the import refuses
+  or reports two names of one tenant that differ only in case, with their table.
+
+The hub's command offers no import of reference data, so this import is the only way the hub gets
+it, until a later ticket adds such a command (the proposed gap of the coverage table's rows of
+the reference data).
+
 ## Acceptance criteria
 
 - [ ] Given a MySQL database of a PHP hub, when it is imported, then the SQLite database holds the

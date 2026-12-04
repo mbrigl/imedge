@@ -80,6 +80,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Placement** — Where a rack stands in a facility, or a device sits in a rack: the container,
   the height units the object takes there, and its offsets along the container's axes. A rack and
   a device each hold one placement at most, as fields of their own.
+- **Reference data** — The tables every tenant reads and none writes: the vendors of blocks of
+  MAC addresses, the postal codes, the autonomous systems, and the countries of ranges of IP
+  addresses. A resource type of them is shared and read-only.
 - **Distribution hook** — The extension of a resource type by which each committed write of it
   passes the point that starts the distribution of configuration to the edge nodes.
 - **Special operation** — An operation of the REST interface that does more than storing and that

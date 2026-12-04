@@ -215,6 +215,13 @@ fn field_schema(field: &Field) -> Schema {
         Some(Rule::OneOf(texts)) => schema.enum_values(Some(texts.iter().copied())),
         // JSON Schema counts characters, of which a text of `max` octets has at most `max`.
         Some(Rule::Octets(_, max)) => schema.max_length(Some(max)),
+        Some(Rule::Json(max)) => {
+            schema
+                .max_length(Some(max))
+                .format(Some(utoipa::openapi::SchemaFormat::Custom(
+                    "json-object".into(),
+                )))
+        }
         Some(Rule::Address) => schema.format(Some(utoipa::openapi::SchemaFormat::Custom(
             "ip-address".into(),
         ))),

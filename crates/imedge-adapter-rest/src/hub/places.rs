@@ -100,6 +100,7 @@ fn own(
         filters,
         required: Vec::new(),
         requirements,
+        recorded_tenant: false,
         extensions: Vec::new(),
     }
 }

@@ -379,8 +379,8 @@ async fn each_committed_write_reaches_the_distribution_once_and_a_refused_one_ne
 }
 
 // The types of the hub's registry that declare the distribution hook are exactly the registered
-// types the configuration source reads: nodes, targets, credentials, lifecycles, and, once
-// registered, discovery candidates.
+// types the configuration source reads: nodes, targets, credentials, lifecycles, and discovery
+// candidates, each of them registered.
 // Verifies: API-versioned-rest-management
 #[test]
 fn the_hook_types_are_those_the_configuration_source_reads() {
@@ -391,13 +391,15 @@ fn the_hook_types_are_those_the_configuration_source_reads() {
         .filter(|d| d.distributes())
         .map(|d| d.name)
         .collect();
-    let read: BTreeSet<&str> = CONFIGURATION_READS
-        .iter()
-        .copied()
-        .filter(|kind| registry.get(kind).is_some())
-        .collect();
+    let read: BTreeSet<&str> = CONFIGURATION_READS.iter().copied().collect();
     assert_eq!(hooked, read);
-    for kind in ["node", "target", "credential", "lifecycle"] {
+    for kind in [
+        "node",
+        "target",
+        "credential",
+        "lifecycle",
+        "discovery-candidate",
+    ] {
         assert!(hooked.contains(kind), "{kind}");
     }
 }

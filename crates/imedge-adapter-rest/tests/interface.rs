@@ -120,9 +120,45 @@ fn no_description_names_a_table_of_the_central_schema() {
 
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
+/// A type that shares alone offers no write route, and a shared object of a type that holds a
+/// tenant's objects too is written by no token of any tenant: nothing changes.
+async fn no_token_writes_a_shared_object(registry: &str, world: &World, derived: &BTreeSet<Route>) {
+    let before = world.memory.snapshot();
+    for d in world.registry.types().iter().filter(|d| d.binding.shares()) {
+        let (collection, item) = paths(d, world.id(d.name, Seed::Shared));
+        if d.binding == Binding::Shared {
+            assert!(
+                !derived
+                    .iter()
+                    .any(|r| r.method != "GET" && r.path.starts_with(&collection)),
+                "{registry}: a route writes {}",
+                d.name
+            );
+        }
+        for tenant in TENANTS {
+            for method in ["PATCH", "PUT", "DELETE"] {
+                let (status, _) = world
+                    .call(
+                        method,
+                        &item,
+                        Some(&token(tenant, Role::Admin)),
+                        Some(json!({})),
+                    )
+                    .await;
+                assert!(
+                    [403, 404, 405].contains(&status.as_u16()),
+                    "{registry}: {method} {item} {status}"
+                );
+            }
+        }
+    }
+    assert_eq!(world.memory.snapshot(), before, "{registry}");
+}
+
 // The router serves exactly the routes the core derives from the registry and the route of the
-// document, no route reaches tenants or tokens, and none moves a node: each method on each path
-// of a type answers as derived, 405 where the type does not offer it.
+// document, no route reaches tenants or tokens, none moves a node, and none changes a shared
+// object: each method on each path of a type answers as derived, 405 where the type does not
+// offer it, and a write of a shared object by a token of any tenant is refused.
 // Verifies: API-versioned-rest-management
 #[tokio::test]
 async fn the_routes_are_exactly_those_the_core_derives() {
@@ -200,6 +236,7 @@ async fn the_routes_are_exactly_those_the_core_derives() {
                 .any(|r| r.path.starts_with("/api/v1/nodes") && r.method != "GET"),
             "{registry}: a route writes nodes"
         );
+        no_token_writes_a_shared_object(registry, &world, &derived).await;
     }
 }
 
@@ -216,7 +253,13 @@ async fn a_read_only_type_refuses_writes_and_the_document_offers_none() {
         .iter()
         .filter(|d| !d.operations.iter().any(|o| o.writes()));
     for d in read_only {
-        let (collection, item) = paths(d, world.id(d.name, Seed::Tenant(None)));
+        // A shared type holds no object of a tenant.
+        let seed = if d.binding == Binding::Shared {
+            Seed::Shared
+        } else {
+            Seed::Tenant(None)
+        };
+        let (collection, item) = paths(d, world.id(d.name, seed));
         let before = world.memory.snapshot();
         for (method, path) in [
             ("POST", &collection),

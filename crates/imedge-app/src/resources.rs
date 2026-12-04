@@ -32,7 +32,9 @@ pub type Fields = BTreeMap<String, Value>;
 /// Whose an object is. A token's tenant is `Tenant(None)` for the default tenant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
-    /// The object of a tenant; `None` is the default tenant.
+    /// The object of a tenant; `None` is the default tenant. For an object bound through a
+    /// parent, the tenant the hub recorded for it, which decides whatever its parent field names
+    /// now: a repository reports it for an RRD file alone (API-versioned-rest-management §14).
     Tenant(Option<Uuid>),
     /// A shared object: every tenant reads and references it, no token writes it.
     Shared,

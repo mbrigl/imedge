@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use imedge_adapter_admin::tenant_name_ok;
+use imedge_adapter_admin::{flags_text, shared_name_ok, tenant_name_ok};
 use imedge_app::text::printable;
 use imedge_hub::composition;
 use imedge_hub::config::{self, HubConfig};
@@ -57,6 +57,33 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
         config: PathBuf,
     },
+    /// Manage the shared lifecycles, which every tenant reads and references and no token writes:
+    /// list them, create one, or change one. A name that a lifecycle of any tenant holds,
+    /// regardless of case, is refused. The command reaches the running hub over its admin socket.
+    Lifecycle {
+        #[command(subcommand)]
+        action: SharedAction<LifecycleFlags>,
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
+    /// Manage the shared environments, as the shared lifecycles.
+    Environment {
+        #[command(subcommand)]
+        action: SharedAction<EnvironmentFlags>,
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
+    /// Manage the nodes: move one to another tenant. The command reaches the running hub over its
+    /// admin socket.
+    Node {
+        #[command(subcommand)]
+        action: NodeAction,
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
     /// Write a consistent copy of the central inventory into a directory, as inventory.db, and
     /// the token file beside it, as api-tokens:
     /// through the running hub over its admin socket, or from the database while no hub runs.
@@ -97,6 +124,106 @@ enum TenantAction {
     Rename { tenant: uuid::Uuid, name: String },
     /// Delete a tenant that holds no object and no token.
     Delete { tenant: uuid::Uuid },
+}
+
+#[derive(Subcommand)]
+enum SharedAction<F: clap::Args + Flags> {
+    /// List the shared ones: UUID, flags, and name.
+    List,
+    /// Create a shared one and print its UUID; a flag it does not name takes its default.
+    Create {
+        name: String,
+        #[command(flatten)]
+        flags: F,
+    },
+    /// Change the flags, and with --name the name, of a shared one.
+    Change {
+        id: uuid::Uuid,
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        flags: F,
+    },
+}
+
+/// The flags a command names, each with its value.
+trait Flags {
+    fn named(&self) -> Vec<(&'static str, bool)>;
+}
+
+/// The flags of a lifecycle, each y or n.
+#[derive(clap::Args)]
+struct LifecycleFlags {
+    /// Whether a target may be put in it, y or n; a create takes y where not named.
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
+    enabled: Option<bool>,
+    /// Whether its targets raise alarms; a create takes n where not named.
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
+    alarming: Option<bool>,
+    /// Whether its targets are polled; a create takes n where not named.
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
+    monitoring: Option<bool>,
+    /// Whether its targets take part in discovery; a create takes n where not named.
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
+    discovery: Option<bool>,
+}
+
+impl Flags for LifecycleFlags {
+    fn named(&self) -> Vec<(&'static str, bool)> {
+        [
+            ("enabled", self.enabled),
+            ("alarming", self.alarming),
+            ("monitoring", self.monitoring),
+            ("discovery", self.discovery),
+        ]
+        .into_iter()
+        .filter_map(|(flag, on)| on.map(|on| (flag, on)))
+        .collect()
+    }
+}
+
+/// The flag of an environment, y or n.
+#[derive(clap::Args)]
+struct EnvironmentFlags {
+    /// Whether a target may be put in it, y or n; a create takes y where not named.
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
+    enabled: Option<bool>,
+}
+
+impl Flags for EnvironmentFlags {
+    fn named(&self) -> Vec<(&'static str, bool)> {
+        self.enabled.map(|on| ("enabled", on)).into_iter().collect()
+    }
+}
+
+/// The request of a shared lifecycle or environment, of the kind `kind`.
+fn shared_request<F: clap::Args + Flags>(
+    kind: &str,
+    action: SharedAction<F>,
+) -> Result<String, String> {
+    Ok(match action {
+        SharedAction::List => format!("{kind}s"),
+        SharedAction::Create { name, flags } => format!(
+            "{kind}-create {} {}",
+            flags_text(&flags.named()),
+            shared_name_ok(&name)?
+        ),
+        SharedAction::Change { id, name, flags } => {
+            let name = name
+                .as_deref()
+                .map(shared_name_ok)
+                .transpose()?
+                .map_or_else(String::new, |n| format!(" {n}"));
+            format!("{kind}-change {id} {}{name}", flags_text(&flags.named()))
+        }
+    })
+}
+
+#[derive(Subcommand)]
+enum NodeAction {
+    /// Move a node to a tenant, its UUID or `default`. The hub refuses while a target or a
+    /// discovery candidate of another tenant names the node.
+    Move { node: uuid::Uuid, tenant: String },
 }
 
 #[derive(Subcommand)]
@@ -161,6 +288,16 @@ fn run(command: Command) -> Result<(), String> {
             };
             administer(&config, &request)
         }
+        Command::Lifecycle { action, config } => {
+            administer(&config, &shared_request("lifecycle", action)?)
+        }
+        Command::Environment { action, config } => {
+            administer(&config, &shared_request("environment", action)?)
+        }
+        Command::Node {
+            action: NodeAction::Move { node, tenant },
+            config,
+        } => administer(&config, &format!("node-move {node} {tenant}")),
         Command::Token { action, config } => match action {
             TokenAction::Issue {
                 tenant,

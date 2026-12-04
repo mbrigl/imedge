@@ -93,12 +93,18 @@ pub enum Rule {
     Range(i64, i64),
     /// One of the texts.
     OneOf(&'static [&'static str]),
-    /// An IPv4 or IPv6 address in its text form, such as `192.0.2.7` or `2001:db8::7`.
+    /// An IPv4 or IPv6 address in its text form, such as `192.0.2.7` or `2001:db8::7`, which the
+    /// core writes, and a list filter names, in its canonical form: an IPv4 address mapped into
+    /// IPv6 as IPv4, and IPv6 in lower case with its longest run of zero groups compressed, such
+    /// as `2001:db8::7` for `2001:DB8:0:0:0:0:0:7`.
     Address,
     /// A text of at least the first and at most the second number of octets in UTF-8.
     Octets(usize, usize),
     /// A number within the bounds, both included.
     Between(f64, f64),
+    /// A text of at most this many octets in UTF-8 that holds a JSON object, such as the settings
+    /// of a discovery rule.
+    Json(usize),
 }
 
 /// A validation rule across the fields of a resource type (§13): where the field `when` holds one
@@ -157,6 +163,11 @@ pub struct Description {
     pub required: Vec<&'static str>,
     /// The validation rules across its fields.
     pub requirements: Vec<Requirement>,
+    /// Whether an object of a type bound through a parent carries the tenant the hub recorded
+    /// for it, which decides over its parent, and whether its parent field may name nothing: only
+    /// the type of RRD files, whose file stays its tenant's after its target is deleted and may
+    /// never have had a target (§14). Every other type bound through a parent follows its parent.
+    pub recorded_tenant: bool,
     /// The extensions of the type (§21).
     pub extensions: Vec<Extension>,
 }
@@ -242,8 +253,11 @@ impl Registry {
     ///
     /// - names and paths are unique, and a name is lower-case words joined by `-`;
     /// - each reference field names a registered type;
-    /// - the parent field of a type bound through a parent is a required reference field to a
-    ///   type bound to a tenant, and a filter of the type;
+    /// - the parent field of a type bound through a parent is a reference field to a type bound
+    ///   to a tenant, and a filter of the type; it is required, but in a type that carries the
+    ///   recorded tenant, as the RRD files that never had a target (API-versioned-rest-management
+    ///   §14);
+    /// - only a read-only type bound through a parent carries the recorded tenant;
     /// - each filter names a field;
     /// - a write-only field is an optional text field and no filter, and no field takes the name
     ///   under which a read shows whether it is set;
@@ -286,23 +300,7 @@ impl Registry {
                     "the required filter {filter} is no filter"
                 )));
             }
-            if let Some(field) = d.parent_field() {
-                let parent = d.field(field).and_then(|f| match f.kind {
-                    FieldKind::Reference(kind) if f.required => registry.get(kind),
-                    _ => None,
-                });
-                match parent {
-                    Some(p) if p.binding.bound_to_a_tenant() => {}
-                    _ => {
-                        return Err(problem(format!(
-                            "its parent field {field} names no type bound to a tenant"
-                        )));
-                    }
-                }
-                if !d.filters.contains(&field) {
-                    return Err(problem(format!("its parent field {field} is no filter")));
-                }
-            }
+            registry.check_parent(d).map_err(problem)?;
             for extension in &d.extensions {
                 if let Extension::WriteOnly(name) = extension {
                     match d.field(name) {
@@ -352,6 +350,34 @@ impl Registry {
             }
         }
         Ok(registry)
+    }
+
+    /// The problem of the parent of `d`, where it has one: its parent field must name a type
+    /// bound to a tenant and be a filter, and it is required but in a type that carries the
+    /// recorded tenant, which only a read-only type bound through a parent does.
+    fn check_parent(&self, d: &Description) -> Result<(), String> {
+        if let Some(field) = d.parent_field() {
+            let parent = d.field(field).and_then(|f| match f.kind {
+                FieldKind::Reference(kind) if f.required || d.recorded_tenant => self.get(kind),
+                _ => None,
+            });
+            if !parent.is_some_and(|p| p.binding.bound_to_a_tenant()) {
+                return Err(format!(
+                    "its parent field {field} names no type bound to a tenant"
+                ));
+            }
+            if !d.filters.contains(&field) {
+                return Err(format!("its parent field {field} is no filter"));
+            }
+        }
+        if d.recorded_tenant
+            && (d.parent_field().is_none() || d.operations.iter().any(|o| o.writes()))
+        {
+            return Err(
+                "only a read-only type bound through a parent carries the recorded tenant".into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn types(&self) -> &[Description] {

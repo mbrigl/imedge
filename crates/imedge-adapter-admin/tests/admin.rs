@@ -365,3 +365,154 @@ fn the_command_shows_and_clears_the_error_of_a_stream() {
     assert!(matches!(gone, RequestError::NoHub(_)), "{gone}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A repository of one shared lifecycle and one node, which records the moves it makes.
+struct Shared {
+    lifecycle: uuid::Uuid,
+    node: uuid::Uuid,
+    moved: Mutex<Vec<(uuid::Uuid, Option<uuid::Uuid>)>>,
+}
+
+impl InventoryRepository for Shared {
+    fn put_node(&self, _node: &NodeIdentity) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn nodes(&self) -> std::io::Result<Vec<NodeIdentity>> {
+        Ok(Vec::new())
+    }
+    fn back_up(&self, _into: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("no copy"))
+    }
+    fn create_shared(
+        &self,
+        _kind: imedge_app::ports::SharedKind,
+        name: &str,
+        _flags: &[(&'static str, bool)],
+    ) -> std::io::Result<imedge_app::ports::SharedWritten> {
+        use imedge_app::ports::SharedWritten;
+        Ok(if name.eq_ignore_ascii_case("burn-in") {
+            SharedWritten::NameTaken("the lifecycle \"Burn-in\" of the tenant A (Acme)".into())
+        } else {
+            SharedWritten::Written(uuid::Uuid::from_u128(0x5e))
+        })
+    }
+    fn change_shared(
+        &self,
+        _kind: imedge_app::ports::SharedKind,
+        id: uuid::Uuid,
+        _name: Option<&str>,
+        _flags: &[(&'static str, bool)],
+    ) -> std::io::Result<imedge_app::ports::SharedWritten> {
+        use imedge_app::ports::SharedWritten;
+        Ok(if id == self.lifecycle {
+            SharedWritten::Written(id)
+        } else {
+            SharedWritten::Unknown
+        })
+    }
+    fn move_node(
+        &self,
+        node: uuid::Uuid,
+        tenant: Option<uuid::Uuid>,
+    ) -> std::io::Result<imedge_app::ports::NodeMoved> {
+        use imedge_app::ports::NodeMoved;
+        if node != self.node {
+            return Ok(NodeMoved::UnknownNode);
+        }
+        if tenant.is_none() {
+            return Ok(NodeMoved::Named("1 target of the tenant A".into()));
+        }
+        self.moved.lock().unwrap().push((node, tenant));
+        Ok(NodeMoved::Moved)
+    }
+}
+
+/// A point of the distribution that records each change that reaches it.
+#[derive(Default)]
+struct Points(Mutex<Vec<imedge_app::resources::Change>>);
+
+impl imedge_app::resources::DistributionPoint for Points {
+    fn changed(&self, change: &imedge_app::resources::Change) {
+        self.0.lock().unwrap().push(change.clone());
+    }
+}
+
+// Criteria 12, 14, and 15 of ticket 24 of the hub, at the admin socket: a change of a shared
+// lifecycle's flag and a move of a node each pass the point of the distribution once, after the
+// repository wrote them, with the object's kind and identifier; a create of a shared environment
+// passes none, since no edge node receives it; a refused request passes none, a change that names
+// nothing among them, and its answer names why, the lifecycle and tenant that hold a name
+// included.
+// Verifies: API-versioned-rest-management
+#[test]
+fn a_write_of_the_command_passes_the_distribution_once_and_a_refusal_never() {
+    use imedge_adapter_admin::request;
+    use imedge_app::resources::{Change, Written};
+    let dir = temp_dir("distribution");
+    let socket = dir.join("admin.sock");
+    let lifecycle = uuid::Uuid::from_u128(0x11fe);
+    let node = uuid::Uuid::from_u128(0xe1);
+    let tenant = uuid::Uuid::from_u128(0xa);
+    let repository = Arc::new(Shared {
+        lifecycle,
+        node,
+        moved: Mutex::new(Vec::new()),
+    });
+    let points = Arc::new(Points::default());
+    let _serving = bind(&socket)
+        .unwrap()
+        .with_distribution(points.clone())
+        .serve(repository.clone(), dir.clone())
+        .unwrap();
+    let taken = || std::mem::take(&mut *points.0.lock().unwrap());
+
+    let changed = request(
+        &socket,
+        &format!("lifecycle-change {lifecycle} monitoring=n"),
+    )
+    .unwrap();
+    assert!(changed.is_empty(), "{changed:?}");
+    let change = |kind: &str, id| Change {
+        kind: kind.into(),
+        id,
+        written: Written::Updated,
+    };
+    assert_eq!(taken(), [change("lifecycle", lifecycle)]);
+    let moved = request(&socket, &format!("node-move {node} {tenant}")).unwrap();
+    assert!(moved.is_empty(), "{moved:?}");
+    assert_eq!(taken(), [change("node", node)]);
+    assert_eq!(*repository.moved.lock().unwrap(), [(node, Some(tenant))]);
+    let created = request(&socket, "environment-create - Lab").unwrap();
+    assert_eq!(created, [uuid::Uuid::from_u128(0x5e).to_string()]);
+    assert!(taken().is_empty(), "no edge node receives an environment");
+
+    for (refused, named) in [
+        (
+            "lifecycle-create - burn-in".to_owned(),
+            "of the tenant A (Acme) holds",
+        ),
+        (
+            format!("lifecycle-change {} enabled=y", uuid::Uuid::from_u128(9)),
+            "no shared lifecycle",
+        ),
+        (format!("lifecycle-change {lifecycle} paused=y"), "no flag"),
+        (
+            format!("lifecycle-change {lifecycle} -"),
+            "no flag and no name",
+        ),
+        (
+            format!("node-move {node} default"),
+            "1 target of the tenant A",
+        ),
+        (
+            format!("node-move {} {tenant}", uuid::Uuid::from_u128(9)),
+            "no node",
+        ),
+    ] {
+        let error = request(&socket, &refused).unwrap_err();
+        assert!(error.to_string().contains(named), "{refused}: {error}");
+    }
+    assert!(taken().is_empty(), "a refusal passes no point");
+    assert_eq!(repository.moved.lock().unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

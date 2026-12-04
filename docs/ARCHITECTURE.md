@@ -23,7 +23,8 @@ through the compat RPC, and takes over a PHP edge node in place (`imedge migrate
 step 2 is the program `imedge-hub`, so far a process that reads a configuration of the role hub,
 opens its central database in SQLite, serves its admin socket, the hub link, and, where
 configured, the REST interface under `/api/v1`, reports ready, and stops; its commands copy the
-central database and its tokens, and manage tenants and API tokens over the admin socket. The PHP
+central database and its tokens, and manage tenants, API tokens, the shared lifecycles and
+environments, and the tenant of a node over the admin socket. The PHP
 node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
 [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
@@ -921,7 +922,11 @@ golden path and the test pattern an agent copies from are named here.
   and every trap received more than 72 hours before, the edge's default bounds. Migration 9 makes
   the sites anew, so that the name of a site is unique among the sites of its tenant regardless of
   ASCII case, as the names of credentials are, and allows one placement of a rack in a facility
-  and one of a device in a rack. A test reads the schema description and holds the map.
+  and one of a device in a rack. Migration 10 makes the discovery rules and candidates anew, so
+  that the name of a rule is unique among the rules of its tenant regardless of ASCII case and a
+  candidate's credential is a checked reference, gives each row of the reference data an
+  identifier of its own, and keeps every row. A test reads the schema description and holds the
+  map.
   `resources.rs` offers the port `ResourceRepository` of the REST interface: the nodes, the
   targets, the credentials with only whether each secret is set, the lifecycles and environments,
   shared or of a tenant, the inventory records by kind, and the written files of the hub's own
@@ -934,10 +939,27 @@ golden path and the test pattern an agent copies from are named here.
   a facility as a row of `facility_racks`, which carries the rack's tenant, and of a device in a
   rack as a row of `rack_devices`, each read with its object and replaced by a write that names one
   of its fields, and the map drawing of a facility once in `drawings` by the SHA-1 of its text,
-  deleted once no facility names it. A write runs in one transaction of the writing
+  deleted once no facility names it. It reads and writes the discovery rules and candidates of a
+  tenant (`resources/discovery.rs`), reads the four tables of reference data as shared kinds
+  (`resources/reference.rs`), and reads the RRD files as the kind `metric-file`
+  (`resources/files.rs`): the inventory records of type `metric_file` of the edge nodes and the
+  written files of the hub's own metric stores as one kind, each of the tenant the hub recorded at
+  its first arrival or no one's, with its data sources, their labels, and its archives by their
+  place in the file. A deleted target keeps its RRD files, which stay their tenant's, and a deleted
+  tenant leaves its files no one's. A write runs in one transaction of the writing
   connection (`write`); a name another object of the tenant or a shared one holds, and a delete
   of an object others still name, are conflicts, which `imedge_app::resources::conflict` marks.
-  It also serves the tenants the hub's command manages. `configuration.rs` is the
+  It also serves the tenants the hub's command manages, and (`administration.rs`) creates and
+  changes the shared lifecycles and environments, refusing a name that an object of the kind of
+  any tenant or a shared one holds regardless of case and naming it with its owner, and moves a
+  node to another tenant only where no target or candidate of another tenant names it. The RRD
+  files the hub kept of a deleted target do not hold a node back, since the hub deletes none of
+  them: a proposed deviation, for the maintainer, that after a move the old tenant's kept files
+  name the node of another tenant, and its reads of their measurements answer as for missing
+  files; nothing of them reaches the new tenant. "Regardless of case" is SQLite's `lower()` in
+  every unique name index since migration 6 and in that check, which folds ASCII letters alone; a
+  proposed deviation from the maintainer's decision 32, since MariaDB's collations of the PHP hub
+  fold `Büro` and `BÜRO` into one name, which the hub keeps apart. `configuration.rs` is the
   `ConfigurationSource` of the distribution: in one read transaction, a node's tenant, its targets
   with their lifecycles and the health of their records, its candidates, and the credentials they
   name with their secrets opened; a test holds its tables to `CONFIGURATION_READS`. `seal.rs`
@@ -985,10 +1007,17 @@ golden path and the test pattern an agent copies from are named here.
   its id, tenant, role, the SHA-256 hash of the 32 random bytes the hub shows once, and the
   expiry of a token issued with a lifetime
   ([SEC-rest-tokens-per-tenant](adr/SEC-rest-tokens-per-tenant.md)). An expired token is refused
-  as a revoked one is, and `tokens` marks it. A request line holds up to 2,048 bytes, room for
-  the longest tenant name of 255 characters. A backup sends the token
-  file after the copy of the database, as a second file the command keeps beside it, and closes
-  with a line `key <id>`, the key id the copy's credentials need.
+  as a revoked one is, and `tokens` marks it. The requests `lifecycles`, `environments`,
+  `lifecycle-create`, `lifecycle-change`, `environment-create`, and `environment-change` manage
+  the shared lifecycles and environments
+  ([API-versioned-rest-management §15](adr/API-versioned-rest-management.md)), and `node-move`
+  moves a node to another tenant; where the socket holds the point of the distribution
+  (`with_distribution`), each committed write of a lifecycle and each move passes it once, as a
+  write over REST does
+  ([API-versioned-rest-management §22](adr/API-versioned-rest-management.md)). A request line
+  holds up to 2,048 bytes, room for the longest tenant name of 255 characters. A backup sends the
+  token file after the copy of the database, as a second file the command keeps beside it, and
+  closes with a line `key <id>`, the key id the copy's credentials need.
 - **`imedge-adapter-rest`** — the REST interface of the hub
   ([API-versioned-rest-management](adr/API-versioned-rest-management.md), on `axum` and `utoipa`
   by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
@@ -1028,7 +1057,14 @@ golden path and the test pattern an agent copies from are named here.
   `admin`, none with the hook: a facility holds its map drawing as its field `drawing`, a rack its
   placement in a facility and a device its placement in a rack as their fields `facility` or
   `rack`, `units`, and the offsets, which requirements keep whole, and the devices of a rack list
-  by their filter `rack`. The tests build a registry of
+  by their filter `rack`. Its module `hub/discovery.rs` adds the discovery rules and candidates,
+  bound to their own tenant and written by the role `admin`, a rule's settings a JSON object as
+  text, a candidate naming its rule, node, and credential, and only the candidate with the hook;
+  `hub/metric_files.rs` the RRD files as the type `metric-file`, read-only and bound through their
+  target, reached by the tenant the hub recorded for each, its data sources and archives as
+  fields; and `hub/reference.rs` the blocks of MAC addresses, the postal codes, the autonomous
+  systems, and the countries of ranges of addresses, shared and read-only for every token. The
+  tests build a registry of
   their own, with writable, parent-bound, and shared types, a write-only field, and the hook, and
   run the isolation tests and the tests of the extensions over both registries. The node shows
   the health the hub link reports as its fields `connected`, `version`, `buffers`, and
@@ -1036,8 +1072,9 @@ golden path and the test pattern an agent copies from are named here.
   [API-versioned-rest-management §23](adr/API-versioned-rest-management.md) (`special.rs`) are
   routed where the core holds the port `NodeCalls` (`Core::with_calls`), and the OpenAPI document
   describes them then: `GET /api/v1/measurements` and `GET /api/v1/graphs` read the series and
-  the PNG image of the RRD file of a target's metric, which the target's inventory records of
-  type `metric_file` name, on the node that reported the file. Where the core reads the hub's own
+  the PNG image of the RRD file of a target's metric, which the type `metric-file` names, on the
+  node that reported the file, by the tenant the hub recorded for the file, so a file of a
+  deleted target stays its tenant's. Where the core reads the hub's own
   metric stores (`Core::with_own_files`), the two reads name a file by `target` or by `device`,
   the measured device of a file of those stores, and find there the files of the kind
   `own-metric-file` that the token's tenant reaches by the tenant their first write recorded, a
@@ -1062,10 +1099,12 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-hub credential-key rotate` replaces the key of the credentials while no hub answers on
   the admin socket;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
-  stream through the admin socket alone, and `imedge-hub tenant` and `imedge-hub token` manage
-  tenants and API tokens there. The hub opens its token file at the start and, where `[rest]`
-  names a `listen` address, serves `imedge-adapter-rest` with the hub's registry over the store
-  and the token file, on a thread and a runtime of its own; `tests/rest.rs` and
+  stream through the admin socket alone, `imedge-hub tenant` and `imedge-hub token` manage
+  tenants and API tokens there, `imedge-hub lifecycle` and `imedge-hub environment` the shared
+  lifecycles and environments, and `imedge-hub node move` the tenant of a node; the admin socket
+  holds the hub's point of the distribution. The hub opens its token file at the start and, where
+  `[rest]` names a `listen` address, serves `imedge-adapter-rest` with the hub's registry over the
+  store and the token file, on a thread and a runtime of its own; `tests/rest.rs` and
   `tests/credentials.rs` run it as a process. Its point of the distribution is `Distribution` over
   the store as its `ConfigurationSource`, which the REST interface passes and the hub link
   subscribes to; `tests/distribution.rs` runs it as a process against nodes of the test and the

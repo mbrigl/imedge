@@ -495,6 +495,114 @@ pub trait InventoryRepository: Send + Sync {
         let _ = tenant;
         Err(unsupported("keep tenants"))
     }
+
+    /// The shared lifecycles or environments, by name, which the hub's command manages
+    /// (API-versioned-rest-management §15). A store that keeps none refuses it.
+    fn shared(&self, kind: SharedKind) -> io::Result<Vec<SharedObject>> {
+        let _ = kind;
+        Err(unsupported("keep shared lifecycles and environments"))
+    }
+
+    /// Creates a shared lifecycle or environment of the name `name`, with the flags `flags` and
+    /// the defaults of the others, in one transaction: none where an object of the kind of any
+    /// tenant, or a shared one, holds the name regardless of case.
+    fn create_shared(
+        &self,
+        kind: SharedKind,
+        name: &str,
+        flags: &[(&'static str, bool)],
+    ) -> io::Result<SharedWritten> {
+        let _ = (kind, name, flags);
+        Err(unsupported("keep shared lifecycles and environments"))
+    }
+
+    /// Changes the name, where given, and the flags `flags` of the shared lifecycle or
+    /// environment `id`, in one transaction; a new name is refused as for a create.
+    fn change_shared(
+        &self,
+        kind: SharedKind,
+        id: Uuid,
+        name: Option<&str>,
+        flags: &[(&'static str, bool)],
+    ) -> io::Result<SharedWritten> {
+        let _ = (kind, id, name, flags);
+        Err(unsupported("keep shared lifecycles and environments"))
+    }
+
+    /// Moves the node `node` to the tenant of the UUID given, none for the default tenant, in one
+    /// transaction, where no object of another tenant names the node
+    /// (API-versioned-rest-management §5).
+    fn move_node(&self, node: Uuid, tenant: Option<Uuid>) -> io::Result<NodeMoved> {
+        let _ = (node, tenant);
+        Err(unsupported("move nodes"))
+    }
+}
+
+/// The shared objects of API-versioned-rest-management §15 that the hub's command writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedKind {
+    Lifecycle,
+    Environment,
+}
+
+impl SharedKind {
+    /// The name of its resource type, `lifecycle` or `environment`.
+    pub fn name(self) -> &'static str {
+        match self {
+            SharedKind::Lifecycle => "lifecycle",
+            SharedKind::Environment => "environment",
+        }
+    }
+
+    /// The flags of an object of the kind, as the fields of its resource type name them, each
+    /// with its value where a create names none.
+    pub fn flags(self) -> &'static [(&'static str, bool)] {
+        match self {
+            SharedKind::Lifecycle => &[
+                ("enabled", true),
+                ("alarming", false),
+                ("monitoring", false),
+                ("discovery", false),
+            ],
+            SharedKind::Environment => &[("enabled", true)],
+        }
+    }
+}
+
+/// A shared lifecycle or environment: its UUID, its name, and its flags in the order of
+/// [`SharedKind::flags`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedObject {
+    pub id: Uuid,
+    pub name: String,
+    pub flags: Vec<(&'static str, bool)>,
+}
+
+/// What a write of a shared lifecycle or environment did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SharedWritten {
+    /// The object of the UUID was created or changed.
+    Written(Uuid),
+    /// No shared object of the kind has the UUID; nothing changed.
+    Unknown,
+    /// An object holds the name regardless of case, which the text names with its owner, such as
+    /// `the lifecycle "Burn-in" of the tenant <UUID> (Acme)`; nothing changed.
+    NameTaken(String),
+}
+
+/// What [`InventoryRepository::move_node`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeMoved {
+    Moved,
+    /// The node belongs to the tenant already; nothing changed.
+    Unchanged,
+    /// No node has the UUID.
+    UnknownNode,
+    /// No tenant has the UUID.
+    UnknownTenant,
+    /// Objects of other tenants name the node, which the text names by kind and number, such as
+    /// `2 targets of the tenant <UUID>`; nothing changed.
+    Named(String),
 }
 
 /// What [`InventoryRepository::delete_tenant`] did.

@@ -258,7 +258,8 @@ async fn a_create_takes_the_tokens_tenant_and_an_update_keeps_it() {
     }
 }
 
-// In the hub's registry only the types of clause 15 declare the shared binding: so far none.
+// In the hub's registry only the types of clause 15 declare the shared binding: the lifecycles,
+// the environments, and the four types of reference data, which are shared alone and read-only.
 // Verifies: API-versioned-rest-management
 #[test]
 fn only_the_types_of_clause_15_share_in_the_hubs_registry() {
@@ -270,7 +271,8 @@ fn only_the_types_of_clause_15_share_in_the_hubs_registry() {
         "autonomous-system",
         "ip-country-range",
     ];
-    for d in imedge_adapter_rest::hub::registry().types() {
+    let registry = imedge_adapter_rest::hub::registry();
+    for d in registry.types() {
         if d.binding.shares() {
             assert!(
                 MAY_SHARE.contains(&d.name),
@@ -278,6 +280,11 @@ fn only_the_types_of_clause_15_share_in_the_hubs_registry() {
                 d.name
             );
         }
+    }
+    for name in &MAY_SHARE[2..] {
+        let d = registry.get(name).unwrap();
+        assert!(matches!(d.binding, Binding::Shared), "{name}");
+        assert!(!d.operations.iter().any(|o| o.writes()), "{name}");
     }
 }
 
@@ -473,7 +480,13 @@ async fn a_request_without_a_valid_token_is_refused() {
 #[tokio::test]
 async fn the_default_tenant_reads_what_names_no_tenant() {
     let world = World::new(imedge_adapter_rest::hub::registry());
-    for d in world.registry.types() {
+    // A shared type, of the reference data, holds no object of a tenant.
+    for d in world
+        .registry
+        .types()
+        .iter()
+        .filter(|d| d.binding != Binding::Shared)
+    {
         let defaults = world.id(d.name, Seed::Tenant(None)).to_string();
         let (mut mine, mut theirs) = (BTreeSet::new(), BTreeSet::new());
         for listing in world.listings(d) {

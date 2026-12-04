@@ -18,6 +18,7 @@
 //! a database whose key it does not find.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod administration;
 mod configuration;
 mod metric_files;
 mod resources;
@@ -37,8 +38,8 @@ use std::time::Duration;
 
 use imedge_app::performance::{FileOwner, KnownFile, PerformanceFiles};
 use imedge_app::ports::{
-    HubRecord, HubTrapStore, InventoryRepository, NodeEntries, NodeRegistered, StreamState,
-    TenantDeleted,
+    HubRecord, HubTrapStore, InventoryRepository, NodeEntries, NodeMoved, NodeRegistered,
+    SharedKind, SharedObject, SharedWritten, StreamState, TenantDeleted,
 };
 use imedge_app::resources::{Fields, Owner, ResourceRepository, Stored, Value, conflict};
 use imedge_domain::metric_file::MetricFile;
@@ -120,6 +121,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         9,
         "places, racks, and devices",
         include_str!("migrations/0009_places_racks_and_devices.sql"),
+    ),
+    (
+        10,
+        "discovery and reference data",
+        include_str!("migrations/0010_discovery_and_reference_data.sql"),
     ),
 ];
 
@@ -366,6 +372,36 @@ impl InventoryRepository for SqliteInventory {
             .map_err(|e| failed(&self.path, e))
     }
 
+    fn shared(&self, kind: SharedKind) -> io::Result<Vec<SharedObject>> {
+        self.on_readers(async |c| administration::shared(c, kind).await)
+    }
+
+    /// Looks for a holder of the name and writes in one transaction of the one writing connection.
+    fn create_shared(
+        &self,
+        kind: SharedKind,
+        name: &str,
+        flags: &[(&'static str, bool)],
+    ) -> io::Result<SharedWritten> {
+        self.in_transaction(async |c| administration::create_shared(c, kind, name, flags).await)
+    }
+
+    fn change_shared(
+        &self,
+        kind: SharedKind,
+        id: Uuid,
+        name: Option<&str>,
+        flags: &[(&'static str, bool)],
+    ) -> io::Result<SharedWritten> {
+        self.in_transaction(async |c| administration::change_shared(c, kind, id, name, flags).await)
+    }
+
+    /// Looks for the objects that name the node and moves it in one transaction of the one
+    /// writing connection, so that no such object arrives between the two.
+    fn move_node(&self, node: Uuid, tenant: Option<Uuid>) -> io::Result<NodeMoved> {
+        self.in_transaction(async |c| administration::move_node(c, node, tenant).await)
+    }
+
     /// Looks for the UUID and the name and inserts the node in one transaction of the one
     /// writing connection, so that two registrations cannot both take a name. The name compares
     /// as the unique index `nodes_name` compares it, by `lower()`, which folds ASCII letters
@@ -608,6 +644,9 @@ const DRAWING_TAKEN: &str = "a drawing of another text holds its checksum";
 /// no value.
 fn written_error(path: &Path, error: sqlx::Error) -> io::Error {
     if let sqlx::Error::Database(e) = &error {
+        if e.is_unique_violation() && e.message().contains("discovery_candidates.") {
+            return conflict("another candidate of its rule and node holds that address");
+        }
         if e.is_unique_violation() {
             return conflict("another object of its owner holds that name");
         }
@@ -669,6 +708,21 @@ impl SqliteInventory {
             let owner = hub_user(&self.directory)?;
             seal::rotate(&self.directory, owner, &self.key, &mut connection).await
         })
+    }
+
+    /// Runs `f` in one transaction of the writing connection, which commits where `f` succeeds.
+    fn in_transaction<T>(
+        &self,
+        f: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> Result<T, sqlx::Error>,
+    ) -> io::Result<T> {
+        self.runtime
+            .block_on(async {
+                let mut transaction = self.writer.begin().await?;
+                let done = f(&mut transaction).await?;
+                transaction.commit().await?;
+                Ok(done)
+            })
+            .map_err(|e| written_error(&self.path, e))
     }
 
     /// Runs `f`, which writes, on the writing connection.
@@ -912,7 +966,8 @@ fn migrator() -> Migrator {
     migrator_of(MIGRATIONS)
 }
 
-/// The names that differ only in case within one tenant, which migrations 6 and 9 make one name:
+/// The names that differ only in case within one tenant, which migrations 6, 9, and 10 make one
+/// name:
 /// each set by its kind, its tenant, and its names.
 const CASE_COLLISIONS: &str = "\
     SELECT 'credentials', tenant_uuid, group_concat('\"' || name || '\"', ', ') FROM credentials \
@@ -922,12 +977,14 @@ const CASE_COLLISIONS: &str = "\
     UNION ALL SELECT 'environments', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
       FROM environments GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1 \
     UNION ALL SELECT 'sites', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
-      FROM sites GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1";
+      FROM sites GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1 \
+    UNION ALL SELECT 'discovery rules', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
+      FROM discovery_rules GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1";
 
 /// Brings the database on `connection` up to the project's migrations. A migration that fails
 /// rolls back in its transaction; where names of one tenant differ only in case, which migrations
-/// 6 and 9 refuse on their unique indexes, the error names them, so that the operator knows what
-/// to rename.
+/// 6, 9, and 10 refuse on their unique indexes, the error names them, so that the operator knows
+/// what to rename.
 async fn migrate(connection: &mut sqlx::SqliteConnection) -> Result<(), String> {
     let Err(error) = migrator().run(&mut *connection).await else {
         return Ok(());
@@ -956,8 +1013,8 @@ async fn migrate(connection: &mut sqlx::SqliteConnection) -> Result<(), String> 
         .collect();
     Err(format!(
         "{error}; names that differ only in case are one name since version 6 of the schema, \
-         and those of sites since version 9: {}; rename all but one of each, and start the hub \
-         again",
+         those of sites since version 9, and those of discovery rules since version 10: {}; \
+         rename all but one of each, and start the hub again",
         named.join("; ")
     ))
 }
@@ -1195,6 +1252,125 @@ mod tests {
                 .unwrap()
                 .get(0);
             assert_eq!(version, 8);
+        });
+    }
+
+    /// The rows a database of version 9 holds before migration 10: a credential, a discovery rule
+    /// and a candidate of the tenant t1, and a row of each table of the reference data.
+    const VERSION_9_ROWS: &str = "
+        INSERT INTO credentials (uuid, tenant_uuid, name, snmp_version, security_level)
+          VALUES ('c1', 't1', 'core', '2c', 'noAuthNoPriv');
+        INSERT INTO discovery_rules (uuid, tenant_uuid, credential_uuid, name, implementation,
+          settings) VALUES ('r1', 't1', 'c1', 'Sweep', 'range', '{}');
+        INSERT INTO discovery_candidates (uuid, tenant_uuid, rule_uuid, node_uuid,
+          credential_uuid, address, port, state)
+          VALUES ('d1', 't1', 'r1', 'n1', 'c1', '192.0.2.8', 161, 'pending');
+        INSERT INTO mac_address_blocks (prefix, prefix_length, company, address)
+          VALUES ('00000c', 24, 'Cisco Systems, Inc', 'San Jose');
+        INSERT INTO autonomous_systems (asn, handle, description, country_code)
+          VALUES (64496, 'DOC', 'documentation', 'ZZ');
+        INSERT INTO address_countries (family, first_address, last_address, country_code)
+          VALUES ('ipv4', '192.0.2.0', '192.0.2.255', 'ZZ');
+        INSERT INTO postal_codes (country_code, postal_code, place, state, state_code)
+          VALUES ('AT', '6020', 'Innsbruck', 'Tirol', '07');";
+
+    /// A database in memory of version 9 with [`VERSION_9_ROWS`].
+    async fn version_9() -> sqlx::SqliteConnection {
+        let mut c = sqlx::sqlite::SqliteConnectOptions::new()
+            .in_memory(true)
+            .foreign_keys(true)
+            .connect()
+            .await
+            .unwrap();
+        migrator_of(&MIGRATIONS[..9]).run(&mut c).await.unwrap();
+        sqlx::raw_sql(VERSION_9_ROWS).execute(&mut c).await.unwrap();
+        c
+    }
+
+    /// The statement that inserts the discovery rule `uuid` of the tenant the SQL literal gives,
+    /// named `name`.
+    fn rule(uuid: &str, tenant: &str, name: &str) -> String {
+        format!(
+            "INSERT INTO discovery_rules (uuid, tenant_uuid, credential_uuid, name, \
+             implementation, settings) VALUES ('{uuid}', {tenant}, 'c1', '{name}', 'range', '{{}}')"
+        )
+    }
+
+    // Migration 10 keeps every discovery rule, candidate, and row of the reference data, gives
+    // each row of the reference data an identifier, a postal code without one too, lets two
+    // tenants hold one name of a rule while one tenant takes it once regardless of case, and
+    // refuses a candidate's missing credential.
+    // Verifies: DAT-central-store-own-schema, API-versioned-rest-management
+    #[test]
+    fn migration_10_keeps_the_discovery_and_the_reference_data() {
+        runtime().unwrap().block_on(async {
+            let mut c = version_9().await;
+            migrate(&mut c).await.unwrap();
+            let one = async |c: &mut sqlx::SqliteConnection, sql: &'static str| -> String {
+                sqlx::query(sql).fetch_one(c).await.unwrap().get(0)
+            };
+            let rules = "SELECT name || credential_uuid FROM discovery_rules";
+            assert_eq!(one(&mut c, rules).await, "Sweepc1");
+            let candidates = "SELECT address || credential_uuid FROM discovery_candidates";
+            assert_eq!(one(&mut c, candidates).await, "192.0.2.8c1");
+            for table in [
+                "mac_address_blocks",
+                "autonomous_systems",
+                "address_countries",
+                "postal_codes",
+            ] {
+                let uuid: String =
+                    sqlx::query(sqlx::AssertSqlSafe(format!("SELECT uuid FROM {table}")))
+                        .fetch_one(&mut c)
+                        .await
+                        .unwrap()
+                        .get(0);
+                assert!(uuid::Uuid::parse_str(&uuid).is_ok(), "{table} {uuid}");
+            }
+            for (uuid, tenant) in [("r2", "'t2'"), ("r3", "NULL")] {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(rule(uuid, tenant, "Sweep")))
+                    .execute(&mut c)
+                    .await
+                    .unwrap();
+            }
+            let same = sqlx::raw_sql(sqlx::AssertSqlSafe(rule("r4", "'t1'", "SWEEP")))
+                .execute(&mut c)
+                .await;
+            assert!(same.is_err(), "a tenant took its own name in another case");
+            let missing = sqlx::raw_sql(
+                "INSERT INTO discovery_candidates (uuid, rule_uuid, node_uuid, credential_uuid, \
+                 address, port, state) VALUES ('d2', 'r1', 'n1', 'gone', '192.0.2.9', 161, \
+                 'pending')",
+            )
+            .execute(&mut c)
+            .await;
+            assert!(missing.is_err(), "a candidate named a missing credential");
+        });
+    }
+
+    // Where a tenant holds two names of discovery rules that differ only in case, migration 10
+    // fails in its transaction, and the error names them, so that the operator renames one.
+    // Verifies: DAT-central-store-own-schema, API-versioned-rest-management
+    #[test]
+    fn migration_10_names_the_names_of_rules_that_differ_only_in_case() {
+        runtime().unwrap().block_on(async {
+            let mut c = version_9().await;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(rule("r5", "'t1'", "sweep")))
+                .execute(&mut c)
+                .await
+                .unwrap();
+            let error = migrate(&mut c).await.unwrap_err();
+            assert!(
+                error.contains("discovery rules \"Sweep\", \"sweep\" of the tenant t1")
+                    || error.contains("discovery rules \"sweep\", \"Sweep\" of the tenant t1"),
+                "{error}"
+            );
+            let version: i64 = sqlx::query("SELECT max(version) FROM _sqlx_migrations")
+                .fetch_one(&mut c)
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(version, 9);
         });
     }
 

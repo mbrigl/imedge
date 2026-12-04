@@ -672,7 +672,7 @@ fn a_field_of_a_type_bound_to_a_tenant_needs_a_linking_column() {
         .iter()
         .find(|r| r.table == "rrd_archive")
         .unwrap();
-    assert_eq!(field.field_of.as_deref(), Some("rrd-file"));
+    assert_eq!(field.field_of.as_deref(), Some("metric-file"));
     assert!(
         !check(&extract, &coverage)
             .iter()
@@ -688,7 +688,7 @@ fn a_field_of_a_type_bound_to_a_tenant_needs_a_linking_column() {
     );
     breaks(
         |_, c| row(c, "rrd_archive").binding = Some("shared".into()),
-        "rrd_archive: it maps to a field of rrd-file, which is bound to no tenant",
+        "rrd_archive: it maps to a field of metric-file, which is bound to no tenant",
     );
 }
 
@@ -758,6 +758,81 @@ fn the_places_racks_and_devices_map_to_types_bound_to_their_own_tenant() {
                 Some("inventory_rack.rack_uuid".into())
         },
         "inventory_rack_device_map: its linking column leads to inventory_rack, no table of device",
+    );
+}
+
+/// The tables of the areas *Classification*, *Discovery*, and *Reference data* of the central
+/// schema, with the type or the type of the field each maps to and that type's binding.
+const CLASSIFICATION: [(&str, &str, &str); 9] = [
+    ("snmp_discovery_rule", "discovery-rule", "own"),
+    ("snmp_discovery_candidate", "discovery-candidate", "own"),
+    ("rrd_file", "metric-file", "parent"),
+    ("rrd_archive", "metric-file", "parent"),
+    ("rrd_datasource", "metric-file", "parent"),
+    ("data_mac_address_block", "mac-address-block", "shared"),
+    ("data_known_zipcode", "postal-code", "shared"),
+    ("data_autonomous_system", "autonomous-system", "shared"),
+    ("data_ip_country_lite", "ip-country-range", "shared"),
+];
+
+// Criteria of ticket 24 of the hub: no row of the discovery rules and candidates, the RRD files,
+// and the reference data waits for a ticket; each maps to a registered type with the binding the
+// row names, the discovery types offer their writes, the RRD files and the reference data are
+// read-only, and each import of reference data is a proposed gap with its reason; a shared
+// reference type with writes, a missing gap, or an RRD file bound to its own tenant fails.
+// Verifies: API-versioned-rest-management
+#[test]
+fn the_discovery_files_and_reference_data_map_to_registered_types() {
+    let (extract, coverage) = data();
+    let registry = registered();
+    for (table, owner, binding) in CLASSIFICATION {
+        let r = coverage.table.iter().find(|r| r.table == table).unwrap();
+        assert_eq!(r.ticket, None, "{table}");
+        assert_eq!(
+            r.kind.as_deref().or(r.field_of.as_deref()),
+            Some(owner),
+            "{table}"
+        );
+        assert_eq!(r.binding.as_deref(), Some(binding), "{table}");
+        let (registered, operations) = &registry[owner];
+        assert_eq!(registered, binding, "{table}");
+        let writes = WRITES.iter().all(|w| operations.iter().any(|o| o == w));
+        assert_eq!(writes, binding == "own", "{table}");
+        if binding == "shared" {
+            assert!(
+                r.proposed
+                    && r.gap
+                        .as_deref()
+                        .is_some_and(|g| g.contains("ImportCommand.php"))
+            );
+        }
+    }
+    let found = check(&extract, &coverage);
+    assert!(
+        !found.iter().any(|p| CLASSIFICATION
+            .iter()
+            .any(|(t, _, _)| p.starts_with(&format!("{t}:")))),
+        "{found:?}"
+    );
+    breaks(
+        |_, c| {
+            row(c, "data_known_zipcode")
+                .operations
+                .push("create".into())
+        },
+        "data_known_zipcode: the type postal-code is registered as shared",
+    );
+    breaks(
+        |_, c| row(c, "data_autonomous_system").gap = Some(String::new()),
+        "data_autonomous_system: a proposed gap without its reason",
+    );
+    breaks(
+        |_, c| row(c, "rrd_file").binding = Some("own".into()),
+        "rrd_file: the binding own does not fit a table without a tenant column",
+    );
+    breaks(
+        |_, c| row(c, "snmp_discovery_rule").operations = vec!["list".into(), "get".into()],
+        "snmp_discovery_rule: the type discovery-rule is registered as own",
     );
 }
 
@@ -858,7 +933,11 @@ fn an_access_of_the_extract_without_its_row_fails() {
 #[test]
 fn a_row_whose_ticket_is_gone_fails() {
     breaks(
-        |_, c| row(c, "snmp_discovery_rule").ticket = Some("docs/plan/hub/99-gone.md".into()),
+        |_, c| {
+            let r = row(c, "snmp_discovery_rule");
+            r.ticket = Some("docs/plan/hub/99-gone.md".into());
+            r.kind = None;
+        },
         "snmp_discovery_rule: its ticket is gone",
     );
     breaks(

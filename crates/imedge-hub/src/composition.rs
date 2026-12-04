@@ -65,18 +65,19 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         .put_node(&config.identity())
         .map_err(HubError::Store)?;
     let tokens = Arc::new(TokenFile::open(state).map_err(HubError::Tokens)?);
+    // The point that starts the distribution of configuration to the edge nodes
+    // (API-versioned-rest-management §21, §22, API-hub-node-protocol §8): each committed write
+    // over REST or of the hub's command that changes what an edge node receives passes it once,
+    // and the hub link sends the edge nodes their assignments from it.
+    let distribution = Arc::new(Distribution::new(store.clone()));
     let _admin = imedge_adapter_admin::bind(&config.hub.admin_socket)
         .and_then(|socket| {
             socket
                 .with_tokens(tokens.clone())
+                .with_distribution(distribution.clone())
                 .serve(store.clone(), state.clone())
         })
         .map_err(HubError::Admin)?;
-    // The point that starts the distribution of configuration to the edge nodes
-    // (API-versioned-rest-management §21, API-hub-node-protocol §8): each committed write over
-    // REST that changes what an edge node receives passes it once, and the hub link sends the
-    // edge nodes their assignments from it.
-    let distribution = Arc::new(Distribution::new(store.clone()));
     // The links of the edge nodes that are up, over which REST calls the nodes and from which it
     // shows their health (API-hub-node-protocol §9, §10).
     let node_links = Arc::new(imedge_adapter_node_link::Links::new());

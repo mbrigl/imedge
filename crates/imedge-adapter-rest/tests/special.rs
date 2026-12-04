@@ -6,7 +6,6 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use common::{Seed, TENANT_A, TENANT_B, World, token};
@@ -117,10 +116,42 @@ fn world() -> (World, Arc<Recorded>) {
     (world, recorded)
 }
 
-/// Stores the inventory record of the file of the metric `metric`, instance 1, that the node of
-/// `owner` reported for its target, with the definitions of its data sources and archives.
+/// The places of the definitions of `text` that start with `prefix`, `001` first, each with the
+/// named parts of a definition as text.
+fn places(text: &str, prefix: &str, parts: &[&str]) -> Value {
+    Value::Object(
+        text.split(' ')
+            .filter_map(|d| d.strip_prefix(prefix))
+            .enumerate()
+            .map(|(i, d)| {
+                let fields = parts
+                    .iter()
+                    .zip(d.split(':'))
+                    .map(|(name, part)| ((*name).to_owned(), Value::Text(part.into())))
+                    .collect();
+                (format!("{:03}", i + 1), Value::Object(fields))
+            })
+            .collect(),
+    )
+}
+
+/// Stores the RRD file of the metric `metric`, instance 1, that the node of `owner` reported for
+/// its target, with its data sources and archives as the definitions name them; its tenant is
+/// that of its target.
 fn file_record(
     world: &World,
+    owner: (Uuid, Uuid),
+    metric: &str,
+    data_sources: &str,
+    archives: &str,
+) {
+    recorded_file(world, Owner::Parent, owner, metric, data_sources, archives);
+}
+
+/// Stores the RRD file of [`file_record`] with the tenant `tenant` the hub recorded for it.
+fn recorded_file(
+    world: &World,
+    tenant: Owner,
     owner: (Uuid, Uuid),
     metric: &str,
     data_sources: &str,
@@ -129,29 +160,29 @@ fn file_record(
     let (target, node) = owner;
     let text = |t: &str| Value::Text(t.into());
     let file: Fields = [
+        ("target", Value::Uuid(target)),
+        ("node", Value::Uuid(node)),
         ("store", text(&STORE.to_string())),
         ("metric", text(metric)),
         ("instance", text("1")),
         ("filename", text(FILE)),
-        ("data_sources", text(data_sources)),
-        ("archives", text(archives)),
+        (
+            "data-sources",
+            places(
+                data_sources,
+                "DS:",
+                &["name", "type", "heartbeat", "min", "max"],
+            ),
+        ),
+        (
+            "archives",
+            places(archives, "RRA:", &["function", "xff", "steps", "rows"]),
+        ),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
     .collect();
-    let record: Fields = [
-        ("target", Value::Uuid(target)),
-        ("node", Value::Uuid(node)),
-        ("record-type", text("metric_file")),
-        ("key", Value::Object(BTreeMap::new())),
-        ("fields", Value::Object(file)),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_owned(), v))
-    .collect();
-    world
-        .memory
-        .insert("inventory-record", Owner::Parent, record);
+    world.memory.insert("metric-file", tenant, file);
 }
 
 fn measurements(target: Uuid) -> String {
@@ -888,4 +919,52 @@ async fn a_read_names_its_file_by_target_or_device() {
     let path = format!("/api/v1/measurements?device={target}&metric=ping");
     assert_eq!(statuses(&plain, &path).await, [404, 404, 404]);
     assert!(recorded.taken().is_empty());
+}
+
+// Criteria 7 to 10 of ticket 24 of the hub, at the reads of measurements: the file a node of
+// tenant A reported for a target of tenant A that is deleted now stays tenant A's, so a token of
+// A reads its measurements and its graph from the node, and a token of B or of the default tenant
+// is refused as for a missing file; a file without a recorded tenant, as a node reports it after
+// its target is deleted, reaches no token; no call is made for a refused read.
+// Verifies: API-versioned-rest-management
+#[tokio::test]
+async fn the_measurements_of_a_deleted_targets_file_reach_its_recorded_tenant_alone() {
+    let (world, recorded) = world();
+    let node = world.id("node", Seed::Tenant(Some(TENANT_A)));
+    let deleted = Uuid::from_u128(0xde1e7ed);
+    let definitions = (
+        "DS:ifInOctets:DERIVE:600:0:U DS:ifOutOctets:DERIVE:600:0:U",
+        "RRA:AVERAGE:0.5:1:2880",
+    );
+    recorded_file(
+        &world,
+        Owner::Tenant(Some(TENANT_A)),
+        (deleted, node),
+        "if_traffic",
+        definitions.0,
+        definitions.1,
+    );
+    recorded.taken();
+    for path in [measurements(deleted), graphs(deleted)] {
+        assert_eq!(statuses(&world, &path).await, [200, 404, 404], "{path}");
+    }
+    let calls = recorded.taken();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls.iter().all(|c| c.0 == node));
+    let late = Uuid::from_u128(0x1a7e);
+    recorded_file(
+        &world,
+        Owner::Nobody,
+        (late, node),
+        "if_traffic",
+        definitions.0,
+        definitions.1,
+    );
+    for path in [measurements(late), graphs(late)] {
+        assert_eq!(statuses(&world, &path).await, [404, 404, 404], "{path}");
+    }
+    assert!(
+        recorded.taken().is_empty(),
+        "no call for a file of no tenant"
+    );
 }

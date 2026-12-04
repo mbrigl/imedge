@@ -222,6 +222,7 @@ pub fn test_descriptions() -> Vec<Description> {
         filters,
         required: Vec::new(),
         requirements: Vec::new(),
+        recorded_tenant: false,
         extensions: vec![],
     };
     vec![
@@ -555,6 +556,7 @@ pub fn valid(f: &Field) -> Value {
         (_, Some(Rule::Range(min, _))) => Value::Integer(min),
         (_, Some(Rule::Octets(min, _))) => Value::Text("x".repeat(min)),
         (_, Some(Rule::Between(min, _))) => Value::Float(min),
+        (_, Some(Rule::Json(_))) => Value::Text("{}".into()),
         (FieldKind::Integer, _) => Value::Integer(7),
         (FieldKind::Number, _) => Value::Float(1.5),
         (FieldKind::Boolean, _) => Value::Boolean(true),
