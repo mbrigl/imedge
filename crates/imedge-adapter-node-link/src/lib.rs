@@ -10,6 +10,18 @@
 //! time. A stream that stopped on an error is read on once an operator cleared the error, which
 //! the link looks for every [`STOPPED_LOOK_EVERY`].
 //!
+//! Over each link whose node offers its trap stream, the hub reads it (§7) through the forwarding
+//! of the application crate, one read at a time from the position up to which the hub kept and
+//! forwarded every trap: it keeps the answer's traps in its store, sends the event of each to the
+//! receiver of trap events, tries a trap again while the receiver cannot be asked, and asks from
+//! the answer's last position once every trap of it is through. So it holds at most one answer per
+//! node, of [`TRAP_BYTES_PER_READ`] as asked, and the traps after it wait at the node. A node that
+//! refuses the read, as one that follows another hub, is asked again every [`STOPPED_LOOK_EVERY`];
+//! one that dropped traps after the position is read on from where it keeps them, which the hub
+//! logs. The hub ends the link of a node whose answer of either stream holds more entries than
+//! asked or more than [`ANSWER_AT_MOST`] bytes of them, or whose answer of dropped traps names no
+//! position above the one asked from.
+//!
 //! Over each link whose node takes assignments, the hub sends the node its whole assignment from
 //! the distribution of the application crate (§8): after the hello, and again whenever a change
 //! passes the point of the distribution and the node's assignment differs from the one sent last.
@@ -47,16 +59,18 @@ use imedge_app::ingest::Ingest;
 pub use imedge_app::ingest::STOPPED_LOOK_EVERY;
 use imedge_app::peer::{PeerIdentity, Role, Roles, VerifiedPeers};
 use imedge_app::ports::{InventoryRepository, StreamEntry, StreamState};
+use imedge_app::trap_forwarding::{Delivery, RETRY_FIRST, Step, TrapForwarding};
 use imedge_domain::{
-    ChangeAction, FieldValue, Fields, InventoryRecord, NodeIdentity, StreamPosition,
+    ChangeAction, FieldValue, Fields, InventoryRecord, KeptTrap, NodeIdentity, StreamPosition,
+    Trap, TrapBinding, TrapKind, TrapVersion,
 };
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
     Action, AssignedCredential, AssignedTarget, ChangeEntry, Changes, Health, NodeTenant, Ping,
-    Position, ReadChanges, ReadHealth, Refusal, Welcome, field,
+    Position, ReadChanges, ReadHealth, ReadTraps, Refusal, TrapEntry, Traps, Welcome, field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND, Liveness, Required,
+    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND, Liveness, Required, TRAPS_KIND,
     WAIT_AT_MOST, choose_version, codec, decode, encode, is_sealing_key, required_role, seal,
 };
 use rustls::ServerConfig;
@@ -93,6 +107,64 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 /// The most entries the hub asks for in one read, as many as the PHP hub reads of a node at once.
 pub const ENTRIES_PER_READ: u32 = 10_000;
+
+/// The most traps the hub asks for in one read of a trap stream.
+pub const TRAPS_PER_READ: u32 = 10_000;
+
+/// The most bytes of traps the hub asks for in one read of a trap stream: well within the 16 MiB
+/// of an answer (API-hub-node-protocol §7), so that an answer of traps keeps the answer to a read
+/// of the change stream behind it within its deadline on a slow uplink of the node
+/// (API-hub-calls-edge-nodes §4). The hub holds at most one answer of traps per node. A node may
+/// send more bytes than asked, since an answer holds at least one trap, but the hub ends the link
+/// of a node whose answer is larger than [`ANSWER_AT_MOST`] or holds more traps than it asked for;
+/// the codec alone would admit a frame of 64 MiB.
+pub const TRAP_BYTES_PER_READ: u32 = 1024 * 1024;
+
+/// Why the hub refuses an answer to a read of a stream that asked for at most `asked` entries,
+/// where its frame of `bytes` holds `count` entries: more entries than asked, or more than
+/// [`ANSWER_AT_MOST`] bytes of entries (API-hub-node-protocol §7). The frame may take besides the
+/// entries a key and a length of at most eight bytes for each, and 64 bytes for the rest of the
+/// answer. None where the answer keeps within both.
+fn refused_answer(what: &str, count: usize, asked: u32, bytes: usize) -> Option<String> {
+    let entries = usize::try_from(asked).unwrap_or(usize::MAX);
+    let at_most = count
+        .saturating_mul(8)
+        .saturating_add(64)
+        .saturating_add(ANSWER_AT_MOST);
+    if count > entries {
+        Some(format!(
+            "an answer of {count} {what} to a read of at most {asked}"
+        ))
+    } else if bytes > at_most {
+        Some(format!(
+            "an answer of {what} in {bytes} bytes, above the {ANSWER_AT_MOST} bytes of entries an \
+             answer holds"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Why the hub refuses the answer `answer` of a trap stream to a read from `after`, which says
+/// that the node dropped traps after the position: it names no position above `after` from which
+/// the node keeps them, so that reading on from it would ask the same again at once. None for
+/// any other answer.
+fn refused_gone(answer: &Traps, after: StreamPosition) -> Option<String> {
+    let gone = answer.gone.as_ref()?;
+    match gone.kept_above.map(position_of) {
+        Some(kept_above) if kept_above > after => None,
+        Some(kept_above) => Some(format!(
+            "an answer of traps that it dropped traps after {}-{} and keeps them above {}-{}, \
+             which is not above",
+            after.ms, after.seq, kept_above.ms, kept_above.seq
+        )),
+        None => Some(format!(
+            "an answer of traps that it dropped traps after {}-{} without the position above \
+             which it keeps them",
+            after.ms, after.seq
+        )),
+    }
+}
 
 /// The deadline of a read: twice the longest wait of the node, so that its answer arrives in time
 /// (API-hub-node-protocol §4, §7). The hub ends a link whose answer does not arrive by then.
@@ -149,14 +221,15 @@ impl std::fmt::Display for Refused {
 }
 
 /// Accepts hub links on `listener` until the task is dropped, each on a task of its own,
-/// registers each node in `inventory`, reads its change stream into `ingest`, sends it its
+/// registers each node in `inventory`, reads its change stream into `ingest` and its trap stream
+/// into `traps`, sends it its
 /// assignment from `distribution`, and takes it up in `links`, which hands it the hub's calls and
 /// keeps its health. A failed accept is logged, and the listener goes on after a short rest.
 pub async fn serve(
     listener: TcpListener,
     settings: NodeLinkSettings,
     inventory: Arc<dyn InventoryRepository>,
-    ingest: Arc<Ingest>,
+    (ingest, traps): (Arc<Ingest>, Arc<TrapForwarding>),
     distribution: Arc<Distribution>,
     links: Arc<Links>,
 ) {
@@ -206,6 +279,7 @@ pub async fn serve(
             distribution: distribution.clone(),
             changes: changes.clone(),
         };
+        let traps = traps.clone();
         let links = links.clone();
         tokio::spawn(async move {
             let opened = timeout(
@@ -226,6 +300,7 @@ pub async fn serve(
                         links: links.clone(),
                         calls,
                         health: opened.kinds.contains(&HEALTH_KIND),
+                        traps: opened.kinds.contains(&TRAPS_KIND).then_some(traps),
                         sealing: opened
                             .kinds
                             .contains(&ASSIGNMENT_KIND)
@@ -273,12 +348,15 @@ struct Opened {
 }
 
 /// What a link that is up needs beside its frames: [`Links`], where its calls come from, none
-/// where the node takes no calls, whether the node reports its health, and the public half of
-/// its sealing key, where the node takes assignments.
+/// where the node takes no calls, whether the node reports its health, the forwarding of its
+/// traps, where it offers its trap stream, and the public half of its sealing key, where the node
+/// takes assignments.
 struct Linked {
     links: Arc<Links>,
     calls: Option<tokio::sync::mpsc::Receiver<Pending>>,
     health: bool,
+    /// The forwarding of traps, where the node offers its trap stream.
+    traps: Option<Arc<TrapForwarding>>,
     sealing: Sealing,
 }
 
@@ -496,19 +574,34 @@ type Assigning = std::pin::Pin<Box<dyn Future<Output = Option<(Assignment, Messa
 /// none while the node has not acknowledged the one it sent last: the changes meanwhile make one
 /// assignment, the newest, sent once the acknowledgement arrives (API-hub-calls-edge-nodes §4).
 /// Where it takes calls, each call of `link`; where it reports its health, a question for it at
-/// once and every `settings.health_every`.
+/// once and every `settings.health_every`. Where it offers its trap stream, it reads it, one read
+/// at a time, into the forwarding of traps.
+async fn follow(
+    framed: Link,
+    node: &NodeIdentity,
+    settings: &NodeLinkSettings,
+    ingest: Arc<Ingest>,
+    configuration: Configuration,
+    link: Linked,
+) -> Ended {
+    match following(framed, node, settings, ingest, configuration, link).await {
+        Err(ended) => ended,
+    }
+}
+
+/// The work of [`follow`], whose every end is an error.
 #[allow(
     clippy::too_many_lines,
     reason = "one select over every source of the link, which reads best as one"
 )]
-async fn follow(
+async fn following(
     mut framed: Link,
     node: &NodeIdentity,
     settings: &NodeLinkSettings,
     ingest: Arc<Ingest>,
     mut configuration: Configuration,
     mut link: Linked,
-) -> Ended {
+) -> Result<std::convert::Infallible, Ended> {
     let liveness = settings.liveness;
     let sealing = link.sealing.take();
     // The assignment sent last, its generation, and the one the link makes.
@@ -539,6 +632,13 @@ async fn follow(
     // the bounds, and the next question for the health.
     let mut waiting: HashMap<u64, (Instant, ReplyTo, Counted)> = HashMap::new();
     let mut next_health = Instant::now();
+    // The trap stream: the position to ask it from once known, which is also the delivery of the
+    // one answer the hub holds, and the read the hub holds with its id, deadline, and position.
+    let mut trap_next: Option<Next> = link
+        .traps
+        .clone()
+        .map(|traps| -> Next { Box::pin(trap_position(traps, node.clone(), every)) });
+    let mut trap_asked: Option<(u64, Instant, StreamPosition)> = None;
     loop {
         let now = Instant::now();
         waiting.retain(|_, (due, reply, _)| {
@@ -549,11 +649,15 @@ async fn follow(
             open
         });
         let call_due = waiting.values().map(|(due, _, _)| *due).min();
-        let answer_due = asked.map_or_else(|| Instant::now() + READ_DEADLINE, |(_, due)| due);
+        // The earliest deadline of the reads the hub holds, of the change and the trap stream.
+        let answer_due = [asked.map(|(_, due)| due), trap_asked.map(|(_, due, _)| due)]
+            .into_iter()
+            .flatten()
+            .min();
         tokio::select! {
             frame = framed.next() => match frame {
-                None => return Ended::Closed,
-                Some(Err(e)) => return Ended::Broken(e),
+                None => return Err(Ended::Closed),
+                Some(Err(e)) => return Err(Ended::Broken(e)),
                 Some(Ok(payload)) => {
                     received = Instant::now();
                     // The role of each kind `from_node` accepts is peer, which `open` checked on
@@ -561,7 +665,7 @@ async fn follow(
                     // kind ends the link, so no check of the role is due here.
                     match decode(&payload) {
                         Ok(Some(other)) if !from_node(&other) => {
-                            return Ended::Unexpected(format!("{other:?}"));
+                            return Err(Ended::Unexpected(format!("{other:?}")));
                         }
                         Ok(None | Some(Message::Ping(_))) => {}
                         Ok(Some(Message::Answer(answer))) if link.calls.is_some() => {
@@ -575,9 +679,30 @@ async fn follow(
                         Ok(Some(Message::Changes(changes)))
                             if asked.is_some_and(|(asked, _)| asked == changes.id) =>
                         {
+                            let (count, bytes) = (changes.entries.len(), payload.len());
+                            if let Some(why) =
+                                refused_answer("entries", count, ENTRIES_PER_READ, bytes)
+                            {
+                                return Err(Ended::Unexpected(why));
+                            }
                             asked = None;
                             let written = written(ingest.clone(), node.clone(), changes, every);
                             next = Some(Box::pin(written));
+                        }
+                        Ok(Some(Message::Traps(answer)))
+                            if trap_asked.is_some_and(|(asked, _, _)| asked == answer.id) =>
+                        {
+                            let (_, _, after) = trap_asked.take().expect("guarded");
+                            let (count, bytes) = (answer.traps.len(), payload.len());
+                            if let Some(why) =
+                                refused_answer("traps", count, TRAPS_PER_READ, bytes)
+                                    .or_else(|| refused_gone(&answer, after))
+                            {
+                                return Err(Ended::Unexpected(why));
+                            }
+                            let traps = link.traps.clone().expect("asked only with traps");
+                            let answered = answered_traps(traps, node.clone(), after, answer, every);
+                            trap_next = Some(Box::pin(answered));
                         }
                         Ok(Some(Message::AssignmentTaken(taken))) if sealing.is_some() => {
                             log_taken(node, &taken);
@@ -585,27 +710,29 @@ async fn follow(
                                 assigning = assign(sent_last.clone(), generation.wrapping_add(1));
                             }
                         }
-                        Ok(Some(other)) => return Ended::Unexpected(format!("{other:?}")),
-                        Err(e) => return Ended::Broken(io::Error::new(io::ErrorKind::InvalidData, e)),
+                        Ok(Some(other)) => return Err(Ended::Unexpected(format!("{other:?}"))),
+                        Err(e) => return Err(Ended::Broken(io::Error::new(io::ErrorKind::InvalidData, e))),
                     }
                 }
             },
             after = async { next.as_mut().expect("guarded").await }, if next.is_some() => {
                 next = None;
                 id = id.wrapping_add(1);
-                let read = encode(Message::ReadChanges(ReadChanges {
+                let read = Message::ReadChanges(ReadChanges {
                     id,
                     deadline_ms: u32::try_from(READ_DEADLINE.as_millis()).unwrap_or(u32::MAX),
                     after: Some(Position { ms: after.ms, seq: after.seq }),
                     entries_at_most: ENTRIES_PER_READ,
                     bytes_at_most: u32::try_from(ANSWER_AT_MOST).unwrap_or(u32::MAX),
-                }));
-                match timeout(liveness.silence_at_most, framed.send(read)).await {
-                    Ok(Ok(())) => sent = Instant::now(),
-                    Ok(Err(e)) => return Ended::Broken(e),
-                    Err(_) => return Ended::Silent(liveness.silence_at_most),
-                }
+                });
+                sent = send_within(&mut framed, liveness, read).await?;
                 asked = Some((id, sent + READ_DEADLINE));
+            },
+            after = async { trap_next.as_mut().expect("guarded").await }, if trap_next.is_some() => {
+                trap_next = None;
+                id = id.wrapping_add(1);
+                sent = send_within(&mut framed, liveness, read_traps(id, after)).await?;
+                trap_asked = Some((id, sent + READ_DEADLINE, after));
             },
             Some(pending) = async { link.calls.as_mut().expect("guarded").recv().await },
                 if link.calls.is_some() =>
@@ -619,12 +746,8 @@ async fn follow(
                 };
                 let Pending { origin, call, reply, counted, .. } = pending;
                 id = id.wrapping_add(1);
-                let call = encode(Message::Call(frame(id, &origin, call, left)));
-                match timeout(liveness.silence_at_most, framed.send(call)).await {
-                    Ok(Ok(())) => sent = Instant::now(),
-                    Ok(Err(e)) => return Ended::Broken(e),
-                    Err(_) => return Ended::Silent(liveness.silence_at_most),
-                }
+                let call = Message::Call(frame(id, &origin, call, left));
+                sent = send_within(&mut framed, liveness, call).await?;
                 waiting.insert(id, (Instant::from_std(due), reply, counted));
             },
             () = sleep_until(call_due.unwrap_or(now)), if call_due.is_some() => {
@@ -632,12 +755,8 @@ async fn follow(
             },
             () = sleep_until(next_health), if link.health => {
                 id = id.wrapping_add(1);
-                let read = encode(Message::ReadHealth(ReadHealth { id }));
-                match timeout(liveness.silence_at_most, framed.send(read)).await {
-                    Ok(Ok(())) => sent = Instant::now(),
-                    Ok(Err(e)) => return Ended::Broken(e),
-                    Err(_) => return Ended::Silent(liveness.silence_at_most),
-                }
+                let read = Message::ReadHealth(ReadHealth { id });
+                sent = send_within(&mut framed, liveness, read).await?;
                 next_health = sent + settings.health_every;
             },
             Ok(()) = configuration.changes.changed(), if sealing.is_some() => {
@@ -654,30 +773,21 @@ async fn follow(
             made = async { assigning.as_mut().expect("guarded").await }, if assigning.is_some() => {
                 assigning = None;
                 if let Some((assignment, message)) = made {
-                    match timeout(liveness.silence_at_most, framed.send(encode(message))).await {
-                        Ok(Ok(())) => sent = Instant::now(),
-                        Ok(Err(e)) => return Ended::Broken(e),
-                        Err(_) => return Ended::Silent(liveness.silence_at_most),
-                    }
+                    sent = send_within(&mut framed, liveness, message).await?;
                     let sent_generation = generation.wrapping_add(1);
                     pace.sent(sent_generation);
                     generation = sent_generation.max(imedge_app::clock::now_ms());
                     sent_last = Some(assignment);
                 }
             },
-            () = sleep_until(answer_due), if asked.is_some() => {
-                return Ended::NoAnswer(READ_DEADLINE);
+            () = sleep_until(answer_due.unwrap_or(now)), if answer_due.is_some() => {
+                return Err(Ended::NoAnswer(READ_DEADLINE));
             },
             () = sleep_until(sent + liveness.ping_after) => {
-                let ping = framed.send(encode(Message::Ping(Ping {})));
-                match timeout(liveness.silence_at_most, ping).await {
-                    Ok(Ok(())) => sent = Instant::now(),
-                    Ok(Err(e)) => return Ended::Broken(e),
-                    Err(_) => return Ended::Silent(liveness.silence_at_most),
-                }
+                sent = send_within(&mut framed, liveness, Message::Ping(Ping {})).await?;
             },
             () = sleep_until(received + liveness.silence_at_most) => {
-                return Ended::Silent(liveness.silence_at_most);
+                return Err(Ended::Silent(liveness.silence_at_most));
             },
         }
     }
@@ -724,6 +834,7 @@ fn from_node(message: &Message) -> bool {
     match message {
         Message::Ping(_)
         | Message::Changes(_)
+        | Message::Traps(_)
         | Message::AssignmentTaken(_)
         | Message::Answer(_)
         | Message::HealthReport(_) => true,
@@ -733,7 +844,8 @@ fn from_node(message: &Message) -> bool {
         | Message::ReadChanges(_)
         | Message::Assignment(_)
         | Message::Call(_)
-        | Message::ReadHealth(_) => false,
+        | Message::ReadHealth(_)
+        | Message::ReadTraps(_) => false,
     }
 }
 
@@ -1013,6 +1125,246 @@ async fn after_state(
     }
 }
 
+/// Sends `message` on `framed` within the liveness' bound of silence, and returns when it went.
+async fn send_within(
+    framed: &mut Link,
+    liveness: Liveness,
+    message: Message,
+) -> Result<Instant, Ended> {
+    match timeout(liveness.silence_at_most, framed.send(encode(message))).await {
+        Ok(Ok(())) => Ok(Instant::now()),
+        Ok(Err(e)) => Err(Ended::Broken(e)),
+        Err(_) => Err(Ended::Silent(liveness.silence_at_most)),
+    }
+}
+
+/// The read of the trap stream with `id` from `after`.
+fn read_traps(id: u64, after: StreamPosition) -> Message {
+    Message::ReadTraps(ReadTraps {
+        id,
+        deadline_ms: u32::try_from(READ_DEADLINE.as_millis()).unwrap_or(u32::MAX),
+        after: Some(Position {
+            ms: after.ms,
+            seq: after.seq,
+        }),
+        traps_at_most: TRAPS_PER_READ,
+        bytes_at_most: TRAP_BYTES_PER_READ,
+    })
+}
+
+/// The position to ask the trap stream of `node` from: the one up to which the hub kept and
+/// forwarded every trap, once the hub's store reads it; it looks again every `every` while it
+/// cannot.
+async fn trap_position(
+    traps: Arc<TrapForwarding>,
+    node: NodeIdentity,
+    every: Duration,
+) -> StreamPosition {
+    loop {
+        let (reading, uuid) = (traps.clone(), node.uuid);
+        match tokio::task::spawn_blocking(move || reading.position(uuid)).await {
+            Ok(Ok(position)) => return position,
+            Ok(Err(e)) => eprintln!(
+                "<3>imedge-hub: the trap stream of {} ({}): {e}",
+                node.name, node.uuid
+            ),
+            Err(e) => eprintln!(
+                "<3>imedge-hub: the trap stream of {} ({}): {e}",
+                node.name, node.uuid
+            ),
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+/// Takes the answer `answer` of the trap stream of `node` to a read from `after`, and returns
+/// the position to ask from next, once the answer is through: where the node refused the read,
+/// `after` again after `every`; where it dropped traps after `after`, the position above which it
+/// keeps them; else the last position of the traps once the hub kept them and the receiver took
+/// or refused each. A trap the hub cannot read is logged and passed.
+async fn answered_traps(
+    traps: Arc<TrapForwarding>,
+    node: NodeIdentity,
+    after: StreamPosition,
+    answer: Traps,
+    every: Duration,
+) -> StreamPosition {
+    let named = format!("{} ({})", node.name, node.uuid);
+    if !answer.refused.is_empty() {
+        eprintln!(
+            "<5>imedge-hub: the node {named} refuses its trap stream: {}; the hub asks again in \
+             {} seconds",
+            answer.refused,
+            every.as_secs()
+        );
+        tokio::time::sleep(every).await;
+        return after;
+    }
+    if let Some(gone) = answer.gone {
+        // The link checked that the position is above `after` (`refused_gone`).
+        let kept_above = gone.kept_above.map_or(after, position_of).max(after);
+        eprintln!(
+            "<4>imedge-hub: the node {named} dropped traps of its trap stream after {}-{} by \
+             their age or the bound of all its targets, and keeps them above {}-{}",
+            after.ms, after.seq, kept_above.ms, kept_above.seq
+        );
+        let skipping = traps.clone();
+        return match tokio::task::spawn_blocking(move || skipping.skip(node.uuid, kept_above)).await
+        {
+            Ok(Ok(position)) => position,
+            Ok(Err(e)) => {
+                eprintln!("<3>imedge-hub: the trap stream of {named}: {e}");
+                tokio::time::sleep(every).await;
+                after
+            }
+            Err(e) => {
+                eprintln!("<3>imedge-hub: the trap stream of {named}: {e}");
+                after
+            }
+        };
+    }
+    let mut kept = Vec::with_capacity(answer.traps.len());
+    for entry in answer.traps {
+        match kept_trap(entry) {
+            Ok(trap) => kept.push(trap),
+            Err(why) => eprintln!(
+                "<4>imedge-hub: dropped a trap of the trap stream of {named} that the hub cannot \
+                 read: {why}"
+            ),
+        }
+    }
+    let keeping = traps.clone();
+    let uuid = node.uuid;
+    let delivery = tokio::task::spawn_blocking(move || {
+        keeping.keep(uuid, after, kept, imedge_app::clock::now_ms())
+    })
+    .await
+    .unwrap_or_else(|e| Err(io::Error::other(e.to_string())));
+    let delivery = match delivery {
+        Ok(delivery) => delivery,
+        Err(e) => {
+            eprintln!(
+                "<3>imedge-hub: cannot keep the traps of {named}: {e}; the hub asks for them \
+                 again in {} seconds",
+                RETRY_FIRST.as_secs()
+            );
+            tokio::time::sleep(RETRY_FIRST).await;
+            return after;
+        }
+    };
+    deliver(traps, named, after, delivery).await
+}
+
+/// Runs `delivery` of the answer to a read from `after` to its end, waiting the pause of each step
+/// that says to try again, and returns the position it recorded; `after` where the delivery is
+/// lost, so that the hub reads the answer again.
+async fn deliver(
+    traps: Arc<TrapForwarding>,
+    named: String,
+    after: StreamPosition,
+    mut delivery: Delivery,
+) -> StreamPosition {
+    loop {
+        let stepping = traps.clone();
+        let stepped = tokio::task::spawn_blocking(move || {
+            let step = stepping.step(&mut delivery);
+            (delivery, step)
+        })
+        .await;
+        let step;
+        (delivery, step) = match stepped {
+            Ok(stepped) => stepped,
+            Err(e) => {
+                // The task panicked and took the delivery with it: the hub reads the answer again.
+                eprintln!("<3>imedge-hub: the delivery of the traps of {named} failed: {e}");
+                tokio::time::sleep(RETRY_FIRST).await;
+                return after;
+            }
+        };
+        match step {
+            Ok(Step::Sent) => {}
+            Ok(Step::Retry { after, why }) => {
+                eprintln!(
+                    "<4>imedge-hub: the event of a trap of {named} waits: {why}; the hub tries it \
+                     again in {} seconds",
+                    after.as_secs()
+                );
+                tokio::time::sleep(after).await;
+            }
+            Ok(Step::Done { position, summary }) => {
+                if summary.refused > 0 {
+                    eprintln!(
+                        "<4>imedge-hub: the receiver of trap events refused {} traps of {named} \
+                         for good, the last: {}",
+                        summary.refused,
+                        summary.last_refusal.unwrap_or_default()
+                    );
+                }
+                if summary.foreign > 0 {
+                    eprintln!(
+                        "<4>imedge-hub: {} traps of {named} name a target the hub does not know \
+                         with the node's tenant, and are dropped",
+                        summary.foreign
+                    );
+                }
+                if summary.out_of_order > 0 {
+                    eprintln!(
+                        "<4>imedge-hub: {} traps of {named} are out of the order of its trap \
+                         stream, and are dropped",
+                        summary.out_of_order
+                    );
+                }
+                return position;
+            }
+            Err(e) => {
+                eprintln!("<3>imedge-hub: cannot record the position of the traps of {named}: {e}");
+                tokio::time::sleep(RETRY_FIRST).await;
+            }
+        }
+    }
+}
+
+/// The kept trap that `entry` of a trap stream carries, or why it carries none.
+fn kept_trap(entry: TrapEntry) -> Result<KeptTrap, String> {
+    let position = entry
+        .position
+        .map(position_of)
+        .ok_or("it has no position")?;
+    let target = Uuid::from_slice(&entry.target)
+        .map_err(|_| format!("its target is no UUID: {:?}", entry.target))?;
+    let source = entry
+        .source
+        .parse()
+        .map_err(|_| format!("its source is no address: {:?}", entry.source))?;
+    let version = TrapVersion::named(&entry.snmp_version)
+        .ok_or_else(|| format!("the SNMP version {:?}", entry.snmp_version))?;
+    let kind = TrapKind::named(&entry.kind).ok_or_else(|| format!("the kind {:?}", entry.kind))?;
+    let trap = Trap {
+        received_ms: entry.received_ms,
+        source,
+        version,
+        kind,
+        trap_oid: entry.trap_oid,
+        uptime: entry.uptime,
+        bindings: entry
+            .bindings
+            .into_iter()
+            .map(|b| TrapBinding {
+                oid: b.oid,
+                kind: b.r#type,
+                value: b.value,
+            })
+            .collect(),
+        cut: entry.cut,
+    };
+    // A node bounds its traps; the hub holds what it takes to those bounds as well.
+    Ok(KeptTrap {
+        position,
+        target,
+        trap: trap.bounded(),
+    })
+}
+
 fn position_of(position: Position) -> StreamPosition {
     StreamPosition {
         ms: position.ms,
@@ -1131,8 +1483,8 @@ mod tests {
         let every: Vec<Message> = (1..=2047)
             .filter_map(|number| decode(&frame(number)).unwrap())
             .collect();
-        // The twelve kinds of this build at least, one per field number.
-        assert!(every.len() >= 12, "{every:?}");
+        // The fourteen kinds of this build at least, one per field number.
+        assert!(every.len() >= 14, "{every:?}");
         let mut accepted = 0;
         for message in every {
             match &message {
@@ -1147,7 +1499,9 @@ mod tests {
                 | Message::Call(_)
                 | Message::Answer(_)
                 | Message::ReadHealth(_)
-                | Message::HealthReport(_) => {}
+                | Message::HealthReport(_)
+                | Message::ReadTraps(_)
+                | Message::Traps(_) => {}
             }
             if from_node(&message) {
                 accepted += 1;
@@ -1157,7 +1511,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(accepted, 5);
+        assert_eq!(accepted, 6);
     }
 
     // The withheld objects are logged when they change, not on each recomputation of the

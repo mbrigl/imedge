@@ -7,6 +7,9 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use imedge_adapter_admin::RequestError;
 use imedge_adapter_admin::tokens::{self, TOKEN_FILE, TokenFile};
@@ -14,6 +17,7 @@ use imedge_adapter_sqlite::{DATABASE, KeyId, SqliteInventory, back_up_stopped};
 use imedge_adapter_systemd::{SdNotify, SignalStop};
 use imedge_app::distribution::Distribution;
 use imedge_app::ports::InventoryRepository;
+use imedge_app::trap_forwarding::{TRIM_EVERY, TRIM_PAUSE, TrapForwarding};
 use imedge_app::{RunError, run_node};
 use imedge_domain::NodeRole;
 
@@ -115,15 +119,53 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         }
         None => None,
     };
-    let links = crate::hub_link::listen(config, store, distribution, node_links)?;
-    run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop)?;
+    // The forwarding of the traps the hub reads from its edge nodes' trap streams: kept in the
+    // store, and sent to the Icinga API where `[icinga.api]` is set (API-hub-node-protocol §7).
+    let traps = Arc::new(TrapForwarding::new(
+        store.clone(),
+        crate::icinga::trap_events(config)?,
+    ));
+    let links = crate::hub_link::listen(config, store, (distribution, traps.clone()), node_links)?;
+    let stopping = Arc::new(AtomicBool::new(false));
+    let trimming = trimming(traps.clone(), stopping.clone());
+    let ran = run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop);
+    stopping.store(true, Ordering::Release);
+    let _ = trimming.join();
     if let Some(links) = links {
         links.shutdown_background();
     }
     if let Some(icinga) = icinga {
         icinga.stop();
     }
+    // The hub holds the forwarding of traps to here, past the stop of the hub link's runtime.
+    // `shutdown_background` does not wait for that runtime's tasks, so the last holder of the
+    // sender of trap events may still be one of its workers, which `IcingaTraps` allows.
+    drop(traps);
+    ran?;
     Ok(())
+}
+
+/// The thread that drops the traps of the hub's store older than 72 hours at once and then every
+/// [`TRIM_EVERY`], also of a node that sends no trap, until `stopping` holds; it logs what it
+/// dropped.
+fn trimming(traps: Arc<TrapForwarding>, stopping: Arc<AtomicBool>) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut next = Instant::now();
+        while !stopping.load(Ordering::Acquire) {
+            if Instant::now() < next {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            next = Instant::now() + TRIM_EVERY;
+            match traps.trim(imedge_app::clock::now_ms(), TRIM_PAUSE, &stopping) {
+                Ok(0) => {}
+                Ok(n) => eprintln!("<6>imedge-hub: dropped {n} traps older than 72 hours"),
+                Err(e) => {
+                    eprintln!("<4>imedge-hub: cannot drop the traps older than 72 hours: {e}")
+                }
+            }
+        }
+    })
 }
 
 /// The TLS of the REST interface from the files of its certificate and its key. The key must be

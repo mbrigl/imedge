@@ -130,6 +130,21 @@ impl IcingaApi {
         })
     }
 
+    /// The base of the API.
+    pub(crate) fn base(&self) -> &reqwest::Url {
+        &self.base
+    }
+
+    /// The HTTP client.
+    pub(crate) fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
+    /// `request` with the API user's basic authentication.
+    pub(crate) fn authorised(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        request.basic_auth(&self.user, Some(&self.password))
+    }
+
     /// Opens the event stream of the types `types` in the queue `queue`.
     ///
     /// # Errors

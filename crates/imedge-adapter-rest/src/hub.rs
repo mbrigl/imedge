@@ -1,8 +1,8 @@
-//! The hub's registry: the resource types the hub serves. The nodes and the inventory records are
-//! read-only here: the hub link registers the nodes, and the change streams of the nodes write the
-//! inventory. The targets, the credentials, and the lifecycles and environments of a tenant are
-//! written over REST; the shared lifecycles and environments only the hub's command writes
-//! (API-versioned-rest-management §15).
+//! The hub's registry: the resource types the hub serves. The nodes, the inventory records, and
+//! the traps are read-only here: the hub link registers the nodes, the change streams of the nodes
+//! write the inventory, and their trap streams the traps. The targets, the credentials, and the
+//! lifecycles and environments of a tenant are written over REST; the shared lifecycles and
+//! environments only the hub's command writes (API-versioned-rest-management §15).
 //!
 //! Each type that the configuration source reads declares the distribution hook (§22), as
 //! `imedge_app::resources::CONFIGURATION_READS` lists them.
@@ -33,6 +33,7 @@ pub const INVENTORY_RECORD: &str = "inventory-record";
 pub const CREDENTIAL: &str = "credential";
 pub const LIFECYCLE: &str = "lifecycle";
 pub const ENVIRONMENT: &str = "environment";
+pub const TRAP: &str = "trap";
 
 /// The SNMP versions of a credential.
 pub const SNMP_VERSIONS: &[&str] = &["1", "2c", "3"];
@@ -60,6 +61,7 @@ pub fn descriptions() -> Vec<Description> {
         environment(),
         target(),
         inventory_record(),
+        trap(),
     ]
 }
 
@@ -143,6 +145,7 @@ fn node() -> Description {
         write_role: Role::Admin,
         operations: read_only(),
         filters: vec!["name"],
+        required: Vec::new(),
         requirements: Vec::new(),
         extensions: vec![Extension::Distribution],
     }
@@ -257,6 +260,7 @@ fn credential() -> Description {
         write_role: Role::Admin,
         operations: all(),
         filters: vec!["name", "snmp-version"],
+        required: Vec::new(),
         requirements: CREDENTIAL_REQUIREMENTS.to_vec(),
         extensions: CREDENTIAL_SECRETS
             .iter()
@@ -303,6 +307,7 @@ fn lifecycle() -> Description {
         write_role: Role::Admin,
         operations: all(),
         filters: vec!["name"],
+        required: Vec::new(),
         requirements: Vec::new(),
         extensions: vec![Extension::Distribution],
     }
@@ -335,6 +340,7 @@ fn environment() -> Description {
         write_role: Role::Admin,
         operations: all(),
         filters: vec!["name"],
+        required: Vec::new(),
         requirements: Vec::new(),
         extensions: vec![],
     }
@@ -396,6 +402,7 @@ fn target() -> Description {
         write_role: Role::Admin,
         operations: all(),
         filters: vec!["node", "address", "credential", "lifecycle", "environment"],
+        required: Vec::new(),
         requirements: Vec::new(),
         extensions: vec![Extension::Distribution],
     }
@@ -448,6 +455,86 @@ fn inventory_record() -> Description {
         write_role: Role::Admin,
         operations: read_only(),
         filters: vec!["target", "node", "record-type"],
+        required: Vec::new(),
+        requirements: Vec::new(),
+        extensions: vec![],
+    }
+}
+
+fn trap() -> Description {
+    let text = |name, description| field(name, FieldKind::Text, true, None, description);
+    let integer = |name, description| field(name, FieldKind::Integer, true, None, description);
+    Description {
+        name: TRAP,
+        path: "traps",
+        summary: "An SNMP trap or inform a target sent to its edge node, as the hub read it from \
+                  the node's trap stream; a list holds the newest first",
+        fields: vec![
+            field(
+                "target",
+                FieldKind::Reference(TARGET),
+                true,
+                None,
+                "The target that sent the trap",
+            ),
+            field(
+                "node",
+                FieldKind::Reference(NODE),
+                true,
+                None,
+                "The edge node that received the trap",
+            ),
+            text(
+                "position",
+                "The trap's place in the trap stream of its node, as milliseconds-sequence; with \
+                 the node it identifies the trap",
+            ),
+            integer(
+                "received",
+                "When the node received the trap, in milliseconds since the Unix epoch",
+            ),
+            text("source", "The address the trap came from"),
+            field(
+                "snmp-version",
+                FieldKind::Text,
+                true,
+                Some(Rule::OneOf(&["v1", "v2c", "v3"])),
+                "The SNMP version of the trap",
+            ),
+            field(
+                "kind",
+                FieldKind::Text,
+                true,
+                Some(Rule::OneOf(&["trap", "inform"])),
+                "Whether it was a trap or an inform, which the node acknowledged",
+            ),
+            text(
+                "trap-oid",
+                "The trap OID in dotted numbers; that of SNMPv2 for an SNMPv1 trap",
+            ),
+            integer("uptime", "The sender's uptime, in hundredths of a second"),
+            field(
+                "bindings",
+                FieldKind::Object,
+                true,
+                None,
+                "The variable bindings by their place, 001 first, each with oid, type, and value",
+            ),
+            field(
+                "cut",
+                FieldKind::Boolean,
+                true,
+                None,
+                "Whether the node left out or shortened some of the bindings",
+            ),
+        ],
+        binding: Binding::Parent("target"),
+        read_role: Role::Read,
+        write_role: Role::Admin,
+        operations: read_only(),
+        filters: vec!["target", "node"],
+        // A hub keeps up to 1,000 traps of each target: a list names its target.
+        required: vec!["target"],
         requirements: Vec::new(),
         extensions: vec![],
     }

@@ -18,8 +18,8 @@ use imedge_link::v1::{
     Candidate, ChangeEntry, Changes, Column, DiscoveryJob, DiscoveryJobs, Done, Field, FlushFile,
     Gone, Health, HealthReport, Hello, ListDiscoveryJobs, MetricStoreState, NodeTenant,
     OptionalValue, Origin, Ping, Position, ReadChanges, ReadDiscoveryJob, ReadHealth, ReadSeries,
-    Refusal, RenderGraph, Row, Sealed, Series, StartDiscovery, StopDiscovery, Welcome, answer,
-    call, frame::Message, origin,
+    ReadTraps, Refusal, RenderGraph, Row, Sealed, Series, StartDiscovery, StopDiscovery,
+    TrapBinding, TrapEntry, Traps, Welcome, answer, call, frame::Message, origin,
 };
 use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
 use prost::Message as _;
@@ -127,7 +127,84 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
     ];
     frames.extend(golden_v1_assignment());
     frames.extend(golden_v1_calls());
+    frames.extend(golden_v1_traps());
     frames
+}
+
+/// The golden frames of the trap stream that version 1 added: a hello that names its kind, a read,
+/// an answer with a trap, the answer that the node dropped traps after the position, and the
+/// refusal of a hub the node does not follow.
+fn golden_v1_traps() -> Vec<(&'static str, Message)> {
+    let answer = |id: u64, traps: Vec<TrapEntry>, gone: Option<Gone>, refused: &str| {
+        Message::Traps(Traps {
+            id,
+            traps,
+            gone,
+            refused: refused.into(),
+        })
+    };
+    vec![
+        (
+            "hello_traps.bin",
+            Message::Hello(Hello {
+                versions: vec![1],
+                node: hex16("0b7c8e7e5f3a4c1d9e2f3a4b5c6d7e8f"),
+                name: "edge-01".into(),
+                program_version: "0.1.0".into(),
+                sealing_key: sealing_key(),
+                kinds: vec![7, 9, 11, 13],
+            }),
+        ),
+        (
+            "read_traps.bin",
+            Message::ReadTraps(ReadTraps {
+                id: 9,
+                deadline_ms: 60_000,
+                after: Some(position(1_795_293_387_319, 0)),
+                traps_at_most: 10_000,
+                bytes_at_most: 1_048_576,
+            }),
+        ),
+        (
+            "traps.bin",
+            answer(
+                9,
+                vec![TrapEntry {
+                    position: Some(position(1_795_293_390_000, 1)),
+                    target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                    received_ms: 1_795_293_390_000,
+                    source: "192.0.2.7".into(),
+                    snmp_version: "v2c".into(),
+                    kind: "trap".into(),
+                    trap_oid: "1.3.6.1.6.3.1.1.5.3".into(),
+                    uptime: 123_456,
+                    bindings: vec![TrapBinding {
+                        oid: "1.3.6.1.2.1.2.2.1.1.7".into(),
+                        r#type: "integer".into(),
+                        value: "7".into(),
+                    }],
+                    cut: false,
+                }],
+                None,
+                "",
+            ),
+        ),
+        (
+            "traps_gone.bin",
+            answer(
+                10,
+                Vec::new(),
+                Some(Gone {
+                    kept_above: Some(position(1_795_293_000_000, 4)),
+                }),
+                "",
+            ),
+        ),
+        (
+            "traps_refused.bin",
+            answer(11, Vec::new(), None, "the node follows another hub"),
+        ),
+    ]
 }
 
 /// The golden frames of the calls and the health that version 1 added: a hello that names their

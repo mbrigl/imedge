@@ -242,6 +242,36 @@ of text, so the 500,000 traps the node keeps of all targets together take at mos
 GiB of the state store. Without `[traps]` the node receives none, but still drops
 the traps an earlier configuration kept once they are older than 72 hours.
 
+The Rust hub the node follows reads its traps over the hub link, keeps each once, and lists them
+newest first to the tenant of their target at `GET /api/v1/traps?target=<uuid>`; a list without
+`target` is refused with 422. Where its `[icinga.api]` names the Icinga API, it also sends each
+trap to Icinga 2 as a WARNING of the passive service `SNMP Traps` of the host whose name is the
+target's UUID; the last line of the output, `Trap <node uuid>/<position>`, identifies the trap,
+and a trap may arrive twice after the hub stopped while sending it. In the trap's texts the hub
+writes each control character, line separator, format character of bidirectional text
+(`Bidi_Control`), backslash, `<`, `>`, and `&` as `\xNN` or `\uNNNN` (see
+[Traps sent to Icinga](docs/ARCHITECTURE.md#traps-sent-to-icinga)). The hub creates nothing in
+Icinga 2: define the service on the hosts that are to show traps, for example with an apply rule,
+and give the API user the permission `actions/process-check-result`:
+
+```
+apply Service "SNMP Traps" {
+  check_command = "dummy"
+  enable_active_checks = false
+  enable_passive_checks = true
+  max_check_attempts = 1
+  volatile = true
+  vars.dummy_state = 0
+  vars.dummy_text = "No trap since the last check"
+  assign where match("*-*-*-*-*", host.name)
+}
+```
+
+A trap of a host without the service is refused by Icinga with 404: the hub logs the refusal,
+counts it, keeps the trap, and goes on with the next one. While the API cannot be reached, the hub
+tries the same trap again, up to every 30 seconds, and reads no further trap of that node; the
+node keeps them meanwhile within its bounds.
+
 ### Switching an edge node from PHP to Rust
 
 Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each

@@ -9,7 +9,9 @@
 //! - `trap_counts`: by target, how many traps it holds, and under [`TOTAL`] how many all hold.
 //!
 //! The position of the last trap lies in `meta` under [`LAST`], so that a position is never taken
-//! twice, not even once its trap is gone.
+//! twice, not even once its trap is gone. The horizon of the trap stream lies there under
+//! [`HORIZON`]: the highest position of a trap dropped by age or by the bound of all targets, which
+//! drop the oldest traps first, so that no trap at or below it is kept.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
@@ -30,6 +32,9 @@ pub(crate) const TRAP_COUNTS: TableDefinition<u128, u64> = TableDefinition::new(
 
 /// The key of `meta` that holds the position of the last trap.
 const LAST: &str = "trap last";
+
+/// The key of `meta` that holds the horizon of the trap stream.
+const HORIZON: &str = "trap horizon";
 
 /// The key of `trap_counts` that holds how many traps all targets hold: no target has the nil
 /// UUID.
@@ -123,8 +128,13 @@ impl<'t> Tables<'t> {
     }
 
     /// Drops, oldest first and at most `at_most`, the traps received before `cutoff_ms` and those
-    /// past `all` of all targets; returns how many.
-    fn bound_all(&mut self, cutoff_ms: u64, all: u64, at_most: u64) -> io::Result<u64> {
+    /// past `all` of all targets; returns how many, and the position of the last one dropped.
+    fn bound_all(
+        &mut self,
+        cutoff_ms: u64,
+        all: u64,
+        at_most: u64,
+    ) -> io::Result<(u64, Option<StreamPosition>)> {
         let excess = self.count(TOTAL)?.saturating_sub(all);
         let mut doomed = Vec::new();
         for entry in self.traps.iter().map_err(io_error)? {
@@ -142,7 +152,10 @@ impl<'t> Tables<'t> {
         for (key, target) in &doomed {
             self.remove(*key, *target)?;
         }
-        Ok(u64::try_from(doomed.len()).unwrap_or(u64::MAX))
+        let last = doomed
+            .last()
+            .map(|((ms, seq), _)| StreamPosition { ms: *ms, seq: *seq });
+        Ok((u64::try_from(doomed.len()).unwrap_or(u64::MAX), last))
     }
 }
 
@@ -173,7 +186,11 @@ pub(crate) fn keep_traps(
             dropped = dropped.saturating_add(tables.bound_target(target, per_target)?);
         }
         let cutoff = now_ms.saturating_sub(TRAPS_KEPT_FOR_MS);
-        dropped.saturating_add(tables.bound_all(cutoff, all, DROPS_PER_TRANSACTION)?)
+        let (oldest, horizon) = tables.bound_all(cutoff, all, DROPS_PER_TRANSACTION)?;
+        if let Some(horizon) = horizon {
+            raise(&mut meta, HORIZON, horizon)?;
+        }
+        dropped.saturating_add(oldest)
     };
     txn.commit().map_err(io_error)?;
     Ok(dropped)
@@ -220,7 +237,14 @@ pub(crate) fn trim_traps(
     }
     loop {
         let txn = db.begin_write().map_err(io_error)?;
-        let now = Tables::open(&txn)?.bound_all(cutoff, all, DROPS_PER_TRANSACTION)?;
+        let (now, horizon) = Tables::open(&txn)?.bound_all(cutoff, all, DROPS_PER_TRANSACTION)?;
+        if let Some(horizon) = horizon {
+            raise(
+                &mut txn.open_table(META).map_err(io_error)?,
+                HORIZON,
+                horizon,
+            )?;
+        }
         txn.commit().map_err(io_error)?;
         dropped = dropped.saturating_add(now);
         if now < DROPS_PER_TRANSACTION {
@@ -269,6 +293,50 @@ pub(crate) fn recent_traps(
             })
         })
         .collect()
+}
+
+/// At most `count` traps after `after`, in the order of the trap stream.
+pub(crate) fn traps_after(
+    db: &redb::Database,
+    after: StreamPosition,
+    count: usize,
+) -> io::Result<Vec<KeptTrap>> {
+    let txn = db.begin_read().map_err(io_error)?;
+    let traps = match txn.open_table(TRAPS) {
+        Ok(traps) => traps,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+        Err(e) => return Err(io_error(e)),
+    };
+    let above = (after.ms, after.seq);
+    traps
+        .range(above..)
+        .map_err(io_error)?
+        .filter(|entry| entry.as_ref().map_or(true, |(k, _)| k.value() != above))
+        .take(count)
+        .map(|entry| {
+            let (key, value) = entry.map_err(io_error)?;
+            let (ms, seq) = key.value();
+            let (target, trap) = decode(value.value())?;
+            Ok(KeptTrap {
+                position: StreamPosition { ms, seq },
+                target: Uuid::from_u128(target),
+                trap,
+            })
+        })
+        .collect()
+}
+
+/// The horizon of the trap stream, [`StreamPosition::ZERO`] while no trap went by age or by the
+/// bound of all targets.
+pub(crate) fn trap_horizon(db: &redb::Database) -> io::Result<StreamPosition> {
+    let txn = db.begin_read().map_err(io_error)?;
+    let meta = match txn.open_table(META) {
+        Ok(meta) => meta,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(StreamPosition::ZERO),
+        Err(e) => return Err(io_error(e)),
+    };
+    let held = meta.get(HORIZON).map_err(io_error)?.map(|v| v.value());
+    Ok(held.map_or(StreamPosition::ZERO, |(ms, seq)| StreamPosition { ms, seq }))
 }
 
 /// A trap as the store encodes it after its target.

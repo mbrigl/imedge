@@ -23,6 +23,8 @@ message Frame {
     Answer answer = 10;
     ReadHealth read_health = 11;
     HealthReport health_report = 12;
+    ReadTraps read_traps = 13;
+    Traps traps = 14;
   }
 }
 
@@ -416,4 +418,69 @@ message MetricStoreState {
   uint64 files = 3;
   // The files scheduled for deletion and not deleted yet.
   uint64 scheduled_deletions = 4;
+}
+
+// The hub's read of a node's trap stream: the traps after a position (API-hub-node-protocol §7).
+// The position is the hub's acknowledgement of every trap up to it, which the hub has kept and
+// forwarded. The node offers its trap stream only to the hub it follows.
+message ReadTraps {
+  // The request's id, which the answer carries.
+  uint64 id = 1;
+  // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
+  // node drops a read past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  // The position the traps follow.
+  Position after = 3;
+  // The most traps the answer may hold.
+  uint32 traps_at_most = 4;
+  // The most bytes the encoded traps of the answer may take; the node sends at least one trap
+  // where one follows.
+  uint32 bytes_at_most = 5;
+}
+
+// The node's answer to a read of its trap stream: the traps after the position, in the order of
+// the stream; or that the node keeps none at or below a position above the one asked from; or the
+// defined refusal of a hub the node does not follow.
+message Traps {
+  // The id of the read it answers.
+  uint64 id = 1;
+  repeated TrapEntry traps = 2;
+  // Set where the node dropped traps after the position by age or by the bound of all targets;
+  // it keeps no trap at or below `kept_above`, and the answer holds no trap.
+  Gone gone = 3;
+  // Why the node refuses the read, such as that it follows another hub; set, the answer holds no
+  // trap and nothing is acknowledged.
+  string refused = 4;
+}
+
+// One trap of the trap stream: its position, which with the node UUID identifies it stably, the
+// target it came from, and the trap as the node received it (API-hub-node-protocol §7).
+message TrapEntry {
+  Position position = 1;
+  // The target, 16 bytes in the order of RFC 9562.
+  bytes target = 2;
+  // When the node received it, in milliseconds since the Unix epoch.
+  uint64 received_ms = 3;
+  // The address it came from, in its text form.
+  string source = 4;
+  // `v1`, `v2c`, or `v3`.
+  string snmp_version = 5;
+  // `trap` or `inform`.
+  string kind = 6;
+  // The trap OID in dotted numbers; that of SNMPv2 for an SNMPv1 trap.
+  string trap_oid = 7;
+  // The sender's uptime in hundredths of a second.
+  uint32 uptime = 8;
+  repeated TrapBinding bindings = 9;
+  // Whether the node left out or shortened some of the bindings.
+  bool cut = 10;
+}
+
+// A variable binding of a trap, as text.
+message TrapBinding {
+  // The object identifier in dotted numbers.
+  string oid = 1;
+  // The type of the value, such as `integer` or `octet-string`.
+  string type = 2;
+  string value = 3;
 }

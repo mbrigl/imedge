@@ -105,14 +105,20 @@ async fn a_list_holds_and_counts_no_object_of_another_tenant() {
     for (registry, world) in worlds() {
         for d in world.registry.types() {
             for tenant in TENANTS {
-                let (collection, _) = paths(d, MISSING);
-                let (status, page) = world
-                    .call("GET", &collection, Some(&token(tenant, Role::Admin)), None)
-                    .await;
-                assert_eq!(status, 200, "{registry} {}", d.name);
+                // A type that requires a filter is listed once per object the filter can name,
+                // another tenant's included.
+                let (mut held, mut total) = (BTreeSet::new(), 0);
+                for listing in world.listings(d) {
+                    let (status, page) = world
+                        .call("GET", &listing, Some(&token(tenant, Role::Admin)), None)
+                        .await;
+                    assert_eq!(status, 200, "{registry} {listing}");
+                    held.extend(ids(&page));
+                    total += page["total"].as_u64().unwrap();
+                }
                 let expected = reached(&world, d, tenant);
-                assert_eq!(ids(&page), expected, "{registry} {} {tenant:?}", d.name);
-                assert_eq!(page["total"], expected.len(), "{registry} {}", d.name);
+                assert_eq!(held, expected, "{registry} {} {tenant:?}", d.name);
+                assert_eq!(total, expected.len() as u64, "{registry} {}", d.name);
             }
         }
     }
@@ -394,6 +400,7 @@ async fn a_token_without_the_role_of_the_operation_is_refused() {
                 world.id(d.name, Seed::Tenant(tenant))
             };
             let (collection, item) = paths(d, own);
+            let listing = world.listing(d, Seed::Tenant(tenant));
             for operation in &d.operations {
                 let needed = if operation.writes() {
                     d.write_role
@@ -402,7 +409,7 @@ async fn a_token_without_the_role_of_the_operation_is_refused() {
                 };
                 let fields = world.valid_fields(d, Seed::Tenant(tenant));
                 let (method, path, payload) = match operation {
-                    Operation::List => ("GET", &collection, None),
+                    Operation::List => ("GET", &listing, None),
                     Operation::Get => ("GET", &item, None),
                     Operation::Create => ("POST", &collection, fields.as_ref().map(body)),
                     Operation::Update => ("PATCH", &item, Some(update_body(d))),
@@ -468,20 +475,24 @@ async fn the_default_tenant_reads_what_names_no_tenant() {
     let world = World::new(imedge_adapter_rest::hub::registry());
     for d in world.registry.types() {
         let defaults = world.id(d.name, Seed::Tenant(None)).to_string();
-        let (collection, _) = paths(d, MISSING);
-        let mine = world
-            .call("GET", &collection, Some(&token(None, Role::Read)), None)
-            .await;
-        assert!(ids(&mine.1).contains(&defaults), "{}", d.name);
-        let theirs = world
-            .call(
-                "GET",
-                &collection,
-                Some(&token(Some(TENANT_A), Role::Read)),
-                None,
-            )
-            .await;
-        assert!(!ids(&theirs.1).contains(&defaults), "{}", d.name);
+        let (mut mine, mut theirs) = (BTreeSet::new(), BTreeSet::new());
+        for listing in world.listings(d) {
+            let page = world
+                .call("GET", &listing, Some(&token(None, Role::Read)), None)
+                .await;
+            mine.extend(ids(&page.1));
+            let page = world
+                .call(
+                    "GET",
+                    &listing,
+                    Some(&token(Some(TENANT_A), Role::Read)),
+                    None,
+                )
+                .await;
+            theirs.extend(ids(&page.1));
+        }
+        assert!(mine.contains(&defaults), "{}", d.name);
+        assert!(!theirs.contains(&defaults), "{}", d.name);
     }
 }
 

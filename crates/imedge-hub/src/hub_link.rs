@@ -1,7 +1,8 @@
 //! The hub's listener of the hub link (API-hub-node-protocol): the PKI adapter's key,
 //! certificates, and TLS 1.3, under the strict identity policy alone, joined to the node-link
 //! adapter, which accepts the links of edge nodes, registers them in the central inventory, and
-//! reads their change streams into it through the one writer of the ingest. Its links carry the
+//! reads their change streams into it through the one writer of the ingest, and their trap
+//! streams into the forwarding of traps. Its links carry the
 //! calls of the REST interface to the nodes and their health.
 //! The hub link knows no transition mode (§2): a certificate without the node UUID fails.
 
@@ -15,6 +16,7 @@ use imedge_app::distribution::Distribution;
 use imedge_app::ingest::Ingest;
 use imedge_app::peer::Strict;
 use imedge_app::ports::InventoryRepository;
+use imedge_app::trap_forwarding::TrapForwarding;
 use imedge_link::Liveness;
 use tokio::runtime::Runtime;
 
@@ -28,8 +30,8 @@ const WORKERS: usize = 2;
 
 /// Binds the listener of the hub link the configuration names, and accepts links on a runtime
 /// of their own, registering each node in `inventory`, writing its change stream there through
-/// the writer of the ingest, sending it its assignment from `distribution`, and taking it up in
-/// `links`. None without the section `[hub-link]`.
+/// the writer of the ingest, its trap stream into `traps`, sending it its assignment from
+/// `distribution`, and taking it up in `links`. None without the section `[hub-link]`.
 /// The hub stops the runtime when it stops.
 ///
 /// # Errors
@@ -38,7 +40,7 @@ const WORKERS: usize = 2;
 pub fn listen(
     config: &HubConfig,
     inventory: Arc<dyn InventoryRepository>,
-    distribution: Arc<Distribution>,
+    (distribution, traps): (Arc<Distribution>, Arc<TrapForwarding>),
     links: Arc<Links>,
 ) -> Result<Option<Runtime>, HubError> {
     let Some(section) = &config.hub_link else {
@@ -61,7 +63,8 @@ pub fn listen(
     runtime.spawn(async move {
         match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => {
-                serve(listener, settings, inventory, ingest, distribution, links).await;
+                let streams = (ingest, traps);
+                serve(listener, settings, inventory, streams, distribution, links).await;
             }
             Err(e) => eprintln!("<3>imedge-hub: the hub link listener on {address}: {e}"),
         }

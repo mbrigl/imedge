@@ -19,8 +19,9 @@ use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
 use imedge_app::distribution::{ConfigurationSource, Distribution, NodeConfiguration};
 use imedge_app::ingest::Ingest;
 use imedge_app::peer::Role;
-use imedge_app::ports::{InventoryRepository, NodeRegistered};
-use imedge_domain::NodeIdentity;
+use imedge_app::ports::{HubTrapStore, InventoryRepository, NodeRegistered};
+use imedge_app::trap_forwarding::TrapForwarding;
+use imedge_domain::{KeptTrap, NodeIdentity, StreamPosition};
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{Hello, Ping};
 use imedge_link::{ALPN, FRAME_AT_MOST, Liveness, SealingKey, codec, decode, encode};
@@ -271,7 +272,7 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
         listener,
         settings,
         store.clone(),
-        ingest,
+        (ingest, Arc::new(TrapForwarding::new(store.clone(), None))),
         distribution,
         Arc::new(imedge_adapter_node_link::Links::new()),
     ));
@@ -311,6 +312,25 @@ struct Nodes(std::sync::Mutex<Vec<NodeIdentity>>);
 impl ConfigurationSource for Nodes {
     fn configuration(&self, _: Uuid) -> std::io::Result<Option<NodeConfiguration>> {
         Ok(None)
+    }
+}
+
+// The node of this test offers no trap stream, so the hub keeps no trap in this store.
+impl HubTrapStore for Nodes {
+    fn trap_position(&self, _: Uuid) -> std::io::Result<StreamPosition> {
+        Ok(StreamPosition::ZERO)
+    }
+
+    fn keep_node_traps(&self, _: Uuid, traps: &[KeptTrap], _: u64) -> std::io::Result<Vec<bool>> {
+        Ok(vec![false; traps.len()])
+    }
+
+    fn traps_forwarded(&self, _: Uuid, _: StreamPosition) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn trim_node_traps(&self, _: u64, _: u32) -> std::io::Result<u64> {
+        Ok(0)
     }
 }
 
@@ -413,4 +433,146 @@ async fn a_message_the_hub_does_not_accept_from_a_node_ends_its_link() {
         "{log}"
     );
     assert!(!nodes.iter().any(|n| n.uuid == OTHER), "{log}");
+}
+
+/// The answer a node of [`an_answer_the_hub_did_not_ask_for_ends_the_link`] sends to the read
+/// with `id` of its change stream, or of its trap stream from `after`.
+type Answering = fn(u64, imedge_link::v1::Position) -> Message;
+
+/// The answers out of their bounds of [`an_answer_the_hub_did_not_ask_for_ends_the_link`]: each
+/// with whether it answers the trap stream, and what the hub's log names for it.
+fn refused_answers() -> [(Answering, bool, &'static str); 5] {
+    use imedge_adapter_node_link::{ENTRIES_PER_READ, TRAPS_PER_READ};
+    use imedge_link::v1::{ChangeEntry, Changes, Gone, Position, TrapEntry, Traps};
+    fn traps(id: u64, traps: Vec<TrapEntry>) -> Message {
+        Message::Traps(Traps {
+            id,
+            traps,
+            ..Traps::default()
+        })
+    }
+    fn gone(id: u64, kept_above: Option<Position>) -> Message {
+        Message::Traps(Traps {
+            id,
+            gone: Some(Gone { kept_above }),
+            ..Traps::default()
+        })
+    }
+    let many: Answering = |id, _| {
+        let count = usize::try_from(TRAPS_PER_READ).unwrap() + 1;
+        traps(id, vec![TrapEntry::default(); count])
+    };
+    let large: Answering = |id, _| {
+        let entry = TrapEntry {
+            trap_oid: "1".repeat(4 * 1024 * 1024),
+            ..TrapEntry::default()
+        };
+        traps(id, vec![entry; 5])
+    };
+    let unplaced: Answering = |id, _| gone(id, None);
+    let not_above: Answering = |id, after| gone(id, Some(after));
+    let entries: Answering = |id, _| {
+        let count = usize::try_from(ENTRIES_PER_READ).unwrap() + 1;
+        Message::Changes(Changes {
+            id,
+            entries: vec![ChangeEntry::default(); count],
+            gone: None,
+        })
+    };
+    [
+        (
+            many,
+            true,
+            "an answer of 10001 traps to a read of at most 10000",
+        ),
+        (large, true, "bytes of entries an answer holds"),
+        (
+            unplaced,
+            true,
+            "without the position above which it keeps them",
+        ),
+        (not_above, true, "which is not above"),
+        (
+            entries,
+            false,
+            "an answer of 10001 entries to a read of at most 10000",
+        ),
+    ]
+}
+
+// Findings 3 and 4 of the review of ticket 13 of the hub: the hub ends the link of a node that
+// answers a read of its trap stream with more traps than it asked for, with more than 16 MiB of
+// traps, or with dropped traps and no position above the one it asked from, and the link of a
+// node that answers a read of its change stream with more entries than it asked for. It logs each
+// and holds no such answer. After an answer of dropped traps above the position, it reads on at
+// once from where the node keeps them.
+// Verifies: API-hub-node-protocol
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_the_hub_did_not_ask_for_ends_the_link() {
+    use imedge_link::v1::{Gone, Position, Traps};
+    let cases = refused_answers();
+    let gone = |id, kept_above| {
+        Message::Traps(Traps {
+            id,
+            gone: Some(Gone { kept_above }),
+            ..Traps::default()
+        })
+    };
+    let hub = Hub::new("answers-refused");
+    let child = hub.start();
+    let issued = hub.ca.issue(&Holder::node(EDGE, &[Role::Peer]));
+    for (answer, of_traps, _) in cases {
+        let mut node = raw(&hub.address, &issued, &[&hub.ca], true).await;
+        let Some(Message::Hello(mut hello)) = decode(&hello(EDGE, "edge-01")).unwrap() else {
+            unreachable!()
+        };
+        hello.kinds = vec![imedge_link::TRAPS_KIND];
+        node.send(encode(Message::Hello(hello))).await.unwrap();
+        assert!(matches!(next(&mut node).await, Some(Message::Welcome(_))));
+        // Where the trap stream answers out of its bounds, an answer of dropped traps within
+        // them comes first, and the hub reads on at once from where the node keeps them.
+        let mut kept_above = None;
+        loop {
+            let read = match next(&mut node).await {
+                None => break,
+                Some(Message::Ping(_)) => continue,
+                Some(Message::ReadChanges(read)) if !of_traps => {
+                    (read.id, read.after.unwrap_or_default())
+                }
+                Some(Message::ReadTraps(read)) if of_traps => {
+                    (read.id, read.after.unwrap_or_default())
+                }
+                Some(Message::ReadChanges(_) | Message::ReadTraps(_)) => continue,
+                Some(other) => panic!("{other:?}"),
+            };
+            let (id, after) = read;
+            if of_traps && kept_above.is_none() {
+                let above = Position {
+                    ms: after.ms + 1,
+                    seq: 0,
+                };
+                kept_above = Some(above);
+                node.send(encode(gone(id, Some(above)))).await.unwrap();
+                continue;
+            }
+            if of_traps {
+                assert_eq!(
+                    Some(after),
+                    kept_above,
+                    "read on from where the node keeps them"
+                );
+            }
+            node.send(encode(answer(id, after))).await.unwrap();
+        }
+        assert_eq!(kept_above.is_some(), of_traps);
+    }
+
+    let (log, _) = hub.stop(child);
+    for (_, _, refused) in cases {
+        assert!(
+            log.lines()
+                .any(|l| l.contains(refused) && l.contains("which the hub refuses")),
+            "{refused}: {log}"
+        );
+    }
 }

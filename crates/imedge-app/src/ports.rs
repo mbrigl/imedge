@@ -322,6 +322,72 @@ pub trait TrapStore: Send + Sync {
     /// Drops what [`Self::keep_traps`] drops, for every target: what a lowered bound or age left
     /// behind. Returns how many it dropped.
     fn trim_traps(&self, per_target: u32, now_ms: u64) -> io::Result<u64>;
+
+    /// At most `count` traps after the position `after`, in the order of the trap stream, as the
+    /// hub the node follows reads them (API-hub-node-protocol §7). A store that offers no trap
+    /// stream refuses it.
+    fn traps_after(&self, after: StreamPosition, count: usize) -> io::Result<Vec<KeptTrap>> {
+        let _ = (after, count);
+        Err(unsupported("offer a trap stream"))
+    }
+
+    /// The horizon of the trap stream: the highest position of a trap dropped by age or by the
+    /// bound of all targets, which drop the oldest traps first, so that the store keeps no trap at
+    /// or below it. It only ever rises; [`StreamPosition::ZERO`] while no such trap was dropped. A
+    /// trap dropped past the bound of its target leaves it as it is: the retention rule drops such
+    /// a trap whether a hub read it or not.
+    fn trap_horizon(&self) -> io::Result<StreamPosition> {
+        Err(unsupported("offer a trap stream"))
+    }
+}
+
+/// The traps the hub keeps of the trap streams of its edge nodes, each with the node it came from
+/// and its position in that node's trap stream, which identify it, and the position of each
+/// node's trap stream up to which the hub has kept and forwarded every trap
+/// (API-hub-node-protocol §7). A trap carries no tenant: it belongs to the tenant of its target
+/// (API-versioned-rest-management §14).
+pub trait HubTrapStore: Send + Sync {
+    /// The position of the trap stream of `node` up to which the hub has kept and forwarded every
+    /// trap; [`StreamPosition::ZERO`] for a node whose trap stream it never read.
+    fn trap_position(&self, node: Uuid) -> io::Result<StreamPosition>;
+
+    /// Keeps the traps of `traps` from the trap stream of `node` in one transaction, durable when
+    /// it returns: each whose target the hub knows with the tenant of `node`, once, so that a
+    /// trap the node sends again changes nothing. Then it drops, of each of their targets, the
+    /// oldest past [`imedge_domain::trap::TRAPS_PER_TARGET`] and every trap received before
+    /// `now_ms` less [`imedge_domain::trap::TRAPS_KEPT_FOR_MS`]. Returns for each trap of `traps`
+    /// whether its target is one of the node's tenant, kept now or before.
+    fn keep_node_traps(&self, node: Uuid, traps: &[KeptTrap], now_ms: u64)
+    -> io::Result<Vec<bool>>;
+
+    /// Records, durable when it returns, that the hub has kept and forwarded every trap of the
+    /// trap stream of `node` up to `position`; a position at or below the one recorded changes
+    /// nothing.
+    fn traps_forwarded(&self, node: Uuid, position: StreamPosition) -> io::Result<()>;
+
+    /// Drops in one transaction at most `at_most` traps of any node received before `now_ms` less
+    /// [`imedge_domain::trap::TRAPS_KEPT_FOR_MS`], the oldest first, and returns how many.
+    fn trim_node_traps(&self, now_ms: u64, at_most: u32) -> io::Result<u64>;
+}
+
+/// Where the hub forwards each trap it keeps: the Icinga API, as the result of a passive service
+/// of the host that matches the trap's target.
+pub trait TrapEvents: Send + Sync {
+    /// Sends the event of `trap` from the trap stream of `node`, and says whether the receiver
+    /// took it, refused it for good, or could not be asked.
+    fn send(&self, node: Uuid, trap: &KeptTrap) -> TrapDelivery;
+}
+
+/// What became of the event of a trap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrapDelivery {
+    /// The receiver took it.
+    Taken,
+    /// The receiver refused it, and refuses it again whenever it is sent, such as for a host or a
+    /// service it does not hold; the reason names neither a password nor a token.
+    Refused(String),
+    /// The receiver could not be reached or failed; a later send may succeed.
+    Failed(String),
 }
 
 /// The inventory repository of the hub: its central inventory (DAT-central-store-own-schema). The

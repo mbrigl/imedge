@@ -23,6 +23,7 @@ mod metric_files;
 mod resources;
 mod seal;
 mod streams;
+mod traps;
 
 pub use resources::OWN_METRIC_FILE;
 pub use seal::{KEY_DIRECTORY, KEY_FILE, KeyId, NEXT_KEY_FILE};
@@ -36,11 +37,12 @@ use std::time::Duration;
 
 use imedge_app::performance::{FileOwner, KnownFile, PerformanceFiles};
 use imedge_app::ports::{
-    HubRecord, InventoryRepository, NodeEntries, NodeRegistered, StreamState, TenantDeleted,
+    HubRecord, HubTrapStore, InventoryRepository, NodeEntries, NodeRegistered, StreamState,
+    TenantDeleted,
 };
 use imedge_app::resources::{Fields, Owner, ResourceRepository, Stored, Value, conflict};
-use imedge_domain::NodeIdentity;
 use imedge_domain::metric_file::MetricFile;
+use imedge_domain::{KeptTrap, NodeIdentity, StreamPosition};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
@@ -108,6 +110,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         7,
         "hub metric files",
         include_str!("migrations/0007_hub_metric_files.sql"),
+    ),
+    (
+        8,
+        "hub traps",
+        include_str!("migrations/0008_hub_traps.sql"),
     ),
 ];
 
@@ -422,6 +429,31 @@ impl SqliteInventory {
                 file.uuid
             ),
         ))
+    }
+}
+
+impl HubTrapStore for SqliteInventory {
+    fn trap_position(&self, node: Uuid) -> io::Result<StreamPosition> {
+        self.on_writer(async |c| traps::position(c, node).await)
+    }
+
+    fn keep_node_traps(&self, node: Uuid, kept: &[KeptTrap], now_ms: u64) -> io::Result<Vec<bool>> {
+        self.runtime
+            .block_on(async {
+                let mut transaction = self.writer.begin().await?;
+                let ours = traps::keep(&mut transaction, node, kept, now_ms).await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(ours)
+            })
+            .map_err(|e| failed(&self.path, e))
+    }
+
+    fn traps_forwarded(&self, node: Uuid, position: StreamPosition) -> io::Result<()> {
+        self.on_writer(async |c| traps::forwarded(c, node, position).await)
+    }
+
+    fn trim_node_traps(&self, now_ms: u64, at_most: u32) -> io::Result<u64> {
+        self.on_writer(async |c| traps::trim(c, now_ms, at_most).await)
     }
 }
 

@@ -58,7 +58,8 @@ pub struct Stored {
 /// The objects of the central inventory by resource type. A repository refuses an operation it
 /// does not keep for a kind with [`io::ErrorKind::Unsupported`].
 pub trait ResourceRepository: Send + Sync {
-    /// The objects of `kind` whose fields equal each of `filters`, ordered by identifier.
+    /// The objects of `kind` whose fields equal each of `filters`, ordered by identifier, or, for
+    /// a kind that is a history, such as the traps, newest first.
     fn list(&self, kind: &str, filters: &[(String, Value)]) -> io::Result<Vec<Stored>>;
 
     /// The object `id` of `kind`, none where it does not exist.

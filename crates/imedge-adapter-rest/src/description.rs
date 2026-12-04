@@ -147,6 +147,9 @@ pub struct Description {
     pub operations: Vec<Operation>,
     /// The fields a list filters by equality.
     pub filters: Vec<&'static str>,
+    /// The filters of `filters` a list must name: the core refuses a list without one, so that
+    /// no list reads every object of a type kept in large numbers.
+    pub required: Vec<&'static str>,
     /// The validation rules across its fields.
     pub requirements: Vec<Requirement>,
     /// The extensions of the type (§21).
@@ -175,6 +178,11 @@ impl Description {
             Extension::WriteOnly(field) => Some(*field),
             Extension::Distribution => None,
         })
+    }
+
+    /// The filters a list of the type must name.
+    pub fn required_filters(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.required.iter().copied()
     }
 
     /// Whether the type declares the distribution hook.
@@ -267,6 +275,11 @@ impl Registry {
                 if d.field(filter).is_none() {
                     return Err(problem(format!("the filter {filter} names no field")));
                 }
+            }
+            if let Some(filter) = d.required_filters().find(|f| !d.filters.contains(f)) {
+                return Err(problem(format!(
+                    "the required filter {filter} is no filter"
+                )));
             }
             if let Some(field) = d.parent_field() {
                 let parent = d.field(field).and_then(|f| match f.kind {

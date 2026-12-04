@@ -280,6 +280,7 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
         stream: Arc::new(RedbStateStore::open(&temp_dir("silent").join("state.redb")).unwrap()),
         assignments: None,
         answering: None,
+        traps: None,
     };
     let edge = tokio::spawn(keep_linked(settings));
 
@@ -528,6 +529,7 @@ fn adapter(
         stream: store,
         assignments,
         answering: None,
+        traps: None,
     }
 }
 

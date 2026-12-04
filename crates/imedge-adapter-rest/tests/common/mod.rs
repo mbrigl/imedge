@@ -220,6 +220,7 @@ pub fn test_descriptions() -> Vec<Description> {
         write_role: Role::Admin,
         operations: all(),
         filters,
+        required: Vec::new(),
         requirements: Vec::new(),
         extensions: vec![],
     };
@@ -446,6 +447,44 @@ impl World {
 
     pub fn id(&self, kind: &'static str, seed: Seed) -> Uuid {
         self.seeded[&(kind, seed)]
+    }
+
+    /// The type that the filter `filter` of `d` references.
+    fn filtered(d: &Description, filter: &str) -> &'static str {
+        match d.field(filter).map(|f| f.kind) {
+            Some(FieldKind::Reference(kind)) => kind,
+            other => panic!("{} filters by {filter}, no reference: {other:?}", d.name),
+        }
+    }
+
+    /// The path of a list of `d`: its collection, naming for each filter the type requires the
+    /// object of `seed` of the type the filter references.
+    pub fn listing(&self, d: &Description, seed: Seed) -> String {
+        let query: Vec<String> = d
+            .required_filters()
+            .map(|f| format!("{f}={}", self.id(World::filtered(d, f), seed)))
+            .collect();
+        let (collection, _) = paths(d, Uuid::nil());
+        if query.is_empty() {
+            collection
+        } else {
+            format!("{collection}?{}", query.join("&"))
+        }
+    }
+
+    /// The paths of the lists of `d` that together hold every object of `d` a token reaches:
+    /// the collection, or where the type requires a filter, a list for each seeded object of the
+    /// type the filter references, of any owner.
+    pub fn listings(&self, d: &Description) -> Vec<String> {
+        let Some(filter) = d.required_filters().next() else {
+            return vec![self.listing(d, Seed::Shared)];
+        };
+        let kind = World::filtered(d, filter);
+        self.seeded
+            .keys()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, seed)| self.listing(d, *seed))
+            .collect()
     }
 
     /// Sends a request and returns the status, the content type, and the body as it came.

@@ -325,6 +325,7 @@ pub fn streaming(
         stream,
         assignments: None,
         answering: None,
+        traps: None,
     }
 }
 

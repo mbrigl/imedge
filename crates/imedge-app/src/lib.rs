@@ -31,6 +31,7 @@ pub mod snmp_targets;
 pub mod sync;
 pub mod targets;
 pub mod text;
+pub mod trap_forwarding;
 pub mod traps;
 
 pub use answer::Answer;

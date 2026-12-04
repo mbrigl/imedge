@@ -170,7 +170,8 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = links::open(config, &info)?;
-    let hub_link = open_hub_link(config, &state, &known, &stores, &snmp, &queue)?;
+    let kept = (&state, &trap_store);
+    let hub_link = open_hub_link(config, kept, &known, &stores, &snmp, &queue)?;
     let links = peer_links.as_ref().map(links::port);
     let traps = traps::open(config, &known, passed)?;
     let node = Arc::new(traps::management(
@@ -255,7 +256,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
 /// the metric store as its buffer.
 fn open_hub_link(
     config: &Config,
-    state: &Arc<dyn StateStore>,
+    (state, traps): (&Arc<dyn StateStore>, &Arc<dyn TrapStore>),
     known: &Arc<KnownTargets>,
     stores: &Arc<RrdMetricStores>,
     snmp: &HubTargets,
@@ -275,7 +276,7 @@ fn open_hub_link(
             }]
         }),
     );
-    hub_link::open(config, state, known, &Arc::new(answers)).map_err(NodeError::HubLink)
+    hub_link::open(config, (state, traps), known, &Arc::new(answers)).map_err(NodeError::HubLink)
 }
 
 /// The traps of the edge node (G-10): the receiver of the section [traps], the intake it hands

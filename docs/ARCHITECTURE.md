@@ -310,7 +310,25 @@ golden path and the test pattern an agent copies from are named here.
   flood takes the state store's writer at most twenty times a second and the change stream
   waits at most one such transaction. `NodeManagement::recent_traps` is the management port's
   listing of the recent traps of a target, newest first, at most 1,000; a node without `[traps]`
-  lists none. The port `TrapStore` keeps, lists, and trims the traps.
+  lists none. The port `TrapStore` keeps, lists, and trims the traps, and offers the trap stream:
+  the traps after a position in the stream's order (`traps_after`) and its horizon, the highest
+  position the age or the bound of all targets dropped (`trap_horizon`); `read_traps` answers a
+  read of the stream with the traps, or with `TrapRead::Gone` where the read lies below the
+  horizon. A trap dropped past the bound of its target leaves the horizon as it is: the hub then
+  misses that trap, as the retention rule says, and no more.
+  `trap_forwarding.rs` is the hub's forwarding of the traps of its edge nodes (ticket 13 of the
+  hub, decision 37 of the maintainer): `TrapForwarding::keep` keeps the traps of one answer of a
+  node's trap stream through the port `HubTrapStore`, once by node and position, and drops one
+  out of the stream's order; `step` sends the event of one trap to the port `TrapEvents` at a
+  time. A trap the receiver took or refused for good moves the delivery on; one it could not be
+  asked about is tried again after a pause of one second, doubled up to 30 seconds, and no trap
+  after it is sent meanwhile. Once every trap of the answer is through, `step` records the
+  answer's last position durably, and only then does the hub read the stream on: the hub holds
+  one answer per node and asks for no position above the last trap the receiver took. A trap
+  whose target the hub knows with another tenant than the node's, or not at all, is neither kept
+  nor sent, and is counted. `skip` moves a node's position to the horizon of a node that dropped
+  traps the hub never read. `text` is the event's output, and `identifier` the trap's identifier
+  `<node UUID>/<ms>-<seq>`.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. `passed_udp_socket` takes the UDP socket systemd passes by socket activation
@@ -439,6 +457,11 @@ golden path and the test pattern an agent copies from are named here.
   feature, recorded by `bench/icinga_golden.py`. `tests/icinga2.rs` runs both receivers against
   the program `icinga2`; it is ignored everywhere, CI included, and runs only when asked for with
   `--ignored`, failing where `icinga2` is not installed.
+  `traps.rs` sends each trap of the hub's edge nodes to the Icinga API as the result of the
+  passive service `SNMP Traps` of the host whose name is the target's UUID, through
+  `POST /v1/actions/process-check-result`, implementing the port `TrapEvents` on a runtime and a
+  client of its own; [Traps sent to Icinga](#traps-sent-to-icinga) gives the event and what each
+  answer makes of the trap. It creates nothing in the configuration of Icinga 2.
 - **`imedge-adapter-store`** — the state store in redb
   ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)), redb 4.4: the
   records of each target by type, the scenario's UUID, and key, so that two scenarios that write one
@@ -470,7 +493,9 @@ golden path and the test pattern an agent copies from are named here.
   outlive 72 hours by that step; the bounds per target and of all targets still hold. `trim_traps`
   pauses 50 ms between two of its transactions, so the change stream waits at most one of them,
   and takes none on a store without traps. A store an earlier node wrote gets the tables when it
-  opens; its format version stays.
+  opens; its format version stays. The trap stream reads the traps by position after a position
+  (`traps_after`), and `meta` keeps its horizon, which the drops by age and by the bound of all
+  targets raise to the last position they dropped, both of which drop the oldest first.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
   mode 0660, framed by `imedge-wire`, a thread per connection. It routes a request by its target
@@ -577,8 +602,11 @@ golden path and the test pattern an agent copies from are named here.
   each secret a `Sealed`, and the node's tenant in `NodeTenant`, and the node's `AssignmentTaken`;
   the hub's `Call` of an operation of the node's management port with its `Origin` and a deadline,
   and the node's `Answer` by the call's id; the hub's `ReadHealth` and the node's `HealthReport`;
-  a node takes an assignment, a call, or a question for its health only where the `kinds` of its
-  hello name it (`KINDS`); `required_role`, the certificate role each message kind requires, the
+  the hub's read of the trap stream `ReadTraps` and the node's answer `Traps` of `TrapEntry`s, or
+  `Gone`, or the refusal of a hub the node does not follow;
+  a node takes an assignment, a call, a question for its health, or a read of its trap stream
+  only where the `kinds` of its hello name it (`KINDS`); `required_role`, the certificate role
+  each message kind requires, the
   control role for an assignment and for a call that changes a metric store or the discovery jobs;
   `seal` and `SealingKey::open`, HPKE of `hpke` with the
   node UUID in the info and the credential UUID, the generation, and the field in the associated
@@ -613,6 +641,12 @@ golden path and the test pattern an agent copies from are named here.
   acknowledgements before the queued answers to calls, and sends the pings; the socket's send
   buffer is held to `SEND_BUFFER` (256 KiB), so that the answers to calls keep the stream's answer
   within its deadline on an uplink of 1 Mbit/s (`UPLINK_AT_LEAST`).
+  Where `HubLinkSettings::traps` holds the node's traps, it names the trap stream among its kinds
+  and answers the hub's reads of it as it answers those of the change stream, one at a time,
+  within the read's bounds and at least one trap, or with `Gone` and the position above which it
+  keeps them, where the read lies below the stream's horizon. A hub the node does not follow, as
+  `assignments` says, gets the refusal `NOT_FOLLOWED` and none of its traps; the node acknowledges
+  nothing, and keeps each trap to its bounds. The composition always gives the node's traps.
 - **`imedge-adapter-node-link`** — the hub's side of the hub link: it accepts links, each on a
   task of its own, at most `HANDSHAKES_AT_MOST` (256) handshakes at once, eight of one address
   or IPv6 /64, and each within `HANDSHAKE_TIMEOUT` (10 seconds), so that a peer that stalls holds
@@ -641,6 +675,16 @@ golden path and the test pattern an agent copies from are named here.
   every 60 seconds (`HEALTH_EVERY`), and `Links` keeps the report, the version of the hello, and
   whether the node is linked. The hello requires the role peer, as every kind the hub accepts from
   a node does; any other kind ends the link.
+  Where the hello names the trap stream, the link reads it through `TrapForwarding`, one read at a
+  time: from the position the hub's store holds for the node, at most 10,000 traps and 1 MiB
+  (`TRAPS_PER_READ`, `TRAP_BYTES_PER_READ`), with the deadline of a read of the change stream. It
+  keeps the answer's traps, sends the event of each, waiting while the receiver cannot be asked,
+  and asks from the answer's last position once every trap is through, so it holds one answer
+  per node. A node's refusal is logged and asked again after `STOPPED_LOOK_EVERY`; `Gone` is
+  logged, and the link reads on from the position above which the node keeps its traps. A trap
+  the hub cannot read is logged and dropped. The link ends, and logs why, where the answer to a
+  read of either stream holds more entries than asked or more than 16 MiB of them, or where
+  `Gone` of the trap stream names no position above the one asked from.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
   ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
   inventory records into the change stream entries the hub writes, the records of RRD files into
@@ -869,14 +913,21 @@ golden path and the test pattern an agent copies from are named here.
   it, and `record_metric_file` records a file the receivers have not written yet, for the import of
   a PHP hub, or records the tenant of an open file the receivers wrote before, other than the
   default tenant. A deleted tenant's
-  files become no one's for good (`tenant_lost`). A test reads the schema description and holds
+  files become no one's for good (`tenant_lost`). Migration 8 adds `hub_traps`, each trap of the
+  trap streams once by node and position with its target, and `hub_trap_streams`, the position of
+  each node's trap stream up to which the hub kept and forwarded every trap, which only rises;
+  `traps.rs` implements the port `HubTrapStore` over them. It keeps a trap only where the hub
+  knows its target with the node's tenant, and then drops of each target the oldest past 1,000
+  and every trap received more than 72 hours before, the edge's default bounds. A test reads the
+  schema description and holds
   the map. `resources.rs` offers the port `ResourceRepository` of the REST interface: the nodes, the
   targets, the credentials with only whether each secret is set, the lifecycles and environments,
   shared or of a tenant, the inventory records by kind, and the written files of the hub's own
-  metric stores as the kind `own-metric-file`, each of its recorded tenant or no one's, filtered by
+  metric stores as the kind `own-metric-file`, each of its recorded tenant or no one's, and the
+  traps as the kind `trap`, newest first where the others are listed by identifier, filtered by
   the fields a list names; it writes the targets, the credentials, and the lifecycles and
-  environments, and a deleted target takes its inventory records with it, so a later target of its
-  identifier reaches none. A write runs in one transaction of the writing
+  environments, and a deleted target takes its inventory records and its traps with it, so a
+  later target of its identifier reaches none. A write runs in one transaction of the writing
   connection (`write`); a name another object of the tenant or a shared one holds, and a delete
   of an object others still name, are conflicts, which `imedge_app::resources::conflict` marks.
   It also serves the tenants the hub's command manages. `configuration.rs` is the
@@ -936,7 +987,8 @@ golden path and the test pattern an agent copies from are named here.
   by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
   resource description, as data (`description.rs`): its fields and their types, its reference
   fields, its tenant binding (own tenant, through a parent, shared, or own and shared), the roles
-  that read and write it, its operations, its filters, its validation rules, and its extensions
+  that read and write it, its operations, its filters and those a list must name, its validation
+  rules, and its extensions
   of [API-versioned-rest-management §21](adr/API-versioned-rest-management.md): write-only
   fields and the distribution hook. A validation rule is a rule of one field or a requirement
   across fields: where one field holds one of some texts, others must be set. The registry
@@ -959,8 +1011,11 @@ golden path and the test pattern an agent copies from are named here.
   its target, and the targets, the credentials, whose community and passphrases are write-only
   and which require what a node needs to poll with them (the user of SNMPv3, the community of
   SNMPv1 and SNMPv2c, the protocols and passphrases of their level, passphrases of 8 octets),
-  and the lifecycles and environments, own and shared, all writable; the nodes, the targets, the
-  credentials, and the lifecycles declare the distribution hook. The tests build a registry of
+  and the lifecycles and environments, own and shared, all writable, and the traps the hub read
+  from its edge nodes, read-only, bound through their target, listed newest first and filtered by
+  `target` and `node`, where a list must name `target`, so that no list reads the traps of every
+  target at once; the nodes, the targets, the credentials, and the lifecycles declare the
+  distribution hook. The tests build a registry of
   their own, with writable, parent-bound, and shared types, a write-only field, and the hook, and
   run the isolation tests and the tests of the extensions over both registries. The node shows
   the health the hub link reports as its fields `connected`, `version`, `buffers`, and
@@ -1036,7 +1091,11 @@ golden path and the test pattern an agent copies from are named here.
   `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
   serves `imedge-adapter-node-link` on a runtime of its own, with the hub's certificate, which must
   carry its UUID, and the CAs of `ca` under the strict identity policy alone; the section takes no
-  transition mode. It starts the `Ingest` of the change streams over the store. `tests/hub_link.rs`
+  transition mode. It starts the `Ingest` of the change streams over the store, and the
+  `TrapForwarding` of the trap streams over the store, which sends the traps to the Icinga API
+  where `[icinga.api]` is set (`icinga::trap_events`) and only keeps them without it;
+  `tests/traps.rs` runs the hub as a process against the edge's adapter and a test double of the
+  Icinga API. `tests/hub_link.rs`
   runs the hub as a process against the edge's adapter and peers of the test, and
   `tests/change_streams.rs` against the edge's adapter over a state store that the polls of a
   recorded walk filled. It shares the domain, the application crate, the PKI adapter, and the
@@ -1279,6 +1338,69 @@ records it, and records no tenant where the target is gone by then.
 A deleted tenant's files become no one's for good: neither a later write nor the import gives
 them a tenant again. The special operation of measurements reaches a file by its recorded tenant
 alone.
+
+## Traps sent to Icinga
+
+The hub reads the trap stream of each edge node that follows it (ticket 13 of the hub,
+[API-hub-node-protocol §7](adr/API-hub-node-protocol.md)) and, where `[icinga.api]` is set, sends
+each trap to Icinga 2 as the result of a passive service, by the maintainer's decision 37 of
+2026-12-04:
+
+- the action `process-check-result` of the API, for the service `SNMP Traps` of the host whose
+  name is the trap's target UUID in lower case with hyphens, the name the performance data of
+  the target's checks matches by;
+- the state WARNING, whatever the trap; the hub applies no rule per trap type or MIB;
+- the output: a first line with the SNMP version, the kind, the trap OID, the source address,
+  and the time the node received the trap in UTC; a line per variable binding, its OID, type, and
+  value; a line where the node cut the trap; and as the last line `Trap <node UUID>/<ms>-<seq>`,
+  the trap's identifier, the node and the trap's position in that node's trap stream;
+- the check source: the node UUID.
+
+Each text of the trap in the output, the trap OID and each binding's OID, type, and value, is
+escaped, so that no trap adds a line and no trap puts markup into the output. The hub writes each
+of these characters as `\xNN`, its code point in two lower-case hexadecimal digits, or as
+`\uNNNN` above `\xff`:
+
+- every control character, CR, LF, and tab included;
+- the separators of lines and paragraphs, U+2028 and U+2029;
+- the format characters of bidirectional text, Unicode's `Bidi_Control`: U+061C, U+200E, U+200F,
+  U+202A to U+202E, and U+2066 to U+2069, so that no trap reorders how a line of the event reads;
+- `<`, `>`, and `&`, so that no tag or entity reaches Icinga Web 2, which renders HTML in the
+  output;
+- the backslash itself, so that the escaping stays unambiguous and no `\n` of a trap reaches a
+  view that renders it as a line break.
+
+A value with a line break, such as an octet string the receiver keeps as text, therefore stays on
+its own line, and the identifier stays the only `Trap` line and the last one.
+
+The identifier stands in the output and not in a field of its own: the action takes no field for
+it but `check_source`, which names the node alone, and `performance_data`, which would make it a
+measurement. The output is what Icinga 2 keeps with the state history and passes to notifications
+and to the IDO and Icinga DB, so the operator reads the identifier wherever the event appears, and
+a receiver that must drop an event sent twice finds it on the last line. The node UUID stands in
+`check_source` as well, so that Icinga Web names the node as the source of the result.
+
+What the API answers decides what becomes of a trap:
+
+| Answer | The trap |
+| --- | --- |
+| 2xx, each result with code 200 | taken |
+| 404: the host or its service `SNMP Traps` does not exist | refused for good |
+| any other 4xx but 401, 403, 408, and 429 | refused for good |
+| results whose codes are all 4xx at any status, as where passive checks are off | refused |
+| 401, 403, 408, 429, other 5xx, no answer within 30 seconds | tried again later |
+
+A trap refused for good would be refused again, so the hub logs the refusal with the API's answer
+and counts it per answer of the stream, and moves on: it stays in the hub's store, listed over
+REST, and does not hold up the traps after it. A trap the API could not be asked about is tried
+again after one second, doubled up to 30 seconds, as long as it takes, and the hub reads no
+further trap of that node meanwhile; the node keeps them within its bounds. The hub creates
+nothing in the configuration of Icinga 2: the operator defines the passive service on each host
+that is to show traps, as the README's apply rule does.
+
+The delivery is at least once: the hub records the position of an answer only once every trap of
+it went through, so a hub stopped in between sends those traps again with the same identifier,
+and its store, which keeps a trap once by node and position, holds each once.
 
 ## The table of the ClickHouse export
 

@@ -30,7 +30,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use imedge_domain::{Trap, TrapVersion};
+use imedge_domain::{KeptTrap, StreamPosition, Trap, TrapVersion};
 use uuid::Uuid;
 
 use crate::ports::TrapStore;
@@ -482,6 +482,42 @@ fn equal_in_constant_time(a: &[u8], b: &[u8]) -> bool {
         return false;
     }
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The node's answer to a read of its trap stream by the hub it follows (API-hub-node-protocol
+/// §7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrapRead {
+    /// The traps after the position, in the order of the stream; none where none follows yet.
+    Traps(Vec<KeptTrap>),
+    /// The node dropped traps after the position by age or by the bound of all targets, and keeps
+    /// none at or below `kept_above`.
+    Gone { kept_above: StreamPosition },
+}
+
+/// At most `count` traps of `store` after `after`, or [`TrapRead::Gone`] where the store dropped
+/// some of them by age or by the bound of all targets. The read acknowledges nothing: the trap
+/// stream drops a trap past its bounds whether a hub read it or not.
+///
+/// The horizon is read after the traps. A drop between the two reads raises the horizon, and only
+/// ever raises it. So a horizon at or below `after` read afterwards proves that no trap after
+/// `after` went by those drops before the traps were read.
+///
+/// # Errors
+/// When the state store cannot be read.
+pub fn read_traps(
+    store: &dyn TrapStore,
+    after: StreamPosition,
+    count: usize,
+) -> io::Result<TrapRead> {
+    let traps = store.traps_after(after, count)?;
+    let horizon = store.trap_horizon()?;
+    if after < horizon {
+        return Ok(TrapRead::Gone {
+            kept_above: horizon,
+        });
+    }
+    Ok(TrapRead::Traps(traps))
 }
 
 /// Takes the traps of `queue` to `store` until `stopping` is set and the queue is empty, at most

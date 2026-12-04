@@ -35,6 +35,8 @@ struct Kind {
     /// The column of each field a list filters by.
     columns: &'static [(&'static str, &'static str)],
     row: fn(&SqliteRow) -> Result<Stored, sqlx::Error>,
+    /// The order of a list, as SQL.
+    order: &'static str,
     table: &'static str,
     /// The column of each field the store writes; none for a kind it does not write.
     writes: &'static [(&'static str, &'static str)],
@@ -47,6 +49,7 @@ fn kind(name: &str) -> Option<Kind> {
             select: "SELECT uuid, tenant_uuid, name FROM nodes WHERE 1 = 1",
             columns: &[("name", "name")],
             row: node,
+            order: BY_IDENTIFIER,
             table: "nodes",
             writes: &[],
             defaults: &[],
@@ -56,6 +59,7 @@ fn kind(name: &str) -> Option<Kind> {
                      lifecycle_uuid, environment_uuid FROM targets WHERE 1 = 1",
             columns: TARGET_COLUMNS,
             row: target,
+            order: BY_IDENTIFIER,
             table: "targets",
             writes: &[
                 ("address", "address"),
@@ -74,6 +78,7 @@ fn kind(name: &str) -> Option<Kind> {
                      priv_key IS NOT NULL FROM credentials WHERE 1 = 1",
             columns: &[("name", "name"), ("snmp-version", "snmp_version")],
             row: credential,
+            order: BY_IDENTIFIER,
             table: "credentials",
             writes: &[
                 ("name", "name"),
@@ -93,6 +98,7 @@ fn kind(name: &str) -> Option<Kind> {
                      discovery FROM lifecycles WHERE 1 = 1",
             columns: &[("name", "name")],
             row: lifecycle,
+            order: BY_IDENTIFIER,
             table: "lifecycles",
             writes: &[
                 ("name", "name"),
@@ -114,6 +120,7 @@ fn kind(name: &str) -> Option<Kind> {
                      WHERE 1 = 1",
             columns: &[("name", "name")],
             row: environment,
+            order: BY_IDENTIFIER,
             table: "environments",
             writes: &[("name", "name"), ("enabled", "enabled")],
             defaults: &[("configurable", "1"), ("enabled", "1")],
@@ -127,12 +134,87 @@ fn kind(name: &str) -> Option<Kind> {
                 ("record-type", "record_type"),
             ],
             row: record,
+            order: BY_IDENTIFIER,
             table: "inventory_records",
             writes: &[],
             defaults: &[],
         },
         OWN_METRIC_FILE => own_metric_file_kind(),
+        "trap" => trap_kind(),
         _ => return None,
+    })
+}
+
+/// The traps the hub read from its edge nodes' trap streams, read only, newest first.
+fn trap_kind() -> Kind {
+    Kind {
+        select: "SELECT uuid, target_uuid, node_uuid, position_ms, position_seq, received_ms, \
+                 source, snmp_version, trap_kind, trap_oid, uptime, bindings, cut FROM hub_traps \
+                 WHERE 1 = 1",
+        columns: &[("target", "target_uuid"), ("node", "node_uuid")],
+        row: trap,
+        order: NEWEST_FIRST,
+        table: "hub_traps",
+        writes: &[],
+        defaults: &[],
+    }
+}
+
+/// The order of the objects of most kinds: by identifier.
+const BY_IDENTIFIER: &str = "uuid";
+
+/// The order of the traps: the newest first, by the time the node received them, then by node
+/// and position.
+const NEWEST_FIRST: &str = "received_ms DESC, node_uuid, position_ms DESC, position_seq DESC";
+
+/// A trap: it carries no tenant, and the store keeps one only where the hub knew its target with
+/// the tenant of its node, so the core takes its tenant from its target. Its bindings show by
+/// their place, `001` first, each with its object identifier, the type of its value, and the
+/// value.
+fn trap(row: &SqliteRow) -> Result<Stored, sqlx::Error> {
+    let integer = |index: usize| -> Result<Value, sqlx::Error> {
+        Ok(Value::Integer(row.try_get::<i64, _>(index)?))
+    };
+    let bindings: Vec<[String; 3]> = serde_json::from_str(&row.try_get::<String, _>(11)?)
+        .map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+    let bindings = bindings
+        .into_iter()
+        .enumerate()
+        .map(|(index, [oid, kind, value])| {
+            let binding = BTreeMap::from([
+                ("oid".to_owned(), Value::Text(oid)),
+                ("type".to_owned(), Value::Text(kind)),
+                ("value".to_owned(), Value::Text(value)),
+            ]);
+            (
+                format!("{:03}", index.saturating_add(1)),
+                Value::Object(binding),
+            )
+        })
+        .collect();
+    Ok(Stored {
+        id: uuid(&row.try_get::<String, _>(0)?)?,
+        owner: Owner::Parent,
+        fields: BTreeMap::from([
+            ("target".to_owned(), reference(row, 1)?),
+            ("node".to_owned(), reference(row, 2)?),
+            (
+                "position".to_owned(),
+                Value::Text(format!(
+                    "{}-{}",
+                    row.try_get::<i64, _>(3)?,
+                    row.try_get::<i64, _>(4)?
+                )),
+            ),
+            ("received".to_owned(), integer(5)?),
+            ("source".to_owned(), Value::Text(row.try_get(6)?)),
+            ("snmp-version".to_owned(), Value::Text(row.try_get(7)?)),
+            ("kind".to_owned(), Value::Text(row.try_get(8)?)),
+            ("trap-oid".to_owned(), Value::Text(row.try_get(9)?)),
+            ("uptime".to_owned(), integer(10)?),
+            ("bindings".to_owned(), Value::Object(bindings)),
+            ("cut".to_owned(), Value::Boolean(row.try_get(12)?)),
+        ]),
     })
 }
 
@@ -148,6 +230,7 @@ fn own_metric_file_kind() -> Kind {
             ("metric", "metric"),
         ],
         row: own_metric_file,
+        order: BY_IDENTIFIER,
         table: "hub_metric_files",
         writes: &[],
         defaults: &[],
@@ -194,7 +277,8 @@ fn unknown(name: &str) -> sqlx::Error {
     sqlx::Error::Protocol(format!("the store keeps no objects of {name}"))
 }
 
-/// The objects of `name` whose fields equal `filters`, ordered by identifier.
+/// The objects of `name` whose fields equal `filters`, in the order of their kind: by identifier,
+/// the traps newest first.
 pub(crate) async fn list(
     connection: &mut SqliteConnection,
     name: &str,
@@ -214,7 +298,8 @@ pub(crate) async fn list(
         sql.push_str(" = ?");
         values.push(text(value));
     }
-    sql.push_str(" ORDER BY uuid");
+    sql.push_str(" ORDER BY ");
+    sql.push_str(kind.order);
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
     for value in values {
         query = query.bind(value);
@@ -527,6 +612,10 @@ pub(crate) async fn delete(
     let text = id.hyphenated().to_string();
     if kind.table == "targets" {
         sqlx::query("DELETE FROM inventory_records WHERE target_uuid = ?")
+            .bind(&text)
+            .execute(&mut *connection)
+            .await?;
+        sqlx::query("DELETE FROM hub_traps WHERE target_uuid = ?")
             .bind(&text)
             .execute(&mut *connection)
             .await?;

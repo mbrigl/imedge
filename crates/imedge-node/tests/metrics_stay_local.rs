@@ -696,6 +696,7 @@ impl Edge {
                 stream: self.state.clone(),
                 assignments: None,
                 answering: None,
+                traps: None,
             };
             let edge = tokio::spawn(keep_linked(settings));
             let (tcp, _) = listener.accept().await.unwrap();

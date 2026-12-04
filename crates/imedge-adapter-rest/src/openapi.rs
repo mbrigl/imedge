@@ -434,12 +434,21 @@ fn special_parameters(special: &Special, mut builder: OperationBuilder) -> Opera
 fn list_parameters(d: &Description, mut builder: OperationBuilder) -> OperationBuilder {
     for filter in &d.filters {
         let field = d.field(filter).map(field_schema);
+        let required = d.required_filters().any(|r| r == *filter);
         builder = builder.parameter(
             ParameterBuilder::new()
                 .name(*filter)
                 .parameter_in(ParameterIn::Query)
-                .required(Required::False)
-                .description(Some("Only the objects whose field equals this value"))
+                .required(if required {
+                    Required::True
+                } else {
+                    Required::False
+                })
+                .description(Some(if required {
+                    "Only the objects whose field equals this value; a list must name it"
+                } else {
+                    "Only the objects whose field equals this value"
+                }))
                 .schema(field),
         );
     }

@@ -6,7 +6,8 @@
 //! (DAT-metrics-local-sensor-value-travels). Where `[icinga.clickhouse]` is set, the ingest hands
 //! what the store took to the export to ClickHouse as well, which sends it on a thread of its own
 //! (DAT-icinga-measurements-optionally-to-clickhouse); without it, the hub opens no connection to
-//! ClickHouse.
+//! ClickHouse. Where `[icinga.api]` is set, the hub also sends the traps of its edge nodes to
+//! that API as the results of a passive service ([`trap_events`]).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -16,11 +17,13 @@ use std::thread::JoinHandle;
 use imedge_adapter_clickhouse::ClickHouse;
 use imedge_adapter_icinga::api::{ApiSettings, IcingaApi, StreamReceiver};
 use imedge_adapter_icinga::spool::Spool;
+use imedge_adapter_icinga::traps::IcingaTraps;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, Settings};
 use imedge_adapter_sqlite::SqliteInventory;
 use imedge_app::export::{Export, ExportSettings};
 use imedge_app::management::MetricStoreInfo;
 use imedge_app::performance::PerformanceIngest;
+use imedge_app::ports::TrapEvents;
 
 use crate::composition::HubError;
 use crate::config::{ClickHouseSection, HubConfig, IcingaApiSection};
@@ -266,6 +269,29 @@ fn read_secret(
         .read_to_string(&mut text)
         .map_err(cannot)?;
     Ok(text)
+}
+
+/// The receiver of the events of the traps of the edge nodes: the Icinga API of `[icinga.api]`,
+/// with a client of its own; none without the section, so that the hub keeps the traps alone.
+///
+/// # Errors
+/// When the settings of the API cannot be read or its client cannot be built.
+pub fn trap_events(config: &HubConfig) -> Result<Option<Arc<dyn TrapEvents>>, HubError> {
+    let Some(api) = config
+        .icinga
+        .as_ref()
+        .and_then(|icinga| icinga.api.as_ref())
+    else {
+        return Ok(None);
+    };
+    let settings = api_settings(api, &config.hub.state_directory)?;
+    let traps = IcingaTraps::new(&settings)
+        .map_err(|e| HubError::Icinga(format!("the Icinga API for traps: {e}")))?;
+    eprintln!(
+        "imedge-hub: the hub sends the traps of its edge nodes to {}",
+        settings.url
+    );
+    Ok(Some(Arc::new(traps)))
 }
 
 /// The settings of the API from its section: the password from its file, which must be the

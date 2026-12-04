@@ -45,8 +45,12 @@ pub const CALL_KIND: u32 = 9;
 /// the kinds of its hello where it reports its health (API-hub-node-protocol §5, §10).
 pub const HEALTH_KIND: u32 = 11;
 
+/// The number of the message kind of a read of the trap stream in a frame, which a node names in
+/// the kinds of its hello where it offers its trap stream (API-hub-node-protocol §5, §7).
+pub const TRAPS_KIND: u32 = 13;
+
 /// The message kinds beyond those of the first release that an edge node of this build takes.
-pub const KINDS: &[u32] = &[ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND];
+pub const KINDS: &[u32] = &[ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND, TRAPS_KIND];
 
 /// The certificate role a message requires of its sender (API-hub-node-protocol §9): a peer role,
 /// which every node certificate of the hub link carries, or the control role, which an operation
@@ -89,7 +93,9 @@ pub fn required_role(message: &v1::frame::Message) -> Required {
         | Message::AssignmentTaken(_)
         | Message::Answer(_)
         | Message::ReadHealth(_)
-        | Message::HealthReport(_) => Required::Peer,
+        | Message::HealthReport(_)
+        | Message::ReadTraps(_)
+        | Message::Traps(_) => Required::Peer,
     }
 }
 

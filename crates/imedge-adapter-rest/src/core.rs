@@ -196,6 +196,15 @@ impl Core {
                 _ => return Err(unknown(name)),
             }
         }
+        if let Some(missing) = d
+            .required_filters()
+            .find(|required| !filters.iter().any(|(name, _)| name == required))
+        {
+            return Err(Refusal::Invalid(format!(
+                "a list of {} requires the filter {missing}",
+                d.path
+            )));
+        }
         let repository = self.repository.as_ref();
         let mut owners = BTreeMap::new();
         let mut reached = Vec::new();

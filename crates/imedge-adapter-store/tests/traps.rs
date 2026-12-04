@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::ports::{StateStore, TrapStore};
+use imedge_app::traps::{TrapRead, read_traps};
 use imedge_domain::trap::TRAPS_KEPT_FOR_MS;
 use imedge_domain::{StreamPosition, Trap, TrapBinding, TrapKind, TrapVersion};
 use uuid::Uuid;
@@ -180,4 +181,78 @@ fn a_kept_trap_writes_no_entry_of_the_change_stream() {
     store.keep_traps(&[(A, trap(1))], 1_000, NOW).unwrap();
     assert!(store.after(StreamPosition::ZERO, 10).unwrap().is_empty());
     assert_eq!(store.horizon().unwrap(), StreamPosition::ZERO);
+}
+
+fn read(store: &RedbStateStore, after: StreamPosition) -> TrapRead {
+    read_traps(store, after, usize::MAX).unwrap()
+}
+
+fn positions(read: TrapRead) -> Vec<(Uuid, u32)> {
+    match read {
+        TrapRead::Traps(traps) => traps.iter().map(|t| (t.target, t.trap.uptime)).collect(),
+        TrapRead::Gone { kept_above } => panic!("gone, kept above {kept_above}"),
+    }
+}
+
+// The trap stream as the hub the node follows reads it (ticket 13 of the hub): the traps of every
+// target after a position, in the order the node kept them, at most as many as asked; a read from
+// the last one holds none.
+// Verifies: API-hub-node-protocol
+#[test]
+fn the_trap_stream_holds_the_traps_of_every_target_after_a_position_in_order() {
+    let dir = dir("stream-read");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    store
+        .keep_traps(&[(A, trap(0)), (B, trap(1))], 1_000, NOW)
+        .unwrap();
+    store.keep_traps(&[(A, trap(2))], 1_000, NOW + 1).unwrap();
+    assert_eq!(
+        positions(read(&store, StreamPosition::ZERO)),
+        [(A, 0), (B, 1), (A, 2)]
+    );
+    let all = store.traps_after(StreamPosition::ZERO, 10).unwrap();
+    assert_eq!(
+        store.traps_after(StreamPosition::ZERO, 2).unwrap(),
+        all[..2]
+    );
+    assert_eq!(positions(read(&store, all[0].position)), [(B, 1), (A, 2)]);
+    assert_eq!(positions(read(&store, all[2].position)), []);
+}
+
+// A read below the traps dropped by age or by the bound of all targets gets the defined answer that
+// names the position at and below which the node keeps none; a trap dropped past the bound of its
+// target leaves the horizon as it is (API-hub-node-protocol §7).
+// Verifies: API-hub-node-protocol
+#[test]
+fn a_read_below_the_traps_dropped_by_age_is_gone_and_one_past_its_targets_bound_is_not() {
+    let dir = dir("stream-gone");
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    store
+        .keep_traps(&[(A, trap(0)), (A, trap(1)), (B, trap(2))], 1, NOW)
+        .unwrap();
+    assert_eq!(store.trap_horizon().unwrap(), StreamPosition::ZERO);
+    assert_eq!(
+        positions(read(&store, StreamPosition::ZERO)),
+        [(A, 1), (B, 2)]
+    );
+    let later = NOW + TRAPS_KEPT_FOR_MS + 1;
+    store.keep_traps(&[(B, trap(3))], 1_000, later).unwrap();
+    let horizon = store.trap_horizon().unwrap();
+    assert!(horizon > StreamPosition::ZERO);
+    assert_eq!(
+        read(&store, StreamPosition::ZERO),
+        TrapRead::Gone {
+            kept_above: horizon
+        }
+    );
+    assert_eq!(positions(read(&store, horizon)), [(B, 3)]);
+    // The horizon is kept across a restart, and a trim raises it too.
+    drop(store);
+    let store = RedbStateStore::open(&dir.join("state.redb")).unwrap();
+    assert_eq!(store.trap_horizon().unwrap(), horizon);
+    store
+        .trim_traps(1_000, later + TRAPS_KEPT_FOR_MS + 1)
+        .unwrap();
+    assert!(store.trap_horizon().unwrap() > horizon);
+    assert_eq!(positions(read(&store, store.trap_horizon().unwrap())), []);
 }

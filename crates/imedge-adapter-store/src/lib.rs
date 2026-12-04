@@ -210,6 +210,14 @@ impl TrapStore for RedbStateStore {
     fn trim_traps(&self, per_target: u32, now_ms: u64) -> io::Result<u64> {
         traps::trim_traps(&self.db, (per_target, self.traps_at_most), now_ms)
     }
+
+    fn traps_after(&self, after: StreamPosition, count: usize) -> io::Result<Vec<KeptTrap>> {
+        traps::traps_after(&self.db, after, count)
+    }
+
+    fn trap_horizon(&self) -> io::Result<StreamPosition> {
+        traps::trap_horizon(&self.db)
+    }
 }
 
 /// The key of the table `meta` that holds the position the Rust hub `hub` acknowledged.

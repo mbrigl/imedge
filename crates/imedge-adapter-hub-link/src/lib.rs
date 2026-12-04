@@ -12,6 +12,15 @@
 //! it keeps every entry. The node holds one read at a time, so no more than one answer of
 //! [`ANSWER_AT_MOST`] waits for the hub (§3).
 //!
+//! The node offers its trap stream to the hub it follows (§7, §12), where it keeps traps: it names
+//! the message kind of the read in its hello, and answers a read as one of the change stream, with
+//! the traps after the position within the bounds of the read and [`ANSWER_AT_MOST`], or with the
+//! defined answer for a position at or below the traps it dropped by age or by the bound of all
+//! targets. It answers a read of a hub it does not follow with the defined refusal, [`NOT_FOLLOWED`],
+//! and keeps its traps. A read of the trap stream acknowledges nothing at the node: the trap stream
+//! drops a trap past its bounds whether a hub read it or not. The node holds one read of each
+//! stream at a time.
+//!
 //! The node takes the hub's assignments (§8): it names their message kind in its hello, opens
 //! each sealed secret in memory with the sealing key of that hello, and applies the assignment at
 //! once and in full through the use case of the targets, where the hub is the hub it follows and
@@ -45,18 +54,19 @@ use imedge_app::hub_stream::{Read, read_changes};
 use imedge_app::inventory::Health;
 use imedge_app::management::{GraphRequest, SeriesRequest};
 use imedge_app::peer::{Role, Roles, VerifiedPeers};
-use imedge_app::ports::StateStore;
+use imedge_app::ports::{StateStore, TrapStore};
 use imedge_app::snmp::Secret;
 use imedge_app::targets::KnownTargets;
-use imedge_domain::{Change, ChangeAction, FieldValue, NodeIdentity, StreamPosition};
+use imedge_app::traps::{TrapRead, read_traps};
+use imedge_domain::{Change, ChangeAction, FieldValue, KeptTrap, NodeIdentity, StreamPosition};
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
     Action, AssignmentTaken, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges,
-    answer, call, field,
+    ReadTraps, TrapBinding, TrapEntry, Traps, answer, call, field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, KINDS, Liveness, Required, SealingKey, VERSIONS,
-    WAIT_AT_MOST, codec, decode, encode, required_role,
+    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, KINDS, Liveness, Required, SealingKey, TRAPS_KIND,
+    VERSIONS, WAIT_AT_MOST, codec, decode, encode, required_role,
 };
 use prost::Message as _;
 use rustls::ClientConfig;
@@ -85,6 +95,10 @@ pub const ENTRIES_AT_MOST: usize = 10_000;
 
 /// How often a read that waits for an entry looks into the change stream again.
 pub const LOOK_EVERY: Duration = Duration::from_millis(200);
+
+/// The refusal of a read of the trap stream by a hub the node does not follow
+/// (API-hub-node-protocol §7).
+pub const NOT_FOLLOWED: &str = "the node offers its trap stream only to the hub it follows";
 
 /// The most calls and questions for the health the node answers at once; it refuses a call
 /// beyond them.
@@ -142,16 +156,25 @@ pub struct HubLinkSettings {
     /// The use case that answers the hub's calls and its questions for the health; none where the
     /// node takes neither.
     pub answering: Option<Arc<Answering>>,
+    /// The traps the node keeps, whose trap stream it offers to the hub it follows; none where the
+    /// node offers no trap stream.
+    pub traps: Option<Arc<dyn TrapStore>>,
 }
 
 impl HubLinkSettings {
     /// The message kinds beyond the first release that the node names in its hello: the
-    /// assignment always, the call and the question for the health where it answers them.
+    /// assignment always, the call and the question for the health where it answers them, and the
+    /// read of the trap stream where it keeps traps, also for a hub it does not follow, which
+    /// gets the defined refusal.
     fn kinds(&self) -> Vec<u32> {
         KINDS
             .iter()
             .copied()
-            .filter(|kind| *kind == ASSIGNMENT_KIND || self.answering.is_some())
+            .filter(|kind| match *kind {
+                ASSIGNMENT_KIND => true,
+                TRAPS_KIND => self.traps.is_some(),
+                _ => self.answering.is_some(),
+            })
             .collect()
     }
 }
@@ -403,6 +426,7 @@ where
     // When the reader last heard the hub or, after a wait for room, began to listen again.
     let mut heard = received;
     let mut reading: Option<std::pin::Pin<Box<dyn Future<Output = Answer> + Send>>> = None;
+    let mut trapping: Option<std::pin::Pin<Box<dyn Future<Output = Answer> + Send>>> = None;
     // The room of the answers the node prepares or has not sent yet, and the tasks that prepare
     // them, which end with the link.
     let room = Arc::new(Semaphore::new(CALLS_AT_MOST));
@@ -411,15 +435,16 @@ where
         tokio::select! {
             answered = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
                 reading = None;
-                match answered {
-                    Answer::Send(changes) => match queue_first(&outbox.first, changes).await {
-                        Ok(true) => heard = Instant::now(),
-                        Ok(false) => {}
-                        Err(ended) => return ended,
-                    },
-                    Answer::Drop(why) => {
-                        eprintln!("<4>imedge: dropped a read of the hub {}: {why}", settings.hub);
-                    }
+                let what = ("a read of the hub", settings.hub);
+                if let Err(ended) = queue_answer(&outbox.first, answered, what, &mut heard).await {
+                    return ended;
+                }
+            },
+            answered = async { trapping.as_mut().expect("guarded").await }, if trapping.is_some() => {
+                trapping = None;
+                let what = ("a read of the trap stream of the hub", settings.hub);
+                if let Err(ended) = queue_answer(&outbox.first, answered, what, &mut heard).await {
+                    return ended;
                 }
             },
             next = frames.next() => match next {
@@ -434,6 +459,14 @@ where
                             // A read replaces one the node still holds: the hub asks one at a
                             // time.
                             reading = Some(Box::pin(answer(settings.clone(), read, received)));
+                        }
+                        Ok(Some(Message::ReadTraps(read))) if settings.traps.is_some() => {
+                            // A read replaces one the node still holds: the hub asks one at a
+                            // time.
+                            let store = settings.traps.clone().expect("guarded");
+                            let follows = settings.assignments.is_some();
+                            trapping =
+                                Some(Box::pin(answer_traps(store, follows, read, received)));
                         }
                         Ok(Some(Message::Assignment(assignment))) => {
                             let taken = Message::AssignmentTaken(
@@ -496,6 +529,25 @@ where
 
 /// Puts `message` into the queue `first`, and waits for room where the writer is that far behind.
 /// Says whether it waited; the writer drains `first` without the reader, so the wait ends.
+/// Queues the answer `answered` to the read `what` of the hub first, and sets `heard` where it
+/// waited for room; logs an answer the node drops.
+async fn queue_answer(
+    first: &mpsc::Sender<Message>,
+    answered: Answer,
+    (what, hub): (&str, Uuid),
+    heard: &mut Instant,
+) -> Result<(), LinkError> {
+    match answered {
+        Answer::Send(message) => {
+            if queue_first(first, message).await? {
+                *heard = Instant::now();
+            }
+        }
+        Answer::Drop(why) => eprintln!("<4>imedge: dropped {what} {hub}: {why}"),
+    }
+    Ok(())
+}
+
 async fn queue_first(first: &mpsc::Sender<Message>, message: Message) -> Result<bool, LinkError> {
     match first.try_send(message) {
         Ok(()) => Ok(false),
@@ -1024,6 +1076,113 @@ async fn answer(settings: HubLinkSettings, read: ReadChanges, arrived: Instant) 
     }
 }
 
+/// The answer to `read` of the trap stream, which arrived at `arrived`, from the traps of `store`:
+/// the defined refusal where the node does not follow the hub; else the traps after its position
+/// once one follows, or none after the wait, or the defined answer for a position at or below the
+/// traps the node dropped by age or by the bound of all targets. The wait ends as that of a read of
+/// the change stream ([`answer`]), and a read whose deadline passes is dropped.
+async fn answer_traps(
+    store: Arc<dyn TrapStore>,
+    follows: bool,
+    read: ReadTraps,
+    arrived: Instant,
+) -> Answer {
+    let refused = |refused: String| {
+        Answer::Send(Message::Traps(Traps {
+            id: read.id,
+            refused,
+            ..Traps::default()
+        }))
+    };
+    if !follows {
+        return refused(NOT_FOLLOWED.into());
+    }
+    let deadline = arrived + Duration::from_millis(u64::from(read.deadline_ms));
+    let wait_until =
+        arrived + WAIT_AT_MOST.min(Duration::from_millis(u64::from(read.deadline_ms) / 2));
+    let after = read.after.map_or(StreamPosition::ZERO, |p| StreamPosition {
+        ms: p.ms,
+        seq: p.seq,
+    });
+    let count = usize::try_from(read.traps_at_most)
+        .unwrap_or(usize::MAX)
+        .clamp(1, ENTRIES_AT_MOST);
+    let bytes = usize::try_from(read.bytes_at_most)
+        .unwrap_or(usize::MAX)
+        .min(ANSWER_AT_MOST);
+    loop {
+        if Instant::now() >= deadline {
+            return Answer::Drop(format!("its deadline of {} ms passed", read.deadline_ms));
+        }
+        let reading = store.clone();
+        let found =
+            tokio::task::spawn_blocking(move || read_traps(reading.as_ref(), after, count)).await;
+        let traps = match found {
+            Ok(Ok(TrapRead::Gone { kept_above })) => Traps {
+                id: read.id,
+                gone: Some(Gone {
+                    kept_above: Some(position(kept_above)),
+                }),
+                ..Traps::default()
+            },
+            Ok(Ok(TrapRead::Traps(traps))) if traps.is_empty() && Instant::now() < wait_until => {
+                tokio::time::sleep(LOOK_EVERY.min(wait_until - Instant::now())).await;
+                continue;
+            }
+            Ok(Ok(TrapRead::Traps(traps))) => Traps {
+                id: read.id,
+                traps: bounded_traps(&traps, bytes),
+                ..Traps::default()
+            },
+            Ok(Err(e)) => return Answer::Drop(format!("the trap stream: {e}")),
+            Err(e) => return Answer::Drop(format!("the read failed: {e}")),
+        };
+        return Answer::Send(Message::Traps(traps));
+    }
+}
+
+/// The traps of `traps` in order, up to the one that would take them past `bytes`, but at least
+/// one.
+fn bounded_traps(traps: &[KeptTrap], bytes: usize) -> Vec<TrapEntry> {
+    let mut entries = Vec::new();
+    let mut taken = 0usize;
+    for trap in traps {
+        let entry = trap_entry(trap);
+        let size = entry.encoded_len().saturating_add(8);
+        if !entries.is_empty() && taken.saturating_add(size) > bytes {
+            break;
+        }
+        taken = taken.saturating_add(size);
+        entries.push(entry);
+    }
+    entries
+}
+
+/// A kept trap as its entry of the trap stream.
+fn trap_entry(kept: &KeptTrap) -> TrapEntry {
+    let trap = &kept.trap;
+    TrapEntry {
+        position: Some(position(kept.position)),
+        target: kept.target.as_bytes().to_vec(),
+        received_ms: trap.received_ms,
+        source: trap.source.to_string(),
+        snmp_version: trap.version.name().to_owned(),
+        kind: trap.kind.name().to_owned(),
+        trap_oid: trap.trap_oid.clone(),
+        uptime: trap.uptime,
+        bindings: trap
+            .bindings
+            .iter()
+            .map(|b| TrapBinding {
+                oid: b.oid.clone(),
+                r#type: b.kind.clone(),
+                value: b.value.clone(),
+            })
+            .collect(),
+        cut: trap.cut,
+    }
+}
+
 /// The entries of `changes` in order, up to the one that would take them past `bytes`, but at
 /// least one.
 fn bounded(changes: &[Change], bytes: usize) -> Vec<ChangeEntry> {
@@ -1447,6 +1606,7 @@ mod tests {
                 None,
                 Box::new(Vec::new),
             ))),
+            traps: None,
         };
         let assigned = Assigned {
             sealing: SealingKey::generate(),
@@ -1701,6 +1861,119 @@ mod tests {
         assert_eq!(
             value_of(&FieldValue::Integer(i128::from(u64::MAX))),
             field::Value::WideInteger("18446744073709551615".into())
+        );
+    }
+
+    /// Traps in memory, each of `target`, with the horizon `horizon`.
+    struct Kept {
+        traps: Vec<KeptTrap>,
+        horizon: StreamPosition,
+    }
+
+    impl TrapStore for Kept {
+        fn keep_traps(&self, _: &[(Uuid, imedge_domain::Trap)], _: u32, _: u64) -> io::Result<u64> {
+            unimplemented!()
+        }
+        fn recent_traps(&self, _: Uuid, _: usize) -> io::Result<Vec<KeptTrap>> {
+            unimplemented!()
+        }
+        fn trim_traps(&self, _: u32, _: u64) -> io::Result<u64> {
+            unimplemented!()
+        }
+        fn traps_after(&self, after: StreamPosition, count: usize) -> io::Result<Vec<KeptTrap>> {
+            Ok(self
+                .traps
+                .iter()
+                .filter(|t| t.position > after)
+                .take(count)
+                .cloned()
+                .collect())
+        }
+        fn trap_horizon(&self) -> io::Result<StreamPosition> {
+            Ok(self.horizon)
+        }
+    }
+
+    fn kept_trap(ms: u64, value: &str) -> KeptTrap {
+        KeptTrap {
+            position: StreamPosition { ms, seq: 0 },
+            target: Uuid::from_u128(0x7a),
+            trap: imedge_domain::Trap {
+                received_ms: ms,
+                source: "192.0.2.7".parse().unwrap(),
+                version: imedge_domain::TrapVersion::V2c,
+                kind: imedge_domain::TrapKind::Inform,
+                trap_oid: "1.3.6.1.6.3.1.1.5.3".into(),
+                uptime: 1,
+                bindings: vec![imedge_domain::TrapBinding {
+                    oid: "1.3.6.1.2.1.2.2.1.1.7".into(),
+                    kind: "octet-string".into(),
+                    value: value.into(),
+                }],
+                cut: false,
+            },
+        }
+    }
+
+    fn read_from(after: u64, bytes: u32) -> ReadTraps {
+        ReadTraps {
+            id: 4,
+            deadline_ms: 400,
+            after: Some(Position { ms: after, seq: 0 }),
+            traps_at_most: 10,
+            bytes_at_most: bytes,
+        }
+    }
+
+    async fn traps_of(answer: Answer) -> Traps {
+        match answer {
+            Answer::Send(Message::Traps(traps)) => traps,
+            Answer::Send(other) => panic!("{other:?}"),
+            Answer::Drop(why) => panic!("dropped: {why}"),
+        }
+    }
+
+    // Criterion 3 of ticket 13 of the hub, at the node: a hub the node does not follow gets the
+    // defined refusal and no trap; the hub it follows gets the traps after its position in order,
+    // within the bytes it asks, at least one, and the defined answer below the horizon.
+    // Verifies: API-hub-node-protocol
+    #[tokio::test]
+    async fn the_trap_stream_goes_to_the_hub_the_node_follows_and_is_refused_to_another() {
+        let store: Arc<dyn TrapStore> = Arc::new(Kept {
+            traps: vec![
+                kept_trap(10, "a"),
+                kept_trap(20, &"b".repeat(600)),
+                kept_trap(30, "c"),
+            ],
+            horizon: StreamPosition { ms: 5, seq: 0 },
+        });
+        let refused =
+            traps_of(answer_traps(store.clone(), false, read_from(5, 4096), Instant::now()).await)
+                .await;
+        assert_eq!(refused.refused, NOT_FOLLOWED);
+        assert!(refused.traps.is_empty() && refused.gone.is_none());
+
+        let all =
+            traps_of(answer_traps(store.clone(), true, read_from(5, 4096), Instant::now()).await)
+                .await;
+        assert_eq!(all.id, 4);
+        assert!(all.refused.is_empty());
+        let at: Vec<u64> = all.traps.iter().map(|t| t.position.unwrap().ms).collect();
+        assert_eq!(at, [10, 20, 30]);
+        assert_eq!(all.traps[0].bindings[0].value, "a");
+        assert_eq!(all.traps[0].kind, "inform");
+
+        let one =
+            traps_of(answer_traps(store.clone(), true, read_from(10, 1), Instant::now()).await)
+                .await;
+        assert_eq!(one.traps.len(), 1, "at least one, within the bytes");
+
+        let gone =
+            traps_of(answer_traps(store, true, read_from(0, 4096), Instant::now()).await).await;
+        assert!(gone.traps.is_empty());
+        assert_eq!(
+            gone.gone.and_then(|g| g.kept_above),
+            Some(Position { ms: 5, seq: 0 })
         );
     }
 }

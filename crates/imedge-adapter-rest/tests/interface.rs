@@ -466,3 +466,45 @@ async fn an_object_shows_its_identifier_and_its_fields() {
         assert!(matches!(made["id"], Json::String(_)));
     }
 }
+
+// Nit 2 of review 3 of ticket 13 of the hub: a type that requires a filter, the hub's traps by
+// their target, refuses a list that does not name it, and the OpenAPI document marks that filter
+// required. A list that names it answers.
+// Verifies: API-versioned-rest-management
+#[tokio::test]
+async fn a_list_of_a_type_that_requires_a_filter_names_it() {
+    let world = World::new(imedge_adapter_rest::hub::registry());
+    let d = world.registry.get("trap").unwrap();
+    assert_eq!(d.required_filters().collect::<Vec<_>>(), ["target"]);
+    let caller = token(Some(TENANT_A), Role::Read);
+    let node = world.id("node", Seed::Tenant(Some(TENANT_A)));
+    for path in [
+        "/api/v1/traps".to_owned(),
+        format!("/api/v1/traps?node={node}"),
+    ] {
+        let (status, answer) = world.call("GET", &path, Some(&caller), None).await;
+        assert_eq!(status, 422, "{path}: {answer}");
+        assert!(
+            answer.to_string().contains("requires the filter target"),
+            "{path}: {answer}"
+        );
+    }
+    let listing = world.listing(d, Seed::Tenant(Some(TENANT_A)));
+    let (status, page) = world.call("GET", &listing, Some(&caller), None).await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+
+    let document = document(&world.registry);
+    let parameters = document["paths"]["/api/v1/traps"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    let required = |name: &str| {
+        parameters
+            .iter()
+            .find(|p| p["name"] == name)
+            .map(|p| p["required"] == true)
+            .unwrap()
+    };
+    assert!(required("target"), "{parameters:?}");
+    assert!(!required("node"), "{parameters:?}");
+}
