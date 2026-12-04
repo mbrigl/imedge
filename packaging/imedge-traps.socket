@@ -1,0 +1,23 @@
+# The port of SNMP traps and informs of the edge node (G-10), bound by systemd and passed to
+# imedge.service by socket activation (OPS-trap-port-by-socket-activation), so that the service
+# binds no port below 1024 and holds no capability. The node takes the socket named traps where
+# its configuration has the section [traps]; it binds [traps] listen only where systemd passes
+# none. An operator moves the port by a drop-in, 'systemctl edit imedge-traps.socket':
+#     [Socket]
+#     ListenDatagram=
+#     ListenDatagram=0.0.0.0:1162
+# The unit is not enabled by the installation: 'systemctl enable --now imedge-traps.socket', then
+# 'systemctl restart imedge' (README, Traps). While it listens, a trap starts imedge.service again:
+# the node stops with 'systemctl stop imedge-traps.socket imedge', the socket unit first.
+[Unit]
+Description=IMEdge node, the port of SNMP traps
+Documentation=https://github.com/im-edge
+
+[Socket]
+ListenDatagram=162
+BindIPv6Only=both
+FileDescriptorName=traps
+Service=imedge.service
+
+[Install]
+WantedBy=sockets.target

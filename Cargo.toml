@@ -52,6 +52,9 @@ serde_json = "1"
 # SHA-1 in pure Rust, RustCrypto (OPS-crates-chosen-per-port §1).
 sha1 = "0.11"
 socket2 = { version = "0.6", features = ["all"] }
+# The sockets systemd passes by socket activation, taken without unsafe code of this project
+# (OPS-trap-port-by-socket-activation).
+listenfd = "1.0.2"
 signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 thiserror = "2"
 tokio = { version = "1", default-features = false }

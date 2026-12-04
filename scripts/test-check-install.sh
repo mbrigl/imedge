@@ -24,7 +24,7 @@
 # init that fails. Whether the real distributions accept the installation, the install job of CI
 # decides.
 #
-# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge.tmpfiles packaging/imedge-rollback-php.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
+# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge.tmpfiles packaging/imedge-rollback-php.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
 # Usage:
 #     scripts/test-check-install.sh
@@ -152,12 +152,14 @@ for manager in dnf apt-get zypper; do
   check "$manager: the notices' mode" mode "$dir" usr/share/doc/imedge/THIRD-PARTY-NOTICES.md 644
   check "$manager: the unit at the PHP package's path" same "$dir" imedge.service usr/lib/systemd/system/imedge.service
   check "$manager: the unit's mode" mode "$dir" usr/lib/systemd/system/imedge.service 644
+  check "$manager: the socket unit of the traps" same "$dir" imedge-traps.socket usr/lib/systemd/system/imedge-traps.socket
+  check "$manager: the socket unit's mode" mode "$dir" usr/lib/systemd/system/imedge-traps.socket 644
   check "$manager: the tmpfiles entry" same "$dir" imedge.tmpfiles usr/lib/tmpfiles.d/imedge.conf
   check "$manager: the entry created below --dest" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge"
   check "$manager: the empty range widened to the group" ping_range "$dir" "990 990"
   check "$manager: the sysctl file's mode" mode "$dir" "$PING_CONF" 644
   check "$manager: the sysctl file not applied in a container" not_logged "$dir" "sysctl -p"
-  check "$manager: the unit verified" logged "$dir" "systemd-analyze verify $dir/dest/usr/lib/systemd/system/imedge.service"
+  check "$manager: the units verified" logged "$dir" "systemd-analyze verify $dir/dest/usr/lib/systemd/system/imedge.service $dir/dest/usr/lib/systemd/system/imedge-traps.socket"
   check "$manager: imedge init as imedge" logged "$dir" "runuser -u imedge -- $dir/dest/usr/bin/imedge init --output $dir/dest/var/lib/imedge/check-install.toml"
   check "$manager: the written configuration removed" absent "$dir" var/lib/imedge/check-install.toml
   check "$manager: no daemon-reload without systemd running" not_logged "$dir" "systemctl"

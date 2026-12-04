@@ -203,6 +203,45 @@ ambient capabilities pass to the programs a process runs. With it, they may read
 the host receives and send any ICMP packet; the unprivileged socket sends echo requests alone and
 sees only their replies. The sysctl file may then go.
 
+**Traps.** An edge node listens for the SNMP traps and informs of its targets where its
+configuration holds the section `[traps]`, and keeps the most recent of each target, 1,000 by
+default and none older than 72 hours. Port 162 comes from the socket unit `imedge-traps.socket`,
+which the installation puts beside the service and leaves disabled. systemd binds the port and
+passes it to the node, so the service needs neither a capability nor a redirect of the firewall
+([OPS-trap-port-by-socket-activation](docs/adr/OPS-trap-port-by-socket-activation.md)):
+
+```toml
+[traps]
+listen = "[::]:1162"
+per-target = 1000
+```
+
+```sh
+systemctl enable --now imedge-traps.socket
+systemctl restart imedge
+```
+
+The node binds `listen` only where systemd passes it no socket, such as when it runs outside the
+unit. It logs `listening for traps on <address> from systemd` where it took the socket. The
+operator moves the port by `systemctl edit imedge-traps.socket`:
+
+```ini
+[Socket]
+ListenDatagram=
+ListenDatagram=0.0.0.0:1162
+```
+
+While the socket unit listens, a trap on its port starts the node again. So the operator stops
+the node with the socket unit first, `systemctl stop imedge-traps.socket imedge`, and starts both
+again with `systemctl start imedge-traps.socket imedge`; a plain `systemctl stop imedge` lasts
+only until the next trap.
+
+It takes a trap only from the address of one of its targets and with that target's credential.
+It drops the rest, counts them by reason, and logs the counts. A trap takes at most about 4 KiB
+of text, so the 500,000 traps the node keeps of all targets together take at most about 2 to 3
+GiB of the state store. Without `[traps]` the node receives none, but still drops
+the traps an earlier configuration kept once they are older than 72 hours.
+
 ### Switching an edge node from PHP to Rust
 
 Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each
@@ -420,24 +459,28 @@ changes anything:
   no version, no `.rpm` file, and no other package.
 
 It downloads them first (`dnf install --downloadonly`) and stops at once where it cannot, the Rust
-node untouched. Then it stops the Rust node and removes its enable link
-(`systemctl disable --now imedge`). It installs exactly the recorded packages, whose files
-replace the program, service, and tmpfiles entry of
-[Installing the node](#installing-the-node). Where that install fails, the Rust node's program
-and files stay in place, and `systemctl enable --now imedge` starts it again. An rpm transaction
-that got part way may have replaced some of them already, though: `rpm -qf /usr/bin/imedge`
-names a package then, and `dnf history info` shows the install; a rerun of the rollback then
-completes it. Then it moves the Rust node's own files aside to
-`/var/lib/imedge-rollback/rolled-back-<date>` (the configuration, state store, `pki`, and the
-stores' inventories), and starts the PHP node with `systemctl enable --now imedge`; the package
-list then goes aside too. It leaves itself and `imedge-shadow-compare` in place, names no package
-owns. It also leaves `/etc/sysctl.d/60-imedge-ping.conf` where the installation wrote it, as on a
-release 8 whose range is empty (see ICMP above). The file is harmless: it admits the group
-`imedge` to unprivileged ICMP sockets, besides the groups admitted before. To remove it,
-`rm /etc/sysctl.d/60-imedge-ping.conf`; the range it set lasts until the next boot, or until
-`sysctl -w net.ipv4.ping_group_range='1 0'` sets the empty range again at once. It touches neither
-the hub nor its database. Check as in step 3 that the hub reads the PHP
-node's stream again.
+node untouched. Then it stops the Rust node and removes its enable link, the socket unit of traps
+first where the installation put it, since a trap on its port would start the service again
+(`systemctl disable --now imedge-traps.socket`, then `systemctl disable --now imedge`). It installs
+exactly the recorded packages, whose files replace the program, service, and tmpfiles entry of
+[Installing the node](#installing-the-node). Where that install fails, the Rust node's program and
+files stay in place, and `systemctl enable --now imedge` starts it again, and
+`systemctl enable --now imedge-traps.socket` its port of traps. An rpm transaction that got part way
+may have replaced some of them already, though: `rpm -qf /usr/bin/imedge` names a package then, and
+`dnf history info` shows the install; a rerun of the rollback then completes it. Then it moves the
+Rust node's own files aside to `/var/lib/imedge-rollback/rolled-back-<date>` (the configuration,
+state store, `pki`, the stores' inventories, and the socket unit
+`/usr/lib/systemd/system/imedge-traps.socket`, which no package of the PHP node owns and which would
+start the PHP node's service of the same name), and starts the PHP node with
+`systemctl daemon-reload` and `systemctl enable --now imedge`; the package list then goes aside too.
+A later switch to the Rust node installs the socket unit again. It leaves itself and
+`imedge-shadow-compare` in place, names no package owns. It also leaves
+`/etc/sysctl.d/60-imedge-ping.conf` where the installation wrote it, as on a release 8 whose range
+is empty (see ICMP above). The file is harmless: it admits the group `imedge` to unprivileged ICMP
+sockets, besides the groups admitted before. To remove it, `rm /etc/sysctl.d/60-imedge-ping.conf`;
+the range it set lasts until the next boot, or until `sysctl -w net.ipv4.ping_group_range='1 0'`
+sets the empty range again at once. It touches neither the hub nor its database. Check as in step 3
+that the hub reads the PHP node's stream again.
 
 **In the Dev Container.** The whole procedure runs against a PHP hub with MariaDB and two PHP
 edge nodes, after `bench/setup.sh` once:

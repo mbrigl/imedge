@@ -375,8 +375,11 @@ def rollback(bench, node, config):
         listing.write("imedge-node\nimedge-feature-snmp\nimedge-feature-metrics\n")
     os.chmod(packages, 0o644)
     script = os.path.join(REPO, "packaging", "imedge-rollback-php.sh")
+    # The socket unit of traps lies in the test's own root, which holds none, so the rollback
+    # never moves the unit of the host.
     result = subprocess.run([script, "--config", config, "--home", bench.home,
                              "--state", state, "--owner", str(os.getuid()),
+                             "--socket-unit", os.path.join(bench.work, "imedge-traps.socket"),
                              "--fetch", "true", "--stop", stop,
                              "--swap", "true", "--start", "true"],
                             capture_output=True, text=True)

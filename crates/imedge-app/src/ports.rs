@@ -12,6 +12,7 @@ use imedge_domain::{
     Change, ChangeAction, Event, Fields, InventoryRecord, Measurement, NodeIdentity, RawValues,
     RecordUpdate, Request, StreamPosition, Target,
 };
+use imedge_domain::{KeptTrap, Trap};
 use uuid::Uuid;
 
 use crate::Answer;
@@ -302,6 +303,25 @@ pub trait StateStore: Send + Sync {
         let _ = (target, scenarios);
         Err(unsupported("keep pinned variants"))
     }
+}
+
+/// The traps an edge node keeps in its state store, apart from its inventory records and its
+/// change stream (API-hub-node-protocol §7). Each trap takes a position of the trap stream from the
+/// wall clock, never below the last one, not even once the trap of that position is gone.
+pub trait TrapStore: Send + Sync {
+    /// Keeps `traps`, each with the target it came from, in one transaction, durable when it
+    /// returns. Then it drops, of each of those targets, the oldest traps past `per_target`,
+    /// every trap received before `now_ms` less [`imedge_domain::trap::TRAPS_KEPT_FOR_MS`], and the
+    /// oldest of all targets past [`imedge_domain::trap::TRAPS_AT_MOST`]. Returns how many it
+    /// dropped.
+    fn keep_traps(&self, traps: &[(Uuid, Trap)], per_target: u32, now_ms: u64) -> io::Result<u64>;
+
+    /// The most recent `count` traps of `target`, newest first.
+    fn recent_traps(&self, target: Uuid, count: usize) -> io::Result<Vec<KeptTrap>>;
+
+    /// Drops what [`Self::keep_traps`] drops, for every target: what a lowered bound or age left
+    /// behind. Returns how many it dropped.
+    fn trim_traps(&self, per_target: u32, now_ms: u64) -> io::Result<u64>;
 }
 
 /// The inventory repository of the hub: its central inventory (DAT-central-store-own-schema). The

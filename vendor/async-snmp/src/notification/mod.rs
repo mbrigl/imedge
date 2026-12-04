@@ -689,6 +689,9 @@ pub struct NotificationReceiverBuilder {
     decode_config: crate::DecodeConfig,
     acceptance_policy: Option<Arc<dyn NotificationAcceptancePolicy>>,
     response_send_timeout: Duration,
+    // Local patch of imedge-rs (vendor/async-snmp), not upstream: a socket the
+    // caller bound, which `build` takes in place of binding `bind_addr`.
+    bound_socket: Option<std::net::UdpSocket>,
 }
 
 impl NotificationReceiverBuilder {
@@ -713,7 +716,23 @@ impl NotificationReceiverBuilder {
             decode_config: crate::DecodeConfig::default(),
             acceptance_policy: None,
             response_send_timeout: crate::client::DEFAULT_SEND_TIMEOUT,
+            bound_socket: None,
         }
+    }
+
+    /// Receive on `socket`, a UDP socket the caller has bound, instead of
+    /// binding the bind address. `build` sets it non-blocking.
+    ///
+    /// Local patch of imedge-rs (vendor/async-snmp), not upstream: async-snmp
+    /// 0.18.1 binds its own socket, so a caller that changes its USM users has
+    /// to build a receiver on a new bind of the port. imedge-rs keeps one
+    /// socket for the life of the node, bound by itself or passed by systemd
+    /// socket activation, and builds each receiver on a duplicate of it. The
+    /// patch goes once a release of async-snmp takes a socket the caller bound.
+    #[must_use]
+    pub fn socket(mut self, socket: std::net::UdpSocket) -> Self {
+        self.bound_socket = Some(socket);
+        self
     }
 
     /// Set the UDP bind address.
@@ -1064,16 +1083,35 @@ impl NotificationReceiverBuilder {
             "authoritative engine state is required for SNMPv3 notification receiving",
         )?;
 
-        let bind_addr: SocketAddr = self.bind_addr.parse().map_err(|_| {
-            Error::Config(format!("invalid bind address: {}", self.bind_addr).into())
-        })?;
-
-        let socket = bind_udp_socket(bind_addr, None, None, false)
-            .await
-            .map_err(|e| Error::Network {
-                target: bind_addr,
-                source: e,
-            })?;
+        // Local patch of imedge-rs (vendor/async-snmp), not upstream: a socket
+        // the caller bound is taken as it is; see `socket`.
+        let (bind_addr, socket) = match self.bound_socket {
+            Some(bound) => {
+                let unbound = |e| Error::Network {
+                    target: SocketAddr::from(([0, 0, 0, 0], 0)),
+                    source: e,
+                };
+                let bind_addr = bound.local_addr().map_err(unbound)?;
+                bound.set_nonblocking(true).map_err(unbound)?;
+                let socket = UdpSocket::from_std(bound).map_err(|e| Error::Network {
+                    target: bind_addr,
+                    source: e,
+                })?;
+                (bind_addr, socket)
+            }
+            None => {
+                let bind_addr: SocketAddr = self.bind_addr.parse().map_err(|_| {
+                    Error::Config(format!("invalid bind address: {}", self.bind_addr).into())
+                })?;
+                let socket = bind_udp_socket(bind_addr, None, None, false)
+                    .await
+                    .map_err(|e| Error::Network {
+                        target: bind_addr,
+                        source: e,
+                    })?;
+                (bind_addr, socket)
+            }
+        };
 
         let local_addr = socket.local_addr().map_err(|e| Error::Network {
             target: bind_addr,

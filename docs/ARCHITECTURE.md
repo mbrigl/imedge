@@ -54,6 +54,12 @@ golden path and the test pattern an agent copies from are named here.
   after it, and the `RecordUpdate` of one
   poll with the record types it yielded in full and the records it removes by type and key
   ([DAT-embedded-store-replaces-redis](adr/DAT-embedded-store-replaces-redis.md)).
+  `trap.rs` holds the trap a target sent: its arrival, source address, version, kind (trap or
+  inform), trap OID, uptime, and variable bindings as text. An SNMPv1 trap takes the trap OID of
+  SNMPv2, as section 3.1 of RFC 3584 derives it. `Trap::bounded` cuts a value to 1 KiB and a trap to
+  4 KiB of text and marks it cut. `KeptTrap` adds the trap's position in the trap stream and its
+  target. The bounds of the trap stream are 1,000 traps per target by default, 72 hours, and 500,000
+  traps of all targets together.
   `metric_file.rs` describes an RRD file of a metric store, `MetricFile`, and yields its records:
   the archive set and each archive, the data source list and each data source, keyed by their
   definitions in rrdtool's syntax so that files of one layout share them, and the file itself,
@@ -291,9 +297,28 @@ golden path and the test pattern an agent copies from are named here.
   transition mode, the port `VerifiedPeers`, by which a link knows its peer by the identity the
   TLS verifier gave it, and `Grants`, the role each RPC namespace requires, checked before a
   call. A role grants only itself: the admin role does not imply the peer role.
+  `traps.rs` holds the traps of an edge node (G-10). `TrapIntake` judges each trap the receiver
+  decoded: it takes a trap only from the address of a target, an IPv4-mapped address as its IPv4
+  form, and only with that target's credential. That is the community for SNMPv1 and SNMPv2c,
+  compared in constant time, and for SNMPv3 the user, the keys the receiver checked it with, and
+  at least the credential's security level. A target may send 100 traps at once and 20 a second
+  after that. The queue to the state store holds 2,000 traps; a full queue refuses a trap before
+  its target's burst is spent. Each refusal is counted by its reason (`TrapCounts`) and names no
+  secret. `TrapIntake::take` says whether it queued the trap, and an inform it did not queue, like
+  one the intake refuses, stays unacknowledged.
+  `keep_traps` writes at most 500 traps per transaction with a pause of 50 ms between two, so a
+  flood takes the state store's writer at most twenty times a second and the change stream
+  waits at most one such transaction. `NodeManagement::recent_traps` is the management port's
+  listing of the recent traps of a target, newest first, at most 1,000; a node without `[traps]`
+  lists none. The port `TrapStore` keeps, lists, and trims the traps.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
-  journal. Every further adapter is a
+  journal. `passed_udp_socket` takes the UDP socket systemd passes by socket activation
+  (`sd_listen_fds(3)`) by its name, through the crate `listenfd`, only where `LISTEN_PID` names
+  the node, close-on-exec, and before any thread starts, since it removes `LISTEN_PID` and
+  `LISTEN_FDS` from the environment
+  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). Every further
+  adapter is a
   crate `imedge-adapter-<name>` of its own and depends on `imedge-app`, never on another adapter.
 - **`imedge-adapter-tcp`**, **`imedge-adapter-icmp`** — the poll collectors of the edge role:
   TCP connection attempts as the PHP `tcp.check` makes them, and ICMP echo to many targets through
@@ -321,6 +346,28 @@ golden path and the test pattern an agent copies from are named here.
   socket's port. While it skips addresses, those outside the allowed networks and IPv6 ones, it
   also pauses once it has spent a tenth of its pause since the last (`SKIPPING_PER_PAUSE`), so a
   skipping sweep keeps at most about 9 % of a core, whatever one skip costs.
+  `traps.rs` is the receiver of traps and informs of v1, v2c, and v3 on the notification receiver of
+  async-snmp, which receives them and answers an inform, so the project needs no receiver of its
+  own. It only listens and answers an inform it took
+  ([SEC-collectors-only-read](adr/SEC-collectors-only-read.md)). It hands each notification to
+  `TrapIntake` from within the acceptance policy of async-snmp, so an inform is acknowledged only
+  once the intake queued its trap. The receiver keeps one UDP socket for its whole life, the one
+  systemd passed or one it bound itself (`TrapReceiver::start_on`, `TrapReceiver::start`), an IPv6
+  address for IPv4 too, whatever `net.ipv6.bindv6only` says.
+  async-snmp checks an SNMPv3 message with the keys of its user, which it holds by user name, so
+  the receiver of async-snmp is built anew on a duplicate of that socket when the SNMPv3 users of
+  the targets change. It never binds again, and a datagram sent meanwhile waits in the socket
+  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md), the second
+  local change of `vendor/async-snmp`). A lasting failure of that build is logged once a minute.
+  Where two credentials share a user name with other keys, the credential of the lowest UUID is
+  checked and the others' traps are refused, which the log names by credential UUID. The node is the
+  authoritative engine of an SNMPv3 inform. Its engine ID and boots live in `<state
+  dir>/snmp-trap-engine`, and the boots rise with every start and every new build of the receiver,
+  so the engine's time never goes back within one boots value; a build that keeps failing raises
+  them once. The SNMPv3 messages async-snmp
+  refuses before the policy, such as one of a wrong digest, count as traps without the target's
+  credential. No log line names a community, a user, or a key (Q-4). `tests/traps.rs` sends traps
+  and informs with `snmptrap` of net-snmp.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
   ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
@@ -410,7 +457,20 @@ golden path and the test pattern an agent copies from are named here.
   `trim_up_to` removes the entries up to a position but the definitions and raises the horizon,
   for the retention of `hub_stream.rs`. The feature `testing` brings `RedbStateStore::keeping`,
   which keeps fewer entries, for tests only. `tests/store.rs` kills a writing process and finds
-  every acknowledged change.
+  every acknowledged change. `traps.rs` implements `TrapStore` in three tables apart from the
+  records and the change stream, so that neither hub reads a trap from the change stream: the
+  traps by position, the positions of each target, and the count of each target and of all. A
+  trap's position comes from the wall clock, never below the last one, which `meta` keeps even
+  once its trap is gone. Each write keeps its traps in one transaction and then drops the oldest
+  traps of their targets past the bound per target, every trap older than 72 hours, and the
+  oldest past 500,000 of all targets (`keeping_traps` of the feature `testing` lowers that). At
+  most about 4 KiB of text per trap, that bound is about 2 to 3 GiB of the state store. The age is
+  measured on the position, not on `received_ms`, so the trim finds the oldest without a scan.
+  Since a position never goes below the last, traps written after the wall clock stepped back
+  outlive 72 hours by that step; the bounds per target and of all targets still hold. `trim_traps`
+  pauses 50 ms between two of its transactions, so the change stream waits at most one of them,
+  and takes none on a store without traps. A store an earlier node wrote gets the tables when it
+  opens; its format version stays.
 - **`imedge-adapter-compat`** — the compat RPC
   ([API-icinga-via-compat-adapter](adr/API-icinga-via-compat-adapter.md)): the local socket,
   mode 0660, framed by `imedge-wire`, a thread per connection. It routes a request by its target
@@ -720,6 +780,23 @@ golden path and the test pattern an agent copies from are named here.
   passes on, so any caller the hub admits reaches every address inside them; a check of a call at
   its origin waits for the protocol of step 2
   (`docs/backlog/forwarded-call-checked-against-the-relay.md`).
+  `[traps]` names the UDP address the node listens on for the traps and informs of its targets
+  (`listen`) and how many traps of each target it keeps (`per-target`, 1,000 by default). Without
+  the section the node listens for none and lists none. The module `traps` of `composition.rs`
+  starts the SNMP adapter's receiver with the engine file beside the state store, on the socket
+  `traps` that systemd passed, else on `listen`, and a writer thread that takes the queue of
+  `TrapIntake` to the state store. A thread trims the traps as the node starts and every 10
+  minutes, with the default bound per target where `[traps]` is missing, so no trap an earlier
+  configuration kept outlives 72 hours. It logs the counts of `TrapCounts` when they changed.
+  The receiver stops first at shutdown, so the writer drains what was acknowledged. Traps stay on
+  the node: no method of the compat RPC lists them, and the change stream holds none, so the PHP
+  hub reads no trap, and the hub link offers no trap stream yet. The unit
+  `packaging/imedge.service` grants no capability, since rrdcached and rrdtool would inherit it.
+  Port 162 comes from the socket unit `packaging/imedge-traps.socket`, which systemd binds and
+  passes to the service by the name `traps`; the installation leaves it disabled, and the
+  operator moves the port by a drop-in of the socket unit
+  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). While it
+  listens, a trap starts the service again, so the node stops only with the socket unit first.
   `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
   CAs, the PHP hub's CA among them
   (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
@@ -1312,7 +1389,9 @@ root's terminal. The migration reads and checks everything first and writes only
 failed run leaves nothing a rerun trips over; it writes none of the PHP node's files, so
 `packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a node back by
 installing again the PHP packages the switch recorded, moving the Rust node's own files aside, and
-starting the PHP node again. The package list, the list
+starting the PHP node again. It stops and disables the socket unit of traps before the service and
+moves it aside too, since a trap on its port would start `imedge.service` again, the PHP node's
+service of the same name included. The package list, the list
 of the metric stores, and the files moved aside live in `/var/lib/imedge-rollback`, a directory of
 root's alone: root installs what the list names, so the script refuses a list that the service user
 could have written, and a name other than `imedge-<lower-case letters, digits, and hyphens>`.

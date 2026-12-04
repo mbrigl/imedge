@@ -30,7 +30,9 @@
 #   5. the unit /usr/lib/systemd/system/imedge.service and the tmpfiles entry
 #      /usr/lib/tmpfiles.d/imedge.conf, at the paths of the PHP node's package, which systemd
 #      reads on every named distribution; an operator's change goes to /etc by 'systemctl edit
-#      imedge' and outlives a new installation;
+#      imedge' and outlives a new installation; beside the service the socket unit
+#      imedge-traps.socket, which binds the port of SNMP traps and passes it to the service, left
+#      disabled until the operator enables it (README, Traps);
 #   6. the socket directory /run/imedge, by systemd-tmpfiles from that entry, and a daemon-reload
 #      of systemd where systemd runs (/run/systemd/system exists);
 #   7. ICMP without a capability: where net.ipv4.ping_group_range leaves the gid of the group
@@ -126,8 +128,9 @@ if [[ "$family" == dnf ]]; then
   install -D -m 0755 "$here/imedge-rollback-php.sh" "$dest/usr/sbin/imedge-rollback-php"
 fi
 
-# 5. The unit and the tmpfiles entry.
+# 5. The units and the tmpfiles entry.
 install -D -m 0644 "$here/imedge.service" "$dest/usr/lib/systemd/system/imedge.service"
+install -D -m 0644 "$here/imedge-traps.socket" "$dest/usr/lib/systemd/system/imedge-traps.socket"
 install -D -m 0644 "$here/imedge.tmpfiles" "$dest/usr/lib/tmpfiles.d/imedge.conf"
 
 # 6. The socket directory, and systemd told of the unit.

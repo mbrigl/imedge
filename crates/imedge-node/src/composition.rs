@@ -16,7 +16,7 @@ use imedge_app::hub_stream::{OTHERS_KEPT_FOR, Retention};
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
-use imedge_app::ports::StateStore;
+use imedge_app::ports::{StateStore, TrapStore};
 use imedge_app::targets::KnownTargets;
 use imedge_app::{
     Identities, Inventory, Job, MetricFileRecords, MetricQueue, RunError, WriterCounters,
@@ -52,6 +52,8 @@ pub enum NodeError {
     PeerLinks(String),
     #[error("the hub link: {0}")]
     HubLink(String),
+    #[error("the receiver of traps: {0}")]
+    Traps(std::io::Error),
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -80,6 +82,25 @@ struct CountingSink<S> {
     inner: S,
     polls: AtomicU64,
     failures: AtomicU64,
+}
+
+impl<S> CountingSink<S> {
+    fn new(inner: S) -> Self {
+        CountingSink {
+            inner,
+            polls: AtomicU64::new(0),
+            failures: AtomicU64::new(0),
+        }
+    }
+}
+
+/// How often the node reports its counters: more often while it runs a benchmark.
+fn stats_interval(config: &Config) -> Duration {
+    if config.has_bench() {
+        BENCH_STATS_INTERVAL
+    } else {
+        STATS_INTERVAL
+    }
 }
 
 impl<S: EventSink> EventSink for CountingSink<S> {
@@ -116,11 +137,15 @@ impl<S: EventSink> EventSink for CountingSink<S> {
 /// metric stores report their RRD files to the state store. Runs the node until it is asked to
 /// stop. The configuration has passed `Config::load`, so its role is edge.
 pub fn run(config: &Config) -> Result<(), NodeError> {
+    // Before any thread starts: it takes LISTEN_FDS and LISTEN_PID from the environment.
+    let passed = imedge_adapter_systemd::passed_udp_socket(crate::config::TRAP_SOCKET)
+        .map_err(NodeError::Traps)?;
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
     let jobs = collector_jobs(config)?;
-    let state: Arc<dyn StateStore> =
-        Arc::new(RedbStateStore::open(&config.node.state).map_err(NodeError::StateStore)?);
+    let store = Arc::new(RedbStateStore::open(&config.node.state).map_err(NodeError::StateStore)?);
+    let state: Arc<dyn StateStore> = store.clone();
+    let trap_store: Arc<dyn TrapStore> = store;
     let scenarios: Vec<_> = jobs.iter().map(|job| job.scenario.clone()).collect();
     // The UUIDs of the targets, which the hub's targets change while the node runs.
     let identities = Identities::new(config.target_identities());
@@ -141,17 +166,18 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let info = Arc::new(node_info(config, links::listening(config)));
     let queue = Arc::new(MetricQueue::new(QUEUED_MEASUREMENTS));
     let written = WriterCounters::default();
-    let events = CountingSink {
-        inner: JournalEvents::stderr(),
-        polls: AtomicU64::new(0),
-        failures: AtomicU64::new(0),
-    };
+    let events = CountingSink::new(JournalEvents::stderr());
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = links::open(config, &info)?;
     let hub_link = open_hub_link(config, &state, &known, &stores, &snmp, &queue)?;
     let links = peer_links.as_ref().map(links::port);
-    let node = Arc::new(NodeManagement::new(info, stores.clone(), links));
+    let traps = traps::open(config, &known, passed)?;
+    let node = Arc::new(traps::management(
+        NodeManagement::new(info, stores.clone(), links),
+        traps.as_ref(),
+        &trap_store,
+    ));
     // The hub takes the changes of the targets it named alone; a target the node named by a
     // derived UUID stays in the state store.
     let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities));
@@ -163,11 +189,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         links::serve(links, changes, &known, &compat, &stores);
     }
 
-    let interval = if config.has_bench() {
-        BENCH_STATS_INTERVAL
-    } else {
-        STATS_INTERVAL
-    };
+    let interval = stats_interval(config);
     let collection = imedge_app::Collection {
         store: &*queue,
         sink: &events,
@@ -190,6 +212,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         s.spawn(|| report_files(&stores, &files, &stopping));
         s.spawn(|| keep_by(config.retention(), state.as_ref(), &stopping));
+        let trap_threads = traps::spawn(s, traps.as_ref(), config, &*trap_store, &stopping);
         let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
         let hub_link = hub_link.map(|link| s.spawn(|| link.run(&stopping)));
         let hub_targets = {
@@ -207,6 +230,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         let result =
             imedge_app::run_node(&config.identity(), config.node.role, &manager, &mut stop);
         stopping.store(true, Ordering::Release);
+        traps::stop(traps.as_ref(), trap_threads);
         let _ = scheduler.join();
         let _ = hub_targets.join();
         writing.store(true, Ordering::Release);
@@ -214,11 +238,8 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
             let _ = writer.join();
         }
         let _ = stats.join();
-        if let Some(links) = links {
-            let _ = links.join();
-        }
-        if let Some(hub_link) = hub_link {
-            let _ = hub_link.join();
+        for link in links.into_iter().chain(hub_link) {
+            let _ = link.join();
         }
         if let Ok(Err(e)) = server.join() {
             eprintln!("<3>imedge: the local socket {}: {e}", socket.display());
@@ -255,6 +276,192 @@ fn open_hub_link(
         }),
     );
     hub_link::open(config, state, known, &Arc::new(answers)).map_err(NodeError::HubLink)
+}
+
+/// The traps of the edge node (G-10): the receiver of the section [traps], the intake it hands
+/// them to, the writer to the state store, and the trim of the state store, which runs with or
+/// without the section.
+mod traps {
+    use std::net::UdpSocket;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::Duration;
+
+    use imedge_app::node::NodeManagement;
+
+    use imedge_adapter_snmp::{TrapReceiver, TrapSettings};
+    use imedge_app::ports::TrapStore;
+    use imedge_app::sync::lock;
+    use imedge_app::targets::KnownTargets;
+    use imedge_app::traps::{TrapIntake, TrapQueue, keep_traps};
+
+    use super::{NodeError, RETENTION_EVERY, STATS_INTERVAL, every};
+    use crate::config::Config;
+
+    /// The node's management, which answers for the traps if the node listens for them.
+    pub fn management(
+        node: NodeManagement,
+        traps: Option<&Traps>,
+        store: &Arc<dyn TrapStore>,
+    ) -> NodeManagement {
+        if traps.is_some() {
+            node.with_traps(store.clone())
+        } else {
+            node
+        }
+    }
+
+    /// Stops the receiver, then waits for the writer and the trim, which drain what it took.
+    pub fn stop(traps: Option<&Traps>, threads: Vec<thread::ScopedJoinHandle<'_, ()>>) {
+        if let Some(traps) = traps {
+            traps.stop_receiving();
+        }
+        for thread in threads {
+            let _ = thread.join();
+        }
+    }
+
+    /// Starts, in the scope `s`, the trim of the traps of `store`, whether or not the node listens
+    /// for them, since an earlier configuration may have kept some (API-hub-node-protocol §7),
+    /// and the writer of `traps` where it listens.
+    pub fn spawn<'scope>(
+        s: &'scope thread::Scope<'scope, '_>,
+        traps: Option<&'scope Traps>,
+        config: &Config,
+        store: &'scope dyn TrapStore,
+        stopping: &'scope AtomicBool,
+    ) -> Vec<thread::ScopedJoinHandle<'scope, ()>> {
+        let per_target = config.traps_per_target();
+        let mut threads =
+            vec![s.spawn(move || trim_and_report(traps, per_target, store, stopping))];
+        if let Some(traps) = traps {
+            threads.push(s.spawn(move || traps.write(store, stopping)));
+        }
+        threads
+    }
+
+    /// Trims the traps of `store` by age and by `per_target` at once and then every
+    /// [`RETENTION_EVERY`], and logs the counts of `traps` every [`STATS_INTERVAL`] where they
+    /// changed, until the node stops.
+    pub fn trim_and_report(
+        traps: Option<&Traps>,
+        per_target: u32,
+        store: &dyn TrapStore,
+        stopping: &AtomicBool,
+    ) {
+        trim(store, per_target);
+        let mut told = traps.map(|traps| traps.intake.counts());
+        let mut since_trim = Duration::ZERO;
+        every(STATS_INTERVAL, stopping, || {
+            if let Some(traps) = traps {
+                let counts = traps.intake.counts();
+                if told.as_ref() != Some(&counts) {
+                    eprintln!("<6>imedge: traps: {counts}");
+                    told = Some(counts);
+                }
+            }
+            since_trim = since_trim.saturating_add(STATS_INTERVAL);
+            if since_trim < RETENTION_EVERY {
+                return;
+            }
+            since_trim = Duration::ZERO;
+            trim(store, per_target);
+        });
+    }
+
+    fn trim(store: &dyn TrapStore, per_target: u32) {
+        match store.trim_traps(per_target, imedge_app::clock::now_ms()) {
+            Ok(0) => {}
+            Ok(n) => eprintln!("<6>imedge: dropped {n} traps past their bounds"),
+            Err(e) => eprintln!("<4>imedge: cannot trim the traps: {e}"),
+        }
+    }
+
+    /// The traps of a node that listens for them.
+    pub struct Traps {
+        receiver: Mutex<Option<TrapReceiver>>,
+        intake: Arc<TrapIntake>,
+        /// The writer's alone; the lock makes the queue's end shareable with the other threads.
+        queue: Mutex<TrapQueue>,
+        per_target: u32,
+    }
+
+    /// Starts the receiver of the section [traps] for the targets `known` holds, on `passed`, the
+    /// socket systemd passed, else on the address of the section; none without the section.
+    pub fn open(
+        config: &Config,
+        known: &Arc<KnownTargets>,
+        passed: Option<UdpSocket>,
+    ) -> Result<Option<Traps>, NodeError> {
+        let Some(section) = &config.traps else {
+            if passed.is_some() {
+                eprintln!("<4>imedge: systemd passed a socket for traps, but [traps] is missing");
+            }
+            return Ok(None);
+        };
+        let (intake, queue) = TrapIntake::new(known.clone());
+        let intake = Arc::new(intake);
+        let state_dir = super::state_dir(config);
+        let report = Arc::new(|line: &str| eprintln!("<4>imedge: the traps: {line}"));
+        let (receiver, from) = match passed {
+            Some(socket) => (
+                TrapReceiver::start_on(socket, &state_dir, intake.clone(), report),
+                " from systemd",
+            ),
+            None => {
+                let settings = TrapSettings {
+                    listen: section.listen,
+                    state_dir,
+                };
+                (TrapReceiver::start(&settings, intake.clone(), report), "")
+            }
+        };
+        let receiver = receiver.map_err(NodeError::Traps)?;
+        eprintln!(
+            "<6>imedge: listening for traps on {}{from}, keeping {} of each target",
+            receiver.local_addr(),
+            section.per_target
+        );
+        Ok(Some(Traps {
+            receiver: Mutex::new(Some(receiver)),
+            intake,
+            queue: Mutex::new(queue),
+            per_target: section.per_target,
+        }))
+    }
+
+    impl Traps {
+        /// Takes the received traps to `store` until the node stops.
+        pub fn write(&self, store: &dyn TrapStore, stopping: &AtomicBool) {
+            let report = |e: &std::io::Error| eprintln!("<3>imedge: cannot keep traps: {e}");
+            keep_traps(
+                &lock(&self.queue),
+                store,
+                self.per_target,
+                &report,
+                stopping,
+            );
+        }
+
+        /// Stops the receiver, so that the writer takes what it queued and ends.
+        pub fn stop_receiving(&self) {
+            if let Some(receiver) = lock(&self.receiver).take() {
+                receiver.stop();
+            }
+        }
+    }
+}
+
+/// The directory beside the state store that holds the state of the SNMP adapter: the boots
+/// epoch of DES privacy and the engine of the receiver of traps.
+fn state_dir(config: &Config) -> std::path::PathBuf {
+    config
+        .node
+        .state
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(std::env::temp_dir, std::path::Path::to_path_buf)
 }
 
 /// Stops the rrdcached of the metric stores when it is dropped.
@@ -428,12 +635,7 @@ fn snmp_targets(
         ScenarioChoice::Profiles
     };
     // SNMPv2c keeps no state; the directory holds the boots epoch of DES privacy.
-    let dir = config
-        .node
-        .state
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map_or_else(std::env::temp_dir, std::path::Path::to_path_buf);
+    let dir = state_dir(config);
     let snmp =
         crate::snmp_targets::open(dir, state.clone(), known.clone(), inventory.clone(), choice)
             .map_err(NodeError::Snmp)?;

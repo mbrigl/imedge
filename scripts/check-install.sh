@@ -9,8 +9,9 @@
 #   2. packaging/install.sh runs and succeeds, the tmpfiles entry with it, whose
 #      'systemd-tmpfiles --create' fails on an entry systemd refuses; with --no-sysctl-apply,
 #      since the container's /proc/sys is read-only;
-#   3. 'systemd-analyze verify' accepts the unit, its hardening included, and the unit grants no
-#      AmbientCapabilities;
+#   3. 'systemd-analyze verify' accepts the unit, its hardening included, and the socket unit
+#      imedge-traps.socket; the unit grants no capability, and the socket unit passes the trap
+#      port to it;
 #   4. /run/imedge is a directory of the service user imedge, mode 0755;
 #   5. net.ipv4.ping_group_range admits the gid of the group imedge: the range of
 #      /etc/sysctl.d/60-imedge-ping.conf where install.sh wrote it, the kernel's otherwise; the
@@ -103,13 +104,17 @@ echo "==> packaging/install.sh"
 bash "$ROOT/packaging/install.sh" --release "$release" ${dest:+--dest "$dest"} --no-sysctl-apply \
   || fail "packaging/install.sh failed"
 
-# 3. The unit.
+# 3. The units: the service holds no capability, and the socket unit passes it the trap port.
 echo "==> systemd-analyze verify"
 unit="$dest/usr/lib/systemd/system/imedge.service"
-systemd-analyze verify "$unit" || fail "systemd-analyze verify refuses the unit imedge.service"
-if grep -q '^AmbientCapabilities=' "$unit"; then
-  fail "the unit imedge.service grants AmbientCapabilities"
+socket_unit="$dest/usr/lib/systemd/system/imedge-traps.socket"
+systemd-analyze verify "$unit" "$socket_unit" \
+  || fail "systemd-analyze verify refuses the unit imedge.service or imedge-traps.socket"
+if grep -Eq '^(AmbientCapabilities|CapabilityBoundingSet)=' "$unit"; then
+  fail "the unit imedge.service grants a capability"
 fi
+grep -qx 'Service=imedge.service' "$socket_unit" \
+  || fail "the unit imedge-traps.socket passes its socket to no imedge.service"
 
 # 4. The socket directory of the tmpfiles entry.
 echo "==> /run/imedge"

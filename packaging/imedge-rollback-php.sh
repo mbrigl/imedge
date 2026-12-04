@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 #
 # Takes one switched edge node back to its PHP node (OPS-edges-switch-one-by-one §3): fetches the
-# PHP node's packages, stops and disables the Rust node, installs the PHP node's packages again
-# over the Rust node's program files, moves the Rust node's own files aside, and starts the PHP
-# node with its data. The migration (`imedge migrate-php`) reads the PHP node's files and never
-# writes them, so the PHP node finds its configuration, certificate, Redis dumps, and metric
-# stores as it left them; the RRD files hold the measurements of the Rust node as well. The
-# script touches neither the PHP hub nor its database (§4).
+# PHP node's packages, stops and disables the Rust node and its socket unit of traps, installs the
+# PHP node's packages again over the Rust node's program files, moves the Rust node's own files
+# and that socket unit aside, and starts the PHP node with its data. The migration
+# (`imedge migrate-php`) reads the PHP node's files and never writes them, so the PHP node finds
+# its configuration, certificate, Redis dumps, and metric stores as it left them; the RRD files
+# hold the measurements of the Rust node as well. The script touches neither the PHP hub nor its
+# database (§4).
 #
 # Usage, as root on the edge node:
 #     imedge-rollback-php.sh [--config FILE] [--home DIR] [--state DIR] [--aside DIR]
-#         [--packages FILE] [--owner UID] [--fetch COMMAND] [--stop COMMAND] [--swap COMMAND]
-#         [--start COMMAND]
+#         [--packages FILE] [--owner UID] [--socket-unit FILE] [--fetch COMMAND]
+#         [--stop COMMAND] [--swap COMMAND] [--start COMMAND]
 #
 #   --config   the Rust node's configuration (/etc/imedge/node.toml)
 #   --home     the home directory of the service user (/var/lib/imedge), where the migration put
@@ -25,13 +26,20 @@
 #              imedge-node in it, the script refuses before it changes anything
 #   --owner    the uid that must own the state directory, the package list, and the list's
 #              directory (0); a test that runs as another user passes its own
+#   --socket-unit
+#              the Rust node's socket unit of traps (/usr/lib/systemd/system/imedge-traps.socket),
+#              which no package of the PHP node owns; it goes aside with the Rust node's files, so
+#              that no trap starts the PHP node's service imedge.service by it
 #   --fetch    downloads those packages before anything changes, so that a repository out of
 #              reach leaves the Rust node as it was (dnf -y install --downloadonly <packages>)
-#   --stop     stops the Rust node and removes its enable link (systemctl disable --now imedge)
+#   --stop     stops the Rust node and removes its enable link, the socket unit of traps first
+#              where it is installed, since a trap on its port starts imedge.service again
+#              (systemctl disable --now imedge-traps.socket && systemctl disable --now imedge)
 #   --swap     installs the PHP node's packages, whose files take the places of the Rust node's
 #              program, service, and tmpfiles entry of the README's "Installing the node"
 #              (dnf -y install <packages> && systemctl daemon-reload)
-#   --start    starts the PHP node (systemctl enable --now imedge)
+#   --start    starts the PHP node, once systemd has forgotten the socket unit that went aside
+#              (systemctl daemon-reload && systemctl enable --now imedge)
 #
 # Root installs what the package list names, so the list must not pass through anything the
 # service user imedge controls, such as its home: the script refuses a state directory or a
@@ -47,7 +55,8 @@
 # Exit code 0 once the PHP node's start command succeeded, 1 when a step fails (the steps before
 # stay done; the script says "failed: <step>"), 2 on an unknown argument. The swap comes before
 # the move: a swap that fails leaves the Rust node's program and files in place, and
-# `systemctl enable --now imedge` starts it again. A rerun after a failed run goes on where that
+# `systemctl enable --now imedge` starts it again, `systemctl enable --now imedge-traps.socket`
+# its port of traps. A rerun after a failed run goes on where that
 # run stopped: dnf installs nothing that is installed already, the stores' inventories move
 # before the configuration, and the list of the stores stays in <state>/stores and the list of
 # the packages in place until the rollback is done; then the package list goes aside with the
@@ -62,15 +71,16 @@ state=/var/lib/imedge-rollback
 aside=""
 packages=""
 owner=0
+socket_unit=/usr/lib/systemd/system/imedge-traps.socket
 fetch=""
-stop="systemctl disable --now imedge"
+stop=""
 swap=""
-start="systemctl enable --now imedge"
+start="systemctl daemon-reload && systemctl enable --now imedge"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --config | --home | --state | --aside | --packages | --owner | --fetch | --stop | --swap | \
-      --start)
+    --config | --home | --state | --aside | --packages | --owner | --socket-unit | --fetch | \
+      --stop | --swap | --start)
       if [[ $# -lt 2 ]]; then
         echo "imedge-rollback-php: $1 needs a value" >&2
         exit 2
@@ -82,6 +92,7 @@ while [[ $# -gt 0 ]]; do
         --aside) aside="$2" ;;
         --packages) packages="$2" ;;
         --owner) owner="$2" ;;
+        --socket-unit) socket_unit="$2" ;;
         --fetch) fetch="$2" ;;
         --stop) stop="$2" ;;
         --swap) swap="$2" ;;
@@ -169,6 +180,14 @@ if [[ " ${names[*]} " != *" imedge-node "* ]]; then
 fi
 fetch="${fetch:-cd / && dnf -y install --downloadonly ${names[*]}}"
 swap="${swap:-cd / && dnf -y install ${names[*]} && systemctl daemon-reload}"
+# While the socket unit of traps listens, a trap on its port starts imedge.service again, the PHP
+# node's service of the same name too; so the socket unit stops first, and is disabled for good.
+if [[ -z "$stop" ]]; then
+  stop="systemctl disable --now imedge"
+  if [[ -e "$socket_unit" ]]; then
+    stop="systemctl disable --now imedge-traps.socket && $stop"
+  fi
+fi
 step "fetch the PHP node's packages (${names[*]})" "$fetch" ||
   refuse "the PHP node's packages cannot be fetched"
 
@@ -195,7 +214,8 @@ step "stop the Rust node" "$stop"
 current="put the PHP node's packages back; an rpm transaction that got part way may have \
 replaced some of the Rust node's files already: where rpm -qf /usr/bin/imedge names no package \
 and dnf history info names no install of this run, the Rust node's program and files are in \
-place and systemctl enable --now imedge starts it again; otherwise a rerun of this script \
+place and systemctl enable --now imedge starts it again (and systemctl enable --now \
+imedge-traps.socket its port of traps); otherwise a rerun of this script \
 completes the install"
 echo "imedge-rollback-php: put the PHP node's packages back" >&2
 bash -c "$swap"
@@ -221,6 +241,7 @@ for index in "${!stores[@]}"; do
 done
 move "$home/state.redb" "state.redb"
 move "$home/pki" "pki"
+move "$socket_unit" "imedge-traps.socket"
 move "$config" "node.toml"
 echo "imedge-rollback-php: moved $moved files" >&2
 

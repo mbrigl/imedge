@@ -251,6 +251,19 @@ impl KnownTargets {
         (held.generation, targets)
     }
 
+    /// The generation and every target with the credential it names, taken as one, those
+    /// outside the allowed networks included: the targets a trap may come from. A trap sends no
+    /// credential, so the allowed networks do not bound whom the node hears.
+    pub fn senders_of_generation(&self) -> (u64, Vec<(KnownTarget, NamedCredential)>) {
+        let held = self.read();
+        let targets = held
+            .targets
+            .values()
+            .filter_map(|t| Some((t.clone(), held.credentials.get(&t.credential)?.clone())))
+            .collect();
+        (held.generation, targets)
+    }
+
     /// A number that changes whenever the targets or the credentials change.
     pub fn generation(&self) -> u64 {
         self.read().generation

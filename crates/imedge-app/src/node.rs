@@ -5,10 +5,14 @@
 
 use std::sync::Arc;
 
-use imedge_domain::{NodeIdentity, NodeRole};
+use std::io;
+
+use imedge_domain::{KeptTrap, NodeIdentity, NodeRole};
 use uuid::Uuid;
 
 use crate::management::MetricStoreManagement;
+use crate::ports::TrapStore;
+use crate::traps::RECENT_AT_MOST;
 
 /// What the node is, as it started: fixed while it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +78,7 @@ pub struct NodeManagement {
     info: Arc<NodeInfo>,
     stores: Arc<dyn MetricStoreManagement>,
     links: Option<Arc<dyn PeerLinks>>,
+    traps: Option<Arc<dyn TrapStore>>,
 }
 
 impl NodeManagement {
@@ -87,6 +92,26 @@ impl NodeManagement {
             info,
             stores,
             links,
+            traps: None,
+        }
+    }
+
+    /// The node listing the traps it keeps in `traps`.
+    #[must_use]
+    pub fn with_traps(mut self, traps: Arc<dyn TrapStore>) -> Self {
+        self.traps = Some(traps);
+        self
+    }
+
+    /// The most recent traps of the target `target`, newest first: at most `count`, and at most
+    /// [`RECENT_AT_MOST`]. A node that receives no traps keeps none.
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    pub fn recent_traps(&self, target: Uuid, count: usize) -> io::Result<Vec<KeptTrap>> {
+        match &self.traps {
+            Some(traps) => traps.recent_traps(target, count.min(RECENT_AT_MOST)),
+            None => Ok(Vec::new()),
         }
     }
 
@@ -245,6 +270,68 @@ mod tests {
         );
         let alone = NodeManagement::new(info(), Arc::new(OneStore), None);
         assert_eq!(alone.connections().len(), 1);
+    }
+
+    /// A store of traps that answers a listing with the traps it was handed, in its order, and
+    /// notes the count it was asked for.
+    struct Listed(Vec<KeptTrap>, Mutex<Vec<usize>>);
+
+    impl TrapStore for Listed {
+        fn keep_traps(&self, _: &[(Uuid, imedge_domain::Trap)], _: u32, _: u64) -> io::Result<u64> {
+            unimplemented!()
+        }
+        fn recent_traps(&self, target: Uuid, count: usize) -> io::Result<Vec<KeptTrap>> {
+            self.1.lock().unwrap().push(count);
+            Ok(self
+                .0
+                .iter()
+                .filter(|t| t.target == target)
+                .take(count)
+                .cloned()
+                .collect())
+        }
+        fn trim_traps(&self, _: u32, _: u64) -> io::Result<u64> {
+            unimplemented!()
+        }
+    }
+
+    fn kept(target: Uuid, ms: u64) -> KeptTrap {
+        use imedge_domain::{StreamPosition, Trap, TrapKind, TrapVersion};
+        KeptTrap {
+            position: StreamPosition { ms, seq: 0 },
+            target,
+            trap: Trap {
+                received_ms: ms,
+                source: "192.0.2.1".parse().unwrap(),
+                version: TrapVersion::V2c,
+                kind: TrapKind::Trap,
+                trap_oid: "1.3.6.1.6.3.1.1.5.3".into(),
+                uptime: 1,
+                bindings: Vec::new(),
+                cut: false,
+            },
+        }
+    }
+
+    // Verifies: G-10
+    #[test]
+    fn the_management_port_lists_the_recent_traps_of_a_target_as_the_store_orders_them() {
+        let target = Uuid::from_u128(7);
+        let newest_first = vec![kept(target, 3), kept(PEER, 2), kept(target, 1)];
+        let store = Arc::new(Listed(newest_first, Mutex::new(Vec::new())));
+        let node = NodeManagement::new(info(), Arc::new(OneStore), None).with_traps(store.clone());
+        let listed: Vec<u64> = node
+            .recent_traps(target, 10)
+            .unwrap()
+            .iter()
+            .map(|t| t.position.ms)
+            .collect();
+        assert_eq!(listed, [3, 1]);
+        // A caller asks for no more than the bound of a listing.
+        node.recent_traps(target, usize::MAX).unwrap();
+        assert_eq!(*store.1.lock().unwrap(), [10, RECENT_AT_MOST]);
+        let without = NodeManagement::new(info(), Arc::new(OneStore), None);
+        assert!(without.recent_traps(target, 10).unwrap().is_empty());
     }
 
     #[test]

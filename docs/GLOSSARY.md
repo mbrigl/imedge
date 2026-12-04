@@ -177,6 +177,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Stream position** — The place in a change stream up to which a reader has processed changes.
   On the local socket and the peer link it has the form of a Redis stream ID, `<ms>-<n>`, and
   a request may also name `+` (the last entry), `-` (the first), or `0-0` (before the first).
+- **Trap** — An SNMP trap or inform a target sent to an edge node, as the node keeps it: when it
+  arrived, from which address, in which version, the trap OID, and the variable bindings.
 - **Trap stream** — The ordered log of the SNMP traps and informs an edge node received, which it
   offers over the hub link only to its followed hub. It keeps its own bounds per target and in age.
 - **Central schema** — The MySQL schema of the PHP hub's central inventory, from

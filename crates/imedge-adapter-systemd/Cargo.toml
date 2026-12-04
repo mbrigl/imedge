@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 imedge-app.workspace = true
 imedge-domain.workspace = true
+listenfd.workspace = true
 signal-hook.workspace = true
+socket2.workspace = true
 
 [lints]
 workspace = true

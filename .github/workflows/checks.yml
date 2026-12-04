@@ -203,7 +203,9 @@ jobs:
       # The tests of the metric store run against rrdcached and rrdtool, and fail in CI without
       # them (crates/imedge-adapter-rrd/tests/common/mod.rs). The tests of what the migration
       # reads of a PHP node load Redis dumps with redis-server, and fail in CI without it
-      # (crates/imedge-adapter-php-hub/tests/php_node.rs).
+      # (crates/imedge-adapter-php-hub/tests/php_node.rs). The tests of the receiver of traps send
+      # traps with snmptrap of the package snmp, and fail in CI without it
+      # (crates/imedge-adapter-snmp/tests/traps.rs, crates/imedge-node/tests/traps.rs).
       # clang cross-compiles the C code of ring and SQLite for the aarch64 release binary; musl-gcc
       # of musl-tools compiles it for the x86_64 one, as in the Dev Container.
       # musl-dev:arm64 holds the C headers of musl for aarch64, against which clang compiles the
@@ -222,8 +224,8 @@ jobs:
             'Components: main universe' 'Architectures: arm64' \
             'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
             | sudo tee /etc/apt/sources.list.d/ubuntu-ports-arm64.sources > /dev/null
-      - name: Install rrdtool, rrdcached, redis-server, clang, musl-tools, and musl-dev:arm64
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server clang musl-tools musl-dev:arm64
+      - name: Install rrdtool, rrdcached, redis-server, snmp, clang, musl-tools, and musl-dev:arm64
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server snmp clang musl-tools musl-dev:arm64
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:

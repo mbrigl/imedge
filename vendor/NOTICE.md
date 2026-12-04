@@ -10,20 +10,28 @@ the MIT License or the Apache License 2.0, at the choice of the recipient, whose
 it. Its authors do not endorse this project.
 
 The workspace builds it through `[patch.crates-io]` in place of the release
-([OPS-async-snmp-patched-locally](../docs/adr/OPS-async-snmp-patched-locally.md)). One change
-differs from the release, marked by comments that begin `Local patch of imedge-rs`:
+([OPS-async-snmp-patched-locally](../docs/adr/OPS-async-snmp-patched-locally.md)). Two changes
+differ from the release, each marked by comments that begin `Local patch of imedge-rs`:
 
 - `decode_scoped_pdu` in `src/message/v3.rs` accepts up to 8 octets of DES and 3DES padding after
   the decrypted scoped PDU instead of 7, so an answer padded with a whole block is read;
-- the unit test `scoped_pdu_suffix_rules_match_privacy_protocols` holds the new limit, and
-  `des_family_accepts_a_whole_padding_block` tests every padding from 1 to 8 octets.
+  - the unit test `scoped_pdu_suffix_rules_match_privacy_protocols` holds the new limit, and
+    `des_family_accepts_a_whole_padding_block` tests every padding from 1 to 8 octets;
+- `NotificationReceiverBuilder::socket` in `src/notification/mod.rs` hands `build` a UDP socket
+  the caller bound, which it takes instead of binding one
+  ([OPS-trap-port-by-socket-activation](../docs/adr/OPS-trap-port-by-socket-activation.md)), so
+  that the receiver of traps keeps one socket, the one systemd passes the node among them;
+  - `snmpv3_traps_reach_the_same_address_once_the_targets_name_their_user` in
+    `crates/imedge-adapter-snmp/tests/traps.rs` tests it; the copy has no unit test of its own
+    for it.
 
 Two parts of the package are left out, which no build of the workspace reads:
 
 - `CHANGELOG.md`, whose lines are wider than the documentation checks allow;
 - `tests/containers/`, the image of net-snmp for upstream's interoperability test.
 
-The copy goes once a release of async-snmp accepts a whole block of padding. The draft of the
-upstream issue, with the patch, stands in
+The first change goes once a release of async-snmp accepts a whole block of padding, the second
+once a release takes a socket the caller bound; the copy goes with the last of them. The draft
+of the upstream issue, with the patch, stands in
 [`async-snmp-upstream-issue.md`](async-snmp-upstream-issue.md); the maintainer decides whether
 and when to send it.

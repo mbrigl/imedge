@@ -64,6 +64,10 @@ pub struct Config {
     /// How an edge node polls the SNMP targets its hub hands it.
     #[serde(default, skip_serializing_if = "SnmpSection::is_default")]
     pub snmp: SnmpSection,
+    /// Where an edge node listens for the SNMP traps and informs of its targets (G-10); without
+    /// the section, it listens for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traps: Option<TrapsSection>,
     /// SNMP targets for the benchmark; only a build with the Cargo feature `bench` has the
     /// section, any other refuses it as an unknown key.
     #[cfg(feature = "bench")]
@@ -256,6 +260,28 @@ impl SnmpSection {
              any address its hub names, through a discovery job, a walk, or a target",
         )
     }
+}
+
+/// The name of the socket of traps that systemd passes the node, `FileDescriptorName=` of
+/// `packaging/imedge-traps.socket`.
+pub const TRAP_SOCKET: &str = "traps";
+
+/// Where an edge node listens for traps, and how many of each target it keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrapsSection {
+    /// The UDP address the node binds where systemd passes it no socket named `traps`, such as
+    /// `[::]:1162` in a test. Under systemd, `packaging/imedge-traps.socket` binds port 162 and
+    /// passes it, so that the service needs no capability (README, Traps); the node then binds
+    /// nothing itself.
+    pub listen: std::net::SocketAddr,
+    /// How many traps of each target the node keeps, the most recent (API-hub-node-protocol §7).
+    #[serde(default = "default_traps_per_target", rename = "per-target")]
+    pub per_target: u32,
+}
+
+fn default_traps_per_target() -> u32 {
+    imedge_domain::trap::TRAPS_PER_TARGET
 }
 
 /// Where the programs of rrdtool are, and the locale and time zone rrdtool runs in.
@@ -492,6 +518,8 @@ pub enum ConfigError {
     },
     #[error("{path}: {why}")]
     MetricStore { path: PathBuf, why: String },
+    #[error("{path}: [traps] per-target must keep at least one trap of each target")]
+    NoTrapsKept { path: PathBuf },
     #[error(
         "{path}: the connection {address} names no node UUID; add it to [mesh.peers], since a \
          peer link checks the node it reaches (SEC-mtls-node-identity-roles)"
@@ -575,6 +603,7 @@ impl Config {
             scenarios: Vec::new(),
             rrd: RrdSection::default(),
             snmp: SnmpSection::default(),
+            traps: None,
             mesh: None,
             hub_link: None,
             #[cfg(feature = "bench")]
@@ -671,6 +700,11 @@ impl Config {
                      [metric-stores] does not hold",
                     named.display()
                 ),
+            });
+        }
+        if config.traps.as_ref().is_some_and(|t| t.per_target == 0) {
+            return Err(ConfigError::NoTrapsKept {
+                path: path.to_owned(),
             });
         }
         #[cfg(not(feature = "php-hub"))]
@@ -832,6 +866,15 @@ impl Config {
         })
     }
 
+    /// How many traps of each target the state store keeps: the bound of `[traps]`, or the
+    /// default without the section, by which the node still trims the traps an earlier
+    /// configuration kept (API-hub-node-protocol §7).
+    pub fn traps_per_target(&self) -> u32 {
+        self.traps
+            .as_ref()
+            .map_or_else(default_traps_per_target, |traps| traps.per_target)
+    }
+
     /// The identity of the node.
     pub fn identity(&self) -> NodeIdentity {
         NodeIdentity {
@@ -905,6 +948,35 @@ role = "ROLE"
             matches!(refused, Err(ConfigError::HubIsTheNode { .. })),
             "{refused:?}"
         );
+    }
+
+    // The section [traps] names the address the node listens on, and the bound per target, 1,000
+    // by default (API-hub-node-protocol §7); without it the node listens for no trap.
+    // Verifies: G-10
+    #[test]
+    fn the_traps_section_names_the_listener_and_the_bound_per_target() {
+        let node = MINIMAL.replace("ROLE", "edge");
+        let traps = "\n[traps]\nlisten = \"0.0.0.0:162\"\n";
+        let config = Config::load(&write("traps", &format!("{node}{traps}"))).unwrap();
+        let section = config.traps.unwrap();
+        assert_eq!(section.listen, "0.0.0.0:162".parse().unwrap());
+        assert_eq!(section.per_target, 1_000);
+        let bounded = format!("{node}{traps}per-target = 50\n");
+        let config = Config::load(&write("traps-bounded", &bounded)).unwrap();
+        assert_eq!(config.traps.unwrap().per_target, 50);
+        assert!(
+            Config::load(&write("traps-none", &node))
+                .unwrap()
+                .traps
+                .is_none()
+        );
+        let none = format!("{node}{traps}per-target = 0\n");
+        assert!(matches!(
+            Config::load(&write("traps-zero", &none)),
+            Err(ConfigError::NoTrapsKept { .. })
+        ));
+        let unknown = format!("{node}{traps}community = \"public\"\n");
+        assert!(Config::load(&write("traps-unknown", &unknown)).is_err());
     }
 
     // Criterion 15 of ticket 04 of the hub: without the setting of the followed hub, a node with

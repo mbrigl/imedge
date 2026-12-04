@@ -3,7 +3,7 @@
 //! change stream. A poll's changes and their stream entries are written in one transaction, which
 //! is durable once [`StateStore::apply`] returns.
 //!
-//! Five tables hold it:
+//! Five tables hold the records and the stream:
 //!
 //! - `records`: by target, record type, scenario's UUID, and key, the SHA-1 of the record's encoding and
 //!   the encoding. The scenario is part of the key, so that two scenarios that write records of
@@ -15,16 +15,21 @@
 //!   entries;
 //! - `pins`: by target, the names of the scenarios of the variants pinned to it, as JSON;
 //! - `unconfirmed`: the keys of the records adopted unconfirmed that no poll has yielded yet.
+//!
+//! Three more hold the traps of the targets, apart from the change stream (`traps`). A store
+//! without them, such as one an earlier node wrote, gets them when it opens; its format stays.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+mod traps;
 
 use std::io;
 use std::path::Path;
 
 use imedge_app::clock::now_ms;
-use imedge_app::ports::StateStore;
+use imedge_app::ports::{StateStore, TrapStore};
 use imedge_domain::{
-    Change, ChangeAction, FieldValue, Fields, InventoryRecord, RecordUpdate, StreamPosition,
-    metric_file,
+    Change, ChangeAction, FieldValue, Fields, InventoryRecord, KeptTrap, RecordUpdate,
+    StreamPosition, Trap, metric_file,
 };
 use redb::{
     Database, ReadTransaction, ReadableDatabase, ReadableTable, ReadableTableMetadata,
@@ -68,6 +73,8 @@ const CHECKSUM: usize = 20;
 pub struct RedbStateStore {
     db: Database,
     keep: u64,
+    /// The most traps of all targets together (`imedge_domain::trap::TRAPS_AT_MOST`).
+    traps_at_most: u64,
 }
 
 impl RedbStateStore {
@@ -104,6 +111,9 @@ impl RedbStateStore {
             txn.open_table(STREAM).map_err(io_error)?;
             txn.open_table(PINS).map_err(io_error)?;
             txn.open_table(UNCONFIRMED).map_err(io_error)?;
+            txn.open_table(traps::TRAPS).map_err(io_error)?;
+            txn.open_table(traps::TRAPS_OF_TARGET).map_err(io_error)?;
+            txn.open_table(traps::TRAP_COUNTS).map_err(io_error)?;
             let mut meta = txn.open_table(META).map_err(io_error)?;
             let version = meta.get(VERSION).map_err(io_error)?.map(|v| v.value());
             match version {
@@ -129,6 +139,7 @@ impl RedbStateStore {
         Ok(RedbStateStore {
             db,
             keep: MAX_ENTRIES,
+            traps_at_most: imedge_domain::trap::TRAPS_AT_MOST,
         })
     }
 
@@ -138,6 +149,16 @@ impl RedbStateStore {
     #[must_use]
     pub fn keeping(mut self, entries: u64) -> Self {
         self.keep = entries;
+        self
+    }
+
+    /// The store keeping at most `traps` traps of all targets together instead of
+    /// `imedge_domain::trap::TRAPS_AT_MOST`; a hook for tests, which only the feature `testing`
+    /// brings.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn keeping_traps(mut self, traps: u64) -> Self {
+        self.traps_at_most = traps;
         self
     }
 
@@ -174,6 +195,20 @@ impl RedbStateStore {
         let held = meta.get(key).map_err(io_error)?.map(|v| v.value());
         let (ms, seq) = held.unwrap_or((0, 0));
         Ok(StreamPosition { ms, seq })
+    }
+}
+
+impl TrapStore for RedbStateStore {
+    fn keep_traps(&self, traps: &[(Uuid, Trap)], per_target: u32, now_ms: u64) -> io::Result<u64> {
+        traps::keep_traps(&self.db, traps, (per_target, self.traps_at_most), now_ms)
+    }
+
+    fn recent_traps(&self, target: Uuid, count: usize) -> io::Result<Vec<KeptTrap>> {
+        traps::recent_traps(&self.db, target, count)
+    }
+
+    fn trim_traps(&self, per_target: u32, now_ms: u64) -> io::Result<u64> {
+        traps::trim_traps(&self.db, (per_target, self.traps_at_most), now_ms)
     }
 }
 

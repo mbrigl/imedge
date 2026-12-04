@@ -15,6 +15,7 @@ pub mod recorded_walk;
 pub mod scenario;
 mod schedule;
 pub mod stream;
+pub mod trap;
 
 pub use context::SnmpContext;
 pub use name::uuid_v5;
@@ -30,3 +31,4 @@ pub use scenario::{
 };
 pub use schedule::{Schedule, Spread};
 pub use stream::{BadPosition, Change, ChangeAction, RecordUpdate, StreamPosition};
+pub use trap::{KeptTrap, Trap, TrapBinding, TrapKind, TrapVersion};
