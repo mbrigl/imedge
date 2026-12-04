@@ -10,6 +10,11 @@
 //! The store writes the targets, the credentials, and the lifecycles and environments; it seals
 //! each secret of a credential before it writes it (SEC-hub-credential-key-in-file), and a read
 //! of a credential reads none of its secrets.
+//!
+//! It writes the places, racks, and devices too, each of its tenant: the placement of a rack in a
+//! facility and of a device in a rack in a table beside the object's own, one row at most, and
+//! the map drawing of a facility in the table of drawings by the SHA-1 of its text, which the
+//! store keeps while a facility names it.
 
 use std::collections::BTreeMap;
 
@@ -21,6 +26,10 @@ use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
 use crate::seal::{CredentialKey, SEALED};
+
+mod places;
+
+use places::place_kind;
 
 /// A new random UUID of version 4, in SQL, so that a statement makes its own.
 pub(crate) const NEW_UUID: &str = "lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' \
@@ -34,13 +43,51 @@ struct Kind {
     select: &'static str,
     /// The column of each field a list filters by.
     columns: &'static [(&'static str, &'static str)],
-    row: fn(&SqliteRow) -> Result<Stored, sqlx::Error>,
+    row: Reader,
     /// The order of a list, as SQL.
     order: &'static str,
     table: &'static str,
     /// The column of each field the store writes; none for a kind it does not write.
     writes: &'static [(&'static str, &'static str)],
     defaults: &'static [(&'static str, &'static str)],
+    /// The table beside the kind's own that holds some of its fields, if any.
+    part: Option<Part>,
+    /// The text field whose value the table of drawings keeps, while the column `writes` names
+    /// for it holds its checksum.
+    drawing: Option<&'static str>,
+}
+
+/// How the store reads an object from a row of its query.
+#[derive(Clone, Copy)]
+enum Reader {
+    /// A function of the kind's own.
+    Custom(fn(&SqliteRow) -> Result<Stored, sqlx::Error>),
+    /// An object of its tenant: its identifier and its tenant in the first two columns, then the
+    /// fields in this order, each null where its column is.
+    Own(&'static [(&'static str, Column)]),
+}
+
+/// The type of a column, as the store reads it into a field.
+#[derive(Clone, Copy)]
+enum Column {
+    Text,
+    Integer,
+    Real,
+    Uuid,
+}
+
+/// A table beside a kind's own that holds the placement of an object in a container, one row at
+/// most per object, deleted with the object.
+struct Part {
+    table: &'static str,
+    /// The column that names the object.
+    key: &'static str,
+    /// The field that names the container: where it is null, the object has no row.
+    present: &'static str,
+    /// The column of each field the table holds, with its type.
+    columns: &'static [(&'static str, &'static str, Column)],
+    /// Whether the row carries the tenant of the object.
+    tenant: bool,
 }
 
 fn kind(name: &str) -> Option<Kind> {
@@ -48,17 +95,19 @@ fn kind(name: &str) -> Option<Kind> {
         "node" => Kind {
             select: "SELECT uuid, tenant_uuid, name FROM nodes WHERE 1 = 1",
             columns: &[("name", "name")],
-            row: node,
+            row: Reader::Custom(node),
             order: BY_IDENTIFIER,
             table: "nodes",
             writes: &[],
             defaults: &[],
+            part: None,
+            drawing: None,
         },
         "target" => Kind {
             select: "SELECT uuid, tenant_uuid, address, port, label, node_uuid, credential_uuid, \
                      lifecycle_uuid, environment_uuid FROM targets WHERE 1 = 1",
             columns: TARGET_COLUMNS,
-            row: target,
+            row: Reader::Custom(target),
             order: BY_IDENTIFIER,
             table: "targets",
             writes: &[
@@ -71,13 +120,15 @@ fn kind(name: &str) -> Option<Kind> {
                 ("environment", "environment_uuid"),
             ],
             defaults: &[],
+            part: None,
+            drawing: None,
         },
         "credential" => Kind {
             select: "SELECT uuid, tenant_uuid, name, snmp_version, security_level, user_name, \
                      auth_protocol, priv_protocol, community IS NOT NULL, auth_key IS NOT NULL, \
                      priv_key IS NOT NULL FROM credentials WHERE 1 = 1",
             columns: &[("name", "name"), ("snmp-version", "snmp_version")],
-            row: credential,
+            row: Reader::Custom(credential),
             order: BY_IDENTIFIER,
             table: "credentials",
             writes: &[
@@ -92,39 +143,11 @@ fn kind(name: &str) -> Option<Kind> {
                 ("priv-key", "priv_key"),
             ],
             defaults: &[],
+            part: None,
+            drawing: None,
         },
-        "lifecycle" => Kind {
-            select: "SELECT uuid, tenant_uuid, shared, name, enabled, alarming, monitoring, \
-                     discovery FROM lifecycles WHERE 1 = 1",
-            columns: &[("name", "name")],
-            row: lifecycle,
-            order: BY_IDENTIFIER,
-            table: "lifecycles",
-            writes: &[
-                ("name", "name"),
-                ("enabled", "enabled"),
-                ("alarming", "alarming"),
-                ("monitoring", "monitoring"),
-                ("discovery", "discovery"),
-            ],
-            defaults: &[
-                ("configurable", "1"),
-                ("enabled", "1"),
-                ("alarming", "0"),
-                ("monitoring", "0"),
-                ("discovery", "0"),
-            ],
-        },
-        "environment" => Kind {
-            select: "SELECT uuid, tenant_uuid, shared, name, enabled FROM environments \
-                     WHERE 1 = 1",
-            columns: &[("name", "name")],
-            row: environment,
-            order: BY_IDENTIFIER,
-            table: "environments",
-            writes: &[("name", "name"), ("enabled", "enabled")],
-            defaults: &[("configurable", "1"), ("enabled", "1")],
-        },
+        "lifecycle" => lifecycle_kind(),
+        "environment" => environment_kind(),
         "inventory-record" => Kind {
             select: "SELECT uuid, target_uuid, node_uuid, record_type, record_key, fields, \
                      tenant_recorded FROM inventory_records WHERE uuid IS NOT NULL",
@@ -133,16 +156,62 @@ fn kind(name: &str) -> Option<Kind> {
                 ("node", "node_uuid"),
                 ("record-type", "record_type"),
             ],
-            row: record,
+            row: Reader::Custom(record),
             order: BY_IDENTIFIER,
             table: "inventory_records",
             writes: &[],
             defaults: &[],
+            part: None,
+            drawing: None,
         },
         OWN_METRIC_FILE => own_metric_file_kind(),
         "trap" => trap_kind(),
-        _ => return None,
+        name => return place_kind(name),
     })
+}
+
+/// The lifecycles, shared or of a tenant.
+fn lifecycle_kind() -> Kind {
+    Kind {
+        select: "SELECT uuid, tenant_uuid, shared, name, enabled, alarming, monitoring, \
+                 discovery FROM lifecycles WHERE 1 = 1",
+        columns: &[("name", "name")],
+        row: Reader::Custom(lifecycle),
+        order: BY_IDENTIFIER,
+        table: "lifecycles",
+        writes: &[
+            ("name", "name"),
+            ("enabled", "enabled"),
+            ("alarming", "alarming"),
+            ("monitoring", "monitoring"),
+            ("discovery", "discovery"),
+        ],
+        defaults: &[
+            ("configurable", "1"),
+            ("enabled", "1"),
+            ("alarming", "0"),
+            ("monitoring", "0"),
+            ("discovery", "0"),
+        ],
+        part: None,
+        drawing: None,
+    }
+}
+
+/// The environments, shared or of a tenant.
+fn environment_kind() -> Kind {
+    Kind {
+        select: "SELECT uuid, tenant_uuid, shared, name, enabled FROM environments \
+                 WHERE 1 = 1",
+        columns: &[("name", "name")],
+        row: Reader::Custom(environment),
+        order: BY_IDENTIFIER,
+        table: "environments",
+        writes: &[("name", "name"), ("enabled", "enabled")],
+        defaults: &[("configurable", "1"), ("enabled", "1")],
+        part: None,
+        drawing: None,
+    }
 }
 
 /// The traps the hub read from its edge nodes' trap streams, read only, newest first.
@@ -152,11 +221,13 @@ fn trap_kind() -> Kind {
                  source, snmp_version, trap_kind, trap_oid, uptime, bindings, cut FROM hub_traps \
                  WHERE 1 = 1",
         columns: &[("target", "target_uuid"), ("node", "node_uuid")],
-        row: trap,
+        row: Reader::Custom(trap),
         order: NEWEST_FIRST,
         table: "hub_traps",
         writes: &[],
         defaults: &[],
+        part: None,
+        drawing: None,
     }
 }
 
@@ -229,11 +300,13 @@ fn own_metric_file_kind() -> Kind {
             ("device", "device"),
             ("metric", "metric"),
         ],
-        row: own_metric_file,
+        row: Reader::Custom(own_metric_file),
         order: BY_IDENTIFIER,
         table: "hub_metric_files",
         writes: &[],
         defaults: &[],
+        part: None,
+        drawing: None,
     }
 }
 
@@ -305,7 +378,39 @@ pub(crate) async fn list(
         query = query.bind(value);
     }
     let rows = query.fetch_all(&mut *connection).await?;
-    rows.iter().map(kind.row).collect()
+    rows.iter().map(|row| read(kind.row, row)).collect()
+}
+
+/// The object a row of its kind's query holds.
+fn read(reader: Reader, row: &SqliteRow) -> Result<Stored, sqlx::Error> {
+    let columns = match reader {
+        Reader::Custom(read) => return read(row),
+        Reader::Own(columns) => columns,
+    };
+    let mut fields = BTreeMap::new();
+    for (index, (field, column)) in columns.iter().enumerate() {
+        fields.insert((*field).to_owned(), cell(row, index + 2, *column)?);
+    }
+    Ok(Stored {
+        id: uuid(&row.try_get::<String, _>(0)?)?,
+        owner: tenant(row, 1)?,
+        fields,
+    })
+}
+
+/// The value of the column `index` of a row as a field of the type `column`; null where the
+/// column is.
+fn cell(row: &SqliteRow, index: usize, column: Column) -> Result<Value, sqlx::Error> {
+    Ok(match column {
+        Column::Text => optional_text(row, index)?,
+        Column::Integer => row
+            .try_get::<Option<i64>, _>(index)?
+            .map_or(Value::Null, Value::Integer),
+        Column::Real => row
+            .try_get::<Option<f64>, _>(index)?
+            .map_or(Value::Null, Value::Float),
+        Column::Uuid => reference(row, index)?,
+    })
 }
 
 /// The object `id` of `name`.
@@ -320,7 +425,7 @@ pub(crate) async fn get(
         .bind(id.hyphenated().to_string())
         .fetch_optional(&mut *connection)
         .await?;
-    row.as_ref().map(kind.row).transpose()
+    row.as_ref().map(|row| read(kind.row, row)).transpose()
 }
 
 /// A filter's value as the store compares it.
@@ -452,6 +557,7 @@ fn environment(row: &SqliteRow) -> Result<Stored, sqlx::Error> {
 enum Bound {
     Null,
     Integer(i64),
+    Real(f64),
     Text(String),
     Sealed(Vec<u8>),
 }
@@ -466,9 +572,10 @@ fn bound(key: &CredentialKey, id: Uuid, field: &str, value: &Value) -> Result<Bo
         }
         Value::Boolean(b) => Bound::Integer(i64::from(*b)),
         Value::Integer(i) => Bound::Integer(*i),
+        Value::Float(f) => Bound::Real(*f),
         Value::Text(t) => Bound::Text(t.clone()),
         Value::Uuid(u) => Bound::Text(u.hyphenated().to_string()),
-        Value::Float(_) | Value::Object(_) => {
+        Value::Object(_) => {
             return Err(sqlx::Error::Protocol(format!(
                 "the store writes no such value into {field}"
             )));
@@ -482,6 +589,7 @@ fn bind(query: Query<'_>, value: Bound) -> Query<'_> {
     match value {
         Bound::Null => query.bind(None::<String>),
         Bound::Integer(i) => query.bind(i),
+        Bound::Real(f) => query.bind(f),
         Bound::Text(t) => query.bind(t),
         Bound::Sealed(b) => query.bind(b),
     }
@@ -526,12 +634,14 @@ pub(crate) async fn create(
         )));
     };
     let id = new_uuid()?;
+    let (own, placed) = split(&kind, fields);
+    let own = keep_drawing(connection, &kind, own).await?;
     let mut columns = vec!["uuid", "tenant_uuid"];
     let mut values = vec![
         Bound::Text(id.hyphenated().to_string()),
         tenant.map_or(Bound::Null, |t| Bound::Text(t.hyphenated().to_string())),
     ];
-    for (column, value) in written(&kind, name, key, id, fields)? {
+    for (column, value) in written(&kind, name, key, id, &own)? {
         columns.push(column);
         values.push(value);
     }
@@ -560,6 +670,9 @@ pub(crate) async fn create(
         query = bind(query, value);
     }
     query.execute(&mut *connection).await?;
+    if let Some(part) = &kind.part {
+        place(connection, part, id, tenant, &placed).await?;
+    }
     Ok(id)
 }
 
@@ -573,17 +686,45 @@ pub(crate) async fn update(
 ) -> Result<bool, sqlx::Error> {
     let kind = writable(name)?;
     let text = id.hyphenated().to_string();
-    let assignments = written(&kind, name, key, id, fields)?;
-    if assignments.is_empty() {
-        let found = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT 1 FROM {} WHERE uuid = ?",
-            kind.table
-        )))
-        .bind(&text)
-        .fetch_optional(&mut *connection)
-        .await?;
-        return Ok(found.is_some());
+    // The object's tenant, read first: a write of an object that does not exist keeps nothing,
+    // a drawing neither.
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT tenant_uuid FROM {} WHERE uuid = ?",
+        kind.table
+    )))
+    .bind(&text)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let tenant = row
+        .try_get::<Option<String>, _>(0)?
+        .as_deref()
+        .map(uuid)
+        .transpose()?;
+    let (own, placed) = split(&kind, fields);
+    let own = keep_drawing(connection, &kind, own).await?;
+    let assignments = written(&kind, name, key, id, &own)?;
+    if !assignments.is_empty() && !assign(connection, &kind, &text, assignments).await? {
+        return Ok(false);
     }
+    if let Some(part) = kind.part.as_ref().filter(|_| !placed.is_empty()) {
+        let mut merged = placed_now(connection, part, &text).await?;
+        merged.extend(placed);
+        place(connection, part, id, tenant, &merged).await?;
+    }
+    drop_unnamed_drawings(connection, &kind).await?;
+    Ok(true)
+}
+
+/// Writes `assignments` into the row `text` of the kind's table; false where it does not exist.
+async fn assign(
+    connection: &mut SqliteConnection,
+    kind: &Kind,
+    text: &str,
+    assignments: Vec<(&'static str, Bound)>,
+) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "UPDATE {} SET {} WHERE uuid = ?",
         kind.table,
@@ -599,6 +740,139 @@ pub(crate) async fn update(
     }
     let done = query.bind(text).execute(&mut *connection).await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// The fields of a write apart: those of the kind's own table, and those of its part.
+fn split(kind: &Kind, fields: &Fields) -> (Fields, Fields) {
+    fields.clone().into_iter().partition(|(field, _)| {
+        !kind
+            .part
+            .as_ref()
+            .is_some_and(|p| p.columns.iter().any(|c| c.0 == field))
+    })
+}
+
+/// The fields of the part of the object `text` as stored; empty where it has no row.
+async fn placed_now(
+    connection: &mut SqliteConnection,
+    part: &Part,
+    text: &str,
+) -> Result<Fields, sqlx::Error> {
+    let columns: Vec<&str> = part.columns.iter().map(|c| c.1).collect();
+    let sql = format!(
+        "SELECT {} FROM {} WHERE {} = ?",
+        columns.join(", "),
+        part.table,
+        part.key
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(text)
+        .fetch_optional(&mut *connection)
+        .await?;
+    let mut fields = Fields::new();
+    if let Some(row) = row {
+        for (index, (field, _, column)) in part.columns.iter().enumerate() {
+            fields.insert((*field).to_owned(), cell(&row, index, *column)?);
+        }
+    }
+    Ok(fields)
+}
+
+/// Replaces the row of the part of the object `id` by `fields`: none where the field that names
+/// the container is missing or null; with the object's tenant where the part carries one.
+async fn place(
+    connection: &mut SqliteConnection,
+    part: &Part,
+    id: Uuid,
+    tenant: Option<Uuid>,
+    fields: &Fields,
+) -> Result<(), sqlx::Error> {
+    let text = id.hyphenated().to_string();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {} WHERE {} = ?",
+        part.table, part.key
+    )))
+    .bind(&text)
+    .execute(&mut *connection)
+    .await?;
+    if fields.get(part.present).is_none_or(|v| *v == Value::Null) {
+        return Ok(());
+    }
+    let mut columns = vec![part.key];
+    let mut values = vec![Bound::Text(text)];
+    if part.tenant {
+        columns.push("tenant_uuid");
+        values.push(tenant.map_or(Bound::Null, |t| Bound::Text(t.hyphenated().to_string())));
+    }
+    for (field, column, _) in part.columns {
+        columns.push(column);
+        values.push(match fields.get(*field) {
+            None | Some(Value::Null) => Bound::Null,
+            Some(Value::Integer(i)) => Bound::Integer(*i),
+            Some(Value::Uuid(u)) => Bound::Text(u.hyphenated().to_string()),
+            Some(_) => {
+                return Err(sqlx::Error::Protocol(format!(
+                    "the store writes no such value into {field}"
+                )));
+            }
+        });
+    }
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        part.table,
+        columns.join(", "),
+        vec!["?"; columns.len()].join(", ")
+    );
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for value in values {
+        query = bind(query, value);
+    }
+    query.execute(&mut *connection).await?;
+    Ok(())
+}
+
+/// The fields of a write with the drawing of the kind, where the write names one, kept in the
+/// table of drawings and replaced by its checksum, the SHA-1 of its text in lower-case hex.
+async fn keep_drawing(
+    connection: &mut SqliteConnection,
+    kind: &Kind,
+    mut fields: Fields,
+) -> Result<Fields, sqlx::Error> {
+    let Some(field) = kind.drawing else {
+        return Ok(fields);
+    };
+    if let Some(Value::Text(svg)) = fields.get(field) {
+        use sha1::{Digest, Sha1};
+        let checksum: String = Sha1::digest(svg.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        sqlx::query(
+            "INSERT INTO drawings (checksum, svg) VALUES (?, ?) ON CONFLICT (checksum) DO NOTHING",
+        )
+        .bind(&checksum)
+        .bind(svg)
+        .execute(&mut *connection)
+        .await?;
+        fields.insert(field.to_owned(), Value::Text(checksum));
+    }
+    Ok(fields)
+}
+
+/// Deletes each drawing that no facility names any longer, where the kind keeps drawings.
+async fn drop_unnamed_drawings(
+    connection: &mut SqliteConnection,
+    kind: &Kind,
+) -> Result<(), sqlx::Error> {
+    if kind.drawing.is_some() {
+        sqlx::query(
+            "DELETE FROM drawings WHERE NOT EXISTS \
+             (SELECT 1 FROM facilities WHERE drawing_checksum = drawings.checksum)",
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Deletes the object `id` of `name`; false where it does not exist. A target takes its
@@ -627,6 +901,7 @@ pub(crate) async fn delete(
     .bind(text)
     .execute(&mut *connection)
     .await?;
+    drop_unnamed_drawings(connection, &kind).await?;
     Ok(done.rows_affected() == 1)
 }
 

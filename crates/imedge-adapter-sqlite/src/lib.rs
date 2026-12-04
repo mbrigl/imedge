@@ -116,6 +116,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "hub traps",
         include_str!("migrations/0008_hub_traps.sql"),
     ),
+    (
+        9,
+        "places, racks, and devices",
+        include_str!("migrations/0009_places_racks_and_devices.sql"),
+    ),
 ];
 
 /// The version of the schema the project's migrations bring a database to.
@@ -594,6 +599,10 @@ impl ResourceRepository for Writing<'_> {
 /// environment of a tenant that takes the name of a shared one.
 const SHARED_NAME: &str = "a shared object holds that name";
 
+/// The message with which the trigger of migration 9 refuses a drawing whose checksum another
+/// text holds.
+const DRAWING_TAKEN: &str = "a drawing of another text holds its checksum";
+
 /// The error of a write: a conflict where another object of the tenant or a shared one holds the
 /// name, or other objects still name the object; the store's failure otherwise. A conflict names
 /// no value.
@@ -604,6 +613,9 @@ fn written_error(path: &Path, error: sqlx::Error) -> io::Error {
         }
         if e.message() == SHARED_NAME {
             return conflict(SHARED_NAME);
+        }
+        if e.message() == DRAWING_TAKEN {
+            return conflict(DRAWING_TAKEN);
         }
         if e.is_foreign_key_violation() {
             return conflict("other objects still name the object");
@@ -900,20 +912,22 @@ fn migrator() -> Migrator {
     migrator_of(MIGRATIONS)
 }
 
-/// The names that differ only in case within one tenant, which migration 6 makes one name: each
-/// set by its kind, its tenant, and its names.
+/// The names that differ only in case within one tenant, which migrations 6 and 9 make one name:
+/// each set by its kind, its tenant, and its names.
 const CASE_COLLISIONS: &str = "\
     SELECT 'credentials', tenant_uuid, group_concat('\"' || name || '\"', ', ') FROM credentials \
       GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1 \
     UNION ALL SELECT 'lifecycles', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
       FROM lifecycles GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1 \
     UNION ALL SELECT 'environments', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
-      FROM environments GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1";
+      FROM environments GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1 \
+    UNION ALL SELECT 'sites', tenant_uuid, group_concat('\"' || name || '\"', ', ') \
+      FROM sites GROUP BY coalesce(tenant_uuid, ''), lower(name) HAVING count(*) > 1";
 
 /// Brings the database on `connection` up to the project's migrations. A migration that fails
-/// rolls back in its transaction; where names of one tenant differ only in case, which migration
-/// 6 refuses on its unique index, the error names them, so that the operator knows what to
-/// rename.
+/// rolls back in its transaction; where names of one tenant differ only in case, which migrations
+/// 6 and 9 refuse on their unique indexes, the error names them, so that the operator knows what
+/// to rename.
 async fn migrate(connection: &mut sqlx::SqliteConnection) -> Result<(), String> {
     let Err(error) = migrator().run(&mut *connection).await else {
         return Ok(());
@@ -941,8 +955,9 @@ async fn migrate(connection: &mut sqlx::SqliteConnection) -> Result<(), String> 
         })
         .collect();
     Err(format!(
-        "{error}; names that differ only in case are one name since version 6 of the schema: \
-         {}; rename all but one of each, and start the hub again",
+        "{error}; names that differ only in case are one name since version 6 of the schema, \
+         and those of sites since version 9: {}; rename all but one of each, and start the hub \
+         again",
         named.join("; ")
     ))
 }
@@ -1106,6 +1121,80 @@ mod tests {
                 .await
                 .unwrap();
             migrate(&mut c).await.unwrap();
+        });
+    }
+
+    // Migration 9 on a database of version 8 keeps every site with its address, lets another
+    // tenant take a name a tenant holds, and refuses a name of one tenant in another case; where
+    // a tenant holds two names that differ only in case, it fails in its transaction, and the
+    // error names them, so that the operator renames one.
+    // Verifies: DAT-central-store-own-schema, API-versioned-rest-management
+    #[test]
+    fn migration_9_makes_site_names_unique_per_tenant_regardless_of_case() {
+        runtime().unwrap().block_on(async {
+            let open = async || {
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .in_memory(true)
+                    .foreign_keys(true)
+                    .connect()
+                    .await
+                    .unwrap()
+            };
+            let sites = "INSERT INTO addresses (uuid, country_code) VALUES ('a1', 'AT'); \
+                 INSERT INTO sites (uuid, tenant_uuid, name, site_type, address_uuid) VALUES \
+                 ('s1', 't1', 'Plant', 'plant', 'a1'), ('s2', NULL, 'Depot', 'plant', NULL)";
+            let mut c = open().await;
+            migrator_of(&MIGRATIONS[..8]).run(&mut c).await.unwrap();
+            sqlx::raw_sql(sites).execute(&mut c).await.unwrap();
+            migrate(&mut c).await.unwrap();
+            let rows: Vec<(String, Option<String>)> =
+                sqlx::query("SELECT name, address_uuid FROM sites ORDER BY uuid")
+                    .fetch_all(&mut c)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r.get(0), r.get(1)))
+                    .collect();
+            assert_eq!(
+                rows,
+                [("Plant".into(), Some("a1".into())), ("Depot".into(), None)]
+            );
+            let insert = |uuid: &str, tenant: &str, name: &str| {
+                format!(
+                    "INSERT INTO sites (uuid, tenant_uuid, name, site_type) \
+                     VALUES ('{uuid}', {tenant}, '{name}', 'plant')"
+                )
+            };
+            for (uuid, tenant) in [("s3", "'t2'"), ("s4", "NULL")] {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(insert(uuid, tenant, "Plant")))
+                    .execute(&mut c)
+                    .await
+                    .unwrap();
+            }
+            let same = sqlx::raw_sql(sqlx::AssertSqlSafe(insert("s5", "'t1'", "PLANT")))
+                .execute(&mut c)
+                .await;
+            assert!(same.is_err(), "a tenant took its own name in another case");
+
+            let mut c = open().await;
+            migrator_of(&MIGRATIONS[..8]).run(&mut c).await.unwrap();
+            sqlx::raw_sql(sites).execute(&mut c).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(insert("s6", "'t1'", "plant")))
+                .execute(&mut c)
+                .await
+                .unwrap();
+            let error = migrate(&mut c).await.unwrap_err();
+            assert!(
+                error.contains("sites \"Plant\", \"plant\" of the tenant t1")
+                    || error.contains("sites \"plant\", \"Plant\" of the tenant t1"),
+                "{error}"
+            );
+            let version: i64 = sqlx::query("SELECT max(version) FROM _sqlx_migrations")
+                .fetch_one(&mut c)
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(version, 8);
         });
     }
 

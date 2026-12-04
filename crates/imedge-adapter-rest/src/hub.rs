@@ -1,8 +1,9 @@
 //! The hub's registry: the resource types the hub serves. The nodes, the inventory records, and
 //! the traps are read-only here: the hub link registers the nodes, the change streams of the nodes
-//! write the inventory, and their trap streams the traps. The targets, the credentials, and the
-//! lifecycles and environments of a tenant are written over REST; the shared lifecycles and
-//! environments only the hub's command writes (API-versioned-rest-management §15).
+//! write the inventory, and their trap streams the traps. The targets, the credentials, the
+//! lifecycles and environments of a tenant, and the places, racks, and devices of `places` are
+//! written over REST; the shared lifecycles and environments only the hub's command writes
+//! (API-versioned-rest-management §15).
 //!
 //! Each type that the configuration source reads declares the distribution hook (§22), as
 //! `imedge_app::resources::CONFIGURATION_READS` lists them.
@@ -12,6 +13,8 @@ use imedge_app::resources::Role;
 use crate::description::{
     Binding, Description, Extension, Field, FieldKind, Operation, Registry, Requirement, Rule,
 };
+
+pub mod places;
 
 /// The longest name of a node, as the hub link takes it.
 const NAME_LENGTH: usize = 255;
@@ -54,7 +57,7 @@ pub const CREDENTIAL_SECRETS: &[&str] = &["community", "auth-key", "priv-key"];
 
 /// The types the hub registers.
 pub fn descriptions() -> Vec<Description> {
-    vec![
+    let mut types = vec![
         node(),
         credential(),
         lifecycle(),
@@ -62,7 +65,9 @@ pub fn descriptions() -> Vec<Description> {
         target(),
         inventory_record(),
         trap(),
-    ]
+    ];
+    types.extend(places::descriptions());
+    types
 }
 
 fn read_only() -> Vec<Operation> {

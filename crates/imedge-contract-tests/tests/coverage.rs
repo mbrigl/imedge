@@ -255,6 +255,13 @@ fn table_problems(
             if row.never.as_deref().is_none_or(str::is_empty) {
                 problem("the module never reaches it, and the row names no reason".into());
             }
+            // A table the module never reaches may still map to a type or a field the interface
+            // serves, whose binding must fit it as any other's.
+            if let Some(owner) = row.kind.as_deref().or(row.field_of.as_deref()) {
+                found.extend(binding_problems(
+                    row, owner, columns, rows, registry, schema,
+                ));
+            }
             return found;
         }
         other => {
@@ -341,6 +348,11 @@ fn binding_problems(
         if binding == "shared" {
             problem(format!(
                 "it maps to a field of {owner}, which is bound to no tenant"
+            ));
+        } else if has_tenant && binding != "own" {
+            problem(format!(
+                "with a tenant column, it maps to a field of {owner}, which is not bound to its \
+                 own tenant"
             ));
         }
         let linked = row.link_column.as_deref().and_then(|l| l.split_once('.'));
@@ -677,6 +689,75 @@ fn a_field_of_a_type_bound_to_a_tenant_needs_a_linking_column() {
     breaks(
         |_, c| row(c, "rrd_archive").binding = Some("shared".into()),
         "rrd_archive: it maps to a field of rrd-file, which is bound to no tenant",
+    );
+}
+
+/// The tables of the area *Places, racks, devices* of the central schema.
+const PLACES: [&str; 11] = [
+    "inventory_address",
+    "inventory_site",
+    "inventory_facility",
+    "inventory_raw_svg",
+    "inventory_vendor",
+    "inventory_rack_model",
+    "inventory_rack",
+    "inventory_facility_rack_map",
+    "inventory_device_model",
+    "inventory_device",
+    "inventory_rack_device_map",
+];
+
+// Criterion 9 of ticket 23 of the hub: no row of the area places, racks, devices waits for a
+// ticket; each table maps to a registered type bound to its own tenant, or to a field of one with
+// its linking column, and each type offers its writes; a binding that does not fit the tenant
+// column fails, for a table the module never reaches too, and for one that maps to a field.
+// Verifies: API-versioned-rest-management
+#[test]
+fn the_places_racks_and_devices_map_to_types_bound_to_their_own_tenant() {
+    let (extract, coverage) = data();
+    let registry = registered();
+    for table in PLACES {
+        let r = coverage.table.iter().find(|r| r.table == table).unwrap();
+        assert_eq!(r.ticket, None, "{table}");
+        assert!(r.gap.is_none() && r.special.is_none(), "{table}");
+        let owner = r.kind.as_deref().or(r.field_of.as_deref()).unwrap();
+        let (binding, operations) = &registry[owner];
+        assert_eq!(binding, "own", "{table}");
+        assert!(
+            WRITES.iter().all(|w| operations.iter().any(|o| o == w)),
+            "{table}"
+        );
+        assert_eq!(r.field_of.is_some(), r.link_column.is_some(), "{table}");
+    }
+    let found = check(&extract, &coverage);
+    assert!(
+        !found
+            .iter()
+            .any(|p| PLACES.iter().any(|t| p.starts_with(&format!("{t}:")))),
+        "{found:?}"
+    );
+    breaks(
+        |_, c| {
+            let r = row(c, "inventory_rack");
+            r.binding = Some("parent".into());
+            r.parent_column = Some("rack_model_uuid".into());
+        },
+        "inventory_rack: the binding parent does not fit a table with a tenant column",
+    );
+    breaks(
+        |_, c| row(c, "inventory_rack_model").operations = vec!["list".into(), "get".into()],
+        "inventory_rack_model: the type rack-model is registered as own",
+    );
+    breaks(
+        |_, c| row(c, "inventory_facility_rack_map").binding = Some("parent".into()),
+        "inventory_facility_rack_map: with a tenant column, it maps to a field of rack",
+    );
+    breaks(
+        |_, c| {
+            row(c, "inventory_rack_device_map").link_column =
+                Some("inventory_rack.rack_uuid".into())
+        },
+        "inventory_rack_device_map: its linking column leads to inventory_rack, no table of device",
     );
 }
 

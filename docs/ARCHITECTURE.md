@@ -918,16 +918,23 @@ golden path and the test pattern an agent copies from are named here.
   each node's trap stream up to which the hub kept and forwarded every trap, which only rises;
   `traps.rs` implements the port `HubTrapStore` over them. It keeps a trap only where the hub
   knows its target with the node's tenant, and then drops of each target the oldest past 1,000
-  and every trap received more than 72 hours before, the edge's default bounds. A test reads the
-  schema description and holds
-  the map. `resources.rs` offers the port `ResourceRepository` of the REST interface: the nodes, the
+  and every trap received more than 72 hours before, the edge's default bounds. Migration 9 makes
+  the sites anew, so that the name of a site is unique among the sites of its tenant regardless of
+  ASCII case, as the names of credentials are, and allows one placement of a rack in a facility
+  and one of a device in a rack. A test reads the schema description and holds the map.
+  `resources.rs` offers the port `ResourceRepository` of the REST interface: the nodes, the
   targets, the credentials with only whether each secret is set, the lifecycles and environments,
   shared or of a tenant, the inventory records by kind, and the written files of the hub's own
   metric stores as the kind `own-metric-file`, each of its recorded tenant or no one's, and the
   traps as the kind `trap`, newest first where the others are listed by identifier, filtered by
   the fields a list names; it writes the targets, the credentials, and the lifecycles and
   environments, and a deleted target takes its inventory records and its traps with it, so a
-  later target of its identifier reaches none. A write runs in one transaction of the writing
+  later target of its identifier reaches none. It reads and writes the places, racks, and devices
+  of a tenant too (`resources/places.rs`), each a row of its own table: the placement of a rack in
+  a facility as a row of `facility_racks`, which carries the rack's tenant, and of a device in a
+  rack as a row of `rack_devices`, each read with its object and replaced by a write that names one
+  of its fields, and the map drawing of a facility once in `drawings` by the SHA-1 of its text,
+  deleted once no facility names it. A write runs in one transaction of the writing
   connection (`write`); a name another object of the tenant or a shared one holds, and a delete
   of an object others still name, are conflicts, which `imedge_app::resources::conflict` marks.
   It also serves the tenants the hub's command manages. `configuration.rs` is the
@@ -990,11 +997,12 @@ golden path and the test pattern an agent copies from are named here.
   that read and write it, its operations, its filters and those a list must name, its validation
   rules, and its extensions
   of [API-versioned-rest-management §21](adr/API-versioned-rest-management.md): write-only
-  fields and the distribution hook. A validation rule is a rule of one field or a requirement
-  across fields: where one field holds one of some texts, others must be set. The registry
-  checks the descriptions as a whole. The generic core (`core.rs`) derives list with filter and
-  paging, get, create, update, and delete from a description, with the role check, the tenant
-  check, and the rules of references of
+  fields and the distribution hook. A field is a text, an integer, a number with a fraction, a
+  flag, an object, or a reference. A validation rule is a rule of one field or a requirement
+  across fields: where one field holds one of some texts, or is set at all, others must be set.
+  The registry checks the descriptions as a whole. The generic core (`core.rs`) derives list with
+  filter and paging, get, create, update, and delete from a description, with the role check, the
+  tenant check, and the rules of references of
   [API-versioned-rest-management §17](adr/API-versioned-rest-management.md), over the port
   `ResourceRepository` of
   `imedge-app::resources`; an object of another tenant, and a reference to one, answer as a
@@ -1015,7 +1023,12 @@ golden path and the test pattern an agent copies from are named here.
   from its edge nodes, read-only, bound through their target, listed newest first and filtered by
   `target` and `node`, where a list must name `target`, so that no list reads the traps of every
   target at once; the nodes, the targets, the credentials, and the lifecycles declare the
-  distribution hook. The tests build a registry of
+  distribution hook. Its module `hub/places.rs` adds the addresses, sites, facilities, vendors,
+  rack and device models, racks, and devices, each bound to its own tenant and written by the role
+  `admin`, none with the hook: a facility holds its map drawing as its field `drawing`, a rack its
+  placement in a facility and a device its placement in a rack as their fields `facility` or
+  `rack`, `units`, and the offsets, which requirements keep whole, and the devices of a rack list
+  by their filter `rack`. The tests build a registry of
   their own, with writable, parent-bound, and shared types, a write-only field, and the hook, and
   run the isolation tests and the tests of the extensions over both registries. The node shows
   the health the hub link reports as its fields `connected`, `version`, `buffers`, and

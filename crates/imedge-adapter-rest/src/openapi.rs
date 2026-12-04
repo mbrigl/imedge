@@ -126,10 +126,14 @@ fn object(d: &Description, read: bool) -> Schema {
     let mut summary = d.summary.to_owned();
     if !read {
         for r in &d.requirements {
+            let is = if r.is.is_empty() {
+                "set".to_owned()
+            } else {
+                r.is.join(" or ")
+            };
             summary.push_str(&format!(
-                "; where {} is {}, a write must leave {} set",
+                "; where {} is {is}, a write must leave {} set",
                 r.when,
-                r.is.join(" or "),
                 r.requires.join(" and ")
             ));
             for (field, allowed) in r.allows {
@@ -193,6 +197,7 @@ fn field_schema(field: &Field) -> Schema {
     schema = match field.kind {
         FieldKind::Text => schema.schema_type(Type::String),
         FieldKind::Integer => schema.schema_type(Type::Integer),
+        FieldKind::Number => schema.schema_type(Type::Number),
         FieldKind::Boolean => schema.schema_type(Type::Boolean),
         FieldKind::Object => schema.schema_type(Type::Object),
         FieldKind::Reference(kind) => schema
@@ -206,6 +211,7 @@ fn field_schema(field: &Field) -> Schema {
     schema = match field.rule {
         Some(Rule::Length(max)) => schema.min_length(Some(1)).max_length(Some(max)),
         Some(Rule::Range(min, max)) => schema.minimum(Some(min as f64)).maximum(Some(max as f64)),
+        Some(Rule::Between(min, max)) => schema.minimum(Some(min)).maximum(Some(max)),
         Some(Rule::OneOf(texts)) => schema.enum_values(Some(texts.iter().copied())),
         // JSON Schema counts characters, of which a text of `max` octets has at most `max`.
         Some(Rule::Octets(_, max)) => schema.max_length(Some(max)),

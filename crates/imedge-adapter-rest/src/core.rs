@@ -505,6 +505,12 @@ fn from_text(name: &str, kind: FieldKind, text: &str) -> Result<Value, Refusal> 
     Ok(match kind {
         FieldKind::Text => Value::Text(text.to_owned()),
         FieldKind::Integer => Value::Integer(text.parse().map_err(|_| wrong())?),
+        FieldKind::Number => Value::Float(
+            text.parse::<f64>()
+                .ok()
+                .filter(|f| f.is_finite())
+                .ok_or_else(wrong)?,
+        ),
         FieldKind::Boolean => Value::Boolean(text.parse().map_err(|_| wrong())?),
         FieldKind::Reference(_) => Value::Uuid(Uuid::parse_str(text).map_err(|_| wrong())?),
         FieldKind::Object => return Err(wrong()),
@@ -530,6 +536,7 @@ fn parse(d: &Description, body: &Json) -> Result<Fields, Refusal> {
             (_, Json::Null) => Value::Null,
             (FieldKind::Text, Json::String(s)) => Value::Text(s.clone()),
             (FieldKind::Integer, Json::Number(n)) => Value::Integer(n.as_i64().ok_or_else(wrong)?),
+            (FieldKind::Number, Json::Number(n)) => Value::Float(n.as_f64().ok_or_else(wrong)?),
             (FieldKind::Boolean, Json::Bool(b)) => Value::Boolean(*b),
             (FieldKind::Reference(_), Json::String(s)) => {
                 Value::Uuid(Uuid::parse_str(s).map_err(|_| wrong())?)
@@ -554,11 +561,17 @@ fn parse(d: &Description, body: &Json) -> Result<Fields, Refusal> {
 /// names the field and the text of the requirement, never a value of the object.
 fn check_requirements(d: &Description, object: &Fields) -> Result<(), Refusal> {
     for requirement in &d.requirements {
-        let Some(Value::Text(value)) = object.get(requirement.when) else {
-            continue;
-        };
-        let Some(is) = requirement.is.iter().find(|is| **is == value.as_str()) else {
-            continue;
+        let is = match object.get(requirement.when) {
+            None | Some(Value::Null) => continue,
+            // A requirement that names no text applies wherever its field is set.
+            Some(_) if requirement.is.is_empty() => "set",
+            Some(Value::Text(value)) => {
+                match requirement.is.iter().find(|is| **is == value.as_str()) {
+                    Some(is) => is,
+                    None => continue,
+                }
+            }
+            Some(_) => continue,
         };
         for field in requirement.requires {
             if object.get(*field).is_none_or(|v| *v == Value::Null) {
@@ -592,6 +605,7 @@ pub(crate) fn keeps(rule: Rule, value: &Value) -> bool {
         (Rule::OneOf(texts), Value::Text(t)) => texts.contains(&t.as_str()),
         (Rule::Address, Value::Text(t)) => t.parse::<std::net::IpAddr>().is_ok(),
         (Rule::Octets(min, max), Value::Text(t)) => (min..=max).contains(&t.len()),
+        (Rule::Between(min, max), Value::Float(f)) => (min..=max).contains(f),
         _ => false,
     }
 }

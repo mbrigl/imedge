@@ -143,61 +143,97 @@ table = "inventory_address"
 module = "read"
 type = "address"
 binding = "own"
-operations = []
-ticket = "docs/plan/hub/23-rest-places-racks-and-devices.md"
+operations = ["list", "get", "create", "update", "delete"]
+note = "its point of location as the fields longitude and latitude"
 
 [[table]]
 table = "inventory_site"
 module = "read"
 type = "site"
 binding = "own"
-operations = []
-ticket = "docs/plan/hub/23-rest-places-racks-and-devices.md"
+operations = ["list", "get", "create", "update", "delete"]
+note = "its name unique among the sites of its tenant regardless of case, by the maintainer's decisions 31 and 32"
 
 [[table]]
 table = "inventory_facility"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+type = "facility"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
 
 [[table]]
 table = "inventory_raw_svg"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+field_of = "facility"
+link_column = "inventory_facility.map_svg_checksum"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
+note = "the facility's field drawing; the store keeps each drawing once by its checksum, the SHA-1 of its text as lower-case hex where the PHP hub keeps its 20 raw bytes, while a facility names it, and refuses a drawing whose checksum another text holds; the import (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) writes the checksum as hex"
 
 [[table]]
 table = "inventory_vendor"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+type = "vendor"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
 
 [[table]]
 table = "inventory_rack_model"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+type = "rack-model"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
+note = "its code that draws it as the field renderer"
 
 [[table]]
 table = "inventory_rack"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+type = "rack"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
+note = "proposed deviation from criterion 2 of ticket 23 of the hub, for the maintainer: a rack's answer does not embed the devices in it, since that needs a derived read-only field, a further extension that API-versioned-rest-management §24 leaves to a revision; a client reads the devices of a rack, each with its placement, by GET /api/v1/devices?rack=<id>"
 
 [[table]]
 table = "inventory_facility_rack_map"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+field_of = "rack"
+link_column = "inventory_facility_rack_map.rack_uuid"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
+note = "the rack's fields facility, units, and offsets, its placement in one facility at most where the PHP hub's key allows several, a proposed deviation the import (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) reports; the row carries the rack's tenant"
 
 [[table]]
 table = "inventory_device_model"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+type = "device-model"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
+note = "its code that draws it as the field renderer"
 
 [[table]]
 table = "inventory_device"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+type = "device"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
 
 [[table]]
 table = "inventory_rack_device_map"
 module = "never"
 never = "no form, table, command, or hook of the module reads or writes it; the inventory dashboard only links to views the module lacks (library/Imedge/Web/Dashboard/WebActions.php)"
+field_of = "device"
+link_column = "inventory_rack_device_map.device_uuid"
+binding = "own"
+operations = ["list", "get", "create", "update", "delete"]
+note = "the device's fields rack, units, and offsets, its placement in one rack at most where the PHP hub's key allows several, a proposed deviation the import (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) reports; the devices of a rack list by the filter rack"
 
 [[table]]
 table = "rrd_archive_set"

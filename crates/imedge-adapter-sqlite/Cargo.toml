@@ -33,6 +33,9 @@ uuid.workspace = true
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11", default-features = false }
+# The checksum of a facility's map drawing, the SHA-1 of its text, as the central schema of the
+# PHP hub keys its drawings; already in the hub's build through imedge-adapter-rrd.
+sha1 = { version = "0.11", default-features = false }
 getrandom = { version = "0.4", default-features = false }
 
 [lints]

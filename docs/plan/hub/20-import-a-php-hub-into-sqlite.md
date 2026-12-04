@@ -52,6 +52,12 @@ maintainer's decision 30 of 2026-12-02. A passphrase of the PHP hub's database l
 octets is reported with its credential, not silently refused: the hub refuses it on every later
 write of that credential.
 
+The SQLite schema of `docs/plan/hub/23-rest-places-racks-and-devices.md` places a rack in one
+facility at most and a device in one rack at most, where the keys of the PHP hub's placement tables
+allow several. The import refuses a second placement of a rack or a device or reports it with its
+table, and writes none of them silently. The PHP hub keeps a drawing's checksum as the 20 raw bytes
+of its SHA-1; the SQLite schema keeps it as lower-case hex text, so the import hex-encodes it.
+
 ## Acceptance criteria
 
 - [ ] Given a MySQL database of a PHP hub, when it is imported, then the SQLite database holds the

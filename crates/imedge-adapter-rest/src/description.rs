@@ -75,6 +75,8 @@ impl Binding {
 pub enum FieldKind {
     Text,
     Integer,
+    /// A number with a fraction, such as a length in inches or a degree of longitude.
+    Number,
     Boolean,
     /// A nested object of names and values.
     Object,
@@ -95,12 +97,15 @@ pub enum Rule {
     Address,
     /// A text of at least the first and at most the second number of octets in UTF-8.
     Octets(usize, usize),
+    /// A number within the bounds, both included.
+    Between(f64, f64),
 }
 
 /// A validation rule across the fields of a resource type (§13): where the field `when` holds one
-/// of the texts `is`, each field of `requires` must be set, and each field of `allows`, where set,
-/// must hold one of its texts. The core checks it against the object as a write leaves it, with a
-/// write-only field set where the object holds a value of it.
+/// of the texts `is`, or, where `is` names none, where `when` is set to any value, each field of
+/// `requires` must be set, and each field of `allows`, where set, must hold one of its texts. The
+/// core checks it against the object as a write leaves it, with a write-only field set where the
+/// object holds a value of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Requirement {
     pub when: &'static str,
