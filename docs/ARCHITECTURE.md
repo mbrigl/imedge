@@ -245,8 +245,10 @@ golden path and the test pattern an agent copies from are named here.
   ([API-hub-node-protocol §9, §10](adr/API-hub-node-protocol.md),
   [API-hub-calls-edge-nodes](adr/API-hub-calls-edge-nodes.md)): `Origin`, the hub itself, the
   local socket, or a token with its tenant and identifier; `Call`, an operation of the node's
-  management port: series and graphs of a metric store, the flush of a file, and the discovery
-  jobs; `Answer` and `CallError`; the node's `HealthReport` and the hub's `NodeHealth`. The port
+  management port: series and graphs of a metric store, the state and the summaries of a file,
+  its flush, forget, and delete, the discovery jobs and the drop of one, a walk of a target, the
+  run and the poll of a scenario on it, and the list of the node's SNMP scenarios (`scenarios`);
+  `Answer` and `CallError`; the node's `HealthReport` and the hub's `NodeHealth`. The port
   `NodeCalls` is the hub's way to its nodes, which the adapter of the hub link implements;
   `WithHealth` lays the health of each node over the objects of `ResourceRepository` as fields of
   the node. `Answering` is the node's side: it holds a token's call to the node's tenant at the
@@ -254,7 +256,15 @@ golden path and the test pattern an agent copies from are named here.
   it does not follow, refuses a read past the bounds of its answer (`Call::bounded`, with
   `SeriesRequest::bounded` and `GraphRequest::bounded` of `management.rs`: no name twice, at most
   `SERIES_VALUES_AT_MOST` values of a series, `GRAPH_DATA_SOURCES_AT_MOST` data sources of a
-  graph), and runs the call on the metric stores and on `Discovery`.
+  graph or of summaries, `WALK_AT_MOST` bindings of a walk, `TRIGGER_DELAY_AT_MOST` seconds before
+  a poll), and runs the call on the metric stores, on `Discovery`, and, where `with_snmp` hands it
+  the node's `SnmpManagement`, on the targets the node polls, each named by its UUID and asked
+  with its own credential. A page of a walk ends before its bindings take
+  `BINDINGS_BYTES_AT_MOST` by `binding_bytes` and says the walk goes on; the run of a scenario
+  answers at most `SCENARIO_AT_MOST` bindings and `BINDINGS_BYTES_AT_MOST` of them, or is refused;
+  a node holds at most `TRIGGERED_AT_MOST` polls before they run. A walk and the run of a scenario
+  change nothing, so a hub the node does not follow may ask them too. A binding travels as the
+  parts of `value_parts`.
   `distribution.rs` is the distribution of configuration to the edge nodes
   ([API-hub-node-protocol §8](adr/API-hub-node-protocol.md)): the port `ConfigurationSource`,
   which reads for one node its tenant, its targets with what their lifecycles enable and their
@@ -797,9 +807,9 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-adapter-hub-link`, on a runtime of its own beside the peer links, which it shares
   nothing with, and hands it the state store, whose change stream the hub reads, and, while the
   node follows that hub, the targets it polls, which the hub's assignment replaces, and
-  `Answering` over its metric stores, its discovery, and the fill of its queue of measurements,
-  which answers the hub's calls and questions for its health. `[node]
-  followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
+  `Answering` over its metric stores, its discovery, the fill of its queue of measurements, and
+  the `SnmpManagement` of its targets, which answers the hub's calls and questions for its
+  health. `[node] followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
   `[mesh.peers]`; without it the node follows the PHP hub while `[mesh.peers]` names one, else the
   Rust hub. `Config::retention` gives the retention of `hub_stream.rs`, which a thread applies
   every 10 minutes. It opens the metric stores under `[metric-stores."<dir>"]`, each
@@ -1084,6 +1094,16 @@ golden path and the test pattern an agent copies from are named here.
   target, the node, the records, and the credential through the core's tenant check before it
   calls the node with the token as the origin, so a refused request calls no node; a node that is
   not linked answers 503, a refusal or a failure of the node 502, and no answer in time 504.
+  The typed actions of `special/actions.rs` follow the same rules and replace the module's calls
+  `rrd.*`, `metricStore.*`, and `snmp.*`: under `/api/v1/metric-files/{id}` the reads `state`
+  and `summaries` and the actions `flush`, `forget`, and `delete`, a file of the hub's own store
+  going to the hub; under `/api/v1/targets/{id}` the read `walk`, the read `scenarios/{scenario}`,
+  and the action `polls`, each on the node that polls the target with the target's credential;
+  `DELETE /api/v1/discovery-jobs/{node}/{job}`; and `GET /api/v1/nodes/{node}/scenarios`. An
+  action that changes a node, and the reads of a file's state and summaries, which the module
+  grants its global admin alone, take the role `admin`. A scenario the program does not have is
+  refused before any call. The drop of a job checks only the node's tenant, so after a move of
+  the node the new tenant can drop the jobs the old tenant started.
   The coverage table of today's module and the extract of its accesses lie in
   `imedge-contract-tests/coverage/`, with their test.
 - **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
@@ -1130,7 +1150,7 @@ golden path and the test pattern an agent copies from are named here.
   `tests/clickhouse.rs` runs the hub as a process against a test double of ClickHouse, and
   `tests/clickhouse_server.rs` against the program `clickhouse`, ignored everywhere, CI included,
   since neither has it. The REST interface then reads
-  that store through `WithOwnStores`, which answers a read of series or graphs that names the hub
+  that store through `WithOwnStores`, which answers a call on a metric store that names the hub
   from the store and passes every other call to the `Links`; `tests/icinga.rs` runs it as a
   process with a spool and a peer on the hub link.
   Where `[rest]` names a `certificate` and a `key`, the interface speaks HTTPS on rustls with

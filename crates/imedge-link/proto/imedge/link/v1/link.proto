@@ -258,6 +258,15 @@ message Call {
     StartDiscovery start_discovery = 8;
     StopDiscovery stop_discovery = 9;
     FlushFile flush_file = 10;
+    ReadFileState read_file_state = 11;
+    ReadSummaries read_summaries = 12;
+    ForgetFile forget_file = 13;
+    DeleteFile delete_file = 14;
+    DropDiscoveryJob drop_discovery_job = 15;
+    Walk walk = 16;
+    RunScenario run_scenario = 17;
+    TriggerScenario trigger_scenario = 18;
+    ListScenarios list_scenarios = 19;
   }
 }
 
@@ -314,6 +323,78 @@ message FlushFile {
   string file = 2;
 }
 
+// The time of the first row of an archive of an RRD file, the time of its last update, and the
+// updates rrdcached holds for it and has not written yet.
+message ReadFileState {
+  bytes store = 1;
+  string file = 2;
+  // The archive by its place in the file, 0 first.
+  uint32 archive = 3;
+}
+
+// The statistics of data sources of an RRD file over a period.
+message ReadSummaries {
+  bytes store = 1;
+  string file = 2;
+  repeated string data_sources = 3;
+  // The period, in seconds since the Unix epoch.
+  sint64 start = 4;
+  sint64 end = 5;
+}
+
+// Drops what rrdcached holds of an RRD file, after it wrote it to the file where `flush`: it
+// changes a metric store.
+message ForgetFile {
+  bytes store = 1;
+  string file = 2;
+  bool flush = 3;
+}
+
+// Removes an RRD file and its record from a metric store: it changes a metric store.
+message DeleteFile {
+  bytes store = 1;
+  string file = 2;
+}
+
+// Stops a discovery job and drops it with its candidates.
+message DropDiscoveryJob {
+  uint32 job = 1;
+}
+
+// Walks the subtree below an object of a target the node polls, which the node asks with the
+// target's own credential.
+message Walk {
+  // The UUID of the target, one the node polls; the node asks it with the target's own
+  // credential, at its own address.
+  bytes target = 1;
+  // The object identifier in dotted numbers.
+  string oid = 2;
+  // The object after which the walk starts; empty for the first page.
+  string after = 3;
+  // The most bindings the answer holds.
+  uint32 limit = 4;
+}
+
+// Asks a target the node polls once for the objects of the request of a scenario.
+message RunScenario {
+  // The UUID of the target, one the node polls.
+  bytes target = 1;
+  // The name of the scenario, such as `system-info`.
+  string scenario = 2;
+}
+
+// Has a scenario poll a target soon, besides its schedule.
+message TriggerScenario {
+  // The UUID of the target.
+  bytes target = 1;
+  string scenario = 2;
+  // The delay before the poll, in seconds.
+  uint32 delay = 3;
+}
+
+// The SNMP scenarios of the node.
+message ListScenarios {}
+
 // The node's answer to a call: the result of the operation, or why the node refused it or the
 // operation failed.
 message Answer {
@@ -334,10 +415,84 @@ message Answer {
     string refused = 9;
     // Why the operation failed.
     string failed = 10;
+    FileState file_state = 11;
+    Summaries summaries = 12;
+    // Whether rrdcached held anything of the file.
+    bool forgotten = 13;
+    Done deleted = 14;
+    // Whether the node held the job; it holds it no longer.
+    bool dropped = 15;
+    Bindings bindings = 16;
+    Done triggered = 17;
+    Scenarios scenarios = 18;
   }
 }
 
 message Done {}
+
+message FileState {
+  // In seconds since the Unix epoch.
+  sint64 first = 1;
+  sint64 last = 2;
+  repeated string pending = 3;
+}
+
+message Summaries {
+  repeated Summary summaries = 1;
+}
+
+// The statistics of a data source, such as `max`, `min`, and `avg`, by name.
+message Summary {
+  string file = 1;
+  string data_source = 2;
+  repeated Statistic statistics = 3;
+}
+
+message Statistic {
+  string name = 1;
+  double value = 2;
+}
+
+message Bindings {
+  repeated Binding bindings = 1;
+  // Whether the walk goes on after the last binding: the page is full, or the node cut it short
+  // to keep the answer within its bound.
+  bool more = 2;
+}
+
+// An object identifier and its value: the name of its type, such as `integer`, `octet-string`, or
+// `counter64`, and its content in the field its type holds.
+message Binding {
+  string oid = 1;
+  string type = 2;
+  sint64 integer = 3;
+  // An unsigned number, or the BER tag of the type `other`.
+  uint64 number = 4;
+  bytes octets = 5;
+  // An object identifier in dotted numbers.
+  string text = 6;
+}
+
+message Scenarios {
+  repeated ScenarioDefinition scenarios = 1;
+}
+
+message ScenarioDefinition {
+  bytes uuid = 1;
+  string name = 2;
+  // How often it polls, in seconds.
+  uint64 interval = 3;
+  // Whether its request walks a table.
+  bool walks = 4;
+  repeated ScenarioProperty properties = 5;
+}
+
+message ScenarioProperty {
+  string name = 1;
+  string oid = 2;
+  // `boolean`, `integer`, `number`, or `text`.
+  string kind = 3;
+}
 
 // The values of a read of series: one column per data source and function, one row per step from
 // `start`; a value that is not known is absent.

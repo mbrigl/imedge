@@ -14,9 +14,10 @@ use imedge_app::calls::{
     Answer, Call, CallError, DiscoveryJob, NodeCalls, NodeHealth, Origin, OriginKind,
 };
 use imedge_app::discovery::Candidate;
-use imedge_app::management::{Column, Series};
+use imedge_app::management::{Column, Series, Summary};
 use imedge_app::ports::{SweepProgress, SweepState};
 use imedge_app::resources::{Fields, Owner, Role, Value};
+use imedge_app::snmp::{SnmpValue, VarBind};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -90,6 +91,39 @@ impl NodeCalls for Recorded {
             Call::StartDiscovery { .. } => Answer::Started(7),
             Call::StopDiscovery { .. } => Answer::Stopped(true),
             Call::Flush { .. } => Answer::Flushed,
+            Call::FileState { archive, .. } => Answer::FileState {
+                first: 1_000 + i64::from(archive),
+                last: 9_600,
+                pending: vec!["9660:1:2".into()],
+            },
+            Call::Summaries { data_sources, .. } => Answer::Summaries(
+                data_sources
+                    .iter()
+                    .map(|ds| Summary {
+                        filename: FILE.into(),
+                        data_source: ds.clone(),
+                        values: vec![("max".into(), 2.5), ("avg".into(), f64::NAN)],
+                    })
+                    .collect(),
+            ),
+            Call::Forget { .. } => Answer::Forgotten(true),
+            Call::Delete { .. } => Answer::Deleted,
+            Call::DropDiscovery { job } => Answer::Dropped(job == 7),
+            Call::Walk { .. } | Call::RunScenario { .. } => Answer::Bindings {
+                more: false,
+                bindings: vec![
+                    VarBind {
+                        oid: "1.3.6.1.2.1.1.5.0".parse().unwrap(),
+                        value: SnmpValue::OctetString(b"switch-01".to_vec()),
+                    },
+                    VarBind {
+                        oid: "1.3.6.1.2.1.2.2.1.6.1".parse().unwrap(),
+                        value: SnmpValue::OctetString(vec![0, 0x1b, 0x21, 0x0a, 0, 1]),
+                    },
+                ],
+            },
+            Call::TriggerScenario { .. } => Answer::Triggered,
+            Call::Scenarios => Answer::Scenarios(imedge_app::calls::scenarios()),
         })
     }
 
@@ -685,7 +719,9 @@ async fn the_special_operations_are_served_on_their_routes_alone() {
         let path = special
             .path
             .replace("{node}", &node.to_string())
-            .replace("{job}", "7");
+            .replace("{id}", &node.to_string())
+            .replace("{job}", "7")
+            .replace("{scenario}", "system-info");
         for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
             let (status, _, body) = world
                 .raw(method, &path, Some(&admin), Some(json!({})))

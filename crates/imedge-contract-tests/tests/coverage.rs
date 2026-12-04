@@ -945,7 +945,7 @@ fn a_row_whose_ticket_is_gone_fails() {
             let call = c
                 .call
                 .iter_mut()
-                .find(|r| r.ticket.is_some() && r.kind_of.is_none() && r.special.is_none())
+                .find(|r| r.kind_of.is_none() && r.special.is_none() && r.accepted.is_none())
                 .unwrap();
             call.ticket = Some("docs/plan/hub/99-gone.md".into());
         },
@@ -1088,4 +1088,140 @@ fn the_rest_adapter_names_no_coverage_table_and_no_icinga_term() {
         }
     }
     assert!(read > 3);
+}
+
+/// Whether the REST adapter offers a route of the special operation `special`.
+fn offered(special: &str) -> bool {
+    imedge_adapter_rest::special::ROUTES
+        .iter()
+        .any(|r| r.operation == special)
+}
+
+// Criteria 1, 2, and 8 of ticket 25 of the hub: each method of the JSON API and each compat call
+// of the recorded extract has a row that names a registered resource type with its operation or
+// filter, a special operation the REST adapter offers, or a gap, accepted or proposed with its
+// reason; the rows of inventory.shipConfig* name the gap the maintainer accepted on 2026-12-01,
+// and the rows of the module's bearer token the class of gaps across tenants accepted then;
+// the reads of a metric store and the drop of a discovery job that ticket 09 left name the calls
+// to edge nodes; and no row of the table names a ticket of this plan.
+// Verifies: API-versioned-rest-management
+#[test]
+fn the_json_api_and_the_compat_calls_name_what_serves_them_and_no_ticket() {
+    let (extract, coverage) = data();
+    let registry = registered();
+    let mut checked = 0;
+    for access in extract
+        .access
+        .iter()
+        .filter(|a| a.kind == "json-api" || a.kind == "compat")
+    {
+        let row = coverage
+            .call
+            .iter()
+            .find(|c| c.kind == access.kind && c.name == access.name)
+            .unwrap_or_else(|| panic!("no row of the {} {}", access.kind, access.name));
+        let by_type = row.kind_of.as_ref().is_some_and(|t| {
+            registry.contains_key(t) && (row.operation.is_some() || row.filter.is_some())
+        });
+        let by_special = row.special.as_deref().is_some_and(offered);
+        let by_gap = row.gap.as_deref().is_some_and(|g| !g.is_empty())
+            && (row.accepted.is_some() || row.proposed);
+        assert!(
+            by_type || by_special || by_gap,
+            "the {} {} names no type, special operation, or gap",
+            access.kind,
+            access.name
+        );
+        checked += 1;
+    }
+    assert_eq!(
+        checked, 46,
+        "the 10 methods of the JSON API and the 36 compat calls"
+    );
+    for name in [
+        "inventory.shipConfigForLocalFeatures",
+        "inventory.shipConfigForConnectedPeers",
+    ] {
+        let row = coverage.call.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(row.accepted.as_deref(), Some("2026-12-01"), "{name}");
+        assert!(
+            row.gap
+                .as_deref()
+                .is_some_and(|g| g.contains("distribution")),
+            "{name}"
+        );
+    }
+    // The module's bearer token reaches every tenant: a gap of the class accepted on 2026-12-01.
+    for name in ["checkBearerToken", "getTokenPermissions"] {
+        let row = coverage.call.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(row.accepted.as_deref(), Some("2026-12-01"), "{name}");
+        assert!(!row.proposed, "{name}");
+        assert!(
+            row.gap
+                .as_deref()
+                .is_some_and(|g| g.contains("a gap across tenants of the class")),
+            "{name}"
+        );
+    }
+    for name in [
+        "rrd.pending",
+        "rrd.first",
+        "rrd.last",
+        "rrd.calculate",
+        "snmp.deleteDiscoveryJobResults",
+    ] {
+        let row = coverage.call.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(row.special.as_deref(), Some("node-calls"), "{name}");
+        assert!(row.gap.is_none(), "{name}");
+    }
+    let plan = "docs/plan/hub/";
+    let named = |ticket: &Option<String>| ticket.as_deref().is_some_and(|t| t.starts_with(plan));
+    for row in &coverage.table {
+        assert!(!named(&row.ticket), "the table {}", row.table);
+    }
+    for row in &coverage.call {
+        assert!(!named(&row.ticket), "the {} {}", row.kind, row.name);
+    }
+    for row in &coverage.special {
+        assert!(!named(&row.ticket), "the special operation {}", row.name);
+    }
+}
+
+// Criterion 7 of ticket 25 of the hub: the generated OpenAPI document, the special operations
+// included, names no method of the compat RPC and no method of the JSON API: neither a whole
+// name, such as snmp.walk, nor a method part that is a PHP name of its own, such as
+// getScenarioDefinitions; the search itself finds each.
+// Verifies: API-versioned-rest-management
+#[test]
+fn the_openapi_document_names_no_method_of_the_compat_rpc_or_the_json_api() {
+    let (extract, _) = data();
+    let names: BTreeSet<String> = extract
+        .access
+        .iter()
+        .filter(|a| (a.kind == "compat" || a.kind == "json-api") && a.name != "*")
+        .flat_map(|a| {
+            let method = a.name.rsplit('.').next().unwrap_or_default();
+            let own = method.chars().any(|c| c.is_ascii_uppercase());
+            [Some(a.name.clone()), own.then(|| method.to_owned())]
+        })
+        .flatten()
+        .map(|n| n.to_ascii_lowercase())
+        .collect();
+    let found = |text: &str| -> Vec<String> {
+        let lower = text.to_ascii_lowercase();
+        names
+            .iter()
+            .filter(|n| lower.contains(n.as_str()))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(
+        found("calls snmp.walk and getScenarioDefinitions"),
+        ["getscenariodefinitions", "snmp.walk"]
+    );
+    let document =
+        imedge_adapter_rest::openapi::document_with_specials(&imedge_adapter_rest::hub::registry())
+            .to_string();
+    assert!(document.contains("/api/v1/targets/{id}/walk"));
+    assert_eq!(found(&document), Vec::<String>::new());
 }

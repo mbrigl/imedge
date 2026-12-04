@@ -21,7 +21,7 @@ use crate::inventory::Inventory;
 use crate::ports::{PollCollector, SnmpPort, StateStore};
 use crate::snmp::SnmpCredential;
 use crate::snmp_collect::SnmpPollCollector;
-use crate::snmp_management::SnmpManagement;
+use crate::snmp_management::{SnmpManagement, TRIGGERED_AT_MOST};
 use crate::sync::lock;
 use crate::targets::{KnownTarget, KnownTargets, Plans, Polled, ScenarioChoice};
 
@@ -79,7 +79,12 @@ impl SnmpTargets {
                 Arc::clone(&port),
                 Box::new(move |scenario, target, delay| {
                     let due = Instant::now() + delay;
-                    lock(&queue).push((scenario, target, due));
+                    let mut queue = lock(&queue);
+                    if queue.len() >= TRIGGERED_AT_MOST {
+                        return false;
+                    }
+                    queue.push((scenario, target, due));
+                    true
                 }),
             )
             .with_quirks(Box::new(move |target| {
@@ -728,6 +733,53 @@ mod tests {
             .collect();
         assert_eq!(contexts, HashSet::from([String::new(), "vrf-red".into()]));
         assert!(lock(&targets.triggered).is_empty());
+    }
+
+    // The review of ticket 25 of the hub: the node holds at most TRIGGERED_AT_MOST triggered
+    // polls before they run and refuses one beyond with why, so that no client grows its memory
+    // without bound; once the polls ran, it takes polls again.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn the_node_refuses_a_triggered_poll_beyond_those_it_holds() {
+        let port = Devices::new(devices());
+        let store = Arc::new(MemoryStore::default());
+        let (targets, inventory) = targets(&port, &store);
+        let v3 = SnmpCredential::v3("monitor", Security::NoAuthNoPriv).unwrap();
+        targets.known.set_credentials(vec![credential(v3)]);
+        targets
+            .known
+            .set_targets(vec![target(UPS, "192.0.2.1:161")])
+            .unwrap();
+        let scenario = Scenario::defined("system-info").unwrap();
+        for _ in 0..TRIGGERED_AT_MOST {
+            targets
+                .management
+                .trigger(scenario.clone(), UPS, Duration::ZERO)
+                .unwrap();
+        }
+        let refused = targets
+            .management
+            .trigger(scenario.clone(), UPS, Duration::ZERO)
+            .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "the node holds {TRIGGERED_AT_MOST} triggered polls already; poll again once \
+                 they ran"
+            )
+        );
+        assert_eq!(lock(&targets.triggered).len(), TRIGGERED_AT_MOST);
+        let collection = Collection {
+            store: &Nothing,
+            sink: &Nothing,
+            inventory: &*inventory,
+        };
+        thread::scope(|s| targets.run_triggered(s, &collection));
+        assert!(lock(&targets.triggered).is_empty(), "the due polls ran");
+        targets
+            .management
+            .trigger(scenario, UPS, Duration::ZERO)
+            .unwrap();
     }
 
     // Revision 2026-11-26, ticket 07: the loop runs `changed` before the first targets are

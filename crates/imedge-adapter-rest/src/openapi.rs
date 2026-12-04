@@ -63,10 +63,10 @@ fn built(registry: &Registry, specials: bool) -> serde_json::Value {
     );
     if specials {
         for special in special::ROUTES {
-            let method = if special.method == "POST" {
-                HttpMethod::Post
-            } else {
-                HttpMethod::Get
+            let method = match special.method {
+                "POST" => HttpMethod::Post,
+                "DELETE" => HttpMethod::Delete,
+                _ => HttpMethod::Get,
             };
             paths = paths.path(
                 special.path,

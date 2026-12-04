@@ -17,7 +17,7 @@ use serde_json::{Value as Json, json};
 
 use crate::core::{Core, Refusal};
 use crate::description::{Description, Operation};
-use crate::special::{self, Reply};
+use crate::special::{self, Reply, actions};
 
 /// The prefix of every route; a breaking change raises its version (§7).
 pub const PREFIX: &str = "/api/v1";
@@ -94,7 +94,7 @@ pub fn router(core: Core, tokens: Arc<dyn TokenAuthority>) -> Router {
     });
     let mut router = Router::new().route(DOCUMENT, get(document_handler));
     if specials {
-        router = special_routes(router);
+        router = action_routes(special_routes(router));
     }
     for d in types {
         let mut collection: Option<MethodRouter<Arc<Shared>>> = None;
@@ -196,6 +196,18 @@ fn special_routes(router: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
                 |s: State<Arc<Shared>>, h: HeaderMap, Path(p): Path<(String, String)>| {
                     of_job(s, h, p, special::job)
                 },
+            )
+            .delete(
+                |s: State<Arc<Shared>>, h: HeaderMap, Path((n, j)): Path<(String, String)>| {
+                    acted(
+                        s,
+                        h,
+                        vec![n, j],
+                        Vec::new(),
+                        String::new(),
+                        actions::drop_job,
+                    )
+                },
             ),
         )
         .route(
@@ -206,6 +218,90 @@ fn special_routes(router: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
                 },
             ),
         )
+}
+
+/// The routes of the typed actions on one object of [`special::actions`] on `router`.
+fn action_routes(router: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
+    let read = |operation: Acting| {
+        get(
+            move |s: State<Arc<Shared>>,
+                  h: HeaderMap,
+                  Path(id): Path<String>,
+                  Query(q): Query<Vec<(String, String)>>| {
+                acted(s, h, vec![id], q, String::new(), operation)
+            },
+        )
+    };
+    let write = |operation: Acting| {
+        post(
+            move |s: State<Arc<Shared>>, h: HeaderMap, Path(id): Path<String>, b: String| {
+                acted(s, h, vec![id], Vec::new(), b, operation)
+            },
+        )
+    };
+    router
+        .route("/api/v1/metric-files/{id}/state", read(actions::file_state))
+        .route(
+            "/api/v1/metric-files/{id}/summaries",
+            read(actions::summaries),
+        )
+        .route("/api/v1/metric-files/{id}/flush", write(actions::flush))
+        .route("/api/v1/metric-files/{id}/forget", write(actions::forget))
+        .route(
+            "/api/v1/metric-files/{id}/delete",
+            write(actions::delete_file),
+        )
+        .route("/api/v1/targets/{id}/walk", read(actions::walk))
+        .route(
+            "/api/v1/targets/{id}/scenarios/{scenario}",
+            get(
+                |s: State<Arc<Shared>>,
+                 h: HeaderMap,
+                 Path((id, scenario)): Path<(String, String)>,
+                 Query(q): Query<Vec<(String, String)>>| {
+                    acted(
+                        s,
+                        h,
+                        vec![id, scenario],
+                        q,
+                        String::new(),
+                        actions::run_scenario,
+                    )
+                },
+            ),
+        )
+        .route("/api/v1/targets/{id}/polls", write(actions::poll))
+        .route("/api/v1/nodes/{node}/scenarios", read(actions::scenarios))
+}
+
+/// A typed action on one object: the parts of its path, its query, and its body.
+type Acting = fn(&Core, Grant, &[String], &[(String, String)], &Json) -> Result<Reply, Refusal>;
+
+/// A typed action on one object, over the parts of its path, its query, and its body, which is
+/// JSON or empty.
+async fn acted(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    path: Vec<String>,
+    query: Vec<(String, String)>,
+    body: String,
+    operation: Acting,
+) -> Response {
+    let Some(grant) = grant(&shared, &headers) else {
+        return unauthorised();
+    };
+    let body = if body.trim().is_empty() {
+        Json::Null
+    } else {
+        match serde_json::from_str::<Json>(&body) {
+            Ok(body) => body,
+            Err(_) => return refused(&Refusal::Invalid("the body is no JSON".into())),
+        }
+    };
+    let answer =
+        tokio::task::spawn_blocking(move || operation(&shared.core, grant, &path, &query, &body))
+            .await;
+    replied(answer, StatusCode::OK)
 }
 
 /// A special operation over the query of its request.

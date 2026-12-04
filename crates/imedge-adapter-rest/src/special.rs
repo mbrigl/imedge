@@ -21,6 +21,8 @@ use crate::core::{Core, Refusal};
 use crate::hub::metric_files::METRIC_FILE;
 use crate::hub::{CREDENTIAL, NODE, TARGET};
 
+pub mod actions;
+
 /// The period a read covers where it names none: the last day.
 const DAY: i64 = 86_400;
 
@@ -160,6 +162,8 @@ const GRAPHS: [Parameter; 10] = [
 
 const NODE_IN_PATH: Parameter = ("node", At::Path, true, "The identifier of the node");
 const JOB_IN_PATH: Parameter = ("job", At::Path, true, "The number of the job on its node");
+const FILE_IN_PATH: Parameter = ("id", At::Path, true, "The identifier of the RRD file");
+const TARGET_IN_PATH: Parameter = ("id", At::Path, true, "The identifier of the target");
 
 /// The special operations of the hub.
 pub const ROUTES: &[Special] = &[
@@ -231,6 +235,157 @@ pub const ROUTES: &[Special] = &[
         role: Role::Admin,
         summary: "Stops a running discovery job of a node",
         parameters: &[NODE_IN_PATH, JOB_IN_PATH],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "DELETE",
+        path: "/api/v1/discovery-jobs/{node}/{job}",
+        role: Role::Admin,
+        summary: "Stops a discovery job of a node and drops it with the devices it found",
+        parameters: &[NODE_IN_PATH, JOB_IN_PATH],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "GET",
+        path: "/api/v1/metric-files/{id}/state",
+        role: Role::Admin,
+        summary: "The time of the first row of an archive of an RRD file, the time of its last \
+                  update, and the updates its node holds and has not written yet",
+        parameters: &[
+            FILE_IN_PATH,
+            (
+                "archive",
+                At::Query,
+                false,
+                "The archive by its place in the file, 0 first; 0 by default",
+            ),
+        ],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "GET",
+        path: "/api/v1/metric-files/{id}/summaries",
+        role: Role::Admin,
+        summary: "The maximum, minimum, average, maximum of the averages, and standard deviation \
+                  of each data source of an RRD file over a period",
+        parameters: &[FILE_IN_PATH, SELECTION[4], SELECTION[5], SELECTION[6]],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "POST",
+        path: "/api/v1/metric-files/{id}/flush",
+        role: Role::Admin,
+        summary: "Writes what the node holds of an RRD file to the file",
+        parameters: &[FILE_IN_PATH],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "POST",
+        path: "/api/v1/metric-files/{id}/forget",
+        role: Role::Admin,
+        summary: "Drops what the node holds of an RRD file and has not written",
+        parameters: &[
+            FILE_IN_PATH,
+            (
+                "flush",
+                At::Body,
+                false,
+                "Whether the node writes what it holds to the file first; false by default",
+            ),
+        ],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "POST",
+        path: "/api/v1/metric-files/{id}/delete",
+        role: Role::Admin,
+        summary: "Removes an RRD file and its record from the node's metric store",
+        parameters: &[FILE_IN_PATH],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "GET",
+        path: "/api/v1/targets/{id}/walk",
+        role: Role::Read,
+        summary: "The objects below an object identifier that a target answers its node, a page \
+                  at a time",
+        parameters: &[
+            TARGET_IN_PATH,
+            (
+                "oid",
+                At::Query,
+                true,
+                "The object identifier in dotted numbers, such as 1.3.6.1.2.1.1",
+            ),
+            (
+                "after",
+                At::Query,
+                false,
+                "The object after which the page starts: the next of the page before",
+            ),
+            (
+                "limit",
+                At::Query,
+                false,
+                "The most objects of the page, 1 to 1,000; 1,000 by default",
+            ),
+        ],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "GET",
+        path: "/api/v1/targets/{id}/scenarios/{scenario}",
+        role: Role::Read,
+        summary: "The objects the request of a scenario asks a target for, asked once by its node",
+        parameters: &[
+            TARGET_IN_PATH,
+            (
+                "scenario",
+                At::Path,
+                true,
+                "The name of the scenario, such as system-info",
+            ),
+        ],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "POST",
+        path: "/api/v1/targets/{id}/polls",
+        role: Role::Admin,
+        summary: "Has a scenario poll a target soon, besides its schedule",
+        parameters: &[
+            TARGET_IN_PATH,
+            (
+                "scenario",
+                At::Body,
+                true,
+                "The name of the scenario, such as system-info",
+            ),
+            (
+                "delay",
+                At::Body,
+                false,
+                "The delay before the poll in seconds, 0 to 3,600; 0 by default",
+            ),
+        ],
+        image: false,
+    },
+    Special {
+        operation: NODE_CALLS_OPERATION,
+        method: "GET",
+        path: "/api/v1/nodes/{node}/scenarios",
+        role: Role::Read,
+        summary: "The SNMP scenarios a node runs",
+        parameters: &[NODE_IN_PATH],
         image: false,
     },
 ];

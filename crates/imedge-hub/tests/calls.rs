@@ -23,12 +23,13 @@ use imedge_app::calls::{Answering, Buffer};
 use imedge_app::discovery::{Discovery, PHP_PACING};
 use imedge_app::management::{MetricStoreInfo, MetricStoreManagement, SeriesRequest};
 use imedge_app::ports::{
-    Answered, DiscoveryPort, InventoryRepository, MetricWriter, Pacing, Sweep, SweepAddress,
-    SweepProgress, SweepState,
+    Answered, DiscoveryPort, InventoryRepository, MetricWriter, Pacing, SnmpPort, Sweep,
+    SweepAddress, SweepProgress, SweepState,
 };
-use imedge_app::snmp::{Oid, Secret, SnmpValue, VarBind};
+use imedge_app::snmp::{Oid, Secret, SnmpOperation, SnmpResult, SnmpTarget, SnmpValue, VarBind};
+use imedge_app::snmp_management::SnmpManagement;
 use imedge_app::targets::KnownTargets;
-use imedge_app::{Identities, MetricFileRecords};
+use imedge_app::{Identities, Inventory, MetricFileRecords};
 use imedge_domain::{Measurement, MetricKind, NodeIdentity, Target};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
@@ -529,6 +530,415 @@ async fn a_token_reads_the_measurements_graphs_and_jobs_of_its_node_over_the_hub
         call(&a, "GET", &format!("/api/v1/nodes/{EDGE_A}"), &r, None).1["connected"] == false
     })
     .await;
+    stores.stop();
+    let log = stop(&hub, child);
+    assert!(!log.contains("acme-community-of-the-tests"), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The SNMP agent of the test, the target `192.0.2.11:161`: a get answers each object with a text,
+/// and a walk the objects of the system group after the object it names.
+struct Agent;
+
+impl Agent {
+    fn system() -> Vec<VarBind> {
+        [
+            ("1.3.6.1.2.1.1.1.0", "an edge switch of the tests"),
+            ("1.3.6.1.2.1.1.5.0", "switch-11"),
+            ("1.3.6.1.2.1.2.1.0", "the next group"),
+        ]
+        .into_iter()
+        .map(|(oid, text)| VarBind {
+            oid: oid.parse().unwrap(),
+            value: SnmpValue::OctetString(text.as_bytes().to_vec()),
+        })
+        .collect()
+    }
+}
+
+impl SnmpPort for Agent {
+    fn query(&self, operation: &SnmpOperation, targets: &[SnmpTarget]) -> Vec<SnmpResult> {
+        let answer = match operation {
+            SnmpOperation::Get(oids) => oids
+                .iter()
+                .map(|oid| VarBind {
+                    oid: oid.clone(),
+                    value: SnmpValue::OctetString(b"got".to_vec()),
+                })
+                .collect(),
+            SnmpOperation::GetNext(oids) | SnmpOperation::GetBulk { oids, .. } => {
+                let mut after: Vec<VarBind> = Agent::system()
+                    .into_iter()
+                    .filter(|b| b.oid > oids[0])
+                    .collect();
+                after.push(VarBind {
+                    oid: "1.3.6.1.2.1.99".parse().unwrap(),
+                    value: SnmpValue::EndOfMibView,
+                });
+                after
+            }
+            SnmpOperation::Walk(_) => Vec::new(),
+        };
+        targets.iter().map(|_| Ok(answer.clone())).collect()
+    }
+
+    fn stop(&self) {}
+}
+
+// Criteria 4 and 5 of ticket 25 of the hub, end to end: an edge node of a tenant linked to the
+// hub's program answers over the hub link the typed actions that replace the module's calls
+// snmp.*, rrd.*, and metricStore.*: a token of the tenant walks its target, runs a scenario on it,
+// lists the node's scenarios, and reads the state and the summaries of its RRD file; an admin
+// token has a scenario poll the target, flushes and forgets the file, and drops a discovery job; a
+// token of another tenant is refused as for a missing object, and a token of the role read takes
+// no action that changes the node.
+// Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes, API-versioned-rest-management, G-7
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one walk through the hub, the node, and REST"
+)]
+async fn the_node_answers_the_typed_actions_of_its_tenant_over_the_hub() {
+    if program("rrdtool").is_none() || program("rrdcached").is_none() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must run the calls of the hub"
+        );
+        eprintln!("rrdcached or rrdtool is not installed: this test calls nothing");
+        return;
+    }
+    let mut hub = Hub::new("actions");
+    let address = hub.reserve();
+    let mut config = std::fs::read_to_string(&hub.config).unwrap();
+    config.push_str(&format!("[rest]\nlisten = \"{address}\"\n"));
+    std::fs::write(&hub.config, config).unwrap();
+    let child = hub.start();
+    let acme = ok(&hub, &["tenant", "create", "acme"])[0].clone();
+    let globex = ok(&hub, &["tenant", "create", "globex"])[0].clone();
+    let reader = ok(&hub, &["token", "issue", &acme, "read"])[1].clone();
+    let admin = ok(&hub, &["token", "issue", &acme, "admin"])[1].clone();
+    let other = ok(&hub, &["token", "issue", &globex, "admin"])[1].clone();
+    stop(&hub, child);
+    hub.inventory(|inventory| {
+        inventory
+            .put_node(&NodeIdentity {
+                uuid: EDGE_A,
+                name: "edge-a".into(),
+            })
+            .unwrap();
+    });
+    execute(
+        &hub,
+        &format!("UPDATE nodes SET tenant_uuid = '{acme}' WHERE uuid = '{EDGE_A}'"),
+    );
+    let child = hub.start();
+    let credential = create(
+        &address,
+        "/api/v1/credentials",
+        &admin,
+        json!({"name": "acme-v2c", "snmp-version": "2c", "security-level": "noAuthNoPriv",
+               "community": "acme-community-of-the-tests"}),
+    );
+    let target = create(
+        &address,
+        "/api/v1/targets",
+        &admin,
+        json!({"address": "192.0.2.11", "port": 161, "credential": credential,
+               "lifecycle": BUSINESS, "environment": PRODUCTION, "node": EDGE_A}),
+    );
+
+    // The edge node: its targets, its metric store with the file of the target, its discovery,
+    // and its SNMP targets, asked through the agent of the test.
+    let dir = std::env::temp_dir().join(format!("imedge-actions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = Arc::new(RedbStateStore::open(&dir.join("state.redb")).unwrap());
+    let measured: Target = "192.0.2.11:161".parse().unwrap();
+    let identities = Identities::new(HashMap::from([(measured, target)]));
+    let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()));
+    let stores = Arc::new(metric_store(&dir.join("store")));
+    stores
+        .report_to(&Arc::new(MetricFileRecords::new(
+            state.clone(),
+            identities.clone(),
+        )))
+        .unwrap();
+    let triggered: Arc<Mutex<Vec<String>>> = Arc::default();
+    let polls = triggered.clone();
+    let snmp = SnmpManagement::new(
+        known.clone(),
+        Arc::new(Inventory::new(state.clone(), identities)),
+        Arc::new(Agent),
+        Box::new(move |scenario, polled, delay| {
+            polls.lock().unwrap().push(format!(
+                "{} {} {}",
+                scenario.name,
+                polled.uuid,
+                delay.as_secs()
+            ));
+            true
+        }),
+    );
+    let discovery = Arc::new(Discovery::new(
+        Arc::new(Sweeps::default()),
+        known.clone(),
+        PHP_PACING,
+    ));
+    let answering = Answering::new(
+        "0.9.0".into(),
+        stores.clone(),
+        Some(discovery),
+        Box::new(Vec::new),
+    )
+    .with_snmp(Arc::new(snmp));
+    let mut settings = common::streaming(&hub, EDGE_A, "edge-a", &peer(&hub.ca, EDGE_A), state);
+    settings.assignments = Some(known.clone());
+    settings.answering = Some(Arc::new(answering));
+    let edge = tokio::spawn(keep_linked(settings));
+
+    let files = format!("/api/v1/metric-files?target={target}");
+    let (a, r) = (address.clone(), reader.clone());
+    until("the hub holds the file's record", move || {
+        call(&a, "GET", &files, &r, None).1["total"] == 1
+    })
+    .await;
+    until("the node polls the target", || {
+        known.targets().iter().any(|t| t.uuid == target)
+    })
+    .await;
+    let (a, r) = (address.clone(), reader.clone());
+    let (_, listed) = blocking(move || {
+        call(
+            &a,
+            "GET",
+            &format!("/api/v1/metric-files?target={target}"),
+            &r,
+            None,
+        )
+    })
+    .await;
+    let file = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let filename = listed["items"][0]["filename"].as_str().unwrap().to_owned();
+    stores.flush(STORE, &filename).unwrap();
+
+    // The reads of tokens of the tenant, each answered by the node: those of a file's state by an
+    // admin token, as the module grants them its global admin alone, the others by a read token.
+    let (a, r, m, f) = (address.clone(), reader.clone(), admin.clone(), file.clone());
+    let reads = blocking(move || {
+        [
+            (format!("/api/v1/metric-files/{f}/state"), &m),
+            (
+                format!(
+                    "/api/v1/metric-files/{f}/summaries?start={T}&end={}",
+                    T + 1800
+                ),
+                &m,
+            ),
+            (
+                format!("/api/v1/targets/{target}/walk?oid=1.3.6.1.2.1.1"),
+                &r,
+            ),
+            (
+                format!("/api/v1/targets/{target}/scenarios/system-info"),
+                &r,
+            ),
+            (format!("/api/v1/nodes/{EDGE_A}/scenarios"), &r),
+        ]
+        .map(|(path, token)| call(&a, "GET", &path, token, None))
+    })
+    .await;
+    for (status, body) in &reads {
+        assert_eq!(*status, 200, "{body}");
+    }
+    let last = stores.last(STORE, &filename).unwrap();
+    assert_eq!(reads[0].1["last"], last, "{}", reads[0].1);
+    assert_eq!(
+        reads[1].1["items"][0]["data-source"], "load",
+        "{}",
+        reads[1].1
+    );
+    let hex = |text: &str| -> String { text.bytes().map(|b| format!("{b:02x}")).collect() };
+    assert_eq!(
+        reads[2].1["items"],
+        json!([
+            {"oid": "1.3.6.1.2.1.1.1.0", "type": "octet-string",
+             "value": "an edge switch of the tests", "hex": hex("an edge switch of the tests")},
+            {"oid": "1.3.6.1.2.1.1.5.0", "type": "octet-string", "value": "switch-11",
+             "hex": hex("switch-11")},
+        ]),
+        "{}",
+        reads[2].1
+    );
+    // The node pages a walk: a page of one object, the next after it, and the end.
+    let (a, r) = (address.clone(), reader.clone());
+    let pages = blocking(move || {
+        let root = format!("/api/v1/targets/{target}/walk?oid=1.3.6.1.2.1.1&limit=1");
+        let mut pages = vec![call(&a, "GET", &root, &r, None)];
+        while let Some(next) = pages.last().unwrap().1["next"].as_str().map(str::to_owned) {
+            assert!(pages.len() < 4, "the walk ends: {pages:?}");
+            pages.push(call(&a, "GET", &format!("{root}&after={next}"), &r, None));
+        }
+        pages
+    })
+    .await;
+    let paged: Vec<(u16, Json)> = pages
+        .iter()
+        .map(|(status, page)| (*status, page["items"].clone()))
+        .collect();
+    assert_eq!(
+        paged,
+        [
+            (
+                200,
+                json!([{"oid": "1.3.6.1.2.1.1.1.0", "type": "octet-string",
+                          "value": "an edge switch of the tests",
+                          "hex": hex("an edge switch of the tests")}])
+            ),
+            (
+                200,
+                json!([{"oid": "1.3.6.1.2.1.1.5.0", "type": "octet-string",
+                          "value": "switch-11", "hex": hex("switch-11")}])
+            ),
+            (200, json!([])),
+        ],
+        "{pages:?}"
+    );
+    assert!(
+        !reads[3].1["items"].as_array().unwrap().is_empty(),
+        "{}",
+        reads[3].1
+    );
+    assert!(
+        reads[4].1["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "system-info"),
+        "{}",
+        reads[4].1
+    );
+
+    // The actions of an admin token: a poll, a flush, a forget, and the drop of a job.
+    let (a, m) = (address.clone(), admin.clone());
+    let body = json!({"node": EDGE_A, "credential": credential, "seed": "192.0.2.50"});
+    let (status, started) =
+        blocking(move || call(&a, "POST", "/api/v1/discovery-jobs", &m, Some(body))).await;
+    assert_eq!(status, 201, "{started}");
+    let job = started["job"].as_u64().unwrap();
+
+    // Criterion 5: a token of the role read changes nothing; criterion 4: a token of another
+    // tenant reaches nothing of the tenant's.
+    let (a, r, o, f) = (address.clone(), reader.clone(), other.clone(), file.clone());
+    let refused = blocking(move || {
+        let poll = Some(json!({"scenario": "system-info"}));
+        let job_path = format!("/api/v1/discovery-jobs/{EDGE_A}/{job}");
+        [
+            call(
+                &a,
+                "POST",
+                &format!("/api/v1/targets/{target}/polls"),
+                &r,
+                poll.clone(),
+            )
+            .0,
+            call(&a, "DELETE", &job_path, &r, None).0,
+            call(
+                &a,
+                "POST",
+                &format!("/api/v1/metric-files/{f}/forget"),
+                &r,
+                None,
+            )
+            .0,
+            call(
+                &a,
+                "GET",
+                &format!("/api/v1/targets/{target}/walk?oid=1.3.6"),
+                &o,
+                None,
+            )
+            .0,
+            call(
+                &a,
+                "POST",
+                &format!("/api/v1/targets/{target}/polls"),
+                &o,
+                poll,
+            )
+            .0,
+            call(&a, "DELETE", &job_path, &o, None).0,
+            call(
+                &a,
+                "GET",
+                &format!("/api/v1/metric-files/{f}/state"),
+                &o,
+                None,
+            )
+            .0,
+            call(
+                &a,
+                "GET",
+                &format!("/api/v1/nodes/{EDGE_A}/scenarios"),
+                &o,
+                None,
+            )
+            .0,
+        ]
+    })
+    .await;
+    assert_eq!(refused, [403, 403, 403, 404, 404, 404, 404, 404]);
+    assert!(triggered.lock().unwrap().is_empty(), "no refused poll ran");
+
+    let (a, m, f) = (address.clone(), admin.clone(), file.clone());
+    let acted = blocking(move || {
+        [
+            call(
+                &a,
+                "POST",
+                &format!("/api/v1/targets/{target}/polls"),
+                &m,
+                Some(json!({"scenario": "system-info", "delay": 2})),
+            ),
+            call(
+                &a,
+                "POST",
+                &format!("/api/v1/metric-files/{f}/flush"),
+                &m,
+                None,
+            ),
+            call(
+                &a,
+                "POST",
+                &format!("/api/v1/metric-files/{f}/forget"),
+                &m,
+                Some(json!({"flush": true})),
+            ),
+            call(
+                &a,
+                "DELETE",
+                &format!("/api/v1/discovery-jobs/{EDGE_A}/{job}"),
+                &m,
+                None,
+            ),
+            call(
+                &a,
+                "GET",
+                &format!("/api/v1/discovery-jobs/{EDGE_A}/{job}"),
+                &m,
+                None,
+            ),
+        ]
+    })
+    .await;
+    let statuses: Vec<u16> = acted.iter().map(|(s, _)| *s).collect();
+    assert_eq!(statuses, [200, 200, 200, 200, 404], "{acted:?}");
+    assert_eq!(acted[3].1["dropped"], true);
+    assert_eq!(
+        *triggered.lock().unwrap(),
+        [format!("system-info {target} 2")]
+    );
+
+    edge.abort();
     stores.stop();
     let log = stop(&hub, child);
     assert!(!log.contains("acme-community-of-the-tests"), "{log}");

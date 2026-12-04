@@ -11,7 +11,7 @@ note = "GET /api/v1/measurements and GET /api/v1/graphs: time series and graphs 
 [[special]]
 name = "node-calls"
 writes = true
-note = "typed actions to edge nodes over the hub link that replace snmp.*, discovery jobs (/api/v1/discovery-jobs), and the actions on metric stores"
+note = "typed actions to edge nodes over the hub link that replace snmp.*, discovery jobs (/api/v1/discovery-jobs), the reads of the state and the summaries of an RRD file and its flush, forget, and delete (/api/v1/metric-files/{id}/...), the walk, a scenario, and a poll of a target (/api/v1/targets/{id}/...), and the scenarios of a node (/api/v1/nodes/{id}/scenarios)"
 
 [[table]]
 table = "datanode"
@@ -329,62 +329,62 @@ never = "only the hub writes it; the module reads no row of it"
 [[call]]
 kind = "json-api"
 name = "runForApi"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the REST core's own error responses replace it"
+gap = "turns the exceptions of an endpoint into JSON errors; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the REST core answers each refusal with its own status and error body, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "notForApi"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the router of the REST core answers an unknown route"
+gap = "answers 404 to an API request of a page that is no endpoint, and has no caller; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the router of the REST core answers an unknown route, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "assertApiRequest"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the REST core serves only API requests"
+gap = "refuses a request that is not an API request; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the REST interface serves API requests alone, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "sendJsonError"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the REST core's own error responses"
+gap = "sends a JSON error with the stack trace of the exception; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the REST core's errors name the refusal and never a stack trace, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "utf8Only"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the REST core's own encoding"
+gap = "strips invalid UTF-8 from a message; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the REST core encodes its answers as JSON from Rust strings, which hold valid UTF-8 alone, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "sendJsonResponse"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the REST core's own responses"
+gap = "encodes and sends a JSON body; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the REST core sends the body of each operation, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "sendJsonResponseHeaders"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the REST core's own responses"
+gap = "sends the status and the content type; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the REST core sends them with each answer, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "showApiOnly"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "no counterpart needed"
+gap = "shows a page saying an URL serves API requests alone, and has no caller; a helper of the endpoints of the JSON API (GrafanaController.php, GraphController.php, LookupController.php), which reads and writes no data of its own, so no resource type or special operation answers it: the REST interface shows no pages, and the endpoints it serves have rows of their own"
+proposed = true
 
 [[call]]
 kind = "json-api"
 name = "checkBearerToken"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the hub's tokens of SEC-rest-tokens-per-tenant, managed with imedge-hub token issue|revoke|list"
+gap = "checks the bearer token of a request of the Grafana endpoints; the module's bearer token reaches the data of every tenant, while each token of the hub is bound to one tenant (SEC-rest-tokens-per-tenant, §3), and the REST core checks it on each request, so no resource type or special operation answers it; the operator issues, lists, and revokes tokens with the hub's command imedge-hub token issue|list|revoke over the admin socket (§5); a gap across tenants of the class the maintainer accepted on 2026-12-01 (decisions 5 and 9), since the module's token reaches every tenant (GrafanaController.php:34, RestApiMethods.php:151)"
+accepted = "2026-12-01"
 
 [[call]]
 kind = "json-api"
 name = "getTokenPermissions"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "the hub's tokens of SEC-rest-tokens-per-tenant, managed with imedge-hub token issue|revoke|list"
+gap = "reads the permissions of a bearer token from the module's configuration or its own table of tokens; the module's bearer token reaches the data of every tenant, while each token of the hub is bound to one tenant (SEC-rest-tokens-per-tenant, §3), and the REST core checks it on each request, so no resource type or special operation answers it; the operator issues, lists, and revokes tokens with the hub's command imedge-hub token issue|list|revoke over the admin socket (§5); a gap across tenants of the class the maintainer accepted on 2026-12-01 (decisions 5 and 9), since the module's token reaches every tenant (GrafanaController.php:34, RestApiMethods.php:151)"
+accepted = "2026-12-01"
 
 [[call]]
 kind = "grafana"
@@ -410,14 +410,14 @@ kind = "compat"
 name = "node.getIdentifier"
 type = "node"
 operation = "get"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "GET /api/v1/nodes/{id}: the node's identifier and name, the hub itself among the nodes; proposed deviation, for the maintainer: the node's host name, which the call names fqdn, is no field of the node, since the hub link reports none"
 
 [[call]]
 kind = "compat"
 name = "node.getName"
 type = "node"
 operation = "get"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "GET /api/v1/nodes/{id}: the field name"
 
 [[call]]
 kind = "compat"
@@ -428,32 +428,32 @@ proposed = true
 [[call]]
 kind = "compat"
 name = "node.getFeatures"
-special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+gap = "part of the remote-control view of a node (NodeController.php:240-247), whose run of any method of a node is a proposed gap; it shows the features of the PHP node and whether each runs, which a node of this project does not switch, which the hub link replaces: the hub shows whether a node is linked, its version, its buffers, and its metric stores as fields of the node (GET /api/v1/nodes/{id})"
+proposed = true
 
 [[call]]
 kind = "compat"
 name = "node.getConnections"
-special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+gap = "part of the remote-control view of a node (NodeController.php:240-247), whose run of any method of a node is a proposed gap; it shows the peer connections of the node's mesh, which the hub link replaces: the hub shows whether a node is linked, its version, its buffers, and its metric stores as fields of the node (GET /api/v1/nodes/{id})"
+proposed = true
 
 [[call]]
 kind = "compat"
 name = "node.getSettings"
-special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+gap = "part of the remote-control view of a node (NodeController.php:240-247), whose run of any method of a node is a proposed gap; it shows the node's configuration of the mesh, its listeners and connections, which the hub link replaces: the hub shows whether a node is linked, its version, its buffers, and its metric stores as fields of the node (GET /api/v1/nodes/{id})"
+proposed = true
 
 [[call]]
 kind = "compat"
 name = "node.listListeners"
-special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+gap = "part of the remote-control view of a node (NodeController.php:240-247), whose run of any method of a node is a proposed gap; it shows the listeners of the node's mesh, which the hub link replaces: the hub shows whether a node is linked, its version, its buffers, and its metric stores as fields of the node (GET /api/v1/nodes/{id})"
+proposed = true
 
 [[call]]
 kind = "compat"
 name = "node.getDbStream"
-special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+gap = "the view of a node's change stream entry by entry with its positions (NodeDbStreamTable.php:30); the change stream carries the node's inventory to the hub (API-hub-node-protocol §7), which applies it, and REST serves what it holds as the types inventory-record, metric-file, and trap; a REST read of the raw stream would name its positions, which §2 forbids"
+proposed = true
 
 [[call]]
 kind = "compat"
@@ -465,44 +465,39 @@ note = "the state of a node's metric stores is a field of the node filled from t
 [[call]]
 kind = "compat"
 name = "metricStore.getFilesScheduledForDeletion"
-special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "an action on a metric store of an edge node"
+type = "node"
+operation = "get"
+note = "GET /api/v1/nodes/{id}: the field metric-stores names scheduled-deletions for each store, the count the module shows (MetricsController.php:115); proposed deviation, for the maintainer: the files themselves are not listed, since a store holds the files of every tenant whose targets its node polled"
 
 [[call]]
 kind = "compat"
 name = "metricStore.scheduleForDeletion"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "an action on a metric store of an edge node"
+note = "POST /api/v1/metric-files/{id}/delete for each file, which removes the file and its record from the node's store as the schedule does; proposed deviation, for the maintainer: a client deletes one file a request, since the module's choice of the files, the unreferenced files of a store, crosses tenants (the gap metric-store-unreferenced-files)"
 
 [[call]]
 kind = "compat"
 name = "rrd.pending"
-special = "measurements"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
+special = "node-calls"
+note = "GET /api/v1/metric-files/{id}/state: the field pending; proposed deviation, for the maintainer: served by the special operation of the calls to edge nodes, not by that of measurements, since it reads no time series; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores; the role admin, as the module grants these reads its global admin alone (MeasurementController.php:34)"
 
 [[call]]
 kind = "compat"
 name = "rrd.first"
-special = "measurements"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
+special = "node-calls"
+note = "GET /api/v1/metric-files/{id}/state?archive=<n>: the field first; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores; the role admin, as the module grants these reads its global admin alone (MeasurementController.php:34)"
 
 [[call]]
 kind = "compat"
 name = "rrd.last"
-special = "measurements"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
+special = "node-calls"
+note = "GET /api/v1/metric-files/{id}/state: the field last; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores; the role admin, as the module grants these reads its global admin alone (MeasurementController.php:34)"
 
 [[call]]
 kind = "compat"
 name = "rrd.calculate"
-special = "measurements"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "a read of a metric store of an edge node that the special operation of measurements has no typed action for yet; ticket 25 adds it"
+special = "node-calls"
+note = "GET /api/v1/metric-files/{id}/summaries: max, min, avg, maxavg, and stdev of each data source over a period; proposed deviation, for the maintainer: one file a request, where the module names a list of files, and served by the special operation of the calls to edge nodes; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores; the role admin, as the module grants these reads its global admin alone (MeasurementController.php:34)"
 
 [[call]]
 kind = "compat"
@@ -518,65 +513,62 @@ special = "measurements"
 kind = "compat"
 name = "rrd.flush"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "an action on a metric store of an edge node"
+note = "POST /api/v1/metric-files/{id}/flush: the flush of the file; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores"
 
 [[call]]
 kind = "compat"
 name = "rrd.forget"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "an action on a metric store of an edge node"
+note = "POST /api/v1/metric-files/{id}/forget: the forget of the file; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores"
 
 [[call]]
 kind = "compat"
 name = "rrd.flushAndForget"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "an action on a metric store of an edge node"
+note = "POST /api/v1/metric-files/{id}/forget with {\"flush\": true}: the flush, then the forget of the file; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores"
 
 [[call]]
 kind = "compat"
 name = "rrd.delete"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "an action on a metric store of an edge node"
+note = "POST /api/v1/metric-files/{id}/delete: the removal of the file and its record from the node's store; a typed call to the node that keeps the file, or to the hub for a file of its own metric stores"
 
 [[call]]
 kind = "compat"
 name = "snmp.getScenarioDefinitions"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "GET /api/v1/nodes/{id}/scenarios: the SNMP scenarios the node runs, by the node's own names"
 
 [[call]]
 kind = "compat"
 name = "snmp.getKnownTargetsHealth"
-special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+type = "inventory-record"
+filter = "record-type"
+note = "GET /api/v1/inventory-records?node=<id>&record-type=target_health: the health of each target of a node as the node's change stream reported it"
 
 [[call]]
 kind = "compat"
 name = "snmp.scenario"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "GET /api/v1/targets/{id}/scenarios/{scenario}: the node asks its target once; proposed deviation, for the maintainer: the request names a target, not an address and a credential, since the node asks only a target it polls, at that target's address with the target's own credential, and the scenario by the node's own name, not the PHP node's; a run answers at most 1,000 objects and 1 MiB of them, else the node refuses it and a client walks the target; a token of the role read runs it, as the module's DEVICE_READ does (SnmpController.php:422)"
 
 [[call]]
 kind = "compat"
 name = "snmp.scenarioObject"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "GET /api/v1/targets/{id}/scenarios/{scenario}, as snmp.scenario; the module never sends it (SnmpController.php:442 sets its choice false), and the node answers it as deprecated"
 
 [[call]]
 kind = "compat"
 name = "snmp.triggerScenario"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "POST /api/v1/targets/{id}/polls with {\"scenario\", \"delay\"}: the scenario polls the target after the delay; a node holds at most 256 polls before they run and refuses one beyond"
 
 [[call]]
 kind = "compat"
 name = "snmp.walk"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
+note = "GET /api/v1/targets/{id}/walk?oid=<oid>&after=<oid>&limit=<n>: a page of a walk of a target, at most 1,000 objects and 1 MiB of them, which the node ends early with a next position; proposed deviation, for the maintainer: the request names a target, not an address and a credential, since the node walks only a target it polls, at that target's address with the target's own credential"
 
 [[call]]
 kind = "compat"
@@ -614,8 +606,7 @@ note = "a discovery job on its node"
 kind = "compat"
 name = "snmp.deleteDiscoveryJobResults"
 special = "node-calls"
-ticket = "docs/plan/hub/25-rest-json-api-and-compat-calls-of-the-module.md"
-note = "a discovery job on its node; ticket 25 adds the typed action that drops a job"
+note = "DELETE /api/v1/discovery-jobs/{node}/{job}: stops the job and drops it with the devices it found; a job the node does not hold answers 404"
 
 [[call]]
 kind = "compat"

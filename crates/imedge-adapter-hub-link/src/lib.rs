@@ -916,10 +916,24 @@ fn called(call: imedge_link::v1::Call) -> Result<(Origin, calls::Call), String> 
         tenant: optional_uuid(&origin.tenant).ok_or("the origin names no tenant UUID")?,
         id: origin.id,
     };
+    let operation = operation_of(call.operation.ok_or("the call names no operation")?)?;
+    Ok((origin, operation))
+}
+
+/// The operation of a call in the words of the domain; why the node cannot read it otherwise.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm for each operation of a call, which one match keeps whole"
+)]
+fn operation_of(operation: call::Operation) -> Result<calls::Call, String> {
     let uuid = |bytes: &[u8], what: &str| {
         Uuid::from_slice(bytes).map_err(|_| format!("the call names no {what} UUID"))
     };
-    let operation = match call.operation.ok_or("the call names no operation")? {
+    let oid = |text: &str| -> Result<imedge_app::snmp::Oid, String> {
+        text.parse()
+            .map_err(|e: imedge_app::snmp::BadOid| e.to_string())
+    };
+    Ok(match operation {
         call::Operation::ReadSeries(read) => calls::Call::Series {
             store: uuid(&read.store, "metric store")?,
             request: SeriesRequest {
@@ -954,68 +968,192 @@ fn called(call: imedge_link::v1::Call) -> Result<(Origin, calls::Call), String> 
             store: uuid(&flush.store, "metric store")?,
             file: flush.file,
         },
-    };
-    Ok((origin, operation))
+        call::Operation::ReadFileState(read) => calls::Call::FileState {
+            store: uuid(&read.store, "metric store")?,
+            file: read.file,
+            archive: read.archive,
+        },
+        call::Operation::ReadSummaries(read) => calls::Call::Summaries {
+            store: uuid(&read.store, "metric store")?,
+            file: read.file,
+            data_sources: read.data_sources,
+            start: read.start,
+            end: read.end,
+        },
+        call::Operation::ForgetFile(forget) => calls::Call::Forget {
+            store: uuid(&forget.store, "metric store")?,
+            file: forget.file,
+            flush: forget.flush,
+        },
+        call::Operation::DeleteFile(delete) => calls::Call::Delete {
+            store: uuid(&delete.store, "metric store")?,
+            file: delete.file,
+        },
+        call::Operation::DropDiscoveryJob(drop) => calls::Call::DropDiscovery { job: drop.job },
+        call::Operation::Walk(walk) => calls::Call::Walk {
+            target: uuid(&walk.target, "target")?,
+            oid: oid(&walk.oid)?,
+            after: if walk.after.is_empty() {
+                None
+            } else {
+                Some(oid(&walk.after)?)
+            },
+            limit: walk.limit,
+        },
+        call::Operation::RunScenario(run) => calls::Call::RunScenario {
+            target: uuid(&run.target, "target")?,
+            scenario: run.scenario,
+        },
+        call::Operation::TriggerScenario(trigger) => calls::Call::TriggerScenario {
+            target: uuid(&trigger.target, "target")?,
+            scenario: trigger.scenario,
+            delay: trigger.delay,
+        },
+        call::Operation::ListScenarios(_) => calls::Call::Scenarios,
+    })
 }
 
 /// The result of an answer of the use case.
 fn result_of(answer: Result<calls::Answer, calls::CallError>) -> answer::Result {
-    let job = |job: calls::DiscoveryJob, candidates: Vec<imedge_app::discovery::Candidate>| {
-        imedge_link::v1::DiscoveryJob {
-            job: job.job,
-            state: calls::state_name(job.progress.state).into(),
-            started_ms: job.progress.started_ms.unwrap_or_default(),
-            ended_ms: job.progress.ended_ms.unwrap_or_default(),
-            sent: job.progress.sent,
-            results: u32::try_from(job.results).unwrap_or(u32::MAX),
-            candidates: candidates
-                .into_iter()
-                .map(|c| imedge_link::v1::Candidate {
-                    peer: c.peer,
-                    credential: c.credential.as_bytes().to_vec(),
-                    label: c.label,
-                })
-                .collect(),
-        }
-    };
     match answer {
-        Ok(calls::Answer::Series(series)) => answer::Result::Series(imedge_link::v1::Series {
-            start: series.start,
-            step: series.step,
-            columns: series
-                .columns
-                .into_iter()
-                .map(|c| imedge_link::v1::Column {
-                    data_source: c.data_source,
-                    function: c.function,
-                })
-                .collect(),
-            rows: series
-                .rows
-                .into_iter()
-                .map(|row| imedge_link::v1::Row {
-                    values: row
-                        .into_iter()
-                        .map(|value| imedge_link::v1::OptionalValue { value })
-                        .collect(),
-                })
-                .collect(),
-        }),
-        Ok(calls::Answer::Image(image)) => answer::Result::Image(image),
-        Ok(calls::Answer::DiscoveryJobs(jobs)) => {
-            answer::Result::DiscoveryJobs(imedge_link::v1::DiscoveryJobs {
-                jobs: jobs.into_iter().map(|j| job(j, Vec::new())).collect(),
-            })
-        }
-        Ok(calls::Answer::DiscoveryJob(Some((found, candidates)))) => {
-            answer::Result::DiscoveryJob(job(found, candidates))
-        }
-        Ok(calls::Answer::DiscoveryJob(None)) => answer::Result::Failed(calls::NO_SUCH_JOB.into()),
-        Ok(calls::Answer::Started(job)) => answer::Result::Started(job),
-        Ok(calls::Answer::Stopped(stopped)) => answer::Result::Stopped(stopped),
-        Ok(calls::Answer::Flushed) => answer::Result::Flushed(imedge_link::v1::Done {}),
+        Ok(answer) => answered(answer),
         Err(calls::CallError::Refused(why)) => answer::Result::Refused(why),
         Err(e) => answer::Result::Failed(e.to_string()),
+    }
+}
+
+/// A discovery job of an answer, with the candidates it found where they are asked for.
+fn job_of(
+    job: calls::DiscoveryJob,
+    candidates: Vec<imedge_app::discovery::Candidate>,
+) -> imedge_link::v1::DiscoveryJob {
+    imedge_link::v1::DiscoveryJob {
+        job: job.job,
+        state: calls::state_name(job.progress.state).into(),
+        started_ms: job.progress.started_ms.unwrap_or_default(),
+        ended_ms: job.progress.ended_ms.unwrap_or_default(),
+        sent: job.progress.sent,
+        results: u32::try_from(job.results).unwrap_or(u32::MAX),
+        candidates: candidates
+            .into_iter()
+            .map(|c| imedge_link::v1::Candidate {
+                peer: c.peer,
+                credential: c.credential.as_bytes().to_vec(),
+                label: c.label,
+            })
+            .collect(),
+    }
+}
+
+fn series_of(series: imedge_app::management::Series) -> imedge_link::v1::Series {
+    imedge_link::v1::Series {
+        start: series.start,
+        step: series.step,
+        columns: series
+            .columns
+            .into_iter()
+            .map(|c| imedge_link::v1::Column {
+                data_source: c.data_source,
+                function: c.function,
+            })
+            .collect(),
+        rows: series
+            .rows
+            .into_iter()
+            .map(|row| imedge_link::v1::Row {
+                values: row
+                    .into_iter()
+                    .map(|value| imedge_link::v1::OptionalValue { value })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+fn summaries_of(found: Vec<imedge_app::management::Summary>) -> imedge_link::v1::Summaries {
+    imedge_link::v1::Summaries {
+        summaries: found
+            .into_iter()
+            .map(|s| imedge_link::v1::Summary {
+                file: s.filename,
+                data_source: s.data_source,
+                statistics: s
+                    .values
+                    .into_iter()
+                    .map(|(name, value)| imedge_link::v1::Statistic { name, value })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+fn binding_of(binding: &imedge_app::snmp::VarBind) -> imedge_link::v1::Binding {
+    let parts = calls::value_parts(&binding.value);
+    imedge_link::v1::Binding {
+        oid: binding.oid.to_string(),
+        r#type: parts.kind,
+        integer: parts.integer,
+        number: parts.number,
+        octets: parts.octets,
+        text: parts.text,
+    }
+}
+
+fn scenario_of(found: calls::ScenarioInfo) -> imedge_link::v1::ScenarioDefinition {
+    imedge_link::v1::ScenarioDefinition {
+        uuid: found.uuid.as_bytes().to_vec(),
+        name: found.name,
+        interval: found.interval,
+        walks: found.walks,
+        properties: found
+            .properties
+            .into_iter()
+            .map(|p| imedge_link::v1::ScenarioProperty {
+                name: p.name,
+                oid: p.oid,
+                kind: p.kind,
+            })
+            .collect(),
+    }
+}
+
+/// The result of each answer of the use case.
+fn answered(answer: calls::Answer) -> answer::Result {
+    use imedge_link::v1;
+    match answer {
+        calls::Answer::Series(series) => answer::Result::Series(series_of(series)),
+        calls::Answer::Image(image) => answer::Result::Image(image),
+        calls::Answer::DiscoveryJobs(jobs) => answer::Result::DiscoveryJobs(v1::DiscoveryJobs {
+            jobs: jobs.into_iter().map(|j| job_of(j, Vec::new())).collect(),
+        }),
+        calls::Answer::DiscoveryJob(Some((found, candidates))) => {
+            answer::Result::DiscoveryJob(job_of(found, candidates))
+        }
+        calls::Answer::DiscoveryJob(None) => answer::Result::Failed(calls::NO_SUCH_JOB.into()),
+        calls::Answer::Started(job) => answer::Result::Started(job),
+        calls::Answer::Stopped(stopped) => answer::Result::Stopped(stopped),
+        calls::Answer::Flushed => answer::Result::Flushed(v1::Done {}),
+        calls::Answer::FileState {
+            first,
+            last,
+            pending,
+        } => answer::Result::FileState(v1::FileState {
+            first,
+            last,
+            pending,
+        }),
+        calls::Answer::Summaries(found) => answer::Result::Summaries(summaries_of(found)),
+        calls::Answer::Forgotten(held) => answer::Result::Forgotten(held),
+        calls::Answer::Deleted => answer::Result::Deleted(v1::Done {}),
+        calls::Answer::Dropped(held) => answer::Result::Dropped(held),
+        calls::Answer::Bindings { bindings, more } => answer::Result::Bindings(v1::Bindings {
+            bindings: bindings.iter().map(binding_of).collect(),
+            more,
+        }),
+        calls::Answer::Triggered => answer::Result::Triggered(v1::Done {}),
+        calls::Answer::Scenarios(found) => answer::Result::Scenarios(v1::Scenarios {
+            scenarios: found.into_iter().map(scenario_of).collect(),
+        }),
     }
 }
 
@@ -1508,6 +1646,104 @@ mod tests {
         let ran = run(answering, hub, flush(30_000), true, true, due).await;
         assert!(matches!(ran, answer::Result::Flushed(_)), "{ran:?}");
         assert_eq!(flushes.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    // The review of ticket 25 of the hub: a call whose operation this build does not know, such
+    // as one a later minor version adds, arrives without an operation; the node refuses it and
+    // runs nothing (API-hub-calls-edge-nodes §1).
+    // Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+    #[tokio::test]
+    async fn a_call_of_an_operation_this_build_does_not_know_is_refused_and_runs_nothing() {
+        use prost::Message as _;
+        let flushes = Arc::new(Flushes::default());
+        let answering = Arc::new(Answering::new(
+            "0.1.0".into(),
+            flushes.clone(),
+            None,
+            Box::new(Vec::new),
+        ));
+        let known = imedge_link::v1::Call {
+            id: 1,
+            deadline_ms: 30_000,
+            origin: Some(imedge_link::v1::Origin {
+                kind: i32::from(imedge_link::v1::origin::Kind::Hub),
+                tenant: Vec::new(),
+                id: String::new(),
+            }),
+            operation: None,
+        };
+        let mut bytes = known.encode_to_vec();
+        // Field 99 of Call, length-delimited, holding an empty message: an operation of a later
+        // version.
+        bytes.extend([0x9a, 0x06, 0x00]);
+        let unknown = imedge_link::v1::Call::decode(bytes.as_slice()).unwrap();
+        assert_eq!(unknown.operation, None);
+        let hub = Uuid::from_u128(0x40b);
+        let due = Instant::now() + Duration::from_secs(30);
+        let refused = run(answering.clone(), hub, unknown.clone(), true, true, due).await;
+        assert_eq!(
+            refused,
+            answer::Result::Refused("the call names no operation".into())
+        );
+        let Some(Message::Answer(answered)) = respond(
+            answering,
+            hub,
+            Message::Call(unknown),
+            imedge_link::required_role(&Message::Call(known)) == imedge_link::Required::Peer,
+            false,
+            due,
+        )
+        .await
+        else {
+            panic!("the node answers the call")
+        };
+        assert!(matches!(answered.result, Some(answer::Result::Refused(_))));
+        assert_eq!(flushes.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    // The review of ticket 25 of the hub: bindings within BINDINGS_BYTES_AT_MOST by
+    // binding_bytes encode to an answer within CALL_ANSWER_AT_MOST, whether few and large or
+    // many and small with their largest numbers.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn bindings_within_their_byte_bound_fit_an_answer_of_the_hub_link() {
+        use imedge_app::snmp::{Oid, SnmpValue, VarBind};
+        use prost::Message as _;
+        let deep = Oid::new((0..128).map(|n| u32::MAX - n).collect());
+        let fill = |value: &dyn Fn(usize) -> SnmpValue| {
+            let mut bindings = Vec::new();
+            let mut taken = 0;
+            loop {
+                let binding = VarBind {
+                    oid: deep.clone(),
+                    value: value(bindings.len()),
+                };
+                taken += calls::binding_bytes(&binding);
+                if taken > calls::BINDINGS_BYTES_AT_MOST {
+                    return bindings;
+                }
+                bindings.push(binding);
+            }
+        };
+        for bindings in [
+            fill(&|_| SnmpValue::OctetString(vec![0xff; 65_535])),
+            fill(&|_| SnmpValue::Counter64(u64::MAX)),
+            fill(&|n| SnmpValue::Integer(if n % 2 == 0 { i32::MIN } else { i32::MAX })),
+            fill(&|_| SnmpValue::ObjectIdentifier(Oid::new(vec![u32::MAX; 128]))),
+        ] {
+            let answer = imedge_link::v1::Answer {
+                id: u64::MAX,
+                result: Some(super::answered(calls::Answer::Bindings {
+                    bindings,
+                    more: true,
+                })),
+            };
+            assert!(
+                answer.encoded_len() <= CALL_ANSWER_AT_MOST,
+                "{}",
+                answer.encoded_len()
+            );
+        }
     }
 
     /// A change stream without entries that says when a read looks into it.

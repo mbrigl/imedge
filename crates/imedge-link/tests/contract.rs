@@ -14,12 +14,15 @@ use std::path::{Path, PathBuf};
 use bytes::BytesMut;
 use imedge_link::v1::field::Value;
 use imedge_link::v1::{
-    Action, Answer, AssignedCredential, AssignedTarget, Assignment, AssignmentTaken, Buffer, Call,
-    Candidate, ChangeEntry, Changes, Column, DiscoveryJob, DiscoveryJobs, Done, Field, FlushFile,
-    Gone, Health, HealthReport, Hello, ListDiscoveryJobs, MetricStoreState, NodeTenant,
-    OptionalValue, Origin, Ping, Position, ReadChanges, ReadDiscoveryJob, ReadHealth, ReadSeries,
-    ReadTraps, Refusal, RenderGraph, Row, Sealed, Series, StartDiscovery, StopDiscovery,
-    TrapBinding, TrapEntry, Traps, Welcome, answer, call, frame::Message, origin,
+    Action, Answer, AssignedCredential, AssignedTarget, Assignment, AssignmentTaken, Binding,
+    Bindings, Buffer, Call, Candidate, ChangeEntry, Changes, Column, DeleteFile, DiscoveryJob,
+    DiscoveryJobs, Done, DropDiscoveryJob, Field, FileState, FlushFile, ForgetFile, Gone, Health,
+    HealthReport, Hello, ListDiscoveryJobs, ListScenarios, MetricStoreState, NodeTenant,
+    OptionalValue, Origin, Ping, Position, ReadChanges, ReadDiscoveryJob, ReadFileState,
+    ReadHealth, ReadSeries, ReadSummaries, ReadTraps, Refusal, RenderGraph, Row, RunScenario,
+    ScenarioDefinition, ScenarioProperty, Scenarios, Sealed, Series, StartDiscovery, Statistic,
+    StopDiscovery, Summaries, Summary, TrapBinding, TrapEntry, Traps, TriggerScenario, Walk,
+    Welcome, answer, call, frame::Message, origin,
 };
 use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
 use prost::Message as _;
@@ -128,6 +131,7 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
     frames.extend(golden_v1_assignment());
     frames.extend(golden_v1_calls());
     frames.extend(golden_v1_traps());
+    frames.extend(golden_v1_further_calls());
     frames
 }
 
@@ -432,6 +436,212 @@ fn golden_v1_calls() -> Vec<(&'static str, Message)> {
                     scheduled_deletions: 2,
                 }],
             }),
+        ),
+    ]
+}
+
+/// The golden frames of the further operations of a call that version 1 added with ticket 25 of
+/// the hub, and of their answers: the state, the summaries, the forget, and the delete of a file,
+/// the drop of a discovery job, the walk, the run, and the poll of a scenario, and the scenarios.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one golden frame of each operation and each result, as the frames of ticket 09"
+)]
+fn golden_v1_further_calls() -> Vec<(&'static str, Message)> {
+    let store = hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e10");
+    let file = "5b/5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e11.rrd";
+    let call = |id: u64, operation| {
+        Message::Call(Call {
+            id,
+            deadline_ms: 30_000,
+            origin: Some(Origin {
+                kind: origin::Kind::Token.into(),
+                tenant: hex16("0d0e0a0d0b0e4e0f8a0a0b0c0d0e0f10"),
+                id: "3f1a2b3c-4d5e-4f60-8172-8394a5b6c7d8".into(),
+            }),
+            operation: Some(operation),
+        })
+    };
+    let answer = |id: u64, result| {
+        Message::Answer(Answer {
+            id,
+            result: Some(result),
+        })
+    };
+    vec![
+        (
+            "call_read_file_state.bin",
+            call(
+                11,
+                call::Operation::ReadFileState(ReadFileState {
+                    store: store.clone(),
+                    file: file.into(),
+                    archive: 2,
+                }),
+            ),
+        ),
+        (
+            "call_read_summaries.bin",
+            call(
+                12,
+                call::Operation::ReadSummaries(ReadSummaries {
+                    store: store.clone(),
+                    file: file.into(),
+                    data_sources: vec!["ifInOctets".into()],
+                    start: 1_795_200_000,
+                    end: 1_795_286_400,
+                }),
+            ),
+        ),
+        (
+            "call_forget_file.bin",
+            call(
+                13,
+                call::Operation::ForgetFile(ForgetFile {
+                    store: store.clone(),
+                    file: file.into(),
+                    flush: true,
+                }),
+            ),
+        ),
+        (
+            "call_delete_file.bin",
+            call(
+                14,
+                call::Operation::DeleteFile(DeleteFile {
+                    store,
+                    file: file.into(),
+                }),
+            ),
+        ),
+        (
+            "call_drop_discovery_job.bin",
+            call(
+                15,
+                call::Operation::DropDiscoveryJob(DropDiscoveryJob { job: 40_001 }),
+            ),
+        ),
+        (
+            "call_walk.bin",
+            call(
+                16,
+                call::Operation::Walk(Walk {
+                    target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                    oid: "1.3.6.1.2.1.1".into(),
+                    after: "1.3.6.1.2.1.1.4.0".into(),
+                    limit: 100,
+                }),
+            ),
+        ),
+        (
+            "call_run_scenario.bin",
+            call(
+                17,
+                call::Operation::RunScenario(RunScenario {
+                    target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                    scenario: "system-info".into(),
+                }),
+            ),
+        ),
+        (
+            "call_trigger_scenario.bin",
+            call(
+                18,
+                call::Operation::TriggerScenario(TriggerScenario {
+                    target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                    scenario: "system-info".into(),
+                    delay: 1,
+                }),
+            ),
+        ),
+        (
+            "call_list_scenarios.bin",
+            call(19, call::Operation::ListScenarios(ListScenarios {})),
+        ),
+        (
+            "answer_file_state.bin",
+            answer(
+                11,
+                answer::Result::FileState(FileState {
+                    first: 1_795_100_000,
+                    last: 1_795_286_400,
+                    pending: vec!["1795286460:12:34".into()],
+                }),
+            ),
+        ),
+        (
+            "answer_summaries.bin",
+            answer(
+                12,
+                answer::Result::Summaries(Summaries {
+                    summaries: vec![Summary {
+                        file: file.into(),
+                        data_source: "ifInOctets".into(),
+                        statistics: vec![Statistic {
+                            name: "max".into(),
+                            value: 1_250.5,
+                        }],
+                    }],
+                }),
+            ),
+        ),
+        (
+            "answer_forgotten.bin",
+            answer(13, answer::Result::Forgotten(true)),
+        ),
+        (
+            "answer_deleted.bin",
+            answer(14, answer::Result::Deleted(Done {})),
+        ),
+        (
+            "answer_dropped.bin",
+            answer(15, answer::Result::Dropped(true)),
+        ),
+        (
+            "answer_bindings.bin",
+            answer(
+                16,
+                answer::Result::Bindings(Bindings {
+                    bindings: vec![
+                        Binding {
+                            oid: "1.3.6.1.2.1.1.5.0".into(),
+                            r#type: "octet-string".into(),
+                            octets: b"edge-01".to_vec(),
+                            ..Binding::default()
+                        },
+                        Binding {
+                            oid: "1.3.6.1.2.1.1.3.0".into(),
+                            r#type: "time-ticks".into(),
+                            number: 123_456,
+                            ..Binding::default()
+                        },
+                    ],
+                    more: true,
+                }),
+            ),
+        ),
+        (
+            "answer_triggered.bin",
+            answer(18, answer::Result::Triggered(Done {})),
+        ),
+        (
+            "answer_scenarios.bin",
+            answer(
+                19,
+                answer::Result::Scenarios(Scenarios {
+                    scenarios: vec![ScenarioDefinition {
+                        uuid: hex16("6b7c8d9e0f1a4b2c8d3e4f5a6b7c8d9e"),
+                        name: "system-info".into(),
+                        interval: 900,
+                        walks: false,
+                        properties: vec![ScenarioProperty {
+                            name: "system-name".into(),
+                            oid: "1.3.6.1.2.1.1.5.0".into(),
+                            kind: "text".into(),
+                        }],
+                    }],
+                }),
+            ),
         ),
     ]
 }

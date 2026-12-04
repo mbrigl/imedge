@@ -11,11 +11,12 @@ use std::time::Duration;
 
 use imedge_app::calls::{
     self, Answer, Buffer, Call, CallError, HealthReport, NodeCalls, NodeHealth, Origin, OriginKind,
-    StoreState,
+    ScenarioInfo, ScenarioProperty, StoreState, ValueParts,
 };
 use imedge_app::discovery::Candidate;
-use imedge_app::management::{Column, Series};
+use imedge_app::management::{Column, Series, Summary};
 use imedge_app::ports::SweepProgress;
+use imedge_app::snmp::VarBind;
 use imedge_link::v1::{self, answer, call, origin};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -255,7 +256,29 @@ pub(crate) fn frame(id: u64, origin: &Origin, call: Call, deadline: Duration) ->
         OriginKind::LocalSocket => origin::Kind::LocalSocket,
         OriginKind::Token => origin::Kind::Token,
     };
-    let operation = match call {
+    let operation = operation_of(call);
+    v1::Call {
+        id,
+        deadline_ms: u32::try_from(deadline.as_millis()).unwrap_or(u32::MAX),
+        origin: Some(v1::Origin {
+            kind: i32::from(kind),
+            tenant: origin
+                .tenant
+                .map(|t| t.as_bytes().to_vec())
+                .unwrap_or_default(),
+            id: origin.id.clone(),
+        }),
+        operation: Some(operation),
+    }
+}
+
+/// The operation of a call in the words of the protocol.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm for each operation of a call, which one match keeps whole"
+)]
+fn operation_of(call: Call) -> call::Operation {
+    match call {
         Call::Series { store, request } => call::Operation::ReadSeries(v1::ReadSeries {
             store: store.as_bytes().to_vec(),
             file: request.file,
@@ -290,19 +313,65 @@ pub(crate) fn frame(id: u64, origin: &Origin, call: Call, deadline: Duration) ->
             store: store.as_bytes().to_vec(),
             file,
         }),
-    };
-    v1::Call {
-        id,
-        deadline_ms: u32::try_from(deadline.as_millis()).unwrap_or(u32::MAX),
-        origin: Some(v1::Origin {
-            kind: i32::from(kind),
-            tenant: origin
-                .tenant
-                .map(|t| t.as_bytes().to_vec())
-                .unwrap_or_default(),
-            id: origin.id.clone(),
+        Call::FileState {
+            store,
+            file,
+            archive,
+        } => call::Operation::ReadFileState(v1::ReadFileState {
+            store: store.as_bytes().to_vec(),
+            file,
+            archive,
         }),
-        operation: Some(operation),
+        Call::Summaries {
+            store,
+            file,
+            data_sources,
+            start,
+            end,
+        } => call::Operation::ReadSummaries(v1::ReadSummaries {
+            store: store.as_bytes().to_vec(),
+            file,
+            data_sources,
+            start,
+            end,
+        }),
+        Call::Forget { store, file, flush } => call::Operation::ForgetFile(v1::ForgetFile {
+            store: store.as_bytes().to_vec(),
+            file,
+            flush,
+        }),
+        Call::Delete { store, file } => call::Operation::DeleteFile(v1::DeleteFile {
+            store: store.as_bytes().to_vec(),
+            file,
+        }),
+        Call::DropDiscovery { job } => {
+            call::Operation::DropDiscoveryJob(v1::DropDiscoveryJob { job })
+        }
+        Call::Walk {
+            target,
+            oid,
+            after,
+            limit,
+        } => call::Operation::Walk(v1::Walk {
+            target: target.as_bytes().to_vec(),
+            oid: oid.to_string(),
+            after: after.map(|a| a.to_string()).unwrap_or_default(),
+            limit,
+        }),
+        Call::RunScenario { target, scenario } => call::Operation::RunScenario(v1::RunScenario {
+            target: target.as_bytes().to_vec(),
+            scenario,
+        }),
+        Call::TriggerScenario {
+            target,
+            scenario,
+            delay,
+        } => call::Operation::TriggerScenario(v1::TriggerScenario {
+            target: target.as_bytes().to_vec(),
+            scenario,
+            delay,
+        }),
+        Call::Scenarios => call::Operation::ListScenarios(v1::ListScenarios {}),
     }
 }
 
@@ -372,10 +441,88 @@ pub(crate) fn answer_of(answer: v1::Answer) -> Result<Answer, CallError> {
         answer::Result::Started(job) => Ok(Answer::Started(job)),
         answer::Result::Stopped(stopped) => Ok(Answer::Stopped(stopped)),
         answer::Result::Flushed(_) => Ok(Answer::Flushed),
+        answer::Result::FileState(state) => Ok(Answer::FileState {
+            first: state.first,
+            last: state.last,
+            pending: state.pending,
+        }),
+        answer::Result::Summaries(found) => Ok(Answer::Summaries(summaries_of(found))),
+        answer::Result::Forgotten(held) => Ok(Answer::Forgotten(held)),
+        answer::Result::Deleted(_) => Ok(Answer::Deleted),
+        answer::Result::Dropped(held) => Ok(Answer::Dropped(held)),
+        answer::Result::Bindings(found) => Ok(Answer::Bindings {
+            bindings: found
+                .bindings
+                .into_iter()
+                .map(binding_of)
+                .collect::<Result<_, _>>()?,
+            more: found.more,
+        }),
+        answer::Result::Triggered(_) => Ok(Answer::Triggered),
+        answer::Result::Scenarios(found) => Ok(Answer::Scenarios(scenarios_of(found)?)),
         answer::Result::Refused(why) => Err(CallError::Refused(why)),
         answer::Result::Failed(why) if why == calls::NO_SUCH_JOB => Ok(Answer::DiscoveryJob(None)),
         answer::Result::Failed(why) => Err(CallError::Failed(why)),
     }
+}
+
+/// The summaries of an answer in the words of the domain.
+fn summaries_of(found: v1::Summaries) -> Vec<Summary> {
+    found
+        .summaries
+        .into_iter()
+        .map(|s| Summary {
+            filename: s.file,
+            data_source: s.data_source,
+            values: s
+                .statistics
+                .into_iter()
+                .map(|v| (v.name, v.value))
+                .collect(),
+        })
+        .collect()
+}
+
+/// The scenarios of an answer in the words of the domain.
+fn scenarios_of(found: v1::Scenarios) -> Result<Vec<ScenarioInfo>, CallError> {
+    found
+        .scenarios
+        .into_iter()
+        .map(|s| {
+            Ok(ScenarioInfo {
+                uuid: Uuid::from_slice(&s.uuid).map_err(|_| unreadable("a scenario's UUID"))?,
+                name: s.name,
+                interval: s.interval,
+                walks: s.walks,
+                properties: s
+                    .properties
+                    .into_iter()
+                    .map(|p| ScenarioProperty {
+                        name: p.name,
+                        oid: p.oid,
+                        kind: p.kind,
+                    })
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// A binding of an answer in the words of the domain.
+fn binding_of(binding: v1::Binding) -> Result<VarBind, CallError> {
+    let oid = binding
+        .oid
+        .parse()
+        .map_err(|_| unreadable("a binding's object identifier"))?;
+    let value = calls::value_of(ValueParts {
+        kind: binding.r#type,
+        integer: binding.integer,
+        number: binding.number,
+        octets: binding.octets,
+        text: binding.text,
+    })
+    .ok_or_else(|| unreadable("a binding's value"))?;
+    Ok(VarBind { oid, value })
 }
 
 fn unreadable(what: &str) -> CallError {
@@ -627,6 +774,10 @@ mod tests {
     // so that it is added to this list too.
     // Verifies: API-hub-calls-edge-nodes
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one list of every call of the domain"
+    )]
     fn a_call_requires_the_control_role_exactly_where_it_changes_the_node() {
         use imedge_app::management::{GraphRequest, SeriesRequest};
         use imedge_link::{Required, required_role};
@@ -666,6 +817,44 @@ mod tests {
                 store,
                 file: "a.rrd".into(),
             },
+            Call::FileState {
+                store,
+                file: "a.rrd".into(),
+                archive: 0,
+            },
+            Call::Summaries {
+                store,
+                file: "a.rrd".into(),
+                data_sources: vec!["x".into()],
+                start: 0,
+                end: 60,
+            },
+            Call::Forget {
+                store,
+                file: "a.rrd".into(),
+                flush: true,
+            },
+            Call::Delete {
+                store,
+                file: "a.rrd".into(),
+            },
+            Call::DropDiscovery { job: 1 },
+            Call::Walk {
+                target: store,
+                oid: "1.3.6.1".parse().unwrap(),
+                after: None,
+                limit: 10,
+            },
+            Call::RunScenario {
+                target: store,
+                scenario: "system-info".into(),
+            },
+            Call::TriggerScenario {
+                target: store,
+                scenario: "system-info".into(),
+                delay: 1,
+            },
+            Call::Scenarios,
         ];
         for call in every {
             match &call {
@@ -675,7 +864,16 @@ mod tests {
                 | Call::DiscoveryJob { .. }
                 | Call::StartDiscovery { .. }
                 | Call::StopDiscovery { .. }
-                | Call::Flush { .. } => {}
+                | Call::Flush { .. }
+                | Call::FileState { .. }
+                | Call::Summaries { .. }
+                | Call::Forget { .. }
+                | Call::Delete { .. }
+                | Call::DropDiscovery { .. }
+                | Call::Walk { .. }
+                | Call::RunScenario { .. }
+                | Call::TriggerScenario { .. }
+                | Call::Scenarios => {}
             }
             let changes = call.changes();
             let message = v1::frame::Message::Call(frame(1, &hub(), call.clone(), CALL_DEADLINE));

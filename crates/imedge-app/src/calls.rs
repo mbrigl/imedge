@@ -1,8 +1,10 @@
 //! The calls of the hub to its edge nodes over the hub link, and the health of the nodes, in the
 //! words of the domain (API-hub-node-protocol §9, §10, §11).
 //!
-//! The hub calls a node only with operations of the node's management port: reads of series and
-//! graphs of its metric stores, the flush of a file, and its discovery jobs. Each call carries
+//! The hub calls a node only with operations of the node's management port: reads of series,
+//! graphs, the state, and the summaries of a file of its metric stores, the flush, the forget, and
+//! the delete of a file, its discovery jobs, and the walks, the scenarios, and the polls of its
+//! SNMP targets. Each call carries
 //! its origin: the hub itself, the local socket, or a REST token, with its tenant and an
 //! identifier that holds no secret. The hub authorises the origin before it calls; the node holds
 //! the origin to its own tenant again ([`Answering`]).
@@ -13,15 +15,21 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use imedge_domain::scenario::Conversion;
+use imedge_domain::{Request, Scenario};
 use uuid::Uuid;
 
 use crate::discovery::{Candidate, Discovery};
 use crate::management::{
-    GraphRequest, ManagementError, MetricStoreManagement, Series, SeriesRequest,
+    GRAPH_DATA_SOURCES_AT_MOST, GraphRequest, ManagementError, MetricStoreManagement, Series,
+    SeriesRequest, Summary,
 };
 use crate::ports::{SweepProgress, SweepState};
 use crate::resources::{Fields, Grant, Owner, ResourceRepository, Stored, Value};
+use crate::snmp::{Oid, SnmpValue, VarBind};
+use crate::snmp_management::{SnmpManagement, SnmpManagementError};
 use crate::sync::lock;
 
 /// Who a call is made for.
@@ -72,7 +80,71 @@ pub enum Call {
     StopDiscovery { job: u32 },
     /// Writes what rrdcached holds of the file `file` to the file.
     Flush { store: Uuid, file: String },
+    /// The time of the first row of the archive `archive` of the file `file`, the time of its
+    /// last update, and the updates rrdcached holds for it and has not written yet.
+    FileState {
+        store: Uuid,
+        file: String,
+        archive: u32,
+    },
+    /// The statistics of each of the data sources `data_sources` of the file `file` between
+    /// `start` and `end`, in seconds since the Unix epoch.
+    Summaries {
+        store: Uuid,
+        file: String,
+        data_sources: Vec<String>,
+        start: i64,
+        end: i64,
+    },
+    /// Drops what rrdcached holds of the file `file`, after it wrote it to the file where
+    /// `flush`.
+    Forget {
+        store: Uuid,
+        file: String,
+        flush: bool,
+    },
+    /// Removes the file `file` and its record from the metric store.
+    Delete { store: Uuid, file: String },
+    /// Stops a discovery job and drops it with its candidates.
+    DropDiscovery { job: u32 },
+    /// At most `limit` bindings of the subtree below `oid` of the target `target` the node
+    /// polls, after `after` where given; the node asks with the target's own credential, at its
+    /// own address.
+    Walk {
+        target: Uuid,
+        oid: Oid,
+        after: Option<Oid>,
+        limit: u32,
+    },
+    /// The objects the request of the scenario `scenario` asks the target `target` for, asked
+    /// once, at most [`SCENARIO_AT_MOST`] of them.
+    RunScenario { target: Uuid, scenario: String },
+    /// Has the scenario `scenario` poll the target `target` after `delay` seconds, besides its
+    /// schedule.
+    TriggerScenario {
+        target: Uuid,
+        scenario: String,
+        delay: u32,
+    },
+    /// The SNMP scenarios the node runs.
+    Scenarios,
 }
+
+/// The most bindings a walk asks of a node in one call: a page of the node's walk
+/// ([`crate::snmp_management::WALK_PAGE`]).
+pub const WALK_AT_MOST: u32 = 1_000;
+
+/// The most bindings the run of a scenario answers: a run that finds more fails, and a client
+/// walks the target instead.
+pub const SCENARIO_AT_MOST: usize = 1_000;
+
+/// The most bytes the bindings of an answer take, by [`binding_bytes`]: half of what an answer
+/// over the hub link holds, so that the rest of the answer fits too. A page of a walk ends
+/// before it, and a run of a scenario beyond it fails.
+pub const BINDINGS_BYTES_AT_MOST: usize = 1024 * 1024;
+
+/// The longest delay before a triggered poll, in seconds: an hour.
+pub const TRIGGER_DELAY_AT_MOST: u32 = 3_600;
 
 impl Call {
     /// Whether the call changes the node: a metric store or its discovery jobs. Such a call
@@ -81,13 +153,22 @@ impl Call {
     pub fn changes(&self) -> bool {
         matches!(
             self,
-            Call::Flush { .. } | Call::StartDiscovery { .. } | Call::StopDiscovery { .. }
+            Call::Flush { .. }
+                | Call::Forget { .. }
+                | Call::Delete { .. }
+                | Call::StartDiscovery { .. }
+                | Call::StopDiscovery { .. }
+                | Call::DropDiscovery { .. }
+                | Call::TriggerScenario { .. }
         )
     }
 
     /// Whether the call stays within the bounds of its answer: a read of series or a graph names
     /// no data source or function twice, and a read of series asks at most
-    /// [`crate::management::SERIES_VALUES_AT_MOST`] values (API-hub-calls-edge-nodes §4).
+    /// [`crate::management::SERIES_VALUES_AT_MOST`] values; a read of summaries names no data
+    /// source twice and at most [`GRAPH_DATA_SOURCES_AT_MOST`] of them; a walk asks at most
+    /// [`WALK_AT_MOST`] bindings; a poll waits at most [`TRIGGER_DELAY_AT_MOST`]
+    /// (API-hub-calls-edge-nodes §4).
     ///
     /// # Errors
     /// Why the call is out of bounds.
@@ -95,6 +176,21 @@ impl Call {
         match self {
             Call::Series { request, .. } => request.bounded(),
             Call::Graph { request, .. } => request.bounded(),
+            Call::Summaries { data_sources, .. } => {
+                if data_sources.len() > GRAPH_DATA_SOURCES_AT_MOST {
+                    return Err(format!(
+                        "a read of summaries names at most {GRAPH_DATA_SOURCES_AT_MOST} data \
+                         sources"
+                    ));
+                }
+                crate::management::once(data_sources, "data source")
+            }
+            Call::Walk { limit, .. } if *limit == 0 || *limit > WALK_AT_MOST => {
+                Err(format!("a walk asks for 1 to {WALK_AT_MOST} bindings"))
+            }
+            Call::TriggerScenario { delay, .. } if *delay > TRIGGER_DELAY_AT_MOST => Err(format!(
+                "a poll waits at most {TRIGGER_DELAY_AT_MOST} seconds"
+            )),
             _ => Ok(()),
         }
     }
@@ -151,6 +247,187 @@ pub enum Answer {
     /// Whether the job ran until the call stopped it.
     Stopped(bool),
     Flushed,
+    /// The time of the first row of an archive and of the last update, in seconds since the Unix
+    /// epoch, and the updates rrdcached holds and has not written yet.
+    FileState {
+        first: i64,
+        last: i64,
+        pending: Vec<String>,
+    },
+    Summaries(Vec<Summary>),
+    /// Whether rrdcached held anything of the file.
+    Forgotten(bool),
+    Deleted,
+    /// Whether the node held the job; it holds it no longer.
+    Dropped(bool),
+    /// The bindings, and whether a walk goes on after the last of them.
+    Bindings {
+        bindings: Vec<VarBind>,
+        more: bool,
+    },
+    Triggered,
+    Scenarios(Vec<ScenarioInfo>),
+}
+
+/// An upper bound of the bytes `binding` takes in an answer over the hub link: its object
+/// identifier, its content, the name of its type, and what encodes their fields.
+pub fn binding_bytes(binding: &VarBind) -> usize {
+    let parts = value_parts(&binding.value);
+    binding.oid.to_string().len() + parts.kind.len() + parts.octets.len() + parts.text.len() + 64
+}
+
+/// How many of `bindings`, from the first, take at most [`BINDINGS_BYTES_AT_MOST`] bytes.
+fn within_bytes(bindings: &[VarBind]) -> usize {
+    let mut taken = 0;
+    bindings
+        .iter()
+        .take_while(|b| {
+            taken += binding_bytes(b);
+            taken <= BINDINGS_BYTES_AT_MOST
+        })
+        .count()
+}
+
+/// An SNMP scenario of a node as a call shows it: its identity, its name, how often it polls,
+/// whether its request walks a table, and the properties it maps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioInfo {
+    pub uuid: Uuid,
+    pub name: String,
+    /// How often it polls, in seconds.
+    pub interval: u64,
+    pub walks: bool,
+    pub properties: Vec<ScenarioProperty>,
+}
+
+/// A property a scenario maps: its name, the object it reads, and the kind of its value:
+/// `boolean`, `integer`, `number`, or `text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioProperty {
+    pub name: String,
+    pub oid: String,
+    pub kind: String,
+}
+
+/// The SNMP scenarios of this program, as a node shows them.
+pub fn scenarios() -> Vec<ScenarioInfo> {
+    imedge_domain::scenario::defined()
+        .filter_map(snmp_scenario)
+        .map(|scenario| {
+            let walks = matches!(&scenario.source.request, Request::Snmp(r) if r.walks());
+            ScenarioInfo {
+                uuid: scenario.uuid,
+                interval: scenario.source.interval.as_secs(),
+                walks,
+                properties: scenario
+                    .mapping
+                    .fields
+                    .iter()
+                    .map(|f| ScenarioProperty {
+                        name: f.field.clone(),
+                        oid: f.raw.clone(),
+                        kind: property_kind(&f.conversion).into(),
+                    })
+                    .collect(),
+                name: scenario.name,
+            }
+        })
+        .collect()
+}
+
+/// The SNMP scenario of that name; none for an unknown name or a scenario of another protocol.
+pub fn snmp_scenario(name: &str) -> Option<Scenario> {
+    Scenario::defined(name)
+        .ok()
+        .filter(|s| matches!(s.source.request, Request::Snmp(_)))
+}
+
+/// The kind of the value of a property of that conversion.
+fn property_kind(conversion: &Conversion) -> &'static str {
+    match conversion {
+        Conversion::Boolean | Conversion::Truth => "boolean",
+        Conversion::Integer | Conversion::Milliseconds | Conversion::LastArc => "integer",
+        Conversion::Scaled(_) => "number",
+        _ => "text",
+    }
+}
+
+/// A value of a binding as the hub link carries it: the name of its type, and its content as a
+/// signed integer, an unsigned number, octets, or text, whichever its type holds; the BER tag of
+/// a type the port does not name is its number.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ValueParts {
+    pub kind: String,
+    pub integer: i64,
+    pub number: u64,
+    pub octets: Vec<u8>,
+    pub text: String,
+}
+
+/// The parts of `value`.
+pub fn value_parts(value: &SnmpValue) -> ValueParts {
+    let parts = |kind: &str| ValueParts {
+        kind: kind.into(),
+        ..ValueParts::default()
+    };
+    let number = |kind: &str, number: u64| ValueParts {
+        number,
+        ..parts(kind)
+    };
+    let octets = |kind: &str, octets: &[u8]| ValueParts {
+        octets: octets.to_vec(),
+        ..parts(kind)
+    };
+    match value {
+        SnmpValue::Integer(i) => ValueParts {
+            integer: i64::from(*i),
+            ..parts("integer")
+        },
+        SnmpValue::OctetString(o) => octets("octet-string", o),
+        SnmpValue::Null => parts("null"),
+        SnmpValue::ObjectIdentifier(oid) => ValueParts {
+            text: oid.to_string(),
+            ..parts("object-identifier")
+        },
+        SnmpValue::IpAddress(a) => octets("ip-address", a),
+        SnmpValue::Counter32(n) => number("counter32", u64::from(*n)),
+        SnmpValue::Gauge32(n) => number("gauge32", u64::from(*n)),
+        SnmpValue::TimeTicks(n) => number("time-ticks", u64::from(*n)),
+        SnmpValue::Opaque(o) => octets("opaque", o),
+        SnmpValue::Counter64(n) => number("counter64", *n),
+        SnmpValue::NoSuchObject => parts("no-such-object"),
+        SnmpValue::NoSuchInstance => parts("no-such-instance"),
+        SnmpValue::EndOfMibView => parts("end-of-mib-view"),
+        SnmpValue::Other { tag, data } => ValueParts {
+            number: u64::from(*tag),
+            ..octets("other", data)
+        },
+    }
+}
+
+/// The value of `parts`; none where they name no type or hold a value the type cannot.
+pub fn value_of(parts: ValueParts) -> Option<SnmpValue> {
+    let small = |n: u64| u32::try_from(n).ok();
+    Some(match parts.kind.as_str() {
+        "integer" => SnmpValue::Integer(i32::try_from(parts.integer).ok()?),
+        "octet-string" => SnmpValue::OctetString(parts.octets),
+        "null" => SnmpValue::Null,
+        "object-identifier" => SnmpValue::ObjectIdentifier(parts.text.parse().ok()?),
+        "ip-address" => SnmpValue::IpAddress(parts.octets.try_into().ok()?),
+        "counter32" => SnmpValue::Counter32(small(parts.number)?),
+        "gauge32" => SnmpValue::Gauge32(small(parts.number)?),
+        "time-ticks" => SnmpValue::TimeTicks(small(parts.number)?),
+        "opaque" => SnmpValue::Opaque(parts.octets),
+        "counter64" => SnmpValue::Counter64(parts.number),
+        "no-such-object" => SnmpValue::NoSuchObject,
+        "no-such-instance" => SnmpValue::NoSuchInstance,
+        "end-of-mib-view" => SnmpValue::EndOfMibView,
+        "other" => SnmpValue::Other {
+            tag: u8::try_from(parts.number).ok()?,
+            data: parts.octets,
+        },
+        _ => return None,
+    })
 }
 
 /// Why a call has no answer.
@@ -237,7 +514,7 @@ impl NodeCalls for Unlinked {
     }
 }
 
-/// The calls of the hub with its own metric stores: a read of a series or a graph that names the
+/// The calls of the hub with its own metric stores: an operation of a metric store that names the
 /// hub itself is answered from the hub's stores, such as the store of the performance data of
 /// Icinga 2, and every other call goes to the edge nodes through `links`. The caller has
 /// authorised the origin, as for a call to a node; the hub answers no other operation of its
@@ -264,22 +541,11 @@ impl NodeCalls for WithOwnStores {
             return self.links.call(node, origin, call);
         }
         call.bounded().map_err(CallError::Refused)?;
-        let failed = |e: ManagementError| CallError::Failed(e.to_string());
-        match call {
-            Call::Series { store, request } => self
-                .stores
-                .series(store, &request)
-                .map(Answer::Series)
-                .map_err(failed),
-            Call::Graph { store, request } => self
-                .stores
-                .image(store, &request)
-                .map(Answer::Image)
-                .map_err(failed),
-            _ => Err(CallError::Refused(
-                "the hub answers reads of its own metric stores alone".into(),
-            )),
-        }
+        on_store(self.stores.as_ref(), call).unwrap_or_else(|_| {
+            Err(CallError::Refused(
+                "the hub answers the operations of its own metric stores alone".into(),
+            ))
+        })
     }
 
     fn health(&self, node: Uuid) -> NodeHealth {
@@ -401,11 +667,69 @@ impl ResourceRepository for WithHealth {
     }
 }
 
+/// The answer of the metric stores `stores` to `call`, where it is an operation of a metric store;
+/// the call back otherwise.
+fn on_store(
+    stores: &dyn MetricStoreManagement,
+    call: Call,
+) -> Result<Result<Answer, CallError>, Call> {
+    let failed = |e: ManagementError| CallError::Failed(e.to_string());
+    Ok(match call {
+        Call::Series { store, request } => stores
+            .series(store, &request)
+            .map(Answer::Series)
+            .map_err(failed),
+        Call::Graph { store, request } => stores
+            .image(store, &request)
+            .map(Answer::Image)
+            .map_err(failed),
+        Call::Flush { store, file } => stores
+            .flush(store, &file)
+            .map(|()| Answer::Flushed)
+            .map_err(failed),
+        Call::FileState {
+            store,
+            file,
+            archive,
+        } => (|| {
+            Ok(Answer::FileState {
+                first: stores.first(store, &file, archive)?,
+                last: stores.last(store, &file)?,
+                pending: stores.pending(store, &file)?,
+            })
+        })()
+        .map_err(failed),
+        Call::Summaries {
+            store,
+            file,
+            data_sources,
+            start,
+            end,
+        } => stores
+            .summarize(store, &[file], &data_sources, start, end)
+            .map(Answer::Summaries)
+            .map_err(failed),
+        Call::Forget { store, file, flush } => (|| {
+            if flush {
+                stores.flush(store, &file)?;
+            }
+            stores.forget(store, &file).map(Answer::Forgotten)
+        })()
+        .map_err(failed),
+        Call::Delete { store, file } => stores
+            .delete(store, &file)
+            .map(|()| Answer::Deleted)
+            .map_err(failed),
+        other => return Err(other),
+    })
+}
+
 /// The node's side of the calls: it holds the origin of each call to the node's tenant, which the
 /// hub's assignments name, and runs the operation on the node's management port.
 pub struct Answering {
     stores: Arc<dyn MetricStoreManagement>,
     discovery: Option<Arc<Discovery>>,
+    snmp: Option<Arc<SnmpManagement>>,
     buffers: Box<dyn Fn() -> Vec<Buffer> + Send + Sync>,
     program_version: String,
     /// The node's tenant by the hub whose assignment named it; `None` is the default tenant. A
@@ -426,10 +750,18 @@ impl Answering {
         Answering {
             stores,
             discovery,
+            snmp: None,
             buffers,
             program_version,
             tenants: Mutex::default(),
         }
+    }
+
+    /// The answers with the walks, the scenarios, and the polls of the SNMP targets of `snmp`.
+    #[must_use]
+    pub fn with_snmp(mut self, snmp: Arc<SnmpManagement>) -> Self {
+        self.snmp = Some(snmp);
+        self
     }
 
     /// Takes the tenant the assignment of the hub `hub` names as the node's tenant at that hub.
@@ -483,23 +815,11 @@ impl Answering {
             ));
         }
         call.bounded().map_err(CallError::Refused)?;
-        let failed = |e: ManagementError| CallError::Failed(e.to_string());
+        let call = match on_store(self.stores.as_ref(), call) {
+            Ok(answer) => return answer,
+            Err(call) => call,
+        };
         match call {
-            Call::Series { store, request } => self
-                .stores
-                .series(store, &request)
-                .map(Answer::Series)
-                .map_err(failed),
-            Call::Graph { store, request } => self
-                .stores
-                .image(store, &request)
-                .map(Answer::Image)
-                .map_err(failed),
-            Call::Flush { store, file } => self
-                .stores
-                .flush(store, &file)
-                .map(|()| Answer::Flushed)
-                .map_err(failed),
             Call::DiscoveryJobs => Ok(Answer::DiscoveryJobs(
                 self.discovery()?
                     .jobs()
@@ -533,6 +853,85 @@ impl Answering {
                 .map(Answer::Started)
                 .map_err(|e| CallError::Failed(e.to_string())),
             Call::StopDiscovery { job } => Ok(Answer::Stopped(self.discovery()?.stop(job))),
+            Call::DropDiscovery { job } => {
+                let discovery = self.discovery()?;
+                let held = discovery.jobs().iter().any(|(id, _)| *id == job);
+                discovery.delete(job);
+                Ok(Answer::Dropped(held))
+            }
+            Call::Scenarios => Ok(Answer::Scenarios(scenarios())),
+            call => self.on_targets(call),
+        }
+    }
+
+    /// The answer to a call of the SNMP targets.
+    fn on_targets(&self, call: Call) -> Result<Answer, CallError> {
+        let snmp = self
+            .snmp
+            .as_deref()
+            .ok_or_else(|| CallError::Failed("the node polls no SNMP target".into()))?;
+        let failed = |e: SnmpManagementError| match e {
+            SnmpManagementError::Busy(_) | SnmpManagementError::TooMany(_) => {
+                CallError::Refused(e.to_string())
+            }
+            e => CallError::Failed(e.to_string()),
+        };
+        let scenario = |name: &str| {
+            snmp_scenario(name)
+                .ok_or_else(|| CallError::Failed(format!("the node runs no scenario {name}")))
+        };
+        match call {
+            Call::Walk {
+                target,
+                oid,
+                after,
+                limit,
+            } => {
+                let (mut bindings, _) = snmp
+                    .walk_on(target, oid, after, usize::try_from(limit).ok())
+                    .map_err(failed)?;
+                let full = bindings.len() >= usize::try_from(limit).unwrap_or(usize::MAX);
+                let kept = within_bytes(&bindings);
+                let cut = kept < bindings.len();
+                bindings.truncate(kept.max(1));
+                Ok(Answer::Bindings {
+                    more: full || cut,
+                    bindings,
+                })
+            }
+            Call::RunScenario {
+                target,
+                scenario: name,
+            } => {
+                let (bindings, _) = snmp
+                    .run_on(target, &scenario(&name)?, SCENARIO_AT_MOST)
+                    .map_err(failed)?;
+                if within_bytes(&bindings) < bindings.len() {
+                    return Err(CallError::Refused(format!(
+                        "the scenario's objects take more than the {BINDINGS_BYTES_AT_MOST} bytes \
+                         an answer holds; walk the target instead"
+                    )));
+                }
+                Ok(Answer::Bindings {
+                    bindings,
+                    more: false,
+                })
+            }
+            Call::TriggerScenario {
+                target,
+                scenario: name,
+                delay,
+            } => snmp
+                .trigger(
+                    scenario(&name)?,
+                    target,
+                    Duration::from_secs(u64::from(delay)),
+                )
+                .map(|()| Answer::Triggered)
+                .map_err(failed),
+            _ => Err(CallError::Refused(
+                "the node answers no such operation".into(),
+            )),
         }
     }
 
@@ -818,6 +1217,153 @@ mod tests {
         assert!(why.contains("at most"), "{why}");
     }
 
+    // The calls of ticket 25 of the hub that change the node, a forget, a delete, the drop of a
+    // job, and a poll, are refused from a hub the node does not follow and run nothing; a walk, a
+    // read of summaries, and a poll past their bounds are refused before they run; a node without
+    // SNMP targets or discovery fails the call that needs them and still names its scenarios.
+    // Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+    #[test]
+    fn the_further_calls_that_change_the_node_follow_the_rules_of_a_call() {
+        let (counted, answering) = answering();
+        answering.learn_tenant(HUB, None);
+        let store = Uuid::from_u128(1);
+        let changing = [
+            Call::Forget {
+                store,
+                file: "a.rrd".into(),
+                flush: true,
+            },
+            Call::Delete {
+                store,
+                file: "a.rrd".into(),
+            },
+            Call::DropDiscovery { job: 1 },
+            Call::TriggerScenario {
+                target: store,
+                scenario: "system-info".into(),
+                delay: 0,
+            },
+        ];
+        for call in changing {
+            assert!(call.changes(), "{call:?}");
+            assert!(matches!(
+                answering.answer(HUB, &token(None), call, false),
+                Err(CallError::Refused(_))
+            ));
+        }
+        assert_eq!(counted.0.load(Ordering::Relaxed), 0);
+        let walk = |limit| Call::Walk {
+            target: store,
+            oid: "1.3.6".parse().unwrap(),
+            after: None,
+            limit,
+        };
+        let summaries = |data_sources: Vec<String>| Call::Summaries {
+            store,
+            file: "a.rrd".into(),
+            data_sources,
+            start: 0,
+            end: 60,
+        };
+        let many: Vec<String> = (0..65).map(|i| format!("ds{i}")).collect();
+        for call in [
+            walk(0),
+            walk(WALK_AT_MOST + 1),
+            summaries(vec!["x".into(), "x".into()]),
+            summaries(many),
+            Call::TriggerScenario {
+                target: store,
+                scenario: "system-info".into(),
+                delay: TRIGGER_DELAY_AT_MOST + 1,
+            },
+        ] {
+            assert!(matches!(
+                answering.answer(HUB, &token(None), call, true),
+                Err(CallError::Refused(_))
+            ));
+        }
+        for call in [walk(WALK_AT_MOST), Call::DropDiscovery { job: 1 }] {
+            assert!(
+                matches!(
+                    answering.answer(HUB, &token(None), call.clone(), true),
+                    Err(CallError::Failed(_))
+                ),
+                "{call:?}"
+            );
+        }
+        assert!(matches!(
+            answering.answer(HUB, &token(None), Call::Scenarios, true),
+            Ok(Answer::Scenarios(found)) if !found.is_empty()
+        ));
+        assert_eq!(counted.0.load(Ordering::Relaxed), 0);
+    }
+
+    // The scenarios are the program's: each names the kind of each property, system-info is among
+    // them, and a name of the PHP node names none.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn the_scenarios_are_those_of_the_program() {
+        let found = scenarios();
+        let system = found.iter().find(|s| s.name == "system-info").unwrap();
+        assert!(!system.walks && system.interval > 0);
+        assert!(
+            found
+                .iter()
+                .flat_map(|s| &s.properties)
+                .all(|p| ["boolean", "integer", "number", "text"].contains(&p.kind.as_str()))
+        );
+        assert!(snmp_scenario("system-info").is_some());
+        assert!(
+            snmp_scenario("sysInfo").is_none(),
+            "no name of the PHP node"
+        );
+    }
+
+    // Each value of a binding travels as its parts and back unchanged; parts that name no type, or
+    // hold a value their type cannot, are no value.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn each_value_of_a_binding_travels_as_its_parts_and_back() {
+        for value in [
+            SnmpValue::Integer(-7),
+            SnmpValue::OctetString(vec![0, 0x1b, 0xff]),
+            SnmpValue::Null,
+            SnmpValue::ObjectIdentifier("1.3.6.1.4.1.9".parse().unwrap()),
+            SnmpValue::IpAddress([192, 0, 2, 7]),
+            SnmpValue::Counter32(u32::MAX),
+            SnmpValue::Gauge32(3),
+            SnmpValue::TimeTicks(123_456),
+            SnmpValue::Opaque(vec![1, 2]),
+            SnmpValue::Counter64(u64::MAX),
+            SnmpValue::NoSuchObject,
+            SnmpValue::NoSuchInstance,
+            SnmpValue::EndOfMibView,
+            SnmpValue::Other {
+                tag: 0x47,
+                data: vec![9],
+            },
+        ] {
+            assert_eq!(
+                value_of(value_parts(&value)),
+                Some(value.clone()),
+                "{value:?}"
+            );
+        }
+        let parts = |kind: &str| ValueParts {
+            kind: kind.into(),
+            ..ValueParts::default()
+        };
+        assert_eq!(value_of(parts("float")), None);
+        assert_eq!(value_of(parts("ip-address")), None, "no four octets");
+        assert_eq!(
+            value_of(ValueParts {
+                number: u64::from(u32::MAX) + 1,
+                ..parts("counter32")
+            }),
+            None
+        );
+    }
+
     // The health names the version, the buffers, and each metric store.
     // Verifies: API-hub-node-protocol
     #[test]
@@ -865,5 +1411,206 @@ mod tests {
             Err(CallError::Refused(_))
         ));
         assert_eq!(stores.0.load(Ordering::Relaxed), 1);
+    }
+
+    /// A device that holds `objects` objects below `column`, each of `size` octets, and answers
+    /// a walk with them.
+    struct Large {
+        column: Vec<u32>,
+        objects: u32,
+        size: usize,
+    }
+
+    impl Large {
+        fn new(column: &[u32], objects: u32, size: usize) -> Large {
+            Large {
+                column: column.to_vec(),
+                objects,
+                size,
+            }
+        }
+    }
+
+    impl crate::ports::SnmpPort for Large {
+        fn query(
+            &self,
+            operation: &crate::snmp::SnmpOperation,
+            targets: &[crate::snmp::SnmpTarget],
+        ) -> Vec<crate::snmp::SnmpResult> {
+            let crate::snmp::SnmpOperation::GetBulk {
+                max_repetitions,
+                oids,
+                ..
+            } = operation
+            else {
+                return targets.iter().map(|_| Ok(Vec::new())).collect();
+            };
+            let answer: Vec<VarBind> = (1..=self.objects)
+                .map(|n| Oid::new([self.column.as_slice(), &[n]].concat()))
+                .filter(|oid| *oid > oids[0])
+                .take(*max_repetitions as usize)
+                .map(|oid| VarBind {
+                    oid,
+                    value: SnmpValue::OctetString(vec![b'x'; self.size]),
+                })
+                .collect();
+            targets.iter().map(|_| Ok(answer.clone())).collect()
+        }
+        fn stop(&self) {}
+    }
+
+    /// The answers of a node with one target, 7, at 192.0.2.1:161, on the device `device`.
+    fn answering_with(device: Large) -> Answering {
+        let snmp = crate::snmp_management::tests::management_allowing(
+            Arc::new(device),
+            imedge_domain::AllowedNetworks::Every,
+            &[(7, "192.0.2.1:161")],
+        );
+        let (_, answering) = answering();
+        answering.with_snmp(Arc::new(snmp))
+    }
+
+    /// A scenario of the program whose request walks a table, by its name, and its first column.
+    fn walking() -> (String, Vec<u32>) {
+        let name = scenarios()
+            .into_iter()
+            .find(|s| s.walks)
+            .map(|s| s.name)
+            .unwrap();
+        let Request::Snmp(request) = snmp_scenario(&name).unwrap().source.request else {
+            panic!()
+        };
+        let mut request = &request;
+        while let imedge_domain::SnmpRequest::InContexts(inner) = request {
+            request = inner;
+        }
+        let imedge_domain::SnmpRequest::Table(columns) = request else {
+            panic!("{name} walks no table")
+        };
+        (name, columns[0].clone())
+    }
+
+    fn the_hub() -> Origin {
+        Origin {
+            kind: OriginKind::Hub,
+            tenant: None,
+            id: String::new(),
+        }
+    }
+
+    // The review of ticket 25 of the hub: a page of a walk whose bindings would take more than
+    // BINDINGS_BYTES_AT_MOST ends before them and says the walk goes on, so that the answer fits
+    // the hub link; a page that holds the whole subtree says it ends.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn a_walk_page_ends_before_its_bindings_outgrow_an_answer() {
+        let walk = |answering: &Answering, limit| {
+            answering.answer(
+                HUB,
+                &the_hub(),
+                Call::Walk {
+                    target: Uuid::from_u128(7),
+                    oid: Oid::new(vec![1, 3, 6, 1, 2, 1, 1]),
+                    after: None,
+                    limit,
+                },
+                true,
+            )
+        };
+        let column = [1, 3, 6, 1, 2, 1, 1];
+        let large = answering_with(Large::new(&column, 300, 4_096));
+        let Ok(Answer::Bindings { bindings, more }) = walk(&large, WALK_AT_MOST) else {
+            panic!()
+        };
+        assert!(more, "the walk goes on");
+        assert!(bindings.len() < 300, "{}", bindings.len());
+        let taken: usize = bindings.iter().map(binding_bytes).sum();
+        assert!(taken <= BINDINGS_BYTES_AT_MOST, "{taken}");
+        assert!(
+            taken + binding_bytes(&bindings[0]) > BINDINGS_BYTES_AT_MOST,
+            "it ends only before the bound"
+        );
+        let small = answering_with(Large::new(&column, 3, 8));
+        assert!(matches!(
+            walk(&small, WALK_AT_MOST),
+            Ok(Answer::Bindings { bindings, more: false }) if bindings.len() == 3
+        ));
+        assert!(matches!(
+            walk(&small, 3),
+            Ok(Answer::Bindings { bindings, more: true }) if bindings.len() == 3
+        ));
+    }
+
+    // The second review of ticket 25 of the hub: the node walks the page the call asks for, at
+    // most `limit` bindings after `after`, and the next page goes on after the last of them; a
+    // page that ends the subtree says so.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn the_node_walks_the_page_the_call_asks_for() {
+        let answering = answering_with(Large::new(&[1, 3, 6, 1, 2, 1, 1], 5, 8));
+        let page = |after: Option<Oid>, limit| {
+            let Ok(Answer::Bindings { bindings, more }) = answering.answer(
+                HUB,
+                &the_hub(),
+                Call::Walk {
+                    target: Uuid::from_u128(7),
+                    oid: Oid::new(vec![1, 3, 6, 1, 2, 1, 1]),
+                    after,
+                    limit,
+                },
+                true,
+            ) else {
+                panic!("the node answers the walk")
+            };
+            let numbers: Vec<u32> = bindings.iter().map(|b| b.oid.arcs()[7]).collect();
+            (numbers, more)
+        };
+        let (first, more) = page(None, 2);
+        assert_eq!((first.as_slice(), more), ([1, 2].as_slice(), true));
+        let after = Oid::new(vec![1, 3, 6, 1, 2, 1, 1, 2]);
+        let (second, more) = page(Some(after), 2);
+        assert_eq!((second.as_slice(), more), ([3, 4].as_slice(), true));
+        let after = Oid::new(vec![1, 3, 6, 1, 2, 1, 1, 4]);
+        let (last, more) = page(Some(after), 2);
+        assert_eq!((last.as_slice(), more), ([5].as_slice(), false));
+    }
+
+    // The review of ticket 25 of the hub: the run of a scenario answers at most SCENARIO_AT_MOST
+    // bindings and at most BINDINGS_BYTES_AT_MOST bytes of them; a run beyond either is refused
+    // with why, and a client walks the target instead.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn a_run_of_a_scenario_beyond_its_bounds_is_refused() {
+        let (scenario, column) = walking();
+        let run = |objects: usize, size| {
+            let objects = u32::try_from(objects).unwrap();
+            answering_with(Large::new(&column, objects, size)).answer(
+                HUB,
+                &the_hub(),
+                Call::RunScenario {
+                    target: Uuid::from_u128(7),
+                    scenario: scenario.clone(),
+                },
+                true,
+            )
+        };
+        let Err(CallError::Refused(why)) = run(SCENARIO_AT_MOST + 1, 8) else {
+            panic!("too many objects")
+        };
+        assert_eq!(
+            why,
+            format!(
+                "the scenario finds more than {SCENARIO_AT_MOST} objects on the target; walk it \
+                 instead"
+            )
+        );
+        let Err(CallError::Refused(why)) = run(300, 4_096) else {
+            panic!("too many bytes")
+        };
+        assert!(why.contains("walk the target instead"), "{why}");
+        assert!(matches!(
+            run(SCENARIO_AT_MOST, 8),
+            Ok(Answer::Bindings { bindings, more: false }) if bindings.len() == SCENARIO_AT_MOST
+        ));
     }
 }

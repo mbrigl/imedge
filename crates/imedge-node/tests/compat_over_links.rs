@@ -773,7 +773,7 @@ fn allowed_networks_edge(sent: &Arc<Sent>) -> impl FnOnce(CompatRpc) -> CompatRp
         known.clone(),
         inventory,
         sent.clone(),
-        Box::new(|_, _, _| {}),
+        Box::new(|_, _, _| true),
     );
     let discovery = imedge_app::discovery::Discovery::new(
         sent.clone(),

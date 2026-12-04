@@ -121,7 +121,7 @@ impl GraphRequest {
 }
 
 /// Refuses a name `names` hold twice, in time linear in their number.
-fn once(names: &[String], what: &str) -> Result<(), String> {
+pub(crate) fn once(names: &[String], what: &str) -> Result<(), String> {
     let mut seen = std::collections::HashSet::with_capacity(names.len());
     for name in names {
         if !seen.insert(name) {

@@ -252,8 +252,8 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
 
 /// The hub link of the configuration, with the answers of the node to its hub's calls and
 /// questions for its health (API-hub-node-protocol §9, §10): the operations of its metric stores
-/// `stores` and its discovery jobs of `snmp`, and the fill of the queue of measurements `queue` to
-/// the metric store as its buffer.
+/// `stores`, its discovery jobs and SNMP targets of `snmp`, and the fill of the queue of
+/// measurements `queue` to the metric store as its buffer.
 fn open_hub_link(
     config: &Config,
     (state, traps): (&Arc<dyn StateStore>, &Arc<dyn TrapStore>),
@@ -275,7 +275,8 @@ fn open_hub_link(
                 dropped: queue.dropped(),
             }]
         }),
-    );
+    )
+    .with_snmp(snmp.targets.management.clone());
     hub_link::open(config, (state, traps), known, &Arc::new(answers)).map_err(NodeError::HubLink)
 }
 

@@ -362,6 +362,7 @@ fn rpc_linked(
                 .lock()
                 .unwrap()
                 .push(format!("{} {}", scenario.name, target.uuid));
+            true
         }),
     );
     let discovery = Discovery::new(asked.sweeps.clone(), known, PHP_PACING);

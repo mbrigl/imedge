@@ -63,8 +63,8 @@ pub enum Required {
 
 /// The role the sender of `message` must hold, which the receiver checks before it handles the
 /// message: the control role for an assignment, which sends credentials, and for a call whose
-/// operation changes a metric store or the node's discovery jobs; the peer role for every other
-/// kind (API-hub-node-protocol §9).
+/// operation changes a metric store or the node's discovery jobs, or has the node poll a target;
+/// the peer role for every other kind (API-hub-node-protocol §9).
 pub fn required_role(message: &v1::frame::Message) -> Required {
     use v1::call::Operation;
     use v1::frame::Message;
@@ -73,14 +73,23 @@ pub fn required_role(message: &v1::frame::Message) -> Required {
         Message::Call(call) => match call.operation {
             Some(
                 Operation::FlushFile(_)
+                | Operation::ForgetFile(_)
+                | Operation::DeleteFile(_)
                 | Operation::StartDiscovery(_)
-                | Operation::StopDiscovery(_),
+                | Operation::StopDiscovery(_)
+                | Operation::DropDiscoveryJob(_)
+                | Operation::TriggerScenario(_),
             ) => Required::Control,
             Some(
                 Operation::ReadSeries(_)
                 | Operation::RenderGraph(_)
+                | Operation::ReadFileState(_)
+                | Operation::ReadSummaries(_)
                 | Operation::ListDiscoveryJobs(_)
-                | Operation::ReadDiscoveryJob(_),
+                | Operation::ReadDiscoveryJob(_)
+                | Operation::Walk(_)
+                | Operation::RunScenario(_)
+                | Operation::ListScenarios(_),
             )
             | None => Required::Peer,
         },
@@ -445,6 +454,10 @@ mod tests {
             call(Operation::FlushFile(v1::FlushFile::default())),
             call(Operation::StartDiscovery(v1::StartDiscovery::default())),
             call(Operation::StopDiscovery(v1::StopDiscovery::default())),
+            call(Operation::ForgetFile(v1::ForgetFile::default())),
+            call(Operation::DeleteFile(v1::DeleteFile::default())),
+            call(Operation::DropDiscoveryJob(v1::DropDiscoveryJob::default())),
+            call(Operation::TriggerScenario(v1::TriggerScenario::default())),
         ];
         for message in &control {
             assert_eq!(required_role(message), Required::Control, "{message:?}");
@@ -461,6 +474,11 @@ mod tests {
             call(Operation::RenderGraph(v1::RenderGraph::default())),
             call(Operation::ListDiscoveryJobs(v1::ListDiscoveryJobs {})),
             call(Operation::ReadDiscoveryJob(v1::ReadDiscoveryJob::default())),
+            call(Operation::ReadFileState(v1::ReadFileState::default())),
+            call(Operation::ReadSummaries(v1::ReadSummaries::default())),
+            call(Operation::Walk(v1::Walk::default())),
+            call(Operation::RunScenario(v1::RunScenario::default())),
+            call(Operation::ListScenarios(v1::ListScenarios {})),
         ];
         for message in &peer {
             assert_eq!(required_role(message), Required::Peer, "{message:?}");
