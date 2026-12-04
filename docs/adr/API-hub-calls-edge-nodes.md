@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-02
 - **Deciders:** Project maintainer
-- **Applies to:** the calls and the questions for the health over the hub link, the message kinds Call, Answer, ReadHealth, and HealthReport of `imedge-link`, `calls.rs` and the request bounds of `management.rs` in `imedge-app`, the calls in `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the hub's pace of assignments in `imedge-adapter-node-link`, and the special operations of the REST adapter that call edge nodes
+- **Applies to:** the calls and the questions for the health over the hub link, the message kinds Call, Answer, ReadHealth, and HealthReport of `imedge-link`, `calls.rs`, the request bounds of `management.rs`, and the walks, runs, and polls of `snmp_management.rs` in `imedge-app`, the calls in `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the hub's pace of assignments in `imedge-adapter-node-link`, and the special operations of the REST adapter that call edge nodes
 
 ## Context
 
@@ -64,6 +64,14 @@ supersedes nothing. Clauses 3 and 4 below extend three of its clauses beyond the
   the node sees rise, and they skip numbers as before, since the hub takes the clock's
   milliseconds where they are higher. The protocol asks for no consecutive numbers.
 
+Ticket 25 of the hub adds the operations that the module's calls `rrd.*`, `metricStore.*`, and
+`snmp.*` still lacked, under decision 18: the state, the summaries, the forget, and the delete
+of a file, the drop of a discovery job, a walk of a target, the run of a scenario on it, a poll
+of it by a scenario, and the list of the node's scenarios. Each is a further operation of the
+message kind `Call`, a field of its `oneof` beside those of ticket 09. A node of an earlier build
+reads such a call as one without an operation and refuses it, so nothing runs. Clauses 1, 2, and 4
+name them below.
+
 The maintainer judges at the pull request whether these are extensions or changes that need a
 superseding ADR. Q-3 (only a role grants an action), Q-4, and Q-6 (a hub serves 100 edge nodes)
 bound it.
@@ -89,12 +97,23 @@ tenant at each hub and bounded in size and time.
      these:
      - the read of a series and the render of a graph;
      - the list of the discovery jobs and the read of one job with its candidates;
-     - the start of a discovery job and its stop;
-     - the flush of a file.
+     - the start of a discovery job, its stop, and its drop with its candidates;
+     - the flush of a file, its forget, and its delete;
+     - the read of the state of a file: the first row of an archive, the last update, and the
+       pending updates;
+     - the read of the summaries of the data sources of a file over a period;
+     - a walk of a target the node polls, and the run of a scenario's request on it;
+     - a poll of a target by a scenario, besides its schedule;
+     - the list of the node's scenarios.
+   - A walk, the run of a scenario, and a poll must name the target by its UUID. The node must
+     ask the target with the target's own credential, at its own address.
+   - A node must refuse a call whose operation it does not know. Nothing may run for it.
    - An assignment must carry the tenant of the node, an empty field for the default tenant.
 2. **Roles.**
-   - A call that changes the node must require the control role. These calls change it: the
-     flush of a file, the start of a discovery job, and its stop.
+   - A call that changes the node must require the control role. These calls change it:
+     - the flush, the forget, and the delete of a file;
+     - the start, the stop, and the drop of a discovery job;
+     - a poll of a target by a scenario.
    - Every other call, and the question for the health, must require the peer role.
    - The function `required_role` of `imedge-link` must declare the role of each message kind and
      each operation.
@@ -118,9 +137,20 @@ tenant at each hub and bounded in size and time.
    - A read of series must ask at most 100,000 values, its columns times its rows.
    - The node must read at most 10,000 rows of a series, whatever the read asks.
    - A graph must draw at most 64 data sources.
+   - A read of summaries must name at most 64 data sources, none twice.
+   - A walk must ask for 1 to 1,000 bindings.
+   - A poll must wait at most an hour before it runs.
    - The hub must refuse a request past these bounds before it calls the node. The REST interface
      must answer it with 422.
    - The node must refuse a call past these bounds before it runs the operation.
+   - The node also keeps bounds of its own, which it finds only while or after it runs a call.
+     The hub cannot check them first. The REST interface answers such a refusal as it answers
+     any refusal of a node, today with 502:
+     - The node must end a page of a walk before its bindings take more than 1 MiB, and say
+       that the walk goes on. This cut is no refusal.
+     - The run of a scenario must answer at most 1,000 bindings and at most 1 MiB of them. The
+       node must stop a run once it finds more, and refuse it.
+     - The node must hold at most 256 polls before they run. It must refuse a poll beyond them.
    - The node must send no answer to a call that encodes to more than 2 MiB. It must answer the
      call with the failure that names the size instead.
    - The node must read each frame of the hub as it arrives, also while it sends an answer.
@@ -169,11 +199,16 @@ tenant at each hub and bounded in size and time.
 
 **Out of scope:**
 
-- which further operations the hub calls, each under these rules. Among them are the pending
-  files, the first and the last update of a file, and the delete of a job's results.
+- which further operations the hub calls, each under these rules;
 - the stream positions of a job's results; the REST interface answers a job with all its
   candidates at once;
-- what a node keeps of a tenant's discovery jobs when the node moves to another tenant;
+- what a node keeps of a tenant's discovery jobs when the node moves to another tenant. The
+  drop of a job checks only the node's tenant, so after a move the new tenant can drop the jobs
+  the old tenant started;
+- whether a walk or the run of a scenario from a hub the node does not follow runs. Both require
+  the peer role and change nothing, so clause 2 lets them through. A hub of shadow operation can
+  thus have the node ask the node's targets with their stored credentials. The maintainer
+  confirms it;
 - a REST client's retry. The REST interface names a 504, and the client decides.
 
 ## Latitude
