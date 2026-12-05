@@ -1,6 +1,6 @@
 # SEC-enrollment-on-hub-link-port: A new node enrolls with its one-time token on the port of the hub link
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the enrollment of a node at the hub's CA, its one-time tokens and their storage on the hub, the renewal of a node certificate, the listener of the hub link, and the enrollment command of the edge's program
