@@ -1,6 +1,6 @@
 # DAT-hub-optionally-on-php-mysql: The hub optionally runs on the PHP hub's MySQL database
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the MySQL adapter of the inventory repository and the configuration source, the store setting of the hub, and the switch of the hub in MySQL mode
