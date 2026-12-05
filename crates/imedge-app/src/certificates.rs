@@ -44,6 +44,20 @@ pub trait HubCertificates: Send + Sync {
     /// message names no key.
     fn issue(&self, request_pem: &str, roles: Roles) -> Result<String, String>;
 
+    /// The node that the request `request_pem` names and the SHA-256 digest of its public key,
+    /// once its signature verifies, without an issue (SEC-enrollment-on-hub-link-port §6).
+    ///
+    /// # Errors
+    /// When the request cannot be read, does not verify, or names no node or two.
+    fn requested(&self, request_pem: &str) -> Result<RequestedKey, String>;
+
+    /// The CA certificate, a PEM document.
+    fn ca_certificate(&self) -> String;
+
+    /// The SHA-256 digest of the CA certificate in DER, the fingerprint an enrollment token
+    /// carries (SEC-enrollment-on-hub-link-port §3).
+    fn ca_digest(&self) -> [u8; 32];
+
     /// The latest certificate the CA issued for each node.
     ///
     /// # Errors
@@ -61,6 +75,14 @@ pub trait HubCertificates: Send + Sync {
     /// # Errors
     /// When the file cannot be read.
     fn fingerprint_record(&self) -> io::Result<Option<Vec<u8>>>;
+}
+
+/// What a certificate signing request asks for: the node it names and the SHA-256 digest of its
+/// public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestedKey {
+    pub node: Uuid,
+    pub key_digest: [u8; 32],
 }
 
 /// What the overview shows of a registered node.

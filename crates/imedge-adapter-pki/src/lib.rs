@@ -11,6 +11,7 @@
 
 pub mod ca;
 pub mod custody;
+pub mod enroll;
 pub mod names;
 #[cfg(feature = "testing")]
 pub mod testing;

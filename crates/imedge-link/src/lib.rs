@@ -1,8 +1,12 @@
 //! The protocol of the hub link (API-hub-node-protocol §11): the schema of the package
 //! `imedge.link.v1`, the code `prost` generates from it, the framing, the version rules, and the
 //! sealing key of a hello. The crate performs no I/O. The adapter `imedge-adapter-hub-link`
-//! speaks it for an edge node, and `imedge-adapter-node-link` for the hub.
+//! speaks it for an edge node, and `imedge-adapter-node-link` for the hub. The module [`enroll`]
+//! holds the enrollment of a node at the hub's CA on the hub link's port
+//! (SEC-enrollment-on-hub-link-port).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+pub mod enroll;
 
 use std::fmt;
 use std::time::Duration;

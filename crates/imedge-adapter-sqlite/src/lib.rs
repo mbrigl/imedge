@@ -407,7 +407,39 @@ impl InventoryRepository for SqliteInventory {
     /// as the unique index `nodes_name` compares it, by `lower()`, which folds ASCII letters
     /// alone.
     fn register_node(&self, node: &NodeIdentity) -> io::Result<NodeRegistered> {
+        self.insert_node(node, None)
+    }
+
+    fn node_tenant(&self, node: Uuid) -> io::Result<Option<Option<Uuid>>> {
+        let row = self
+            .runtime
+            .block_on(
+                sqlx::query("SELECT tenant_uuid FROM nodes WHERE uuid = ?")
+                    .bind(node.hyphenated().to_string())
+                    .fetch_optional(&self.readers),
+            )
+            .map_err(|e| failed(&self.path, e))?;
+        let Some(row) = row else { return Ok(None) };
+        let tenant: Option<String> = row.try_get(0).map_err(|e| failed(&self.path, e))?;
+        tenant
+            .map(|t| Uuid::parse_str(&t))
+            .transpose()
+            .map(Some)
+            .map_err(|e| failed(&self.path, sqlx::Error::Decode(Box::new(e))))
+    }
+
+    /// As [`SqliteInventory::register_node`], with the node's tenant.
+    fn enroll_node(&self, node: &NodeIdentity, tenant: Option<Uuid>) -> io::Result<NodeRegistered> {
+        self.insert_node(node, tenant)
+    }
+}
+
+impl SqliteInventory {
+    /// Inserts `node` of the tenant given, none for the default tenant, where its UUID is new and
+    /// no other node holds its name, in one transaction of the one writing connection.
+    fn insert_node(&self, node: &NodeIdentity, tenant: Option<Uuid>) -> io::Result<NodeRegistered> {
         let uuid = node.uuid.hyphenated().to_string();
+        let tenant = tenant.map(|t| t.hyphenated().to_string());
         self.runtime
             .block_on(async {
                 let mut transaction = self.writer.begin().await?;
@@ -428,9 +460,10 @@ impl InventoryRepository for SqliteInventory {
                         Uuid::parse_str(&holder).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
                     return Ok(NodeRegistered::NameHeldBy(holder));
                 }
-                sqlx::query("INSERT INTO nodes (uuid, name) VALUES (?, ?)")
+                sqlx::query("INSERT INTO nodes (uuid, name, tenant_uuid) VALUES (?, ?, ?)")
                     .bind(&uuid)
                     .bind(&node.name)
+                    .bind(&tenant)
                     .execute(&mut *transaction)
                     .await?;
                 transaction.commit().await?;

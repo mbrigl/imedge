@@ -280,6 +280,45 @@ counts it, keeps the trap, and goes on with the next one. While the API cannot b
 tries the same trap again, up to every 30 seconds, and reads no further trap of that node; the
 node keeps them meanwhile within its bounds.
 
+### Enrolling a node at the Rust hub
+
+A node takes its certificate of the Rust hub's CA with a one-time token, without copying a key
+or a certificate by hand
+([SEC-enrollment-on-hub-link-port](docs/adr/SEC-enrollment-on-hub-link-port.md)). On the hub,
+which must listen with `[hub-link] listen`, the operator issues a token for the node's tenant
+(its UUID or `default`) and roles, bound to the node's UUID where the hub knows the node already
+and for every edge node of the PHP mesh, which the hub may not know yet
+([backlog](docs/backlog/generic-enrollment-token-enrolls-a-php-node-uuid.md)). The token carries
+the fingerprint of the hub's CA and the hub's node UUID. It is shown once and expires after 24
+hours unless `--expires` names another lifetime, such as `12h`, 7 days at most:
+
+```console
+$ imedge-hub enrollment issue --tenant default --roles peer,control --node <node UUID>
+$ imedge-hub enrollment list
+$ imedge-hub enrollment revoke <id>
+```
+
+On the node, the command reads the token from standard input, so it stays out of the shell's
+history and the process list:
+
+```console
+$ imedge enroll --address <hub>:<port> < token
+```
+
+The node makes a new key and trusts only the hub of the token's UUID with a certificate of the
+CA of the token's fingerprint, so another node of that CA cannot play the hub and learn the
+token. It writes its key, its certificate, and the CA certificate where `[hub-link]` names them,
+or into `/var/lib/imedge/pki` (`--pki`), adding the section `[hub-link]` with the hub's address
+and UUID where the configuration has none. Its certificates of the PHP hub's CA under `[mesh]`
+stay as they are, and it refuses `[hub-link]` files that are those of `[mesh]`. A token works
+once. Until the certificate is written, the new key waits in `<key>.pending`; when a run fails
+after the hub used the token, such as when its answer is lost, run the same command with the same
+token again: it sends the pending key, and the hub answers with the same certificate. A source
+that draws 10 refusals within a minute, or leaves 10 connections without a request, is refused
+for the rest of it, and holds at most two enrollments at once. Several nodes behind one address,
+such as a NAT, that enroll at once see the third connection dropped; the command then says that
+it is safe to run it again with the same token, and a later run succeeds.
+
 ### Switching an edge node from PHP to Rust
 
 Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each

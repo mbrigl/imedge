@@ -243,31 +243,7 @@ impl CertificateAuthority {
         roles: Roles,
         window: Window,
     ) -> Result<Issued, PkiError> {
-        let refused = |reason: &str| PkiError::Request(reason.to_owned());
-        let request = CertReq::from_pem(request_pem.trim().as_bytes())
-            .or_else(|_| CertReq::from_der(request_pem.as_bytes()))
-            .map_err(|e| refused(&format!("the request cannot be read: {e}")))?;
-        let public = request
-            .info
-            .public_key
-            .to_der()
-            .ok()
-            .and_then(|der| VerifyingKey::from_public_key_der(&der).ok())
-            .ok_or_else(|| refused("the request holds no P-256 key"))?;
-        let signed = request.algorithm.oid == ECDSA_WITH_SHA_256
-            && request.info.to_der().is_ok_and(|info| {
-                request
-                    .signature
-                    .as_bytes()
-                    .and_then(|bytes| DerSignature::from_bytes(bytes).ok())
-                    .is_some_and(|signature| public.verify(&info, &signature).is_ok())
-            });
-        if !signed {
-            return Err(refused(
-                "the request's signature does not verify with its key",
-            ));
-        }
-        let node = requested_node(&request)?;
+        let (request, node) = verified_request(request_pem)?;
         let certificate = self.node_certificate(node, roles, request.info.public_key, window)?;
         Ok(Issued {
             certificate,
@@ -341,6 +317,63 @@ impl CertificateAuthority {
         let certificate = build(profile, window, spki, &self.key)?;
         certificate.to_pem(LineEnding::LF).map_err(|e| issue(&e))
     }
+}
+
+/// What a request asks a certificate for, once its signature verifies: the node it names and the
+/// SHA-256 digest of its public key, as `SubjectPublicKeyInfo` in DER.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Requested {
+    pub node: Uuid,
+    pub key_digest: [u8; 32],
+}
+
+/// The node the request `request_pem` names and the digest of its key, without an issue
+/// (SEC-enrollment-on-hub-link-port §6): the checks of [`CertificateAuthority::issue_within`].
+///
+/// # Errors
+/// As [`CertificateAuthority::issue_within`] refuses a request.
+pub fn requested(request_pem: &str) -> Result<Requested, PkiError> {
+    let (request, node) = verified_request(request_pem)?;
+    let der = request
+        .info
+        .public_key
+        .to_der()
+        .map_err(|e| PkiError::Request(format!("the request's key cannot be read: {e}")))?;
+    Ok(Requested {
+        node,
+        key_digest: Sha256::digest(&der).into(),
+    })
+}
+
+/// The request of `request_pem`, a PEM document or DER, once its signature verifies with its
+/// P-256 key under ECDSA with SHA-256, and the node it names.
+fn verified_request(request_pem: &str) -> Result<(CertReq, Uuid), PkiError> {
+    let refused = |reason: &str| PkiError::Request(reason.to_owned());
+    let request = CertReq::from_pem(request_pem.trim().as_bytes())
+        .or_else(|_| CertReq::from_der(request_pem.as_bytes()))
+        .map_err(|e| refused(&format!("the request cannot be read: {e}")))?;
+    let public = request
+        .info
+        .public_key
+        .to_der()
+        .ok()
+        .and_then(|der| VerifyingKey::from_public_key_der(&der).ok())
+        .ok_or_else(|| refused("the request holds no P-256 key"))?;
+    let signed = request.algorithm.oid == ECDSA_WITH_SHA_256
+        && request.info.to_der().is_ok_and(|info| {
+            request
+                .signature
+                .as_bytes()
+                .and_then(|bytes| DerSignature::from_bytes(bytes).ok())
+                .is_some_and(|signature| public.verify(&info, &signature).is_ok())
+        });
+    if !signed {
+        return Err(refused(
+            "the request's signature does not verify with its key",
+        ));
+    }
+    let node = requested_node(&request)?;
+    Ok((request, node))
 }
 
 /// The node a request names: its URI `urn:uuid:<node>`, or its common name.

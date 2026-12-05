@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use imedge_app::certificates::{
-    CA_FINGERPRINT_FILE, HubCertificates, IssuedCertificate, UnidentifiedCertificate,
+    CA_FINGERPRINT_FILE, HubCertificates, IssuedCertificate, RequestedKey, UnidentifiedCertificate,
 };
 use imedge_app::peer::{Role, Roles};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -338,6 +338,22 @@ impl HubCa {
 }
 
 impl HubCertificates for HubCa {
+    fn requested(&self, request_pem: &str) -> Result<RequestedKey, String> {
+        let requested = crate::ca::requested(request_pem).map_err(|e| e.to_string())?;
+        Ok(RequestedKey {
+            node: requested.node,
+            key_digest: requested.key_digest,
+        })
+    }
+
+    fn ca_certificate(&self) -> String {
+        self.ca.certificate_pem()
+    }
+
+    fn ca_digest(&self) -> [u8; 32] {
+        crate::enroll::certificate_digest(self.ca.certificate_der())
+    }
+
     fn issue(&self, request_pem: &str, roles: Roles) -> Result<String, String> {
         let issued = self
             .ca
@@ -456,7 +472,7 @@ fn credentials(certificate: &str, key: &str) -> Result<OwnCertificate, CustodyEr
 }
 
 /// Whether the key `key` is that of the certificate `certificate`, both PEM documents.
-fn matches_key(certificate: &str, key: &str) -> bool {
+pub fn matches_key(certificate: &str, key: &str) -> bool {
     use p256::pkcs8::DecodePrivateKey as _;
     use x509_cert::der::DecodePem as _;
     let Ok(key) = p256::ecdsa::SigningKey::from_pkcs8_pem(key) else {

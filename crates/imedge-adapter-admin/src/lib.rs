@@ -35,6 +35,17 @@
 //! - `tokens` — `ok list <count>`, followed by a line `<id> <tenant> <role>` per token, and
 //!   ` expires <time>` or ` expired <time>` in UTC for a token that expires;
 //! - `token-revoke <id>` — the hub revokes the token at once and answers `ok`;
+//! - `enrollment-issue <tenant UUID or default> <roles> <node UUID or -> <lifetime in seconds
+//!   or ->` — the hub issues a one-time token of the enrollment (SEC-enrollment-on-hub-link-port
+//!   §3) with the roles `<roles>`, such as `peer,control`, for the node where one is named, which
+//!   expires after the lifetime, 24 hours where none is named and 7 days at most, and answers
+//!   `ok <id> <token> <expiry>`, the expiry in seconds since the Unix epoch: the one time the
+//!   token is shown. The token names the hub's node UUID and the fingerprint of its CA;
+//! - `enrollments` — `ok list <count>`, followed by a line
+//!   `<id> <tenant> <roles> <node UUID or -> expires|expired <time> unused|used` per one-time
+//!   token, the time in UTC;
+//! - `enrollment-revoke <id>` — the hub revokes the unused one-time token at once and answers
+//!   `ok`;
 //! - `lifecycles`, `environments` — `ok list <count>`, followed by a line
 //!   `<UUID> <flag>=<y or n> ... <name>` per shared lifecycle or environment
 //!   (API-versioned-rest-management §15), its flags `enabled`, `alarming`, `monitoring`, and
@@ -85,6 +96,7 @@ use imedge_app::ports::{
     InventoryRepository, NodeMoved, SharedKind, SharedWritten, StreamState, TenantDeleted,
 };
 use imedge_app::resources::{Change, DistributionPoint, Role, Written};
+use imedge_link::enroll::TokenText;
 use uuid::Uuid;
 
 use crate::tokens::{DEFAULT_TENANT, TOKEN_FILE, TokenFile, parse_tenant, tenant_name};
@@ -122,7 +134,7 @@ pub struct AdminSocket {
     path: PathBuf,
     tokens: Option<Arc<TokenFile>>,
     distribution: Option<Arc<dyn DistributionPoint>>,
-    certificates: Option<Arc<dyn HubCertificates>>,
+    certificates: Option<(Arc<dyn HubCertificates>, Uuid)>,
 }
 
 /// The admin socket while the hub serves it; dropping it removes the socket's file.
@@ -183,10 +195,14 @@ impl AdminSocket {
     }
 
     /// Serves the requests of the hub's CA too, and carries its record of the fingerprint in a
-    /// backup.
+    /// backup; `hub` is the hub's node UUID, which an enrollment token names.
     #[must_use]
-    pub fn with_certificates(mut self, certificates: Arc<dyn HubCertificates>) -> AdminSocket {
-        self.certificates = Some(certificates);
+    pub fn with_certificates(
+        mut self,
+        certificates: Arc<dyn HubCertificates>,
+        hub: Uuid,
+    ) -> AdminSocket {
+        self.certificates = Some((certificates, hub));
         self
     }
 
@@ -215,7 +231,10 @@ impl AdminSocket {
                             repository: repository.as_ref(),
                             tokens: self.tokens.as_deref(),
                             distribution: self.distribution.as_deref(),
-                            certificates: self.certificates.as_deref(),
+                            certificates: self
+                                .certificates
+                                .as_ref()
+                                .map(|(ca, hub)| (ca.as_ref(), *hub)),
                         },
                         &staging,
                     );
@@ -230,7 +249,7 @@ struct Context<'a> {
     repository: &'a dyn InventoryRepository,
     tokens: Option<&'a TokenFile>,
     distribution: Option<&'a dyn DistributionPoint>,
-    certificates: Option<&'a dyn HubCertificates>,
+    certificates: Option<(&'a dyn HubCertificates, Uuid)>,
 }
 
 /// Answers the one request of the connection.
@@ -244,7 +263,7 @@ fn answer(stream: UnixStream, context: &Context<'_>, staging: &Path) -> io::Resu
     match request.split_once(' ') {
         None if request == "backup" => send_backup(
             &mut writer,
-            (repository, tokens, context.certificates),
+            (repository, tokens, context.certificates.map(|(ca, _)| ca)),
             &staging.join(STAGING),
         ),
         Some((verb @ ("stream" | "clear-stream"), node)) => {
@@ -277,8 +296,9 @@ fn answer(stream: UnixStream, context: &Context<'_>, staging: &Path) -> io::Resu
             }
         }
         _ => match administer(&request, repository, tokens)
+            .or_else(|| enrollments(&request, repository, tokens, context.certificates))
             .or_else(|| classify(&request, repository, context.distribution))
-            .or_else(|| certify(&request, repository, context.certificates))
+            .or_else(|| certify(&request, repository, context.certificates.map(|(ca, _)| ca)))
         {
             Some(Ok(lines)) => lines.iter().try_for_each(|l| writeln!(writer, "{l}")),
             Some(Err(e)) => writeln!(writer, "error {}", one_line(&e)),
@@ -656,7 +676,11 @@ fn administer(
             }),
         "tenant-delete" => tenant_uuid(rest).and_then(|id| {
             let tokens = tokens.ok_or_else(no_tokens)?;
-            if tokens.list().iter().any(|t| t.tenant == Some(id)) {
+            let enrolling = tokens
+                .enrollment_tokens()
+                .into_iter()
+                .any(|t| t.tenant == Some(id) && t.used.is_none());
+            if enrolling || tokens.list().iter().any(|t| t.tenant == Some(id)) {
                 return Err(format!("the tenant {id} holds a token; revoke it first"));
             }
             match repository.delete_tenant(id).map_err(store)? {
@@ -734,6 +758,124 @@ fn issue(
         .map_err(|e| e.to_string())?;
     let expires = issued.expires.map_or_else(String::new, |e| format!(" {e}"));
     Ok(vec![format!("ok {} {token}{expires}", issued.id)])
+}
+
+/// The answer lines to a request of the one-time tokens of the enrollment
+/// (SEC-enrollment-on-hub-link-port §3); none for a request of no such verb.
+fn enrollments(
+    request: &str,
+    repository: &dyn InventoryRepository,
+    tokens: Option<&TokenFile>,
+    certificates: Option<(&dyn HubCertificates, Uuid)>,
+) -> Option<Result<Vec<String>, String>> {
+    let (verb, rest) = request.split_once(' ').unwrap_or((request, ""));
+    if !matches!(
+        verb,
+        "enrollment-issue" | "enrollments" | "enrollment-revoke"
+    ) {
+        return None;
+    }
+    let Some(tokens) = tokens else {
+        return Some(Err("the hub keeps no token file".into()));
+    };
+    Some(match verb {
+        "enrollment-issue" => match certificates {
+            Some(ca) => issue_enrollment(rest, repository, tokens, ca),
+            None => Err("the hub holds no CA".into()),
+        },
+        "enrollments" => {
+            let now = SystemTime::now();
+            Ok(list(tokens.enrollment_tokens().iter().map(|t| {
+                let roles: Vec<&str> = t.roles.iter().map(CertificateRole::name).collect();
+                let expires = t
+                    .expires
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                format!(
+                    "{} {} {} {} {} {} {}",
+                    t.id,
+                    tenant_name(t.tenant),
+                    roles.join(","),
+                    t.node.map_or_else(|| "-".to_owned(), |n| n.to_string()),
+                    if now >= t.expires {
+                        "expired"
+                    } else {
+                        "expires"
+                    },
+                    tokens::utc(expires),
+                    if t.used.is_some() { "used" } else { "unused" }
+                )
+            })))
+        }
+        _ => Uuid::parse_str(rest)
+            .map_err(|_| format!("{rest:?} is no token id"))
+            .and_then(|id| match tokens.revoke_enrollment(id) {
+                Ok(Ok(())) => Ok(vec!["ok".into()]),
+                Ok(Err(tokens::NotRevoked::Unknown)) => {
+                    Err(format!("the hub knows no enrollment token {id}"))
+                }
+                Ok(Err(tokens::NotRevoked::Used)) => Err(format!(
+                    "a node used the enrollment token {id} already; it is no longer valid"
+                )),
+                Err(e) => Err(e.to_string()),
+            }),
+    })
+}
+
+/// Issues a one-time token of the request `rest`: `<tenant> <roles> <node or -> <seconds or ->`.
+fn issue_enrollment(
+    rest: &str,
+    repository: &dyn InventoryRepository,
+    tokens: &TokenFile,
+    (ca, hub): (&dyn HubCertificates, Uuid),
+) -> Result<Vec<String>, String> {
+    let [tenant, roles, node, lifetime] = rest.split(' ').collect::<Vec<_>>()[..] else {
+        return Err(
+            "enrollment-issue takes a tenant, the roles, a node UUID or -, and a lifetime in \
+             seconds or -"
+                .to_owned(),
+        );
+    };
+    let tenant = parse_tenant(tenant)
+        .ok_or_else(|| format!("{tenant:?} is neither a tenant UUID nor {DEFAULT_TENANT}"))?;
+    let roles = parse_roles(roles)?;
+    let node = match node {
+        "-" => None,
+        uuid => Some(Uuid::parse_str(uuid).map_err(|_| format!("{uuid:?} is no node UUID"))?),
+    };
+    let lifetime = match lifetime {
+        "-" => None,
+        seconds => {
+            Some(Duration::from_secs(seconds.parse::<u64>().map_err(
+                |_| format!("{seconds:?} is no lifetime in seconds"),
+            )?))
+        }
+    };
+    if let Some(id) = tenant {
+        let known = repository.tenants().map_err(|e| e.to_string())?;
+        if !known.iter().any(|t| t.0 == id) {
+            return Err(format!("the hub knows no tenant {id}"));
+        }
+    }
+    let issued = tokens
+        .issue_enrollment((tenant, roles, node), lifetime, SystemTime::now())
+        .map_err(|e| e.to_string())?;
+    let text = TokenText::new(
+        *issued.token.id.as_bytes(),
+        issued.secret,
+        ca.ca_digest(),
+        *hub.as_bytes(),
+    );
+    let expires = issued
+        .token
+        .expires
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Ok(vec![format!(
+        "ok {} {} {expires}",
+        issued.token.id,
+        text.text().as_str()
+    )])
 }
 
 /// The answer lines to a request of the shared lifecycles and environments or of the move of a

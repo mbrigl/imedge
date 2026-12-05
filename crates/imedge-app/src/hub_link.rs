@@ -85,17 +85,8 @@ pub fn register(
             named: node.uuid,
         });
     }
-    if node.name.contains('/') {
-        return Err(RegistrationRefused::NameOfAProcess {
-            node: node.uuid,
-            name: node.name.clone(),
-        });
-    }
-    if node.name.is_empty() || node.name.len() > NAME_AT_MOST || !node.name.is_ascii() {
-        return Err(RegistrationRefused::NameOutOfForm {
-            node: node.uuid,
-            name: node.name.chars().take(NAME_AT_MOST).collect(),
-        });
+    if let Some(refused) = name_refused(node) {
+        return Err(refused);
     }
     match inventory.register_node(node) {
         Ok(NodeRegistered::New) => Ok(Registration::New),
@@ -110,6 +101,25 @@ pub fn register(
             source,
         }),
     }
+}
+
+/// Why the hub registers no node of the name of `node`, if it registers none: a name that holds
+/// `/`, which names a process of a node, or one out of the form the PHP hub keeps, empty, longer
+/// than [`NAME_AT_MOST`] bytes, or not ASCII. An enrollment records a node by the same rules.
+pub fn name_refused(node: &NodeIdentity) -> Option<RegistrationRefused> {
+    if node.name.contains('/') {
+        return Some(RegistrationRefused::NameOfAProcess {
+            node: node.uuid,
+            name: node.name.clone(),
+        });
+    }
+    if node.name.is_empty() || node.name.len() > NAME_AT_MOST || !node.name.is_ascii() {
+        return Some(RegistrationRefused::NameOutOfForm {
+            node: node.uuid,
+            name: node.name.chars().take(NAME_AT_MOST).collect(),
+        });
+    }
+    None
 }
 
 #[cfg(test)]

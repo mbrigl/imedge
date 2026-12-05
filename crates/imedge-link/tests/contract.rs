@@ -971,3 +971,83 @@ fn the_comparison_finds_each_breaking_change() {
     let found = breaks(&reserving, &added);
     assert_eq!(found.len(), 1, "a reserved number reused: {found:?}");
 }
+
+/// The directory of the released version 1 of the enrollment's package, `imedge.enroll.v1`.
+fn released_enrollment() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("contract/enroll-v1")
+}
+
+/// The golden frames of the enrollment, version 1, by file name: a request, the certificate it
+/// receives, and a refusal.
+fn golden_enroll_v1() -> Vec<(&'static str, Vec<u8>)> {
+    use imedge_link::enroll::v1::{
+        EnrollRefusal, EnrollRequest, EnrollResponse, Enrolled, enroll_refusal::Reason,
+        enroll_response::Outcome,
+    };
+    let request = EnrollRequest {
+        token_id: hex16("5e1d0c2b3a4f4e8d9c7b6a5f4e3d2c1b"),
+        secret: (0..32).collect(),
+        certificate_request: "-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n-----END CERTIFICATE \
+                              REQUEST-----\n"
+            .into(),
+        name: "edge-01".into(),
+    };
+    let enrolled = EnrollResponse {
+        outcome: Some(Outcome::Enrolled(Enrolled {
+            certificate: "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n".into(),
+            ca_certificate: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n".into(),
+        })),
+    };
+    let refused = EnrollResponse {
+        outcome: Some(Outcome::Refusal(EnrollRefusal {
+            reason: Reason::Request.into(),
+            detail: "the token names another node".into(),
+        })),
+    };
+    vec![
+        ("request.bin", request.encode_to_vec()),
+        ("enrolled.bin", enrolled.encode_to_vec()),
+        ("refusal.bin", refused.encode_to_vec()),
+    ]
+}
+
+// The golden frames of the enrollment decode and encode back unchanged, the released schema of
+// its package is kept, and a frame over 64 KiB is refused once its length arrives
+// (SEC-enrollment-on-hub-link-port §2).
+// Verifies: SEC-enrollment-on-hub-link-port, API-hub-node-protocol
+#[test]
+fn the_enrollment_keeps_its_golden_frames_its_schema_and_its_frame_bound() {
+    use imedge_link::enroll::v1::{EnrollRequest, EnrollResponse};
+    use imedge_link::enroll::{FRAME_AT_MOST as ENROLL_AT_MOST, codec as enroll_codec};
+    for (name, payload) in golden_enroll_v1() {
+        let mut current = BytesMut::new();
+        enroll_codec()
+            .encode(bytes::Bytes::from(payload), &mut current)
+            .unwrap();
+        let bytes = recorded(&released_enrollment().join("frames").join(name), &current);
+        let mut buffer = BytesMut::from(&bytes[..]);
+        let read = enroll_codec().decode(&mut buffer).unwrap().unwrap();
+        assert!(buffer.is_empty(), "{name} holds one frame");
+        let again = if name == "request.bin" {
+            EnrollRequest::decode(&read[..]).unwrap().encode_to_vec()
+        } else {
+            EnrollResponse::decode(&read[..]).unwrap().encode_to_vec()
+        };
+        assert_eq!(&again[..], &read[..], "{name} encodes back unchanged");
+        assert_eq!(bytes, current.to_vec(), "{name} is as recorded");
+    }
+
+    let path = released_enrollment().join("descriptor_set.binpb");
+    let release = FileDescriptorSet::decode(&recorded(&path, DESCRIPTOR_SET)[..]).unwrap();
+    assert!(
+        Schema::of(&release)
+            .messages
+            .contains_key(".imedge.enroll.v1.EnrollRequest")
+    );
+    assert_eq!(breaks(&release, &compiled()), Vec::<String>::new());
+
+    assert_eq!(ENROLL_AT_MOST, 64 * 1024);
+    let over = u32::try_from(ENROLL_AT_MOST + 1).unwrap();
+    let mut buffer = BytesMut::from(&over.to_be_bytes()[..]);
+    assert!(enroll_codec().decode(&mut buffer).is_err());
+}

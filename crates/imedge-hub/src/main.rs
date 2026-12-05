@@ -57,6 +57,18 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
         config: PathBuf,
     },
+    /// Manage the one-time tokens with which a new node enrolls at the hub's CA over the port of
+    /// the hub link (`imedge enroll`): issue one, bound to one tenant and its roles and perhaps
+    /// to one node, list them, or revoke an unused one at once. The command reaches the running
+    /// hub over its admin socket; the hub keeps the digest of a token's secret alone and shows
+    /// the token once, when it issues it.
+    Enrollment {
+        #[command(subcommand)]
+        action: EnrollmentAction,
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
     /// Manage the shared lifecycles, which every tenant reads and references and no token writes:
     /// list them, create one, or change one. A name that a lifecycle of any tenant holds,
     /// regardless of case, is refused. The command reaches the running hub over its admin socket.
@@ -279,6 +291,33 @@ enum TokenAction {
     Revoke { id: uuid::Uuid },
 }
 
+#[derive(Subcommand)]
+enum EnrollmentAction {
+    /// Issue a one-time token for a new node of a tenant, its UUID or `default`, and print it
+    /// once. The token holds the fingerprint of the hub's CA, by which the node checks the hub.
+    Issue {
+        /// The tenant of the node, its UUID or `default`.
+        #[arg(long)]
+        tenant: String,
+        /// The roles of the node's certificate, such as peer or peer,control.
+        #[arg(long)]
+        roles: String,
+        /// The node UUID the token alone enrolls. A node the hub knows already, such as an edge
+        /// node of the PHP hub, enrolls only with a token that names it.
+        #[arg(long)]
+        node: Option<uuid::Uuid>,
+        /// The token's lifetime, such as 3600s, 90m, or 12h; 24 hours by default, 7 days at
+        /// most.
+        #[arg(long, value_parser = imedge_adapter_admin::tokens::parse_lifetime)]
+        expires: Option<std::time::Duration>,
+    },
+    /// List the one-time tokens: id, tenant, roles, node, when a token expires or that it
+    /// expired, and whether a node used it.
+    List,
+    /// Revoke an unused one-time token by its id, at once.
+    Revoke { id: uuid::Uuid },
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -335,6 +374,7 @@ fn run(command: Command) -> Result<(), String> {
             action: NodeAction::Move { node, tenant },
             config,
         } => administer(&config, &format!("node-move {node} {tenant}")),
+        Command::Enrollment { action, config } => enrollment(&config, action),
         Command::Token { action, config } => match action {
             TokenAction::Issue {
                 tenant,
@@ -361,6 +401,43 @@ fn run(command: Command) -> Result<(), String> {
             TokenAction::List => administer(&config, "tokens"),
             TokenAction::Revoke { id } => administer(&config, &format!("token-revoke {id}")),
         },
+    }
+}
+
+/// The command `enrollment`: issues, lists, or revokes the one-time tokens of the enrollment.
+fn enrollment(config: &Path, action: EnrollmentAction) -> Result<(), String> {
+    match action {
+        EnrollmentAction::Issue {
+            tenant,
+            roles,
+            node,
+            expires,
+        } => {
+            imedge_adapter_admin::parse_roles(&roles)?;
+            let node = node.map_or_else(|| "-".to_owned(), |n| n.to_string());
+            let lifetime = expires.map_or_else(|| "-".to_owned(), |l| l.as_secs().to_string());
+            let answer = ask(
+                config,
+                &format!("enrollment-issue {tenant} {roles} {node} {lifetime}"),
+            )?;
+            let mut parts = answer.first().map(|a| a.split(' ')).into_iter().flatten();
+            let (Some(id), Some(token), Some(Ok(at))) = (
+                parts.next(),
+                parts.next(),
+                parts.next().map(str::parse::<u64>),
+            ) else {
+                return Err("the hub answered no token".into());
+            };
+            let expiry = imedge_adapter_admin::tokens::utc(at);
+            println!(
+                "enrollment token {id} of the tenant {tenant}, roles {roles}, node {node}, \
+                 expires {expiry}; shown this once:"
+            );
+            println!("{token}");
+            Ok(())
+        }
+        EnrollmentAction::List => administer(config, "enrollments"),
+        EnrollmentAction::Revoke { id } => administer(config, &format!("enrollment-revoke {id}")),
     }
 }
 

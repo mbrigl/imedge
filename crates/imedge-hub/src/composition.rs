@@ -81,7 +81,7 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
             socket
                 .with_tokens(tokens.clone())
                 .with_distribution(distribution.clone())
-                .with_certificates(ca.authority.clone())
+                .with_certificates(ca.authority.clone(), config.node.uuid)
                 .serve(store.clone(), state.clone())
         })
         .map_err(HubError::Admin)?;
@@ -117,7 +117,7 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
             if icinga.is_some() {
                 core = core.with_own_files(config.node.uuid);
             }
-            let serving = imedge_adapter_rest::serve(rest.listen, tls, core, tokens)
+            let serving = imedge_adapter_rest::serve(rest.listen, tls, core, tokens.clone())
                 .map_err(HubError::Rest)?;
             eprintln!(
                 "imedge-hub: the REST interface listens on {} over {over}",
@@ -135,17 +135,19 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     ));
     let links = crate::hub_link::listen(
         config,
-        (&ca.authority, ca.presented.clone()),
+        (&ca.authority, ca.presented.clone(), tokens.clone()),
         store,
         (distribution, traps.clone()),
         node_links,
     )?;
     let stopping = Arc::new(AtomicBool::new(false));
     let trimming = trimming(traps.clone(), stopping.clone());
+    let pruning = pruning(tokens, stopping.clone());
     let renewing = ca.renewing(config.node.uuid, stopping.clone());
     let ran = run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop);
     stopping.store(true, Ordering::Release);
     let _ = trimming.join();
+    let _ = pruning.join();
     let _ = renewing.join();
     if let Some(links) = links {
         links.shutdown_background();
@@ -159,6 +161,29 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     drop(traps);
     ran?;
     Ok(())
+}
+
+/// How often the hub deletes the rows of the enrollment tokens past their keeping, 7 days after
+/// they expired (SEC-enrollment-on-hub-link-port §4), so that a hub that reads no token for weeks
+/// keeps none longer.
+const PRUNE_EVERY: Duration = Duration::from_secs(60);
+
+/// The thread that deletes the rows of the enrollment tokens past their keeping at once and then
+/// every [`PRUNE_EVERY`] until `stopping` holds.
+fn pruning(tokens: Arc<TokenFile>, stopping: Arc<AtomicBool>) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut next = Instant::now();
+        while !stopping.load(Ordering::Acquire) {
+            if Instant::now() < next {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            next = Instant::now() + PRUNE_EVERY;
+            if let Err(e) = tokens.prune_at(std::time::SystemTime::now()) {
+                eprintln!("<4>imedge-hub: cannot delete the expired enrollment tokens: {e}");
+            }
+        }
+    })
 }
 
 /// The thread that drops the traps of the hub's store older than 72 hours at once and then every

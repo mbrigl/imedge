@@ -141,6 +141,25 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Enroll the node at the Rust hub's CA with a one-time token, which `imedge-hub enrollment
+    /// issue` printed, read from standard input: make a new key, receive the node's certificate
+    /// of the hub's CA, and keep it with the CA certificate as those of [hub-link]. The node
+    /// trusts the CA of the token's fingerprint and the hub of the token's UUID alone. Without
+    /// [hub-link], the command adds the section with the hub's address and UUID. The certificate
+    /// of the PHP hub's CA stays. The new key waits in <key>.pending until the certificate is
+    /// written, so that a run after a lost answer sends it again with the same token.
+    Enroll {
+        /// The hub's address, host:port, where the configuration has no [hub-link].
+        #[arg(long)]
+        address: Option<String>,
+        /// The directory of the key and the certificates where the configuration has no
+        /// [hub-link]; /var/lib/imedge/pki by default.
+        #[arg(long)]
+        pki: Option<PathBuf>,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
     /// Call a method of the running node, or through it of another node, over its local socket.
     Rpc {
         /// The method, e.g. node.getConnections.
@@ -256,6 +275,38 @@ fn certificate_command(command: Command) -> Result<(), String> {
     }
 }
 
+/// The command `enroll`: reads the token from standard input, never from the command line, so
+/// that no list of processes and no shell history holds it.
+fn enroll(
+    config: &std::path::Path,
+    address: Option<&str>,
+    pki: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let mut token = String::new();
+    std::io::stdin()
+        .read_line(&mut token)
+        .map_err(|e| format!("cannot read the token from standard input: {e}"))?;
+    let destination = imedge_node::enrollment::Destination { address, pki };
+    let enrolled = imedge_node::enrollment::enroll(config, &token, &destination);
+    token.clear();
+    let enrolled = enrolled?;
+    if enrolled.repeated {
+        eprintln!("imedge: sent the pending key of an earlier run again");
+    }
+    eprintln!(
+        "imedge: enrolled at the hub {} with the roles {}; its CA has the SHA-256 fingerprint {}",
+        enrolled.hub, enrolled.roles, enrolled.fingerprint
+    );
+    if enrolled.added_section {
+        eprintln!(
+            "imedge: added the section [hub-link] to {}",
+            config.display()
+        );
+    }
+    eprintln!("imedge: the node links to the hub with its new certificate from its next start");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -326,6 +377,11 @@ fn run(command: Command) -> Result<(), String> {
             };
             migrate(&home, &options, &owner, &output)
         }
+        Command::Enroll {
+            address,
+            pki,
+            config,
+        } => enroll(&config, address.as_deref(), pki.as_deref()),
         command @ (Command::Csr { .. } | Command::Certificate { .. } | Command::Trust { .. }) => {
             certificate_command(command)
         }

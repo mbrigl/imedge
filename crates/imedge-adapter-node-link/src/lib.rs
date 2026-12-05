@@ -40,9 +40,16 @@
 //! The listener never waits for one peer: each connection runs its handshake and its hello on a
 //! task of its own, within [`HANDSHAKE_TIMEOUT`], at most [`HANDSHAKES_AT_MOST`] at once and at
 //! most [`HANDSHAKES_PER_SOURCE_AT_MOST`] of one source, as the listener of the peer links does.
+//!
+//! The listener chooses the TLS configuration by the ALPN protocols of the client hello
+//! (SEC-enrollment-on-hub-link-port §1): `imedge-link/1` takes the hub link's, which requires a
+//! node certificate, unchanged; `imedge-enroll/1` takes the enrollment's of the module `enroll`,
+//! which requests none, where the hub serves enrollments; a hello that names neither is refused
+//! before any handshake.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod calls;
+mod enroll;
 
 use std::collections::HashMap;
 use std::io;
@@ -64,6 +71,7 @@ use imedge_domain::{
     ChangeAction, FieldValue, Fields, InventoryRecord, KeptTrap, NodeIdentity, StreamPosition,
     Trap, TrapBinding, TrapKind, TrapVersion,
 };
+use imedge_link::enroll::ALPN as ENROLL_ALPN;
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
     Action, AssignedCredential, AssignedTarget, ChangeEntry, Changes, Health, NodeTenant, Ping,
@@ -74,16 +82,21 @@ use imedge_link::{
     WAIT_AT_MOST, choose_version, codec, decode, encode, is_sealing_key, required_role, seal,
 };
 use rustls::ServerConfig;
+use rustls::server::Acceptor;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until, timeout};
-use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
+use tokio_rustls::{LazyConfigAcceptor, StartHandshake};
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 use uuid::Uuid;
 
 pub use crate::calls::{CALL_DEADLINE, HEALTH_EVERY, Links, WAITING_AT_MOST};
 use crate::calls::{Counted, Pending, answer_of, frame, report_of};
+pub use crate::enroll::{
+    DROPS_LOGGED_EVERY, ENROLLMENT_LIFETIME, ENROLLMENTS_AT_MOST, ENROLLMENTS_PER_SOURCE_AT_MOST,
+    EnrollmentSettings, REFUSAL_WINDOW, REFUSALS_AT_MOST,
+};
 
 /// How long an accepted connection may take for its TLS handshake and its hello.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -186,6 +199,8 @@ pub struct NodeLinkSettings {
     pub stopped_look_every: Duration,
     /// How often the hub asks a node for its health: [`HEALTH_EVERY`] but in a test.
     pub health_every: Duration,
+    /// The enrollment of new nodes on the same port; none where the hub serves none.
+    pub enrollment: Option<EnrollmentSettings>,
 }
 
 /// Why the hub refused a link before it was up.
@@ -239,7 +254,11 @@ pub async fn serve(
     }));
     let mut tls = (*settings.server).clone();
     tls.alpn_protocols = vec![ALPN.to_vec()];
-    let acceptor = TlsAcceptor::from(Arc::new(tls));
+    let tls = Arc::new(tls);
+    let enrollments = settings
+        .enrollment
+        .clone()
+        .map(|enrollment| Arc::new(enroll::Enrollments::new(enrollment)));
     let handshakes = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
     let by_source = Arc::new(Mutex::new(HashMap::new()));
     let mut refusing = false;
@@ -269,8 +288,10 @@ pub async fn serve(
             continue;
         };
         refusing = false;
-        let (acceptor, settings, inventory, ingest) = (
-            acceptor.clone(),
+        let accepted = Instant::now();
+        let (tls, enrollments, settings, inventory, ingest) = (
+            tls.clone(),
+            enrollments.clone(),
             settings.clone(),
             inventory.clone(),
             ingest.clone(),
@@ -282,37 +303,26 @@ pub async fn serve(
         let traps = traps.clone();
         let links = links.clone();
         tokio::spawn(async move {
-            let opened = timeout(
-                HANDSHAKE_TIMEOUT,
-                open(&acceptor, tcp, &settings, inventory),
-            )
+            let opened = timeout(HANDSHAKE_TIMEOUT, async {
+                match chosen(tcp, enrollments.as_ref()).await? {
+                    Chosen::Link(start) => open(start, tls, &settings, inventory)
+                        .await
+                        .map(Opening::Link),
+                    Chosen::Enroll(start) => Ok(Opening::Enroll(start)),
+                }
+            })
             .await;
             drop(permit);
             match opened {
-                Ok(Ok(opened)) => {
-                    let node = opened.node.clone();
-                    let (serial, calls) = links.up(
-                        node.uuid,
-                        &opened.version,
-                        opened.kinds.contains(&CALL_KIND),
-                    );
-                    let link = Linked {
-                        links: links.clone(),
-                        calls,
-                        health: opened.kinds.contains(&HEALTH_KIND),
-                        traps: opened.kinds.contains(&TRAPS_KIND).then_some(traps),
-                        sealing: opened
-                            .kinds
-                            .contains(&ASSIGNMENT_KIND)
-                            .then_some(opened.sealing),
-                    };
-                    let ended =
-                        follow(opened.framed, &node, &settings, ingest, configuration, link).await;
-                    links.down(node.uuid, serial);
-                    eprintln!(
-                        "<6>imedge-hub: the hub link of {} ({}) from {address} ended: {ended}",
-                        node.name, node.uuid
-                    );
+                Ok(Ok(Opening::Enroll(start))) => {
+                    if let Some(enrollments) = enrollments {
+                        let at = (address, source(address.ip()));
+                        enrollments.serve(start, at, accepted).await;
+                    }
+                }
+                Ok(Ok(Opening::Link(opened))) => {
+                    let follows = (&settings, ingest, configuration);
+                    linked(opened, address, follows, &links, traps).await;
                 }
                 Ok(Err(refused)) => {
                     eprintln!("<4>imedge-hub: refused the hub link from {address}: {refused}");
@@ -324,6 +334,39 @@ pub async fn serve(
             }
         });
     }
+}
+
+/// Takes the hub link `opened` from `address` up in `links`, follows it until it ends, takes it
+/// down, and logs its end.
+async fn linked(
+    opened: Opened,
+    address: std::net::SocketAddr,
+    (settings, ingest, configuration): (&NodeLinkSettings, Arc<Ingest>, Configuration),
+    links: &Arc<Links>,
+    traps: Arc<TrapForwarding>,
+) {
+    let node = opened.node.clone();
+    let (serial, calls) = links.up(
+        node.uuid,
+        &opened.version,
+        opened.kinds.contains(&CALL_KIND),
+    );
+    let link = Linked {
+        links: links.clone(),
+        calls,
+        health: opened.kinds.contains(&HEALTH_KIND),
+        traps: opened.kinds.contains(&TRAPS_KIND).then_some(traps),
+        sealing: opened
+            .kinds
+            .contains(&ASSIGNMENT_KIND)
+            .then_some(opened.sealing),
+    };
+    let ended = follow(opened.framed, &node, settings, ingest, configuration, link).await;
+    links.down(node.uuid, serial);
+    eprintln!(
+        "<6>imedge-hub: the hub link of {} ({}) from {address} ended: {ended}",
+        node.name, node.uuid
+    );
 }
 
 type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
@@ -416,15 +459,57 @@ impl Drop for Handshake {
     }
 }
 
-/// Runs the TLS handshake of `tcp`, reads the hello, and registers its node; answers the hello
-/// with a welcome, or with a refusal before it ends the link.
-async fn open(
-    acceptor: &TlsAcceptor,
+/// What the client hello of a connection chose.
+enum Chosen {
+    /// The hub link, `imedge-link/1`.
+    Link(StartHandshake<TcpStream>),
+    /// An enrollment, `imedge-enroll/1`, where the hub serves enrollments.
+    Enroll(StartHandshake<TcpStream>),
+}
+
+/// What a connection became within its handshake.
+enum Opening {
+    Link(Opened),
+    Enroll(StartHandshake<TcpStream>),
+}
+
+/// Reads the client hello of `tcp` and chooses by its ALPN protocols: the hub link where it
+/// names `imedge-link/1`, else an enrollment where it names `imedge-enroll/1` and `enrollments`
+/// serves them (SEC-enrollment-on-hub-link-port §1).
+///
+/// # Errors
+/// When no client hello arrives, or it names neither protocol.
+async fn chosen(
     tcp: TcpStream,
+    enrollments: Option<&Arc<enroll::Enrollments>>,
+) -> Result<Chosen, Refused> {
+    let start = LazyConfigAcceptor::new(Acceptor::default(), tcp)
+        .await
+        .map_err(Refused::Tls)?;
+    let offers = |protocol: &[u8]| {
+        start
+            .client_hello()
+            .alpn()
+            .is_some_and(|mut offered| offered.any(|p| p == protocol))
+    };
+    if offers(ALPN) {
+        Ok(Chosen::Link(start))
+    } else if enrollments.is_some() && offers(ENROLL_ALPN) {
+        Ok(Chosen::Enroll(start))
+    } else {
+        Err(Refused::NoAlpn)
+    }
+}
+
+/// Runs the TLS handshake of `start` under `tls`, reads the hello, and registers its node;
+/// answers the hello with a welcome, or with a refusal before it ends the link.
+async fn open(
+    start: StartHandshake<TcpStream>,
+    tls: Arc<ServerConfig>,
     settings: &NodeLinkSettings,
     inventory: Arc<dyn InventoryRepository>,
 ) -> Result<Opened, Refused> {
-    let stream = acceptor.accept(tcp).await.map_err(Refused::Tls)?;
+    let stream = start.into_stream(tls).await.map_err(Refused::Tls)?;
     let connection = stream.get_ref().1;
     if connection.alpn_protocol() != Some(ALPN) {
         return Err(Refused::NoAlpn);

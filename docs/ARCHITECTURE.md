@@ -622,6 +622,17 @@ golden path and the test pattern an agent copies from are named here.
   and keeps the latest certificate it issued per node in `issued/`. It implements the port
   `HubCertificates` of `imedge_app::certificates`, whose `overview` lists each registered node and
   the certificates of the mesh without UUID or roles until the CA issues one for their node.
+  `enroll.rs` holds the TLS of the enrollment
+  ([SEC-enrollment-on-hub-link-port](adr/SEC-enrollment-on-hub-link-port.md)):
+  `enrollment_server`, TLS 1.3 without a client certificate, presenting the hub's own certificate
+  followed by the CA certificate; and `enrollment_client` with `PinnedCa`, which takes as the
+  trust anchor the certificate of the hub's chain whose SHA-256 digest is the token's
+  fingerprint, verifies the hub's certificate against it, ignores the server name, and requires
+  the certificate's URI to carry the hub's node UUID the token names, so that another node's
+  certificate of the same CA fails the handshake before the token is sent. `verify_issued`
+  checks that a CA issued a certificate, `custody::matches_key` that a certificate holds a key,
+  and `ca::requested` reads the node UUID and the key digest of a request whose signature it
+  verifies.
 - **`imedge-link`** — the protocol of the hub link
   ([API-hub-node-protocol §11](adr/API-hub-node-protocol.md),
   [OPS-hub-link-crates-chosen](adr/OPS-hub-link-crates-chosen.md)): the schema of the package
@@ -647,6 +658,13 @@ golden path and the test pattern an agent copies from are named here.
   sealing key of a hello, a P-256 key pair of `hpke` held in memory. It performs no I/O.
   `tests/contract.rs` compares the compiled schema with the descriptor set of each released
   version under `contract/v<major>/`, and decodes and encodes its golden frames back unchanged.
+  `enroll.rs` holds the enrollment's own package `imedge.enroll.v1`: one `EnrollRequest` of the
+  token's id and secret, the certificate signing request, and the node's name, answered by one
+  `EnrollResponse`, `Enrolled` with the certificate and the CA certificate or `EnrollRefusal` with
+  its reason, under the ALPN protocol `imedge-enroll/1` and frames of at most 64 KiB; and
+  `TokenText`, the token as an operator copies it,
+  `imedge-enroll-1.<id>.<secret>.<CA fingerprint>.<hub UUID>` in hex. The request's `Debug` and
+  the token's hide the secret; `contract/enroll-v1/` holds its descriptor set and golden frames.
 - **`imedge-adapter-hub-link`** — the edge node's side of the hub link: it connects to the
   configured hub, runs TLS 1.3 with the ALPN protocol, refuses a hub whose certificate does not
   carry the configured UUID, sends the hello with a new sealing key, waits for the welcome, and
@@ -678,11 +696,23 @@ golden path and the test pattern an agent copies from are named here.
   keeps them, where the read lies below the stream's horizon. A hub the node does not follow, as
   `assignments` says, gets the refusal `NOT_FOLLOWED` and none of its traps; the node acknowledges
   nothing, and keeps each trap to its bounds. The composition always gives the node's traps.
+  `enroll.rs` sends one enrollment request to the hub's address under `imedge-enroll/1`, within
+  15 seconds, and returns the certificate or the hub's refusal.
 - **`imedge-adapter-node-link`** — the hub's side of the hub link: it accepts links, each on a
   task of its own, at most `HANDSHAKES_AT_MOST` (256) handshakes at once, eight of one address
   or IPv6 /64, and each within `HANDSHAKE_TIMEOUT` (10 seconds), so that a peer that stalls holds
-  up no other; it requires the
-  ALPN protocol and a verified identity, reads the hello, and registers the node through
+  up no other; it reads the client hello first and chooses by its ALPN protocol: `imedge-link/1`
+  continues as the hub link, `imedge-enroll/1`, where the hub serves enrollments
+  (`NodeLinkSettings::enrollment`), as an enrollment, and a hello without either is closed before
+  the handshake. An enrollment (`enroll.rs`) holds one of 16 slots of its own, two of one
+  address or IPv6 /64, not a permit of the handshakes, ends 10 seconds after its accept, reads
+  one request and answers once through the use case `Enrollment`, and after 10 refusals within 60
+  seconds from one source that source's next requests are refused unread as `LIMITED`. A refused
+  token or request counts, and so does a connection that fails its handshake, closes, or stalls
+  before its request. Each enrollment is logged with the address, the token's id, the node once
+  the token held, and the outcome, never the secret; the connections dropped for the slots and
+  those refused unread are logged once a minute at most, with their count. The hub link requires
+  a verified identity, reads the hello, and registers the node through
   `hub_link::register` of the application crate before it answers with a welcome or a refusal.
   The registration refuses a hello for another node than the certificate, skips a name with `/`,
   refuses a name that is not ASCII of 1 to 255 bytes, as the PHP hub keeps it, keeps a known
@@ -891,7 +921,18 @@ golden path and the test pattern an agent copies from are named here.
   serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the
   key where it has none, `certificate`, which stores a certificate of this node alone, and `trust`,
   which refuses a second CA while the transition mode is on and `transition-ca` is not set, and
-  prints the SHA-256 fingerprint of each CA it adds. The
+  prints the SHA-256 fingerprint of each CA it adds. `enrollment.rs` serves the command `enroll`,
+  in any build: it reads the token from standard input and enrolls at the address `--address` or
+  `[hub-link]` names, trusting the CA of the token's fingerprint and the hub of the token's UUID
+  alone, which `[hub-link]` must name where it exists. It refuses files of `[hub-link]` that are
+  those of `[mesh]`, which stay untouched. Before it sends the request, it keeps its new key as
+  `<key>.pending` (0600) beside the key of `[hub-link]`, or of `--pki`, and a later run sends that
+  key again, so that a run whose answer was lost ends with the same certificate. It checks that
+  the certificate carries the node's UUID and new key and that that CA issued it, and writes the
+  CA certificate and the certificate, each synced and renamed. Where the configuration has no
+  `[hub-link]`, it then adds the section with the hub's UUID, and keeps the file as it was where
+  it does not load. It renames the pending key into the key's place last, so a rerun finishes a
+  run stopped at any point. The
   command `rpc`, as the PHP node's, calls a method of the running node, or through it of another
   node, over the local socket, or over one `--socket` names without reading the configuration.
   The composition root builds the node's `NodeInfo` once and hands it
@@ -1056,6 +1097,18 @@ golden path and the test pattern an agent copies from are named here.
   key of the CA ([SEC-hub-ca-one-online-key §14](adr/SEC-hub-ca-one-online-key.md)); `ca-sign`
   has the CA issue a node certificate, from a request in base64, with the roles it names, and
   `certificates` answers the overview of the certificates.
+  `enrollment-issue`, `enrollments`, and `enrollment-revoke` manage the one-time tokens of the
+  enrollment ([SEC-enrollment-on-hub-link-port §3](adr/SEC-enrollment-on-hub-link-port.md)) in
+  the same token file, as lines `enroll`: the id, the tenant, the roles, the node or none, the
+  SHA-256 hash of the 32 random bytes of the secret, the expiry, 24 hours by default and 7 days at
+  most, and once used the digest of the key, the node, and the certificate issued, so that the
+  node that repeats its request with that key after a lost answer receives the same certificate.
+  A used token cannot be revoked, and a line is deleted 7 days past its expiry, at a read of the
+  enrollment tokens or the hub's prune each minute. The file is replaced by a synced file renamed
+  into place, and the directory synced. Each token names the hub's node UUID beside the CA's
+  fingerprint, which `with_certificates` takes. `TokenFile` implements the port
+  `EnrollmentTokens`, comparing the hash in constant time; a tenant with an unused enrollment
+  token cannot be deleted.
 - **`imedge-adapter-rest`** — the REST interface of the hub
   ([API-versioned-rest-management](adr/API-versioned-rest-management.md), on `axum` and `utoipa`
   by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
@@ -1150,7 +1203,9 @@ golden path and the test pattern an agent copies from are named here.
   certificates of the PHP mesh from `php-ca/signed/` of the state directory, which the switch of
   the hub fills; `imedge-hub ca fingerprint` prints the fingerprint of the CA,
   `imedge-hub ca sign --roles <roles> [<request>]` has the running hub issue a node certificate,
-  and `imedge-hub certificates` shows the overview;
+  `imedge-hub certificates` shows the overview, and `imedge-hub enrollment issue`, `list`, and
+  `revoke` manage the enrollment tokens through the admin socket, `issue` printing the token once
+  on its last line;
   `imedge-hub credential-key rotate` replaces the key of the credentials while no hub answers on
   the admin socket;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
@@ -1198,7 +1253,16 @@ golden path and the test pattern an agent copies from are named here.
   `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
   serves `imedge-adapter-node-link` on a runtime of its own, presenting the hub's own node
   certificate and trusting the hub's CA alone, under the strict identity policy; the section names
-  no file and takes no transition mode. It starts the `Ingest` of the change streams over the
+  no file and takes no transition mode. On the same listener it serves the enrollment with the
+  hub's CA and the token file through the use case `Enrollment` of the application crate, which
+  serializes the enrollments, so that a token is used once, and checks the token, the request,
+  and the node: a token naming a node fits that node alone, a known node enrolls only with a
+  token naming it, and the tenant and the name must fit the inventory; a used token serves a
+  repeat of its key and node alone. The token is checked before the request is read. A thread
+  deletes the expired rows of the token file each minute. `tests/enrollment.rs` runs the hub as a
+  process against nodes of the test, and against the edge's program `imedge`, which it finds
+  beside its own. It starts the `Ingest` of the change streams
+  over the
   store, and the `TrapForwarding` of the trap streams over the store, which sends the traps to the
   Icinga API where `[icinga.api]` is set (`icinga::trap_events`) and only keeps them without it;
   `tests/traps.rs` runs the hub as a process against the edge's adapter and a test double of the

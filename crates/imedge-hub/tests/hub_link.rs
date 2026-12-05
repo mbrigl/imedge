@@ -39,12 +39,10 @@ const OTHER: Uuid = Uuid::from_u128(0xe2e2_e2e2_e2e2_4e2e_8e2e_e2e2_e2e2_e2e2);
 type Raw = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
 
 /// A peer of the test with the certificate `issued`, which announces the ALPN protocol of the
-/// hub link where `alpn` holds, and speaks for itself after the handshake.
-async fn raw(address: &str, issued: &Issued, roots: &[&TestCa], alpn: bool) -> Raw {
+/// hub link, and speaks for itself after the handshake.
+async fn raw(address: &str, issued: &Issued, roots: &[&TestCa]) -> Raw {
     let mut client = (*tls(issued, roots).client).clone();
-    if alpn {
-        client.alpn_protocols = vec![ALPN.to_vec()];
-    }
+    client.alpn_protocols = vec![ALPN.to_vec()];
     let tcp = TcpStream::connect(address).await.unwrap();
     let name = ServerName::try_from(HUB.to_string()).unwrap();
     let stream = TlsConnector::from(Arc::new(client))
@@ -112,14 +110,15 @@ async fn an_untrusted_certificate_no_alpn_or_a_certificate_without_uuid_register
     let refused = within(link(&edge(&hub, EDGE, "edge-01", &stranger))).await;
     assert!(refused.is_err(), "an untrusted CA");
 
+    // Since ticket 15 of the hub, the listener chooses its TLS configuration by the ALPN protocol
+    // of the client hello and refuses a hello without one before the handshake
+    // (SEC-enrollment-on-hub-link-port §1), where it used to refuse after it.
     let trusted = hub.ca.issue(&Holder::node(EDGE, &[Role::Peer]));
-    let mut no_alpn = raw(&hub.address, &trusted, &[&hub.ca], false).await;
-    let _ = no_alpn.send(hello(EDGE, "edge-01")).await;
-    assert_eq!(
-        next(&mut no_alpn).await,
-        None,
-        "no answer without the ALPN protocol"
-    );
+    let client = tls(&trusted, &[&hub.ca]).client;
+    let tcp = TcpStream::connect(&hub.address).await.unwrap();
+    let name = ServerName::try_from(HUB.to_string()).unwrap();
+    let no_alpn = within(TlsConnector::from(client).connect(name, tcp)).await;
+    assert!(no_alpn.is_err(), "no handshake without the ALPN protocol");
 
     for ca in [&hub.php_ca, &hub.ca] {
         let legacy = ca.issue(&Holder::legacy(EDGE));
@@ -144,7 +143,7 @@ async fn a_hello_for_another_node_than_the_certificate_is_refused() {
     let hub = Hub::new("not-the-certificate");
     let child = hub.start();
     let issued = hub.ca.issue(&Holder::node(OTHER, &[Role::Peer]));
-    let mut peer = raw(&hub.address, &issued, &[&hub.ca], true).await;
+    let mut peer = raw(&hub.address, &issued, &[&hub.ca]).await;
     peer.send(hello(EDGE, "edge-01")).await.unwrap();
     let Some(Message::Refusal(refusal)) = next(&mut peer).await else {
         panic!("a refusal");
@@ -226,7 +225,7 @@ async fn a_frame_over_64_mib_ends_the_link_once_its_length_arrives() {
     let hub = Hub::new("frame");
     let child = hub.start();
     let issued = hub.ca.issue(&Holder::node(EDGE, &[Role::Peer]));
-    let mut peer = raw(&hub.address, &issued, &[&hub.ca], true).await;
+    let mut peer = raw(&hub.address, &issued, &[&hub.ca]).await;
     peer.send(hello(EDGE, "edge-01")).await.unwrap();
     assert!(matches!(next(&mut peer).await, Some(Message::Welcome(_))));
     let mut stream = peer.into_inner();
@@ -268,6 +267,7 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
         },
         stopped_look_every: STOPPED_LOOK_EVERY,
         health_every: imedge_adapter_node_link::HEALTH_EVERY,
+        enrollment: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -283,7 +283,7 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
     ));
 
     let issued = ca.issue(&Holder::node(EDGE, &[Role::Peer]));
-    let mut node = raw(&address, &issued, &[&ca], true).await;
+    let mut node = raw(&address, &issued, &[&ca]).await;
     node.send(hello(EDGE, "edge-01")).await.unwrap();
     assert!(matches!(next(&mut node).await, Some(Message::Welcome(_))));
     // Ticket 04 of the hub: the hub reads the node's change stream once it is up; the node
@@ -395,7 +395,7 @@ async fn a_message_the_hub_does_not_accept_from_a_node_ends_its_link() {
         }),
         Message::HealthReport(HealthReport::default()),
     ] {
-        let mut node = raw(&hub.address, &issued, &[&hub.ca], true).await;
+        let mut node = raw(&hub.address, &issued, &[&hub.ca]).await;
         node.send(hello(EDGE, "edge-01")).await.unwrap();
         assert!(matches!(next(&mut node).await, Some(Message::Welcome(_))));
         node.send(encode(refused)).await.unwrap();
@@ -409,7 +409,7 @@ async fn a_message_the_hub_does_not_accept_from_a_node_ends_its_link() {
     }
 
     let roleless = hub.ca.issue(&Holder::node(OTHER, &[]));
-    let mut node = raw(&hub.address, &roleless, &[&hub.ca], true).await;
+    let mut node = raw(&hub.address, &roleless, &[&hub.ca]).await;
     node.send(hello(OTHER, "edge-02")).await.unwrap();
     // The verifier lets the certificate pass; the hello's check of the role refuses it.
     match next(&mut node).await {
@@ -527,7 +527,7 @@ async fn an_answer_the_hub_did_not_ask_for_ends_the_link() {
     let child = hub.start();
     let issued = hub.ca.issue(&Holder::node(EDGE, &[Role::Peer]));
     for (answer, of_traps, _) in cases {
-        let mut node = raw(&hub.address, &issued, &[&hub.ca], true).await;
+        let mut node = raw(&hub.address, &issued, &[&hub.ca]).await;
         let Some(Message::Hello(mut hello)) = decode(&hello(EDGE, "edge-01")).unwrap() else {
             unreachable!()
         };

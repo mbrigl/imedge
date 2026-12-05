@@ -52,6 +52,8 @@ imedge-adapter-pki = { workspace = true, features = ["testing"] }
 # The change sources of the benchmark, whose test links them to the hub's program.
 imedge-hub-load.workspace = true
 bytes.workspace = true
+# The response of an enrollment that the test reads itself where it plays an attacker.
+prost = "0.14"
 # A tenant and a target written into the hub's central inventory before the hub runs, which no
 # port of the hub writes yet; the same SQLite from the bundled source as the store's adapter.
 sqlx = { version = "0.9.1", default-features = false, features = [

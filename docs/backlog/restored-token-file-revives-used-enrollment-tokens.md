@@ -1,0 +1,12 @@
+# A restored token file makes a used enrollment token unused again
+
+**Observed.** A backup of the hub copies the token file `api-tokens`, which holds the rows of the
+enrollment tokens. Restored, the file holds each token used after the backup as unused, and that
+token enrolls a node again until it expires, 7 days at most after its issue. The follow-ups of
+[SEC-enrollment-on-hub-link-port](../adr/SEC-enrollment-on-hub-link-port.md) ask the runbook of a
+restore to say so and to tell the operator to revoke such tokens with
+`imedge-hub enrollment revoke`. The project has no runbook of a restore yet; ticket 22 of the hub
+plans the switch and the rollback.
+
+**Where.** The token file of `crates/imedge-adapter-admin/src/tokens.rs`, the backup of
+`crates/imedge-hub/src/main.rs`, and the runbook of a restore once one exists.

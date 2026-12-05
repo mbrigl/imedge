@@ -41,7 +41,12 @@
 //! before the queued answers to calls, and the socket holds at most [`SEND_BUFFER`] bytes for the
 //! hub, so that the answers to calls keep the answer to a read within its deadline on an uplink
 //! of [`UPLINK_AT_LEAST`] (API-hub-calls-edge-nodes §4).
+//!
+//! The module [`enroll`] holds the node's side of its enrollment at the hub's CA on the same port
+//! (SEC-enrollment-on-hub-link-port).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+pub mod enroll;
 
 use std::io;
 use std::sync::Arc;

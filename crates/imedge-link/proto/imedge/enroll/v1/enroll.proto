@@ -1,0 +1,56 @@
+// The messages of the enrollment of a node at the hub's CA, major version 1
+// (SEC-enrollment-on-hub-link-port §2). A connection under the ALPN protocol `imedge-enroll/1`
+// carries one request and its response, each in one frame of the hub link's framing, at most
+// 64 KiB.
+//
+// Within this package a change only adds fields. It never renumbers, retypes, or reuses a field
+// number, and it reserves a removed one, as the package `imedge.link.v1` does.
+syntax = "proto3";
+
+package imedge.enroll.v1;
+
+// A node's request for its first certificate of the hub's CA.
+message EnrollRequest {
+  // The identifier of the one-time token, 16 bytes.
+  bytes token_id = 1;
+  // The secret of the token, 32 bytes. The hub keeps only its SHA-256 digest.
+  bytes secret = 2;
+  // The node's PKCS #10 certificate signing request, a PEM document. The hub's CA takes only
+  // the public key and the node UUID from it.
+  string certificate_request = 3;
+  // The node's name, which the hub records with the node in its inventory, as a hello names it.
+  string name = 4;
+}
+
+// The hub's response: the node certificate and the CA certificate, or a refusal.
+message EnrollResponse {
+  oneof outcome {
+    Enrolled enrolled = 1;
+    EnrollRefusal refusal = 2;
+  }
+}
+
+// The certificate the hub's CA issued, and the CA certificate, each a PEM document.
+message Enrolled {
+  string certificate = 1;
+  string ca_certificate = 2;
+}
+
+// Why the hub issued no certificate.
+message EnrollRefusal {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // The token is unknown, used, expired, revoked, or its secret is wrong. The hub does not say
+    // which.
+    REASON_TOKEN = 1;
+    // The token holds, but the request does not fit it or the hub's inventory.
+    REASON_REQUEST = 2;
+    // The hub takes no request from this address for now, or holds too many enrollments.
+    REASON_LIMITED = 3;
+    // The hub failed; the node may try again with the same token and key.
+    REASON_FAILED = 4;
+  }
+  Reason reason = 1;
+  // What the node's log shows; for REASON_REQUEST alone it names the cause.
+  string detail = 2;
+}

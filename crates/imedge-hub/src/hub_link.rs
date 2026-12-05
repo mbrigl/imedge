@@ -6,14 +6,24 @@
 //! streams into the forwarding of traps. Its links carry the
 //! calls of the REST interface to the nodes and their health.
 //! The hub link knows no transition mode (§2): a certificate without the node UUID fails.
+//!
+//! The same listener serves the enrollment of new nodes (SEC-enrollment-on-hub-link-port): under
+//! the ALPN protocol `imedge-enroll/1` it presents the hub's certificate and the CA certificate
+//! and requests no client certificate; the enrollment checks the one-time tokens of the token
+//! file and has the hub's CA issue the certificate.
 
 use std::sync::Arc;
 
-use imedge_adapter_node_link::{HEALTH_EVERY, Links, NodeLinkSettings, STOPPED_LOOK_EVERY, serve};
+use imedge_adapter_admin::tokens::TokenFile;
+use imedge_adapter_node_link::{
+    EnrollmentSettings, HEALTH_EVERY, Links, NodeLinkSettings, STOPPED_LOOK_EVERY, serve,
+};
 use imedge_adapter_pki::crypto_provider;
 use imedge_adapter_pki::custody::HubCa;
+use imedge_adapter_pki::enroll::enrollment_server;
 use imedge_adapter_pki::tls::{Presented, TrustDomain, tls13_server_with};
 use imedge_app::distribution::Distribution;
+use imedge_app::enrollment::Enrollment;
 use imedge_app::ingest::Ingest;
 use imedge_app::peer::Strict;
 use imedge_app::ports::InventoryRepository;
@@ -33,14 +43,15 @@ const WORKERS: usize = 2;
 /// of their own, registering each node in `inventory`, writing its change stream there through
 /// the writer of the ingest, its trap stream into `traps`, sending it its assignment from
 /// `distribution`, and taking it up in `links`. The listener trusts the hub's CA `ca` alone and
-/// presents the certificate of `presented`. None without the section `[hub-link]`.
+/// presents the certificate of `presented`. It enrolls new nodes with the one-time tokens of
+/// `tokens`. None without the section `[hub-link]`.
 /// The hub stops the runtime when it stops.
 ///
 /// # Errors
 /// When the TLS, the listener, or the runtime cannot be made.
 pub fn listen(
     config: &HubConfig,
-    (ca, presented): (&HubCa, Arc<Presented>),
+    (ca, presented, tokens): (&Arc<HubCa>, Arc<Presented>, Arc<TokenFile>),
     inventory: Arc<dyn InventoryRepository>,
     (distribution, traps): (Arc<Distribution>, Arc<TrapForwarding>),
     links: Arc<Links>,
@@ -48,7 +59,13 @@ pub fn listen(
     let Some(section) = &config.hub_link else {
         return Ok(None);
     };
-    let settings = settings(ca, presented).map_err(HubError::HubLink)?;
+    let mut settings = settings(ca, presented.clone()).map_err(HubError::HubLink)?;
+    let enrollment = Enrollment::new(tokens, ca.clone(), inventory.clone());
+    settings.enrollment = Some(EnrollmentSettings {
+        server: enrollment_server(crypto_provider(), presented, ca.certificate_der())
+            .map_err(|e| HubError::HubLink(e.to_string()))?,
+        enrollment: Arc::new(enrollment),
+    });
     let listener = std::net::TcpListener::bind(&section.listen)
         .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
         .map_err(|e| HubError::HubLink(format!("cannot listen on {}: {e}", section.listen)))?;
@@ -89,5 +106,6 @@ fn settings(ca: &HubCa, presented: Arc<Presented>) -> Result<NodeLinkSettings, S
         liveness: Liveness::default(),
         stopped_look_every: STOPPED_LOOK_EVERY,
         health_every: HEALTH_EVERY,
+        enrollment: None,
     })
 }

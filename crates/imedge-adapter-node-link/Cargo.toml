@@ -14,8 +14,10 @@ imedge-domain.workspace = true
 imedge-app.workspace = true
 imedge-link.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# OPS-hub-link-crates-chosen §1: the messages of the enrollment, `imedge.enroll.v1`.
+prost = "0.14"
 rustls.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 # OPS-hub-link-crates-chosen §5, on ring alone (SEC-no-system-libraries §4).
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util.workspace = true

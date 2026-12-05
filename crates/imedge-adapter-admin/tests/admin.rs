@@ -542,6 +542,18 @@ impl imedge_app::certificates::HubCertificates for Signs {
     fn fingerprint_record(&self) -> std::io::Result<Option<Vec<u8>>> {
         Ok(None)
     }
+    fn requested(
+        &self,
+        _request_pem: &str,
+    ) -> Result<imedge_app::certificates::RequestedKey, String> {
+        Err("no request".into())
+    }
+    fn ca_certificate(&self) -> String {
+        String::new()
+    }
+    fn ca_digest(&self) -> [u8; 32] {
+        [0xca; 32]
+    }
 }
 
 // The review of ticket 14 of the hub: `ca-sign` refuses an unknown role and a request that is
@@ -556,7 +568,7 @@ fn ca_sign_refuses_an_unknown_role_and_a_request_that_is_no_base64() {
     let ca = Arc::new(Signs::default());
     let _serving = bind(&socket)
         .unwrap()
-        .with_certificates(ca.clone())
+        .with_certificates(ca.clone(), uuid::Uuid::from_u128(0x0a))
         .serve(copies(Ok(b"copy")), dir.clone())
         .unwrap();
     let answer = |request: &str| {
@@ -593,5 +605,75 @@ fn ca_sign_refuses_an_unknown_role_and_a_request_that_is_no_base64() {
         )]
     );
     drop(requests);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// SEC-enrollment-on-hub-link-port §3: `enrollment-issue` answers the text of a one-time token
+// with its id, its secret, and the fingerprint of the hub's CA, once; it refuses no role, an
+// unknown role, and a lifetime beyond 7 days; `enrollments` lists the token without its secret;
+// `enrollment-revoke` revokes it once.
+// Verifies: SEC-enrollment-on-hub-link-port
+#[test]
+fn the_command_issues_lists_and_revokes_an_enrollment_token() {
+    use imedge_adapter_admin::request;
+    use imedge_adapter_admin::tokens::TokenFile;
+    use imedge_link::enroll::TokenText;
+    let dir = temp_dir("enrollment");
+    let socket = dir.join("admin.sock");
+    let tokens = Arc::new(TokenFile::open(&dir).unwrap());
+    let _serving = bind(&socket)
+        .unwrap()
+        .with_tokens(tokens.clone())
+        .with_certificates(Arc::new(Signs::default()), uuid::Uuid::from_u128(0x0a))
+        .serve(copies(Ok(b"copy")), dir.clone())
+        .unwrap();
+    let node = uuid::Uuid::from_u128(0xe1);
+    for (refused, named) in [
+        ("enrollment-issue default root - -", "is no role"),
+        ("enrollment-issue default peer - 604801", "7 days"),
+        ("enrollment-issue default peer -", "takes a tenant"),
+        ("enrollment-issue nobody peer - -", "neither a tenant UUID"),
+    ] {
+        let error = request(&socket, refused).unwrap_err();
+        assert!(error.to_string().contains(named), "{refused}: {error}");
+    }
+    assert!(tokens.enrollment_tokens().is_empty());
+
+    let answer = request(
+        &socket,
+        &format!("enrollment-issue default peer,control {node} -"),
+    )
+    .unwrap()
+    .remove(0);
+    let [id, text, expires] = answer.split(' ').collect::<Vec<_>>()[..] else {
+        panic!("{answer}");
+    };
+    let token = TokenText::parse(text).unwrap();
+    assert_eq!(token.fingerprint, [0xca; 32]);
+    assert_eq!(
+        uuid::Uuid::from_bytes(token.hub),
+        uuid::Uuid::from_u128(0x0a)
+    );
+    assert_eq!(uuid::Uuid::from_bytes(token.id).to_string(), id);
+    let listed = request(&socket, "enrollments").unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(
+        listed[0].starts_with(&format!("{id} default peer,control {node} expires ")),
+        "{listed:?}"
+    );
+    assert!(listed[0].ends_with(" unused") && !listed[0].contains(text));
+    let expires: u64 = expires.parse().unwrap();
+    assert_eq!(
+        tokens.enrollment_tokens()[0].expires,
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(expires)
+    );
+
+    assert!(request(&socket, &format!("enrollment-revoke {id}")).is_ok());
+    let again = request(&socket, &format!("enrollment-revoke {id}")).unwrap_err();
+    assert!(
+        again.to_string().contains("knows no enrollment token"),
+        "{again}"
+    );
+    assert!(tokens.enrollment_tokens().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
