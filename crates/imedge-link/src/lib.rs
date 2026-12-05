@@ -82,7 +82,8 @@ pub fn required_role(message: &v1::frame::Message) -> Required {
                 | Operation::StartDiscovery(_)
                 | Operation::StopDiscovery(_)
                 | Operation::DropDiscoveryJob(_)
-                | Operation::TriggerScenario(_),
+                | Operation::TriggerScenario(_)
+                | Operation::ScheduleDeletion(_),
             ) => Required::Control,
             Some(
                 Operation::ReadSeries(_)
@@ -93,7 +94,14 @@ pub fn required_role(message: &v1::frame::Message) -> Required {
                 | Operation::ReadDiscoveryJob(_)
                 | Operation::Walk(_)
                 | Operation::RunScenario(_)
-                | Operation::ListScenarios(_),
+                | Operation::ListScenarios(_)
+                | Operation::Describe(_)
+                | Operation::ReadPending(_)
+                | Operation::RunRrdtool(_)
+                | Operation::ListScheduledDeletions(_)
+                | Operation::ReadTargetsHealth(_)
+                | Operation::StreamDiscoveryJob(_)
+                | Operation::ReadChangesBefore(_),
             )
             | None => Required::Peer,
         },
@@ -462,6 +470,7 @@ mod tests {
             call(Operation::DeleteFile(v1::DeleteFile::default())),
             call(Operation::DropDiscoveryJob(v1::DropDiscoveryJob::default())),
             call(Operation::TriggerScenario(v1::TriggerScenario::default())),
+            call(Operation::ScheduleDeletion(v1::ScheduleDeletion::default())),
         ];
         for message in &control {
             assert_eq!(required_role(message), Required::Control, "{message:?}");
@@ -483,6 +492,19 @@ mod tests {
             call(Operation::Walk(v1::Walk::default())),
             call(Operation::RunScenario(v1::RunScenario::default())),
             call(Operation::ListScenarios(v1::ListScenarios {})),
+            call(Operation::Describe(v1::Describe {})),
+            call(Operation::ReadPending(v1::ReadPending::default())),
+            call(Operation::RunRrdtool(v1::RunRrdtool::default())),
+            call(Operation::ListScheduledDeletions(
+                v1::ListScheduledDeletions::default(),
+            )),
+            call(Operation::ReadTargetsHealth(v1::ReadTargetsHealth {})),
+            call(Operation::StreamDiscoveryJob(
+                v1::StreamDiscoveryJob::default(),
+            )),
+            call(Operation::ReadChangesBefore(
+                v1::ReadChangesBefore::default(),
+            )),
         ];
         for message in &peer {
             assert_eq!(required_role(message), Required::Peer, "{message:?}");

@@ -47,20 +47,45 @@ pub enum HubError {
     Icinga(String),
     #[error("the MySQL mode: {0}")]
     Mysql(String),
+    #[error("cannot serve the local socket: {0}")]
+    LocalSocket(#[source] std::io::Error),
     #[error(transparent)]
     Run(#[from] RunError),
 }
+
+/// The name of the local socket in `imedge-hub.socket`, its `FileDescriptorName`.
+pub const PASSED_SOCKET: &str = "compat";
 
 /// Runs the hub on the store its configuration chooses until it is asked to stop. The
 /// configuration has passed `HubConfig::load`, so its role is hub, and the store it names is one
 /// this build holds. The hub reports ready only once its store is open.
 pub fn run(config: &HubConfig) -> Result<(), HubError> {
+    // The local socket systemd passes is taken before any thread starts, which taking it needs.
+    let passed = imedge_adapter_systemd::passed_unix_listener(PASSED_SOCKET)
+        .map_err(HubError::LocalSocket)?;
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(HubError::Signals)?;
     match config.store.backend {
-        Backend::Sqlite => run_on_sqlite(config, &manager, &mut stop),
+        Backend::Sqlite => {
+            let refusing = passed.map(|listener| {
+                // §3: in SQLite mode the hub serves no compat RPC. systemd keeps the socket open
+                // whatever the hub closes, so the hub refuses each client instead, which would
+                // otherwise wait on it.
+                eprintln!(
+                    "<4>imedge-hub: systemd passes the local socket, but a hub in SQLite mode \
+                     serves no compat RPC (API-mysql-hub-serves-local-socket §3); it refuses each \
+                     client; disable imedge-hub.socket"
+                );
+                RefusingSocket::start(listener)
+            });
+            let ran = run_on_sqlite(config, &manager, &mut stop);
+            if let Some(refusing) = refusing {
+                refusing.stop();
+            }
+            ran
+        }
         #[cfg(feature = "mysql")]
-        Backend::Mysql => crate::mysql::run(config, &manager, &mut stop),
+        Backend::Mysql => crate::mysql::run(config, passed, &manager, &mut stop),
         #[cfg(not(feature = "mysql"))]
         Backend::Mysql => Err(HubError::Store(std::io::Error::other(
             crate::config::ConfigError::MysqlNotBuilt {
@@ -68,6 +93,92 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
             }
             .to_string(),
         ))),
+    }
+}
+
+/// What a hub in SQLite mode answers on a socket systemd passed it: one JSON-RPC error, framed as
+/// a netstring as the compat RPC frames its messages, and then the end of the connection.
+const SQLITE_REFUSAL: &str = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32601,\
+     \"message\":\"a hub in SQLite mode serves no compat RPC; disable imedge-hub.socket\"}}";
+
+/// A socket systemd passed a hub in SQLite mode, on which the hub refuses each client at once,
+/// until [`RefusingSocket::stop`].
+struct RefusingSocket {
+    stop: Arc<AtomicBool>,
+    refusing: JoinHandle<()>,
+}
+
+impl RefusingSocket {
+    fn start(listener: std::os::unix::net::UnixListener) -> RefusingSocket {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let refusing = std::thread::spawn(move || refuse_each(&listener, &stopping));
+        RefusingSocket { stop, refusing }
+    }
+
+    fn stop(self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = self.refusing.join();
+    }
+}
+
+/// How long the hub gives one client of a refused socket in all: its answer and the read of
+/// what it sent.
+const REFUSAL_TAKES_AT_MOST: Duration = Duration::from_secs(1);
+
+/// How long the hub waits after an error of `accept` before it accepts again.
+const ACCEPT_BACKOFF: Duration = Duration::from_secs(1);
+
+/// Answers each client of `listener` with [`SQLITE_REFUSAL`] and ends its connection, until
+/// `stop` holds. Each client gets [`REFUSAL_TAKES_AT_MOST`] in all, so that a slow one holds
+/// neither the others nor the stop for longer. An error of `accept`, such as for want of file
+/// descriptors, is logged, and the hub accepts again after [`ACCEPT_BACKOFF`].
+fn refuse_each(listener: &std::os::unix::net::UnixListener, stop: &AtomicBool) {
+    if let Err(e) = listener.set_nonblocking(true) {
+        eprintln!("<3>imedge-hub: the passed local socket: {e}");
+        return;
+    }
+    let framed = format!("{}:{SQLITE_REFUSAL},", SQLITE_REFUSAL.len());
+    while !stop.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((client, _)) => refuse(client, framed.as_bytes()),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                eprintln!(
+                    "<3>imedge-hub: the passed local socket: {e}; accepting again in {} s",
+                    ACCEPT_BACKOFF.as_secs()
+                );
+                std::thread::sleep(ACCEPT_BACKOFF);
+            }
+        }
+    }
+}
+
+/// Sends `framed` to `client`, reads what it sent, and ends the connection, all within
+/// [`REFUSAL_TAKES_AT_MOST`]. What the client sent is read before the end, since an end with
+/// unread bytes resets the connection, and the client might lose the answer.
+fn refuse(mut client: std::os::unix::net::UnixStream, framed: &[u8]) {
+    use std::io::{Read as _, Write as _};
+    let deadline = Instant::now() + REFUSAL_TAKES_AT_MOST;
+    let left = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+    };
+    let _ = client.set_nonblocking(false);
+    let _ = client.set_write_timeout(left());
+    let _ = client.write_all(framed);
+    let _ = client.shutdown(std::net::Shutdown::Write);
+    let mut chunk = [0u8; 4096];
+    let mut read = 0;
+    while let Some(time) = left() {
+        let _ = client.set_read_timeout(Some(time));
+        match client.read(&mut chunk) {
+            Ok(n) if n > 0 && read < 64 * 1024 => read += n,
+            _ => break,
+        }
     }
 }
 
@@ -176,6 +287,18 @@ pub(crate) struct Around {
 }
 
 impl Around {
+    /// The links of the edge nodes that are up.
+    #[cfg_attr(not(feature = "mysql"), allow(dead_code))]
+    pub(crate) fn node_links(&self) -> Arc<imedge_adapter_node_link::Links> {
+        self.node_links.clone()
+    }
+
+    /// The point that starts the distribution of configuration to the edge nodes.
+    #[cfg_attr(not(feature = "mysql"), allow(dead_code))]
+    pub(crate) fn distribution(&self) -> Arc<Distribution> {
+        self.distribution.clone()
+    }
+
     /// Opens the token file and the hub's CA, before any link or enrollment is accepted
     /// (SEC-hub-ca-one-online-key §22), and serves the admin socket on `store`, with the
     /// distribution of the configuration of `source`.
@@ -491,5 +614,84 @@ mod tests {
                 assert!(refused.contains(&format!("(mode {mode:04o})")), "{refused}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod refusing_tests {
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    use super::*;
+
+    // The second review of ticket 19 of the hub: a client that trickles bytes holds the refusal
+    // of a passed socket in SQLite mode for at most about a second, so that the next client is
+    // refused at once and the stop does not wait for the slow one.
+    // Verifies: API-mysql-hub-serves-local-socket
+    #[test]
+    fn a_trickling_client_holds_neither_the_next_one_nor_the_stop() {
+        let dir = std::env::temp_dir().join(format!("imedge-hub-refusing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("passed.sock");
+        let refusing = RefusingSocket::start(UnixListener::bind(&path).unwrap());
+        let mut slow = UnixStream::connect(&path).unwrap();
+        let trickling = std::thread::spawn(move || {
+            // A byte every 100 ms for 10 s, until the hub ends the connection.
+            for _ in 0..100 {
+                if slow.write_all(b"1").is_err() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            false
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        let mut next = UnixStream::connect(&path).unwrap();
+        next.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut answer = String::new();
+        next.read_to_string(&mut answer).unwrap();
+        assert!(answer.contains("serves no compat RPC"), "{answer}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        let mut slow_again = UnixStream::connect(&path).unwrap();
+        slow_again.write_all(b"1").unwrap();
+        let stopping = Instant::now();
+        refusing.stop();
+        assert!(
+            stopping.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            stopping.elapsed()
+        );
+        assert!(
+            trickling.join().unwrap(),
+            "the hub ended the slow connection"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // The second review of ticket 19 of the hub: an error of `accept` other than none waiting,
+    // here of a socket that does not listen, does not end the refusing of a passed socket; it
+    // goes on, accepting again after a while, until the stop.
+    // Verifies: API-mysql-hub-serves-local-socket
+    #[test]
+    fn an_error_of_accept_does_not_end_the_refusing() {
+        let (not_listening, _peer) = UnixStream::pair().unwrap();
+        let listener = UnixListener::from(std::os::fd::OwnedFd::from(not_listening));
+        assert!(listener.accept().is_err(), "a socket that does not listen");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let refusing = std::thread::spawn(move || refuse_each(&listener, &stopping));
+        std::thread::sleep(ACCEPT_BACKOFF + Duration::from_millis(500));
+        assert!(
+            !refusing.is_finished(),
+            "the refusing goes on after an error"
+        );
+        stop.store(true, Ordering::Release);
+        refusing.join().unwrap();
     }
 }

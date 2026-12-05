@@ -21,10 +21,14 @@
 # itself without --in-container or --image; the container that --image starts; and the failures:
 # the PHP node's package still installed, no package manager, a package without rrdcached, a unit
 # that systemd-analyze refuses, a tmpfiles entry that systemd-tmpfiles refuses, and an imedge
-# init that fails. Whether the real distributions accept the installation, the install job of CI
-# decides.
+# init that fails. A hub host's install with --web-user, the check's own, gets the group
+# imedge-web with the web server's user alone and the socket directory /run/imedge-edge, and is
+# refused for the edge's user, an unknown user, or a group with another member. An operator's
+# socket unit of the hub passes with the owner, group, and mode of §5 that systemd takes, by its
+# lines and drop-ins or by systemctl show, and fails otherwise. Whether the real distributions accept the installation, the
+# install job of CI decides.
 #
-# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge.tmpfiles packaging/imedge-rollback-php.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
+# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
 # Usage:
 #     scripts/test-check-install.sh
@@ -40,7 +44,7 @@ CHECK="$ROOT/scripts/check-install.sh"
 
 # The programs of the system the scripts call, linked into each case's PATH; nothing else of the
 # system is on it, so that no real package manager is found.
-SYSTEM=(bash sh env cat chmod cut dirname grep install mkdir printf rm sed stat touch uname)
+SYSTEM=(bash sh env cat chmod cut dirname grep install mkdir paste printf rm sed sort stat touch uname)
 
 # stand_in <bin> <name> <body> — a stand-in program that logs its name and arguments to
 # $CASE/log, then runs the body.
@@ -59,18 +63,29 @@ new_case() {
   stand_in "$dir/bin" "$manager" \
     'case "$*" in *rrdtool*) for p in rrdtool rrdcached; do printf "#!/bin/sh\n" > "$CASE/bin/$p"; chmod 0755 "$CASE/bin/$p"; done ;; esac'
   stand_in "$dir/bin" rpm 'exit 1'
-  stand_in "$dir/bin" useradd 'touch "$CASE/user"; case "$*" in *-U*) touch "$CASE/group" ;; esac'
-  stand_in "$dir/bin" groupadd 'touch "$CASE/group"'
-  stand_in "$dir/bin" getent '[ "$1 $2" = "group imedge" ] && [ -e "$CASE/group" ] || exit 2; echo imedge:x:990:'
+  stand_in "$dir/bin" useradd 'case "$*" in *imedge-check-web*) touch "$CASE/web-user"; exit 0 ;; esac
+touch "$CASE/user"; case "$*" in *-U*) touch "$CASE/group" ;; esac'
+  stand_in "$dir/bin" groupadd 'case "$*" in *imedge-web*) touch "$CASE/web-group" ;; *) touch "$CASE/group" ;; esac'
+  # getent group imedge-web: its members are those usermod added, one per line of web-members.
+  stand_in "$dir/bin" getent 'if [ "$1 $2" = "group imedge-web" ]; then
+  [ -e "$CASE/web-group" ] || exit 2
+  printf "imedge-web:x:991:%s\n" "$(paste -sd, "$CASE/web-members" 2> /dev/null)"; exit 0
+fi
+[ "$1 $2" = "group imedge" ] && [ -e "$CASE/group" ] || exit 2; echo imedge:x:990:'
+  stand_in "$dir/bin" usermod 'eval "user=\${$#}"; echo "$user" >> "$CASE/web-members"'
   stand_in "$dir/bin" sysctl '[ "$1" = -n ] && cat "$CASE/range"; exit 0'
   echo "1 0" > "$dir/range"
   # id imedge: whether the user exists; id -u imedge: the uid of this user, which owns what the
   # case makes.
-  printf '#!/bin/sh\n[ -e "$CASE/user" ] || exit 1\n[ "$1" = -u ] && exec %s -u\nexit 0\n' \
+  # id imedge-check-web: whether the web server's user of the check exists.
+  printf '#!/bin/sh\ncase "$*" in *imedge-check-web*) [ -e "$CASE/web-user" ]; exit ;; esac\n[ -e "$CASE/user" ] || exit 1\n[ "$1" = -u ] && exec %s -u\nexit 0\n' \
     "$(command -v id)" > "$dir/bin/id"
   chmod 0755 "$dir/bin/id"
   stand_in "$dir/bin" chown ''
-  stand_in "$dir/bin" systemd-tmpfiles 'mkdir -p "$CASE/dest/run/imedge" && chmod 0755 "$CASE/dest/run/imedge"'
+  stand_in "$dir/bin" systemd-tmpfiles 'case "$*" in
+  *imedge-edge*) mkdir -p "$CASE/dest/run/imedge-edge" && chmod 0750 "$CASE/dest/run/imedge-edge" ;;
+  *) mkdir -p "$CASE/dest/run/imedge" && chmod 0755 "$CASE/dest/run/imedge" ;;
+esac'
   stand_in "$dir/bin" systemd-analyze ''
   stand_in "$dir/bin" systemctl ''
   stand_in "$dir/bin" runuser '[ "$1 $2 $3" = "-u imedge --" ] || exit 1; shift 3; exec "$@"'
@@ -108,6 +123,8 @@ logged_like() { grep -qxE -- "$2" "$1/log"; }
 # shellcheck disable=SC2317,SC2329 # run by check
 not_logged() { ! grep -qF -- "$2" "$1/log"; }
 # shellcheck disable=SC2317,SC2329 # run by check
+no_line_like() { ! grep -qxE -- "$2" "$1/log"; }
+# shellcheck disable=SC2317,SC2329 # run by check
 said() { grep -qF -- "$2" "$1/out"; }
 # shellcheck disable=SC2317,SC2329 # run by check
 mode() { [[ "$(stat -c '%a' "$1/dest/$2")" == "$3" ]]; }
@@ -141,7 +158,7 @@ for manager in dnf apt-get zypper; do
   check "$manager: the prerequisites of a container" logged "$dir" "${prerequisites[$manager]}"
   check "$manager: rrdtool and rrdcached" logged "$dir" "${packages[$manager]}"
   check "$manager: the service user" logged_like "$dir" "$NEW_USER"
-  check "$manager: no group of its own" not_logged "$dir" groupadd
+  check "$manager: no group of its own" no_line_like "$dir" "groupadd -r imedge"
   check "$manager: its home, mode 0750" mode "$dir" var/lib/imedge 750
   check "$manager: the home given to it" logged "$dir" "chown imedge:imedge $dir/dest/var/lib/imedge"
   check "$manager: /etc/imedge" mode "$dir" etc/imedge 755
@@ -156,6 +173,14 @@ for manager in dnf apt-get zypper; do
   check "$manager: the socket unit's mode" mode "$dir" usr/lib/systemd/system/imedge-traps.socket 644
   check "$manager: the tmpfiles entry" same "$dir" imedge.tmpfiles usr/lib/tmpfiles.d/imedge.conf
   check "$manager: the entry created below --dest" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge"
+  check "$manager: the entry of the edge beside a hub" same "$dir" imedge-edge.tmpfiles usr/lib/tmpfiles.d/imedge-edge.conf
+  check "$manager: that entry's mode" mode "$dir" usr/lib/tmpfiles.d/imedge-edge.conf 644
+  check "$manager: that entry created below --dest" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge-edge"
+  check "$manager: /run/imedge-edge, mode 0750" mode "$dir" run/imedge-edge 750
+  check "$manager: the web server's user of the check" logged "$dir" "useradd -r -M imedge-check-web"
+  check "$manager: the group imedge-web" logged "$dir" "groupadd -r imedge-web"
+  check "$manager: the web server's user in it" logged "$dir" "usermod -a -G imedge-web imedge-check-web"
+  check "$manager: the restart of the web server told" said "$dir" "restart the web server"
   check "$manager: the empty range widened to the group" ping_range "$dir" "990 990"
   check "$manager: the sysctl file's mode" mode "$dir" "$PING_CONF" 644
   check "$manager: the sysctl file not applied in a container" not_logged "$dir" "sysctl -p"
@@ -183,7 +208,7 @@ touch "$dir/user" "$dir/group"
 mkdir -p "$dir/dest/var/lib/imedge" "$dir/dest/run/systemd/system"
 chmod 0700 "$dir/dest/var/lib/imedge"
 check "a PHP node's host: the check passes" [ "$(run_check "$dir")" = 0 ]
-check "a PHP node's host: no new user" not_logged "$dir" useradd
+check "a PHP node's host: no new user" no_line_like "$dir" "useradd .* imedge"
 check "a PHP node's host: the home untouched" mode "$dir" var/lib/imedge 700
 check "a PHP node's host: the home's owner untouched" not_logged "$dir" chown
 check "where systemd runs: a daemon-reload" logged "$dir" "systemctl daemon-reload"
@@ -198,7 +223,105 @@ dir="$(new_case user-alone zypper)"
 touch "$dir/user"
 check "a user without the group: the check passes" [ "$(run_check "$dir")" = 0 ]
 check "a user without the group: the group" logged "$dir" "groupadd -r imedge"
-check "a user without the group: no user made" not_logged "$dir" useradd
+check "a user without the group: no user made" no_line_like "$dir" "useradd .* imedge"
+
+# A hub host: packaging/install.sh with --web-user alone. Without it no group imedge-web; a group
+# that holds the user already is left; the edge's user, a user that does not exist, and a group
+# with another member are refused before anything is installed.
+dir="$(new_case edge-alone apt-get)"
+check "an edge host: install.sh passes" [ "$(run_install "$dir")" = 0 ]
+check "an edge host: no group imedge-web" not_logged "$dir" imedge-web
+check "an edge host: /run/imedge-edge all the same" mode "$dir" run/imedge-edge 750
+dir="$(new_case web-kept dnf)"
+touch "$dir/web-user" "$dir/web-group"
+echo imedge-check-web > "$dir/web-members"
+check "a group that holds the user: install.sh passes" [ "$(run_install "$dir" --web-user imedge-check-web)" = 0 ]
+check "a group that holds the user: no group made" not_logged "$dir" groupadd
+check "a group that holds the user: no usermod" not_logged "$dir" usermod
+dir="$(new_case web-imedge dnf)"
+check "the edge's user as the web user: exit 1" [ "$(run_install "$dir" --web-user imedge)" = 1 ]
+check "the edge's user as the web user: named" said "$dir" "the edge's user imedge must never be a member of imedge-web"
+check "the edge's user as the web user: nothing installed" absent "$dir" usr/bin/imedge
+dir="$(new_case web-unknown zypper)"
+check "an unknown web user: exit 1" [ "$(run_install "$dir" --web-user imedge-check-web)" = 1 ]
+check "an unknown web user: named" said "$dir" "no user imedge-check-web"
+dir="$(new_case web-other apt-get)"
+touch "$dir/web-user" "$dir/web-group"
+echo imedge > "$dir/web-members"
+check "a group with another member: exit 1" [ "$(run_install "$dir" --web-user imedge-check-web)" = 1 ]
+check "a group with another member: named" said "$dir" "holds the member imedge besides the web server's user"
+check "a group with another member: nothing installed" absent "$dir" usr/bin/imedge
+dir="$(new_case web-user-missing apt-get)"
+check "--web-user without a value: exit 2" [ "$(run_install "$dir" --web-user)" = 2 ]
+
+# The operator's socket unit of the hub's local socket, by the values systemd takes: none is
+# checked where none is installed; one with the owner, the group, and the mode of §5 passes, with
+# the mode written 660 too; a group imedge, whose member the edge's user is, or a mode open to
+# every user fails, also by a later line or a drop-in; a drop-in of /etc hides one of the same
+# name in /usr/lib; where systemd runs, systemctl show decides.
+dir="$(new_case hub-unit-none dnf)"
+check "no hub socket unit: the check passes" [ "$(run_check "$dir")" = 0 ]
+check "no hub socket unit: said" said "$dir" "none installed"
+# hub_unit <case> <group> <mode> [more lines] — an operator's unit in <case>'s /etc.
+hub_unit() {
+  mkdir -p "$1/dest/etc/systemd/system"
+  printf '[Socket]\nListenStream=/run/imedge/node.sock\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=%s\nSocketMode = %s\n%s' \
+    "$2" "$3" "${4:-}" > "$1/dest/etc/systemd/system/imedge-hub.socket"
+}
+# drop_in <case> <directory below dest> <name> <lines>
+drop_in() {
+  mkdir -p "$1/dest/$2/imedge-hub.socket.d"
+  printf '[Socket]\n%s' "$4" > "$1/dest/$2/imedge-hub.socket.d/$3"
+}
+dir="$(new_case hub-unit apt-get)"
+hub_unit "$dir" imedge-web 0660
+check "a hub socket unit of §5: the check passes" [ "$(run_check "$dir")" = 0 ]
+check "a hub socket unit of §5: read from its files" said "$dir" "and its drop-ins"
+dir="$(new_case hub-unit-660 dnf)"
+hub_unit "$dir" imedge-web 660
+check "a hub socket unit with SocketMode=660: the check passes" [ "$(run_check "$dir")" = 0 ]
+dir="$(new_case hub-unit-group zypper)"
+hub_unit "$dir" imedge 0660
+check "a hub socket unit in the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
+check "a hub socket unit in the group imedge: named" said "$dir" "takes SocketGroup='imedge', not imedge-web"
+dir="$(new_case hub-unit-mode dnf)"
+hub_unit "$dir" imedge-web 0666
+check "a hub socket unit open to every user: exit 1" [ "$(run_check "$dir")" = 1 ]
+check "a hub socket unit open to every user: named" said "$dir" "takes SocketMode=0666, not 0660"
+dir="$(new_case hub-unit-later apt-get)"
+hub_unit "$dir" imedge-web 0660 $'SocketGroup=imedge\n'
+check "a later line of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
+dir="$(new_case hub-unit-dropin dnf)"
+hub_unit "$dir" imedge-web 0660
+drop_in "$dir" etc/systemd/system override.conf $'SocketGroup=imedge\n'
+check "a drop-in of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
+dir="$(new_case hub-unit-dropin-fixes zypper)"
+hub_unit "$dir" imedge 0666
+drop_in "$dir" usr/lib/systemd/system 10-socket.conf $'SocketGroup=imedge-web\n'
+drop_in "$dir" etc/systemd/system 20-mode.conf $'SocketMode=0660\n'
+check "drop-ins that set §5 over the unit: the check passes" [ "$(run_check "$dir")" = 0 ]
+dir="$(new_case hub-unit-dropin-hidden apt-get)"
+hub_unit "$dir" imedge-web 0660
+drop_in "$dir" usr/lib/systemd/system override.conf $'SocketGroup=imedge\n'
+drop_in "$dir" etc/systemd/system override.conf $'SocketUser=imedge-hub\n'
+check "a drop-in of /etc hides one of /usr/lib: the check passes" [ "$(run_check "$dir")" = 0 ]
+dir="$(new_case hub-unit-listen dnf)"
+hub_unit "$dir" imedge-web 0660 $'ListenStream=@imedge\n'
+check "a second ListenStream: exit 1" [ "$(run_check "$dir")" = 1 ]
+dir="$(new_case hub-unit-listen-reset zypper)"
+hub_unit "$dir" imedge-web 0660 $'ListenStream=\nListenStream=/run/imedge/node.sock\n'
+check "a ListenStream list emptied and set again: the check passes" [ "$(run_check "$dir")" = 0 ]
+dir="$(new_case hub-unit-systemd dnf)"
+hub_unit "$dir" imedge 0666
+mkdir -p "$dir/dest/run/systemd/system"
+stand_in "$dir/bin" systemctl 'case "$*" in show*) printf "Listen=/run/imedge/node.sock (Stream)\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge-web\nSocketMode=0660\n" ;; esac'
+check "where systemd runs, systemctl show decides: the check passes" [ "$(run_check "$dir")" = 0 ]
+check "where systemd runs: systemctl show asked" logged_like "$dir" 'systemctl show imedge-hub.socket .*-p SocketGroup.*'
+dir="$(new_case hub-unit-systemd-group apt-get)"
+hub_unit "$dir" imedge-web 0660
+mkdir -p "$dir/dest/run/systemd/system"
+stand_in "$dir/bin" systemctl 'case "$*" in show*) printf "Listen=/run/imedge/node.sock (Stream)\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge\nSocketMode=0660\n" ;; esac'
+check "systemctl show of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
 
 # packaging/install.sh alone, which applies its sysctl file, with each range it may meet.
 dir="$(new_case range-empty apt-get)"

@@ -27,6 +27,7 @@ use crate::config::{HubConfig, MysqlSection};
 /// to another hub; then sets the stop time of its record, where it kept the lock.
 pub(crate) fn run(
     config: &HubConfig,
+    passed: Option<std::os::unix::net::UnixListener>,
     manager: &SdNotify,
     stop: &mut SignalStop,
 ) -> Result<(), HubError> {
@@ -51,11 +52,20 @@ pub(crate) fn run(
         database.named(),
         store.schema_version()
     );
+    let own = crate::icinga::open_own_store(config)?;
     let ran = store
         .put_node(&config.identity())
         .map_err(HubError::Store)
         .and_then(|()| Around::start(config, store.clone(), store.clone()))
-        .and_then(|around| around.serve(config, store.clone(), None, manager, stop));
+        .and_then(|around| {
+            let socket = crate::local_socket::serve(config, passed, &around, own.clone())?;
+            let ran = around.serve(config, store.clone(), None, manager, stop);
+            if let Some(socket) = socket {
+                socket.stop();
+            }
+            ran
+        });
+    own.stop();
     store.stop();
     match store.lost() {
         Some(lost) => Err(HubError::Mysql(lost)),

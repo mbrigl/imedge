@@ -187,7 +187,8 @@ manifest="$dir/crates/imedge-hub/Cargo.toml"
 always='imedge-adapter-php-mysql.workspace = true'
 optional='imedge-adapter-php-mysql = { workspace = true, optional = true }'
 sed -e "s|^$optional\$|$always|" \
-  -e 's|^mysql = \["dep:imedge-adapter-php-mysql", |mysql = [|' "$manifest" > "$manifest.tmp" \
+  -e 's|^mysql = \["dep:imedge-adapter-php-mysql", |mysql = [|' \
+  -e '/^  "dep:imedge-adapter-php-mysql",$/d' "$manifest" > "$manifest.tmp" \
   && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
 grep -qx "$always" "$manifest" \
   || { echo "self-test: no optional MySQL adapter in the hub's manifest to make always" >&2; exit 2; }

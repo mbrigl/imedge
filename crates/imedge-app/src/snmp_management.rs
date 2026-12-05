@@ -352,8 +352,12 @@ impl SnmpManagement {
     }
 
     /// The target `device` the node polls, asked with its own credential at its own address;
-    /// one outside the allowed networks, or whose credential the node lacks, is none.
+    /// one outside the allowed networks is refused before any request, as an address is, and one
+    /// whose credential the node lacks is none.
     fn target_of(&self, device: Uuid) -> Result<(SnmpTarget, usize), SnmpManagementError> {
+        if let Some(known) = self.known.target(device) {
+            self.allowed(known.target.address)?;
+        }
         let found = self
             .known
             .with_credentials()
@@ -532,7 +536,7 @@ pub(crate) mod tests {
     // Ticket 05 of mesh-hardening, criterion 4 at the use case: a walk, a scenario, or a
     // triggered scenario of a target outside the allowed networks is refused with the reason
     // before any request, an IPv4-mapped address of it too; a target inside is asked as before.
-    // Verifies: Q-4
+    // Verifies: Q-4, API-hub-calls-edge-nodes
     #[test]
     fn a_target_outside_the_allowed_networks_is_refused_before_any_request() {
         let device = Arc::new(Device::default());
@@ -565,6 +569,16 @@ pub(crate) mod tests {
         }
         assert!(matches!(
             snmp.trigger(scenario.clone(), Uuid::from_u128(5), Duration::ZERO),
+            Err(SnmpManagementError::NotAllowed(_))
+        ));
+        // A walk and a run of the target by its UUID, as a call over the hub link names it, are
+        // refused alike, so that the hub answers them as the node's own socket does.
+        assert!(matches!(
+            snmp.walk_on(Uuid::from_u128(5), arcs(1), None, None),
+            Err(SnmpManagementError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            snmp.run_on(Uuid::from_u128(5), &scenario, 10),
             Err(SnmpManagementError::NotAllowed(_))
         ));
         assert!(device.0.lock().unwrap().is_empty(), "nothing was sent");

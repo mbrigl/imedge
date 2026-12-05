@@ -133,6 +133,10 @@ pub fn method(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Reply, Fa
     };
     let shown = match &rpc.stream {
         Some((stream, view)) => crate::stream::entries_before(stream, &**view, &former)?,
+        // A node without a change stream, as the hub, still refuses a position that is none.
+        None if former.parse::<imedge_wire::stream_id::StreamId>().is_err() => {
+            return Err(Failure::method(imedge_wire::jsonrpc::INVALID_POSITION));
+        }
         None => Vec::new(),
     };
     // The PHP node writes an empty answer as an empty array, and the entries in the order of
@@ -235,7 +239,7 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
 }
 
 /// Refuses a named parameter the method does not take, as PHP refuses one.
-fn refuse_unknown_names(method: &Method, params: &Value) -> Result<(), Failure> {
+pub(crate) fn refuse_unknown_names(method: &Method, params: &Value) -> Result<(), Failure> {
     if let Value::Object(named) = params
         && let Some(unknown) = named
             .keys()

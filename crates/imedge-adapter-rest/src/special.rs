@@ -681,7 +681,10 @@ fn failed(error: CallError) -> Refusal {
     match error {
         CallError::Unlinked(why) => Refusal::Unlinked(why),
         CallError::Timeout(_) => Refusal::NodeTimeout(error.to_string()),
-        CallError::Refused(_) | CallError::Failed(_) => Refusal::NodeFailed(error.to_string()),
+        CallError::Refused(_)
+        | CallError::Failed(_)
+        | CallError::NoAnswer(_)
+        | CallError::NotAllowed(_) => Refusal::NodeFailed(error.to_string()),
     }
 }
 

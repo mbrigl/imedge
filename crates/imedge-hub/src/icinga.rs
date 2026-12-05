@@ -26,7 +26,9 @@ use imedge_app::performance::PerformanceIngest;
 use imedge_app::ports::TrapEvents;
 
 use crate::composition::HubError;
-use crate::config::{ClickHouseSection, HubConfig, IcingaApiSection};
+use crate::config::{
+    ClickHouseSection, HubConfig, IcingaApiSection, IcingaSection, default_locale, default_rrdtool,
+};
 
 /// The running Icinga ingest: its store, the threads of its receivers, and the export with its
 /// thread where one is set.
@@ -52,6 +54,63 @@ impl Icinga {
     }
 }
 
+/// The hub's own metric store of `section` and the settings of its rrdcached and rrdtool; its
+/// directory is created where it does not exist.
+fn own_store(
+    config: &HubConfig,
+    section: &IcingaSection,
+) -> Result<(MetricStoreInfo, Settings), HubError> {
+    let path = section.metric_store(&config.hub.state_directory);
+    std::fs::create_dir_all(&path)
+        .map_err(|e| HubError::Icinga(format!("cannot create {}: {e}", path.display())))?;
+    let info = MetricStoreInfo {
+        uuid: section.store_uuid(config.node.uuid),
+        name: "icinga".into(),
+        path,
+    };
+    let settings = Settings {
+        rrdcached: Some(section.rrdcached.clone()),
+        rrdcached_as: None,
+        rrdtool: Rrdtool {
+            program: section.rrdtool.clone(),
+            locale: section.locale.clone(),
+            timezone: section.timezone.clone(),
+        },
+    };
+    Ok((info, settings))
+}
+
+/// Opens the hub's own metric store that `[icinga]` names, without any receiver: the store from
+/// which a hub in MySQL mode answers the calls on its local socket that name it; no store without
+/// the section.
+///
+/// # Errors
+/// When the store cannot be opened.
+pub fn open_own_store(config: &HubConfig) -> Result<Arc<RrdMetricStores>, HubError> {
+    let opened = match &config.icinga {
+        Some(section) => {
+            let (info, settings) = own_store(config, section)?;
+            RrdMetricStores::open(vec![info], None, &settings)
+        }
+        None => RrdMetricStores::open(
+            Vec::new(),
+            None,
+            &Settings {
+                rrdcached: None,
+                rrdcached_as: None,
+                rrdtool: Rrdtool {
+                    program: default_rrdtool(),
+                    locale: default_locale(),
+                    timezone: None,
+                },
+            },
+        ),
+    };
+    opened
+        .map(Arc::new)
+        .map_err(|e| HubError::Icinga(format!("cannot open the metric store: {e}")))
+}
+
 /// Opens the hub's store of Icinga performance data and starts the receivers the section
 /// `[icinga]` names; none without the section.
 ///
@@ -67,23 +126,7 @@ pub fn start(
     };
     let failed = |what: &str, e: &dyn std::fmt::Display| HubError::Icinga(format!("{what}: {e}"));
     let state = &config.hub.state_directory;
-    let path = section.metric_store(state);
-    std::fs::create_dir_all(&path)
-        .map_err(|e| failed(&format!("cannot create {}", path.display()), &e))?;
-    let info = MetricStoreInfo {
-        uuid: section.store_uuid(config.node.uuid),
-        name: "icinga".into(),
-        path,
-    };
-    let settings = Settings {
-        rrdcached: Some(section.rrdcached.clone()),
-        rrdcached_as: None,
-        rrdtool: Rrdtool {
-            program: section.rrdtool.clone(),
-            locale: section.locale.clone(),
-            timezone: section.timezone.clone(),
-        },
-    };
+    let (info, settings) = own_store(config, section)?;
     // The client of the API and the export are built before the store starts its rrdcached and
     // before any thread starts, so that a refusal of either leaves nothing running.
     let api = section

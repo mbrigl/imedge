@@ -806,12 +806,20 @@ fn declaring(krate: &str, dep: &str, feature: Option<&str>) -> Value {
         .iter_mut()
         .find(|p| p["name"] == krate)
         .unwrap();
-    package["dependencies"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
+    // A dependency the member declares already, as the hub declares the schema under its
+    // feature mysql, is enabled by `feature` as well rather than declared twice, and becomes
+    // required where no feature is given.
+    let dependencies = package["dependencies"].as_array_mut().unwrap();
+    match dependencies
+        .iter_mut()
+        .find(|d| d["name"] == dep && d["kind"].is_null())
+    {
+        Some(declared) if feature.is_none() => declared["optional"] = serde_json::json!(false),
+        Some(_) => {}
+        None => dependencies.push(serde_json::json!({
             "name": dep, "kind": null, "optional": feature.is_some()
-        }));
+        })),
+    }
     if let Some(feature) = feature {
         // Added to what the feature already enables, so that its other dependencies keep it.
         let enables = &mut package["features"][feature];

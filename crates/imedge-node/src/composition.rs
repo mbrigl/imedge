@@ -170,8 +170,6 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
     let peer_links = links::open(config, &info)?;
-    let kept = (&state, &trap_store);
-    let hub_link = open_hub_link(config, kept, &known, &stores, &snmp, &queue)?;
     let links = peer_links.as_ref().map(links::port);
     let traps = traps::open(config, &known, passed)?;
     let node = Arc::new(traps::management(
@@ -182,6 +180,8 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     // The hub takes the changes of the targets it named alone; a target the node named by a
     // derived UUID stays in the state store.
     let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities));
+    let (kept, ours) = ((&state, &trap_store), (&node, &stores, &changes));
+    let hub_link = open_hub_link(config, kept, &known, ours, &snmp, &queue)?;
     let compat = Arc::new(compat_rpc(
         links::with_hub_rows(CompatRpc::new(node), config, &changes),
         &snmp,
@@ -251,14 +251,18 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
 }
 
 /// The hub link of the configuration, with the answers of the node to its hub's calls and
-/// questions for its health (API-hub-node-protocol §9, §10): the operations of its metric stores
-/// `stores`, its discovery jobs and SNMP targets of `snmp`, and the fill of the queue of
-/// measurements `queue` to the metric store as its buffer.
+/// questions for its health (API-hub-node-protocol §9, §10): the description of the node `node`,
+/// the operations of its metric stores `stores`, its discovery jobs and SNMP targets of `snmp`,
+/// and the fill of the queue of measurements `queue` to the metric store as its buffer.
 fn open_hub_link(
     config: &Config,
     (state, traps): (&Arc<dyn StateStore>, &Arc<dyn TrapStore>),
     known: &Arc<KnownTargets>,
-    stores: &Arc<RrdMetricStores>,
+    (node, stores, changes): (
+        &Arc<NodeManagement>,
+        &Arc<RrdMetricStores>,
+        &Arc<ChangeStream>,
+    ),
     snmp: &HubTargets,
     queue: &Arc<MetricQueue>,
 ) -> Result<Option<hub_link::HubLink>, NodeError> {
@@ -276,7 +280,9 @@ fn open_hub_link(
             }]
         }),
     )
-    .with_snmp(snmp.targets.management.clone());
+    .with_snmp(snmp.targets.management.clone())
+    .with_node(node.clone())
+    .with_changes(changes.clone());
     hub_link::open(config, (state, traps), known, &Arc::new(answers)).map_err(NodeError::HubLink)
 }
 

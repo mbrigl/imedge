@@ -81,3 +81,79 @@ fn the_node_takes_the_passed_socket_and_its_children_inherit_neither_it_nor_its_
     assert!(!stdout.contains("LISTEN_PID="), "{stdout}");
     assert!(!stdout.contains(" open"), "{stdout}");
 }
+
+/// Executes the program after the path with a UDP socket at file descriptor 3, named `traps`, and
+/// a Unix stream socket listening at the path at 4, named `compat`, as `imedge-hub.socket` passes
+/// it.
+const COMPAT_ACTIVATION: &str = "\
+import os, socket, sys
+traps = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+compat = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+compat.bind(sys.argv[1])
+compat.listen()
+passed = [os.dup(s.fileno()) for s in (traps, compat)]
+for fd, wanted in zip(passed, (3, 4)):
+    os.dup2(fd, wanted)
+    os.set_inheritable(wanted, True)
+env = dict(os.environ, LISTEN_FDS='2', LISTEN_FDNAMES='traps:compat',
+           LISTEN_PID=str(os.getpid()))
+os.execve(sys.argv[2], sys.argv[2:], env)
+";
+
+/// The activated hub: takes the listener `compat`, accepts one connection on it, and says which
+/// of the file descriptors 3 and 4 are left open besides the listener.
+#[test]
+fn activated_hub() {
+    if std::env::var_os(ACTIVATED).is_none() {
+        return;
+    }
+    let listener = imedge_adapter_systemd::passed_unix_listener("compat")
+        .unwrap()
+        .expect("the passed listener");
+    let path = listener.local_addr().unwrap();
+    let path = path.as_pathname().unwrap().to_owned();
+    println!("taken {}", path.display());
+    let client = std::os::unix::net::UnixStream::connect(&path).unwrap();
+    let (_accepted, _) = listener.accept().unwrap();
+    drop(client);
+    println!("accepted");
+    println!(
+        "LISTEN_FDS {}",
+        std::env::var("LISTEN_FDS").unwrap_or_default()
+    );
+}
+
+// Verifies: API-mysql-hub-serves-local-socket
+#[test]
+fn the_hub_takes_the_passed_listener_of_its_local_socket() {
+    let directory = std::env::temp_dir().join(format!("imedge-activation-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("node.sock");
+    let _ = std::fs::remove_file(&path);
+    let output = Command::new("python3")
+        .args(["-c", COMPAT_ACTIVATION])
+        .arg(&path)
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "activated_hub",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ACTIVATED, "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&directory);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains(&format!("taken {}", path.display())),
+        "{stdout}"
+    );
+    assert!(stdout.contains("accepted"), "{stdout}");
+    assert!(stdout.contains("LISTEN_FDS \n"), "{stdout}");
+}

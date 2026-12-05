@@ -21,11 +21,15 @@ use imedge_domain::scenario::Conversion;
 use imedge_domain::{Request, Scenario};
 use uuid::Uuid;
 
-use crate::discovery::{Candidate, Discovery};
+use imedge_domain::StreamPosition;
+
+use crate::discovery::{Candidate, Discovery, From};
+use crate::inventory::Health;
 use crate::management::{
-    GRAPH_DATA_SOURCES_AT_MOST, GraphRequest, ManagementError, MetricStoreManagement, Series,
-    SeriesRequest, Summary,
+    ChangeStream, GRAPH_DATA_SOURCES_AT_MOST, GraphRequest, ManagementError, MetricStoreInfo,
+    MetricStoreManagement, RrdFileEntry, RrdtoolOutput, Series, SeriesRequest, Summary,
 };
+use crate::node::{NodeInfo, NodeManagement};
 use crate::ports::{SweepProgress, SweepState};
 use crate::resources::{Fields, Grant, Owner, ResourceRepository, Stored, Value};
 use crate::snmp::{Oid, SnmpValue, VarBind};
@@ -128,6 +132,73 @@ pub enum Call {
     },
     /// The SNMP scenarios the node runs.
     Scenarios,
+    /// What the node is: its identity, its host, its role, the addresses it listens on and
+    /// connects to, the nodes its peer links reach, and its metric stores, which the compat RPC of
+    /// the hub's local socket shows for a node it names.
+    Describe,
+    /// The updates rrdcached holds for the file `file` and has not written yet.
+    Pending { store: Uuid, file: String },
+    /// Runs the rrdtool command `command` of the kind `kind` on the metric store `store`, as the
+    /// compat RPC of the hub's local socket passes it on; the store refuses what it refuses on the
+    /// node's own local socket.
+    Rrdtool {
+        store: Uuid,
+        kind: RrdtoolKind,
+        command: String,
+    },
+    /// Schedules the files `files` of the metric store `store` for deletion.
+    ScheduleDeletion {
+        store: Uuid,
+        files: Vec<RrdFileEntry>,
+    },
+    /// The files of the metric store `store` scheduled for deletion and not deleted yet.
+    ScheduledDeletions { store: Uuid },
+    /// The health of each SNMP target the node polls.
+    TargetsHealth,
+    /// The candidates of the discovery job `job` from `from`, waiting at most `block_ms`
+    /// milliseconds, and at most [`STREAM_BLOCK_AT_MOST`], for one.
+    StreamDiscovery { job: u32, from: From, block_ms: u32 },
+    /// The changes of the node's change stream at or before `before`, the last first: at most
+    /// `at_most` of them, and at most [`CHANGES_BEFORE_AT_MOST`], read, of which those of the
+    /// targets with an identity of their own are answered (ARC-php-schema-in-shared-crate §9), as
+    /// many, the last first, as take at most [`BINDINGS_BYTES_AT_MOST`] by [`change_bytes`].
+    ChangesBefore {
+        before: StreamPosition,
+        at_most: u32,
+    },
+}
+
+/// The most changes one read of [`Call::ChangesBefore`] reads, as `node.getDbStream` of the PHP
+/// node reads at most 1,000 entries.
+pub const CHANGES_BEFORE_AT_MOST: u32 = 1_000;
+
+/// The kind of an rrdtool command a call runs: a graph with its information, or an export of
+/// values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RrdtoolKind {
+    Graph,
+    Export,
+}
+
+/// The longest rrdtool command a call carries, in bytes: a graph of
+/// [`GRAPH_DATA_SOURCES_AT_MOST`] data sources with their paths takes a few kilobytes.
+pub const RRDTOOL_COMMAND_AT_MOST: usize = 64 * 1024;
+
+/// The most files one call schedules for deletion: about 2.5 MB of them, within an answer over
+/// the hub link.
+pub const SCHEDULED_FILES_AT_MOST: usize = 10_000;
+
+/// The longest wait of a read of the candidates of a discovery job over the hub link, in
+/// milliseconds: a third of the deadline of a call, so that the answer arrives within it.
+pub const STREAM_BLOCK_AT_MOST: u32 = 10_000;
+
+/// What a node is, as [`Call::Describe`] answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeDescription {
+    pub info: NodeInfo,
+    /// The nodes its peer links reach.
+    pub linked: Vec<Uuid>,
+    pub stores: Vec<MetricStoreInfo>,
 }
 
 /// The most bindings a walk asks of a node in one call: a page of the node's walk
@@ -140,7 +211,8 @@ pub const SCENARIO_AT_MOST: usize = 1_000;
 
 /// The most bytes the bindings of an answer take, by [`binding_bytes`]: half of what an answer
 /// over the hub link holds, so that the rest of the answer fits too. A page of a walk ends
-/// before it, and a run of a scenario beyond it fails.
+/// before it, as does a backward read of the change stream by [`change_bytes`], and a run of a
+/// scenario beyond it fails.
 pub const BINDINGS_BYTES_AT_MOST: usize = 1024 * 1024;
 
 /// The longest delay before a triggered poll, in seconds: an hour.
@@ -160,6 +232,7 @@ impl Call {
                 | Call::StopDiscovery { .. }
                 | Call::DropDiscovery { .. }
                 | Call::TriggerScenario { .. }
+                | Call::ScheduleDeletion { .. }
         )
     }
 
@@ -191,6 +264,12 @@ impl Call {
             Call::TriggerScenario { delay, .. } if *delay > TRIGGER_DELAY_AT_MOST => Err(format!(
                 "a poll waits at most {TRIGGER_DELAY_AT_MOST} seconds"
             )),
+            Call::Rrdtool { command, .. } if command.len() > RRDTOOL_COMMAND_AT_MOST => Err(
+                format!("an rrdtool command takes at most {RRDTOOL_COMMAND_AT_MOST} bytes"),
+            ),
+            Call::ScheduleDeletion { files, .. } if files.len() > SCHEDULED_FILES_AT_MOST => Err(
+                format!("a call schedules at most {SCHEDULED_FILES_AT_MOST} files for deletion"),
+            ),
             _ => Ok(()),
         }
     }
@@ -267,6 +346,21 @@ pub enum Answer {
     },
     Triggered,
     Scenarios(Vec<ScenarioInfo>),
+    Description(NodeDescription),
+    /// The updates rrdcached holds and has not written yet.
+    Pending(Vec<String>),
+    /// What rrdtool printed for the command.
+    Rrdtool(RrdtoolOutput),
+    Scheduled,
+    ScheduledDeletions(Vec<RrdFileEntry>),
+    TargetsHealth(Vec<(Uuid, Health)>),
+    /// The job, none where the node does not hold it, and its candidates with their positions.
+    DiscoveryStream {
+        job: Option<DiscoveryJob>,
+        entries: Vec<(StreamPosition, Candidate)>,
+    },
+    /// The changes read, the last first.
+    PastChanges(Vec<imedge_domain::Change>),
 }
 
 /// An upper bound of the bytes `binding` takes in an answer over the hub link: its object
@@ -274,6 +368,42 @@ pub enum Answer {
 pub fn binding_bytes(binding: &VarBind) -> usize {
     let parts = value_parts(&binding.value);
     binding.oid.to_string().len() + parts.kind.len() + parts.octets.len() + parts.text.len() + 64
+}
+
+/// Why a discovery job did not start: a seed outside the allowed networks by that kind, any other
+/// reason as a failure.
+fn not_started(e: crate::discovery::DiscoveryError) -> CallError {
+    match e {
+        crate::discovery::DiscoveryError::NotAllowed => CallError::NotAllowed(e.to_string()),
+        e => CallError::Failed(e.to_string()),
+    }
+}
+
+/// The bytes a change of the stream takes in an answer over the hub link, about: the names and
+/// contents of the fields of its record and of the record before, and what encodes them. A
+/// backward read of the stream answers the changes, the last first, that take at most
+/// [`BINDINGS_BYTES_AT_MOST`] together, so that the answer fits.
+pub fn change_bytes(change: &imedge_domain::Change) -> usize {
+    let record = |record: &Option<imedge_domain::InventoryRecord>| {
+        record.as_ref().map_or(0, |r| {
+            r.kind.len()
+                + r.key
+                    .iter()
+                    .chain(&r.fields)
+                    .map(|(name, value)| name.len() + field_bytes(value) + 16)
+                    .sum::<usize>()
+        })
+    };
+    record(&change.previous) + record(&change.record) + 96
+}
+
+/// The bytes of the content of a field.
+fn field_bytes(value: &imedge_domain::FieldValue) -> usize {
+    match value {
+        imedge_domain::FieldValue::Text(text) => text.len(),
+        imedge_domain::FieldValue::Octets(octets) => octets.len(),
+        _ => 16,
+    }
 }
 
 /// How many of `bindings`, from the first, take at most [`BINDINGS_BYTES_AT_MOST`] bytes.
@@ -445,6 +575,13 @@ pub enum CallError {
     /// No answer arrived in time.
     #[error("the node answered the call not within {0} seconds")]
     Timeout(u64),
+    /// The operation ran, and the node's target gave it no answer: the timeout of SNMP.
+    #[error("{0}")]
+    NoAnswer(String),
+    /// The node refused the call, which would send a credential to an address outside the
+    /// networks the node may send one to (Q-4); nothing ran.
+    #[error("{0}")]
+    NotAllowed(String),
 }
 
 /// A buffer of a node and its fill.
@@ -497,6 +634,11 @@ pub trait NodeCalls: Send + Sync {
 
     /// The health of the node `node`.
     fn health(&self, node: Uuid) -> NodeHealth;
+
+    /// The nodes whose hub link is up; none of a hub without links.
+    fn linked(&self) -> Vec<Uuid> {
+        Vec::new()
+    }
 }
 
 /// A hub without hub links: it reaches no node.
@@ -550,6 +692,10 @@ impl NodeCalls for WithOwnStores {
 
     fn health(&self, node: Uuid) -> NodeHealth {
         self.links.health(node)
+    }
+
+    fn linked(&self) -> Vec<Uuid> {
+        self.links.linked()
     }
 }
 
@@ -720,6 +866,28 @@ fn on_store(
             .delete(store, &file)
             .map(|()| Answer::Deleted)
             .map_err(failed),
+        Call::Pending { store, file } => stores
+            .pending(store, &file)
+            .map(Answer::Pending)
+            .map_err(failed),
+        Call::Rrdtool {
+            store,
+            kind,
+            command,
+        } => match kind {
+            RrdtoolKind::Graph => stores.graph(store, &command),
+            RrdtoolKind::Export => stores.export(store, &command),
+        }
+        .map(Answer::Rrdtool)
+        .map_err(failed),
+        Call::ScheduleDeletion { store, files } => stores
+            .schedule_deletion(store, files)
+            .map(|()| Answer::Scheduled)
+            .map_err(failed),
+        Call::ScheduledDeletions { store } => stores
+            .scheduled_deletions(store)
+            .map(Answer::ScheduledDeletions)
+            .map_err(failed),
         other => return Err(other),
     })
 }
@@ -730,6 +898,8 @@ pub struct Answering {
     stores: Arc<dyn MetricStoreManagement>,
     discovery: Option<Arc<Discovery>>,
     snmp: Option<Arc<SnmpManagement>>,
+    node: Option<Arc<NodeManagement>>,
+    changes: Option<Arc<ChangeStream>>,
     buffers: Box<dyn Fn() -> Vec<Buffer> + Send + Sync>,
     program_version: String,
     /// The node's tenant by the hub whose assignment named it; `None` is the default tenant. A
@@ -751,6 +921,8 @@ impl Answering {
             stores,
             discovery,
             snmp: None,
+            node: None,
+            changes: None,
             buffers,
             program_version,
             tenants: Mutex::default(),
@@ -762,6 +934,50 @@ impl Answering {
     pub fn with_snmp(mut self, snmp: Arc<SnmpManagement>) -> Self {
         self.snmp = Some(snmp);
         self
+    }
+
+    /// The answers with the description of the node `node`, its identity, its peer links, and
+    /// its metric stores.
+    #[must_use]
+    pub fn with_node(mut self, node: Arc<NodeManagement>) -> Self {
+        self.node = Some(node);
+        self
+    }
+
+    /// The answers with the changes of the node's change stream `changes`.
+    #[must_use]
+    pub fn with_changes(mut self, changes: Arc<ChangeStream>) -> Self {
+        self.changes = Some(changes);
+        self
+    }
+
+    /// The changes at or before `before`, the last first, of the targets with an identity of
+    /// their own, of at most `at_most` changes read.
+    fn changes_before(&self, before: StreamPosition, at_most: u32) -> Result<Answer, CallError> {
+        let changes = self
+            .changes
+            .as_deref()
+            .ok_or_else(|| CallError::Failed("the node shows no change stream".into()))?;
+        let at_most = at_most.min(CHANGES_BEFORE_AT_MOST) as usize;
+        let read = changes
+            .backwards(before, at_most)
+            .map_err(|e| CallError::Failed(e.to_string()))?;
+        let mut taken = 0;
+        let mut kept = Vec::new();
+        for change in read
+            .into_iter()
+            .filter(|change| changes.identified(change.target))
+        {
+            taken += change_bytes(&change);
+            // At least one change, as a page of a walk holds one binding at least, so that the
+            // reader gets past a change of more than the budget; the bound of the answer still
+            // refuses one that does not fit.
+            if taken > BINDINGS_BYTES_AT_MOST && !kept.is_empty() {
+                break;
+            }
+            kept.push(change);
+        }
+        Ok(Answer::PastChanges(kept))
     }
 
     /// Takes the tenant the assignment of the hub `hub` names as the node's tenant at that hub.
@@ -851,7 +1067,7 @@ impl Answering {
                     &seed,
                 )
                 .map(Answer::Started)
-                .map_err(|e| CallError::Failed(e.to_string())),
+                .map_err(not_started),
             Call::StopDiscovery { job } => Ok(Answer::Stopped(self.discovery()?.stop(job))),
             Call::DropDiscovery { job } => {
                 let discovery = self.discovery()?;
@@ -860,6 +1076,34 @@ impl Answering {
                 Ok(Answer::Dropped(held))
             }
             Call::Scenarios => Ok(Answer::Scenarios(scenarios())),
+            Call::StreamDiscovery {
+                job,
+                from,
+                block_ms,
+            } => {
+                let block = Duration::from_millis(u64::from(block_ms.min(STREAM_BLOCK_AT_MOST)));
+                let streamed = self.discovery()?.stream(job, from, block);
+                Ok(Answer::DiscoveryStream {
+                    job: streamed.job.map(|status| DiscoveryJob {
+                        job,
+                        progress: status.progress,
+                        results: status.results,
+                    }),
+                    entries: streamed.entries,
+                })
+            }
+            Call::ChangesBefore { before, at_most } => self.changes_before(before, at_most),
+            Call::Describe => {
+                let node = self
+                    .node
+                    .as_deref()
+                    .ok_or_else(|| CallError::Failed("the node describes itself not".into()))?;
+                Ok(Answer::Description(NodeDescription {
+                    info: node.info().clone(),
+                    linked: node.linked(),
+                    stores: node.metric_stores().stores(),
+                }))
+            }
             call => self.on_targets(call),
         }
     }
@@ -874,6 +1118,10 @@ impl Answering {
             SnmpManagementError::Busy(_) | SnmpManagementError::TooMany(_) => {
                 CallError::Refused(e.to_string())
             }
+            SnmpManagementError::NotAllowed(_) => CallError::NotAllowed(e.to_string()),
+            SnmpManagementError::Snmp(crate::snmp::SnmpError::Timeout { .. }) => {
+                CallError::NoAnswer(e.to_string())
+            }
             e => CallError::Failed(e.to_string()),
         };
         let scenario = |name: &str| {
@@ -881,6 +1129,7 @@ impl Answering {
                 .ok_or_else(|| CallError::Failed(format!("the node runs no scenario {name}")))
         };
         match call {
+            Call::TargetsHealth => Ok(Answer::TargetsHealth(snmp.health())),
             Call::Walk {
                 target,
                 oid,
@@ -1612,5 +1861,285 @@ mod tests {
             run(SCENARIO_AT_MOST, 8),
             Ok(Answer::Bindings { bindings, more: false }) if bindings.len() == SCENARIO_AT_MOST
         ));
+    }
+
+    /// A device that gives no answer.
+    struct Silent;
+
+    impl crate::ports::SnmpPort for Silent {
+        fn query(
+            &self,
+            _: &crate::snmp::SnmpOperation,
+            targets: &[crate::snmp::SnmpTarget],
+        ) -> Vec<crate::snmp::SnmpResult> {
+            targets
+                .iter()
+                .map(|t| Err(crate::snmp::SnmpError::Timeout { target: t.address }))
+                .collect()
+        }
+        fn stop(&self) {}
+    }
+
+    // The review of ticket 19 of the hub: a target that gives no answer fails a walk and a run
+    // as `NoAnswer`, and a target outside the allowed networks is refused as `NotAllowed`, so
+    // that the hub tells both apart by their kind, not by their text, whatever the node words.
+    // Verifies: API-hub-calls-edge-nodes, Q-4
+    #[test]
+    fn a_silent_target_and_one_outside_the_allowed_networks_fail_by_their_kind() {
+        let (scenario, _) = walking();
+        let walk = Call::Walk {
+            target: Uuid::from_u128(7),
+            oid: Oid::new(vec![1, 3, 6, 1]),
+            after: None,
+            limit: 10,
+        };
+        let run = Call::RunScenario {
+            target: Uuid::from_u128(7),
+            scenario: scenario.clone(),
+        };
+        let on = |allowed, device: Arc<dyn crate::ports::SnmpPort>| {
+            let snmp = crate::snmp_management::tests::management_allowing(
+                device,
+                allowed,
+                &[(7, "192.0.2.1:161")],
+            );
+            let (_, answering) = answering();
+            answering.with_snmp(Arc::new(snmp))
+        };
+        let silent = on(imedge_domain::AllowedNetworks::Every, Arc::new(Silent));
+        for call in [walk.clone(), run.clone()] {
+            let failed = silent.answer(HUB, &the_hub(), call, true);
+            assert!(
+                matches!(&failed, Err(CallError::NoAnswer(why)) if why.contains("no answer")),
+                "{failed:?}"
+            );
+        }
+        let elsewhere =
+            imedge_domain::AllowedNetworks::only(vec!["10.0.0.0/8".parse().unwrap()]).unwrap();
+        let outside = on(elsewhere, Arc::new(Silent));
+        let trigger = Call::TriggerScenario {
+            target: Uuid::from_u128(7),
+            scenario,
+            delay: 0,
+        };
+        for call in [walk, run, trigger] {
+            let refused = outside.answer(HUB, &the_hub(), call, true);
+            assert!(
+                matches!(&refused, Err(CallError::NotAllowed(why)) if why.contains("192.0.2.1")),
+                "{refused:?}"
+            );
+        }
+        // A discovery job whose seed lies outside them is refused by that kind as well.
+        let seed = crate::discovery::DiscoveryError::NotAllowed;
+        assert!(matches!(not_started(seed), CallError::NotAllowed(_)));
+        let generator = crate::discovery::DiscoveryError::Generator("x".into());
+        assert!(matches!(not_started(generator), CallError::Failed(_)));
+    }
+
+    mod past_changes {
+        use super::*;
+        use std::io;
+        use std::sync::Mutex;
+
+        use imedge_domain::{Change, ChangeAction, InventoryRecord, RecordUpdate};
+
+        use crate::ports::StateStore;
+
+        /// A change stream of four changes, at positions 1 to 4, of the targets 1 and 2 by turns,
+        /// which records the count of each backward read.
+        #[derive(Default)]
+        struct Four(Mutex<Vec<usize>>);
+
+        impl StateStore for Four {
+            fn apply(&self, _: &RecordUpdate) -> io::Result<Vec<Change>> {
+                Ok(Vec::new())
+            }
+            fn after(&self, _: StreamPosition, _: usize) -> io::Result<Vec<Change>> {
+                Ok(Vec::new())
+            }
+            fn before(&self, position: StreamPosition, count: usize) -> io::Result<Vec<Change>> {
+                self.0.lock().unwrap().push(count);
+                Ok((1..=4u64)
+                    .rev()
+                    .map(|n| StreamPosition { ms: n, seq: 0 })
+                    .filter(|p| *p <= position)
+                    .take(count)
+                    .map(|position| Change {
+                        position,
+                        target: Uuid::from_u128(u128::from(position.ms % 2 + 1)),
+                        action: ChangeAction::Create,
+                        previous: None,
+                        record: Some(InventoryRecord::target_health("reachable")),
+                    })
+                    .collect())
+            }
+            fn record(
+                &self,
+                _: Uuid,
+                _: &str,
+                _: Uuid,
+                _: &imedge_domain::Fields,
+            ) -> io::Result<Option<InventoryRecord>> {
+                Ok(None)
+            }
+            fn start_above(&self, _: StreamPosition) -> io::Result<()> {
+                Ok(())
+            }
+            fn horizon(&self) -> io::Result<StreamPosition> {
+                Ok(StreamPosition::default())
+            }
+        }
+
+        // ARC-php-schema-in-shared-crate §9: the node answers the hub's backward read of its change
+        // stream with the changes of the targets the hub named alone, the last first, and reads at
+        // most 1,000 changes however many the call asks; a node that shows no change stream fails.
+        // Verifies: ARC-php-schema-in-shared-crate, API-hub-calls-edge-nodes
+        #[test]
+        fn a_backward_read_answers_the_named_targets_changes_the_last_first() {
+            let store = Arc::new(Four::default());
+            let named = Uuid::from_u128(2);
+            let stream = Arc::new(ChangeStream::new(store.clone()).identifying([named]));
+            let (_, answering) = answering();
+            let local = Origin {
+                kind: OriginKind::LocalSocket,
+                tenant: None,
+                id: String::new(),
+            };
+            let call = |at_most| Call::ChangesBefore {
+                before: StreamPosition { ms: 3, seq: 0 },
+                at_most,
+            };
+            assert!(matches!(
+                answering.answer(Uuid::nil(), &local, call(10), true),
+                Err(CallError::Failed(_))
+            ));
+            let answering = answering.with_changes(stream);
+            let Ok(Answer::PastChanges(changes)) =
+                answering.answer(Uuid::nil(), &local, call(10), true)
+            else {
+                panic!("no past changes");
+            };
+            let shown: Vec<(u64, Uuid)> =
+                changes.iter().map(|c| (c.position.ms, c.target)).collect();
+            assert_eq!(shown, [(3, named), (1, named)]);
+            assert!(!call(10).changes(), "a read changes nothing");
+            answering
+                .answer(Uuid::nil(), &local, call(u32::MAX), true)
+                .unwrap();
+            assert_eq!(*store.0.lock().unwrap(), [10, 1_000]);
+        }
+
+        /// A change stream of 1,000 changes of the target 1, each with a record of that many
+        /// bytes.
+        struct Large(usize);
+
+        impl StateStore for Large {
+            fn apply(&self, _: &RecordUpdate) -> io::Result<Vec<Change>> {
+                Ok(Vec::new())
+            }
+            fn after(&self, _: StreamPosition, _: usize) -> io::Result<Vec<Change>> {
+                Ok(Vec::new())
+            }
+            fn before(&self, _: StreamPosition, count: usize) -> io::Result<Vec<Change>> {
+                Ok((1..=1_000u64)
+                    .rev()
+                    .take(count)
+                    .map(|ms| Change {
+                        position: StreamPosition { ms, seq: 0 },
+                        target: Uuid::from_u128(1),
+                        action: ChangeAction::Create,
+                        previous: None,
+                        record: Some(InventoryRecord {
+                            kind: "system_info".into(),
+                            key: Vec::new(),
+                            fields: vec![(
+                                "system_description".into(),
+                                imedge_domain::FieldValue::Text("x".repeat(self.0)),
+                            )],
+                        }),
+                    })
+                    .collect())
+            }
+            fn record(
+                &self,
+                _: Uuid,
+                _: &str,
+                _: Uuid,
+                _: &imedge_domain::Fields,
+            ) -> io::Result<Option<InventoryRecord>> {
+                Ok(None)
+            }
+            fn start_above(&self, _: StreamPosition) -> io::Result<()> {
+                Ok(())
+            }
+            fn horizon(&self) -> io::Result<StreamPosition> {
+                Ok(StreamPosition::default())
+            }
+        }
+
+        // API-hub-calls-edge-nodes §4: a backward read of 1,000 changes of 4 KiB each, which
+        // would take an answer past the 2 MiB of the hub link, answers the last of them alone,
+        // as many as take at most BINDINGS_BYTES_AT_MOST, so that the answer is sent.
+        // Verifies: API-hub-calls-edge-nodes, ARC-php-schema-in-shared-crate
+        #[test]
+        fn a_backward_read_answers_no_more_changes_than_fit_an_answer() {
+            let stream = Arc::new(
+                ChangeStream::new(Arc::new(Large(4096))).identifying([Uuid::from_u128(1)]),
+            );
+            let (_, answering) = answering();
+            let answering = answering.with_changes(stream);
+            let local = Origin {
+                kind: OriginKind::LocalSocket,
+                tenant: None,
+                id: String::new(),
+            };
+            let call = Call::ChangesBefore {
+                before: StreamPosition::MAX,
+                at_most: 1_000,
+            };
+            let Ok(Answer::PastChanges(changes)) =
+                answering.answer(Uuid::nil(), &local, call, true)
+            else {
+                panic!("no past changes");
+            };
+            let taken: usize = changes.iter().map(change_bytes).sum();
+            assert!(taken <= BINDINGS_BYTES_AT_MOST, "{taken}");
+            assert!(
+                changes.len() > 200 && changes.len() < 1_000,
+                "{}",
+                changes.len()
+            );
+            assert_eq!(changes[0].position.ms, 1_000, "the last first");
+        }
+
+        // API-hub-calls-edge-nodes §4: a change that alone takes more than the budget of an
+        // answer is still answered, alone, so that a reader that pages on from the oldest change
+        // it got gets past it.
+        // Verifies: API-hub-calls-edge-nodes
+        #[test]
+        fn a_backward_read_answers_one_change_larger_than_the_budget() {
+            let large = BINDINGS_BYTES_AT_MOST + 1;
+            let stream = Arc::new(
+                ChangeStream::new(Arc::new(Large(large))).identifying([Uuid::from_u128(1)]),
+            );
+            let (_, answering) = answering();
+            let answering = answering.with_changes(stream);
+            let local = Origin {
+                kind: OriginKind::LocalSocket,
+                tenant: None,
+                id: String::new(),
+            };
+            let call = Call::ChangesBefore {
+                before: StreamPosition::MAX,
+                at_most: 1_000,
+            };
+            let Ok(Answer::PastChanges(changes)) =
+                answering.answer(Uuid::nil(), &local, call, true)
+            else {
+                panic!("no past changes");
+            };
+            assert_eq!(changes.len(), 1, "one change at least");
+            assert_eq!(changes[0].position.ms, 1_000, "the last");
+        }
     }
 }

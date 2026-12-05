@@ -267,6 +267,14 @@ message Call {
     RunScenario run_scenario = 17;
     TriggerScenario trigger_scenario = 18;
     ListScenarios list_scenarios = 19;
+    Describe describe = 20;
+    ReadPending read_pending = 21;
+    RunRrdtool run_rrdtool = 22;
+    ScheduleDeletion schedule_deletion = 23;
+    ListScheduledDeletions list_scheduled_deletions = 24;
+    ReadTargetsHealth read_targets_health = 25;
+    StreamDiscoveryJob stream_discovery_job = 26;
+    ReadChangesBefore read_changes_before = 27;
   }
 }
 
@@ -395,6 +403,76 @@ message TriggerScenario {
 // The SNMP scenarios of the node.
 message ListScenarios {}
 
+// What the node is, as the compat RPC of the hub's local socket shows a node it names.
+message Describe {}
+
+// The updates rrdcached holds for an RRD file and has not written yet.
+message ReadPending {
+  bytes store = 1;
+  string file = 2;
+}
+
+// Runs an rrdtool command on a metric store, as the compat RPC of the hub's local socket passes
+// it on; the store refuses what it refuses on the node's own local socket.
+message RunRrdtool {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // `graphv`, whose image and information the answer holds.
+    KIND_GRAPH = 1;
+    // `xport`, whose values the answer holds.
+    KIND_EXPORT = 2;
+  }
+  bytes store = 1;
+  Kind kind = 2;
+  string command = 3;
+}
+
+// Schedules RRD files of a metric store for deletion: it changes a metric store.
+message ScheduleDeletion {
+  bytes store = 1;
+  repeated RrdFile files = 2;
+}
+
+// The RRD files of a metric store scheduled for deletion and not deleted yet.
+message ListScheduledDeletions {
+  bytes store = 1;
+}
+
+// An RRD file of a metric store with the measured instance it holds.
+message RrdFile {
+  bytes uuid = 1;
+  // The path relative to the data directory of the store.
+  string filename = 2;
+  string device = 3;
+  string metric = 4;
+  // Absent where the file holds no instance.
+  optional string instance = 5;
+  // The tags as JSON text.
+  string tags = 6;
+}
+
+// The health of each SNMP target the node polls.
+message ReadTargetsHealth {}
+
+// The candidates of a discovery job from a position on, waiting a while for one.
+message StreamDiscoveryJob {
+  uint32 job = 1;
+  // The last candidate alone, where set; those after `after` otherwise.
+  bool last = 2;
+  Position after = 3;
+  // How long the node waits for a candidate, in milliseconds.
+  uint32 block_ms = 4;
+}
+
+// The changes of the node's change stream at or before a position, the last first, of the targets
+// the hub named, for `node.getDbStream` on the hub's local socket
+// (ARC-php-schema-in-shared-crate §9).
+message ReadChangesBefore {
+  Position before = 1;
+  // The most changes the node reads; it answers those of the targets the hub named.
+  uint32 changes_at_most = 2;
+}
+
 // The node's answer to a call: the result of the operation, or why the node refused it or the
 // operation failed.
 message Answer {
@@ -425,7 +503,103 @@ message Answer {
     Bindings bindings = 16;
     Done triggered = 17;
     Scenarios scenarios = 18;
+    Description description = 19;
+    PendingUpdates pending = 20;
+    RrdtoolOutput rrdtool = 21;
+    // The files were scheduled for deletion.
+    Done scheduled = 22;
+    RrdFiles scheduled_deletions = 23;
+    TargetsHealth targets_health = 24;
+    DiscoveryStream discovery_stream = 25;
+    PastChanges past_changes = 26;
   }
+  // What kind of refusal or failure `refused` or `failed` is, where the hub answers it otherwise
+  // than by its text; unspecified for any other result, and from a node of an earlier build.
+  FailureKind failure = 27;
+}
+
+// The kinds of a refusal or a failure that the hub tells apart.
+enum FailureKind {
+  FAILURE_KIND_UNSPECIFIED = 0;
+  // The operation ran, and the node's target gave it no answer: the timeout of SNMP.
+  FAILURE_KIND_NO_ANSWER = 1;
+  // The node refused the call, which would send a credential to an address outside the
+  // networks the node may send one to; nothing ran.
+  FAILURE_KIND_ADDRESS_NOT_ALLOWED = 2;
+}
+
+// The changes a `ReadChangesBefore` read, the last first.
+message PastChanges {
+  repeated PastChange changes = 1;
+}
+
+// A change with the record before it, which the translation of an update into the PHP hub's
+// entry compares the record after it with.
+message PastChange {
+  // The change as the change stream sends it; its fields are those after the change.
+  ChangeEntry entry = 1;
+  // Whether the record existed before the change; false on create.
+  bool had_previous = 2;
+  // The fields of the record before the change, where it existed; its key is the entry's.
+  repeated Field previous = 3;
+}
+
+// What a node is: its name, its host, its role, the addresses it listens on and connects to, the
+// nodes its peer links reach, and its metric stores.
+message Description {
+  string name = 1;
+  string host = 2;
+  // `edge`, `hub`, or `all-in-one`.
+  string role = 3;
+  repeated string listeners = 4;
+  repeated string connections = 5;
+  // Each 16 bytes in the order of RFC 9562.
+  repeated bytes linked = 6;
+  repeated MetricStore stores = 7;
+}
+
+// A metric store of a node.
+message MetricStore {
+  bytes uuid = 1;
+  string name = 2;
+  // Its directory.
+  string path = 3;
+}
+
+// The updates rrdcached holds and has not written yet.
+message PendingUpdates {
+  repeated string updates = 1;
+}
+
+// What rrdtool printed for a command, and how long it took.
+message RrdtoolOutput {
+  bytes output = 1;
+  double seconds = 2;
+}
+
+message RrdFiles {
+  repeated RrdFile files = 1;
+}
+
+message TargetsHealth {
+  repeated TargetHealth targets = 1;
+}
+
+message TargetHealth {
+  bytes target = 1;
+  Health health = 2;
+}
+
+// The candidates of a discovery job, each with its position in the job's stream.
+message DiscoveryStream {
+  // Absent where the node holds no such job.
+  DiscoveryJob job = 1;
+  repeated StreamedCandidate entries = 2;
+}
+
+message StreamedCandidate {
+  Position position = 1;
+  Candidate candidate = 2;
 }
 
 message Done {}
@@ -534,6 +708,10 @@ message DiscoveryJob {
   uint32 results = 6;
   // The candidates, where the call asked for them.
   repeated Candidate candidates = 7;
+  // How long it sent, in milliseconds.
+  uint64 duration_ms = 8;
+  // The bytes of the requests it sent.
+  uint64 bytes = 9;
 }
 
 // A device that answered a discovery job.

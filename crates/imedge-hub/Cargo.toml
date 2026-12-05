@@ -35,9 +35,15 @@ imedge-adapter-clickhouse.workspace = true
 # ARC-php-schema-in-shared-crate §7, §8), which the feature mysql alone wires: a build without it
 # holds no MySQL adapter and no MySQL client, which scripts/check-build.sh holds.
 imedge-adapter-php-mysql = { workspace = true, optional = true }
+# The compat RPC the hub serves on its local socket in MySQL mode alone
+# (API-mysql-hub-serves-local-socket §3, §4), which the feature mysql wires.
+imedge-adapter-compat = { workspace = true, optional = true }
+# The translation into the PHP hub's tables, by which the local socket shows an edge node's change
+# stream to node.getDbStream (ARC-php-schema-in-shared-crate §9).
+imedge-php-schema = { workspace = true, optional = true }
 clap.workspace = true
 # The flags of the open of a password file that follows no link (O_NOFOLLOW), from nix's libc.
-nix = { version = "0.31", default-features = false }
+nix = { version = "0.31", default-features = false, features = ["user"] }
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
@@ -48,8 +54,15 @@ uuid.workspace = true
 [features]
 # The MySQL mode (DAT-hub-optionally-on-php-mysql §1), off by default; the record of the hub's
 # process in the PHP hub's table of instances names its host and its user, and a hub that loses
-# the lock stops itself by SIGTERM, through nix.
-mysql = ["dep:imedge-adapter-php-mysql", "nix/hostname", "nix/signal", "nix/user"]
+# the lock stops itself by SIGTERM, through nix; and it serves the compat RPC on its local socket.
+mysql = [
+  "dep:imedge-adapter-php-mysql",
+  "dep:imedge-adapter-compat",
+  "dep:imedge-php-schema",
+  "nix/hostname",
+  "nix/signal",
+  "nix/user",
+]
 
 [dev-dependencies]
 # The edge node's side of the hub link, which the tests link to the hub as a node does; a
@@ -85,6 +98,9 @@ tokio-util.workspace = true
 imedge-adapter-php-mysql = { workspace = true, features = ["testing"] }
 # What the central schema holds of a record, which the tests of the MySQL mode compare.
 imedge-php-schema.workspace = true
+# The compatibility contract suite, which the tests run against the hub's local socket in MySQL
+# mode.
+imedge-contract-tests.workspace = true
 
 [lints]
 workspace = true

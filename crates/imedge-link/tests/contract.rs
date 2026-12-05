@@ -24,6 +24,12 @@ use imedge_link::v1::{
     StopDiscovery, Summaries, Summary, TrapBinding, TrapEntry, Traps, TriggerScenario, Walk,
     Welcome, answer, call, frame::Message, origin,
 };
+use imedge_link::v1::{
+    Describe, Description, DiscoveryStream, ListScheduledDeletions, MetricStore, PendingUpdates,
+    ReadPending, ReadTargetsHealth, RrdFile, RrdFiles, RrdtoolOutput, RunRrdtool, ScheduleDeletion,
+    StreamDiscoveryJob, StreamedCandidate, TargetHealth, TargetsHealth, run_rrdtool,
+};
+use imedge_link::v1::{FailureKind, PastChange, PastChanges, ReadChangesBefore};
 use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
 use prost::Message as _;
 use prost_types::{DescriptorProto, FileDescriptorSet};
@@ -132,6 +138,7 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
     frames.extend(golden_v1_calls());
     frames.extend(golden_v1_traps());
     frames.extend(golden_v1_further_calls());
+    frames.extend(golden_v1_local_socket_calls());
     frames
 }
 
@@ -237,6 +244,7 @@ fn golden_v1_calls() -> Vec<(&'static str, Message)> {
         Message::Answer(Answer {
             id,
             result: Some(result),
+            ..Default::default()
         })
     };
     let job = DiscoveryJob {
@@ -246,6 +254,8 @@ fn golden_v1_calls() -> Vec<(&'static str, Message)> {
         ended_ms: 1_795_293_397_000,
         sent: 254,
         results: 1,
+        duration_ms: 0,
+        bytes: 0,
         candidates: vec![Candidate {
             peer: "192.0.2.7:161".into(),
             credential: credential.clone(),
@@ -466,6 +476,7 @@ fn golden_v1_further_calls() -> Vec<(&'static str, Message)> {
         Message::Answer(Answer {
             id,
             result: Some(result),
+            ..Default::default()
         })
     };
     vec![
@@ -642,6 +653,248 @@ fn golden_v1_further_calls() -> Vec<(&'static str, Message)> {
                     }],
                 }),
             ),
+        ),
+    ]
+}
+
+/// The golden frames of the operations of a call that version 1 added with ticket 19 of the hub
+/// for the compat RPC of the hub's local socket, and of their answers: the description of the
+/// node, the pending updates of a file, an rrdtool command, the files scheduled for deletion and
+/// their schedule, the health of the targets, and the stream of a discovery job.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one golden frame of each operation and each result, as the frames of ticket 25"
+)]
+fn golden_v1_local_socket_calls() -> Vec<(&'static str, Message)> {
+    let store = hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e10");
+    let file = "5b/5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e11.rrd";
+    let call = |id: u64, operation| {
+        Message::Call(Call {
+            id,
+            deadline_ms: 30_000,
+            origin: Some(Origin {
+                kind: origin::Kind::LocalSocket.into(),
+                tenant: Vec::new(),
+                id: "the local socket".into(),
+            }),
+            operation: Some(operation),
+        })
+    };
+    let answer = |id: u64, result| {
+        Message::Answer(Answer {
+            id,
+            result: Some(result),
+            ..Default::default()
+        })
+    };
+    let rrd_file = RrdFile {
+        uuid: hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e11"),
+        filename: file.into(),
+        device: "5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e02".into(),
+        metric: "if_traffic".into(),
+        instance: Some("1".into()),
+        tags: "[]".into(),
+    };
+    let job = DiscoveryJob {
+        job: 40_001,
+        state: "running".into(),
+        started_ms: 1_795_293_387_000,
+        ended_ms: 0,
+        sent: 254,
+        results: 1,
+        candidates: Vec::new(),
+        duration_ms: 10_000,
+        bytes: 12_446,
+    };
+    vec![
+        (
+            "call_describe.bin",
+            call(20, call::Operation::Describe(Describe {})),
+        ),
+        (
+            "call_read_pending.bin",
+            call(
+                21,
+                call::Operation::ReadPending(ReadPending {
+                    store: store.clone(),
+                    file: file.into(),
+                }),
+            ),
+        ),
+        (
+            "call_run_rrdtool.bin",
+            call(
+                22,
+                call::Operation::RunRrdtool(RunRrdtool {
+                    store: store.clone(),
+                    kind: run_rrdtool::Kind::Graph.into(),
+                    command: format!(
+                        "graphv - --start 1795200000 DEF:a={file}:ds0:AVERAGE LINE1:a"
+                    ),
+                }),
+            ),
+        ),
+        (
+            "call_schedule_deletion.bin",
+            call(
+                23,
+                call::Operation::ScheduleDeletion(ScheduleDeletion {
+                    store: store.clone(),
+                    files: vec![rrd_file.clone()],
+                }),
+            ),
+        ),
+        (
+            "call_list_scheduled_deletions.bin",
+            call(
+                24,
+                call::Operation::ListScheduledDeletions(ListScheduledDeletions { store }),
+            ),
+        ),
+        (
+            "call_read_targets_health.bin",
+            call(25, call::Operation::ReadTargetsHealth(ReadTargetsHealth {})),
+        ),
+        (
+            "call_stream_discovery_job.bin",
+            call(
+                26,
+                call::Operation::StreamDiscoveryJob(StreamDiscoveryJob {
+                    job: 40_001,
+                    last: false,
+                    after: Some(position(1_795_293_390_000, 0)),
+                    block_ms: 1_000,
+                }),
+            ),
+        ),
+        (
+            "call_read_changes_before.bin",
+            call(
+                27,
+                call::Operation::ReadChangesBefore(ReadChangesBefore {
+                    before: Some(position(u64::MAX, u64::MAX)),
+                    changes_at_most: 1_000,
+                }),
+            ),
+        ),
+        (
+            "answer_description.bin",
+            answer(
+                20,
+                answer::Result::Description(Description {
+                    name: "edge-01".into(),
+                    host: "edge-01.example.com".into(),
+                    role: "edge".into(),
+                    listeners: vec!["0.0.0.0:5661".into()],
+                    connections: vec!["hub.example.com:5661".into()],
+                    linked: vec![hex16("0a4e255a3b494f9c94581bda73ade4cf")],
+                    stores: vec![MetricStore {
+                        uuid: hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e10"),
+                        name: "snmp".into(),
+                        path: "/var/lib/imedge/metrics".into(),
+                    }],
+                }),
+            ),
+        ),
+        (
+            "answer_pending.bin",
+            answer(
+                21,
+                answer::Result::Pending(PendingUpdates {
+                    updates: vec!["1795293480:12:34".into()],
+                }),
+            ),
+        ),
+        (
+            "answer_rrdtool.bin",
+            answer(
+                22,
+                answer::Result::Rrdtool(RrdtoolOutput {
+                    output: b"graph_width = 200\nimage = BLOB_SIZE:28412\n".to_vec(),
+                    seconds: 0.0125,
+                }),
+            ),
+        ),
+        (
+            "answer_scheduled.bin",
+            answer(23, answer::Result::Scheduled(Done {})),
+        ),
+        (
+            "answer_scheduled_deletions.bin",
+            answer(
+                24,
+                answer::Result::ScheduledDeletions(RrdFiles {
+                    files: vec![rrd_file],
+                }),
+            ),
+        ),
+        (
+            "answer_targets_health.bin",
+            answer(
+                25,
+                answer::Result::TargetsHealth(TargetsHealth {
+                    targets: vec![TargetHealth {
+                        target: hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e02"),
+                        health: Health::Reachable.into(),
+                    }],
+                }),
+            ),
+        ),
+        (
+            "answer_discovery_stream.bin",
+            answer(
+                26,
+                answer::Result::DiscoveryStream(DiscoveryStream {
+                    job: Some(job),
+                    entries: vec![StreamedCandidate {
+                        position: Some(position(1_795_293_391_000, 0)),
+                        candidate: Some(Candidate {
+                            peer: "192.0.2.7:161".into(),
+                            credential: hex16("5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e01"),
+                            label: "switch-01 (Linux 6.1)".into(),
+                        }),
+                    }],
+                }),
+            ),
+        ),
+        (
+            "answer_past_changes.bin",
+            answer(
+                27,
+                answer::Result::PastChanges(PastChanges {
+                    changes: vec![PastChange {
+                        entry: Some(ChangeEntry {
+                            position: Some(position(1_795_293_387_320, 2)),
+                            target: hex16("7a7a7a7a7a7a47a787a77a7a7a7a7a7a"),
+                            action: Action::Update.into(),
+                            record_type: "interface_config".into(),
+                            key: vec![field("if_index", Value::Integer(3))],
+                            fields: vec![field("name", Value::Text("eth1".into()))],
+                            checksum: (20..40).collect(),
+                        }),
+                        had_previous: true,
+                        previous: vec![field("name", Value::Text("eth0".into()))],
+                    }],
+                }),
+            ),
+        ),
+        (
+            "answer_no_answer.bin",
+            Message::Answer(Answer {
+                id: 28,
+                result: Some(answer::Result::Failed("192.0.2.5:161: no answer".into())),
+                failure: FailureKind::NoAnswer.into(),
+            }),
+        ),
+        (
+            "answer_address_not_allowed.bin",
+            Message::Answer(Answer {
+                id: 29,
+                result: Some(answer::Result::Refused(
+                    "192.0.2.5 lies outside the networks the node may send a credential to".into(),
+                )),
+                failure: FailureKind::AddressNotAllowed.into(),
+            }),
         ),
     ]
 }

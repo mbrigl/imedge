@@ -4,6 +4,7 @@
 #![allow(dead_code, reason = "each test uses a part")]
 
 pub mod assigned;
+pub mod processes;
 pub mod streams;
 
 use std::ops::{Deref, DerefMut};

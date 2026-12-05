@@ -9,7 +9,7 @@ mod journal;
 mod notify;
 mod signals;
 
-pub use activation::passed_udp_socket;
+pub use activation::{passed_udp_socket, passed_unix_listener};
 pub use journal::JournalEvents;
 pub use notify::SdNotify;
 pub use signals::SignalStop;

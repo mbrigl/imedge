@@ -276,11 +276,11 @@ fn default_rrdcached() -> PathBuf {
     PathBuf::from("/usr/bin/rrdcached")
 }
 
-fn default_rrdtool() -> PathBuf {
+pub(crate) fn default_rrdtool() -> PathBuf {
     PathBuf::from("/usr/bin/rrdtool")
 }
 
-fn default_locale() -> String {
+pub(crate) fn default_locale() -> String {
     "C".into()
 }
 
@@ -368,6 +368,10 @@ pub struct HubSection {
     pub state_directory: PathBuf,
     /// The admin socket.
     pub admin_socket: PathBuf,
+    /// The local socket of the compat RPC that the hub binds itself in MySQL mode where systemd
+    /// passes none (API-mysql-hub-serves-local-socket §4); none binds nothing. A path inside
+    /// `/run/imedge` is refused, as is the setting in SQLite mode.
+    pub socket: Option<PathBuf>,
 }
 
 impl Default for HubSection {
@@ -375,6 +379,7 @@ impl Default for HubSection {
         HubSection {
             state_directory: PathBuf::from(DEFAULT_STATE_DIRECTORY),
             admin_socket: PathBuf::from(DEFAULT_ADMIN_SOCKET),
+            socket: None,
         }
     }
 }
@@ -479,21 +484,108 @@ pub enum ConfigError {
     )]
     MysqlRest { path: PathBuf },
     #[error(
-        "{path}: [icinga] is set, but a hub in MySQL mode runs no Icinga ingest; remove [icinga], \
-         or set [store] backend = \"sqlite\""
+        "{path}: [icinga] {setting} is set, but a hub in MySQL mode receives no performance data \
+         of Icinga 2 and keeps its own metric store alone; remove {setting}, or set [store] \
+         backend = \"sqlite\""
     )]
-    MysqlIcinga { path: PathBuf },
+    MysqlIcinga {
+        path: PathBuf,
+        setting: &'static str,
+    },
+    #[error(
+        "{path}: [hub] socket is set, but a hub in SQLite mode serves no compat RPC \
+         (API-mysql-hub-serves-local-socket §3); remove it, or set [store] backend = \"mysql\""
+    )]
+    SocketInSqlite { path: PathBuf },
+    #[error(
+        "{path}: [hub] socket = \"{socket}\" lies inside /run/imedge, which the hub's user cannot \
+         write; systemd passes /run/imedge/node.sock by imedge-hub.socket \
+         (API-mysql-hub-serves-local-socket §4), so name a path elsewhere or none"
+    )]
+    SocketInRunImedge { path: PathBuf, socket: String },
+}
+
+/// The directory of the PHP node's socket, which the hub must not bind in, by either name.
+const RUN_IMEDGE: [&str; 2] = ["/run/imedge", "/var/run/imedge"];
+
+/// Whether `socket` lies inside `/run/imedge`, also by way of `/var/run`.
+fn in_run_imedge(socket: &Path) -> bool {
+    lies_in(socket, &RUN_IMEDGE.map(Path::new))
+}
+
+/// Whether `path` lies inside one of `directories`, compared by the components of the path, so
+/// that `/run/imedge-edge` is not inside `/run/imedge`: as written with `.` and `..` resolved,
+/// and with the symbolic links of the part of the path that exists resolved, before and after
+/// `..` is, of the directories too.
+fn lies_in(path: &Path, directories: &[&Path]) -> bool {
+    let written = lexical(path);
+    let ways = [resolved(&written), resolved(path), written];
+    directories.iter().any(|directory| {
+        let directory = lexical(directory);
+        let real_directory = resolved(&directory);
+        ways.iter()
+            .any(|p| p.starts_with(&directory) || p.starts_with(&real_directory))
+    })
+}
+
+/// `path` with `.` dropped and each `..` taking the component before it away, as the kernel
+/// resolves a path without symbolic links; `..` of the root stays the root.
+fn lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normal.pop();
+            }
+            other => normal.push(other),
+        }
+    }
+    normal
+}
+
+/// `path` with the symbolic links of its longest part that exists resolved, the rest as written;
+/// `path` itself where no part of it exists.
+fn resolved(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|existing| {
+            let real = std::fs::canonicalize(existing).ok()?;
+            let rest = path.strip_prefix(existing).ok()?;
+            Some(lexical(&real.join(rest)))
+        })
+        .unwrap_or_else(|| path.to_owned())
+}
+
+impl IcingaSection {
+    /// The first setting of a receiver of Icinga's performance data or of the export, which a
+    /// hub in MySQL mode refuses beside its own metric store.
+    fn receiver(&self) -> Option<&'static str> {
+        if self.spool_directory.is_some() {
+            Some("spool_directory")
+        } else if self.api.is_some() {
+            Some("[icinga.api]")
+        } else if self.clickhouse.is_some() {
+            Some("[icinga.clickhouse]")
+        } else {
+            None
+        }
+    }
 }
 
 impl StoreSection {
     /// Refuses the backend `mysql` in a build without the feature, or without its section, a
     /// section that names the server twice or not at all, or sets a port or a CA its way to the
-    /// server does not use, and the REST interface and the Icinga
-    /// ingest beside it; and a section of MySQL that the backend `sqlite` leaves unused.
+    /// server does not use, the REST interface and the receivers of the Icinga ingest beside it,
+    /// and a local socket inside `/run/imedge`; and a section of MySQL or a local socket that the
+    /// backend `sqlite` leaves unused.
     fn check(&self, config: &HubConfig, path: &Path) -> Result<(), ConfigError> {
         let path = path.to_owned();
         match self.backend {
             Backend::Sqlite if self.mysql.is_some() => Err(ConfigError::MysqlUnused { path }),
+            Backend::Sqlite if config.hub.socket.is_some() => {
+                Err(ConfigError::SocketInSqlite { path })
+            }
             Backend::Sqlite => Ok(()),
             Backend::Mysql if !MYSQL_BUILT => Err(ConfigError::MysqlNotBuilt { path }),
             Backend::Mysql => {
@@ -532,8 +624,14 @@ impl StoreSection {
                 if config.rest.is_some() {
                     return Err(ConfigError::MysqlRest { path });
                 }
-                if config.icinga.is_some() {
-                    return Err(ConfigError::MysqlIcinga { path });
+                if let Some(setting) = config.icinga.as_ref().and_then(IcingaSection::receiver) {
+                    return Err(ConfigError::MysqlIcinga { path, setting });
+                }
+                if let Some(socket) = config.hub.socket.as_deref().filter(|s| in_run_imedge(s)) {
+                    return Err(ConfigError::SocketInRunImedge {
+                        path,
+                        socket: socket.display().to_string(),
+                    });
                 }
                 Ok(())
             }
@@ -908,7 +1006,7 @@ role = "ROLE"
     // With the feature, the setting MySQL needs its section, which names the server by socket or
     // by host, and compares the assignments every 30 seconds unless it names another period of 1
     // second to a day; it refuses the REST interface (API-versioned-rest-management §26) and the
-    // Icinga ingest beside it.
+    // receivers of the Icinga ingest beside it, but keeps the hub's own metric store.
     // Verifies: DAT-hub-optionally-on-php-mysql, API-versioned-rest-management
     // Verifies: API-hub-node-protocol
     #[cfg(feature = "mysql")]
@@ -959,11 +1057,126 @@ role = "ROLE"
             "{refused:?}"
         );
         assert!(refused.to_string().contains("§26"), "{refused}");
-        let icinga = format!("{MYSQL}[icinga]\n");
-        assert!(matches!(
-            store(&icinga).unwrap_err(),
-            ConfigError::MysqlIcinga { .. }
+        let own = store(&format!("{MYSQL}[icinga]\nfiles_at_most = 10\n")).unwrap();
+        assert_eq!(
+            own.icinga.unwrap().files_at_most,
+            10,
+            "the hub's own store alone"
+        );
+        for (receiver, setting) in [
+            (
+                "spool_directory = \"/var/spool/icinga2/perfdata\"\n",
+                "spool_directory",
+            ),
+            (
+                "[icinga.api]\nurl = \"https://icinga.example.com:5665\"\nuser = \"u\"\n\
+                 password_file = \"/etc/imedge-hub/p\"\nca = \"/etc/imedge-hub/ca.pem\"\n",
+                "[icinga.api]",
+            ),
+            (
+                "[icinga.clickhouse]\nurl = \"https://ch.example.com:8443\"\nuser = \"u\"\n\
+                 password_file = \"/etc/imedge-hub/p\"\n",
+                "[icinga.clickhouse]",
+            ),
+        ] {
+            let refused = store(&format!("{MYSQL}[icinga]\n{receiver}")).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::MysqlIcinga { setting: s, .. } if s == setting),
+                "{refused:?}"
+            );
+        }
+    }
+
+    // §3, §4: the hub binds a local socket of its configuration in MySQL mode alone, and never
+    // one inside /run/imedge, which systemd passes it.
+    // Verifies: API-mysql-hub-serves-local-socket
+    #[test]
+    fn the_local_socket_of_the_configuration_is_refused_in_sqlite_mode_and_in_run_imedge() {
+        let hub = |socket: &str| format!("[hub]\nsocket = \"{socket}\"\n");
+        assert_eq!(parse("hub").unwrap().hub.socket, None);
+        let refused = store(&hub("/tmp/node.sock")).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::SocketInSqlite { .. }),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("§3"), "{refused}");
+        if !MYSQL_BUILT {
+            return;
+        }
+        let config = store(&format!("{}{MYSQL}", hub("/tmp/t/node.sock"))).unwrap();
+        assert_eq!(
+            config.hub.socket.as_deref(),
+            Some(Path::new("/tmp/t/node.sock"))
+        );
+        let beside = store(&format!("{}{MYSQL}", hub("/run/imedge-edge/node.sock"))).unwrap();
+        assert!(beside.hub.socket.is_some(), "another directory");
+        for inside in [
+            "/run/imedge/node.sock",
+            "/run/imedge/other.sock",
+            "/run/./imedge/node.sock",
+            "/var/run/imedge/node.sock",
+            "/var/run/../run/imedge/node.sock",
+            "/run/imedge-edge/../imedge/node.sock",
+        ] {
+            let refused = store(&format!("{}{MYSQL}", hub(inside))).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::SocketInRunImedge { .. }),
+                "{inside}: {refused:?}"
+            );
+            assert!(refused.to_string().contains(inside), "{refused}");
+        }
+    }
+
+    // The review of ticket 19 of the hub: a path lies inside a directory as the kernel resolves
+    // it, `..` and symbolic links of the part that exists included, and a directory beside it of
+    // a longer name does not.
+    // Verifies: API-mysql-hub-serves-local-socket
+    #[test]
+    fn a_path_lies_inside_a_directory_by_its_dots_and_its_symbolic_links() {
+        let dir = std::env::temp_dir().join(format!("imedge-hub-lies-in-{}", std::process::id()));
+        let forbidden = dir.join("run").join("imedge");
+        std::fs::create_dir_all(&forbidden).unwrap();
+        std::fs::create_dir_all(dir.join("run").join("imedge-edge")).unwrap();
+        std::os::unix::fs::symlink(&forbidden, dir.join("link")).unwrap();
+        std::os::unix::fs::symlink(dir.join("run"), dir.join("var-run")).unwrap();
+        let inside = |path: &Path| lies_in(path, &[forbidden.as_path()]);
+        assert!(inside(&forbidden.join("node.sock")));
+        assert!(inside(&dir.join("link").join("node.sock")), "a link to it");
+        assert!(
+            inside(&dir.join("var-run").join("imedge").join("node.sock")),
+            "a link to its parent"
+        );
+        assert!(inside(
+            &dir.join("x").join("..").join("link").join("a.sock")
         ));
+        assert!(
+            inside(&dir.join("link").join("new").join("deeper.sock")),
+            "below a part that does not exist yet"
+        );
+        assert!(
+            inside(
+                &dir.join("var-run")
+                    .join("imedge-edge")
+                    .join("..")
+                    .join("imedge")
+                    .join("a")
+            ),
+            "`..` after a link to a parent"
+        );
+        std::fs::create_dir_all(forbidden.join("sub")).unwrap();
+        std::os::unix::fs::symlink(forbidden.join("sub"), dir.join("deep")).unwrap();
+        assert!(
+            inside(&dir.join("deep").join("..").join("node.sock")),
+            "`..` after a link, as the kernel takes it"
+        );
+        assert!(!inside(
+            &dir.join("run").join("imedge-edge").join("node.sock")
+        ));
+        assert!(!inside(
+            &forbidden.join("..").join("imedge-edge").join("a.sock")
+        ));
+        assert!(!inside(Path::new("/nonexistent/imedge/node.sock")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // A port or a CA that the way to the server leaves unused is refused, not ignored: a port

@@ -569,6 +569,31 @@ golden path and the test pattern an agent copies from are named here.
   expands into repeated addresses), a number padded past the digits of a place (`10.0.0.0001-0002`),
   and a seed of more addresses than `ADDRESSES_PER_JOB_AT_MOST` (2^24), whose sweep fails there. Its
   tests run the contract cases of `node.*` and `snmp.*` against it with ports of tests.
+  On the hub in MySQL mode, `hub.rs` (`HubRouting`) is the compat RPC's way to the edge nodes
+  ([API-mysql-hub-serves-local-socket §4](adr/API-mysql-hub-serves-local-socket.md)): a request
+  whose target is a linked edge node, or a metric store that the node's last report of its health
+  names, goes to that node as typed calls of `NodeCalls`, with the local socket as their origin
+  ([API-hub-node-protocol §9](adr/API-hub-node-protocol.md)), and its answer comes back in the PHP
+  node's form; a walk or a scenario names its target by address, which the hub finds in the
+  node's assignment. Where no report names a store, the hub asks each linked node that has not
+  reported yet for its description (`Describe`), all of them at once, and waits at most
+  `DESCRIBED_WITHIN` (3 s), so that a wedged node delays a call by that bound alone. A store that
+  two linked nodes hold, as of a cloned machine, is refused with both named and logged, and no
+  call goes to either. Where a node that reported holds the store, the hub asks no node that has
+  not reported yet, so a clone among those is refused only once it reports. A target
+  that gave no answer comes back as the PHP node's timeout, and an address outside the allowed
+  networks with the node's code -32006, which `answer_over` logs as a refusal; both by the kind
+  of the failure (`CallError::NoAnswer`, `CallError::NotAllowed`), not by its text
+  ([API-hub-calls-edge-nodes §1](adr/API-hub-calls-edge-nodes.md)). No JSON-RPC travels over the
+  hub link. The calls `inventory.shipConfig*`
+  start the distribution at once and answer `true`, also where they name a linked node.
+  `node.getDbStream` of an edge node reads the node's change stream backwards over the link
+  (`RemoteChanges`, the call `ChangesBefore`), the changes of the targets the hub named alone,
+  and shows them in the PHP hub's tables through the `NodeView` the composition hands in; every
+  other read of that stream, `node.streamDbChanges` among them, is not answered
+  ([ARC-php-schema-in-shared-crate §9](adr/ARC-php-schema-in-shared-crate.md)). A target the hub
+  reaches neither way gets `-32004 I am not <target>`, as from the PHP node. `serve_passed`
+  serves a listener that systemd passed and leaves its file in place.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and the error codes and error texts both adapters send, each defined
@@ -659,7 +684,12 @@ golden path and the test pattern an agent copies from are named here.
   the hub's `Call` of an operation of the node's management port with its `Origin` and a deadline,
   and the node's `Answer` by the call's id; the hub's `ReadHealth` and the node's `HealthReport`;
   the hub's read of the trap stream `ReadTraps` and the node's answer `Traps` of `TrapEntry`s, or
-  `Gone`, or the refusal of a hub the node does not follow;
+  `Gone`, or the refusal of a hub the node does not follow; among the operations of a `Call`
+  those the compat RPC of the hub's local socket asks, such as `Describe`, `RunRrdtool`,
+  `StreamDiscoveryJob`, and `ReadChangesBefore`, a backward read of the change stream that the
+  node answers with `PastChanges`, the last changes of at most 1 MiB and one at least; the
+  `FailureKind` of an `Answer` that refuses or fails, a target that gave no answer or an address
+  outside the allowed networks, which the hub takes by its kind;
   a node takes an assignment, a call, a question for its health, or a read of its trap stream
   only where the `kinds` of its hello name it (`KINDS`); `required_role`, the certificate role
   each message kind requires, the
@@ -1264,13 +1294,52 @@ golden path and the test pattern an agent copies from are named here.
   node's assignment with it every `compare_interval` seconds of `[store.mysql]`, 30 by default,
   1 to 86,400 (`tests/mysql_configuration.rs` with nodes of the test and two edge nodes as
   processes of the edge's program, which poll an snmpsim agent), but without the REST interface
-  ([API-versioned-rest-management §26](adr/API-versioned-rest-management.md)), the Icinga ingest,
-  and the forwarding of traps, whose sections the configuration refuses there, as it refuses a
+  ([API-versioned-rest-management §26](adr/API-versioned-rest-management.md)), the receivers of
+  the Icinga ingest, and the forwarding of traps, whose settings the configuration refuses there,
+  as it refuses a
   `port` or `ca` its way to the server leaves unused; a hub whose name another node holds in the
   table of nodes refuses to start, and one that loses the lock to another hub stops by SIGTERM to
   itself and ends with the error; a hub built without the feature refuses the setting by naming
   it. `tests/mysql.rs` runs the hub as a process
-  against a MariaDB server of a test. `imedge-hub backup <directory>` writes `inventory.db` there
+  against a MariaDB server of a test. In MySQL mode `local_socket.rs` serves the compat RPC of
+  `imedge-adapter-compat` with its `HubRouting`
+  ([API-mysql-hub-serves-local-socket §4](adr/API-mysql-hub-serves-local-socket.md)): on the
+  listener that systemd passes by `imedge-hub.socket` under the name `compat`
+  (`passed_unix_listener` of the systemd adapter), or, where none is passed, on the path of
+  `[hub] socket`, which the configuration refuses inside `/run/imedge` and in SQLite mode; with
+  neither it serves none. The path lies inside `/run/imedge` as the kernel resolves it: with `.`
+  and `..`, and with the symbolic links of its part that exists (`lies_in`). Before it serves the
+  socket, passed or bound, the hub refuses to start where the socket's mode lets every user open
+  it, where the edge's user `imedge` owns it, or where its group is one that user is in, and
+  where that user may replace it: the socket's directory, unless sticky, is writable by every
+  user, owned by `imedge`, or writable by a group of it (`owned_as_asked`, `directory_kept`,
+  [API-mysql-hub-serves-local-socket §5](adr/API-mysql-hub-serves-local-socket.md)). The edge's
+  user comes from the C library's user database through `nix` (`getpwnam`, `getgrouplist`); the
+  static musl build of a release reads `/etc/passwd` and `/etc/group` alone, and the hub refuses
+  to start where it cannot read them. A passed socket without a path, such as an abstract one, is
+  refused, since no owner and mode guard it. The hub changes nothing of a passed socket, whose
+  mode and owners are its unit's. The hub answers `node.*`
+  itself, as a node of the role hub with no listener and no connection of the PHP mesh, and a
+  call on its own metric store from the store of `[icinga]`, which a hub in MySQL mode opens
+  without any receiver of performance data (`icinga::open_own_store`; `spool_directory`,
+  `[icinga.api]`, and `[icinga.clickhouse]` are refused there), or from an empty set of stores
+  without the section. It shows an edge node's change stream through the translation of
+  `imedge-php-schema` (`HubEntries`). A hub in SQLite mode that systemd passes a socket serves
+  no compat RPC on it
+  ([API-mysql-hub-serves-local-socket §3](adr/API-mysql-hub-serves-local-socket.md)). systemd
+  keeps the socket open whatever the hub closes, so the hub answers each client at once with one
+  JSON-RPC error and ends the connection (`RefusingSocket`), and logs a warning at the start. Each
+  client gets `REFUSAL_TAKES_AT_MOST` (1 s) in all, so that a slow one holds neither the next nor
+  the stop, and an error of `accept` is logged and accepting starts again after
+  `ACCEPT_BACKOFF` (1 s).
+  `tests/local_socket.rs` runs the hub as a process on a MariaDB server of the test beside an edge
+  node as a process of the edge's program: the contract suite against the hub's socket, a stored
+  target that reaches its node within 5 seconds of the ship call, the socket systemd passes, the
+  refused paths, a passed socket open to every user and one without a path, which the hub
+  refuses, the refusal of each
+  client of a passed socket in SQLite mode while the test keeps the socket open as systemd does,
+  and the socket's group by `setpriv` through sudo, skipped where sudo asks.
+  `imedge-hub backup <directory>` writes `inventory.db` there
   through the running hub's admin socket, or, where no hub answers, from the database under the
   hub's lock, and the
   token file `api-tokens` and the record `ca.fingerprint` of the CA beside it, never a key, and
@@ -1361,7 +1430,30 @@ golden path and the test pattern an agent copies from are named here.
   `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one. Where
   `net.ipv4.ping_group_range` leaves the group `imedge` out, it writes and applies
   `/etc/sysctl.d/60-imedge-ping.conf`, which widens the range to the group, so the ICMP collector
-  opens its unprivileged socket.
+  opens its unprivileged socket. Beside `imedge.conf` it installs
+  `/usr/lib/tmpfiles.d/imedge-edge.conf`, which creates `/run/imedge-edge` with mode 0750 for the
+  edge node beside a hub, in a file of its own
+  ([API-mysql-hub-serves-local-socket §6](adr/API-mysql-hub-serves-local-socket.md)). With
+  `--web-user <user>`, on a hub host, it creates the group `imedge-web` and makes the web server's
+  user its only member, refusing the user `imedge`, an unknown user, and a group that holds
+  another member already
+  ([API-mysql-hub-serves-local-socket §5](adr/API-mysql-hub-serves-local-socket.md)); it leaves
+  the restart of the web server to the operator. No unit of
+  the hub ships yet, neither `imedge-hub.service` nor `imedge-hub.socket`: the hub's packaging
+  lies outside that ADR. The operator's socket unit must take these values of `[Socket]`, which
+  `scripts/check-install.sh` checks where the unit is installed, by `systemctl show` where systemd
+  runs and else from the unit and its drop-ins, the last assignment winning, and the hub checks
+  the mode and the owners of the socket and its directory at its start:
+
+  ```ini
+  [Socket]
+  ListenStream=/run/imedge/node.sock
+  FileDescriptorName=compat
+  SocketUser=imedge-hub
+  SocketGroup=imedge-web
+  SocketMode=0660
+  Service=imedge-hub.service
+  ```
   `scripts/check-install.sh` runs it in a container of each distribution in the install job of CI.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
@@ -1453,6 +1545,11 @@ golden path and the test pattern an agent copies from are named here.
   runs the suite (`run`) or records the answers of a node (`record`); with `--targeted` it sends
   only the cases that name a target, to a socket that passes them on, such as a hub's.
   `rust-node.py --mesh` joins the Rust node to the PHP hub of `php-mesh.py` for that run.
+  `rust-hub.py` runs the Rust hub in MySQL mode on a MariaDB of its own beside a Rust edge node
+  on the hub link, runs the whole suite against the hub's socket, walks, scenarios, and discovery
+  included, and with `--web` drives Icinga Web 2 of `bench/icingaweb2.sh` on that socket over
+  HTTP: the views, the form that stores and deletes a target, a graph of the edge node, and the
+  module's discovery command.
   `php-node.py` starts a PHP node in the contract fixture with the services of the baseline
   benchmark, and prints the variables the suite needs. The suite's own tests replay the recorded
   responses on a socket of their own, so CI runs them without a node; the run against a node is an
@@ -1688,6 +1785,161 @@ nothing else, such as with `GRANT INSERT ON imedge.measurements TO imedge_export
 retention and the replication of the table in ClickHouse. The table has no tenant column and
 holds the measurements of every tenant's hosts, so the operator grants the right to read it only
 to those who may see all of them.
+
+## The compatibility contract on the hub's local socket
+
+The suite runs against the socket of the hub in MySQL mode (Q-5) in two passes: every case that
+names a target, with an edge node linked over the hub link as the target, and the cases of the
+hub's own methods, `inventory.*`, `metricStore.*`, `metrics.*`, `node.*`, and `rrd.*`, with the
+hub as the node and its own metric store of `[icinga]` as the store. `tests/local_socket.rs` of
+`imedge-hub` runs both but the walks, the scenarios, and the discovery, which need the device of
+the suite's fixture and the responders at port 161; `crates/imedge-contract-tests/rust-hub.py`
+runs the whole suite, and its run of 2026-12-05 gave the outcomes below. The two cases of
+`peer-link*` do not run: they record a peer link of the PHP mesh, which the hub does not have, and
+are deviations by the ticket. The methods themselves, `cases/methods.json`, are those the hub
+answers, and `node.getAvailableMethods` names them.
+
+**For the edge node, through the hub link: every case passes.**
+
+- `node.getIdentifier`: the node as target; an unknown target.
+- `metrics.getStores`: the node as target; an unknown target.
+- `node.getName`: the node as target; an unknown target.
+- `node.getAvailableMethods`: the node as target; an unknown target.
+- `node.getFeatures`: the node as target; an unknown target.
+- `node.getConnections`: the node as target; an unknown target.
+- `node.getSettings`: the node as target; an unknown target.
+- `node.listListeners`: the node as target; an unknown target.
+- `node.streamDbChanges`: an unknown target.
+- `node.getDbStream`: as Icinga Web 2 asks, without a position; before +; at the first position,
+  only that entry; before 0-0; before -; an invalid position; an unknown target.
+- `metricStore.getFilesScheduledForDeletion`: the store as target; an unknown target.
+- `metricStore.scheduleForDeletion`: no files; a file that does not exist; a file that is no object;
+  an unknown target.
+- `rrd.pending`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.first`: the first RRA; an RRA the file lacks; an unknown target.
+- `rrd.last`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.calculate`: the last hour of a file; a file that does not exist; an unknown target.
+- `rrd.data`: an export of the last hour; an invalid command; an unknown target.
+- `rrd.graph`: an SVG of the last hour; an SVG read without rrdcached, as the previews of a file's
+  data sources ask; an invalid command; a graph into a file is refused; an unknown target.
+- `rrd.flush`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.forget`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.flushAndForget`: a file of the store, true where rrdcached held it; a file that does not
+  exist; an unknown target.
+- `rrd.delete`: a file that does not exist; without a file; an unknown target.
+- `snmp.getScenarioDefinitions`: the node as target; an unknown target.
+- `snmp.getKnownTargetsHealth`: the node as target; an unknown target.
+- `snmp.scenario`: a device, address as ip:port; address as object and no device, as the discovery
+  view sends it; an unknown scenario; a device that does not answer; an unknown target.
+- `snmp.scenarioObject`: a device, address as ip:port; an unknown target.
+- `snmp.triggerScenario`: a known device; an unknown scenario; an unknown device; an unknown target.
+- `snmp.walk`: address as object, as RemoteSnmpClient sends it; address as ip:port; an unknown
+  target.
+- `snmp.scanRanges`: three responders; an unknown credential; an unknown target.
+- `snmp.getDiscoveryJobs`: until the job finished; an unknown target.
+- `snmp.getDiscoveryJobResults`: the finished job; an unknown job; an unknown target.
+- `snmp.streamDiscoveryJobResults`: from 0-0; after the offset of the last answer; from +, the last
+  result; from -; an unknown target.
+- `snmp.stopDiscoveryJob`: the finished job; an unknown job; an unknown target.
+- `snmp.deleteDiscoveryJobResults`: the finished job; the job once deleted; an unknown target.
+- `inventory.shipConfigForLocalFeatures`: the node as target; an unknown target.
+- `inventory.shipConfigForConnectedPeers`: the node as target; an unknown target.
+
+**For the hub itself and its own metric store: every case passes but the ten deviations.**
+
+- `node.getIdentifier`: the local node; the node as target; an unknown target.
+- `metrics.getStores`: the node as target (deviates, D1); an unknown target.
+- `node.getName`: the node as target; the local node; an unknown named parameter; an unknown target.
+- `node.getAvailableMethods`: the node as target; an unknown target.
+- `node.getFeatures`: the node as target (deviates, D2); an unknown target.
+- `node.getConnections`: the node as target; an unknown target.
+- `node.getSettings`: the node as target; an unknown target.
+- `node.listListeners`: the node as target; an unknown target.
+- `node.streamDbChanges`: from 0-0 (deviates, D3); after a position (deviates, D3); from +, the last
+  entry (deviates, D3); from - (deviates, D3); without a position (deviates, D3); an unknown target.
+- `node.getDbStream`: as Icinga Web 2 asks, without a position (deviates, D4); before + (deviates,
+  D4); at the first position, only that entry (deviates, D4); before 0-0; before -; an invalid
+  position; an unknown target.
+- `metricStore.getFilesScheduledForDeletion`: the store as target; an unknown target.
+- `metricStore.scheduleForDeletion`: no files; a file that does not exist; a file that is no object;
+  an unknown target.
+- `rrd.pending`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.first`: the first RRA; an RRA the file lacks; an unknown target.
+- `rrd.last`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.calculate`: the last hour of a file; a file that does not exist; an unknown target.
+- `rrd.data`: an export of the last hour; an invalid command; an unknown target.
+- `rrd.graph`: an SVG of the last hour; an SVG read without rrdcached, as the previews of a file's
+  data sources ask; an invalid command; a graph into a file is refused; an unknown target.
+- `rrd.flush`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.forget`: a file of the store; a file that does not exist; an unknown target.
+- `rrd.flushAndForget`: a file of the store, true where rrdcached held it; a file that does not
+  exist; an unknown target.
+- `rrd.delete`: a file that does not exist; without a file; an unknown target.
+- `inventory.shipConfigForLocalFeatures`: the local node; the node as target; an unknown target.
+- `inventory.shipConfigForConnectedPeers`: the local node; the node as target; an unknown target.
+
+The deviations, each with its reason and the PHP node's response:
+
+- **D1**, `metrics.getStores` with the hub as the target: the hub answers its own metric store,
+  named `icinga`, which holds the performance data of Icinga 2; the PHP hub's node answers its
+  store `snmp` of the SNMP feature it runs itself. The hub polls no target, so it has no such
+  store. Not among the deviations the ticket names; it needs the maintainer's acceptance.
+- **D2**, `node.getFeatures` with the hub as the target: the hub answers the features
+  `inventory` and `metrics`, as a node of the role hub; the PHP hub's node answers `inventory`,
+  `metrics`, and `snmp`, since it polls targets itself. Not among the deviations the ticket names;
+  it needs the maintainer's acceptance.
+- **D3**, the five cases of `node.streamDbChanges` that name the hub: the hub answers `-32601
+  Method node.streamDbChanges does not exist`; the PHP node answers the entries of its stream
+  after the position. The hub's local socket answers no read of the change stream that the PHP
+  hub alone makes
+  ([ARC-php-schema-in-shared-crate §9](adr/ARC-php-schema-in-shared-crate.md)); a deviation the
+  ticket names.
+- **D4**, three cases of `node.getDbStream` that name the hub and expect entries: the hub keeps
+  no change stream of its own, so it answers an empty result; the PHP hub's node answers the
+  entries of its own Redis stream, those of its metric store's files among them. The same cases
+  pass for an edge node, whose stream the hub reads backwards over the hub link and shows in the
+  PHP hub's tables (ARC-php-schema-in-shared-crate §9); a deviation the ticket names for the
+  reads that section does not let the hub answer.
+
+Where the hub passes a call on, its answers differ from the PHP node's in ways no case records.
+None is a failed case, and each needs the maintainer's acceptance:
+
+- A page of `snmp.walk` through the hub holds at most 1,000 bindings, the bound of a walk over the
+  hub link (API-hub-calls-edge-nodes §4), whatever `limit` asks; the client asks on with
+  `nextOid`, as after any page.
+- `snmp.streamDiscoveryJobResults` through the hub waits at most 10 seconds for candidates
+  (`STREAM_BLOCK_AT_MOST`), a third of a call's deadline, where the PHP node waits as long as
+  `blockMs` asks.
+- The node does not log the cut of a discovery job's results asked through the hub
+  (`Discovery::first_cut`), since the hub reads the candidates of a job by position.
+- A failure of a walk or a scenario other than a silent target and an address outside the allowed
+  networks keeps the node's text, which differs from the PHP node's as the node's own socket's
+  does. The two named come back as the PHP node and the node's own socket answer them, by their
+  kind.
+- `snmp.scenario` and `snmp.walk` through the hub need the address of a target that the hub's
+  current assignment gives the node, since a call over the hub link names the target by its UUID:
+  an address the node polls otherwise, or one written into the database since the last
+  assignment, is refused with the node's text `Poller has no target for: <address>`.
+- `snmp.walk` and `snmp.scenario` ignore `credentialUuid`: the node asks the target with the
+  target's own credential, as the edge node's own socket does (`SnmpManagement::target`). The PHP
+  node asks with the credential the call names. The hub does not honour it, since then a caller
+  would choose which stored credential the node sends to a target's address, against the rule of
+  `snmp_management.rs` that no caller has a stored credential sent elsewhere (Q-4).
+- An rrdtool command of `rrd.graph` or `rrd.data` through the hub takes at most 64 KiB, the bound
+  of a call over the hub link (API-hub-calls-edge-nodes §4); the node's own socket takes a request
+  of up to 16 MiB, and the PHP node any. The module writes commands of a few KiB, so the bound is
+  not met in use.
+- `rrd.calculate` through the hub makes one call over the hub link for each file, one after the
+  other, where the node's own socket reads all files in one request. The answer is the same; it
+  takes one round trip of the link for each file. One call for all files would need a further
+  operation, whose answer the files would grow past the bound of an answer.
+- The module calls nothing after a form deletes a target, so the edge node drops the target at
+  the hub's next comparison, within `compare_interval` of `[store.mysql]`, not at once. The PHP
+  hub ships nothing after a delete either: it sends a node its targets only at the ship calls,
+  which the module makes after a store, and at its own start
+  (im-edge/inventory-feature@5701d2b, `InventoryRunner`). Its edge node keeps polling the deleted
+  target until the next store of any target. The hub drops it sooner, so this is no deviation in
+  what Icinga Web 2 sees, only in when the node stops polling.
 
 ## How it runs
 

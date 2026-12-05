@@ -10,13 +10,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use imedge_app::calls::{
-    self, Answer, Buffer, Call, CallError, HealthReport, NodeCalls, NodeHealth, Origin, OriginKind,
-    ScenarioInfo, ScenarioProperty, StoreState, ValueParts,
+    self, Answer, Buffer, Call, CallError, HealthReport, NodeCalls, NodeDescription, NodeHealth,
+    Origin, OriginKind, RrdtoolKind, ScenarioInfo, ScenarioProperty, StoreState, ValueParts,
 };
-use imedge_app::discovery::Candidate;
-use imedge_app::management::{Column, Series, Summary};
+use imedge_app::discovery::{Candidate, From};
+use imedge_app::inventory::Health;
+use imedge_app::management::{
+    Column, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Series, Summary,
+};
+use imedge_app::node::NodeInfo;
 use imedge_app::ports::SweepProgress;
 use imedge_app::snmp::VarBind;
+use imedge_domain::StreamPosition;
 use imedge_link::v1::{self, answer, call, origin};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -247,6 +252,10 @@ impl NodeCalls for Links {
     fn health(&self, node: Uuid) -> NodeHealth {
         self.lock().health.get(&node).cloned().unwrap_or_default()
     }
+
+    fn linked(&self) -> Vec<Uuid> {
+        self.lock().up.keys().copied().collect()
+    }
 }
 
 /// The frame of the call `call` for `origin` with the id `id` and the deadline `deadline`.
@@ -372,7 +381,226 @@ fn operation_of(call: Call) -> call::Operation {
             delay,
         }),
         Call::Scenarios => call::Operation::ListScenarios(v1::ListScenarios {}),
+        Call::Describe => call::Operation::Describe(v1::Describe {}),
+        Call::Pending { store, file } => call::Operation::ReadPending(v1::ReadPending {
+            store: store.as_bytes().to_vec(),
+            file,
+        }),
+        Call::Rrdtool {
+            store,
+            kind,
+            command,
+        } => call::Operation::RunRrdtool(v1::RunRrdtool {
+            store: store.as_bytes().to_vec(),
+            kind: match kind {
+                RrdtoolKind::Graph => v1::run_rrdtool::Kind::Graph,
+                RrdtoolKind::Export => v1::run_rrdtool::Kind::Export,
+            }
+            .into(),
+            command,
+        }),
+        Call::ScheduleDeletion { store, files } => {
+            call::Operation::ScheduleDeletion(v1::ScheduleDeletion {
+                store: store.as_bytes().to_vec(),
+                files: files.into_iter().map(metric_file).collect(),
+            })
+        }
+        Call::ScheduledDeletions { store } => {
+            call::Operation::ListScheduledDeletions(v1::ListScheduledDeletions {
+                store: store.as_bytes().to_vec(),
+            })
+        }
+        Call::TargetsHealth => call::Operation::ReadTargetsHealth(v1::ReadTargetsHealth {}),
+        Call::StreamDiscovery {
+            job,
+            from,
+            block_ms,
+        } => {
+            let (last, after) = match from {
+                From::Last => (true, None),
+                From::After(at) => (
+                    false,
+                    Some(v1::Position {
+                        ms: at.ms,
+                        seq: at.seq,
+                    }),
+                ),
+            };
+            call::Operation::StreamDiscoveryJob(v1::StreamDiscoveryJob {
+                job,
+                last,
+                after,
+                block_ms,
+            })
+        }
+        Call::ChangesBefore { before, at_most } => {
+            call::Operation::ReadChangesBefore(v1::ReadChangesBefore {
+                before: Some(v1::Position {
+                    ms: before.ms,
+                    seq: before.seq,
+                }),
+                changes_at_most: at_most,
+            })
+        }
     }
+}
+
+/// A change with the record before it in the words of the domain.
+fn past_change_of(past: v1::PastChange) -> Result<imedge_domain::Change, CallError> {
+    let entry = crate::stream_entry(past.entry.ok_or_else(|| unreadable("a past change"))?)
+        .map_err(|why| CallError::Failed(format!("the node answered a change that {why}")))?;
+    let previous = past
+        .had_previous
+        .then(|| crate::fields(past.previous))
+        .transpose()
+        .map_err(|why| CallError::Failed(format!("the node answered a change whose {why}")))?
+        .map(|fields| imedge_domain::InventoryRecord {
+            kind: entry.record.kind.clone(),
+            key: entry.record.key.clone(),
+            fields,
+        });
+    let record = match entry.action {
+        imedge_domain::ChangeAction::Delete => None,
+        _ => Some(entry.record),
+    };
+    Ok(imedge_domain::Change {
+        position: entry.position,
+        target: entry.target,
+        action: entry.action,
+        previous,
+        record,
+    })
+}
+
+/// An RRD file in the words of the protocol.
+fn metric_file(entry: RrdFileEntry) -> v1::RrdFile {
+    v1::RrdFile {
+        uuid: entry.uuid.as_bytes().to_vec(),
+        filename: entry.filename,
+        device: entry.device,
+        metric: entry.metric,
+        instance: entry.instance,
+        tags: entry.tags,
+    }
+}
+
+/// An RRD file of an answer in the words of the domain.
+fn metric_file_of(file: v1::RrdFile) -> Result<RrdFileEntry, CallError> {
+    Ok(RrdFileEntry {
+        uuid: Uuid::from_slice(&file.uuid).map_err(|_| unreadable("a file's UUID"))?,
+        filename: file.filename,
+        device: file.device,
+        metric: file.metric,
+        instance: file.instance,
+        tags: file.tags,
+    })
+}
+
+/// The answers to the calls of the compat RPC of the hub's local socket in the words of the
+/// domain; the result back where it is none of them.
+#[allow(
+    clippy::result_large_err,
+    reason = "the result handed back is the one the caller passed, moved once per answer"
+)]
+fn local_socket_answer_of(
+    result: answer::Result,
+    job: &dyn Fn(v1::DiscoveryJob) -> Result<(calls::DiscoveryJob, Vec<Candidate>), CallError>,
+) -> Result<Result<Answer, CallError>, answer::Result> {
+    let uuid = |bytes: &[u8], what: &str| Uuid::from_slice(bytes).map_err(|_| unreadable(what));
+    Ok(match result {
+        answer::Result::Description(found) => (|| {
+            let role = imedge_domain::NodeRole::ALL
+                .into_iter()
+                .find(|r| r.as_str() == found.role)
+                .ok_or_else(|| unreadable(&format!("the role {:?}", found.role)))?;
+            let stores = found
+                .stores
+                .into_iter()
+                .map(|s| {
+                    Ok(MetricStoreInfo {
+                        uuid: uuid(&s.uuid, "a store's UUID")?,
+                        name: s.name,
+                        path: s.path.into(),
+                    })
+                })
+                .collect::<Result<_, CallError>>()?;
+            let linked = found
+                .linked
+                .iter()
+                .map(|l| uuid(l, "a linked node's UUID"))
+                .collect::<Result<_, _>>()?;
+            Ok(Answer::Description(NodeDescription {
+                info: NodeInfo {
+                    // The hub names the node it called; the answer carries no UUID of its own.
+                    identity: imedge_domain::NodeIdentity {
+                        uuid: Uuid::nil(),
+                        name: found.name,
+                    },
+                    host: found.host,
+                    role,
+                    listeners: found.listeners,
+                    connections: found.connections,
+                },
+                linked,
+                stores,
+            }))
+        })(),
+        answer::Result::Pending(found) => Ok(Answer::Pending(found.updates)),
+        answer::Result::Rrdtool(found) => Ok(Answer::Rrdtool(RrdtoolOutput {
+            output: found.output,
+            seconds: found.seconds,
+        })),
+        answer::Result::Scheduled(_) => Ok(Answer::Scheduled),
+        answer::Result::ScheduledDeletions(found) => found
+            .files
+            .into_iter()
+            .map(metric_file_of)
+            .collect::<Result<_, _>>()
+            .map(Answer::ScheduledDeletions),
+        answer::Result::TargetsHealth(found) => found
+            .targets
+            .into_iter()
+            .map(|t| {
+                let health = match v1::Health::try_from(t.health) {
+                    Ok(v1::Health::Reachable) => Health::Reachable,
+                    Ok(v1::Health::Failing) => Health::Failing,
+                    _ => Health::Pending,
+                };
+                Ok((uuid(&t.target, "a target's UUID")?, health))
+            })
+            .collect::<Result<_, _>>()
+            .map(Answer::TargetsHealth),
+        answer::Result::DiscoveryStream(found) => (|| {
+            let entries = found
+                .entries
+                .into_iter()
+                .map(|e| {
+                    let at = e.position.ok_or_else(|| unreadable("a position"))?;
+                    let c = e.candidate.ok_or_else(|| unreadable("a candidate"))?;
+                    Ok((
+                        StreamPosition {
+                            ms: at.ms,
+                            seq: at.seq,
+                        },
+                        Candidate {
+                            peer: c.peer,
+                            credential: uuid(&c.credential, "a candidate's credential")?,
+                            label: c.label,
+                        },
+                    ))
+                })
+                .collect::<Result<_, CallError>>()?;
+            let job = found.job.map(job).transpose()?.map(|(found, _)| found);
+            Ok(Answer::DiscoveryStream { job, entries })
+        })(),
+        answer::Result::PastChanges(past) => past
+            .changes
+            .into_iter()
+            .map(past_change_of)
+            .collect::<Result<_, _>>()
+            .map(Answer::PastChanges),
+        other => return Err(other),
+    })
 }
 
 /// The answer of the node in the words of the domain.
@@ -400,19 +628,25 @@ pub(crate) fn answer_of(answer: v1::Answer) -> Result<Answer, CallError> {
                     state,
                     started_ms: at(job.started_ms),
                     ended_ms: at(job.ended_ms),
-                    duration_ms: 0,
+                    duration_ms: job.duration_ms,
                     sent: job.sent,
-                    bytes: 0,
+                    bytes: job.bytes,
                 },
                 results: job.results as usize,
             },
             candidates,
         ))
     };
-    match answer
+    let failure = answer.failure();
+    let result = answer
         .result
-        .ok_or_else(|| unreadable("an answer without a result"))?
-    {
+        .ok_or_else(|| unreadable("an answer without a result"))?;
+    let result = of_its_kind(result, failure)?;
+    let result = match local_socket_answer_of(result, &job) {
+        Ok(answered) => return answered,
+        Err(result) => result,
+    };
+    match result {
         answer::Result::Series(series) => Ok(Answer::Series(Series {
             start: series.start,
             step: series.step,
@@ -463,6 +697,26 @@ pub(crate) fn answer_of(answer: v1::Answer) -> Result<Answer, CallError> {
         answer::Result::Refused(why) => Err(CallError::Refused(why)),
         answer::Result::Failed(why) if why == calls::NO_SUCH_JOB => Ok(Answer::DiscoveryJob(None)),
         answer::Result::Failed(why) => Err(CallError::Failed(why)),
+        // `local_socket_answer_of` took the results of the local socket's calls.
+        _ => Err(unreadable("a result of no known operation")),
+    }
+}
+
+/// The refusal or the failure of `result` by its kind `failure`, where the hub takes that kind
+/// otherwise than by its text (API-hub-calls-edge-nodes §1); any other result as it is.
+fn of_its_kind(
+    result: answer::Result,
+    failure: v1::FailureKind,
+) -> Result<answer::Result, CallError> {
+    match (result, failure) {
+        (answer::Result::Refused(why) | answer::Result::Failed(why), v1::FailureKind::NoAnswer) => {
+            Err(CallError::NoAnswer(why))
+        }
+        (
+            answer::Result::Refused(why) | answer::Result::Failed(why),
+            v1::FailureKind::AddressNotAllowed,
+        ) => Err(CallError::NotAllowed(why)),
+        (result, _) => Ok(result),
     }
 }
 
@@ -855,6 +1109,31 @@ mod tests {
                 delay: 1,
             },
             Call::Scenarios,
+            Call::Describe,
+            Call::Pending {
+                store,
+                file: "a.rrd".into(),
+            },
+            Call::Rrdtool {
+                store,
+                kind: calls::RrdtoolKind::Graph,
+                command: "graphv -".into(),
+            },
+            Call::ScheduleDeletion {
+                store,
+                files: Vec::new(),
+            },
+            Call::ScheduledDeletions { store },
+            Call::TargetsHealth,
+            Call::StreamDiscovery {
+                job: 1,
+                from: From::Last,
+                block_ms: 0,
+            },
+            Call::ChangesBefore {
+                before: StreamPosition::MAX,
+                at_most: 1,
+            },
         ];
         for call in every {
             match &call {
@@ -873,12 +1152,66 @@ mod tests {
                 | Call::Walk { .. }
                 | Call::RunScenario { .. }
                 | Call::TriggerScenario { .. }
-                | Call::Scenarios => {}
+                | Call::Scenarios
+                | Call::Describe
+                | Call::Pending { .. }
+                | Call::Rrdtool { .. }
+                | Call::ScheduleDeletion { .. }
+                | Call::ScheduledDeletions { .. }
+                | Call::TargetsHealth
+                | Call::StreamDiscovery { .. }
+                | Call::ChangesBefore { .. } => {}
             }
             let changes = call.changes();
             let message = v1::frame::Message::Call(frame(1, &hub(), call.clone(), CALL_DEADLINE));
             let control = required_role(&message) == Required::Control;
             assert_eq!(control, changes, "{call:?}");
+        }
+    }
+
+    // The review of ticket 19 of the hub: the hub tells a target that gave no answer and an
+    // address outside the allowed networks by the kind the node's answer carries, whatever its
+    // text; an answer without a kind, as of a node of an earlier build, keeps its refusal or
+    // failure.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn the_kind_of_a_failure_decides_how_the_hub_takes_it() {
+        let answer = |result, failure: v1::FailureKind| v1::Answer {
+            id: 1,
+            result: Some(result),
+            failure: failure.into(),
+        };
+        let failed = |why: &str| answer::Result::Failed(why.into());
+        let refused = |why: &str| answer::Result::Refused(why.into());
+        let cases = [
+            (
+                answer(failed("the device kept quiet"), v1::FailureKind::NoAnswer),
+                CallError::NoAnswer("the device kept quiet".into()),
+            ),
+            (
+                answer(refused("not there"), v1::FailureKind::AddressNotAllowed),
+                CallError::NotAllowed("not there".into()),
+            ),
+            (
+                answer(
+                    failed("192.0.2.5:161: no answer"),
+                    v1::FailureKind::Unspecified,
+                ),
+                CallError::Failed("192.0.2.5:161: no answer".into()),
+            ),
+            (
+                answer(refused("busy"), v1::FailureKind::Unspecified),
+                CallError::Refused("busy".into()),
+            ),
+        ];
+        for (answer, expected) in cases {
+            let taken = answer_of(answer).unwrap_err();
+            assert_eq!(taken.to_string(), expected.to_string());
+            assert_eq!(
+                std::mem::discriminant(&taken),
+                std::mem::discriminant(&expected),
+                "{taken:?}"
+            );
         }
     }
 }

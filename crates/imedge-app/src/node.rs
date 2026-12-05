@@ -124,6 +124,11 @@ impl NodeManagement {
         self.stores.as_ref()
     }
 
+    /// The nodes the node holds a peer link to.
+    pub fn linked(&self) -> Vec<Uuid> {
+        self.links.iter().flat_map(|links| links.linked()).collect()
+    }
+
     /// The node's connections: each peer link, then each metric store.
     pub fn connections(&self) -> Vec<Connection> {
         let mut connections: Vec<Connection> = self

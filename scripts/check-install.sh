@@ -6,13 +6,17 @@
 #   1. the container gets what a host has and its image may lack: systemd, util-linux (runuser),
 #      the tools of useradd, and procps (sysctl), from the distribution's packages; on Debian and
 #      Ubuntu a policy-rc.d keeps the packages from starting daemons;
-#   2. packaging/install.sh runs and succeeds, the tmpfiles entry with it, whose
-#      'systemd-tmpfiles --create' fails on an entry systemd refuses; with --no-sysctl-apply,
-#      since the container's /proc/sys is read-only;
+#   2. packaging/install.sh runs and succeeds as on a hub host, the tmpfiles entries with it,
+#      whose 'systemd-tmpfiles --create' fails on an entry systemd refuses; with
+#      --no-sysctl-apply, since the container's /proc/sys is read-only, and with --web-user
+#      imedge-check-web, a system user the check makes first as the web server's user;
 #   3. 'systemd-analyze verify' accepts the unit, its hardening included, and the socket unit
 #      imedge-traps.socket; the unit grants no capability, and the socket unit passes the trap
 #      port to it;
-#   4. /run/imedge is a directory of the service user imedge, mode 0755;
+#   4. /run/imedge is a directory of the service user imedge, mode 0755, and
+#      /usr/lib/tmpfiles.d/imedge.conf holds its entry alone; /run/imedge-edge, of the entry
+#      /usr/lib/tmpfiles.d/imedge-edge.conf, is a directory of imedge, mode 0750
+#      (API-mysql-hub-serves-local-socket §5, §6);
 #   5. net.ipv4.ping_group_range admits the gid of the group imedge: the range of
 #      /etc/sysctl.d/60-imedge-ping.conf where install.sh wrote it, the kernel's otherwise; the
 #      container starts with the empty range '1 0' of Debian and Ubuntu, so that install.sh
@@ -20,7 +24,15 @@
 #   6. 'imedge --version' runs;
 #   7. 'imedge init' as the service user writes a configuration, into its home;
 #   8. the licence and the third-party notices lie beside the programs, in /usr/share/doc/imedge,
-#      as the repository holds them, mode 0644.
+#      as the repository holds them, mode 0644;
+#   9. the group imedge-web exists and holds the web server's user alone, and so not the edge's
+#      user imedge (API-mysql-hub-serves-local-socket §5);
+#  10. where the operator installed the socket unit imedge-hub.socket, in /etc, /run, or
+#      /usr/lib of systemd/system, the values systemd takes (systemctl show where systemd runs,
+#      else the unit and its drop-ins, the last assignment winning) pass /run/imedge/node.sock
+#      alone as compat, owned by imedge-hub:imedge-web with mode 0660, and a socket at that path
+#      has that owner and mode (API-mysql-hub-serves-local-socket §5); the hub's package ships no
+#      such unit yet.
 #
 # It changes the system it runs on, so it runs only where it is told to:
 #   --image <image>  on the runner of the install job of CI: starts a container of that image
@@ -99,10 +111,12 @@ else
   fail "found neither dnf, apt-get, nor zypper"
 fi
 
-# 2. The installation of the README.
+# 2. The installation of the README, as on a hub host, whose web server's user the check makes.
 echo "==> packaging/install.sh"
+web_user=imedge-check-web
+id "$web_user" > /dev/null 2>&1 || useradd -r -M "$web_user" || fail "cannot make the user $web_user"
 bash "$ROOT/packaging/install.sh" --release "$release" ${dest:+--dest "$dest"} --no-sysctl-apply \
-  || fail "packaging/install.sh failed"
+  --web-user "$web_user" || fail "packaging/install.sh failed"
 
 # 3. The units: the service holds no capability, and the socket unit passes it the trap port.
 echo "==> systemd-analyze verify"
@@ -122,6 +136,13 @@ uid="$(id -u imedge)" || fail "no service user imedge"
 [[ -d "$dest/run/imedge" ]] || fail "systemd-tmpfiles made no directory /run/imedge"
 got="$(stat -c '%u %a' "$dest/run/imedge")"
 [[ "$got" == "$uid 755" ]] || fail "/run/imedge has the owner and mode '$got', not '$uid 755' of imedge"
+entries="$(grep -Ev '^[[:space:]]*(#|$)' "$dest/usr/lib/tmpfiles.d/imedge.conf")"
+[[ "$entries" == "d /run/imedge 0755 imedge imedge -" ]] \
+  || fail "/usr/lib/tmpfiles.d/imedge.conf holds more than the entry of /run/imedge: $entries"
+echo "==> /run/imedge-edge"
+[[ -d "$dest/run/imedge-edge" ]] || fail "systemd-tmpfiles made no directory /run/imedge-edge"
+got="$(stat -c '%u %a' "$dest/run/imedge-edge")"
+[[ "$got" == "$uid 750" ]] || fail "/run/imedge-edge has the owner and mode '$got', not '$uid 750' of imedge"
 
 # 5. ICMP without a capability.
 echo "==> net.ipv4.ping_group_range"
@@ -165,4 +186,86 @@ for file in LICENSE THIRD-PARTY-NOTICES.md; do
   [[ "$(stat -c '%a' "$installed")" == 644 ]] || fail "$installed is not of mode 0644"
 done
 
-echo "The installation passed: the unit, the tmpfiles entry, the ICMP range, imedge --version, imedge init as imedge, and the licence."
+# 9. The group of the hub's local socket.
+echo "==> the group imedge-web"
+group="$(getent group imedge-web)" || fail "no group imedge-web"
+members="$(cut -d: -f4 <<< "$group")"
+[[ "$members" == "$web_user" ]] \
+  || fail "the group imedge-web holds '$members', not the web server's user $web_user alone"
+
+# 10. The socket unit of the hub's local socket, where the operator installed one: the values
+# systemd takes, by systemctl show where systemd runs, else from the unit and its drop-ins, the
+# last assignment of each setting winning.
+echo "==> imedge-hub.socket"
+unit_dirs=("$dest/etc/systemd/system" "$dest/run/systemd/system" "$dest/usr/lib/systemd/system")
+hub_unit=""
+for dir in "${unit_dirs[@]}"; do
+  if [[ -f "$dir/imedge-hub.socket" ]]; then
+    hub_unit="$dir/imedge-hub.socket"
+    break
+  fi
+done
+declare -A effective=()
+# take_unit_file <file> — the assignments of <file> over those before it: the last one of a
+# setting wins, and an empty ListenStream= empties the list before it.
+take_unit_file() {
+  local line key value
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z]+)[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*$ ]] || continue
+    key="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
+    if [[ "$key" == ListenStream ]]; then
+      if [[ -z "$value" ]]; then effective[Listen]=""; else effective[Listen]+="$value;"; fi
+    else
+      effective[$key]="$value"
+    fi
+  done < "$1"
+}
+if [[ -z "$hub_unit" ]]; then
+  echo "none installed"
+else
+  if [[ -d "$dest/run/systemd/system" ]] && shown="$(systemctl show imedge-hub.socket \
+    -p Listen -p FileDescriptorName -p SocketUser -p SocketGroup -p SocketMode)"; then
+    while IFS='=' read -r key value; do
+      if [[ "$key" == Listen ]]; then
+        effective[Listen]="${value% (Stream)};"
+      else
+        effective[$key]="$value"
+      fi
+    done <<< "$shown"
+    echo "the values systemctl show gives"
+  else
+    take_unit_file "$hub_unit"
+    # The drop-ins of every unit directory, by their names; a name in an earlier directory hides
+    # the same name in a later one.
+    declare -A dropin=()
+    for ((i = ${#unit_dirs[@]} - 1; i >= 0; i--)); do
+      for file in "${unit_dirs[$i]}"/imedge-hub.socket.d/*.conf; do
+        [[ -f "$file" ]] && dropin["${file##*/}"]="$file"
+      done
+    done
+    if ((${#dropin[@]} > 0)); then
+      while IFS= read -r name; do
+        take_unit_file "${dropin[$name]}"
+      done < <(printf '%s\n' "${!dropin[@]}" | LC_ALL=C sort)
+    fi
+    echo "the values of $hub_unit and its drop-ins"
+  fi
+  [[ "${effective[Listen]:-}" == "/run/imedge/node.sock;" ]] \
+    || fail "imedge-hub.socket listens on '${effective[Listen]:-}', not /run/imedge/node.sock alone (API-mysql-hub-serves-local-socket §4)"
+  for setting in FileDescriptorName=compat SocketUser=imedge-hub SocketGroup=imedge-web; do
+    key="${setting%%=*}"
+    [[ "${effective[$key]:-}" == "${setting#*=}" ]] \
+      || fail "imedge-hub.socket takes $key='${effective[$key]:-}', not ${setting#*=} (API-mysql-hub-serves-local-socket §5)"
+  done
+  socket_mode="${effective[SocketMode]:-0666}"
+  if ! [[ "$socket_mode" =~ ^[0-7]+$ ]] || ((8#$socket_mode != 8#660)); then
+    fail "imedge-hub.socket takes SocketMode=$socket_mode, not 0660 (API-mysql-hub-serves-local-socket §5)"
+  fi
+  if [[ -S "$dest/run/imedge/node.sock" ]]; then
+    got="$(stat -c '%U:%G %a' "$dest/run/imedge/node.sock")"
+    [[ "$got" == "imedge-hub:imedge-web 660" ]] \
+      || fail "/run/imedge/node.sock has the owner and mode '$got', not 'imedge-hub:imedge-web 660'"
+  fi
+fi
+
+echo "The installation passed: the unit, the tmpfiles entries, the ICMP range, imedge --version, imedge init as imedge, the licence, the group imedge-web, and the hub's socket unit where one is installed."

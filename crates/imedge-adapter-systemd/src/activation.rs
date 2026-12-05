@@ -10,6 +10,7 @@ use std::env;
 use std::io;
 use std::net::UdpSocket;
 use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixListener;
 
 use listenfd::ListenFd;
 use socket2::{Domain, Type};
@@ -31,6 +32,26 @@ const CLOSED_TYPES: [Type; 4] = [Type::STREAM, Type::DGRAM, Type::SEQPACKET, Typ
 /// # Errors
 /// When the passed socket of that name is no UDP socket.
 pub fn passed_udp_socket(name: &str) -> io::Result<Option<UdpSocket>> {
+    passed(name, ListenFd::take_udp_socket)
+}
+
+/// Takes the listening Unix stream socket named `name` that systemd passed this process, if any,
+/// as [`passed_udp_socket`] takes a UDP socket: every other passed socket is closed, and
+/// `LISTEN_PID` and `LISTEN_FDS` leave the environment, so the process must call it once, before
+/// it starts a thread (API-mysql-hub-serves-local-socket §4).
+///
+/// # Errors
+/// When the passed socket of that name is no Unix stream socket.
+pub fn passed_unix_listener(name: &str) -> io::Result<Option<UnixListener>> {
+    passed(name, ListenFd::take_unix_listener)
+}
+
+/// Takes the socket named `name` that systemd passed this process by `take`, and closes every
+/// other one.
+fn passed<T>(
+    name: &str,
+    take: impl FnOnce(&mut ListenFd, usize) -> io::Result<Option<T>>,
+) -> io::Result<Option<T>> {
     let pid = env::var("LISTEN_PID").ok();
     let count = env::var("LISTEN_FDS").ok();
     let names = env::var("LISTEN_FDNAMES").ok();
@@ -48,7 +69,7 @@ pub fn passed_udp_socket(name: &str) -> io::Result<Option<UdpSocket>> {
         close(&mut passed, index);
     }
     match chosen {
-        Some(index) => passed.take_udp_socket(index),
+        Some(index) => take(&mut passed, index),
         None => Ok(None),
     }
 }

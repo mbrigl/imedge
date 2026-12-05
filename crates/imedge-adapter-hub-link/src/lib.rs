@@ -66,8 +66,8 @@ use imedge_app::traps::{TrapRead, read_traps};
 use imedge_domain::{Change, ChangeAction, FieldValue, KeptTrap, NodeIdentity, StreamPosition};
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
-    Action, AssignmentTaken, ChangeEntry, Changes, Field, Gone, Hello, Ping, Position, ReadChanges,
-    ReadTraps, TrapBinding, TrapEntry, Traps, answer, call, field,
+    Action, AssignmentTaken, ChangeEntry, Changes, FailureKind, Field, Gone, Hello, Ping, Position,
+    ReadChanges, ReadTraps, TrapBinding, TrapEntry, Traps, answer, call, field,
 };
 use imedge_link::{
     ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, KINDS, Liveness, Required, SealingKey, TRAPS_KIND,
@@ -774,6 +774,7 @@ fn busy(message: &Message) -> Option<Message> {
             result: Some(answer::Result::Refused(format!(
                 "the node answers {CALLS_AT_MOST} calls at once"
             ))),
+            ..Default::default()
         })),
         _ => None,
     }
@@ -801,7 +802,7 @@ async fn respond(
         Message::Call(call) => {
             let id = call.id;
             let deadline = arrived + Duration::from_millis(u64::from(call.deadline_ms));
-            let result = run(answering, hub, call, allowed, follows, deadline).await;
+            let (result, failure) = run(answering, hub, call, allowed, follows, deadline).await;
             if let answer::Result::Refused(why) = &result {
                 eprintln!("<4>imedge: refused the call {id} of the hub: {why}");
             }
@@ -815,6 +816,7 @@ async fn respond(
             Some(Message::Answer(within_bound(imedge_link::v1::Answer {
                 id,
                 result: Some(result),
+                failure: failure.into(),
             })))
         }
         _ => None,
@@ -822,9 +824,10 @@ async fn respond(
 }
 
 /// The result of the call `call` from `answering` on a blocking thread, with the deadline
-/// `deadline`: the refusal of a call whose role the hub's certificate lacks where `allowed` is
-/// false, and of a call that changes the node and waited for a thread until its deadline. Neither
-/// runs anything. `hub` is the hub that calls, and `follows` says whether the node follows it.
+/// `deadline`, and the kind of its refusal or failure: the refusal of a call whose role the hub's
+/// certificate lacks where `allowed` is false, and of a call that changes the node and waited for
+/// a thread until its deadline. Neither runs anything. `hub` is the hub that calls, and `follows`
+/// says whether the node follows it.
 async fn run(
     answering: Arc<Answering>,
     hub: Uuid,
@@ -832,15 +835,18 @@ async fn run(
     allowed: bool,
     follows: bool,
     deadline: Instant,
-) -> answer::Result {
+) -> (answer::Result, FailureKind) {
     if !allowed {
-        return answer::Result::Refused(
-            "the hub's certificate lacks the role the call requires".into(),
+        return (
+            answer::Result::Refused(
+                "the hub's certificate lacks the role the call requires".into(),
+            ),
+            FailureKind::Unspecified,
         );
     }
     let (origin, call) = match called(call) {
         Ok(called) => called,
-        Err(why) => return answer::Result::Refused(why),
+        Err(why) => return (answer::Result::Refused(why), FailureKind::Unspecified),
     };
     let ran = tokio::task::spawn_blocking(move || {
         // A call that changes the node and waited until its deadline for a thread does not run:
@@ -855,7 +861,10 @@ async fn run(
     .await;
     match ran {
         Ok(answer) => result_of(answer),
-        Err(e) => answer::Result::Failed(format!("the call failed: {e}")),
+        Err(e) => (
+            answer::Result::Failed(format!("the call failed: {e}")),
+            FailureKind::Unspecified,
+        ),
     }
 }
 
@@ -875,6 +884,7 @@ fn within_bound(answer: imedge_link::v1::Answer) -> imedge_link::v1::Answer {
         result: Some(answer::Result::Failed(format!(
             "the answer of {size} bytes exceeds the {CALL_ANSWER_AT_MOST} bytes an answer holds"
         ))),
+        ..Default::default()
     }
 }
 
@@ -1015,15 +1025,89 @@ fn operation_of(operation: call::Operation) -> Result<calls::Call, String> {
             delay: trigger.delay,
         },
         call::Operation::ListScenarios(_) => calls::Call::Scenarios,
+        call::Operation::Describe(_) => calls::Call::Describe,
+        call::Operation::ReadPending(read) => calls::Call::Pending {
+            store: uuid(&read.store, "store")?,
+            file: read.file,
+        },
+        call::Operation::RunRrdtool(run) => calls::Call::Rrdtool {
+            store: uuid(&run.store, "store")?,
+            kind: match imedge_link::v1::run_rrdtool::Kind::try_from(run.kind) {
+                Ok(imedge_link::v1::run_rrdtool::Kind::Graph) => calls::RrdtoolKind::Graph,
+                Ok(imedge_link::v1::run_rrdtool::Kind::Export) => calls::RrdtoolKind::Export,
+                _ => {
+                    return Err(format!(
+                        "the rrdtool command's kind {} is unknown",
+                        run.kind
+                    ));
+                }
+            },
+            command: run.command,
+        },
+        call::Operation::ScheduleDeletion(schedule) => calls::Call::ScheduleDeletion {
+            store: uuid(&schedule.store, "store")?,
+            files: schedule
+                .files
+                .into_iter()
+                .map(|f| {
+                    Ok(imedge_app::management::RrdFileEntry {
+                        uuid: uuid(&f.uuid, "file")?,
+                        filename: f.filename,
+                        device: f.device,
+                        metric: f.metric,
+                        instance: f.instance,
+                        tags: f.tags,
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+        },
+        call::Operation::ListScheduledDeletions(list) => calls::Call::ScheduledDeletions {
+            store: uuid(&list.store, "store")?,
+        },
+        call::Operation::ReadTargetsHealth(_) => calls::Call::TargetsHealth,
+        call::Operation::StreamDiscoveryJob(stream) => calls::Call::StreamDiscovery {
+            job: stream.job,
+            from: match (stream.last, stream.after) {
+                (true, _) => imedge_app::discovery::From::Last,
+                (false, Some(at)) => imedge_app::discovery::From::After(StreamPosition {
+                    ms: at.ms,
+                    seq: at.seq,
+                }),
+                (false, None) => return Err("the stream of a job names no position".into()),
+            },
+            block_ms: stream.block_ms,
+        },
+        call::Operation::ReadChangesBefore(read) => calls::Call::ChangesBefore {
+            before: read
+                .before
+                .map(|at| StreamPosition {
+                    ms: at.ms,
+                    seq: at.seq,
+                })
+                .ok_or("a read of past changes names no position")?,
+            at_most: read.changes_at_most,
+        },
     })
 }
 
-/// The result of an answer of the use case.
-fn result_of(answer: Result<calls::Answer, calls::CallError>) -> answer::Result {
+/// The result of an answer of the use case, and the kind of its refusal or failure, which the
+/// hub answers by its kind rather than by its text (API-hub-calls-edge-nodes §1).
+fn result_of(answer: Result<calls::Answer, calls::CallError>) -> (answer::Result, FailureKind) {
     match answer {
-        Ok(answer) => answered(answer),
-        Err(calls::CallError::Refused(why)) => answer::Result::Refused(why),
-        Err(e) => answer::Result::Failed(e.to_string()),
+        Ok(answer) => (answered(answer), FailureKind::Unspecified),
+        Err(calls::CallError::Refused(why)) => {
+            (answer::Result::Refused(why), FailureKind::Unspecified)
+        }
+        Err(calls::CallError::NotAllowed(why)) => {
+            (answer::Result::Refused(why), FailureKind::AddressNotAllowed)
+        }
+        Err(calls::CallError::NoAnswer(why)) => {
+            (answer::Result::Failed(why), FailureKind::NoAnswer)
+        }
+        Err(e) => (
+            answer::Result::Failed(e.to_string()),
+            FailureKind::Unspecified,
+        ),
     }
 }
 
@@ -1039,6 +1123,8 @@ fn job_of(
         ended_ms: job.progress.ended_ms.unwrap_or_default(),
         sent: job.progress.sent,
         results: u32::try_from(job.results).unwrap_or(u32::MAX),
+        duration_ms: job.progress.duration_ms,
+        bytes: job.progress.bytes,
         candidates: candidates
             .into_iter()
             .map(|c| imedge_link::v1::Candidate {
@@ -1159,6 +1245,104 @@ fn answered(answer: calls::Answer) -> answer::Result {
         calls::Answer::Scenarios(found) => answer::Result::Scenarios(v1::Scenarios {
             scenarios: found.into_iter().map(scenario_of).collect(),
         }),
+        calls::Answer::Description(found) => answer::Result::Description(description_of(found)),
+        calls::Answer::Pending(updates) => answer::Result::Pending(v1::PendingUpdates { updates }),
+        calls::Answer::Rrdtool(output) => answer::Result::Rrdtool(v1::RrdtoolOutput {
+            output: output.output,
+            seconds: output.seconds,
+        }),
+        calls::Answer::Scheduled => answer::Result::Scheduled(v1::Done {}),
+        calls::Answer::ScheduledDeletions(files) => {
+            answer::Result::ScheduledDeletions(v1::RrdFiles {
+                files: files
+                    .into_iter()
+                    .map(|f| v1::RrdFile {
+                        uuid: f.uuid.as_bytes().to_vec(),
+                        filename: f.filename,
+                        device: f.device,
+                        metric: f.metric,
+                        instance: f.instance,
+                        tags: f.tags,
+                    })
+                    .collect(),
+            })
+        }
+        calls::Answer::TargetsHealth(found) => answer::Result::TargetsHealth(v1::TargetsHealth {
+            targets: found
+                .into_iter()
+                .map(|(target, health)| v1::TargetHealth {
+                    target: target.as_bytes().to_vec(),
+                    health: match health {
+                        Health::Pending => v1::Health::Pending,
+                        Health::Reachable => v1::Health::Reachable,
+                        Health::Failing => v1::Health::Failing,
+                    }
+                    .into(),
+                })
+                .collect(),
+        }),
+        calls::Answer::DiscoveryStream { job, entries } => {
+            answer::Result::DiscoveryStream(v1::DiscoveryStream {
+                job: job.map(|job| job_of(job, Vec::new())),
+                entries: entries
+                    .into_iter()
+                    .map(|(at, c)| v1::StreamedCandidate {
+                        position: Some(position(at)),
+                        candidate: Some(v1::Candidate {
+                            peer: c.peer,
+                            credential: c.credential.as_bytes().to_vec(),
+                            label: c.label,
+                        }),
+                    })
+                    .collect(),
+            })
+        }
+        calls::Answer::PastChanges(changes) => answer::Result::PastChanges(v1::PastChanges {
+            changes: changes.iter().map(past_change).collect(),
+        }),
+    }
+}
+
+/// A change with the record before it, in the words of the protocol.
+fn past_change(change: &Change) -> imedge_link::v1::PastChange {
+    imedge_link::v1::PastChange {
+        entry: Some(entry(change)),
+        had_previous: change.previous.is_some(),
+        previous: change
+            .previous
+            .as_ref()
+            .map(|previous| {
+                previous
+                    .fields
+                    .iter()
+                    .map(|(name, value)| Field {
+                        name: name.clone(),
+                        value: Some(value_of(value)),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// What the node is, in the words of the protocol.
+fn description_of(found: calls::NodeDescription) -> imedge_link::v1::Description {
+    imedge_link::v1::Description {
+        name: found.info.identity.name,
+        host: found.info.host,
+        role: found.info.role.as_str().into(),
+        listeners: found.info.listeners,
+        connections: found.info.connections,
+        linked: found.linked.iter().map(|l| l.as_bytes().to_vec()).collect(),
+        stores: found
+            .stores
+            .into_iter()
+            .map(|s| imedge_link::v1::MetricStore {
+                uuid: s.uuid.as_bytes().to_vec(),
+                name: s.name,
+                path: s.path.display().to_string(),
+            })
+            .collect(),
     }
 }
 
@@ -1406,6 +1590,44 @@ mod tests {
 
     use super::*;
 
+    // The review of ticket 19 of the hub: the node's answer carries the kind of a target that
+    // gave no answer and of an address outside the allowed networks beside their text, so that
+    // the hub answers them by their kind; any other refusal or failure carries no kind.
+    // Verifies: API-hub-calls-edge-nodes
+    #[test]
+    fn an_answer_carries_the_kind_of_its_failure() {
+        use calls::CallError;
+        let cases = [
+            (
+                CallError::NoAnswer("192.0.2.5:161: no answer".into()),
+                answer::Result::Failed("192.0.2.5:161: no answer".into()),
+                FailureKind::NoAnswer,
+            ),
+            (
+                CallError::NotAllowed("192.0.2.5 lies outside".into()),
+                answer::Result::Refused("192.0.2.5 lies outside".into()),
+                FailureKind::AddressNotAllowed,
+            ),
+            (
+                CallError::Refused("busy".into()),
+                answer::Result::Refused("busy".into()),
+                FailureKind::Unspecified,
+            ),
+            (
+                CallError::Failed("no such file".into()),
+                answer::Result::Failed("no such file".into()),
+                FailureKind::Unspecified,
+            ),
+        ];
+        for (error, result, kind) in cases {
+            assert_eq!(result_of(Err(error)), (result, kind));
+        }
+        assert_eq!(
+            result_of(Ok(calls::Answer::Flushed)).1,
+            FailureKind::Unspecified
+        );
+    }
+
     fn change(ms: u64, text: &str) -> Change {
         Change {
             position: StreamPosition { ms, seq: 0 },
@@ -1458,7 +1680,8 @@ mod tests {
             };
             let largest = imedge_link::v1::Answer {
                 id: 1,
-                result: Some(result_of(Ok(calls::Answer::Series(series)))),
+                result: Some(result_of(Ok(calls::Answer::Series(series))).0),
+                ..Default::default()
             };
             assert!(
                 largest.encoded_len() < CALL_ANSWER_AT_MOST,
@@ -1471,6 +1694,7 @@ mod tests {
         let image = imedge_link::v1::Answer {
             id: 2,
             result: Some(answer::Result::Image(vec![0; CALL_ANSWER_AT_MOST + 1])),
+            ..Default::default()
         };
         let sent = within_bound(image);
         assert_eq!(sent.id, 2);
@@ -1626,7 +1850,7 @@ mod tests {
             })),
         };
         let now = Instant::now();
-        let late = run(answering.clone(), hub, flush(0), true, true, now).await;
+        let (late, _) = run(answering.clone(), hub, flush(0), true, true, now).await;
         assert!(
             matches!(&late, answer::Result::Refused(why) if why.contains("deadline passed")),
             "{late:?}"
@@ -1648,7 +1872,7 @@ mod tests {
         );
         assert_eq!(flushes.0.load(std::sync::atomic::Ordering::Relaxed), 0);
         let due = Instant::now() + Duration::from_secs(30);
-        let ran = run(answering, hub, flush(30_000), true, true, due).await;
+        let (ran, _) = run(answering, hub, flush(30_000), true, true, due).await;
         assert!(matches!(ran, answer::Result::Flushed(_)), "{ran:?}");
         assert_eq!(flushes.0.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
@@ -1685,7 +1909,7 @@ mod tests {
         assert_eq!(unknown.operation, None);
         let hub = Uuid::from_u128(0x40b);
         let due = Instant::now() + Duration::from_secs(30);
-        let refused = run(answering.clone(), hub, unknown.clone(), true, true, due).await;
+        let (refused, _) = run(answering.clone(), hub, unknown.clone(), true, true, due).await;
         assert_eq!(
             refused,
             answer::Result::Refused("the call names no operation".into())
@@ -1742,6 +1966,7 @@ mod tests {
                     bindings,
                     more: true,
                 })),
+                ..Default::default()
             };
             assert!(
                 answer.encoded_len() <= CALL_ANSWER_AT_MOST,
@@ -2020,6 +2245,7 @@ mod tests {
         Message::Answer(imedge_link::v1::Answer {
             id,
             result: Some(answer::Result::Flushed(imedge_link::v1::Done {})),
+            ..Default::default()
         })
     }
 

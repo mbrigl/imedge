@@ -28,21 +28,29 @@
 #      licence in /usr/share/doc/<name>, RHEL and SUSE under /usr/share/licenses, which Debian and
 #      Ubuntu do not use, while all of them keep a program's documents under /usr/share/doc;
 #   5. the unit /usr/lib/systemd/system/imedge.service and the tmpfiles entry
-#      /usr/lib/tmpfiles.d/imedge.conf, at the paths of the PHP node's package, which systemd
+#      /usr/lib/tmpfiles.d/imedge.conf, at the paths of the PHP node's package, and the entry
+#      /usr/lib/tmpfiles.d/imedge-edge.conf of the socket directory of an edge node beside a hub
+#      (API-mysql-hub-serves-local-socket §6), in a file of its own, which systemd
 #      reads on every named distribution; an operator's change goes to /etc by 'systemctl edit
 #      imedge' and outlives a new installation; beside the service the socket unit
 #      imedge-traps.socket, which binds the port of SNMP traps and passes it to the service, left
 #      disabled until the operator enables it (README, Traps);
-#   6. the socket directory /run/imedge, by systemd-tmpfiles from that entry, and a daemon-reload
-#      of systemd where systemd runs (/run/systemd/system exists);
+#   6. the socket directories /run/imedge and /run/imedge-edge, by systemd-tmpfiles from those
+#      entries, and a daemon-reload of systemd where systemd runs (/run/systemd/system exists);
 #   7. ICMP without a capability: where net.ipv4.ping_group_range leaves the gid of the group
 #      imedge out, the file /etc/sysctl.d/60-imedge-ping.conf with the range that covers both the
 #      current one and the gid, or the gid alone where the current range is empty ('1 0', the
 #      kernel's default, which Debian and Ubuntu keep), applied by 'sysctl -p <file>'. It never
-#      narrows a range, and writes nothing where the range admits the gid already.
+#      narrows a range, and writes nothing where the range admits the gid already;
+#   8. on a hub host alone, with --web-user: the group imedge-web, whose only member is the web
+#      server's user that Icinga Web 2 runs as, so that it alone opens the hub's local socket
+#      (API-mysql-hub-serves-local-socket §5). It refuses the edge's user imedge, a user that does
+#      not exist, and a group imedge-web that holds another member already. A web server that
+#      runs takes up the group once it restarts, which the script tells and leaves to the
+#      operator.
 #
 # Usage, as root, from a copy of this repository:
-#     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply]
+#     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>]
 #
 #   --release          the directory of the release binaries
 #                      (target/<arch>-unknown-linux-musl/release, <arch> of uname -m)
@@ -52,15 +60,17 @@
 #                      run as found on the PATH, where that test puts stand-ins
 #   --no-sysctl-apply  writes the sysctl file of step 7 but applies it not, for a container,
 #                      whose /proc/sys is read-only (scripts/check-install.sh)
+#   --web-user         a hub host: the web server's user, the only member of the group
+#                      imedge-web of step 8, such as apache, www-data, or wwwrun
 #
 # Exit code 0 once everything is in place, 1 when a step fails, 2 on an unknown argument.
 
 set -euo pipefail
 
-usage="packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply]"
+usage="packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>]"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 release="$here/../target/$(uname -m)-unknown-linux-musl/release"
-dest="" apply_sysctl=1
+dest="" apply_sysctl=1 web_user=""
 while (($#)); do
   case "$1" in
     --release) (($# >= 2)) || { echo "install.sh: '--release' needs a directory — usage: $usage" >&2; exit 2; }
@@ -68,11 +78,25 @@ while (($#)); do
     --dest) (($# >= 2)) || { echo "install.sh: '--dest' needs a directory — usage: $usage" >&2; exit 2; }
       dest="$2"; shift 2 ;;
     --no-sysctl-apply) apply_sysctl=0; shift ;;
+    --web-user) (($# >= 2)) || { echo "install.sh: '--web-user' needs a user — usage: $usage" >&2; exit 2; }
+      web_user="$2"; shift 2 ;;
     *) echo "install.sh: unknown argument '$1' — usage: $usage" >&2; exit 2 ;;
   esac
 done
 
 fail() { echo "install.sh: $*" >&2; exit 1; }
+
+# The group of the hub's local socket is checked before anything is installed.
+if [[ -n "$web_user" ]]; then
+  [[ "$web_user" != imedge ]] \
+    || fail "the edge's user imedge must never be a member of imedge-web (API-mysql-hub-serves-local-socket §5)"
+  id "$web_user" > /dev/null 2>&1 || fail "no user $web_user, the web server's user of --web-user"
+  members="$(getent group imedge-web | cut -d: -f4)" || members=""
+  for member in ${members//,/ }; do
+    [[ "$member" == "$web_user" ]] \
+      || fail "the group imedge-web holds the member $member besides the web server's user $web_user; it must hold no other (API-mysql-hub-serves-local-socket §5)"
+  done
+fi
 
 for bin in imedge imedge-shadow-compare; do
   [[ -f "$release/$bin" ]] || fail "no release binary $release/$bin — build it first (README, Build, Test & Run)"
@@ -132,12 +156,14 @@ fi
 install -D -m 0644 "$here/imedge.service" "$dest/usr/lib/systemd/system/imedge.service"
 install -D -m 0644 "$here/imedge-traps.socket" "$dest/usr/lib/systemd/system/imedge-traps.socket"
 install -D -m 0644 "$here/imedge.tmpfiles" "$dest/usr/lib/tmpfiles.d/imedge.conf"
+install -D -m 0644 "$here/imedge-edge.tmpfiles" "$dest/usr/lib/tmpfiles.d/imedge-edge.conf"
 
-# 6. The socket directory, and systemd told of the unit.
+# 6. The socket directories, and systemd told of the unit.
 if [[ -n "$dest" ]]; then
   systemd-tmpfiles --root "$dest" --create --prefix /run/imedge
+  systemd-tmpfiles --root "$dest" --create --prefix /run/imedge-edge
 else
-  systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf /usr/lib/tmpfiles.d/imedge-edge.conf
 fi
 if [[ -d "$dest/run/systemd/system" ]]; then
   systemctl daemon-reload
@@ -169,5 +195,14 @@ else
     sysctl -p "$sysctl_file"
   fi
   echo "install.sh: net.ipv4.ping_group_range '$low $high' from $sysctl_file"
+fi
+
+# 8. On a hub host, the group of the hub's local socket.
+if [[ -n "$web_user" ]]; then
+  getent group imedge-web > /dev/null || groupadd -r imedge-web
+  if [[ ",$members," != *",$web_user,"* ]]; then
+    usermod -a -G imedge-web "$web_user"
+  fi
+  echo "install.sh: the group imedge-web holds the web server's user $web_user alone; restart the web server, so that it takes the group up"
 fi
 echo "install.sh: the node is installed ($family); write its configuration with imedge init or imedge import-php"

@@ -394,7 +394,7 @@ async fn a_message_the_hub_does_not_accept_from_a_node_ends_its_link() {
         // the call and of the question for the health, which this hello does not.
         Message::Answer(Answer {
             id: 1,
-            result: None,
+            ..Default::default()
         }),
         Message::HealthReport(HealthReport::default()),
     ] {

@@ -16,7 +16,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use imedge_app::discovery::{Discovery, DiscoveryError, From, JobStatus};
+use imedge_app::discovery::{Candidate, Discovery, DiscoveryError, From, JobStatus};
 use imedge_app::inventory::Health;
 use imedge_app::peer::Access;
 use imedge_app::ports::SweepState;
@@ -220,40 +220,13 @@ pub fn discovery_method(
         "snmp.streamDiscoveryJobResults" => {
             let id = job()?;
             let block = p.get(1, "blockMs").and_then(Value::as_u64).unwrap_or(0);
-            let offset = p.text(2, "offset").unwrap_or_else(|_| "0-0".into());
-            // As Redis's XREAD, an ID without a sequence number takes the first of its millisecond.
-            let from = match offset.parse() {
-                Ok(StreamId::Last) => From::Last,
-                Ok(StreamId::At { ms, seq }) => From::After(StreamPosition {
-                    ms,
-                    seq: seq.unwrap_or(0),
-                }),
-                Ok(StreamId::First) | Err(_) => {
-                    return Err(Failure::method(INVALID_POSITION));
-                }
-            };
+            let (offset, from) = stream_from(&p)?;
             let streamed = discovery.stream(id, from, Duration::from_millis(block));
-            let last = streamed
-                .entries
-                .last()
-                .map_or(offset, |(position, _)| position.to_string());
-            let results: Vec<Value> = streamed
-                .entries
-                .into_iter()
-                .map(|(position, c)| {
-                    json!({
-                        "peer": c.peer,
-                        "label": c.label,
-                        "credential": c.credential.to_string(),
-                        "timestampMs": position.ms.to_string(),
-                    })
-                })
-                .collect();
-            Ok(json!({
-                "job": streamed.job.as_ref().map_or(Value::Null, job_status),
-                "offset": last,
-                "results": results,
-            }))
+            Ok(streamed_answer(
+                streamed.job.as_ref(),
+                streamed.entries,
+                offset,
+            ))
         }
         "snmp.stopDiscoveryJob" => Ok(json!(discovery.stop(job()?))),
         "snmp.deleteDiscoveryJobResults" => {
@@ -264,13 +237,71 @@ pub fn discovery_method(
     }
 }
 
+/// The offset of `snmp.streamDiscoveryJobResults` as its parameters give it, `0-0` by default, and
+/// where the stream is read from.
+pub(crate) fn stream_from(p: &Params<'_>) -> Result<(String, From), Failure> {
+    let offset = p.text(2, "offset").unwrap_or_else(|_| "0-0".into());
+    // As Redis's XREAD, an ID without a sequence number takes the first of its millisecond.
+    let from = match offset.parse() {
+        Ok(StreamId::Last) => From::Last,
+        Ok(StreamId::At { ms, seq }) => From::After(StreamPosition {
+            ms,
+            seq: seq.unwrap_or(0),
+        }),
+        Ok(StreamId::First) | Err(_) => {
+            return Err(Failure::method(INVALID_POSITION));
+        }
+    };
+    Ok((offset, from))
+}
+
+/// The answer of `snmp.streamDiscoveryJobResults`: the job, the offset of its last candidate, or
+/// `offset` where none came, and the candidates.
+pub(crate) fn streamed_answer(
+    job: Option<&JobStatus>,
+    entries: Vec<(StreamPosition, Candidate)>,
+    offset: String,
+) -> Value {
+    let last = entries
+        .last()
+        .map_or(offset, |(position, _)| position.to_string());
+    let results: Vec<Value> = entries
+        .into_iter()
+        .map(|(position, c)| {
+            json!({
+                "peer": c.peer,
+                "label": c.label,
+                "credential": c.credential.to_string(),
+                "timestampMs": position.ms.to_string(),
+            })
+        })
+        .collect();
+    json!({
+        "job": job.map_or(Value::Null, job_status),
+        "offset": last,
+        "results": results,
+    })
+}
+
 /// The candidates of the job `id` by address, up to the one that would take the JSON of the
 /// answer past `BYTES_AT_MOST`, but at least one, and the line that tells the log the answer was
 /// cut, once for each job. The PHP protocol has no continuation of this answer, and the stream of
 /// a job keeps only its last 1,000 candidates, so a client of a job this large sees the first of
 /// its candidates.
 fn job_results(discovery: &Discovery, id: u32) -> (Value, Option<String>) {
-    let candidates = discovery.results(id);
+    let (results, held, all) = candidates_by_address(discovery.results(id));
+    let cut = (held < all && discovery.first_cut(id)).then(|| {
+        format!(
+            "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at the \
+             bound of an answer: it holds the first {held} of {all} candidates, by address"
+        )
+    });
+    (results, cut)
+}
+
+/// The candidates `candidates` by address, up to the one that would take the JSON of the answer
+/// past `BYTES_AT_MOST`, but at least one; how many it holds, and of how many.
+pub(crate) fn candidates_by_address(candidates: Vec<Candidate>) -> (Value, usize, usize) {
     let all = candidates.len();
     let sized = candidates.into_iter().map(|c| {
         let candidate = json!({
@@ -286,18 +317,12 @@ fn job_results(discovery: &Discovery, id: u32) -> (Value, Option<String>) {
     });
     // The answer `{...}`: its braces.
     let (held, _) = within(2, sized);
-    let cut = (held.len() < all && discovery.first_cut(id)).then(|| {
-        format!(
-            "the answer of snmp.getDiscoveryJobResults for the discovery job {id} is cut at the \
-             bound of an answer: it holds the first {} of {all} candidates, by address",
-            held.len()
-        )
-    });
-    (Value::Object(held.into_iter().collect()), cut)
+    let count = held.len();
+    (Value::Object(held.into_iter().collect()), count, all)
 }
 
 /// A discovery job as the PHP node lists it.
-fn job_status(status: &JobStatus) -> Value {
+pub(crate) fn job_status(status: &JobStatus) -> Value {
     let p = &status.progress;
     let state = match p.state {
         SweepState::Pending => "pending",
@@ -376,7 +401,7 @@ pub fn method(snmp: &SnmpManagement, method: &str, params: &Value) -> Result<Val
     }
 }
 
-fn health_name(health: Health) -> &'static str {
+pub(crate) fn health_name(health: Health) -> &'static str {
     match health {
         Health::Pending => "pending",
         Health::Reachable => "reachable",
@@ -389,16 +414,14 @@ fn health_name(health: Health) -> &'static str {
 /// know, is refused with the node's own code.
 fn failed(error: SnmpManagementError) -> Failure {
     match error {
-        SnmpManagementError::Snmp(SnmpError::Timeout { .. }) => {
-            Failure::method(format!("Timeout for request id={}", request_id()))
-        }
+        SnmpManagementError::Snmp(SnmpError::Timeout { .. }) => timed_out(),
         refused @ SnmpManagementError::NotAllowed(_) => not_allowed(refused.to_string()),
         other => Failure::method(other.to_string()),
     }
 }
 
 /// The refusal of a call that would send a stored credential outside the allowed networks.
-fn not_allowed(reason: String) -> Failure {
+pub(crate) fn not_allowed(reason: String) -> Failure {
     Failure {
         code: ADDRESS_NOT_ALLOWED,
         message: reason,
@@ -406,7 +429,7 @@ fn not_allowed(reason: String) -> Failure {
 }
 
 /// The scenario of a name, the PHP node's or the node's own; SNMP scenarios alone.
-fn scenario(name: &str) -> Option<Scenario> {
+pub(crate) fn scenario(name: &str) -> Option<Scenario> {
     let own = PHP_NAMES
         .iter()
         .find(|(php, _)| *php == name)
@@ -418,7 +441,7 @@ fn scenario(name: &str) -> Option<Scenario> {
 
 /// The SNMP scenarios by UUID, each named as the PHP node names it where it has one of the PHP
 /// node's, with its interval, the kind of its request, and its properties.
-fn definitions() -> Map<String, Value> {
+pub(crate) fn definitions() -> Map<String, Value> {
     imedge_domain::scenario::defined()
         .filter_map(|name| Scenario::defined(name).ok())
         .filter_map(|scenario| {
@@ -466,7 +489,7 @@ fn property_type(conversion: &Conversion) -> &'static str {
 }
 
 /// The answer of a request in the PHP node's form of an SNMP response.
-fn response(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
+pub(crate) fn response(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
     envelope(address, bindings.iter().map(binding).collect(), took)
 }
 
@@ -474,7 +497,7 @@ fn response(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value 
 /// the one that would take the JSON of the answer past `BYTES_AT_MOST`, but at least one. The
 /// client asks for the next page after the last OID of this one, as after a page of `limit`
 /// bindings, so a page that ends by its size holds fewer.
-fn page(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
+pub(crate) fn page(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
     let mut answer = envelope(address, Vec::new(), took);
     let sized = bindings.iter().map(binding).map(|b| (json_size(&b), b));
     let (held, _) = within(json_size(&answer), sized);
@@ -523,8 +546,13 @@ fn typed(value: &SnmpValue) -> (&'static str, Value) {
     }
 }
 
+/// The PHP node's failure of a target that gave no answer.
+pub(crate) fn timed_out() -> Failure {
+    Failure::method(format!("Timeout for request id={}", request_id()))
+}
+
 /// A request id as the PHP node shows one; the node's own requests are the SNMP adapter's.
-fn request_id() -> u32 {
+pub(crate) fn request_id() -> u32 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
@@ -532,10 +560,10 @@ fn request_id() -> u32 {
 }
 
 /// The parameters of a call, by position or by name.
-struct Params<'a>(&'a Value);
+pub(crate) struct Params<'a>(pub(crate) &'a Value);
 
 impl Params<'_> {
-    fn get(&self, index: usize, name: &str) -> Option<&Value> {
+    pub(crate) fn get(&self, index: usize, name: &str) -> Option<&Value> {
         match self.0 {
             Value::Array(list) => list.get(index),
             Value::Object(map) => map.get(name),
@@ -544,7 +572,7 @@ impl Params<'_> {
         .filter(|v| !v.is_null())
     }
 
-    fn text(&self, index: usize, name: &str) -> Result<String, Failure> {
+    pub(crate) fn text(&self, index: usize, name: &str) -> Result<String, Failure> {
         match self.get(index, name) {
             Some(Value::String(s)) => Ok(s.clone()),
             Some(other) => Ok(other.to_string()),
@@ -552,18 +580,18 @@ impl Params<'_> {
         }
     }
 
-    fn raw_name(&self) -> String {
+    pub(crate) fn raw_name(&self) -> String {
         self.text(2, "name").unwrap_or_default()
     }
 
-    fn uuid(&self, index: usize, name: &str) -> Result<Uuid, Failure> {
+    pub(crate) fn uuid(&self, index: usize, name: &str) -> Result<Uuid, Failure> {
         let text = self.text(index, name)?;
         Uuid::parse_str(&text).map_err(|_| Failure::method(format!("Invalid UUID string: {text}")))
     }
 
     /// An address as `ip:port`, or as the object `{ip, port}`; the port 161 where none is
     /// given.
-    fn address(&self, index: usize, name: &str) -> Result<SocketAddr, Failure> {
+    pub(crate) fn address(&self, index: usize, name: &str) -> Result<SocketAddr, Failure> {
         let bad = |text: &str| Failure::method(format!("Invalid address: {text}"));
         match self.get(index, name) {
             Some(Value::String(text)) => text

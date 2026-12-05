@@ -36,6 +36,16 @@ const NOT_OFFERED: &[(&str, &str)] = &[
         "the routing message of the mesh protocol, which the link answers to any peer before the \
          role check; no namespace offers it",
     ),
+    (
+        "inventory.shipConfigForConnectedPeers",
+        "answered by the hub's local socket alone (HubRouting of hub.rs), which no peer link \
+         reaches; the edge node offers it on no link",
+    ),
+    (
+        "inventory.shipConfigForLocalFeatures",
+        "answered by the hub's local socket alone (HubRouting of hub.rs), which no peer link \
+         reaches; the edge node offers it on no link",
+    ),
     ("translation.toml", "a file of the PHP-hub adapter"),
     ("dump.rdb", "a file of the PHP node's Redis"),
     ("redis.sock", "a socket of the PHP node's Redis"),

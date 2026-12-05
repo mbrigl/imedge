@@ -10,4 +10,6 @@ pub mod config;
 pub mod hub_link;
 pub mod icinga;
 #[cfg(feature = "mysql")]
+mod local_socket;
+#[cfg(feature = "mysql")]
 mod mysql;

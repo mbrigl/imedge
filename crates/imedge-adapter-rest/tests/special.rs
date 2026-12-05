@@ -124,6 +124,8 @@ impl NodeCalls for Recorded {
             },
             Call::TriggerScenario { .. } => Answer::Triggered,
             Call::Scenarios => Answer::Scenarios(imedge_app::calls::scenarios()),
+            // The operations of the hub's local socket, which the REST interface does not call.
+            other => return Err(CallError::Refused(format!("not a call of REST: {other:?}"))),
         })
     }
 
