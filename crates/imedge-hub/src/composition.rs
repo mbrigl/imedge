@@ -236,6 +236,12 @@ impl Around {
         let stopping = Arc::new(AtomicBool::new(false));
         let trimming = traps.map(|traps| trimming(traps, stopping.clone()));
         let pruning = pruning(self.tokens.clone(), stopping.clone());
+        // Icinga Web 2 writes the PHP hub's database without telling the hub, so in MySQL mode
+        // the hub compares each linked node's assignment with the database periodically.
+        let comparing = config
+            .store
+            .comparison()
+            .map(|every| comparing(self.distribution.clone(), every, stopping.clone()));
         let renewing = self.ca.renewing(config.node.uuid, stopping.clone());
         let ran = run_node(&config.identity(), NodeRole::Hub, manager, stop);
         stopping.store(true, Ordering::Release);
@@ -243,6 +249,9 @@ impl Around {
             let _ = trimming.join();
         }
         let _ = pruning.join();
+        if let Some(comparing) = comparing {
+            let _ = comparing.join();
+        }
         let _ = renewing.join();
         if let Some(links) = links {
             links.shutdown_background();
@@ -271,6 +280,27 @@ fn pruning(tokens: Arc<TokenFile>, stopping: Arc<AtomicBool>) -> JoinHandle<()> 
             if let Err(e) = tokens.prune_at(std::time::SystemTime::now()) {
                 eprintln!("<4>imedge-hub: cannot delete the expired enrollment tokens: {e}");
             }
+        }
+    })
+}
+
+/// The thread that tells the links of the edge nodes every `every`, from one period after the
+/// start, to make each node's assignment again from the store and to send it where it differs
+/// from the one the node holds, until `stopping` holds (API-hub-node-protocol §8).
+fn comparing(
+    distribution: Arc<Distribution>,
+    every: Duration,
+    stopping: Arc<AtomicBool>,
+) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut next = Instant::now() + every;
+        while !stopping.load(Ordering::Acquire) {
+            if Instant::now() < next {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            next = Instant::now() + every;
+            distribution.compare();
         }
     })
 }

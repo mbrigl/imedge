@@ -13,6 +13,14 @@ column after the node migrated, so the shipment works there. Ticket 23 records t
 API-mixed-operation-compatible §3 assumes them; whether production hubs run other commits is
 not known.
 
+**The Rust hub.** The hub in MySQL mode reads the columns of `snmp_credential` by name, the
+tenant among them, and hands a credential of a database at version 14 or 15 to the node of its
+tenant (ticket 18 of the hub plan). `crates/imedge-adapter-php-mysql/tests/configuration.rs` reads
+a tenant's credential at both versions. `crates/imedge-hub/tests/mysql_configuration.rs` has two
+edge nodes poll an agent with the credentials of their tenants from a database at version 15. The
+defect stays where a node follows the PHP hub: in the mixed operation of step 1, and in the shadow
+operation and after a rollback of the hub plan.
+
 **Where.** `inventory-feature` `src/SnmpFeatureLoader.php` (`fetchCredentials`),
 `schema/mysql-migrations/upgrade_15.sql`; `snmp-feature` `src/SnmpCredential.php`
 (`fromSerialization`).

@@ -498,3 +498,158 @@ fn sql_type(kind: &str) -> String {
         None => kind.to_owned(),
     }
 }
+
+/// The five default lifecycles of the description of `system_lifecycle`, each with its UUID and
+/// whether it enables monitoring and discovery.
+pub const LIFECYCLES: [(&str, uuid::Uuid, bool, bool); 5] = [
+    (
+        "Acquisition",
+        uuid::uuid!("ab238f2d-ea40-5279-8d65-ef21667ed087"),
+        false,
+        false,
+    ),
+    (
+        "Deployment",
+        uuid::uuid!("6a2aa31b-992a-574e-bc59-ea1d6fccc42a"),
+        false,
+        true,
+    ),
+    (
+        "Business as usual",
+        uuid::uuid!("d71539b6-50f2-5ccf-804f-2980b8d8217b"),
+        true,
+        true,
+    ),
+    (
+        "Maintenance",
+        uuid::uuid!("7d214595-d096-5032-b7de-7615e4464b40"),
+        true,
+        false,
+    ),
+    (
+        "Retirement",
+        uuid::uuid!("49010e82-9c84-5552-9ae8-e6e57ee269d5"),
+        false,
+        false,
+    ),
+];
+
+/// The default environment Production of the description of `system_environment`.
+pub const PRODUCTION: uuid::Uuid = uuid::uuid!("b8ac9370-7916-500d-8d5f-49a769f51ad4");
+
+/// The hex literal of the raw bytes of `uuid`, or `NULL` for none.
+pub fn hex(uuid: Option<uuid::Uuid>) -> String {
+    uuid.map_or_else(|| "NULL".to_owned(), |u| format!("0x{}", u.simple()))
+}
+
+/// The statements that insert the default lifecycles and the environment Production, as the full
+/// schema of `inventory-feature` inserts them, with the alarming of a lifecycle where it monitors.
+pub fn classification() -> String {
+    let flag = |on: bool| if on { "'y'" } else { "'n'" };
+    let mut statements = String::new();
+    for (label, uuid, monitoring, discovery) in LIFECYCLES {
+        statements.push_str(&format!(
+            "INSERT INTO system_lifecycle VALUES ({}, NULL, '{label}', 'n', 'y', {}, {}, {});\n",
+            hex(Some(uuid)),
+            flag(monitoring && discovery),
+            flag(monitoring),
+            flag(discovery)
+        ));
+    }
+    statements.push_str(&format!(
+        "INSERT INTO system_environment VALUES ({}, NULL, 'Production', 'n', 'y');\n",
+        hex(Some(PRODUCTION))
+    ));
+    statements
+}
+
+/// A credential of `snmp_credential` as Icinga Web 2 writes it, in plain text.
+#[derive(Debug, Clone)]
+pub struct CredentialRow<'a> {
+    pub uuid: uuid::Uuid,
+    pub tenant: Option<uuid::Uuid>,
+    pub name: &'a str,
+    /// `1`, `2c`, or `3`.
+    pub version: &'a str,
+    /// The community of v1 and v2c, the user of v3.
+    pub security_name: &'a str,
+    pub level: &'a str,
+    /// The protocol and the passphrase of authentication.
+    pub auth: Option<(&'a str, &'a str)>,
+    /// The protocol and the passphrase of privacy.
+    pub privacy: Option<(&'a str, &'a str)>,
+}
+
+impl CredentialRow<'_> {
+    /// The statement that inserts the credential.
+    pub fn insert(&self) -> String {
+        let text = |t: Option<&str>| t.map_or_else(|| "NULL".to_owned(), |t| format!("'{t}'"));
+        format!(
+            "INSERT INTO snmp_credential (credential_uuid, credential_name, tenant_uuid, \
+             snmp_version, security_name, security_level, auth_protocol, auth_key, \
+             priv_protocol, priv_key) VALUES ({}, '{}', {}, '{}', '{}', '{}', {}, {}, {}, {});\n",
+            hex(Some(self.uuid)),
+            self.name,
+            hex(self.tenant),
+            self.version,
+            self.security_name,
+            self.level,
+            text(self.auth.map(|a| a.0)),
+            text(self.auth.map(|a| a.1)),
+            text(self.privacy.map(|p| p.0)),
+            text(self.privacy.map(|p| p.1)),
+        )
+    }
+}
+
+/// A target of `snmp_agent` as Icinga Web 2 writes it, in the environment Production.
+#[derive(Debug, Clone)]
+pub struct TargetRow {
+    pub uuid: uuid::Uuid,
+    pub tenant: Option<uuid::Uuid>,
+    pub node: uuid::Uuid,
+    pub credential: uuid::Uuid,
+    pub lifecycle: uuid::Uuid,
+    pub address: std::net::SocketAddr,
+}
+
+impl TargetRow {
+    /// The statement that inserts the target.
+    pub fn insert(&self) -> String {
+        let (family, ip) = match self.address.ip() {
+            std::net::IpAddr::V4(ip) => ("ipv4", ip.to_string()),
+            std::net::IpAddr::V6(ip) => ("ipv6", ip.to_string()),
+        };
+        format!(
+            "INSERT INTO snmp_agent (agent_uuid, tenant_uuid, credential_uuid, datanode_uuid, \
+             lifecycle_uuid, environment_uuid, ip_address, ip_protocol, snmp_port, label) \
+             VALUES ({}, {}, {}, {}, {}, {}, INET6_ATON('{ip}'), '{family}', {}, NULL);\n",
+            hex(Some(self.uuid)),
+            hex(self.tenant),
+            hex(Some(self.credential)),
+            hex(Some(self.node)),
+            hex(Some(self.lifecycle)),
+            hex(Some(PRODUCTION)),
+            self.address.port(),
+        )
+    }
+}
+
+/// The statements that insert the tenant `uuid` named `label`.
+pub fn tenant(uuid: uuid::Uuid, label: &str) -> String {
+    format!(
+        "INSERT INTO tenant VALUES ({}, '{label}');\n",
+        hex(Some(uuid))
+    )
+}
+
+/// The statement that inserts the node `uuid` named `label` of the tenant given, at the stream
+/// position `0-0`, as the PHP hub registers a node and an operator then gives it a tenant.
+pub fn node(uuid: uuid::Uuid, tenant: Option<uuid::Uuid>, label: &str) -> String {
+    format!(
+        "INSERT INTO datanode (uuid, tenant_uuid, label, db_stream_position) \
+         VALUES ({}, {}, '{label}', '0-0');\n",
+        hex(Some(uuid)),
+        hex(tenant)
+    )
+}

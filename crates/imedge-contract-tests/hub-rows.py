@@ -393,7 +393,8 @@ def assign_the_targets(socket):
 def configure_rust_hub_database(socket):
     """Gives the Rust hub's database what the operator keeps there and the module reads beside
     the inventory: the lifecycles, environments, and credentials of the PHP hub's database, and
-    the Rust node's two targets."""
+    the Rust node's two targets. The Rust hub writes none of these rows; it reads them to hand the
+    node its assignment, which the node leaves unapplied while it follows the PHP hub."""
     for table in ("system_lifecycle", "system_environment", "snmp_credential"):
         mariadb(socket, f"INSERT IGNORE INTO {RUST_DATABASE}.{table} SELECT * FROM imedge.{table}")
     mariadb(socket, f"REPLACE INTO {RUST_DATABASE}.snmp_agent SELECT * FROM imedge.snmp_agent "

@@ -546,60 +546,6 @@ async fn the_enrollment_runs_within_its_bounds() {
     assert_no_token(&log, &token);
 }
 
-/// The edge's program `imedge`, which the workspace builds beside `imedge-hub`. The hub's crate
-/// does not depend on the edge's, so cargo neither builds nor rebuilds it for this test; the test
-/// finds it by its place, and refuses it where it is missing or older than a source of the crates
-/// of its enrollment, naming `cargo build -p imedge-node`, which builds it.
-fn edge_program() -> std::path::PathBuf {
-    let program = std::path::Path::new(env!("CARGO_BIN_EXE_imedge-hub")).with_file_name("imedge");
-    let built = std::fs::metadata(&program)
-        .and_then(|m| m.modified())
-        .unwrap_or_else(|e| {
-            panic!(
-                "{}: {e}; build it first with `cargo build -p imedge-node`",
-                program.display()
-            )
-        });
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for name in [
-        "imedge-node",
-        "imedge-adapter-hub-link",
-        "imedge-adapter-pki",
-        "imedge-link",
-    ] {
-        if let Some(newer) = newer_than(&crates.join(name).join("src"), built) {
-            panic!(
-                "{} is older than {}; build it first with `cargo build -p imedge-node`",
-                program.display(),
-                newer.display()
-            );
-        }
-    }
-    program
-}
-
-/// A file under `directory` changed after `time`, if any.
-fn newer_than(
-    directory: &std::path::Path,
-    time: std::time::SystemTime,
-) -> Option<std::path::PathBuf> {
-    for entry in std::fs::read_dir(directory).ok()?.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(newer) = newer_than(&path, time) {
-                return Some(newer);
-            }
-        } else if entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|modified| modified > time)
-        {
-            return Some(path);
-        }
-    }
-    None
-}
-
 /// A configuration of a new edge node `node` named `name` in `dir`, without `[hub-link]`.
 fn edge_config(dir: &std::path::Path, node: Uuid, name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(dir).unwrap();
@@ -621,7 +567,7 @@ fn enroll_program(
     token: &Token,
 ) -> (bool, String) {
     use std::io::Write as _;
-    let mut child = std::process::Command::new(edge_program())
+    let mut child = std::process::Command::new(common::edge_program())
         .args(["enroll", "--address", address, "--pki"])
         .arg(pki)
         .arg("--config")
@@ -740,4 +686,36 @@ async fn the_edges_program_enrolls_at_the_hubs_program_and_repeats_a_lost_run() 
     assert_eq!(known, (Some(None), Some(None)), "{log}");
     assert_no_token(&log, &token);
     assert_no_token(&log, &second);
+}
+
+// The review of ticket 18 of the hub: the refusal of a stale edge program looks at every crate of
+// the workspace the program is built from, found from the manifests, and at no crate it is not.
+#[test]
+fn the_edge_program_is_checked_against_every_crate_it_is_built_from() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let found = common::edge_crates(&crates);
+    for name in [
+        "imedge-node",
+        "imedge-domain",
+        "imedge-app",
+        "imedge-adapter-pki",
+        "imedge-adapter-hub-link",
+        "imedge-link",
+        "imedge-adapter-tcp",
+        "imedge-adapter-icmp",
+        "imedge-adapter-rrd",
+        "imedge-adapter-compat",
+        "imedge-adapter-systemd",
+        "imedge-adapter-snmp",
+        "imedge-adapter-store",
+    ] {
+        assert!(found.iter().any(|f| f == name), "{name}: {found:?}");
+    }
+    for name in [
+        "imedge-hub",
+        "imedge-adapter-php-mysql",
+        "imedge-adapter-sqlite",
+    ] {
+        assert!(!found.iter().any(|f| f == name), "{name}: {found:?}");
+    }
 }

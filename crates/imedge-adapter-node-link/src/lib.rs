@@ -24,7 +24,9 @@
 //!
 //! Over each link whose node takes assignments, the hub sends the node its whole assignment from
 //! the distribution of the application crate (§8): after the hello, and again whenever a change
-//! passes the point of the distribution and the node's assignment differs from the one sent last.
+//! passes the point of the distribution, or a periodic comparison asks, and the node's assignment
+//! differs from the one sent last by more than the health of its targets. The links read the
+//! assignments at most [`ASSIGNMENT_READS_AT_ONCE`] at once.
 //! Each assignment carries a new generation, and each secret in it is sealed to the node under
 //! the sealing key of its hello, with the node UUID in the info and the credential UUID, the
 //! generation, and the field in the associated data. A target or a candidate withheld for its
@@ -252,6 +254,7 @@ pub async fn serve(
     distribution.subscribe(Box::new(move || {
         changed.send_modify(|n| *n = n.wrapping_add(1));
     }));
+    let reads = Arc::new(Semaphore::new(ASSIGNMENT_READS_AT_ONCE));
     let mut tls = (*settings.server).clone();
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let tls = Arc::new(tls);
@@ -296,9 +299,14 @@ pub async fn serve(
             inventory.clone(),
             ingest.clone(),
         );
+        // The link starts from the changes seen so far: its first assignment reads the store
+        // after them, so a change before it would only make the link read the store twice.
+        let mut seen = changes.clone();
+        seen.borrow_and_update();
         let configuration = Configuration {
             distribution: distribution.clone(),
-            changes: changes.clone(),
+            changes: seen,
+            reads: reads.clone(),
         };
         let traps = traps.clone();
         let links = links.clone();
@@ -375,7 +383,14 @@ type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
 struct Configuration {
     distribution: Arc<Distribution>,
     changes: watch::Receiver<u64>,
+    /// The reads of the assignments of every link, at most [`ASSIGNMENT_READS_AT_ONCE`] at once.
+    reads: Arc<Semaphore>,
 }
+
+/// The most reads of an assignment from the configuration source that the links of the hub run at
+/// once: a change, or a periodic comparison, wakes every link at the same moment, and the reads
+/// share the store's connections with the ingest of the change streams.
+pub const ASSIGNMENT_READS_AT_ONCE: usize = 2;
 
 /// The public half of the sealing key of a hello, where the node takes assignments.
 type Sealing = Option<Vec<u8>>;
@@ -693,11 +708,14 @@ async fn following(
     let mut sent_last: Option<Assignment> = None;
     let mut generation = imedge_app::clock::now_ms();
     // The objects withheld from the node that the link logged last.
-    let told = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::new(Mutex::new(Told::default()));
     let assign = |last: Option<Assignment>, generation: u64| -> Option<Assigning> {
         let public = sealing.clone()?;
         Some(Box::pin(assignment(
-            configuration.distribution.clone(),
+            (
+                configuration.distribution.clone(),
+                configuration.reads.clone(),
+            ),
             node.clone(),
             public,
             last,
@@ -960,41 +978,55 @@ fn log_taken(node: &NodeIdentity, taken: &imedge_link::v1::AssignmentTaken) {
     }
 }
 
-/// The assignment of `node` from `distribution`, with the generation `generation` and each secret
-/// sealed to the public half `public` of the sealing key of its hello, as the frame that carries
-/// it; none where it equals `last`, the one the link sent last, or the hub cannot make it, which
-/// is logged. Each object withheld for its tenant is logged with its UUID and the reason, where
-/// the withheld objects differ from those `told` holds, the ones the link logged last: every
-/// write recomputes the assignment of every link, and the log tells each change once.
+/// The assignment of `node` from `distribution`, read while a permit of `reads` is held, with the
+/// generation `generation` and each secret sealed to the public half `public` of the sealing key
+/// of its hello, as the frame that carries it; none where it hands the node what `last`, the one
+/// the link sent last, handed it, health apart, or the hub cannot make it. Each object withheld
+/// for its tenant is logged with its UUID and the reason, where the withheld objects differ from
+/// those `told` holds, the ones the link logged last; so is why the hub cannot make the
+/// assignment, where it differs from the reason logged last, and that it can again: every write
+/// and every periodic comparison recomputes the assignment of every link, and the log tells each
+/// change once.
 async fn assignment(
-    distribution: Arc<Distribution>,
+    (distribution, reads): (Arc<Distribution>, Arc<Semaphore>),
     node: NodeIdentity,
     public: Vec<u8>,
     last: Option<Assignment>,
-    told: Arc<Mutex<Vec<Withheld>>>,
+    told: Arc<Mutex<Told>>,
     generation: u64,
 ) -> Option<(Assignment, Message)> {
     let uuid = node.uuid;
-    let made = tokio::task::spawn_blocking(move || distribution.assignment(uuid))
+    let made = match reads.acquire_owned().await {
+        Ok(permit) => tokio::task::spawn_blocking(move || {
+            let made = distribution.assignment(uuid);
+            drop(permit);
+            made
+        })
         .await
-        .unwrap_or_else(|e| Err(io::Error::other(e.to_string())));
-    let (assignment, withheld) = match made {
-        Ok(Some(made)) => made,
-        Ok(None) => {
-            eprintln!(
-                "<4>imedge-hub: the central inventory does not know the node {} ({}); it gets no \
-                 assignment",
-                node.name, node.uuid
-            );
-            return None;
-        }
-        Err(e) => {
-            eprintln!(
-                "<3>imedge-hub: the assignment of the node {} ({}): {e}",
-                node.name, node.uuid
-            );
-            return None;
-        }
+        .unwrap_or_else(|e| Err(io::Error::other(e.to_string()))),
+        Err(e) => Err(io::Error::other(e.to_string())),
+    };
+    let trouble = match &made {
+        Ok(Some(_)) => None,
+        Ok(None) => Some(format!(
+            "<4>imedge-hub: the central inventory does not know the node {} ({}); it gets no \
+             assignment",
+            node.name, node.uuid
+        )),
+        Err(e) => Some(format!(
+            "<3>imedge-hub: the assignment of the node {} ({}): {e}",
+            node.name, node.uuid
+        )),
+    };
+    let again = format!(
+        "<5>imedge-hub: makes the assignment of the node {} ({}) again",
+        node.name, node.uuid
+    );
+    if let Some(line) = troubled(&told, trouble, again) {
+        eprintln!("{line}");
+    }
+    let Ok(Some((assignment, withheld))) = made else {
+        return None;
     };
     for w in &untold(&told, withheld) {
         eprintln!(
@@ -1002,7 +1034,7 @@ async fn assignment(
             w.kind, w.id, node.name, node.uuid, w.reason
         );
     }
-    if last.as_ref() == Some(&assignment) {
+    if last.is_some_and(|last| last.same_but_health(&assignment)) {
         return None;
     }
     match sealed(&assignment, uuid, &public, generation) {
@@ -1027,14 +1059,35 @@ async fn assignment(
     }
 }
 
+/// What a link logged last of the assignment of its node: the objects withheld from it, and why
+/// the hub could not make it, if it could not.
+#[derive(Default)]
+struct Told {
+    withheld: Vec<Withheld>,
+    trouble: Option<String>,
+}
+
+/// The line to log of `trouble`, why the hub cannot make the assignment now, none where it can:
+/// the line itself where it differs from the one `told` holds, `again` where the hub could not
+/// make it before, and none where nothing changed, so that a failing store or a node the store
+/// does not know is logged once, not on every comparison.
+fn troubled(told: &Mutex<Told>, trouble: Option<String>, again: String) -> Option<String> {
+    let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+    if told.trouble == trouble {
+        return None;
+    }
+    let before = std::mem::replace(&mut told.trouble, trouble.clone());
+    trouble.or_else(|| before.map(|_| again))
+}
+
 /// The objects of `withheld` to log: all of them where they differ from those `told` holds,
 /// which they replace, and none where they are the same.
-fn untold(told: &Mutex<Vec<Withheld>>, withheld: Vec<Withheld>) -> Vec<Withheld> {
+fn untold(told: &Mutex<Told>, withheld: Vec<Withheld>) -> Vec<Withheld> {
     let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
-    if *told == withheld {
+    if told.withheld == withheld {
         return Vec::new();
     }
-    told.clone_from(&withheld);
+    told.withheld.clone_from(&withheld);
     withheld
 }
 
@@ -1604,7 +1657,7 @@ mod tests {
     // Verifies: API-hub-node-protocol
     #[test]
     fn withheld_objects_are_logged_once_per_change() {
-        let told = Mutex::new(Vec::new());
+        let told = Mutex::new(Told::default());
         let withheld = |n: u128| Withheld {
             kind: "target",
             id: Uuid::from_u128(n),
@@ -1619,6 +1672,24 @@ mod tests {
         );
         assert!(untold(&told, Vec::new()).is_empty());
         assert_eq!(untold(&told, vec![withheld(1)]), [withheld(1)]);
+    }
+
+    // The review of ticket 18 of the hub: why the hub cannot make a node's assignment, such as a
+    // store that fails or does not know the node, is logged when it changes, not on every
+    // comparison, and once that the hub can make it again.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn a_trouble_of_the_assignment_is_logged_once_per_change() {
+        let told = Mutex::new(Told::default());
+        let again = || "again".to_owned();
+        assert_eq!(troubled(&told, None, again()), None);
+        let down = || Some("the store is down".to_owned());
+        assert_eq!(troubled(&told, down(), again()), down());
+        assert_eq!(troubled(&told, down(), again()), None);
+        let unknown = || Some("the store does not know the node".to_owned());
+        assert_eq!(troubled(&told, unknown(), again()), unknown());
+        assert!(troubled(&told, None, again()).unwrap().contains("again"));
+        assert_eq!(troubled(&told, None, again()), None);
     }
 
     // The review of ticket 03 of the hub: one host may not hold every handshake of the listener.

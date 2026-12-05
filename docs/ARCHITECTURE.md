@@ -274,7 +274,8 @@ golden path and the test pattern an agent copies from are named here.
   and the credentials they and the candidates use, and withholds, with the reason, a target or a
   candidate whose tenant or whose credential's tenant is not the node's; `Distribution`, the hub's
   `DistributionPoint`, which logs each change by kind and identifier and tells the links that
-  subscribed; and, on the edge node, `apply`, which hands a received assignment to
+  subscribed, and whose `compare` tells them alike where others write the store without telling
+  the hub; and, on the edge node, `apply`, which hands a received assignment to
   `KnownTargets`, the use case of the targets that the PHP-hub adapter feeds as well.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
@@ -736,9 +737,12 @@ golden path and the test pattern an agent copies from are named here.
   each answer to `Ingest` and asks again from the position it returns. An entry it cannot decode,
   or the node's answer `Gone`, stops the node's stream with the error. Where the node's hello names
   the assignment among its kinds, the link sends the node its assignment from `Distribution` after
-  the welcome, and again after a change passed the point where the assignment differs from the one
-  sent last, with a new generation and each secret sealed to the key of the hello; it logs each
-  object withheld with its UUID and reason, and each acknowledgement. The assignment names the
+  the welcome, and again after a change passed the point or a periodic comparison asked, where the
+  assignment differs from the one sent last by more than the health of its targets, which the node
+  takes only as a seed; each with a new generation and each secret sealed to the key of the hello.
+  The links read assignments at most `ASSIGNMENT_READS_AT_ONCE` (2) at once. It logs each object
+  withheld with its UUID and reason, why it cannot make the assignment and that it can again, each
+  once per change, and each acknowledgement. The assignment names the
   node's tenant. `Links` (`calls.rs`) holds the links that are up by node and implements
   `NodeCalls`: a call goes to its node's link, which sends it with its origin and what is left of
   its deadline of 30 seconds (`CALL_DEADLINE`), counted from the caller's question, and drops a
@@ -1108,7 +1112,13 @@ golden path and the test pattern an agent copies from are named here.
   schema keeps no node of a row; the port's read by node is refused. `open` refuses a server that
   may lose a commit, naming each setting with its value and the value it needs, or the setting it
   could not read: `innodb_flush_log_at_trx_commit` other than 1, or `sync_binlog` other than 1 with
-  the binary log on. So far it hands out no configuration (ticket 18 of the hub plan).
+  the binary log on. `configuration.rs` is its `ConfigurationSource`: in one transaction, a
+  node's tenant from `datanode`, its targets of `snmp_agent` with what their lifecycle enables and
+  their health of `snmp_target_health`, its discovery candidates, and the credentials they name,
+  the community or the user from `security_name` and the tenant from the column of migration 15
+  by name; it reads the plain-text secrets of a credential of the node's tenant alone, so no
+  secret of another tenant passes through the hub's memory. `tests/configuration.rs` holds it and
+  the selection to the tenant rules at versions 14 and 15.
   `src/testing.rs`, under the feature `testing`, starts a MariaDB server of a test of its own on a
   Unix socket in a temporary directory, through `setpriv --pdeathsig KILL` where installed, with
   server options of the test where it asks, stops the servers that dead test processes left behind,
@@ -1248,7 +1258,12 @@ golden path and the test pattern an agent copies from are named here.
   through `imedge-adapter-php-mysql` instead
   ([DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md)): with the admin
   socket and the hub link, whose change streams the ingest writes into the PHP hub's tables
-  (`tests/mysql_streams.rs` against a MariaDB server of a test), but without the REST interface
+  (`tests/mysql_streams.rs` against a MariaDB server of a test), and whose assignments come from
+  the database through the adapter's `ConfigurationSource`; since Icinga Web 2 writes the database
+  without telling the hub, a thread of `composition.rs` has the distribution compare each linked
+  node's assignment with it every `compare_interval` seconds of `[store.mysql]`, 30 by default,
+  1 to 86,400 (`tests/mysql_configuration.rs` with nodes of the test and two edge nodes as
+  processes of the edge's program, which poll an snmpsim agent), but without the REST interface
   ([API-versioned-rest-management §26](adr/API-versioned-rest-management.md)), the Icinga ingest,
   and the forwarding of traps, whose sections the configuration refuses there, as it refuses a
   `port` or `ca` its way to the server leaves unused; a hub whose name another node holds in the

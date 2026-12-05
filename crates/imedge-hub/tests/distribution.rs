@@ -12,23 +12,16 @@ use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{HUB, Hub, peer, tls, within};
-use futures_util::{SinkExt as _, StreamExt as _};
+use common::assigned::{opened, raw, uuids};
+use common::{Hub, peer, within};
 use imedge_adapter_hub_link::keep_linked;
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::Identities;
 use imedge_app::ports::InventoryRepository;
 use imedge_app::targets::KnownTargets;
 use imedge_domain::NodeIdentity;
-use imedge_link::v1::frame::Message;
-use imedge_link::v1::{Assignment, AssignmentTaken, Changes, Hello};
-use imedge_link::{ALPN, KINDS, SealingKey, codec, decode, encode};
-use rustls::pki_types::ServerName;
+use imedge_link::v1::Assignment;
 use serde_json::{Value as Json, json};
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
-use tokio_rustls::client::TlsStream;
-use tokio_util::codec::{Framed, LengthDelimitedCodec};
 use uuid::Uuid;
 
 const EDGE_A: Uuid = Uuid::from_u128(0xe1a0_e1a0_e1a0_4e1a_8e1a_e1a0_e1a0_e1a0);
@@ -238,128 +231,6 @@ fn made(hub: &Hub, address: &str) -> Made {
         default_target,
         default_credential,
     }
-}
-
-type Raw = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
-
-/// A node of the test that links to `hub` as `node` and says that it takes assignments, with a
-/// sealing key of its own; the link once the hub welcomed it.
-async fn raw(hub: &Hub, node: Uuid, name: &str) -> (Node, SealingKey) {
-    let mut client = (*tls(&peer(&hub.ca, node), &[&hub.ca]).client).clone();
-    client.alpn_protocols = vec![ALPN.to_vec()];
-    let tcp = TcpStream::connect(&hub.address).await.unwrap();
-    let stream = TlsConnector::from(Arc::new(client))
-        .connect(ServerName::try_from(HUB.to_string()).unwrap(), tcp)
-        .await
-        .unwrap();
-    let mut link = Framed::new(stream, codec());
-    let sealing = SealingKey::generate();
-    link.send(encode(Message::Hello(Hello {
-        versions: vec![1],
-        node: node.as_bytes().to_vec(),
-        name: name.into(),
-        program_version: "0.1.0".into(),
-        sealing_key: sealing.public().to_vec(),
-        kinds: KINDS.to_vec(),
-    })))
-    .await
-    .unwrap();
-    let payload = within(link.next()).await.unwrap().unwrap();
-    assert!(matches!(
-        decode(&payload).unwrap(),
-        Some(Message::Welcome(_))
-    ));
-    (Node { link, read: None }, sealing)
-}
-
-/// A node of the test on its link: the read of its change stream the hub holds, if one came.
-struct Node {
-    link: Raw,
-    read: Option<u64>,
-}
-
-impl Node {
-    /// The next assignment, past pings and reads, with the bytes of its frame.
-    async fn assignment(&mut self) -> (Vec<u8>, Assignment) {
-        loop {
-            let payload = within(self.link.next()).await.unwrap().unwrap();
-            match decode(&payload).unwrap() {
-                Some(Message::Assignment(assignment)) => return (payload.to_vec(), assignment),
-                Some(Message::ReadChanges(read)) => self.read = Some(read.id),
-                _ => {}
-            }
-        }
-    }
-
-    /// Sends the acknowledgement of the generation `generation` as applied, and no more.
-    async fn taken(&mut self, generation: u64) {
-        let taken = Message::AssignmentTaken(AssignmentTaken {
-            generation,
-            applied: true,
-            reason: String::new(),
-        });
-        self.link.send(encode(taken)).await.unwrap();
-    }
-
-    /// Acknowledges the generation `generation` as applied, and returns once the hub took the
-    /// acknowledgement: the node answers the hub's read after it, and the hub reads again only
-    /// once it handled every frame before that answer.
-    async fn acknowledge(&mut self, generation: u64) {
-        self.taken(generation).await;
-        let id = loop {
-            if let Some(id) = self.read.take() {
-                break id;
-            }
-            let payload = within(self.link.next()).await.unwrap().unwrap();
-            if let Some(Message::ReadChanges(read)) = decode(&payload).unwrap() {
-                self.read = Some(read.id);
-            }
-        };
-        let answer = Message::Changes(Changes {
-            id,
-            entries: Vec::new(),
-            gone: None,
-        });
-        self.link.send(encode(answer)).await.unwrap();
-        loop {
-            let payload = within(self.link.next()).await.unwrap().unwrap();
-            if let Some(Message::ReadChanges(read)) = decode(&payload).unwrap() {
-                self.read = Some(read.id);
-                return;
-            }
-        }
-    }
-}
-
-fn uuids(list: impl Iterator<Item = Vec<u8>>) -> Vec<Uuid> {
-    list.map(|b| Uuid::from_slice(&b).unwrap()).collect()
-}
-
-/// The secrets of `assignment`, opened with `key` as the node `node` opens them.
-fn opened(assignment: &Assignment, key: &SealingKey, node: Uuid) -> Vec<String> {
-    let mut secrets = Vec::new();
-    for c in &assignment.credentials {
-        let id = Uuid::from_slice(&c.credential).unwrap();
-        for (field, sealed) in [
-            ("community", &c.community),
-            ("auth-key", &c.auth_key),
-            ("priv-key", &c.priv_key),
-        ] {
-            if let Some(sealed) = sealed {
-                let plain = key
-                    .open(
-                        node.as_bytes(),
-                        id.as_bytes(),
-                        assignment.generation,
-                        field,
-                        sealed,
-                    )
-                    .unwrap();
-                secrets.push(String::from_utf8(plain.to_vec()).unwrap());
-            }
-        }
-    }
-    secrets
 }
 
 fn holds_a_secret(bytes: &[u8]) -> Option<&'static str> {

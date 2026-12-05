@@ -14,8 +14,9 @@
 //! that does not keep a commit durable, since the hub acknowledges a position to an edge node
 //! once its batch commits (API-hub-node-protocol §7).
 //!
-//! It refuses the configuration of the nodes, which a further ticket of the MySQL mode builds,
-//! with an error of the kind `Unsupported`.
+//! It reads the configuration of each edge node from the tables Icinga Web 2 writes
+//! (`configuration`): its targets, discovery candidates, and the credentials they name, with
+//! their tenants, for the distribution of the application crate to select from.
 //!
 //! The pool of `sqlx` runs on a runtime of the adapter's own, behind the blocking port
 //! [`InventoryRepository`]. An error names the database and where it is reached, never its
@@ -26,6 +27,7 @@
 //! of instances with its refresh, its stop, and the removal of stopped and stale records
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod configuration;
 mod lock;
 mod streams;
 #[cfg(feature = "testing")]
@@ -480,13 +482,6 @@ fn uuid_of(row: &sqlx::mysql::MySqlRow, index: usize) -> Result<Uuid, sqlx::Erro
     Uuid::from_slice(&bytes).map_err(|e| sqlx::Error::Decode(Box::new(e)))
 }
 
-fn unsupported(what: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!("the MySQL mode does not {what} yet"),
-    )
-}
-
 impl InventoryRepository for MysqlInventory {
     /// Records the node, the hub itself, as the PHP hub registers a node: at the stream position
     /// `0-0` where its UUID is new, and never renamed where it is known. Fails where another node
@@ -622,9 +617,15 @@ impl InventoryRepository for MysqlInventory {
 }
 
 impl ConfigurationSource for MysqlInventory {
+    /// What the node `node` may receive, from the tables Icinga Web 2 writes, read in one
+    /// transaction (`configuration`); the error names the database, never a secret.
     fn configuration(&self, node: Uuid) -> io::Result<Option<NodeConfiguration>> {
-        let _ = node;
-        Err(unsupported("hand the edge nodes their configuration"))
+        self.runtime
+            .block_on(async {
+                let mut connection = self.pool.acquire().await?;
+                configuration::configuration(&mut connection, node).await
+            })
+            .map_err(|e| self.failed(e))
     }
 }
 

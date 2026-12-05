@@ -56,6 +56,18 @@ pub struct StoreSection {
     pub mysql: Option<MysqlSection>,
 }
 
+impl StoreSection {
+    /// The period of the comparison of each linked node's assignment with the store, in MySQL
+    /// mode, whose database others write without telling the hub; none in SQLite mode, where
+    /// each write passes the point of the distribution.
+    pub fn comparison(&self) -> Option<std::time::Duration> {
+        match self.backend {
+            Backend::Sqlite => None,
+            Backend::Mysql => self.mysql.as_ref().map(MysqlSection::compare_every),
+        }
+    }
+}
+
 /// The store of the central inventory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,12 +111,36 @@ pub struct MysqlSection {
     /// none.
     #[serde(default)]
     pub ca: Option<PathBuf>,
+    /// Seconds between two comparisons of what each linked edge node holds with what the
+    /// database assigns it, since Icinga Web 2 writes the database without telling the hub; a
+    /// node whose assignment changed receives it within this period. At least 1, at most
+    /// [`COMPARE_INTERVAL_AT_MOST`].
+    #[serde(default = "default_compare_interval")]
+    pub compare_interval: u64,
+}
+
+/// The seconds between two comparisons where the section names none: a change Icinga Web 2
+/// writes reaches its node within half a minute, and the hub reads each linked node's
+/// configuration twice a minute.
+pub const COMPARE_INTERVAL: u64 = 30;
+
+/// The longest period of the comparison, a day, so that the time of the next comparison cannot
+/// overflow.
+pub const COMPARE_INTERVAL_AT_MOST: u64 = 86_400;
+
+fn default_compare_interval() -> u64 {
+    COMPARE_INTERVAL
 }
 
 /// The port of MySQL where the section names none.
 pub const MYSQL_PORT: u16 = 3306;
 
 impl MysqlSection {
+    /// The period of the comparison of each linked node's assignment with the database.
+    pub fn compare_every(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.compare_interval)
+    }
+
     /// The server's port over TCP.
     pub fn port(&self) -> u16 {
         self.port.unwrap_or(MYSQL_PORT)
@@ -424,6 +460,11 @@ pub enum ConfigError {
     #[error("{path}: [store.mysql] names the server by socket or by host, one of the two")]
     MysqlWhere { path: PathBuf },
     #[error(
+        "{path}: [store.mysql] compare_interval is {seconds}; it must be at least 1 second and at \
+         most {COMPARE_INTERVAL_AT_MOST} seconds, a day"
+    )]
+    MysqlCompareInterval { path: PathBuf, seconds: u64 },
+    #[error(
         "{path}: [store.mysql] {setting} is set, but {reason}, which takes none; remove {setting}"
     )]
     MysqlIgnored {
@@ -461,6 +502,12 @@ impl StoreSection {
                 };
                 if mysql.socket.is_some() == mysql.host.is_some() {
                     return Err(ConfigError::MysqlWhere { path });
+                }
+                if !(1..=COMPARE_INTERVAL_AT_MOST).contains(&mysql.compare_interval) {
+                    return Err(ConfigError::MysqlCompareInterval {
+                        path,
+                        seconds: mysql.compare_interval,
+                    });
                 }
                 let ignored = |setting, reason| ConfigError::MysqlIgnored {
                     path: path.clone(),
@@ -859,9 +906,11 @@ role = "ROLE"
     }
 
     // With the feature, the setting MySQL needs its section, which names the server by socket or
-    // by host; it refuses the REST interface (API-versioned-rest-management §26) and the Icinga
-    // ingest beside it.
+    // by host, and compares the assignments every 30 seconds unless it names another period of 1
+    // second to a day; it refuses the REST interface (API-versioned-rest-management §26) and the
+    // Icinga ingest beside it.
     // Verifies: DAT-hub-optionally-on-php-mysql, API-versioned-rest-management
+    // Verifies: API-hub-node-protocol
     #[cfg(feature = "mysql")]
     #[test]
     fn the_setting_mysql_needs_its_section_and_takes_no_rest() {
@@ -869,6 +918,24 @@ role = "ROLE"
         assert_eq!(config.store.backend, Backend::Mysql);
         let mysql = config.store.mysql.unwrap();
         assert_eq!(mysql.port(), 3306);
+        assert_eq!(mysql.compare_every(), std::time::Duration::from_secs(30));
+        let every = store(&format!("{MYSQL}compare_interval = 2\n")).unwrap();
+        assert_eq!(every.store.mysql.unwrap().compare_interval, 2);
+        for refused in [0, COMPARE_INTERVAL_AT_MOST + 1, u64::from(u32::MAX)] {
+            let refused = store(&format!("{MYSQL}compare_interval = {refused}\n")).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::MysqlCompareInterval { .. }),
+                "{refused:?}"
+            );
+        }
+        let longest = store(&format!(
+            "{MYSQL}compare_interval = {COMPARE_INTERVAL_AT_MOST}\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            longest.store.mysql.unwrap().compare_interval,
+            COMPARE_INTERVAL_AT_MOST
+        );
         assert!(!mysql.plain_tcp(), "a socket is no TCP");
         let bare = "[store]\nbackend = \"mysql\"\n";
         assert!(matches!(
@@ -954,6 +1021,7 @@ role = "ROLE"
             user: "imedge".into(),
             password_file: None,
             ca: None,
+            compare_interval: COMPARE_INTERVAL,
         };
         for loopback in [
             "127.0.0.1",

@@ -8,7 +8,8 @@
 //! the node, the target, the candidate, and the credential must match; a target or a candidate
 //! that fails it is withheld with its reason. An object without a tenant is the default tenant's.
 //! [`Distribution`] is the point every committed write of such an object passes; it tells the
-//! links that subscribed, which send each node its assignment again where it changed.
+//! links that subscribed, which send each node its assignment again where it changed. Where others
+//! write the store without telling the hub, a periodic comparison tells the links alike.
 //!
 //! On the edge node, [`apply`] hands a received assignment to the use case of the targets, the
 //! same one the PHP-hub adapter feeds, in place of the targets and credentials the node held. The
@@ -125,6 +126,23 @@ pub struct Assignment {
     pub tenant: Option<Uuid>,
     pub targets: Vec<AssignedTarget>,
     pub credentials: Vec<Credential>,
+}
+
+impl Assignment {
+    /// Whether `other` hands the node the same targets and credentials, whatever health it sends
+    /// with each target. The node takes a target's health from the hub only as the seed of a
+    /// target whose health it does not know yet (`Inventory::check_health_seeded`), and the hub
+    /// learns the health from the node's own change stream, so a change of health alone gives
+    /// the node nothing to apply.
+    pub fn same_but_health(&self, other: &Assignment) -> bool {
+        self.tenant == other.tenant
+            && self.credentials == other.credentials
+            && self.targets.len() == other.targets.len()
+            && self.targets.iter().zip(&other.targets).all(|(a, b)| {
+                (a.uuid, a.address, a.port, a.credential)
+                    == (b.uuid, b.address, b.port, b.credential)
+            })
+    }
 }
 
 /// An object the selection withheld from a node, and why; the reason names no secret.
@@ -261,6 +279,17 @@ impl Distribution {
     /// Calls `listener` after every change that passes the point, such as to wake the links.
     pub fn subscribe(&self, listener: Listener) {
         lock(&self.listeners).push(listener);
+    }
+
+    /// Tells every listener to make the assignment of each node again from the source, though no
+    /// change passed the point: the periodic comparison of a store that others write without
+    /// telling the hub, as Icinga Web 2 writes the PHP hub's database. A link sends a node only an
+    /// assignment that differs from the one it sent last, so a comparison that finds no change
+    /// sends nothing.
+    pub fn compare(&self) {
+        for listener in lock(&self.listeners).iter() {
+            listener();
+        }
     }
 
     /// The assignment of the node `node` and the objects withheld from it; none where the hub
@@ -544,6 +573,55 @@ mod tests {
             assert!(!w.reason.contains("community"), "{}", w.reason);
         }
         assert!(!format!("{assignment:?}").contains("community-1"));
+    }
+
+    // A change of a target's health alone leaves the assignment the same, so the hub sends no
+    // new generation for it; any other change of a target makes it another.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn an_assignment_differs_by_its_targets_and_credentials_not_by_health() {
+        let base = Assignment {
+            tenant: None,
+            targets: vec![assigned(1, 1, "192.0.2.1")],
+            credentials: vec![credential(1, None).credential],
+        };
+        let mut flipped = base.clone();
+        flipped.targets[0].health = Health::Failing;
+        assert!(base.same_but_health(&flipped));
+        let mut moved = base.clone();
+        moved.targets[0].port = 1161;
+        assert!(!base.same_but_health(&moved));
+        let mut more = base.clone();
+        more.targets.push(assigned(2, 1, "192.0.2.2"));
+        assert!(!base.same_but_health(&more));
+        let mut other = base.clone();
+        other.credentials[0].community = Some(Secret::new("another-community"));
+        assert!(!base.same_but_health(&other));
+    }
+
+    struct NoSource;
+
+    impl ConfigurationSource for NoSource {
+        fn configuration(&self, _: Uuid) -> io::Result<Option<NodeConfiguration>> {
+            Ok(None)
+        }
+    }
+
+    // The periodic comparison wakes every link as a change that passes the point does, so that
+    // each makes its node's assignment again from the source.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn a_comparison_wakes_every_listener() {
+        let distribution = Distribution::new(Arc::new(NoSource));
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for _ in 0..2 {
+            let woken = woken.clone();
+            distribution.subscribe(Box::new(move || {
+                woken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }));
+        }
+        distribution.compare();
+        assert_eq!(woken.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
 
     /// A state store that refuses to forget a target, as a failing store does.

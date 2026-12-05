@@ -3,6 +3,7 @@
 //! stream that holds no entry.
 #![allow(dead_code, reason = "each test uses a part")]
 
+pub mod assigned;
 pub mod streams;
 
 use std::ops::{Deref, DerefMut};
@@ -488,4 +489,98 @@ pub fn restore_key(from: &Path, to: &Path) {
         keys.join(imedge_adapter_sqlite::KEY_FILE),
     )
     .unwrap();
+}
+
+/// The edge's program `imedge`, which the workspace builds beside `imedge-hub`. The hub's crate
+/// does not depend on the edge's, so cargo neither builds nor rebuilds it for a test; the test
+/// finds it by its place, and refuses it where it is missing or older than a file it is built
+/// from: the workspace's `Cargo.toml` and `Cargo.lock`, and the sources, manifest, and build
+/// script of `imedge-node` and of each crate of the workspace it depends on
+/// ([`edge_crates`]), naming `cargo build -p imedge-node`, which builds it.
+pub fn edge_program() -> std::path::PathBuf {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_imedge-hub")).with_file_name("imedge");
+    let built = std::fs::metadata(&program)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|e| {
+            panic!(
+                "{}: {e}; build it first with `cargo build -p imedge-node`",
+                program.display()
+            )
+        });
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let workspace = crates.join("..");
+    let mut sources = vec![workspace.join("Cargo.toml"), workspace.join("Cargo.lock")];
+    for name in edge_crates(&crates) {
+        let dir = crates.join(&name);
+        sources.extend([
+            dir.join("src"),
+            dir.join("Cargo.toml"),
+            dir.join("build.rs"),
+        ]);
+    }
+    for source in sources {
+        if let Some(newer) = newer_than(&source, built) {
+            panic!(
+                "{} is older than {}; build it first with `cargo build -p imedge-node`",
+                program.display(),
+                newer.display()
+            );
+        }
+    }
+    program
+}
+
+/// `imedge-node` and every crate of the workspace under `crates` it depends on, directly or not,
+/// by its manifests: each line of a section of dependencies, but not of dev-dependencies, that
+/// names a crate whose directory lies under `crates`.
+pub fn edge_crates(crates: &Path) -> Vec<String> {
+    let mut found = vec!["imedge-node".to_owned()];
+    let mut next = 0;
+    while let Some(name) = found.get(next).cloned() {
+        next += 1;
+        let manifest = std::fs::read_to_string(crates.join(&name).join("Cargo.toml")).unwrap();
+        let mut in_dependencies = false;
+        for line in manifest.lines().map(str::trim) {
+            if line.starts_with('[') {
+                in_dependencies = line.ends_with("dependencies]") && !line.contains("dev-");
+                continue;
+            }
+            let dependency = line
+                .split(|c: char| c == '.' || c == '=' || c.is_whitespace())
+                .next()
+                .unwrap_or_default();
+            if in_dependencies
+                && !dependency.is_empty()
+                && crates.join(dependency).join("Cargo.toml").is_file()
+                && !found.iter().any(|f| f == dependency)
+            {
+                found.push(dependency.to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// The file `path`, or a file under the directory `path`, changed after `time`, if any; none
+/// where nothing is at `path`.
+fn newer_than(path: &std::path::Path, time: std::time::SystemTime) -> Option<std::path::PathBuf> {
+    if path.is_file() {
+        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+        return (modified > time).then(|| path.to_owned());
+    }
+    for entry in std::fs::read_dir(path).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(newer) = newer_than(&path, time) {
+                return Some(newer);
+            }
+        } else if entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|modified| modified > time)
+        {
+            return Some(path);
+        }
+    }
+    None
 }
