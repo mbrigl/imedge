@@ -9,3 +9,5 @@ pub mod composition;
 pub mod config;
 pub mod hub_link;
 pub mod icinga;
+#[cfg(feature = "mysql")]
+mod mysql;

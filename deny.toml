@@ -56,6 +56,7 @@ deny = [
   { name = "zstd-sys", reason = "compiles or links C besides ring (SEC-no-system-libraries)" },
   { name = "snmptools", reason = "links net-snmp (SEC-no-system-libraries)" },
   { name = "rrd", reason = "links librrd (SEC-no-system-libraries)" },
+  { name = "mysqlclient-sys", reason = "links libmysqlclient (SEC-no-system-libraries)" },
 ]
 
 # vendor/async-snmp, the patched copy of async-snmp that [patch.crates-io] builds, is a path and

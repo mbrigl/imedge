@@ -759,7 +759,7 @@ The hub writes the actions so:
 
 The tables and columns the entries of the analysed commits carry. The PHP-hub adapter of a Rust
 edge node translates its records into these rows
-([ARC-php-hub-rows-in-adapter](../../docs/adr/ARC-php-hub-rows-in-adapter.md)):
+([ARC-php-schema-in-shared-crate](../../docs/adr/ARC-php-schema-in-shared-crate.md)):
 
 | Table | Key properties | Columns the entries carry | Written by |
 | --- | --- | --- | --- |

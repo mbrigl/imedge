@@ -1,5 +1,5 @@
 //! `snmp.setCredentials` and `snmp.setKnownTargets`, by which the PHP hub hands a node the
-//! credentials and the targets it polls (ARC-php-hub-rows-in-adapter §5,
+//! credentials and the targets it polls (ARC-php-schema-in-shared-crate §5,
 //! API-mixed-operation-compatible §3), turned into the use case of the targets. The credentials
 //! arrive as the hub's plain text rows over the mutual TLS of the link; the node keeps them in
 //! memory alone (Q-4). Only the node's own hubs, the peers of `[mesh.peers]`, may call them (the
@@ -402,7 +402,7 @@ mod tests {
     // Ticket 05 of mesh-hardening, criterion 3 at the hub's call: with allowed networks
     // 10.0.0.0/8 and 2001:db8::/32, a target at 192.0.2.5 is held but not polled, and told once
     // with the method and the link; a target at 10.1.2.3 is polled as before.
-    // Verifies: Q-4, ARC-php-hub-rows-in-adapter
+    // Verifies: Q-4, ARC-php-schema-in-shared-crate
     #[test]
     fn a_target_outside_the_allowed_networks_is_held_and_told_once() {
         let allowed = imedge_domain::AllowedNetworks::only(vec![

@@ -277,7 +277,10 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
         listener,
         settings,
         store.clone(),
-        (ingest, Arc::new(TrapForwarding::new(store.clone(), None))),
+        (
+            ingest,
+            Some(Arc::new(TrapForwarding::new(store.clone(), None))),
+        ),
         distribution,
         Arc::new(imedge_adapter_node_link::Links::new()),
     ));

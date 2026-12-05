@@ -237,14 +237,14 @@ impl std::fmt::Display for Refused {
 
 /// Accepts hub links on `listener` until the task is dropped, each on a task of its own,
 /// registers each node in `inventory`, reads its change stream into `ingest` and its trap stream
-/// into `traps`, sends it its
-/// assignment from `distribution`, and takes it up in `links`, which hands it the hub's calls and
-/// keeps its health. A failed accept is logged, and the listener goes on after a short rest.
+/// into `traps` where given, sends it its assignment from `distribution`, and takes it up in
+/// `links`, which hands it the hub's calls and keeps its health. Without `traps`, the hub reads
+/// no node's trap stream. A failed accept is logged, and the listener goes on after a short rest.
 pub async fn serve(
     listener: TcpListener,
     settings: NodeLinkSettings,
     inventory: Arc<dyn InventoryRepository>,
-    (ingest, traps): (Arc<Ingest>, Arc<TrapForwarding>),
+    (ingest, traps): (Arc<Ingest>, Option<Arc<TrapForwarding>>),
     distribution: Arc<Distribution>,
     links: Arc<Links>,
 ) {
@@ -343,7 +343,7 @@ async fn linked(
     address: std::net::SocketAddr,
     (settings, ingest, configuration): (&NodeLinkSettings, Arc<Ingest>, Configuration),
     links: &Arc<Links>,
-    traps: Arc<TrapForwarding>,
+    traps: Option<Arc<TrapForwarding>>,
 ) {
     let node = opened.node.clone();
     let (serial, calls) = links.up(
@@ -355,7 +355,7 @@ async fn linked(
         links: links.clone(),
         calls,
         health: opened.kinds.contains(&HEALTH_KIND),
-        traps: opened.kinds.contains(&TRAPS_KIND).then_some(traps),
+        traps: traps.filter(|_| opened.kinds.contains(&TRAPS_KIND)),
         sealing: opened
             .kinds
             .contains(&ASSIGNMENT_KIND)

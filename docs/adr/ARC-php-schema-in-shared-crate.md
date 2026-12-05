@@ -1,6 +1,6 @@
 # ARC-php-schema-in-shared-crate: The PHP hub's schema is translated in one shared crate, and its mesh stays in the edge's adapter
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the crates `imedge-adapter-php-hub`, `imedge-php-schema`, and `imedge-adapter-php-mysql`, scenario destinations, inventory records in the domain and the state store, the peer link of an edge node in step 1, and the hub's local socket in MySQL mode

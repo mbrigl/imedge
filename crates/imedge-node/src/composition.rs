@@ -476,7 +476,7 @@ impl Drop for StopsRrdcached<'_> {
 }
 
 /// The peer links of the PHP mesh and the change stream as the PHP hub's rows
-/// (ARC-php-hub-rows-in-adapter), which a build with the Cargo feature `php-hub` wires.
+/// (ARC-php-schema-in-shared-crate), which a build with the Cargo feature `php-hub` wires.
 #[cfg(feature = "php-hub")]
 mod links {
     use std::sync::Arc;

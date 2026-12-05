@@ -1,5 +1,5 @@
 //! The node's peer links: the PKI adapter's key, certificates, and mutual TLS joined to the PHP-hub
-//! adapter's mesh, its CA trust, and its transition mode (ARC-php-hub-rows-in-adapter §4,
+//! adapter's mesh, its CA trust, and its transition mode (ARC-php-schema-in-shared-crate §4,
 //! SEC-mtls-node-identity-roles). Over the links the compat RPC's handlers answer the calls Icinga
 //! Web 2 sends through the hub, for the node and for its metric stores, to the peers that hold the
 //! peer role (API-icinga-via-compat-adapter, SEC-mtls-node-identity-roles §4). The command line's

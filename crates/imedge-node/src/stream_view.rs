@@ -1,14 +1,14 @@
 //! How the compat RPC shows the change stream to Icinga Web 2: as the PHP hub's rows, the entries
 //! the PHP-hub adapter writes, so that `node.getDbStream` shows what a PHP node shows
-//! (ARC-php-hub-rows-in-adapter *Out of scope*). The composition root joins the two adapters, so
+//! (ARC-php-schema-in-shared-crate *Out of scope*). The composition root joins the two adapters, so
 //! that neither depends on the other.
 
 use std::sync::Arc;
 
 use imedge_adapter_compat::stream::{StreamEntry, StreamView};
-use imedge_adapter_php_hub::Translation;
 use imedge_app::management::ChangeStream;
 use imedge_domain::Change;
+use imedge_php_schema::Translation;
 use uuid::Uuid;
 
 /// The change stream of the node `node` as the PHP hub's entries: those the PHP-hub adapter

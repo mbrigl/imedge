@@ -26,6 +26,7 @@ follows.
   [`imedge-domain`](crates/imedge-domain/tests/golden/NOTICE.md) (and its
   [walk of Icom](crates/imedge-domain/tests/icom/NOTICE.md)),
   [`imedge-adapter-php-hub`](crates/imedge-adapter-php-hub/tests/golden/NOTICE.md),
+  [`imedge-php-schema`](crates/imedge-php-schema/tests/golden/NOTICE.md),
   [`imedge-adapter-rrd`](crates/imedge-adapter-rrd/tests/golden/NOTICE.md),
   [`imedge-adapter-icinga`](crates/imedge-adapter-icinga/tests/golden/NOTICE.md),
   [`imedge-adapter-tcp`](crates/imedge-adapter-tcp/tests/golden/NOTICE.md), and

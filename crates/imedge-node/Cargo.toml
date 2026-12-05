@@ -18,11 +18,16 @@ default = ["php-hub"]
 # Takes the section [bench] of SNMP targets with a community in plain text, for the benchmark of
 # Q-1 only; no package carries it (Q-4).
 bench = []
-# The support of the PHP hub in step 1 (ARC-php-hub-rows-in-adapter): the peer links of the PHP
+# The support of the PHP hub in step 1 (ARC-php-schema-in-shared-crate): the peer links of the PHP
 # mesh and the trust in its CA, the change stream as the PHP hub's rows, and `imedge migrate-php`.
 # Kept apart from the roles, so that a build without it shows the node needs none of it; such a
 # node has no peer link of the PHP mesh, and links to the Rust hub over the hub link alone.
-php-hub = ["dep:imedge-adapter-php-hub", "dep:imedge-wire", "dep:rustls"]
+php-hub = [
+  "dep:imedge-adapter-php-hub",
+  "dep:imedge-php-schema",
+  "dep:imedge-wire",
+  "dep:rustls",
+]
 
 [dependencies]
 imedge-domain.workspace = true
@@ -35,6 +40,8 @@ imedge-adapter-rrd.workspace = true
 imedge-adapter-store.workspace = true
 imedge-adapter-compat.workspace = true
 imedge-adapter-php-hub = { workspace = true, optional = true }
+# The translation into the PHP hub's rows (ARC-php-schema-in-shared-crate §8).
+imedge-php-schema = { workspace = true, optional = true }
 # The link to the Rust hub (API-hub-node-protocol §11), which the edge alone wires.
 imedge-adapter-hub-link.workspace = true
 imedge-adapter-pki.workspace = true

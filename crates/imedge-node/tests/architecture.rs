@@ -13,17 +13,22 @@
 //!   `scripts/check-build.sh` holds.
 //! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2); a collector
 //!   crate implements `PollCollector` or `SnmpPort`.
-//! - No crate but the PHP-hub adapter, and no scenario definition or device profile, names a
-//!   table of the PHP hub's central schema, a method only the PHP hub calls, or a routing message
-//!   or peer type of the PHP mesh (ARC-php-hub-rows-in-adapter §6); the netstring framing and the
-//!   JSON-RPC forms, the `target` property among them, are shared code (§3). Test code and test
-//!   data are exempt: the search reads the `src/`, `benches/`, and `examples/` of each crate, the
-//!   composition crates of both roles among them, its
-//!   build script, `scenarios/`, and `profiles/`, and skips the test suite
-//!   `imedge-contract-tests`. It matches whole identifiers, ignoring case; a name spelled in
-//!   pieces, or a column, escapes it. A table named by one plain word, `tenant` or `datanode`, it
-//!   matches only as a table: quoted, or after an SQL keyword such as `FROM`, so that the
-//!   glossary's word *tenant* stays free.
+//! - No crate but the PHP-hub adapter, the shared crate of the PHP hub's schema, and the hub's
+//!   MySQL adapter, and no scenario definition or device profile, names a table of the PHP hub's
+//!   central schema; no crate but the PHP-hub adapter names a method only the PHP hub calls, or a
+//!   routing message or peer type of the PHP mesh (ARC-php-schema-in-shared-crate §6); the
+//!   netstring framing and the JSON-RPC forms, the `target` property among them, are shared code
+//!   (§3). Test code and test data are exempt: the search reads the `src/`, `benches/`, and
+//!   `examples/` of each crate, the composition crates of both roles among them, its build
+//!   script, `scenarios/`, and `profiles/`, and skips the test suite `imedge-contract-tests`. It
+//!   matches whole identifiers, ignoring case; a name spelled in pieces, or a column, escapes it. A
+//!   table named by one plain word, `tenant` or `datanode`, it matches only as a table: quoted, or
+//!   after an SQL keyword such as `FROM`, so that the glossary's word *tenant* stays free.
+//! - Only the crates of clause 8 of ARC-php-schema-in-shared-crate depend on `imedge-php-schema`,
+//!   the composition crates each under its feature alone; only the hub's composition crate depends
+//!   on `imedge-adapter-php-mysql`, under its feature `mysql`, which is off by default; and the
+//!   MySQL adapter reaches no `imedge-wire` (§7, §8). The manifests' declarations decide, since
+//!   `cargo metadata` resolves the default features alone.
 //! - The crates of the hub link, `imedge-link` and its two adapters, reach neither `imedge-wire`
 //!   nor the PHP-hub adapter, and each adapter is wired by its role's composition crate alone;
 //!   their sources and schema name no table, method, routing message, or peer type of the PHP
@@ -399,9 +404,27 @@ fn a_collector_that_maps_is_found() {
 
 const PHP_HUB_ADAPTER: &str = "imedge-adapter-php-hub";
 
-/// The crates the boundary search skips: the adapter itself, and the contract suite, which is test
-/// code and records `node.streamDbChanges` for its stream positions.
-const BOUNDARY_EXEMPT: &[&str] = &[PHP_HUB_ADAPTER, "imedge-contract-tests"];
+/// The shared crate of the PHP hub's schema and the hub's MySQL adapter
+/// (ARC-php-schema-in-shared-crate §2, §7).
+const PHP_SCHEMA: &str = "imedge-php-schema";
+const PHP_MYSQL_ADAPTER: &str = "imedge-adapter-php-mysql";
+
+/// The contract suite, which is test code, records `node.streamDbChanges` for its stream
+/// positions, and names the tables of the PHP hub.
+const CONTRACT_TESTS: &str = "imedge-contract-tests";
+
+/// The crates that may name a table of the PHP hub's schema (ARC-php-schema-in-shared-crate §6):
+/// the search for tables skips them.
+const TABLES_EXEMPT: &[&str] = &[
+    PHP_SCHEMA,
+    PHP_HUB_ADAPTER,
+    PHP_MYSQL_ADAPTER,
+    CONTRACT_TESTS,
+];
+
+/// The crates that may name a method only the PHP hub calls, a routing message, or a peer type of
+/// the PHP mesh (§6): the search for them skips these alone.
+const CALLS_EXEMPT: &[&str] = &[PHP_HUB_ADAPTER, CONTRACT_TESTS];
 
 /// The methods only the PHP hub calls on a node.
 const HUB_ONLY: &[&str] = &[
@@ -458,6 +481,26 @@ const SQL_BEFORE_TABLE: &[&str] = &[
 /// counts only where it stands as a table: quoted on its own as an SQL name or a string, or after
 /// an SQL keyword that names a table. A table with an underscore in its name counts anywhere.
 fn php_hub_names_in(text: &str, tables: &[String]) -> Vec<String> {
+    let mut found = php_hub_tables_in(text, tables);
+    found.extend(php_hub_calls_in(text));
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The hub-only methods, routing messages, and peer types that a text names, ignoring case.
+fn php_hub_calls_in(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    HUB_ONLY
+        .iter()
+        .chain(MESH_ONLY)
+        .filter(|name| lower.contains(&name.to_ascii_lowercase()))
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
+/// The tables of the PHP hub that a text names, as [`php_hub_names_in`] finds them.
+fn php_hub_tables_in(text: &str, tables: &[String]) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     let words: Vec<&str> = lower
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -479,41 +522,53 @@ fn php_hub_names_in(text: &str, tables: &[String]) -> Vec<String> {
             found.push(table.clone());
         }
     }
-    found.extend(
-        HUB_ONLY
-            .iter()
-            .chain(MESH_ONLY)
-            .filter(|name| lower.contains(&name.to_ascii_lowercase()))
-            .map(|name| (*name).to_owned()),
-    );
+    found
+}
+
+/// The names of the PHP hub that a text of the crate `krate` names against the boundary of
+/// ARC-php-schema-in-shared-crate §6: tables outside [`TABLES_EXEMPT`], and hub-only methods,
+/// routing messages, and peer types outside [`CALLS_EXEMPT`]. A text of no crate, such as a
+/// scenario definition, may name none.
+fn boundary_names_in(krate: Option<&str>, text: &str, tables: &[String]) -> Vec<String> {
+    let exempt = |list: &[&str]| krate.is_some_and(|k| list.contains(&k));
+    let mut found = Vec::new();
+    if !exempt(TABLES_EXEMPT) {
+        found.extend(php_hub_tables_in(text, tables));
+    }
+    if !exempt(CALLS_EXEMPT) {
+        found.extend(php_hub_calls_in(text));
+    }
     found.sort();
     found.dedup();
     found
 }
 
-/// The production sources of every crate the boundary does not exempt, the scenario
-/// definitions, and the device profiles.
-fn sources_outside_the_php_hub_adapter() -> Vec<(String, String)> {
+/// The production sources of every crate but those exempt from the whole boundary, each with its
+/// crate, and the scenario definitions and the device profiles, of no crate.
+fn sources_for_the_boundary() -> Vec<(Option<String>, String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let mut stack = vec![
-        std::path::Path::new(root).join("scenarios"),
-        std::path::Path::new(root).join("profiles"),
+    let mut stack: Vec<(Option<String>, std::path::PathBuf)> = vec![
+        (None, std::path::Path::new(root).join("scenarios")),
+        (None, std::path::Path::new(root).join("profiles")),
     ];
     for entry in std::fs::read_dir(format!("{root}/crates")).unwrap() {
         let dir = entry.unwrap().path();
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        if !BOUNDARY_EXEMPT.contains(&name.as_str()) {
-            for part in ["src", "benches", "examples", "build.rs"] {
-                stack.push(dir.join(part));
-            }
+        if TABLES_EXEMPT.contains(&name.as_str()) && CALLS_EXEMPT.contains(&name.as_str()) {
+            continue;
+        }
+        for part in ["src", "benches", "examples", "build.rs"] {
+            stack.push((Some(name.clone()), dir.join(part)));
         }
     }
     let mut files = Vec::new();
-    while let Some(path) = stack.pop() {
+    while let Some((krate, path)) = stack.pop() {
         if path.is_dir() {
-            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            let entries = std::fs::read_dir(&path).unwrap();
+            stack.extend(entries.map(|e| (krate.clone(), e.unwrap().path())));
         } else if path.is_file() {
             files.push((
+                krate,
                 path.display().to_string(),
                 std::fs::read_to_string(&path).unwrap(),
             ));
@@ -522,22 +577,22 @@ fn sources_outside_the_php_hub_adapter() -> Vec<(String, String)> {
     files
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter, ARC-roles-by-composition
+// Verifies: ARC-php-schema-in-shared-crate, ARC-roles-by-composition
 #[test]
 fn no_crate_but_the_php_hub_adapter_names_the_php_hub() {
     let tables = php_hub_tables();
-    let sources = sources_outside_the_php_hub_adapter();
-    for root in ROOTS {
+    let sources = sources_for_the_boundary();
+    for root in ROOTS.into_iter().chain([PHP_MYSQL_ADAPTER]) {
         let src = format!("/crates/{root}/src/");
         assert!(
-            sources.iter().any(|(path, _)| path.contains(&src)),
+            sources.iter().any(|(_, path, _)| path.contains(&src)),
             "the search reads no source of {root}"
         );
     }
     let found: Vec<String> = sources
         .iter()
-        .filter_map(|(path, text)| {
-            let names = php_hub_names_in(text, &tables);
+        .filter_map(|(krate, path, text)| {
+            let names = boundary_names_in(krate.as_deref(), text, &tables);
             (!names.is_empty()).then(|| format!("{path}: {names:?}"))
         })
         .collect();
@@ -547,7 +602,7 @@ fn no_crate_but_the_php_hub_adapter_names_the_php_hub() {
     );
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn a_php_hub_table_or_method_outside_the_adapter_is_found() {
     let tables = php_hub_tables();
@@ -555,7 +610,7 @@ fn a_php_hub_table_or_method_outside_the_adapter_is_found() {
                   Netstring::new(); request.extra.get(\"target\"); \
                   rpc(\"node.getDirectlyConnectedNodes\"); enum RpcPeerType {}";
     // The netstring framing and the JSON-RPC forms with their `target` are shared code
-    // (ARC-php-hub-rows-in-adapter §3), so they are not found.
+    // (ARC-php-schema-in-shared-crate §3), so they are not found.
     assert_eq!(
         php_hub_names_in(source, &tables),
         [
@@ -570,7 +625,7 @@ fn a_php_hub_table_or_method_outside_the_adapter_is_found() {
 
 // A table named by one plain word is the glossary's word too: the hub's code speaks of a tenant,
 // and only the table of the PHP hub is found.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn a_php_hub_table_of_one_word_is_found_only_as_a_table() {
     let tables = php_hub_tables();
@@ -595,6 +650,275 @@ fn a_php_hub_table_of_one_word_is_found_only_as_a_table() {
     ] {
         assert!(!php_hub_names_in(table, &tables).is_empty(), "{table}");
     }
+}
+
+// The hub's MySQL adapter and the shared crate of the schema may name the tables of the PHP hub,
+// and no hub-only method, routing message, or peer type; the PHP-hub adapter may name all, and
+// any other crate, the composition crates among them, none (ARC-php-schema-in-shared-crate §6).
+// Verifies: ARC-php-schema-in-shared-crate
+#[test]
+fn the_mysql_adapter_may_name_tables_and_no_call_of_the_php_mesh() {
+    let tables = php_hub_tables();
+    let table = "SELECT uuid, label FROM datanode; INSERT INTO daemon_info VALUES (?)";
+    let call = "rpc(\"snmp.setKnownTargets\"); enum RpcPeerType {}";
+    for krate in [PHP_MYSQL_ADAPTER, PHP_SCHEMA] {
+        assert!(
+            boundary_names_in(Some(krate), table, &tables).is_empty(),
+            "{krate}"
+        );
+        assert_eq!(
+            boundary_names_in(Some(krate), call, &tables),
+            ["RpcPeerType", "snmp.setKnownTargets"],
+            "{krate}"
+        );
+    }
+    assert!(
+        boundary_names_in(Some(PHP_HUB_ADAPTER), &format!("{table}{call}"), &tables).is_empty()
+    );
+    for krate in [Some("imedge-hub"), Some("imedge-adapter-sqlite"), None] {
+        assert_eq!(
+            boundary_names_in(krate, table, &tables),
+            ["daemon_info", "datanode"],
+            "{krate:?}"
+        );
+    }
+}
+
+/// The dependencies each workspace member declares in its manifest, but its dev-dependencies:
+/// the name of each, whether it is optional, and the features of the member that enable it.
+fn declared(metadata: &Value) -> HashMap<String, Vec<(String, bool, Vec<String>)>> {
+    let members: BTreeSet<&str> = metadata["workspace_members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    let mut declared = HashMap::new();
+    for package in metadata["packages"].as_array().unwrap() {
+        if !members.contains(package["id"].as_str().unwrap()) {
+            continue;
+        }
+        let features = package["features"].as_object().unwrap();
+        let deps = package["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|dep| dep["kind"].as_str() != Some("dev"))
+            .map(|dep| {
+                let name = dep["name"].as_str().unwrap().to_owned();
+                let enabling = features
+                    .iter()
+                    .filter(|(_, enables)| {
+                        enables.as_array().unwrap().iter().any(|e| {
+                            let e = e.as_str().unwrap();
+                            e == format!("dep:{name}") || e == name
+                        })
+                    })
+                    .map(|(feature, _)| feature.clone())
+                    .collect();
+                (name, dep["optional"].as_bool().unwrap_or(false), enabling)
+            })
+            .collect();
+        declared.insert(package["name"].as_str().unwrap().to_owned(), deps);
+    }
+    declared
+}
+
+/// The composition crates that may depend on the shared crate of the schema, each under its
+/// feature alone (ARC-php-schema-in-shared-crate §8).
+const SCHEMA_FEATURES: [(&str, &str); 2] = [("imedge-node", "php-hub"), ("imedge-hub", "mysql")];
+
+/// Every declared dependency against ARC-php-schema-in-shared-crate §7 and §8, as a sentence:
+///
+/// - a crate outside clause 8 that depends on `imedge-php-schema`, and a composition crate that
+///   depends on it other than under its feature;
+/// - a crate but the hub's composition crate that depends on `imedge-adapter-php-mysql`, and the
+///   hub's that does so other than under its feature `mysql`, or turns that feature on by default;
+/// - the MySQL adapter that reaches `imedge-wire`.
+fn php_schema_violations(metadata: &Value) -> Vec<String> {
+    let declared = declared(metadata);
+    let mut found = Vec::new();
+    for (user, deps) in &declared {
+        for (dep, optional, enabling) in deps {
+            let only_under = |feature: &str| *optional && enabling.as_slice() == [feature];
+            if dep == PHP_SCHEMA {
+                let root = SCHEMA_FEATURES.iter().find(|(root, _)| root == user);
+                match root {
+                    Some((_, feature)) if !only_under(feature) => found.push(format!(
+                        "{user} depends on {PHP_SCHEMA} other than under its feature {feature}"
+                    )),
+                    Some(_) => {}
+                    None if [PHP_HUB_ADAPTER, PHP_MYSQL_ADAPTER].contains(&user.as_str()) => {}
+                    None => found.push(format!(
+                        "{user} depends on {PHP_SCHEMA}, which clause 8 does not let it"
+                    )),
+                }
+            }
+            if dep == PHP_MYSQL_ADAPTER {
+                if user != "imedge-hub" {
+                    found.push(format!(
+                        "{user} depends on {PHP_MYSQL_ADAPTER}, which imedge-hub alone wires"
+                    ));
+                } else if !only_under("mysql") {
+                    found.push(format!(
+                        "imedge-hub depends on {PHP_MYSQL_ADAPTER} other than under its feature \
+                         mysql"
+                    ));
+                }
+            }
+        }
+    }
+    let defaults = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "imedge-hub")
+        .and_then(|p| p["features"]["default"].as_array().cloned())
+        .unwrap_or_default();
+    if defaults.iter().any(|f| f == "mysql") {
+        found.push("imedge-hub turns its feature mysql on by default".into());
+    }
+    if closure(&graph(metadata), PHP_MYSQL_ADAPTER).contains("imedge-wire") {
+        found.push(format!("{PHP_MYSQL_ADAPTER} depends on imedge-wire"));
+    }
+    found.sort();
+    found
+}
+
+// Verifies: ARC-php-schema-in-shared-crate, DAT-hub-optionally-on-php-mysql
+#[test]
+fn the_php_schema_and_the_mysql_adapter_are_used_as_the_adr_says() {
+    let metadata = metadata();
+    assert!(
+        declared(&metadata).contains_key(PHP_MYSQL_ADAPTER),
+        "the workspace has the MySQL adapter"
+    );
+    assert_eq!(php_schema_violations(&metadata), Vec::<String>::new());
+}
+
+/// The workspace's metadata with the dependency `dep` declared by the member `krate`, optional and
+/// enabled by the feature `feature` where given, beside what that feature enables already.
+fn declaring(krate: &str, dep: &str, feature: Option<&str>) -> Value {
+    let mut metadata = metadata();
+    let package = metadata["packages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|p| p["name"] == krate)
+        .unwrap();
+    package["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": dep, "kind": null, "optional": feature.is_some()
+        }));
+    if let Some(feature) = feature {
+        // Added to what the feature already enables, so that its other dependencies keep it.
+        let enables = &mut package["features"][feature];
+        if enables.is_null() {
+            *enables = serde_json::json!([]);
+        }
+        enables
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(format!("dep:{dep}")));
+    }
+    metadata
+}
+
+// Verifies: ARC-php-schema-in-shared-crate
+#[test]
+fn a_use_of_the_schema_or_the_mysql_adapter_against_the_adr_is_found() {
+    for (krate, dep, feature, expected) in [
+        (
+            "imedge-adapter-sqlite",
+            PHP_SCHEMA,
+            None,
+            "imedge-adapter-sqlite depends on imedge-php-schema, which clause 8 does not let it",
+        ),
+        (
+            "imedge-node",
+            PHP_SCHEMA,
+            None,
+            "imedge-node depends on imedge-php-schema other than under its feature php-hub",
+        ),
+        (
+            "imedge-hub",
+            PHP_SCHEMA,
+            Some("rest"),
+            "imedge-hub depends on imedge-php-schema other than under its feature mysql",
+        ),
+        (
+            "imedge-node",
+            PHP_MYSQL_ADAPTER,
+            Some("php-hub"),
+            "imedge-node depends on imedge-adapter-php-mysql, which imedge-hub alone wires",
+        ),
+    ] {
+        assert_eq!(
+            php_schema_violations(&declaring(krate, dep, feature)),
+            [expected]
+        );
+    }
+    assert!(
+        php_schema_violations(&declaring("imedge-hub", PHP_SCHEMA, Some("mysql-extra"))).len() == 1
+    );
+    assert!(
+        php_schema_violations(&declaring("imedge-adapter-php-hub", PHP_SCHEMA, None)).is_empty()
+    );
+
+    let mut always = metadata();
+    let hub = always["packages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|p| p["name"] == "imedge-hub")
+        .unwrap();
+    for dep in hub["dependencies"].as_array_mut().unwrap() {
+        if dep["name"] == PHP_MYSQL_ADAPTER {
+            dep["optional"] = false.into();
+        }
+    }
+    hub["features"]["default"] = serde_json::json!(["mysql"]);
+    assert_eq!(
+        php_schema_violations(&always),
+        [
+            "imedge-hub depends on imedge-adapter-php-mysql other than under its feature mysql",
+            "imedge-hub turns its feature mysql on by default"
+        ]
+    );
+
+    let mut wired = metadata();
+    let adapter = wired["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|p| p["name"] == PHP_MYSQL_ADAPTER)
+        .unwrap();
+    let adapter_id = wired["packages"][adapter]["id"].clone();
+    let wire_id = wired["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "imedge-wire")
+        .unwrap()["id"]
+        .clone();
+    let node = wired["resolve"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|n| n["id"] == adapter_id)
+        .unwrap();
+    node["deps"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "pkg": wire_id, "dep_kinds": [{ "kind": null }]
+        }));
+    assert_eq!(
+        php_schema_violations(&wired),
+        ["imedge-adapter-php-mysql depends on imedge-wire"]
+    );
 }
 
 /// The crates of the hub link (API-hub-node-protocol §11): the shared crate and the adapter of

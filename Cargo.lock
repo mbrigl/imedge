@@ -196,6 +196,9 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "block-buffer"
@@ -1211,16 +1214,30 @@ dependencies = [
  "futures-util",
  "imedge-app",
  "imedge-domain",
+ "imedge-php-schema",
  "imedge-wire",
  "rustls",
  "serde",
  "serde_json",
- "sha1",
  "thiserror",
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "toml",
+ "uuid",
+]
+
+[[package]]
+name = "imedge-adapter-php-mysql"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "imedge-adapter-php-mysql",
+ "imedge-app",
+ "imedge-domain",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
  "uuid",
 ]
 
@@ -1383,6 +1400,7 @@ dependencies = [
  "imedge-adapter-hub-link",
  "imedge-adapter-icinga",
  "imedge-adapter-node-link",
+ "imedge-adapter-php-mysql",
  "imedge-adapter-pki",
  "imedge-adapter-rest",
  "imedge-adapter-rrd",
@@ -1459,6 +1477,7 @@ dependencies = [
  "imedge-contract-tests",
  "imedge-domain",
  "imedge-link",
+ "imedge-php-schema",
  "imedge-wire",
  "nix",
  "prost",
@@ -1469,6 +1488,18 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "toml",
+ "uuid",
+]
+
+[[package]]
+name = "imedge-php-schema"
+version = "0.1.0"
+dependencies = [
+ "imedge-domain",
+ "serde",
+ "serde_json",
+ "sha1",
  "toml",
  "uuid",
 ]
@@ -2528,6 +2559,8 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "sha2",
  "smallvec",
@@ -2568,6 +2601,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx-core",
+ "sqlx-mysql",
  "sqlx-sqlite",
  "syn 2.0.119",
  "tokio",
@@ -2592,6 +2626,7 @@ dependencies = [
  "generic-array",
  "log",
  "percent-encoding",
+ "serde",
  "sha1",
  "sha2",
  "sqlx-core",

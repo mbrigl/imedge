@@ -37,6 +37,91 @@ pub struct HubConfig {
     /// metric store they write into; absent, the hub receives none.
     #[serde(default)]
     pub icinga: Option<IcingaSection>,
+    /// The store of the central inventory: the hub's own in SQLite by default, or the MySQL
+    /// database of the PHP hub (DAT-hub-optionally-on-php-mysql §2).
+    #[serde(default)]
+    pub store: StoreSection,
+}
+
+/// The store of the central inventory (DAT-hub-optionally-on-php-mysql §2).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreSection {
+    /// Which store: `sqlite`, the default, or `mysql`, which a build with the Cargo feature
+    /// `mysql` alone runs.
+    #[serde(default)]
+    pub backend: Backend,
+    /// The MySQL database of the PHP hub, which the backend `mysql` needs.
+    #[serde(default)]
+    pub mysql: Option<MysqlSection>,
+}
+
+/// The store of the central inventory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    /// The hub's own store, an SQLite database in its state directory
+    /// (DAT-central-store-own-schema).
+    #[default]
+    Sqlite,
+    /// The MySQL or MariaDB database of the PHP hub with the schema of `inventory-feature`
+    /// (DAT-hub-optionally-on-php-mysql).
+    Mysql,
+}
+
+/// Whether this build holds the MySQL mode, by the Cargo feature `mysql`
+/// (DAT-hub-optionally-on-php-mysql §1).
+pub const MYSQL_BUILT: bool = cfg!(feature = "mysql");
+
+/// The MySQL or MariaDB database of the PHP hub, reached by its Unix socket or over TCP: over TLS
+/// that verifies the server, but to an address of the loopback, which takes plain TCP.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MysqlSection {
+    /// The server's Unix socket, such as `/run/mysqld/mysqld.sock`.
+    #[serde(default)]
+    pub socket: Option<PathBuf>,
+    /// The server's host name or address.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// The server's port, 3306 where none; for a host alone.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The database with the central schema.
+    pub database: String,
+    /// The user of the database.
+    pub user: String,
+    /// The file of the user's password: the hub's user's, of mode 0600 or 0400; none for a user
+    /// the server authenticates by the socket.
+    #[serde(default)]
+    pub password_file: Option<PathBuf>,
+    /// The certificates of the CA of the server, a PEM document; the system's trust store where
+    /// none.
+    #[serde(default)]
+    pub ca: Option<PathBuf>,
+}
+
+/// The port of MySQL where the section names none.
+pub const MYSQL_PORT: u16 = 3306;
+
+impl MysqlSection {
+    /// The server's port over TCP.
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(MYSQL_PORT)
+    }
+
+    /// Whether the connection runs over plain TCP: to a host that is an address of the loopback,
+    /// or `localhost`.
+    pub fn plain_tcp(&self) -> bool {
+        self.host.as_deref().is_some_and(|host| {
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+    }
 }
 
 /// The receivers of the performance data of Icinga 2, and the hub's own metric store they write
@@ -327,6 +412,86 @@ pub enum ConfigError {
     },
     #[error("{path}: [icinga.clickhouse] batch_rows and queue_batches must be at least 1")]
     ClickHouseNoBatch { path: PathBuf },
+    #[error(
+        "{path}: [store] backend = \"mysql\" needs imedge-hub built with the Cargo feature mysql \
+         (DAT-hub-optionally-on-php-mysql §1, §2); this build holds the hub's own store alone"
+    )]
+    MysqlNotBuilt { path: PathBuf },
+    #[error("{path}: [store] backend = \"mysql\" needs the section [store.mysql]")]
+    MysqlNoSection { path: PathBuf },
+    #[error("{path}: [store.mysql] is set, but [store] backend is \"sqlite\"")]
+    MysqlUnused { path: PathBuf },
+    #[error("{path}: [store.mysql] names the server by socket or by host, one of the two")]
+    MysqlWhere { path: PathBuf },
+    #[error(
+        "{path}: [store.mysql] {setting} is set, but {reason}, which takes none; remove {setting}"
+    )]
+    MysqlIgnored {
+        path: PathBuf,
+        setting: &'static str,
+        reason: &'static str,
+    },
+    #[error(
+        "{path}: [rest] is set, but a hub in MySQL mode serves no REST interface and listens on no \
+         REST port (API-versioned-rest-management §26); remove [rest], or set [store] backend = \
+         \"sqlite\""
+    )]
+    MysqlRest { path: PathBuf },
+    #[error(
+        "{path}: [icinga] is set, but a hub in MySQL mode runs no Icinga ingest; remove [icinga], \
+         or set [store] backend = \"sqlite\""
+    )]
+    MysqlIcinga { path: PathBuf },
+}
+
+impl StoreSection {
+    /// Refuses the backend `mysql` in a build without the feature, or without its section, a
+    /// section that names the server twice or not at all, or sets a port or a CA its way to the
+    /// server does not use, and the REST interface and the Icinga
+    /// ingest beside it; and a section of MySQL that the backend `sqlite` leaves unused.
+    fn check(&self, config: &HubConfig, path: &Path) -> Result<(), ConfigError> {
+        let path = path.to_owned();
+        match self.backend {
+            Backend::Sqlite if self.mysql.is_some() => Err(ConfigError::MysqlUnused { path }),
+            Backend::Sqlite => Ok(()),
+            Backend::Mysql if !MYSQL_BUILT => Err(ConfigError::MysqlNotBuilt { path }),
+            Backend::Mysql => {
+                let Some(mysql) = &self.mysql else {
+                    return Err(ConfigError::MysqlNoSection { path });
+                };
+                if mysql.socket.is_some() == mysql.host.is_some() {
+                    return Err(ConfigError::MysqlWhere { path });
+                }
+                let ignored = |setting, reason| ConfigError::MysqlIgnored {
+                    path: path.clone(),
+                    setting,
+                    reason,
+                };
+                if mysql.socket.is_some() && mysql.port.is_some() {
+                    return Err(ignored("port", "the server is reached by its socket"));
+                }
+                if mysql.socket.is_some() && mysql.ca.is_some() {
+                    return Err(ignored(
+                        "ca",
+                        "the server is reached by its socket, without TLS",
+                    ));
+                }
+                if mysql.plain_tcp() && mysql.ca.is_some() {
+                    return Err(ignored(
+                        "ca",
+                        "the server is reached on the loopback by plain TCP, without TLS",
+                    ));
+                }
+                if config.rest.is_some() {
+                    return Err(ConfigError::MysqlRest { path });
+                }
+                if config.icinga.is_some() {
+                    return Err(ConfigError::MysqlIcinga { path });
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 impl HubConfig {
@@ -351,6 +516,7 @@ impl HubConfig {
             NodeRole::Edge => return Err(ConfigError::EdgeRole { path }),
             NodeRole::AllInOne => return Err(ConfigError::AllInOneRole { path }),
         }
+        config.store.check(&config, &path)?;
         if let Some(rest) = &config.rest {
             if rest.certificate.is_some() != rest.key.is_some() {
                 return Err(ConfigError::RestHalfTls { path });
@@ -650,5 +816,157 @@ role = "ROLE"
             with_clickhouse(&none).unwrap_err(),
             ConfigError::ClickHouseNoBatch { .. }
         ));
+    }
+
+    fn store(section: &str) -> Result<HubConfig, ConfigError> {
+        let text = format!("{}{section}", MINIMAL.replace("ROLE", "hub"));
+        HubConfig::parse(&text, Path::new("hub.toml"))
+    }
+
+    const MYSQL: &str = "[store]\nbackend = \"mysql\"\n[store.mysql]\n\
+                         socket = \"/run/mysqld/mysqld.sock\"\ndatabase = \"imedge\"\n\
+                         user = \"imedge\"\n";
+
+    // The hub's own store is the default, and a section of MySQL beside it is refused, so that
+    // no operator believes the hub runs on MySQL.
+    // Verifies: DAT-hub-optionally-on-php-mysql
+    #[test]
+    fn the_store_is_the_hubs_own_by_default() {
+        let config = parse("hub").unwrap();
+        assert_eq!(config.store, StoreSection::default());
+        assert_eq!(config.store.backend, Backend::Sqlite);
+        let unused = MYSQL.replace("backend = \"mysql\"", "backend = \"sqlite\"");
+        assert!(matches!(
+            store(&unused).unwrap_err(),
+            ConfigError::MysqlUnused { .. }
+        ));
+    }
+
+    // §2: a build without the feature refuses the setting MySQL, naming the feature.
+    // Verifies: DAT-hub-optionally-on-php-mysql
+    #[cfg(not(feature = "mysql"))]
+    #[test]
+    fn without_the_feature_the_setting_mysql_is_refused_naming_it() {
+        let refused = store(MYSQL).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::MysqlNotBuilt { .. }),
+            "{refused:?}"
+        );
+        assert!(
+            refused.to_string().contains("the Cargo feature mysql"),
+            "{refused}"
+        );
+    }
+
+    // With the feature, the setting MySQL needs its section, which names the server by socket or
+    // by host; it refuses the REST interface (API-versioned-rest-management §26) and the Icinga
+    // ingest beside it.
+    // Verifies: DAT-hub-optionally-on-php-mysql, API-versioned-rest-management
+    #[cfg(feature = "mysql")]
+    #[test]
+    fn the_setting_mysql_needs_its_section_and_takes_no_rest() {
+        let config = store(MYSQL).unwrap();
+        assert_eq!(config.store.backend, Backend::Mysql);
+        let mysql = config.store.mysql.unwrap();
+        assert_eq!(mysql.port(), 3306);
+        assert!(!mysql.plain_tcp(), "a socket is no TCP");
+        let bare = "[store]\nbackend = \"mysql\"\n";
+        assert!(matches!(
+            store(bare).unwrap_err(),
+            ConfigError::MysqlNoSection { .. }
+        ));
+        let both = format!("{MYSQL}host = \"db.example.com\"\n");
+        assert!(matches!(
+            store(&both).unwrap_err(),
+            ConfigError::MysqlWhere { .. }
+        ));
+        let neither = MYSQL.replace("socket = \"/run/mysqld/mysqld.sock\"\n", "");
+        assert!(matches!(
+            store(&neither).unwrap_err(),
+            ConfigError::MysqlWhere { .. }
+        ));
+        let rest = format!("{MYSQL}[rest]\nlisten = \"127.0.0.1:8080\"\n");
+        let refused = store(&rest).unwrap_err();
+        assert!(
+            matches!(refused, ConfigError::MysqlRest { .. }),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("§26"), "{refused}");
+        let icinga = format!("{MYSQL}[icinga]\n");
+        assert!(matches!(
+            store(&icinga).unwrap_err(),
+            ConfigError::MysqlIcinga { .. }
+        ));
+    }
+
+    // A port or a CA that the way to the server leaves unused is refused, not ignored: a port
+    // beside the socket, and a CA beside the socket or a host of the loopback, which the hub
+    // reaches without TLS.
+    // Verifies: DAT-hub-optionally-on-php-mysql
+    #[cfg(feature = "mysql")]
+    #[test]
+    fn a_port_or_a_ca_the_hub_would_not_use_is_refused() {
+        let tcp = |host: &str| {
+            MYSQL.replace(
+                "socket = \"/run/mysqld/mysqld.sock\"\n",
+                &format!("host = \"{host}\"\n"),
+            )
+        };
+        for (text, setting) in [
+            (format!("{MYSQL}port = 3307\n"), "port"),
+            (format!("{MYSQL}ca = \"/etc/ssl/db-ca.pem\"\n"), "ca"),
+            (
+                format!("{}ca = \"/etc/ssl/db-ca.pem\"\n", tcp("127.0.0.1")),
+                "ca",
+            ),
+            (
+                format!("{}ca = \"/etc/ssl/db-ca.pem\"\n", tcp("localhost")),
+                "ca",
+            ),
+        ] {
+            let refused = store(&text).unwrap_err();
+            assert!(
+                matches!(refused, ConfigError::MysqlIgnored { setting: s, .. } if s == setting),
+                "{text}: {refused:?}"
+            );
+            assert!(refused.to_string().contains(setting), "{refused}");
+        }
+        for taken in [
+            format!("{}port = 3307\n", tcp("127.0.0.1")),
+            format!(
+                "{}ca = \"/etc/ssl/db-ca.pem\"\nport = 3307\n",
+                tcp("db.example.com")
+            ),
+        ] {
+            let config = store(&taken).unwrap();
+            assert_eq!(config.store.mysql.unwrap().port(), 3307, "{taken}");
+        }
+    }
+
+    // Over TCP, the hub speaks plain TCP to the loopback alone, and TLS to any other host.
+    #[test]
+    fn plain_tcp_is_for_the_loopback_alone() {
+        let section = |host: &str| MysqlSection {
+            socket: None,
+            host: Some(host.into()),
+            port: None,
+            database: "imedge".into(),
+            user: "imedge".into(),
+            password_file: None,
+            ca: None,
+        };
+        for loopback in [
+            "127.0.0.1",
+            "127.0.0.2",
+            "::1",
+            "[::1]",
+            "localhost",
+            "LOCALHOST",
+        ] {
+            assert!(section(loopback).plain_tcp(), "{loopback}");
+        }
+        for beyond in ["db.example.com", "192.0.2.7", "::", "localhost.example.com"] {
+            assert!(!section(beyond).plain_tcp(), "{beyond}");
+        }
     }
 }

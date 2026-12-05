@@ -1,10 +1,10 @@
 //! The translation writes only what the PHP hub's central schema holds: each table, its key
 //! properties, and a part of its columns as the section *Change stream entries* of
 //! `schema/php-hub/central-schema.md` lists them, since an entry with a table or column the
-//! schema lacks stops the node's change stream (ARC-php-hub-rows-in-adapter §2).
+//! schema lacks stops the node's change stream (ARC-php-schema-in-shared-crate §2).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-use imedge_adapter_php_hub::Translation;
+use imedge_php_schema::Translation;
 
 /// The rows of the table of the section *Change stream entries*: table, key properties, columns.
 fn described() -> Vec<(String, Vec<String>, Vec<String>)> {
@@ -36,7 +36,7 @@ fn described() -> Vec<(String, Vec<String>, Vec<String>)> {
         .collect()
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn the_translation_writes_only_tables_and_columns_of_the_schema() {
     let described = described();

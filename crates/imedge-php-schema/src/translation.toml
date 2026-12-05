@@ -1,7 +1,7 @@
 # The translation of inventory records into the rows of the PHP hub's central schema
-# (ARC-php-hub-rows-in-adapter §2), as schema/php-hub/central-schema.md describes them. Each table
-# names the record type it takes, its key properties, and its columns in the order the PHP node
-# writes them. A column takes the target, the node, or a field of the record; a record lacking
+# (ARC-php-schema-in-shared-crate §2), as schema/php-hub/central-schema.md describes them. Each
+# table names the record type it takes, its key properties, and its columns in the order the PHP
+# node writes them. A column takes the target, the node, or a field of the record; a record lacking
 # the field writes null. A record type without a table here is withheld from the PHP hub, whose
 # schema has no place for it; `WITHHELD` of tests/withheld.rs names each such type a scenario
 # yields, and a test fails on a type that neither names.

@@ -22,6 +22,12 @@
 #                                              only the other role wires
 #                                              (ARC-roles-by-composition §5), each named on a
 #                                              line that ends in [build/roles:apart]
+#  4b. cargo tree of the hub without mysql     the hub built without its feature mysql holds no
+#                                              MySQL client, no MySQL adapter, and no crate of the
+#                                              PHP schema, each named on a line that ends in
+#                                              [build/mysql:default]
+#                                              (DAT-hub-optionally-on-php-mysql §1,
+#                                              ARC-php-schema-in-shared-crate §8)
 #   5. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
 #                                              the calls clippy.toml disallows: a queue or a
 #                                              read without a bound, each named on a line that
@@ -36,13 +42,14 @@
 #                                              without the feature php-hub, linted too, so that
 #                                              the support stays one the node can leave out, the
 #                                              edge with the feature bench of the benchmark,
-#                                              linted too (no release build carries it), and the
-#                                              hub; and the PKI adapter with the build variable
+#                                              linted too (no release build carries it), the
+#                                              hub, and the hub with its feature mysql, linted
+#                                              too; and the PKI adapter with the build variable
 #                                              IMEDGE_ROLES_OID_BASE set to another base
 #   9. cargo build --release for the musl targets of x86_64 and aarch64 of each binary of a
-#      release (RELEASE_BINARIES), and ldd and readelf on each: no shared library, no
-#      program interpreter, and no method node.wait, which only debug builds offer
-#      (API-icinga-via-compat-adapter §5)
+#      release (RELEASE_BINARIES), and of the hub with its feature mysql, and ldd and readelf on
+#      each: no shared library, no program interpreter, and no method node.wait, which only
+#      debug builds offer (API-icinga-via-compat-adapter §5)
 # Every step runs with PROTOC set to a file that does not exist, so that a build script that calls
 # protoc fails whether or not the runner has one: the schema of the hub link compiles through
 # protox alone (OPS-hub-link-crates-chosen §2).
@@ -54,7 +61,7 @@
 # tests of the SQLite adapter hold that.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
-# Verifies: OPS-hub-link-crates-chosen
+# Verifies: OPS-hub-link-crates-chosen, DAT-hub-optionally-on-php-mysql
 #
 # Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, the C headers of
 # musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.
@@ -103,7 +110,15 @@ HUB_CRATE=imedge-hub
 EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp
   imedge-adapter-store imedge-adapter-php-hub imedge-adapter-hub-link)
 HUB_ONLY_ADAPTERS=(imedge-adapter-sqlite imedge-adapter-admin imedge-adapter-node-link
-  imedge-adapter-rest imedge-adapter-icinga imedge-adapter-clickhouse)
+  imedge-adapter-rest imedge-adapter-icinga imedge-adapter-clickhouse imedge-adapter-php-mysql)
+
+# The crates a hub built without its feature mysql must not hold (DAT-hub-optionally-on-php-mysql
+# §1, ARC-php-schema-in-shared-crate §8): the MySQL clients of crates.io, the MySQL adapter, and
+# the shared crate of the PHP schema.
+MYSQL_CRATES=(sqlx-mysql mysql mysql_async mysql_common imedge-adapter-php-mysql imedge-php-schema)
+# The target directory of the release build of the hub with its feature mysql, apart from the
+# default build's, so that the release binary of the hub stays the one without the feature.
+MYSQL_TARGET_DIR="${CARGO_TARGET_DIR:-target}/mysql"
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key
@@ -257,6 +272,34 @@ roles_apart() {
   echo "imedge-node and imedge-hub stand apart"
 }
 
+# hub_without_mysql — fails when the hub built without its feature mysql depends, directly or
+# through another crate, on a crate of MYSQL_CRATES. It reads the normal and build dependencies
+# with the default features, for every target.
+hub_without_mysql() {
+  local deps err rc found=0 dep crate
+  # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no crates.
+  err="$(mktemp)"
+  deps="$(cargo tree --locked -p "$HUB_CRATE" --target all -e normal,build --prefix none \
+    2> "$err")"; rc=$?
+  if ((rc != 0)); then
+    cat "$err" >&2
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+  deps="$(awk '{print $1}' <<< "$deps" | sort -u)"
+  for crate in "${MYSQL_CRATES[@]}"; do
+    while IFS= read -r dep; do
+      [[ "$dep" == "$crate" ]] || continue
+      echo "check-build: $HUB_CRATE without its feature mysql depends on $dep" \
+        "(DAT-hub-optionally-on-php-mysql §1) [build/mysql:default]" >&2
+      found=1
+    done <<< "$deps"
+  done
+  ((found == 0)) || return 1
+  echo "$HUB_CRATE without its feature mysql holds no MySQL client"
+}
+
 # lints — clippy over the workspace with -D warnings. When it fails, a second run in short form,
 # which goes on past a crate that fails, names each call of a method clippy.toml disallows on a
 # line of its own that ends in a key: a write of async-snmp to a device
@@ -292,6 +335,9 @@ role_tests() {
   cargo test -p imedge-node --locked --features bench || return 1
   echo "--- role hub"
   cargo test -p "$HUB_CRATE" --locked || return 1
+  echo "--- role hub with the feature mysql"
+  cargo clippy -p "$HUB_CRATE" --locked --all-targets --features mysql -- -D warnings || return 1
+  cargo test -p "$HUB_CRATE" --locked --features mysql || return 1
   echo "--- the roles extension under another base"
   # The build variable moves the OID of the roles extension; the PKI adapter's tests read it back
   # under that base. A target directory of its own keeps the default build's crates as they are.
@@ -299,9 +345,10 @@ role_tests() {
     cargo test -p imedge-adapter-pki --locked --features testing || return 1
 }
 
-# static_release — each release binary an installation runs, for each musl target, links no shared
-# library (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64
-# binaries; readelf reads all, since ldd cannot run a binary of another architecture.
+# static_release — each release binary an installation runs, for each musl target, and the hub
+# built with its feature mysql (DAT-hub-optionally-on-php-mysql §8), links no shared library
+# (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64 binaries;
+# readelf reads all, since ldd cannot run a binary of another architecture.
 static_release() {
   local target entry bin dynamic
   for target in "${RELEASE_TARGETS[@]}"; do
@@ -311,6 +358,9 @@ static_release() {
       bin="${CARGO_TARGET_DIR:-target}/$target/release/${entry#*:}"
       static_binary "$bin" || return 1
     done
+    CARGO_TARGET_DIR="$MYSQL_TARGET_DIR" cargo build --release --locked --target "$target" \
+      -p "$HUB_CRATE" --bin imedge-hub --features mysql || return 1
+    static_binary "$MYSQL_TARGET_DIR/$target/release/imedge-hub" || return 1
   done
 }
 
@@ -342,6 +392,7 @@ step "Dependency gates (cargo deny)" cargo deny check
 step "Only ring and libsqlite3-sys compile C code" only_ring_compiles_c
 step "SQLite bundled, without extensions" sqlite_bundled
 step "Composition crates apart" roles_apart
+step "The hub without its feature mysql holds no MySQL client" hub_without_mysql
 step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked
 step "Tests" cargo test --workspace --locked

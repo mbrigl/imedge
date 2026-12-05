@@ -7,14 +7,14 @@
 //!
 //! This module computes; the program `imedge-shadow-compare` reads the hub's database and the RRD
 //! files. It sits in this adapter because it names the hub's tables and columns
-//! (ARC-php-hub-rows-in-adapter §6), and runs as a tool beside the node, not in it.
+//! (ARC-php-schema-in-shared-crate §6), and runs as a tool beside the node, not in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::TargetTable;
+use imedge_php_schema::TargetTable;
 
 /// A row of the hub's database: each column by name, a binary column in hexadecimal, NULL as
 /// none.

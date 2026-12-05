@@ -1,5 +1,5 @@
-//! The RRD files of a metric store as inventory records (ARC-php-hub-rows-in-adapter §1), so that
-//! a reader of the change stream learns which file holds which measured instance, and how the
+//! The RRD files of a metric store as inventory records (ARC-php-schema-in-shared-crate §1), so
+//! that a reader of the change stream learns which file holds which measured instance, and how the
 //! file is laid out. A file yields five types of record:
 //!
 //! - its archive set, the archives of the file as a whole, keyed by their definition;

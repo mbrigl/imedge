@@ -53,14 +53,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use imedge_adapter_php_hub::hub_db::{HubDatabase, HubPosition};
+use imedge_adapter_php_hub::php_node;
 use imedge_adapter_php_hub::php_node::{EntryKind, NodeFiles};
-use imedge_adapter_php_hub::rows::Adopted;
-use imedge_adapter_php_hub::{Translation, php_node};
 use imedge_adapter_rrd::{Entry, INVENTORY_FILE, Instance, Layout, RunAs, is_filename};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::MetricFileRecords;
 use imedge_app::ports::StateStore;
 use imedge_domain::StreamPosition;
+use imedge_php_schema::Translation;
+use imedge_php_schema::rows::Adopted;
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, openat};
 use nix::sys::stat::{Mode, SFlag, fstat, fstatat, mkdirat};

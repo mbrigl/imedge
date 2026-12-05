@@ -81,8 +81,7 @@ operation that replaces each of the module's calls, which the REST tickets up to
   `crates/imedge-contract-tests/`, `bench/icingaweb2.sh`, `packaging/`,
   `scripts/check-install.sh`, `docs/ARCHITECTURE.md`
 - API-icinga-via-compat-adapter, API-hub-node-protocol §9, ARC-roles-by-composition §2 and §3,
-  ARC-php-hub-rows-in-adapter, *Out of scope*, ARC-php-schema-in-shared-crate, and
-  API-mysql-hub-serves-local-socket.
+  ARC-php-schema-in-shared-crate with its *Out of scope*, and API-mysql-hub-serves-local-socket.
 - `crates/imedge-contract-tests/cases/`, the two cases of the ship calls.
 - Glossary: **Compat RPC**, **Routing target**, **Compatibility contract**, **Contract case**.
 - The golden path: how the edge's composition crate serves the compat RPC (`serve_compat`), as

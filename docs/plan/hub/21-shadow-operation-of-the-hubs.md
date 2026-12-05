@@ -100,7 +100,7 @@ README says how to set up, check, and stop the shadow operation. Running it is t
   comparison of RRD series moves there), `crates/imedge-adapter-php-hub/src/compare.rs` (only to
   move that comparison out), `packaging/`, `scripts/check-install.sh`,
   `crates/imedge-contract-tests/`, `README.md`, `docs/ARCHITECTURE.md`
-- API-hub-node-protocol §7, §12, ARC-php-hub-rows-in-adapter, *Out of scope* (the shadow tools),
+- API-hub-node-protocol §7, §12, ARC-php-schema-in-shared-crate, *Out of scope* (the shadow tools),
   API-mysql-hub-serves-local-socket §4 and §7 (its socket unit during shadow operation),
   OPS-edges-switch-one-by-one, ARC-roles-by-composition, *Consequences* (the packaging of the hub's
   program).

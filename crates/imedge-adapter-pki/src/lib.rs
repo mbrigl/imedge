@@ -1,5 +1,5 @@
 //! The node's keys and certificates, and the mutual TLS of its peer links, without the specifics
-//! of any CA (ARC-php-hub-rows-in-adapter §4, SEC-mtls-node-identity-roles).
+//! of any CA (ARC-php-schema-in-shared-crate §4, SEC-mtls-node-identity-roles).
 //!
 //! A node makes its own key, asks a CA for a certificate with a certificate signing request, and
 //! loads the key and the signed certificate to open a peer link. It reads the names of a node

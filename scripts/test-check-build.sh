@@ -15,11 +15,12 @@
 # before cargo runs. Four cases put a cargo of their own first on the PATH: its cargo tree writes
 # a notice on stderr, which is no crate, and fails when asked to, at the gate of cc or past it
 # at the gate of SQLite, which fails that gate; its clippy stops a case that a gate let through.
-# Two cases make one composition crate depend on
-# the other role's, or on an adapter only the other role wires, which fails the gate that keeps
-# them apart. A third cargo passes every step up to the static
-# release and builds the comparison of the shadow operation as a dynamically linked program, which
-# fails that step. The workspace as it stands passes in the run of check-build.sh itself.
+# Two cases make one composition crate depend on the other role's, or on an adapter only the other
+# role wires, which fails the gate that keeps them apart. One makes the hub depend on the MySQL
+# adapter outside its feature mysql, which fails the gate that keeps the MySQL client out of the
+# default hub. A third cargo passes every step up to the static release and builds the comparison of
+# the shadow operation as a dynamically linked program, which fails that step. The workspace as it
+# stands passes in the run of check-build.sh itself.
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
 # and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
@@ -34,7 +35,7 @@
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
 # Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
-# Verifies: OPS-devcontainer-carries-arm64-musl-headers
+# Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-hub-optionally-on-php-mysql
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
 #
 # Usage:
@@ -176,6 +177,25 @@ wire "$dir" imedge-hub imedge-adapter-snmp
 expect "the hub's composition crate on an adapter of the edge fails" "$dir" \
   "imedge-hub depends on imedge-adapter-snmp, which belongs to the role edge alone" \
   "Composition crates apart failed"
+
+# The hub without its feature mysql holds no MySQL client (DAT-hub-optionally-on-php-mysql §1): a
+# hub that depends on the MySQL adapter always, not under its feature, fails at the gate, before
+# anything compiles.
+dir="$(workspace hub-mysql-always)"
+(cd "$dir" && cargo fetch --locked --quiet)
+manifest="$dir/crates/imedge-hub/Cargo.toml"
+always='imedge-adapter-php-mysql.workspace = true'
+optional='imedge-adapter-php-mysql = { workspace = true, optional = true }'
+sed -e "s|^$optional\$|$always|" \
+  -e 's|^mysql = \["dep:imedge-adapter-php-mysql", |mysql = [|' "$manifest" > "$manifest.tmp" \
+  && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
+grep -qx "$always" "$manifest" \
+  || { echo "self-test: no optional MySQL adapter in the hub's manifest to make always" >&2; exit 2; }
+(cd "$dir" && cargo update --workspace --offline --quiet)
+expect "the hub that holds the MySQL adapter without its feature fails" "$dir" \
+  "imedge-hub without its feature mysql depends on imedge-adapter-php-mysql" \
+  "imedge-hub without its feature mysql depends on sqlx-mysql" "[build/mysql:default]" \
+  "The hub without its feature mysql holds no MySQL client failed"
 
 # A cargo that writes a notice on stderr for cargo tree, as a wait for the lock of the package
 # cache does, fails cargo tree on FAKE_TREE_ERROR, past the tree of cc too with

@@ -2,19 +2,19 @@
 //! one scenario definition, or the metric store, which yields the records of its RRD files. The
 //! state store keeps a record per producer, so two producers yielding one row would send the hub
 //! two creates of it, and the delete of one would remove the row the other still holds (tickets
-//! 11 and 31, ARC-php-hub-rows-in-adapter). The rows of archive sets and data source lists have
+//! 11 and 31, ARC-php-schema-in-shared-crate). The rows of archive sets and data source lists have
 //! one owner per node, the node itself (`metric_file::DEFINITIONS`), which the hub's stream
 //! admits and which writes each before the files that name it; the stores of a node share them
 //! safely only because no file ever deletes them.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-use imedge_adapter_php_hub::Translation;
 use imedge_domain::{Destination, InventoryRecord, Scenario, metric_file, scenario};
+use imedge_php_schema::Translation;
 
 /// The name of the metric store as a producer.
 const METRIC_STORE: &str = "the metric store";
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn each_record_type_of_a_hub_table_has_one_producer() {
     let scenarios: Vec<Scenario> = scenario::defined()

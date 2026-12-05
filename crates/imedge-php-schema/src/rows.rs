@@ -1,9 +1,9 @@
 //! The rows a PHP node wrote to the hub, taken back into the inventory records of the domain, so
 //! that the edge node that replaces it starts from what the hub holds of it
-//! (ARC-php-hub-rows-in-adapter §2). The node adopts them unconfirmed: its first poll of a target
-//! compares with them, so a row that changed meanwhile becomes an update of the hub's row instead
-//! of a create the hub skips, and the rows its complete poll of the target does not yield are
-//! deleted ([`imedge_app::ports::StateStore::adopt_unconfirmed`]).
+//! (ARC-php-schema-in-shared-crate §2). The node adopts them unconfirmed: its first poll of a
+//! target compares with them, so a row that changed meanwhile becomes an update of the hub's row
+//! instead of a create the hub skips, and the rows its complete poll of the target does not yield
+//! are deleted ([`imedge_app::ports::StateStore::adopt_unconfirmed`]).
 //!
 //! A row is taken back where the translation writes it again as the PHP node wrote it, byte for
 //! byte, so that the update of a changed row names exactly the columns that differ from the hub's.
@@ -17,8 +17,17 @@ use imedge_domain::{Destination, FieldValue, InventoryRecord, RecordUpdate, Scen
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::php_node::HubRow;
 use crate::{Column, Encoding, From, Translation};
+
+/// A row the PHP node wrote to the hub, as its Redis keeps it beside the change stream: the
+/// table, the row's key, its values joined by `/`, and the row as JSON text, whose SHA-1 is the
+/// row's checksum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubRow {
+    pub table: String,
+    pub key: String,
+    pub row: String,
+}
 
 /// The records of a PHP node's rows and what could not be taken back.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -262,7 +271,7 @@ mod tests {
 
     // Rows of a PHP node's Redis dump (php-mesh.py's edge node): each is taken back into a
     // record that the translation writes as the same row, byte for byte.
-    // Verifies: ARC-php-hub-rows-in-adapter
+    // Verifies: ARC-php-schema-in-shared-crate
     #[test]
     fn the_rows_of_a_php_node_are_taken_back_into_records_that_write_them_again() {
         let translation = Translation::php_hub();
@@ -347,7 +356,7 @@ mod tests {
 
     // A row the translation would not write again as it is, such as one with a column it does
     // not know, keeps its key alone; one without its target or key is left to the hub.
-    // Verifies: ARC-php-hub-rows-in-adapter
+    // Verifies: ARC-php-schema-in-shared-crate
     #[test]
     fn a_row_that_is_not_written_again_as_it_is_keeps_its_key_alone() {
         let translation = Translation::php_hub();
@@ -383,7 +392,7 @@ mod tests {
     // The review of ticket 37: a key of text reads back as text or as octets, while a poll
     // yields one of them; a row with such a key is left to the hub, never adopted under a key a
     // poll does not confirm.
-    // Verifies: ARC-php-hub-rows-in-adapter
+    // Verifies: ARC-php-schema-in-shared-crate
     #[test]
     fn a_row_whose_key_holds_text_is_left_to_the_hub() {
         let translation = Translation::php_hub();

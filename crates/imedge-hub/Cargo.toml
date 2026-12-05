@@ -31,6 +31,10 @@ imedge-adapter-rrd.workspace = true
 # The export of the hub's measurements to ClickHouse
 # (DAT-icinga-measurements-optionally-to-clickhouse §4), which the hub alone wires.
 imedge-adapter-clickhouse.workspace = true
+# The MySQL mode on the PHP hub's database (DAT-hub-optionally-on-php-mysql §1,
+# ARC-php-schema-in-shared-crate §7, §8), which the feature mysql alone wires: a build without it
+# holds no MySQL adapter and no MySQL client, which scripts/check-build.sh holds.
+imedge-adapter-php-mysql = { workspace = true, optional = true }
 clap.workspace = true
 # The flags of the open of a password file that follows no link (O_NOFOLLOW), from nix's libc.
 nix = { version = "0.31", default-features = false }
@@ -40,6 +44,12 @@ toml.workspace = true
 # The runtime of the hub link (OPS-hub-link-crates-chosen §5).
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 uuid.workspace = true
+
+[features]
+# The MySQL mode (DAT-hub-optionally-on-php-mysql §1), off by default; the record of the hub's
+# process in the PHP hub's table of instances names its host and its user, and a hub that loses
+# the lock stops itself by SIGTERM, through nix.
+mysql = ["dep:imedge-adapter-php-mysql", "nix/hostname", "nix/signal", "nix/user"]
 
 [dev-dependencies]
 # The edge node's side of the hub link, which the tests link to the hub as a node does; a
@@ -69,6 +79,10 @@ socket2.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util.workspace = true
+
+# The MariaDB server of the tests of the MySQL mode; a dev-dependency, which the program of the
+# hub does not carry.
+imedge-adapter-php-mysql = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

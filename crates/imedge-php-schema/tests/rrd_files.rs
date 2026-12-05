@@ -4,9 +4,9 @@
 //! `bench/rrd_definitions_golden.php`, and the rows carry what the PHP node's rows carry.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-use imedge_adapter_php_hub::{Action, Entry, Translation};
 use imedge_domain::metric_file::{self, Archive, DataSource, MetricFile};
 use imedge_domain::{Change, ChangeAction, StreamPosition};
+use imedge_php_schema::{Action, Entry, Translation};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -83,7 +83,7 @@ fn value(entry: &Entry) -> Value {
 }
 
 // Ticket 31, criterion 2: the same RraSet and DsList definitions give the PHP node's UUIDs.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[test]
 fn the_uuids_of_archive_sets_and_data_source_lists_are_the_php_nodes() {
     let golden = golden();
@@ -156,7 +156,7 @@ fn the_uuids_of_archive_sets_and_data_source_lists_are_the_php_nodes() {
 }
 
 // Ticket 31, criterion 1: the file's row as the PHP node writes it, and its delete by its UUID.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn a_file_is_created_and_deleted_as_the_php_node_does() {
     let golden = golden();

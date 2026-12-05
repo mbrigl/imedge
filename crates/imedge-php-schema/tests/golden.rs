@@ -1,9 +1,10 @@
 //! The golden files of the SNMP scenarios through the translation: each recorded walk, replayed
-//! through the scenarios' mapping and then through the translation of this adapter, yields the
+//! through the scenarios' mapping and then through the translation, yields the
 //! change stream entries the PHP node wrote from the same walk, in table, action, key, key
-//! properties, checksum, and value (ARC-php-hub-rows-in-adapter, ARC-protocol-neutral-scenarios).
+//! properties, checksum, and value (ARC-php-schema-in-shared-crate,
+//! ARC-protocol-neutral-scenarios).
 //!
-//! An entry that deviates from the PHP node's on purpose holds the adapter's form and a member
+//! An entry that deviates from the PHP node's on purpose holds the translation's form and a member
 //! `deviation`, which says why and holds the PHP node's `checksum` and `value`; `bench/golden.py`
 //! keeps the mark when it records the file again.
 //!
@@ -15,9 +16,9 @@
 
 use std::path::Path;
 
-use imedge_adapter_php_hub::{Entry, Translation};
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{InventoryRecord, Request, Scenario, scenario};
+use imedge_php_schema::{Entry, Translation};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -88,7 +89,7 @@ fn sort_key(entry: &Value) -> (String, String) {
     (entry["table"].to_string(), entry["key"].to_string())
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter, ARC-protocol-neutral-scenarios
+// Verifies: ARC-php-schema-in-shared-crate, ARC-protocol-neutral-scenarios
 #[test]
 fn every_recorded_walk_yields_the_entries_of_the_php_node() {
     let mut files = 0;
@@ -215,7 +216,7 @@ fn compare(
     failures
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter, ARC-protocol-neutral-scenarios
+// Verifies: ARC-php-schema-in-shared-crate, ARC-protocol-neutral-scenarios
 #[test]
 fn the_scenarios_the_php_node_runs_on_request_are_withheld_and_match_its_rows() {
     let hub = Translation::php_hub();
@@ -296,11 +297,11 @@ fn the_scenarios_the_php_node_runs_on_request_are_withheld_and_match_its_rows() 
 // the scenario that yields its type, under the key the Rust scenario gives that record, and
 // written again as the same row; against the Rust node's record of the same walk, it makes no
 // update of the hub's row.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn every_row_the_php_node_wrote_from_a_walk_is_taken_back_into_its_record() {
-    use imedge_adapter_php_hub::php_node::HubRow;
     use imedge_domain::{Change, ChangeAction, StreamPosition};
+    use imedge_php_schema::rows::HubRow;
 
     let translation = Translation::php_hub();
     let tables = translation.scenario_tables();

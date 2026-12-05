@@ -87,7 +87,7 @@ golden path and the test pattern an agent copies from are named here.
     of a table, split by the instance identifier, with the conversions and label maps of the
     definition. A row goes to metrics as measured instances and to inventory records
     (`record.rs`): a record type, a key, and fields, all named in the words of the domain
-    ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)). An index part decodes
+    ([ARC-php-schema-in-shared-crate](adr/ARC-php-schema-in-shared-crate.md)). An index part decodes
     an integer, with labels where the definition names them, an IPv4 address, a string, or an
     InetAddress with or without its length octet; a join adds to a row the fields of the row of a
     further table whose field matches. A table may be asked in every SNMP context of a target: the
@@ -580,7 +580,7 @@ golden path and the test pattern an agent copies from are named here.
   tokio-util for a connection the caller holds (`codec.rs`). It computes and performs no I/O.
   The PHP-hub adapter builds its link to the PHP hub on it, and the compat RPC frames the local
   socket with it
-  ([ARC-php-hub-rows-in-adapter §3](adr/ARC-php-hub-rows-in-adapter.md)). It is a crate of its
+  ([ARC-php-schema-in-shared-crate §3](adr/ARC-php-schema-in-shared-crate.md)). It is a crate of its
   own, not an adapter, because two adapters share it and no adapter may depend on another
   ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and the
   application crate do not use it.
@@ -747,8 +747,8 @@ golden path and the test pattern an agent copies from are named here.
   read of either stream holds more entries than asked or more than 16 MiB of them, or where
   `Gone` of the trap stream names no position above the one asked from.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
-  ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)); so far the translation of
-  inventory records into the change stream entries the hub writes, the records of RRD files into
+  ([ARC-php-schema-in-shared-crate](adr/ARC-php-schema-in-shared-crate.md)); so far the translation
+  of inventory records into the change stream entries the hub writes, the records of RRD files into
   its five tables of RRD files with the UUIDv5 of the PHP node's namespace over the definitions of
   an archive set or a data source list, `node.streamDbChanges`
   (`stream.rs`), the routing messages and peer
@@ -1066,6 +1066,31 @@ golden path and the test pattern an agent copies from are named here.
   A lock file root creates goes to the owner of the state directory. The bundled SQLite is
   compiled with `SQLITE_OMIT_LOAD_EXTENSION` by `LIBSQLITE3_FLAGS` in `.cargo/config.toml`, which
   a test holds.
+- **`imedge-adapter-php-mysql`** — the central database of the hub in MySQL mode: the database of
+  the PHP hub, schema `inventory-feature` at version 14 or 15
+  ([DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md),
+  [ARC-php-schema-in-shared-crate §6, §7](adr/ARC-php-schema-in-shared-crate.md)), behind the
+  ports `InventoryRepository` and `ConfigurationSource`, on `sqlx` with its pure-Rust MySQL client
+  over the Unix socket or TCP, the latter with TLS that verifies the server but to the loopback.
+  `MysqlInventory::open` reads the version of the schema, refuses any other and a database
+  without the schema, and never migrates it. It then takes the PHP hub's single instance lock in
+  `lock.rs`: under the named lock `imedge-hub.instances` of the server it refuses while a record of
+  the table of instances is fresh, without a stop time and refreshed within 60 s, a PHP hub's
+  included, naming its host, user, process, and age; otherwise it removes the stopped and stale
+  records and records the hub, refreshes its record every 3 s on a thread of its own, and sets its
+  stop time on a clean stop. Where its record is gone, the hub looks again under the named lock:
+  where another hub's record is fresh, it has lost the lock, calls the hook `OnLost` it was opened
+  with, and records nothing; otherwise it records itself again. Each refresh, look, and record of
+  the stop waits at most `ANSWERED_WITHIN` (15 s) for the database, so that a database that does
+  not answer holds up no stop for longer. Nodes, the hub itself included, register in the table
+  of nodes as the PHP hub registers them, with the UUID's 16 bytes, the default tenant, and the
+  stream position `0-0`; a known UUID keeps its row and its name, and a name another node holds,
+  compared without case, is refused, naming that node. So far it hands out no configuration and
+  takes no change stream (tickets 17 and 18 of the hub plan). `src/testing.rs`, under the feature
+  `testing`, starts a MariaDB server of a test of its own on a Unix socket in a temporary
+  directory, through `setpriv --pdeathsig KILL` where installed, stops the servers that dead test
+  processes left behind, and builds the central schema from `schema/php-hub/central-schema.md`,
+  read at run time; `tests/mysql.rs` runs the adapter against it.
 - **`imedge-adapter-admin`** — the admin socket of the hub
   ([API-mysql-hub-serves-local-socket §1](adr/API-mysql-hub-serves-local-socket.md)): bound with
   mode 0600, refused where a live process answers, removed when the hub stops. A line of request
@@ -1194,8 +1219,20 @@ golden path and the test pattern an agent copies from are named here.
   the roles edge and all-in-one by naming the programs that run them. `composition::run` opens the
   central database, records the hub in it as a node, serves the admin socket, and then wires the
   service manager and the stop request of systemd to `run_node`, so it reports ready only with
-  its store open. `imedge-hub backup <directory>` writes `inventory.db` there through the running
-  hub's admin socket, or, where no hub answers, from the database under the hub's lock, and the
+  its store open. Built with the Cargo feature `mysql`, and with `[store] backend = "mysql"` and
+  its `[store.mysql]` section, `mysql.rs` runs the hub in MySQL mode on the PHP hub's database
+  through `imedge-adapter-php-mysql` instead
+  ([DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md)): with the admin
+  socket and the hub link, but without the REST interface
+  ([API-versioned-rest-management §26](adr/API-versioned-rest-management.md)), the Icinga ingest,
+  and the forwarding of traps, whose sections the configuration refuses there, as it refuses a
+  `port` or `ca` its way to the server leaves unused; a hub whose name another node holds in the
+  table of nodes refuses to start, and one that loses the lock to another hub stops by SIGTERM to
+  itself and ends with the error; a hub built without the feature refuses the setting by naming
+  it. `tests/mysql.rs` runs the hub as a process
+  against a MariaDB server of a test. `imedge-hub backup <directory>` writes `inventory.db` there
+  through the running hub's admin socket, or, where no hub answers, from the database under the
+  hub's lock, and the
   token file `api-tokens` and the record `ca.fingerprint` of the CA beside it, never a key, and
   prints the key id the copy's credentials need; `ca.rs` opens or creates the hub's CA before any
   listener, logs its fingerprint, issues or keeps the hub's own node certificate, and renews it on
@@ -1305,7 +1342,11 @@ golden path and the test pattern an agent copies from are named here.
   ([OPS-hub-link-crates-chosen §2](adr/OPS-hub-link-crates-chosen.md)). It runs the tests of each
   composition crate alone, with the features of its own build: `imedge-node` with its defaults,
   without any feature, linted too, so that the feature `php-hub` stays one the node can
-  leave out, and with the feature `bench`, and `imedge-hub`.
+  leave out, and with the feature `bench`, and `imedge-hub` with its defaults and with the feature
+  `mysql`. A gate on `cargo tree` fails where `imedge-hub` without that feature reaches a MySQL
+  client, `imedge-adapter-php-mysql`, or `imedge-php-schema`, and the static release builds the
+  hub with the feature too, under `mysql/` of the target directory
+  ([DAT-hub-optionally-on-php-mysql §1, §2](adr/DAT-hub-optionally-on-php-mysql.md)).
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container
@@ -1446,7 +1487,7 @@ golden path and the test pattern an agent copies from are named here.
   - The PHP hub writes only the twelve tables and their columns that its section *Change stream
     entries* names: six from the nine scenarios the PHP scheduler runs, the target health, and
     five of RRD files. The PHP-hub adapter translates records into those rows
-    ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)). The PHP hub stops a
+    ([ARC-php-schema-in-shared-crate](adr/ARC-php-schema-in-shared-crate.md)). The PHP hub stops a
     node's whole change stream on an entry it cannot write, such as one for a table the schema
     lacks, until an operator clears `datanode.db_stream_error`; it skips a create of an existing
     row.

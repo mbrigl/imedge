@@ -941,7 +941,7 @@ fn no_measurement_reaches_a_peer_link() {
     }
     let translated = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../imedge-adapter-php-hub/src/translation.toml"
+        "/../imedge-php-schema/src/translation.toml"
     ))
     .unwrap();
     let translated: toml::Value = toml::from_str(&translated).unwrap();

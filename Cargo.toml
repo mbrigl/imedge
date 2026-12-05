@@ -25,6 +25,7 @@ imedge-adapter-icmp = { path = "crates/imedge-adapter-icmp" }
 imedge-wire = { path = "crates/imedge-wire" }
 imedge-adapter-pki = { path = "crates/imedge-adapter-pki" }
 imedge-adapter-php-hub = { path = "crates/imedge-adapter-php-hub" }
+imedge-php-schema = { path = "crates/imedge-php-schema" }
 imedge-adapter-snmp = { path = "crates/imedge-adapter-snmp" }
 imedge-adapter-rrd = { path = "crates/imedge-adapter-rrd" }
 imedge-adapter-icinga = { path = "crates/imedge-adapter-icinga" }
@@ -39,6 +40,7 @@ imedge-adapter-hub-link = { path = "crates/imedge-adapter-hub-link" }
 imedge-adapter-node-link = { path = "crates/imedge-adapter-node-link" }
 imedge-hub-load = { path = "crates/imedge-hub-load" }
 imedge-adapter-rest = { path = "crates/imedge-adapter-rest" }
+imedge-adapter-php-mysql = { path = "crates/imedge-adapter-php-mysql" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",

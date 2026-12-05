@@ -3,7 +3,7 @@
 //! tests issued. A peer is accepted only with a certificate of a trusted CA that carries the
 //! expected node identity, the transition mode decides on certificates without the node UUID, and
 //! a call needs the role of its namespace (SEC-mtls-node-identity-roles, Q-3,
-//! ARC-php-hub-rows-in-adapter §3, §4).
+//! ARC-php-schema-in-shared-crate §3, §4).
 //!
 //! Mirrors im-edge/node@65f829b: the certificates of the PHP node's CA.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -151,7 +151,7 @@ async fn name(mesh: &Mesh, target: Uuid) -> Value {
 
 // Criteria 1 and 2 of the mesh and PKI ticket, among Rust nodes: B is connected to by A and C,
 // calls go both ways over each link, and A reaches C over two hops.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn links_in_both_directions_carry_calls_and_a_line_routes_over_two_hops() {
     let ca = TestCa::new("mesh CA");
@@ -202,7 +202,7 @@ impl VerifiedPeers for Relabelled {
 
 // Criterion 1 of the ticket "a peer link carries the identity the verifier computed": a
 // certificate of the PHP hub's CA without the node URI, under the transition mode.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_link_knows_a_transitional_peer_by_the_identity_the_verifier_gave() {
     let hub_ca = TestCa::new("PHP hub CA");
@@ -245,7 +245,7 @@ async fn a_link_knows_a_transitional_peer_by_the_identity_the_verifier_gave() {
 // Criterion 2 of the ticket "a peer link carries the identity the verifier computed": a
 // certificate of another trusted CA with a UUID and roles; the link knows the peer by what the
 // verifier hands on, and reads nothing of the certificate itself.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_link_knows_a_peer_of_another_ca_by_the_identity_handed_on() {
     let hub_ca = TestCa::new("PHP hub CA");
@@ -727,7 +727,7 @@ fn verify_php_hub(
 
 // Criteria 3 and 6 of the mesh and PKI ticket, on the certificates a PHP hub issued: its CA (RSA
 // 4096) and its listener's certificate (RSA 2048, the UUID as common name and DNS name).
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[test]
 fn the_php_hub_certificate_passes_in_the_transition_mode_for_the_hub_alone() {
     verify_php_hub(PHP_CA, PHP_HUB_UUID, TransitionMode::new(true)).unwrap();
@@ -902,7 +902,7 @@ async fn command_line(config: &std::path::Path, dir: &std::path::Path) -> [(bool
 // [mesh] connects out to its peer and is connected to on its listener, and answers calls on both
 // links. The node methods ticket adds the command line, which calls the node over its local
 // socket and another node through it.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter, API-icinga-via-compat-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate, API-icinga-via-compat-adapter
 #[tokio::test]
 async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let dir = std::env::temp_dir().join(format!("imedge-run-mesh-{}", std::process::id()));
@@ -1009,7 +1009,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
 // held its descriptor for the whole handshake timeout, without a bound on how many at once. A
 // connection beyond HANDSHAKES_AT_MOST is dropped at once, while those before it still wait for
 // their handshake, and a peer links again once they are gone.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_connection_beyond_the_bound_of_handshakes_is_dropped_at_once() {
     use imedge_adapter_php_hub::link::{HANDSHAKES_AT_MOST, HANDSHAKES_PER_ADDRESS_AT_MOST};
@@ -1069,7 +1069,7 @@ async fn connect_from(source: &str, address: &str) -> tokio::net::TcpStream {
 // every ten seconds, kept every incoming link out. A source address holds at most
 // HANDSHAKES_PER_ADDRESS_AT_MOST handshakes; a connection beyond them is dropped at once, while a
 // peer from another address links meanwhile.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_connection_beyond_the_bound_of_its_address_is_dropped_and_another_address_links() {
     use imedge_adapter_php_hub::link::HANDSHAKES_PER_ADDRESS_AT_MOST;

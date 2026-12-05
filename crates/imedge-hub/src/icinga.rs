@@ -197,7 +197,7 @@ fn export(
 /// Why the password file of the export of mode `mode` and owner `owner` is refused, where the
 /// hub runs as `user`: it must belong to the hub's user and be closed to its group and to others
 /// (DAT-icinga-measurements-optionally-to-clickhouse §6).
-fn password_refusal(mode: u32, owner: u32, user: u32) -> Option<String> {
+pub(crate) fn password_refusal(mode: u32, owner: u32, user: u32) -> Option<String> {
     let mode = mode & 0o7777;
     if owner != user {
         return Some(format!(
@@ -221,7 +221,7 @@ const SECRET_AT_MOST: u64 = 64 * 1024;
 /// the check and the read is read. It refuses a file that is no regular file, one larger than
 /// [`SECRET_AT_MOST`], and one whose mode and owner `refusal` refuses for the hub's user, the
 /// owner of the state directory `state`.
-fn read_secret(
+pub(crate) fn read_secret(
     file: &Path,
     state: &Path,
     refusal: fn(u32, u32, u32) -> Option<String>,

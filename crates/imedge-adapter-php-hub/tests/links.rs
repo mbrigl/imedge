@@ -1,6 +1,6 @@
 //! The peer links and the routing of the PHP mesh, held to nodes joined over streams in memory
 //! whose TLS stands in as up: calls in both directions and side by side, a call routed over two
-//! hops, and the role check before a call (ARC-php-hub-rows-in-adapter §3, §5,
+//! hops, and the role check before a call (ARC-php-schema-in-shared-crate §3, §5,
 //! SEC-mtls-node-identity-roles §4).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -84,7 +84,7 @@ async fn join(a: &Mesh, b: &Mesh, roles: &[Role]) {
     right.unwrap();
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn calls_succeed_in_both_directions_and_side_by_side() {
     let (a, b) = (node(A), node(B));
@@ -104,7 +104,7 @@ async fn calls_succeed_in_both_directions_and_side_by_side() {
 }
 
 // Criterion 2 of the mesh and PKI ticket, with the Rust node in the middle and at either end.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn a_call_to_the_third_node_in_a_line_is_routed_over_two_hops() {
     let (a, b, c) = (node(A), node(B), node(C));
@@ -122,7 +122,7 @@ async fn a_call_to_the_third_node_in_a_line_is_routed_over_two_hops() {
     assert!(c.call(A, "node.getName", Value::Null).await.is_err());
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_target_beyond_reach_is_answered_with_no_such_target() {
     let a = node(A);
@@ -251,7 +251,7 @@ async fn raw_peer(
 
 // A request is never passed back over the link it came from: the PHP wire format carries no
 // hop count that would end such a loop.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_request_is_not_passed_back_to_the_peer_it_came_from() {
     let a = node(A);
@@ -277,7 +277,7 @@ async fn a_request_is_not_passed_back_to_the_peer_it_came_from() {
 
 // Should-fix 2 of the mesh and PKI review: a second link for one node replaces the first and
 // ends it.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_second_link_for_one_node_replaces_and_ends_the_first() {
     let a = node(A);
@@ -317,7 +317,7 @@ async fn a_second_link_for_one_node_replaces_and_ends_the_first() {
 
 // Should-fix 2 of the mesh and PKI review: a peer that answers the routing message out of form
 // gets no link, and its connection closes.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_routing_answer_out_of_form_ends_the_link() {
     let a = node(A);
@@ -338,7 +338,7 @@ async fn a_routing_answer_out_of_form_ends_the_link() {
 
 // The port the compat RPC passes Icinga Web 2's calls for other nodes through: it calls over the
 // links from a thread of its own while another thread drives the mesh.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn the_port_of_the_peer_links_calls_other_nodes_from_another_thread() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -414,7 +414,7 @@ impl Namespace for Store {
 // Criterion 2 of the ticket for Icinga Web 2 at the PHP hub: the routing answer names the metric
 // stores, as a PHP edge node names its worker processes, and a request for one reaches the node's
 // methods with its target.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn a_node_answered_for_is_routed_to_and_its_requests_reach_the_methods() {
     const STORE: Uuid = Uuid::from_u128(0x5);
@@ -446,7 +446,7 @@ async fn a_node_answered_for_is_routed_to_and_its_requests_reach_the_methods() {
 
 // The ticket for Icinga Web 2 at the PHP hub: node.getAvailableMethods describes each method as
 // its namespace does, and a namespace offered once the mesh is built replaces the one before.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn the_available_methods_carry_the_descriptions_of_their_namespaces() {
     let (a, b) = (node(A), node(B));
@@ -475,7 +475,7 @@ async fn the_available_methods_carry_the_descriptions_of_their_namespaces() {
 
 // The ticket for Icinga Web 2 at the PHP hub: a method that blocks, as one that waits on rrdtool
 // does, holds up no other call on the link.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_method_that_blocks_holds_up_no_other_call() {
     let (a, b) = (node(A), node(B));
@@ -495,7 +495,7 @@ async fn a_method_that_blocks_holds_up_no_other_call() {
 
 // Should-fix 2 of the review of the ticket for Icinga Web 2 at the PHP hub: the handlers that run
 // at once are bounded, and a call beyond them is refused as busy rather than queued.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn calls_beyond_the_bound_of_handlers_are_refused_as_busy() {
     use imedge_adapter_php_hub::link::HANDLERS_AT_MOST;
@@ -524,7 +524,7 @@ async fn calls_beyond_the_bound_of_handlers_are_refused_as_busy() {
 
 // The re-review of the ticket for Icinga Web 2 at the PHP hub: a peer that takes every handler
 // does not starve the node's own hub, a reserved peer, which has handlers of its own.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_peer_that_takes_every_handler_does_not_starve_the_nodes_own_hub() {
     use imedge_adapter_php_hub::link::HANDLERS_AT_MOST;
@@ -570,7 +570,7 @@ impl Namespace for OtherNode {
 
 // Ticket 11: the change stream's method stays the adapter's when the composition root offers
 // another adapter's namespace `node` afterwards, as `serve_compat` does.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn the_change_stream_is_served_beside_another_namespace_node() {
     use imedge_app::management::ChangeStream;
@@ -707,7 +707,7 @@ async fn the_dispatcher_lets_the_nodes_own_hub_alone_move_the_floor_of_the_chang
 
 // Ticket 12: the hub hands the node its credentials and targets over the link, beside another
 // adapter's namespace `snmp`; a peer that is not one of the node's own hubs is refused them.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn the_nodes_own_hub_alone_hands_it_credentials_and_targets() {
     use imedge_app::Identities;
@@ -813,7 +813,7 @@ impl Namespace for Bulk {
 
 // A peer that sends calls but reads none of the answers: what waits for it stays under the
 // bound of the queue, and the link ends once one more answer would take it beyond.
-// Verifies: Q-6, ARC-php-hub-rows-in-adapter
+// Verifies: Q-6, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
     use imedge_adapter_php_hub::link::QUEUED_AT_MOST;
@@ -866,7 +866,7 @@ async fn a_peer_that_stops_reading_ends_its_link_at_the_bound_of_the_queue() {
 // link admits frames of 64 MiB, and holds 64 MiB of the node's own messages and as much of the
 // answers it passes on, down from 256 MiB each, and 64 MiB of the requests and notifications it
 // passes on (Q-6).
-// Verifies: Q-6, ARC-php-hub-rows-in-adapter
+// Verifies: Q-6, ARC-php-schema-in-shared-crate
 #[test]
 fn a_link_admits_frames_and_queues_of_64_mib() {
     use imedge_adapter_php_hub::link::{
@@ -885,7 +885,7 @@ fn a_link_admits_frames_and_queues_of_64_mib() {
 
 // A frame whose length exceeds the bound ends the link once its length has arrived, without the
 // payload, so the node never buffers it.
-// Verifies: Q-6, ARC-php-hub-rows-in-adapter
+// Verifies: Q-6, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_frame_beyond_the_bound_ends_the_link_before_its_payload() {
     use imedge_adapter_php_hub::link::FRAME_AT_MOST;
@@ -1056,7 +1056,7 @@ fn passed(id: u64, target: Uuid, size: usize) -> Request {
 // hub, and the queue of the peer link to the hub passed QUEUED_AT_MOST, which ended the node's
 // link to its hub. A request passed on now enters the queue only up to PASSED_ON_QUEUED_AT_MOST;
 // one beyond is refused with PASSING_ON_BUSY, and the link stays and carries what it holds.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn requests_passed_on_to_a_slow_hub_are_refused_beyond_their_bound_and_the_link_stays() {
     use imedge_adapter_php_hub::link::{PASSED_ON_QUEUED_AT_MOST, PASSING_ON_BUSY};
@@ -1105,7 +1105,7 @@ async fn requests_passed_on_to_a_slow_hub_are_refused_beyond_their_bound_and_the
 // Should-fix 1 of the whole-branch review of 2026-11-27: notifications passed on to the node's
 // own hub filled the queue of the peer link to the hub as requests did. One beyond
 // PASSED_ON_QUEUED_AT_MOST is dropped, and the link to the hub stays.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn notifications_passed_on_to_a_slow_hub_are_dropped_beyond_their_bound_and_the_link_stays() {
     use imedge_adapter_php_hub::link::PASSED_ON_QUEUED_AT_MOST;
@@ -1156,7 +1156,7 @@ async fn notifications_passed_on_to_a_slow_hub_are_dropped_beyond_their_bound_an
 // Should-fix 1 of the whole-branch review of 2026-11-27: every request passed on waited for its
 // response without a bound on how many wait at once. One beyond PASSED_ON_AT_MOST is refused with
 // PASSING_ON_BUSY, while the node's own hub passes on with permits of its own.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_passes_on() {
     use imedge_adapter_php_hub::link::{PASSED_ON_AT_MOST, PASSING_ON_BUSY};
@@ -1209,7 +1209,7 @@ async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_pas
 // PASSING_ON_BUSY, and the link stays and keeps room for the node's own answers. Each answer
 // takes three eighths of the bound, so that two fit and a third does not, within a peer link's
 // frame bound.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_the_link_stays() {
     use imedge_adapter_php_hub::link::{PASSING_ON_BUSY, QUEUED_AT_MOST};
@@ -1296,7 +1296,7 @@ async fn next_after_a_call(
 
 // Criterion 1 of mesh-hardening ticket 01: while the link to its own hub is down, the node sends
 // no call for the hub to a peer that claims a route to it, and the call finds no route.
-// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+// Verifies: ARC-php-schema-in-shared-crate, SEC-mtls-node-identity-roles, Q-3
 #[tokio::test]
 async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it() {
     use imedge_adapter_php_hub::link::LinkError;
@@ -1328,7 +1328,7 @@ async fn a_call_for_the_own_hub_is_not_sent_to_a_peer_that_claims_a_route_to_it(
 // Criterion 2 of mesh-hardening ticket 01: a notification another peer passes on for the node's
 // own hub is dropped, and a request for it is answered as for an unreachable target; neither goes
 // to the peer that claims a route to the hub.
-// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+// Verifies: ARC-php-schema-in-shared-crate, SEC-mtls-node-identity-roles, Q-3
 #[tokio::test]
 async fn what_a_peer_passes_on_for_the_own_hub_does_not_go_to_a_peer_that_claims_a_route_to_it() {
     use imedge_wire::jsonrpc::Notification;
@@ -1366,7 +1366,7 @@ async fn what_a_peer_passes_on_for_the_own_hub_does_not_go_to_a_peer_that_claims
 // Criteria 3 and 4 of mesh-hardening ticket 01: of the nodes a peer names, the node learns no
 // route to one it links to itself, a peer of `[mesh.peers]`, its own hub, or one it reserves;
 // a route to a node beyond is learned as before.
-// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles, Q-3
+// Verifies: ARC-php-schema-in-shared-crate, SEC-mtls-node-identity-roles, Q-3
 #[tokio::test]
 async fn no_route_is_learned_to_a_node_the_node_links_to_itself() {
     const LINKED: Uuid = Uuid::from_u128(0x4e);
@@ -1427,7 +1427,7 @@ fn told(target: Uuid) -> imedge_wire::jsonrpc::Notification {
 // from A to B, B to C, and C to A. It comes back to A, which answers it -32004 once
 // PASSED_ON_SAME_AT_MOST passages of it wait, and the caller receives that error. B and C pass it
 // on under ids of their own links, as A does, so its id is no key.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn a_request_that_comes_back_is_answered_with_no_such_target() {
     let (a, b, c, x) = (node(A), node(B), node(C), node(X));
@@ -1467,7 +1467,7 @@ async fn a_request_that_comes_back_is_answered_with_no_such_target() {
 // Criterion 2 of mesh-hardening ticket 03: a request for the same target with the same method and
 // parameters that is no loop goes on as today: another of the caller's own over the same link
 // while the first waits, and one of another peer, under the same id, once the first are answered.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn a_new_request_for_the_same_target_is_passed_on_as_before() {
     let a = node(A);
@@ -1521,7 +1521,7 @@ async fn a_new_request_for_the_same_target_is_passed_on_as_before() {
 // Criterion 4 of mesh-hardening ticket 03: a notification the node passed on to the peer that
 // claims a route to X comes back over another link; the node drops it and passes it on no more.
 // The request after it on that link reaches the claiming peer first, so nothing went before it.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn a_notification_that_comes_back_is_dropped() {
     let a = node(A);
@@ -1568,7 +1568,7 @@ async fn next_on_either(
 // Must-fix 1 of the review of mesh-hardening ticket 03: the caller sits on the cycle, as a PHP hub
 // does that relays its own call, so each lap arrives over the caller's own link. The node passes
 // the request on PASSED_ON_SAME_AT_MOST times at most, and answers the next lap -32004.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn a_request_that_circles_through_its_caller_is_answered_with_no_such_target() {
     use imedge_adapter_php_hub::link::PASSED_ON_SAME_AT_MOST;
@@ -1606,7 +1606,7 @@ async fn a_request_that_circles_through_its_caller_is_answered_with_no_such_targ
 
 // Must-fix 1 of the review of mesh-hardening ticket 03: a notification whose caller sits on the
 // cycle comes back over the caller's own link; the node drops it all the same.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn a_notification_that_circles_through_its_caller_is_dropped() {
     let a = node(A);
@@ -1633,7 +1633,7 @@ async fn a_notification_that_circles_through_its_caller_is_dropped() {
 
 // Should-fix 3 of the review of mesh-hardening ticket 03: two peers relay the same call for X at
 // once, as two hubs of one node may; both go on, and neither is taken for a loop.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[tokio::test]
 async fn the_same_call_of_two_peers_at_once_is_passed_on_for_both() {
     let a = node(A);
@@ -1669,7 +1669,7 @@ async fn the_same_call_of_two_peers_at_once_is_passed_on_for_both() {
 // PASSED_ON_SAME_AT_MOST passages of a call for a slow X, and the node's own hub had the same call
 // answered -32004. The reserved peers count their passages apart, as they take permits of their
 // own; a ninth of the other peer is still refused.
-// Verifies: ARC-php-hub-rows-in-adapter, SEC-mtls-node-identity-roles
+// Verifies: ARC-php-schema-in-shared-crate, SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn another_peer_cannot_take_the_hubs_share_of_the_same_call() {
     use imedge_adapter_php_hub::link::PASSED_ON_SAME_AT_MOST;

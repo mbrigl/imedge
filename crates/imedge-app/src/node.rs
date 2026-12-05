@@ -1,7 +1,7 @@
 //! The management port of the node itself: its identity and role, its peer links, the addresses
 //! it listens on, and calls to the nodes its peer links reach. The compat RPC answers Icinga Web
 //! 2 from it (API-icinga-via-compat-adapter §3), and the PHP-hub adapter answers the hub's first
-//! calls from the same use cases (ARC-php-hub-rows-in-adapter §5).
+//! calls from the same use cases (ARC-php-schema-in-shared-crate §5).
 
 use std::sync::Arc;
 

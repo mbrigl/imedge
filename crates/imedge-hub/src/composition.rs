@@ -16,13 +16,13 @@ use imedge_adapter_admin::tokens::{self, TOKEN_FILE, TokenFile};
 use imedge_adapter_sqlite::{DATABASE, KeyId, SqliteInventory, back_up_stopped};
 use imedge_adapter_systemd::{SdNotify, SignalStop};
 use imedge_app::certificates::CA_FINGERPRINT_FILE;
-use imedge_app::distribution::Distribution;
+use imedge_app::distribution::{ConfigurationSource, Distribution};
 use imedge_app::ports::InventoryRepository;
 use imedge_app::trap_forwarding::{TRIM_EVERY, TRIM_PAUSE, TrapForwarding};
 use imedge_app::{RunError, run_node};
 use imedge_domain::NodeRole;
 
-use crate::config::HubConfig;
+use crate::config::{Backend, HubConfig};
 
 /// Why the hub failed to start or to run.
 #[derive(Debug, thiserror::Error)]
@@ -45,16 +45,40 @@ pub enum HubError {
     Ca(String),
     #[error("the Icinga ingest: {0}")]
     Icinga(String),
+    #[error("the MySQL mode: {0}")]
+    Mysql(String),
     #[error(transparent)]
     Run(#[from] RunError),
 }
 
-/// Opens the central inventory, creating it on the first start, records the hub in it, serves
-/// the admin socket, and runs the hub until it is asked to stop. The configuration has passed
-/// `HubConfig::load`, so its role is hub. The hub reports ready only once its store is open.
+/// Runs the hub on the store its configuration chooses until it is asked to stop. The
+/// configuration has passed `HubConfig::load`, so its role is hub, and the store it names is one
+/// this build holds. The hub reports ready only once its store is open.
 pub fn run(config: &HubConfig) -> Result<(), HubError> {
     let manager = SdNotify::from_env();
     let mut stop = SignalStop::register().map_err(HubError::Signals)?;
+    match config.store.backend {
+        Backend::Sqlite => run_on_sqlite(config, &manager, &mut stop),
+        #[cfg(feature = "mysql")]
+        Backend::Mysql => crate::mysql::run(config, &manager, &mut stop),
+        #[cfg(not(feature = "mysql"))]
+        Backend::Mysql => Err(HubError::Store(std::io::Error::other(
+            crate::config::ConfigError::MysqlNotBuilt {
+                path: crate::config::DEFAULT_PATH.into(),
+            }
+            .to_string(),
+        ))),
+    }
+}
+
+/// Opens the central inventory in SQLite, creating it on the first start, records the hub in it,
+/// serves the admin socket, the REST interface where `[rest]` is set, and the Icinga ingest where
+/// `[icinga]` is set, and runs the hub until it is asked to stop.
+fn run_on_sqlite(
+    config: &HubConfig,
+    manager: &SdNotify,
+    stop: &mut SignalStop,
+) -> Result<(), HubError> {
     let state = &config.hub.state_directory;
     let store = Arc::new(SqliteInventory::open(state).map_err(HubError::Store)?);
     // The settings that keep a commit, which the benchmark records with its figure
@@ -67,64 +91,18 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     store
         .put_node(&config.identity())
         .map_err(HubError::Store)?;
-    let tokens = Arc::new(TokenFile::open(state).map_err(HubError::Tokens)?);
-    // The hub's CA and its own node certificate, before any link or enrollment is accepted
-    // (SEC-hub-ca-one-online-key §22).
-    let ca = crate::ca::open(state, config.node.uuid)?;
-    // The point that starts the distribution of configuration to the edge nodes
-    // (API-versioned-rest-management §21, §22, API-hub-node-protocol §8): each committed write
-    // over REST or of the hub's command that changes what an edge node receives passes it once,
-    // and the hub link sends the edge nodes their assignments from it.
-    let distribution = Arc::new(Distribution::new(store.clone()));
-    let _admin = imedge_adapter_admin::bind(&config.hub.admin_socket)
-        .and_then(|socket| {
-            socket
-                .with_tokens(tokens.clone())
-                .with_distribution(distribution.clone())
-                .with_certificates(ca.authority.clone(), config.node.uuid)
-                .serve(store.clone(), state.clone())
-        })
-        .map_err(HubError::Admin)?;
-    // The links of the edge nodes that are up, over which REST calls the nodes and from which it
-    // shows their health (API-hub-node-protocol §9, §10).
-    let node_links = Arc::new(imedge_adapter_node_link::Links::new());
+    let around = Around::start(config, store.clone(), store.clone())?;
     // The Icinga ingest and the hub's own metric store it writes into, whose files REST reads
     // from the hub itself.
     let icinga = crate::icinga::start(config, store.clone())?;
     let _rest = match &config.rest {
-        Some(rest) => {
-            // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-over-tls-in-hub).
-            let tls = match rest.tls() {
-                Some((certificate, key)) => Some(rest_tls(certificate, key, state)?),
-                None => None,
-            };
-            let over = if tls.is_some() { "HTTPS" } else { "plain HTTP" };
-            let mut calls: Arc<dyn imedge_app::calls::NodeCalls> = node_links.clone();
-            if let Some(icinga) = &icinga {
-                calls = Arc::new(imedge_app::calls::WithOwnStores::new(
-                    config.node.uuid,
-                    icinga.stores.clone(),
-                    calls,
-                ));
-            }
-            let repository = imedge_app::calls::WithHealth::new(store.clone(), calls.clone());
-            let mut core = imedge_adapter_rest::core::Core::new(
-                imedge_adapter_rest::hub::registry(),
-                Arc::new(repository),
-                distribution.clone(),
-            )
-            .with_calls(calls);
-            if icinga.is_some() {
-                core = core.with_own_files(config.node.uuid);
-            }
-            let serving = imedge_adapter_rest::serve(rest.listen, tls, core, tokens.clone())
-                .map_err(HubError::Rest)?;
-            eprintln!(
-                "imedge-hub: the REST interface listens on {} over {over}",
-                serving.address()
-            );
-            Some(serving)
-        }
+        Some(rest) => Some(serve_rest(
+            config,
+            rest,
+            &around,
+            store.clone(),
+            icinga.as_ref(),
+        )?),
         None => None,
     };
     // The forwarding of the traps the hub reads from its edge nodes' trap streams: kept in the
@@ -133,25 +111,7 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         store.clone(),
         crate::icinga::trap_events(config)?,
     ));
-    let links = crate::hub_link::listen(
-        config,
-        (&ca.authority, ca.presented.clone(), tokens.clone()),
-        store,
-        (distribution, traps.clone()),
-        node_links,
-    )?;
-    let stopping = Arc::new(AtomicBool::new(false));
-    let trimming = trimming(traps.clone(), stopping.clone());
-    let pruning = pruning(tokens, stopping.clone());
-    let renewing = ca.renewing(config.node.uuid, stopping.clone());
-    let ran = run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop);
-    stopping.store(true, Ordering::Release);
-    let _ = trimming.join();
-    let _ = pruning.join();
-    let _ = renewing.join();
-    if let Some(links) = links {
-        links.shutdown_background();
-    }
+    let ran = around.serve(config, store, Some(traps.clone()), manager, stop);
     if let Some(icinga) = icinga {
         icinga.stop();
     }
@@ -159,8 +119,137 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
     // `shutdown_background` does not wait for that runtime's tasks, so the last holder of the
     // sender of trap events may still be one of its workers, which `IcingaTraps` allows.
     drop(traps);
-    ran?;
-    Ok(())
+    ran
+}
+
+/// The REST interface of `rest` on the store `store` (API-versioned-rest-management §26: in
+/// SQLite mode alone), with the calls to the edge nodes of `around`, and the files of the hub's
+/// own metric store where the Icinga ingest `icinga` runs.
+fn serve_rest(
+    config: &HubConfig,
+    rest: &crate::config::RestSection,
+    around: &Around,
+    store: Arc<SqliteInventory>,
+    icinga: Option<&crate::icinga::Icinga>,
+) -> Result<imedge_adapter_rest::Serving, HubError> {
+    // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-over-tls-in-hub).
+    let tls = match rest.tls() {
+        Some((certificate, key)) => Some(rest_tls(certificate, key, &config.hub.state_directory)?),
+        None => None,
+    };
+    let over = if tls.is_some() { "HTTPS" } else { "plain HTTP" };
+    let mut calls: Arc<dyn imedge_app::calls::NodeCalls> = around.node_links.clone();
+    if let Some(icinga) = icinga {
+        calls = Arc::new(imedge_app::calls::WithOwnStores::new(
+            config.node.uuid,
+            icinga.stores.clone(),
+            calls,
+        ));
+    }
+    let repository = imedge_app::calls::WithHealth::new(store, calls.clone());
+    let mut core = imedge_adapter_rest::core::Core::new(
+        imedge_adapter_rest::hub::registry(),
+        Arc::new(repository),
+        around.distribution.clone(),
+    )
+    .with_calls(calls);
+    if icinga.is_some() {
+        core = core.with_own_files(config.node.uuid);
+    }
+    let serving = imedge_adapter_rest::serve(rest.listen, tls, core, around.tokens.clone())
+        .map_err(HubError::Rest)?;
+    eprintln!(
+        "imedge-hub: the REST interface listens on {} over {over}",
+        serving.address()
+    );
+    Ok(serving)
+}
+
+/// What the hub runs around its store, whichever it is: the token file, its CA and its own node
+/// certificate, the point of the distribution, the admin socket, and the links of the edge nodes.
+pub(crate) struct Around {
+    tokens: Arc<TokenFile>,
+    ca: crate::ca::Ca,
+    distribution: Arc<Distribution>,
+    node_links: Arc<imedge_adapter_node_link::Links>,
+    _admin: imedge_adapter_admin::Serving,
+}
+
+impl Around {
+    /// Opens the token file and the hub's CA, before any link or enrollment is accepted
+    /// (SEC-hub-ca-one-online-key §22), and serves the admin socket on `store`, with the
+    /// distribution of the configuration of `source`.
+    pub(crate) fn start(
+        config: &HubConfig,
+        store: Arc<dyn InventoryRepository>,
+        source: Arc<dyn ConfigurationSource>,
+    ) -> Result<Around, HubError> {
+        let state = &config.hub.state_directory;
+        let tokens = Arc::new(TokenFile::open(state).map_err(HubError::Tokens)?);
+        let ca = crate::ca::open(state, config.node.uuid)?;
+        // The point that starts the distribution of configuration to the edge nodes
+        // (API-versioned-rest-management §21, §22, API-hub-node-protocol §8): each committed
+        // write over REST or of the hub's command that changes what an edge node receives passes
+        // it once, and the hub link sends the edge nodes their assignments from it.
+        let distribution = Arc::new(Distribution::new(source));
+        let admin = imedge_adapter_admin::bind(&config.hub.admin_socket)
+            .and_then(|socket| {
+                socket
+                    .with_tokens(tokens.clone())
+                    .with_distribution(distribution.clone())
+                    .with_certificates(ca.authority.clone(), config.node.uuid)
+                    .serve(store, state.clone())
+            })
+            .map_err(HubError::Admin)?;
+        Ok(Around {
+            tokens,
+            ca,
+            distribution,
+            // The links of the edge nodes that are up, over which REST calls the nodes and from
+            // which it shows their health (API-hub-node-protocol §9, §10).
+            node_links: Arc::new(imedge_adapter_node_link::Links::new()),
+            _admin: admin,
+        })
+    }
+
+    /// Listens for the hub link on `store`, forwarding the traps of the edge nodes into `traps`
+    /// where given, and runs the hub until it is asked to stop.
+    pub(crate) fn serve(
+        self,
+        config: &HubConfig,
+        store: Arc<dyn InventoryRepository>,
+        traps: Option<Arc<TrapForwarding>>,
+        manager: &SdNotify,
+        stop: &mut SignalStop,
+    ) -> Result<(), HubError> {
+        let links = crate::hub_link::listen(
+            config,
+            (
+                &self.ca.authority,
+                self.ca.presented.clone(),
+                self.tokens.clone(),
+            ),
+            store,
+            (self.distribution.clone(), traps.clone()),
+            self.node_links.clone(),
+        )?;
+        let stopping = Arc::new(AtomicBool::new(false));
+        let trimming = traps.map(|traps| trimming(traps, stopping.clone()));
+        let pruning = pruning(self.tokens.clone(), stopping.clone());
+        let renewing = self.ca.renewing(config.node.uuid, stopping.clone());
+        let ran = run_node(&config.identity(), NodeRole::Hub, manager, stop);
+        stopping.store(true, Ordering::Release);
+        if let Some(trimming) = trimming {
+            let _ = trimming.join();
+        }
+        let _ = pruning.join();
+        let _ = renewing.join();
+        if let Some(links) = links {
+            links.shutdown_background();
+        }
+        ran?;
+        Ok(())
+    }
 }
 
 /// How often the hub deletes the rows of the enrollment tokens past their keeping, 7 days after

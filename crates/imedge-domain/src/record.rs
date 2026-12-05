@@ -1,4 +1,4 @@
-//! Inventory records (ARC-php-hub-rows-in-adapter §1): what a scenario's inventory destination
+//! Inventory records (ARC-php-schema-in-shared-crate §1): what a scenario's inventory destination
 //! yields for each row, with a type, a key, and fields, all named in the words of the domain.
 //! Which table and column of a store a record lands in is the business of that store's adapter.
 

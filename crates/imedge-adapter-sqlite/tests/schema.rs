@@ -101,10 +101,11 @@ fn php_entities() -> BTreeMap<String, bool> {
     entities
 }
 
-/// The record type the PHP-hub adapter translates to each table it writes, from its translation.
+/// The record type the translation into the PHP hub's rows writes to each table, from
+/// `translation.toml` of `imedge-php-schema`.
 fn translated_record_types() -> BTreeMap<String, String> {
     let text =
-        std::fs::read_to_string(root().join("crates/imedge-adapter-php-hub/src/translation.toml"))
+        std::fs::read_to_string(root().join("crates/imedge-php-schema/src/translation.toml"))
             .unwrap();
     let mut types = BTreeMap::new();
     for block in text.split("[[tables]]").skip(1) {

@@ -1,5 +1,5 @@
 //! The parts of the PHP nodes' wire format that only a peer link uses
-//! (ARC-php-hub-rows-in-adapter §3): the routing messages and the peer types of the PHP mesh,
+//! (ARC-php-schema-in-shared-crate §3): the routing messages and the peer types of the PHP mesh,
 //! as `schema/php-hub/mesh-protocol.md` describes them. The framing and the JSON-RPC forms
 //! are shared code in `imedge-wire`.
 //!

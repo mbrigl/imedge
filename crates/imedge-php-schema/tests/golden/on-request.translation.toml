@@ -2,7 +2,7 @@
 # `host.on-request.entries.json` show them, in the form of `src/translation.toml`. The PHP hub's
 # schema has none of these tables, so the translation of the adapter withholds these records; the
 # golden test holds the Rust records to the PHP node's rows through this file instead. Test data
-# only (ARC-php-hub-rows-in-adapter §6).
+# only (ARC-php-schema-in-shared-crate §6).
 #
 # The record of storage holds no size, use, or allocation failures, which change on every poll;
 # they are measurements alone, so their columns stay null here.

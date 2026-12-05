@@ -7,8 +7,12 @@ MySQL mode, and the central database holds the same rows as a PHP hub writes for
 (G-4). The ingest use case of `docs/plan/hub/04-change-streams-over-the-hub-link.md` writes through
 the MySQL adapter. The adapter translates each record into the row of its table, with the PHP hub's
 value conversions and checksums and its rules for create, update, and delete, from the source the
-ADR of decision 5 of the spec places, which
-`docs/plan/hub/16-mysql-mode-opens-the-php-hub-database.md` proposed.
+ADR of decision 5 of the spec places,
+[ARC-php-schema-in-shared-crate §2, §7](../../adr/ARC-php-schema-in-shared-crate.md), accepted
+with ticket 16. Ticket 16 left the translation in `crates/imedge-adapter-php-hub/` and created no
+`imedge-php-schema`: this ticket creates that crate and moves the translation, its golden test, and
+the edge's view of the change stream onto it, and the architecture test already names it
+(`PHP_SCHEMA`).
 
 The facts of the PHP hub's ingest hold as in SQLite mode: an entry the hub cannot write stops that
 node's stream with the error stored in the node's row, and the hub looks every 12 seconds whether
@@ -67,7 +71,7 @@ Q-6).
   `crates/imedge-contract-tests/hub-rows.py`, `bench/icingaweb2.sh`, `bench/baseline.py`,
   `schema/php-hub/central-schema.md`, `docs/ARCHITECTURE.md`
 - DAT-hub-optionally-on-php-mysql (its *Enforcement*, the first two items),
-  ARC-php-hub-rows-in-adapter §2, the ADR of decision 5, API-hub-node-protocol §7.
+  ARC-php-schema-in-shared-crate §2 and §7, API-hub-node-protocol §7.
 - `schema/php-hub/central-schema.md`, *Change stream entries* and *Findings* 6.
 - Glossary: **Change stream**, **Change stream entry**, **Translation**, **Central schema**.
 - The golden path: the translation of the PHP-hub adapter, the ingest use case of

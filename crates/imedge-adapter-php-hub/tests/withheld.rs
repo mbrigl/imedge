@@ -2,7 +2,7 @@
 //! `vrf`, `vrf_interface`, `snmp_context`) have no table in the PHP hub's schema: the translation
 //! withholds every record of them from the hub, whose change stream stops on an entry it cannot
 //! write, while the measurements of the same polls, the prefix counters among them, still reach
-//! the metric store (ARC-php-hub-rows-in-adapter). The same holds for the record types of the
+//! the metric store (ARC-php-schema-in-shared-crate). The same holds for the record types of the
 //! standard MIBs of LLDP, OSPF, and BFD, of the vendors' BFD MIBs, of Cisco's memory pools, and
 //! of the components of a Junos chassis (`lldp_neighbour`, `ospf_neighbour`, `ospf_interface`,
 //! `bfd_session`, `memory_pool`, `chassis_component`), which wait for the central schema of
@@ -16,7 +16,6 @@
 use std::io;
 use std::sync::Mutex;
 
-use imedge_adapter_php_hub::Translation;
 use imedge_app::ports::{EventSink, MetricStore, PollCollector};
 use imedge_app::{Answer, Collection, poll_targets};
 use imedge_domain::recorded_walk::RecordedWalk;
@@ -24,6 +23,7 @@ use imedge_domain::{
     Destination, Event, EventState, InventoryRecord, Measurement, RawValues, Request, Scenario,
     Target, metric_file, scenario,
 };
+use imedge_php_schema::Translation;
 use uuid::Uuid;
 
 /// Each scenario of BGP and VRF and a walk of its MIB.
@@ -95,7 +95,7 @@ impl EventSink for Quiet {
     }
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn the_records_of_bgp_and_vrf_are_withheld_and_their_counters_still_reach_the_metric_store() {
     let translation = Translation::php_hub();
@@ -150,7 +150,7 @@ fn the_records_of_bgp_and_vrf_are_withheld_and_their_counters_still_reach_the_me
     );
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn the_prefix_counters_of_each_address_family_reach_the_metric_store() {
     let target: Target = "192.0.2.100:161".parse().unwrap();
@@ -224,7 +224,7 @@ const STANDARD: &[(&str, &str)] = &[
 /// The PHP hub's schema has no table for neighbours of LLDP and OSPF, OSPF interfaces, BFD
 /// sessions, memory pools, or chassis components: the translation writes no row of them, as for
 /// `processor`, and the measurements of the same polls still reach the metric store.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn the_records_of_the_standard_mibs_are_withheld_and_their_measurements_reach_the_metric_store() {
     let translation = Translation::php_hub();
@@ -378,7 +378,7 @@ fn defined_scenarios() -> Vec<Scenario> {
         .collect()
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn every_record_type_of_the_scenarios_has_a_table_or_is_withheld_by_name() {
     let scenarios = defined_scenarios();
@@ -408,7 +408,7 @@ fn every_record_type_of_the_scenarios_has_a_table_or_is_withheld_by_name() {
     );
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn a_scenario_that_yields_a_record_type_neither_mapped_nor_withheld_is_named() {
     let mut scenarios = defined_scenarios();
@@ -426,7 +426,7 @@ fn a_scenario_that_yields_a_record_type_neither_mapped_nor_withheld_is_named() {
     );
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn a_withheld_name_that_a_table_holds_no_scenario_yields_or_stands_twice_is_named() {
     let mut withheld = WITHHELD.to_vec();

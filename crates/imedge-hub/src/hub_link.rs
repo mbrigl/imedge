@@ -41,9 +41,9 @@ const WORKERS: usize = 2;
 
 /// Binds the listener of the hub link the configuration names, and accepts links on a runtime
 /// of their own, registering each node in `inventory`, writing its change stream there through
-/// the writer of the ingest, its trap stream into `traps`, sending it its assignment from
-/// `distribution`, and taking it up in `links`. The listener trusts the hub's CA `ca` alone and
-/// presents the certificate of `presented`. It enrolls new nodes with the one-time tokens of
+/// the writer of the ingest, its trap stream into `traps` where given, sending it its assignment
+/// from `distribution`, and taking it up in `links`. The listener trusts the hub's CA `ca` alone
+/// and presents the certificate of `presented`. It enrolls new nodes with the one-time tokens of
 /// `tokens`. None without the section `[hub-link]`.
 /// The hub stops the runtime when it stops.
 ///
@@ -53,7 +53,7 @@ pub fn listen(
     config: &HubConfig,
     (ca, presented, tokens): (&Arc<HubCa>, Arc<Presented>, Arc<TokenFile>),
     inventory: Arc<dyn InventoryRepository>,
-    (distribution, traps): (Arc<Distribution>, Arc<TrapForwarding>),
+    (distribution, traps): (Arc<Distribution>, Option<Arc<TrapForwarding>>),
     links: Arc<Links>,
 ) -> Result<Option<Runtime>, HubError> {
     let Some(section) = &config.hub_link else {

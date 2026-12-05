@@ -2,7 +2,7 @@
 //! node name positions so on the local socket and the peer link, and Redis refuses a position it
 //! cannot read with [`INVALID_POSITION`](crate::jsonrpc::INVALID_POSITION). The compat RPC reads
 //! them for `getDbStream` and `snmp.streamDiscoveryJobResults`, and the PHP-hub adapter for the
-//! hub's reads of the change stream (ARC-php-hub-rows-in-adapter, *Out of scope*). The `$` that
+//! hub's reads of the change stream (ARC-php-schema-in-shared-crate, *Out of scope*). The `$` that
 //! only the hub asks from is the PHP-hub adapter's to read.
 
 use std::fmt;
