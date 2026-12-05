@@ -1,6 +1,6 @@
 # SEC-hub-ca-one-online-key: The hub's CA is one online ECDSA CA whose key lies in a file of the hub
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-01
 - **Deciders:** Project maintainer
 - **Applies to:** the CA of the hub, its private key and certificate, their creation and backup, the hub's own node certificate, the takeover of the PHP hub's CA at the switch, and the trust of an edge node in the hub's CA
