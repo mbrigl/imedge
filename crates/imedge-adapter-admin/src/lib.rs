@@ -16,7 +16,8 @@
 //!
 //! - `backup` — the hub answers `ok <length>`, followed by the copy's `<length>` bytes; where it
 //!   keeps a token file, a line `file api-tokens <length>` and the file's bytes follow, which the
-//!   command keeps beside the copy; where its store seals credentials, a line `key <key id>`
+//!   command keeps beside the copy, and so for `ca.fingerprint`, the record of the hub's CA,
+//!   never its key (SEC-hub-ca-one-online-key §14); where its store seals credentials, a line `key <key id>`
 //!   closes the answer, the id of the key the copy's credentials need, which the backup never
 //!   carries (SEC-hub-credential-key-in-file §12);
 //! - `stream <node UUID>` — the hub answers `ok <position>` while the node's change stream
@@ -48,6 +49,15 @@
 //!   case, of any tenant or shared, and the refusal names it and its owner;
 //! - `node-move <node UUID> <tenant UUID or default>` — the hub moves the node to the tenant and
 //!   answers `ok`; it refuses while an object of another tenant names the node, naming them;
+//! - `ca-sign <roles> <request>` — the hub's CA issues the certificate of the node that the
+//!   certificate signing request names, with the roles `<roles>`, such as `peer,control`; the
+//!   request is the base64 text of its PEM document without its header lines; the hub answers
+//!   `ok list <count>`, followed by the lines of the certificate's PEM document;
+//! - `certificates` — the overview of the certificates (SEC-mtls-node-identity-roles §6): `ok list
+//!   <count>`, followed by a line `node <UUID> issued <serial> <expiry> <name>` or
+//!   `node <UUID> none <name>` per registered node, whether the hub's CA issued it a certificate,
+//!   its expiry in seconds since the Unix epoch, and a line `unreissued <node UUID or -> <file>`
+//!   per certificate of the mesh still without UUID or roles;
 //! - any request may be answered `error <message>`;
 //! - before its answer, the hub sends a line `wait` each [`PROGRESS`] while it still works.
 //!
@@ -69,6 +79,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use imedge_app::certificates::{CA_FINGERPRINT_FILE, HubCertificates, overview};
+use imedge_app::peer::{Role as CertificateRole, Roles};
 use imedge_app::ports::{
     InventoryRepository, NodeMoved, SharedKind, SharedWritten, StreamState, TenantDeleted,
 };
@@ -110,6 +122,7 @@ pub struct AdminSocket {
     path: PathBuf,
     tokens: Option<Arc<TokenFile>>,
     distribution: Option<Arc<dyn DistributionPoint>>,
+    certificates: Option<Arc<dyn HubCertificates>>,
 }
 
 /// The admin socket while the hub serves it; dropping it removes the socket's file.
@@ -149,6 +162,7 @@ pub fn bind(path: &Path) -> io::Result<AdminSocket> {
         path: path.to_owned(),
         tokens: None,
         distribution: None,
+        certificates: None,
     })
 }
 
@@ -165,6 +179,14 @@ impl AdminSocket {
     #[must_use]
     pub fn with_distribution(mut self, distribution: Arc<dyn DistributionPoint>) -> AdminSocket {
         self.distribution = Some(distribution);
+        self
+    }
+
+    /// Serves the requests of the hub's CA too, and carries its record of the fingerprint in a
+    /// backup.
+    #[must_use]
+    pub fn with_certificates(mut self, certificates: Arc<dyn HubCertificates>) -> AdminSocket {
+        self.certificates = Some(certificates);
         self
     }
 
@@ -193,6 +215,7 @@ impl AdminSocket {
                             repository: repository.as_ref(),
                             tokens: self.tokens.as_deref(),
                             distribution: self.distribution.as_deref(),
+                            certificates: self.certificates.as_deref(),
                         },
                         &staging,
                     );
@@ -207,6 +230,7 @@ struct Context<'a> {
     repository: &'a dyn InventoryRepository,
     tokens: Option<&'a TokenFile>,
     distribution: Option<&'a dyn DistributionPoint>,
+    certificates: Option<&'a dyn HubCertificates>,
 }
 
 /// Answers the one request of the connection.
@@ -218,9 +242,11 @@ fn answer(stream: UnixStream, context: &Context<'_>, staging: &Path) -> io::Resu
     let request = read_line(&mut reader, REQUEST_LIMIT)?;
     let mut writer = BufWriter::new(&stream);
     match request.split_once(' ') {
-        None if request == "backup" => {
-            send_backup(&mut writer, repository, tokens, &staging.join(STAGING))
-        }
+        None if request == "backup" => send_backup(
+            &mut writer,
+            (repository, tokens, context.certificates),
+            &staging.join(STAGING),
+        ),
         Some((verb @ ("stream" | "clear-stream"), node)) => {
             let answer = Uuid::parse_str(node)
                 .map_err(|_| format!("{node:?} is no node UUID"))
@@ -252,6 +278,7 @@ fn answer(stream: UnixStream, context: &Context<'_>, staging: &Path) -> io::Resu
         }
         _ => match administer(&request, repository, tokens)
             .or_else(|| classify(&request, repository, context.distribution))
+            .or_else(|| certify(&request, repository, context.certificates))
         {
             Some(Ok(lines)) => lines.iter().try_for_each(|l| writeln!(writer, "{l}")),
             Some(Err(e)) => writeln!(writer, "error {}", one_line(&e)),
@@ -265,8 +292,11 @@ fn answer(stream: UnixStream, context: &Context<'_>, staging: &Path) -> io::Resu
 /// line `wait` goes out each [`PROGRESS`].
 fn send_backup(
     writer: &mut impl Write,
-    repository: &dyn InventoryRepository,
-    tokens: Option<&TokenFile>,
+    (repository, tokens, certificates): (
+        &dyn InventoryRepository,
+        Option<&TokenFile>,
+        Option<&dyn HubCertificates>,
+    ),
     staged: &Path,
 ) -> io::Result<()> {
     // A copy a hub that stopped while sending left behind goes first.
@@ -307,6 +337,15 @@ fn send_backup(
                 let contents = tokens.contents();
                 writeln!(writer, "file {TOKEN_FILE} {}", contents.len())?;
                 writer.write_all(&contents)?;
+            }
+            // The record of the CA's fingerprint, never its key (SEC-hub-ca-one-online-key §14).
+            if let Some(record) = certificates
+                .map(HubCertificates::fingerprint_record)
+                .transpose()?
+                .flatten()
+            {
+                writeln!(writer, "file {CA_FINGERPRINT_FILE} {}", record.len())?;
+                writer.write_all(&record)?;
             }
             if let Some(id) = repository.credential_key_id() {
                 writeln!(writer, "key {id}")?;
@@ -393,7 +432,8 @@ pub fn request_backup(socket: &Path, into: &Path) -> Result<Option<String>, Requ
 }
 
 /// Receives the further files of a backup, each into a new file of its name beside `into`, and
-/// the key id, until the hub closes the connection. Only the token file is such a file.
+/// the key id, until the hub closes the connection. Only the token file and the record of the
+/// CA's fingerprint are such files.
 fn receive_files(reader: &mut impl Read, into: &Path) -> io::Result<Option<String>> {
     let mut key = None;
     loop {
@@ -407,7 +447,7 @@ fn receive_files(reader: &mut impl Read, into: &Path) -> io::Result<Option<Strin
             continue;
         }
         let mut parts = line.splitn(3, ' ');
-        let (Some("file"), Some(TOKEN_FILE), Some(length)) =
+        let (Some("file"), Some(name @ (TOKEN_FILE | CA_FINGERPRINT_FILE)), Some(length)) =
             (parts.next(), parts.next(), parts.next())
         else {
             return Err(io::Error::other(format!("the hub sent {line:?}")));
@@ -415,7 +455,7 @@ fn receive_files(reader: &mut impl Read, into: &Path) -> io::Result<Option<Strin
         let length: u64 = length
             .parse()
             .map_err(|_| io::Error::other(format!("the hub sent {line:?}")))?;
-        let path = into.with_file_name(TOKEN_FILE);
+        let path = into.with_file_name(name);
         let partial = partial(&path);
         let kept = receive(reader, length, &partial).and_then(|()| {
             if path.exists() {
@@ -486,6 +526,95 @@ pub fn request(socket: &Path, request: &str) -> Result<Vec<String>, RequestError
         Some(("error", message)) => Err(failed(io::Error::other(message.to_owned()))),
         _ => Err(refused()),
     }
+}
+
+/// The answer lines to a request of the hub's CA; none for a request of no such verb.
+fn certify(
+    request: &str,
+    repository: &dyn InventoryRepository,
+    certificates: Option<&dyn HubCertificates>,
+) -> Option<Result<Vec<String>, String>> {
+    let (verb, rest) = request.split_once(' ').unwrap_or((request, ""));
+    if !matches!(verb, "ca-sign" | "certificates") {
+        return None;
+    }
+    let Some(ca) = certificates else {
+        return Some(Err("the hub holds no CA".into()));
+    };
+    let store = |e: io::Error| e.to_string();
+    Some(match verb {
+        "ca-sign" => rest
+            .split_once(' ')
+            .ok_or_else(|| "ca-sign takes the roles and a request".to_owned())
+            .and_then(|(roles, request)| {
+                let roles = parse_roles(roles)?;
+                if request.is_empty()
+                    || !request
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+                {
+                    return Err("the request is no base64 text".into());
+                }
+                let lines: Vec<&str> = request
+                    .as_bytes()
+                    .chunks(64)
+                    .filter_map(|chunk| std::str::from_utf8(chunk).ok())
+                    .collect();
+                let pem = format!(
+                    "-----BEGIN CERTIFICATE REQUEST-----\n{}\n-----END CERTIFICATE REQUEST-----\n",
+                    lines.join("\n")
+                );
+                let certificate = ca.issue(&pem, roles)?;
+                Ok(list(certificate.lines().map(str::to_owned)))
+            }),
+        _ => (|| {
+            let shown = overview(
+                &repository.nodes().map_err(store)?,
+                &ca.issued().map_err(store)?,
+                &ca.unidentified().map_err(store)?,
+            );
+            let nodes = shown.nodes.iter().map(|registered| {
+                let (uuid, name) = (registered.node.uuid, one_line(&registered.node.name));
+                match &registered.issued {
+                    Some(issued) => format!(
+                        "node {uuid} issued {} {} {name}",
+                        issued.serial,
+                        issued
+                            .not_after
+                            .duration_since(UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs())
+                    ),
+                    None => format!("node {uuid} none {name}"),
+                }
+            });
+            let unreissued = shown.unreissued.iter().map(|unreissued| {
+                let node = unreissued
+                    .certificate
+                    .node
+                    .map_or_else(|| "-".to_owned(), |node| node.to_string());
+                format!(
+                    "unreissued {node} {}",
+                    one_line(&unreissued.certificate.file)
+                )
+            });
+            Ok(list(nodes.chain(unreissued)))
+        })(),
+    })
+}
+
+/// The roles of a text such as `peer,control`, at least one.
+///
+/// # Errors
+/// When the text names an unknown role, or none.
+pub fn parse_roles(text: &str) -> Result<Roles, String> {
+    let roles = text
+        .split(',')
+        .map(|name| {
+            CertificateRole::from_name(name)
+                .ok_or_else(|| format!("{name:?} is no role; the roles are peer, control, admin"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Roles::of(&roles))
 }
 
 /// The answer lines to a request of tenants or tokens; none for a request of no such verb.

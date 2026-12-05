@@ -5,9 +5,6 @@
 //! peer role (API-icinga-via-compat-adapter, SEC-mtls-node-identity-roles §4). The command line's
 //! certificate commands work on the same files.
 
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -17,7 +14,7 @@ use imedge_adapter_php_hub::link::{
     CALL_REFUSED, LinkTls, Mesh, MeshPeerLinks, MeshSettings, Methods, Namespace,
 };
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
-use imedge_adapter_pki::names::read_names;
+use imedge_adapter_pki::ca::fingerprint;
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
@@ -31,6 +28,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::certificates::{names_node, replace, write_new};
 use crate::config::{Config, MeshSection};
 
 /// The mesh of a node, with its listeners bound, the peers it connects to, and the runtime it
@@ -268,22 +266,6 @@ pub fn serve(
     serve_compat(mesh, compat, stores);
 }
 
-/// Whether the certificate `der` names the node `node`, by its URI or its common name.
-fn names_node(der: &[u8], node: Uuid) -> Result<(), String> {
-    let names = read_names(der).map_err(|e| e.to_string())?;
-    let named = names.node.or_else(|| {
-        names
-            .common_name
-            .as_deref()
-            .and_then(|n| Uuid::parse_str(n).ok())
-    });
-    match named {
-        Some(found) if found == node => Ok(()),
-        Some(found) => Err(format!("the certificate belongs to {found}, not to {node}")),
-        None => Err("the certificate names no node".into()),
-    }
-}
-
 impl PeerLinks {
     /// The port of the management port that calls other nodes over these links; it answers once
     /// [`PeerLinks::run`] runs.
@@ -354,29 +336,31 @@ pub fn store_certificate(config: &Config, pem: &str) -> Result<(), String> {
     replace(&section.certificate, pem.as_bytes(), 0o644)
 }
 
-/// Adds a CA certificate to those the node trusts, as the PHP node's `trust` command does. With
-/// the transition mode on and no `transition-ca`, it refuses a second CA, after which the
-/// configuration would no longer load.
+/// Adds the CA certificates of `pem` to those the node trusts, as the PHP node's `trust` command
+/// does, and returns the SHA-256 fingerprint of each (SEC-hub-ca-one-online-key §21). With the
+/// transition mode on and no `transition-ca`, it refuses to make the node trust more than one CA,
+/// whether by a second document or by one of several, after which the configuration would no
+/// longer load.
 ///
 /// # Errors
-/// When the document holds no certificate, the second CA lacks `transition-ca`, or the file
-/// cannot be written.
-pub fn trust(config: &Config, pem: &str) -> Result<(), String> {
+/// When the document holds no certificate, more than one CA would be trusted without
+/// `transition-ca` while the transition mode is on, or the file cannot be written.
+pub fn trust(config: &Config, pem: &str) -> Result<Vec<String>, String> {
     let section = section(config);
-    certificates(pem.as_bytes(), "the CA certificate").map_err(|e| e.to_string())?;
+    let added = certificates(pem.as_bytes(), "the CA certificate").map_err(|e| e.to_string())?;
+    let fingerprints = added.iter().map(|ca| fingerprint(ca)).collect();
     let mut trusted = std::fs::read_to_string(&section.ca).unwrap_or_default();
     if trusted.contains(pem.trim()) {
-        return Ok(());
+        return Ok(fingerprints);
     }
-    if section.transition_mode
-        && section.transition_ca.is_none()
-        && certificates(trusted.as_bytes(), "the trusted CAs").is_ok()
-    {
+    let held = certificates(trusted.as_bytes(), "the trusted CAs").map_or(0, |held| held.len());
+    if section.transition_mode && section.transition_ca.is_none() && held + added.len() > 1 {
         return Err(format!(
-            "{} already holds a CA; with the transition mode on, a second CA needs the PHP \
+            "{} would hold {} CAs; with the transition mode on, more than one CA needs the PHP \
              hub's CA named first: store its certificate in a file of its own and name that \
              file with transition-ca in [mesh]",
-            section.ca.display()
+            section.ca.display(),
+            held + added.len()
         ));
     }
     if !trusted.is_empty() && !trusted.ends_with('\n') {
@@ -384,30 +368,8 @@ pub fn trust(config: &Config, pem: &str) -> Result<(), String> {
     }
     trusted.push_str(pem.trim());
     trusted.push('\n');
-    replace(&section.ca, trusted.as_bytes(), 0o644)
-}
-
-/// Writes a new file of mode `mode`, its directory made where missing; an existing file stays.
-fn write_new(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(failed)?;
-    }
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(path)
-        .and_then(|mut file| file.write_all(content))
-        .map_err(failed)
-}
-
-/// Replaces a file by a new one of mode `mode`, written beside it first.
-fn replace(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
-    let staged = path.with_extension("new");
-    let _ = std::fs::remove_file(&staged);
-    write_new(&staged, content, mode)?;
-    std::fs::rename(&staged, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    replace(&section.ca, trusted.as_bytes(), 0o644)?;
+    Ok(fingerprints)
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 
 mod answer;
 pub mod calls;
+pub mod certificates;
 pub mod clock;
 mod collect;
 pub mod discovery;

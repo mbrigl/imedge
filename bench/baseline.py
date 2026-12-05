@@ -1417,10 +1417,10 @@ def pipeline(redis, commands):
 
 # --- the Rust hub -----------------------------------------------------------------------------
 
-# The hub of the benchmark, and the DNS name of its certificate under which the change sources of
-# `imedge-hub-load` check it.
+# The hub of the benchmark. The change sources of `imedge-hub-load` check its certificate by its
+# UUID as a DNS name, which the hub's CA writes into every node certificate.
 HUB_UUID = "3c0f6a52-81d4-4b7e-9f2a-6d5e4c3b2a19"
-HUB_NAME = "imedge-hub"
+HUB_NAME = HUB_UUID
 # The line in which the hub names the settings of its writing connection.
 HUB_WRITER = re.compile(r"writes with journal_mode=(\S+) synchronous=(\S+)")
 # The answer of `imedge-hub stream <node>`.
@@ -1433,11 +1433,12 @@ def openssl(*args):
         raise RuntimeError(f"openssl {args[0]} failed: {result.stderr.strip()}")
 
 
-def hub_pki(directory, nodes):
-    """A CA of the run with openssl, a certificate of the hub with its UUID and HUB_NAME, and one
-    for each node UUID of `nodes`, each with its P-256 key: the layout `imedge-hub-load` reads,
-    ca.pem and nodes/<uuid>.pem and .key. The hub requires the node UUID as the URI of a
-    certificate (SEC-mtls-node-identity-roles §2)."""
+def hub_pki(directory, nodes, state):
+    """A CA of the run with openssl, and a certificate for each node UUID of `nodes`, each with its
+    P-256 key: the layout `imedge-hub-load` reads, ca.pem and nodes/<uuid>.pem and .key. The hub
+    requires the node UUID as the URI of a certificate (SEC-mtls-node-identity-roles §2). The CA
+    goes into keys/ of the hub's new state directory `state` as the hub's own, so that the hub
+    issues its own certificate from it (SEC-hub-ca-one-online-key §7, §22)."""
     os.makedirs(os.path.join(directory, "nodes"))
     config = os.path.join(directory, "openssl.cnf")
     with open(config, "w", encoding="ascii") as handle:
@@ -1464,9 +1465,18 @@ def hub_pki(directory, nodes):
         os.remove(f"{stem}.csr")
         os.remove(extensions)
 
-    issue(os.path.join(directory, "hub"), HUB_UUID, HUB_NAME)
     for node in nodes:
         issue(os.path.join(directory, "nodes", node), node)
+    keys = os.path.join(state, "keys")
+    os.makedirs(keys, mode=0o700)
+    os.chmod(state, 0o700)
+    os.chmod(keys, 0o700)
+    for source, name in ((ca_key, "ca.key"), (ca, "ca.pem")):
+        with open(source, "rb") as handle:
+            content = handle.read()
+        descriptor = os.open(os.path.join(keys, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
 
 
 class HubBench:
@@ -1488,7 +1498,7 @@ class HubBench:
         self.address = None
 
     def write_config(self):
-        hub_pki(self.pki, self.nodes)
+        hub_pki(self.pki, self.nodes, os.path.join(self.work, "state"))
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.address = f"127.0.0.1:{probe.getsockname()[1]}"
@@ -1497,8 +1507,7 @@ class HubBench:
                 f'[node]\nuuid = "{HUB_UUID}"\nname = "bench-hub"\nrole = "hub"\n'
                 f'[hub]\nstate_directory = "{self.work}/state"\n'
                 f'admin_socket = "{self.work}/admin.sock"\n'
-                f'[hub-link]\nlisten = "{self.address}"\nca = "{self.pki}/ca.pem"\n'
-                f'certificate = "{self.pki}/hub.pem"\nkey = "{self.pki}/hub.key"\n')
+                f'[hub-link]\nlisten = "{self.address}"\n')
 
     def start_hub(self):
         self.hub = self.processes.start([self.args.hub_binary, "run", "--config", self.config],

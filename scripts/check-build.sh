@@ -37,7 +37,8 @@
 #                                              the support stays one the node can leave out, the
 #                                              edge with the feature bench of the benchmark,
 #                                              linted too (no release build carries it), and the
-#                                              hub
+#                                              hub; and the PKI adapter with the build variable
+#                                              IMEDGE_ROLES_OID_BASE set to another base
 #   9. cargo build --release for the musl targets of x86_64 and aarch64 of each binary of a
 #      release (RELEASE_BINARIES), and ldd and readelf on each: no shared library, no
 #      program interpreter, and no method node.wait, which only debug builds offer
@@ -291,6 +292,11 @@ role_tests() {
   cargo test -p imedge-node --locked --features bench || return 1
   echo "--- role hub"
   cargo test -p "$HUB_CRATE" --locked || return 1
+  echo "--- the roles extension under another base"
+  # The build variable moves the OID of the roles extension; the PKI adapter's tests read it back
+  # under that base. A target directory of its own keeps the default build's crates as they are.
+  IMEDGE_ROLES_OID_BASE=1.2.3.4 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/roles-base" \
+    cargo test -p imedge-adapter-pki --locked --features testing || return 1
 }
 
 # static_release — each release binary an installation runs, for each musl target, links no shared

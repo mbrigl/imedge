@@ -3,6 +3,7 @@
 //! that join the PHP-hub adapter to the node stand behind the Cargo feature `php-hub`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod certificates;
 pub mod composition;
 pub mod config;
 pub mod hub_link;

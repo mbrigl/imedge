@@ -80,6 +80,14 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   code of ring needs a compiler for the target: `musl-gcc` (musl-tools) for x86_64, and
   `CC_aarch64_unknown_linux_musl=clang` for aarch64. No package carries the binaries:
   [Installing the node](#installing-the-node) puts them in place
+- **Roles extension:** a node certificate carries its roles in an extension whose object
+  identifier lies at `.509.2` below a base that the build variable `IMEDGE_ROLES_OID_BASE` sets,
+  such as `IMEDGE_ROLES_OID_BASE=1.3.6.1.4.1.<your enterprise number> cargo build ...`. Without
+  it, the base is the test base `1.3.6.1.4.1.32473`, and the object identifier is
+  `1.3.6.1.4.1.32473.509.2`. RFC 5612 reserves the enterprise number 32473 for documentation, so
+  a build for production use must replace the test base with one of its own. Every node and hub
+  of an installation must be built with the same base, since each reads the roles only under its
+  own
 - **Benchmark:** `scripts/bench-baseline.sh` measures the baseline of the PHP node, every figure of
   Q-1, inside the Dev Container: two runs back to back on one boot of the host, compared figure by
   figure, in about 3–4 hours and with about 930 GiB free under `/var/tmp`.

@@ -656,6 +656,44 @@ async fn an_administrative_call_needs_the_admin_role_in_the_certificate() {
     }
 }
 
+// Criterion 7 of ticket 14 of the hub, with the certificates the hub's CA issues: a peer whose
+// certificate lacks the admin role cannot make an administrative call; one with it can.
+// Verifies: SEC-mtls-node-identity-roles, SEC-hub-ca-one-online-key
+#[tokio::test]
+async fn a_certificate_of_the_hubs_ca_without_the_admin_role_cannot_administer() {
+    use imedge_adapter_pki::ca::{CertificateAuthority, NODE_VALIDITY, Window};
+    let hub_ca = CertificateAuthority::create("IMEdge hub CA").unwrap();
+    let roots = TestCa::from_pem(&hub_ca.key_pem().unwrap(), &hub_ca.certificate_pem());
+    let issue = |node: Uuid, roles: &[Role]| {
+        let issued = hub_ca
+            .issue_with_new_key(node, Roles::of(roles), Window::from_now(NODE_VALIDITY))
+            .unwrap();
+        Issued {
+            certificate: issued.certificate,
+            key: issued.key.unwrap().to_string(),
+        }
+    };
+    let b = node(B, &issue(B, &[Role::Peer]), &[&roots], false);
+    let at_b = listen(&b).await;
+    for (id, roles, admitted) in [
+        (C, vec![Role::Peer, Role::Control], false),
+        (D, vec![Role::Peer, Role::Admin], true),
+    ] {
+        let caller = node(id, &issue(id, &roles), &[&roots], false);
+        caller.connect(&at_b, B).await.unwrap();
+        match caller.call(B, "admin.echo", json!([1])).await.unwrap() {
+            Ok(echoed) => {
+                assert!(admitted, "{roles:?}");
+                assert_eq!(echoed, json!([1]));
+            }
+            Err(refused) => {
+                assert!(!admitted, "{roles:?}: {refused:?}");
+                assert_eq!(refused.code, CALL_REFUSED);
+            }
+        }
+    }
+}
+
 const PHP_CA: &[u8] = include_bytes!("../../imedge-adapter-php-hub/tests/golden/php-ca.pem");
 const PHP_HUB: &[u8] = include_bytes!("../../imedge-adapter-php-hub/tests/golden/php-hub.pem");
 const PHP_HUB_UUID: Uuid = Uuid::from_u128(0xf1fe_e063_8fce_48bb_9490_3025_1b0f_5fdb);
@@ -787,6 +825,36 @@ fn the_certificate_commands_make_the_key_and_store_the_certificates() {
     assert!(!ok && text.contains("transition-ca"), "{text}");
     let after = std::fs::read_to_string(dir.join("pki/ca.pem")).unwrap();
     assert_eq!(after, trusted, "the trusted CAs stay as they were");
+    // The second review of ticket 14 of the hub, finding 9: with the transition mode on and no
+    // transition-ca, a document of two CAs, added where the node trusts none yet, is refused as a
+    // second document is, since the configuration would no longer load; nothing is written.
+    std::fs::remove_file(dir.join("pki/ca.pem")).unwrap();
+    let bundle = format!("{}{}", ca.certificate(), second.certificate());
+    let (ok, text) = imedge(&["trust", "--ca-cert", &bundle, "--config", config]);
+    assert!(
+        !ok && text.contains("would hold 2 CAs") && text.contains("transition-ca"),
+        "{text}"
+    );
+    assert!(!dir.join("pki/ca.pem").exists(), "nothing is trusted");
+    // The review of ticket 14 of the hub, finding 7: with the transition mode off, the document
+    // of two CAs is trusted, and the SHA-256 fingerprint of each is printed
+    // (SEC-hub-ca-one-online-key §21).
+    let text = std::fs::read_to_string(config).unwrap();
+    std::fs::write(
+        config,
+        text.replacen("[mesh]\n", "[mesh]\ntransition-mode = false\n", 1),
+    )
+    .unwrap();
+    let (ok, text) = imedge(&["trust", "--ca-cert", &bundle, "--config", config]);
+    assert!(ok, "{text}");
+    for each in [&ca, &second] {
+        let der = &imedge_adapter_pki::certificates(each.certificate().as_bytes(), "").unwrap()[0];
+        let line = format!(
+            "SHA-256 fingerprint of the CA: {}",
+            imedge_adapter_pki::ca::fingerprint(der)
+        );
+        assert!(text.contains(&line), "{line}: {text}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

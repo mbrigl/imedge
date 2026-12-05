@@ -11,14 +11,18 @@ use x509_cert::ext::pkix::SubjectAltName;
 use x509_cert::ext::pkix::name::{DirectoryString, GeneralName};
 
 /// The OID of the extension that carries the roles of a node certificate: a SEQUENCE OF
-/// UTF8String with the names of [`Role`]. It sits in the arc of the PHP node's permission
-/// extension, which the PHP nodes define and never write.
+/// UTF8String with the names of [`Role`].
 ///
-/// Provisional: the enterprise number 26840 is registered to NETWAYS GmbH. The hub plan moves
-/// the extension under a base a build variable sets
-/// (`docs/plan/hub/14-hub-ca-issues-certificates.md`).
+/// It lies at `.509.2` below the base [`ROLES_EXTENSION_BASE`], which the build variable
+/// `IMEDGE_ROLES_OID_BASE` sets (the maintainer, 2026-11-30). Without the variable, the base is
+/// `1.3.6.1.4.1.32473`, the enterprise number that RFC 5612 reserves for documentation, and the
+/// OID is `1.3.6.1.4.1.32473.509.2`. A build for production use names a base of its own. The
+/// README's *Build, Test & Run* names both.
 pub const ROLES_EXTENSION: ObjectIdentifier =
-    ObjectIdentifier::new_unwrap("1.3.6.1.4.1.26840.5670.509.2");
+    ObjectIdentifier::new_unwrap(env!("IMEDGE_ROLES_OID"));
+
+/// The base of [`ROLES_EXTENSION`] this build took.
+pub const ROLES_EXTENSION_BASE: &str = env!("IMEDGE_ROLES_OID_BASE_TEXT");
 
 /// The prefix of the URI that names the node in a node certificate.
 pub const NODE_URI_PREFIX: &str = "urn:uuid:";
@@ -87,4 +91,87 @@ pub fn read_names(der: &[u8]) -> Result<CertificateNames, IdentityError> {
         common_name,
         roles,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ca::CertificateAuthority;
+    use crate::{certificate_request, new_key};
+    use x509_cert::der::DecodePem;
+
+    /// The base this build of the tests was compiled with, read here apart from the build script.
+    const BASE: &str = match option_env!("IMEDGE_ROLES_OID_BASE") {
+        Some(base) => base,
+        None => "1.3.6.1.4.1.32473",
+    };
+
+    // Criterion 2 of ticket 14 of the hub: without the build variable the roles extension lies
+    // under the test base, with it under the base it names; scripts/check-build.sh runs these
+    // tests with IMEDGE_ROLES_OID_BASE=1.2.3.4 too. The CA writes the extension, and the names
+    // read it back.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn the_roles_extension_lies_under_the_base_of_the_build_and_reads_back() {
+        assert_eq!(ROLES_EXTENSION_BASE, BASE);
+        assert_eq!(ROLES_EXTENSION.to_string(), format!("{BASE}.509.2"));
+        let node = Uuid::from_u128(0x5eed);
+        let ca = CertificateAuthority::create("IMEdge hub CA").unwrap();
+        let request = certificate_request(&new_key().unwrap(), node).unwrap();
+        let roles = Roles::of(&[Role::Peer, Role::Admin]);
+        let issued = ca.issue(&request, roles).unwrap();
+        let certificate = Certificate::from_pem(issued.certificate.as_bytes()).unwrap();
+        let written: Vec<String> = certificate
+            .tbs_certificate()
+            .extensions()
+            .into_iter()
+            .flatten()
+            .map(|extension| extension.extn_id.to_string())
+            .filter(|oid| oid.starts_with(&format!("{BASE}.")))
+            .collect();
+        assert_eq!(written, [format!("{BASE}.509.2")]);
+        let names = read_names(&certificate.to_der().unwrap()).unwrap();
+        assert_eq!(names.roles, roles);
+    }
+
+    // Criterion 3 of ticket 14 of the hub: the README's *Build, Test & Run* names the test base,
+    // the full object identifier, the build variable, and that the test base is reserved for
+    // documentation and must be replaced before production use.
+    // Verifies: SEC-mtls-node-identity-roles
+    #[test]
+    fn the_readme_names_the_base_the_object_identifier_and_the_build_variable() {
+        let readme =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"))
+                .unwrap();
+        let start = readme.find("## Build, Test & Run").unwrap();
+        let section = &readme[start..start + readme[start..].find("\n## Usage").unwrap()];
+        let flat = section.split_whitespace().collect::<Vec<_>>().join(" ");
+        for named in [
+            "`IMEDGE_ROLES_OID_BASE`",
+            "test base `1.3.6.1.4.1.32473`",
+            "`1.3.6.1.4.1.32473.509.2`",
+            "RFC 5612 reserves the enterprise number 32473 for documentation",
+            "a build for production use must replace the test base",
+        ] {
+            assert!(flat.contains(named), "{named}");
+        }
+    }
+
+    // Criterion 12 of ticket 14 of the hub: the doc comment of the roles extension names neither
+    // the ticket that moved it nor the extension as provisional.
+    #[test]
+    fn the_roles_extension_is_documented_as_settled() {
+        let source = include_str!("names.rs");
+        let at = source.find("pub const ROLES_EXTENSION:").unwrap();
+        let doc: Vec<&str> = source[..at]
+            .lines()
+            .rev()
+            .take_while(|line| line.starts_with("///"))
+            .collect();
+        let doc = doc.join(" ").to_lowercase();
+        assert!(doc.contains("1.3.6.1.4.1.32473"), "{doc}");
+        for absent in ["provisional", "docs/plan", "14-hub-ca", "26840"] {
+            assert!(!doc.contains(absent), "{absent}: {doc}");
+        }
+    }
 }

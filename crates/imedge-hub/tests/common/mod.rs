@@ -141,26 +141,17 @@ pub fn reserve(held: &mut Vec<socket2::Socket>) -> String {
 }
 
 impl Hub {
-    /// A hub whose hub link trusts its own CA and the PHP hub's, and presents a certificate of
-    /// its own CA with its UUID.
+    /// A hub whose CA is `ca`, put in its state directory as the hub's own before its first
+    /// start, so that the hub records it and issues its own node certificate from it
+    /// (SEC-hub-ca-one-online-key §7, §22); the tests issue the certificates of edge nodes from
+    /// it. `php_ca` stands for the PHP hub's CA, which the hub link does not trust.
     pub fn new(name: &str) -> Self {
         let dir =
             std::env::temp_dir().join(format!("imedge-hub-link-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (ca, php_ca) = (TestCa::new("hub CA"), TestCa::new("PHP hub CA"));
-        // The control role lets the hub send credentials (API-hub-node-protocol §9).
-        let own = ca.issue(&Holder::node(
-            HUB,
-            &[Role::Peer, Role::Control, Role::Admin],
-        ));
-        std::fs::write(
-            dir.join("ca.pem"),
-            format!("{}{}", ca.certificate(), php_ca.certificate()),
-        )
-        .unwrap();
-        std::fs::write(dir.join("node.pem"), &own.certificate).unwrap();
-        std::fs::write(dir.join("node.key"), &own.key).unwrap();
+        give_ca(&dir.join("state"), &ca);
         let mut ports = Vec::new();
         let address = reserve(&mut ports);
         let config = dir.join("hub.toml");
@@ -169,8 +160,7 @@ impl Hub {
             format!(
                 "[node]\nuuid = \"{HUB}\"\nname = \"hub-01\"\nrole = \"hub\"\n\
                  [hub]\nstate_directory = \"{0}/state\"\nadmin_socket = \"{0}/admin.sock\"\n\
-                 [hub-link]\nlisten = \"{address}\"\nca = \"{0}/ca.pem\"\n\
-                 certificate = \"{0}/node.pem\"\nkey = \"{0}/node.key\"\n",
+                 [hub-link]\nlisten = \"{address}\"\n",
                 dir.display(),
             ),
         )
@@ -277,6 +267,29 @@ impl Hub {
 impl Drop for Hub {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Puts the key and the certificate of `ca` into `keys/` of the new state directory `state`, as
+/// a restore of the hub's CA does, with the modes the hub requires.
+pub fn give_ca(state: &Path, ca: &TestCa) {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(state.join("keys"))
+        .unwrap();
+    for (file, content) in [
+        ("ca.key", ca.key()),
+        ("ca.pem", ca.certificate().to_owned()),
+    ] {
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(state.join("keys").join(file))
+            .unwrap();
+        std::io::Write::write_all(&mut out, content.as_bytes()).unwrap();
     }
 }
 

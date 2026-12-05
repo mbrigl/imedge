@@ -13,8 +13,13 @@ publish.workspace = true
 imedge-app.workspace = true
 # OPS-crates-chosen-per-port §9: new keys are ECDSA P-256 (SEC-mtls-node-identity-roles §7).
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
-# The OID of SHA-256, which the request names as the digest of its ECDSA signature.
+# The OID of SHA-256, which the request names as the digest of its ECDSA signature, and the
+# fingerprint of a certificate (SEC-hub-ca-one-online-key §6).
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
+# The random serial numbers of the hub's CA (SEC-hub-ca-one-online-key §11), and the buffers that
+# zero the PEM document of a key when dropped (§12); both in the tree already, of the SQLite adapter.
+getrandom = { version = "0.4", default-features = false }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem", "std"] }
 rustls.workspace = true
 thiserror.workspace = true

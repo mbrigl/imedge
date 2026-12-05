@@ -9,6 +9,8 @@
 //! the composition root.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod ca;
+pub mod custody;
 pub mod names;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -44,6 +46,8 @@ pub enum PkiError {
     Read { what: String, reason: String },
     #[error("cannot configure TLS: {0}")]
     Tls(String),
+    #[error("cannot issue a certificate: {0}")]
+    Issue(String),
 }
 
 /// A new key of the node, ECDSA on P-256 (SEC-mtls-node-identity-roles §7), as a PKCS#8 PEM

@@ -516,3 +516,82 @@ fn a_write_of_the_command_passes_the_distribution_once_and_a_refusal_never() {
     assert_eq!(repository.moved.lock().unwrap().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A CA of the test that records each request it is asked to sign, and answers it in a list.
+#[derive(Default)]
+struct Signs {
+    requests: Mutex<Vec<(String, imedge_app::peer::Roles)>>,
+}
+
+impl imedge_app::certificates::HubCertificates for Signs {
+    fn issue(&self, request_pem: &str, roles: imedge_app::peer::Roles) -> Result<String, String> {
+        self.requests
+            .lock()
+            .unwrap()
+            .push((request_pem.to_owned(), roles));
+        Ok("certificate\n".into())
+    }
+    fn issued(&self) -> std::io::Result<Vec<imedge_app::certificates::IssuedCertificate>> {
+        Ok(Vec::new())
+    }
+    fn unidentified(
+        &self,
+    ) -> std::io::Result<Vec<imedge_app::certificates::UnidentifiedCertificate>> {
+        Ok(Vec::new())
+    }
+    fn fingerprint_record(&self) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+}
+
+// The review of ticket 14 of the hub: `ca-sign` refuses an unknown role and a request that is
+// no base64 text, naming why, before the CA sees the request; a good one reaches the CA as a
+// PEM request with the roles it names.
+// Verifies: SEC-hub-ca-one-online-key, SEC-mtls-node-identity-roles
+#[test]
+fn ca_sign_refuses_an_unknown_role_and_a_request_that_is_no_base64() {
+    use imedge_app::peer::{Role, Roles};
+    let dir = temp_dir("ca-sign");
+    let socket = dir.join("admin.sock");
+    let ca = Arc::new(Signs::default());
+    let _serving = bind(&socket)
+        .unwrap()
+        .with_certificates(ca.clone())
+        .serve(copies(Ok(b"copy")), dir.clone())
+        .unwrap();
+    let answer = |request: &str| {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = Vec::new();
+        stream
+            .take(u64::try_from(ANSWER_LIMIT).unwrap())
+            .read_to_end(&mut answer)
+            .unwrap();
+        String::from_utf8(answer).unwrap()
+    };
+    let unknown = answer("ca-sign peer,root TUlJQg==\n");
+    assert!(
+        unknown.starts_with("error ") && unknown.contains("\"root\" is no role"),
+        "{unknown}"
+    );
+    let text = answer("ca-sign peer -----BEGIN-CERTIFICATE-REQUEST-----\n");
+    assert!(
+        text.starts_with("error ") && text.contains("no base64 text"),
+        "{text}"
+    );
+    assert!(ca.requests.lock().unwrap().is_empty(), "the CA saw nothing");
+
+    let signed = answer("ca-sign peer,admin TUlJQg==\n");
+    assert!(signed.starts_with("ok "), "{signed}");
+    let requests = ca.requests.lock().unwrap();
+    assert_eq!(
+        *requests,
+        [(
+            "-----BEGIN CERTIFICATE REQUEST-----\nTUlJQg==\n-----END CERTIFICATE REQUEST-----\n"
+                .to_owned(),
+            Roles::of(&[Role::Peer, Role::Admin])
+        )]
+    );
+    drop(requests);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

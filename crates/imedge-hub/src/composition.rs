@@ -15,6 +15,7 @@ use imedge_adapter_admin::RequestError;
 use imedge_adapter_admin::tokens::{self, TOKEN_FILE, TokenFile};
 use imedge_adapter_sqlite::{DATABASE, KeyId, SqliteInventory, back_up_stopped};
 use imedge_adapter_systemd::{SdNotify, SignalStop};
+use imedge_app::certificates::CA_FINGERPRINT_FILE;
 use imedge_app::distribution::Distribution;
 use imedge_app::ports::InventoryRepository;
 use imedge_app::trap_forwarding::{TRIM_EVERY, TRIM_PAUSE, TrapForwarding};
@@ -40,6 +41,8 @@ pub enum HubError {
     RestTls(String),
     #[error("the hub link: {0}")]
     HubLink(String),
+    #[error("{0}")]
+    Ca(String),
     #[error("the Icinga ingest: {0}")]
     Icinga(String),
     #[error(transparent)]
@@ -65,6 +68,9 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         .put_node(&config.identity())
         .map_err(HubError::Store)?;
     let tokens = Arc::new(TokenFile::open(state).map_err(HubError::Tokens)?);
+    // The hub's CA and its own node certificate, before any link or enrollment is accepted
+    // (SEC-hub-ca-one-online-key §22).
+    let ca = crate::ca::open(state, config.node.uuid)?;
     // The point that starts the distribution of configuration to the edge nodes
     // (API-versioned-rest-management §21, §22, API-hub-node-protocol §8): each committed write
     // over REST or of the hub's command that changes what an edge node receives passes it once,
@@ -75,6 +81,7 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
             socket
                 .with_tokens(tokens.clone())
                 .with_distribution(distribution.clone())
+                .with_certificates(ca.authority.clone())
                 .serve(store.clone(), state.clone())
         })
         .map_err(HubError::Admin)?;
@@ -126,12 +133,20 @@ pub fn run(config: &HubConfig) -> Result<(), HubError> {
         store.clone(),
         crate::icinga::trap_events(config)?,
     ));
-    let links = crate::hub_link::listen(config, store, (distribution, traps.clone()), node_links)?;
+    let links = crate::hub_link::listen(
+        config,
+        (&ca.authority, ca.presented.clone()),
+        store,
+        (distribution, traps.clone()),
+        node_links,
+    )?;
     let stopping = Arc::new(AtomicBool::new(false));
     let trimming = trimming(traps.clone(), stopping.clone());
+    let renewing = ca.renewing(config.node.uuid, stopping.clone());
     let ran = run_node(&config.identity(), NodeRole::Hub, &manager, &mut stop);
     stopping.store(true, Ordering::Release);
     let _ = trimming.join();
+    let _ = renewing.join();
     if let Some(links) = links {
         links.shutdown_background();
     }
@@ -229,10 +244,11 @@ pub enum BackupWay {
 
 /// Writes a consistent copy of the central inventory into the directory `directory`, as the file
 /// `inventory.db` (DAT-central-store-own-schema §8), and the token file beside it, as
-/// `api-tokens`: through the running hub over its admin socket, or, where no hub answers there,
-/// from the files themselves. The directory is created where it does not exist. It never copies
-/// the key of the credentials, and returns the id of the key the copy needs, where the copy holds
-/// a key check (SEC-hub-credential-key-in-file §12).
+/// `api-tokens`, and the record of the CA's fingerprint, as `ca.fingerprint`: through the running
+/// hub over its admin socket, or, where no hub answers there, from the files themselves. The
+/// directory is created where it does not exist. It never copies the key of the credentials nor
+/// the keys of the CA (SEC-hub-ca-one-online-key §14), and returns the id of the key the copy
+/// needs, where the copy holds a key check (SEC-hub-credential-key-in-file §12).
 ///
 /// # Errors
 /// When the copy exists already, the hub refuses, or neither way can copy.
@@ -249,10 +265,35 @@ pub fn back_up(
             let state = &config.hub.state_directory;
             let key = back_up_stopped(state, &into).map_err(|e| e.to_string())?;
             tokens::copy_stopped(state, &directory.join(TOKEN_FILE)).map_err(|e| e.to_string())?;
+            copy_fingerprint(state, directory)?;
             Ok((BackupWay::WithoutAHub, key))
         }
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Copies the record of the CA's fingerprint of the state directory `state` into the new file
+/// `ca.fingerprint` of `directory`, of mode 0600, where the hub records one.
+fn copy_fingerprint(state: &Path, directory: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let record = match std::fs::read(state.join(CA_FINGERPRINT_FILE)) {
+        Ok(record) => record,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(format!(
+                "cannot read the record of the CA's fingerprint: {e}"
+            ));
+        }
+    };
+    let into = directory.join(CA_FINGERPRINT_FILE);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&into)
+        .and_then(|mut file| file.write_all(&record).and_then(|()| file.sync_all()))
+        .map_err(|e| format!("cannot write {}: {e}", into.display()))
 }
 
 /// Replaces the key of the credentials while the hub is stopped

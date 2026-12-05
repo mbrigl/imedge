@@ -12,25 +12,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{HUB, Hub, peer};
-use imedge_adapter_pki::testing::Holder;
-use imedge_app::peer::Role;
 use imedge_app::ports::InventoryRepository;
 use imedge_domain::{FieldValue, StreamPosition};
 use imedge_hub_load::{LoadPlan, TARGETS, backlog, load, read_pki};
 use uuid::Uuid;
 
-/// The DNS name of the hub's certificate, under which the sources check it.
-const NAME: &str = "imedge-hub";
-
 /// Writes the CA of `hub` and a certificate of it for each of `nodes` where the sources read
-/// them, and gives the hub a certificate with its UUID and the name the sources check.
+/// them. The sources check the hub's own certificate, which its CA issued, by the hub's UUID as
+/// its DNS name.
 fn pki(hub: &Hub, nodes: &[Uuid]) -> std::path::PathBuf {
-    let own = hub.ca.issue(&Holder {
-        dns: Some(NAME.into()),
-        ..Holder::node(HUB, &[Role::Peer])
-    });
-    std::fs::write(hub.dir.join("node.pem"), &own.certificate).unwrap();
-    std::fs::write(hub.dir.join("node.key"), &own.key).unwrap();
     let pki = hub.dir.join("pki");
     std::fs::create_dir_all(pki.join("nodes")).unwrap();
     std::fs::write(pki.join("ca.pem"), hub.ca.certificate()).unwrap();
@@ -51,7 +41,7 @@ fn sources(
     let (roots, nodes) = read_pki(pki, first, count).unwrap();
     let hub = imedge_hub_load::Hub {
         address: String::new(),
-        name: NAME.into(),
+        name: HUB.to_string(),
         roots: Arc::new(roots),
     };
     (hub, nodes)

@@ -113,9 +113,44 @@ impl TestCa {
         }
     }
 
+    /// The CA of the key `key` and the certificate `certificate`, both PEM documents, such as
+    /// the files of the hub's CA, so that a test issues certificates of any shape under it.
+    ///
+    /// # Panics
+    /// When either cannot be read.
+    pub fn from_pem(key: &str, certificate: &str) -> Self {
+        use p256::pkcs8::DecodePrivateKey as _;
+        use x509_cert::der::DecodePem as _;
+        let key = SigningKey::from_pkcs8_pem(key).expect("a PKCS#8 P-256 key");
+        let name = Certificate::from_pem(certificate.as_bytes())
+            .expect("a certificate")
+            .tbs_certificate()
+            .subject()
+            .clone();
+        TestCa {
+            key,
+            name,
+            certificate: certificate.to_owned(),
+            serial: AtomicU8::new(2),
+        }
+    }
+
     /// The CA certificate, as a PEM document.
     pub fn certificate(&self) -> &str {
         &self.certificate
+    }
+
+    /// The CA's key, as a PKCS#8 PEM document, for a test that hands this CA to the hub as its
+    /// own (SEC-hub-ca-one-online-key §7).
+    ///
+    /// # Panics
+    /// Never: a P-256 key always encodes.
+    pub fn key(&self) -> String {
+        self.key
+            .to_pkcs8_pem(LineEnding::LF)
+            .expect("a key")
+            .as_str()
+            .to_owned()
     }
 
     /// Issues a certificate of the shape `holder` for a new P-256 key, valid for a year.

@@ -103,7 +103,7 @@ async fn an_edge_node_registers_by_uuid_and_name_and_a_known_one_stays() {
 // Criteria 4 and 5 of the ticket: a certificate of an untrusted CA, a handshake without the ALPN
 // protocol, and a certificate of the PHP hub's CA without UUID and roles each fail, and the hub
 // registers nothing. The hub link has no transition mode to take the last one by.
-// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles, SEC-hub-ca-one-online-key
 #[tokio::test]
 async fn an_untrusted_certificate_no_alpn_or_a_certificate_without_uuid_registers_nothing() {
     let hub = Hub::new("refuses");
@@ -126,6 +126,11 @@ async fn an_untrusted_certificate_no_alpn_or_a_certificate_without_uuid_register
         let refused = within(link(&edge(&hub, EDGE, "edge-01", &legacy))).await;
         assert!(refused.is_err(), "a certificate without UUID and roles");
     }
+    // Criterion 6 of ticket 14 of the hub: the hub link trusts the hub's CA alone, so a
+    // certificate of the PHP hub's CA fails even where it carries the UUID and the roles.
+    let php = hub.php_ca.issue(&Holder::node(EDGE, &Role::ALL));
+    let refused = within(link(&edge(&hub, EDGE, "edge-01", &php))).await;
+    assert!(refused.is_err(), "a certificate of the PHP hub's CA");
 
     let (log, nodes) = hub.stop(child);
     assert_eq!(nodes, [Hub::itself()], "{log}");

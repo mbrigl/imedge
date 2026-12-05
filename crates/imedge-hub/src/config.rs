@@ -229,36 +229,14 @@ impl RestSection {
     }
 }
 
-/// Where the hub keeps its key and certificates for the hub link, by default.
-pub const DEFAULT_PKI_DIR: &str = "/var/lib/imedge-hub/pki";
-
-/// The listener of the hub link, and the hub's key and certificates for it.
+/// The listener of the hub link. The hub presents its own node certificate there and accepts
+/// only certificates of its own CA, both in `keys/` of its state directory
+/// (SEC-hub-ca-one-online-key §22, API-hub-node-protocol §2), so the section names no file.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HubLinkSection {
     /// The address the hub listens on, `host:port`.
     pub listen: String,
-    /// The certificates of the CAs whose node certificates the hub accepts, a PEM document.
-    #[serde(default = "default_ca")]
-    pub ca: PathBuf,
-    /// The hub's node certificate, with the certificates between it and the CA.
-    #[serde(default = "default_certificate")]
-    pub certificate: PathBuf,
-    /// The hub's key, readable by the hub alone.
-    #[serde(default = "default_key")]
-    pub key: PathBuf,
-}
-
-fn default_ca() -> PathBuf {
-    Path::new(DEFAULT_PKI_DIR).join("ca.pem")
-}
-
-fn default_certificate() -> PathBuf {
-    Path::new(DEFAULT_PKI_DIR).join("node.pem")
-}
-
-fn default_key() -> PathBuf {
-    Path::new(DEFAULT_PKI_DIR).join("node.key")
 }
 
 /// The paths of the hub, each with its default; a test names paths of its own.
@@ -473,7 +451,7 @@ role = "ROLE"
         );
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-node-protocol, SEC-hub-ca-one-online-key
     #[test]
     fn the_hub_link_listens_where_the_section_says() {
         assert!(
@@ -489,12 +467,15 @@ role = "ROLE"
             .hub_link
             .unwrap();
         assert_eq!(link.listen, "[::]:5670");
-        assert_eq!(link.ca, Path::new("/var/lib/imedge-hub/pki/ca.pem"));
-        assert_eq!(
-            link.certificate,
-            Path::new("/var/lib/imedge-hub/pki/node.pem")
-        );
-        assert_eq!(link.key, Path::new("/var/lib/imedge-hub/pki/node.key"));
+
+        // The hub link trusts the hub's own CA and presents the hub's own certificate, both of
+        // the state directory: a section that names other files is refused
+        // (SEC-hub-ca-one-online-key §22).
+        for file in ["ca", "certificate", "key"] {
+            let named = format!("{text}{file} = \"/etc/imedge-hub/{file}.pem\"\n");
+            let refused = HubConfig::parse(&named, Path::new("hub.toml")).unwrap_err();
+            assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
+        }
 
         // The hub link has no transition mode to switch on (API-hub-node-protocol §2).
         let transition = format!("{text}transition-mode = true\n");

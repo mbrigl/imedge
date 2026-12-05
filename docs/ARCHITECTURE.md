@@ -21,9 +21,10 @@ TCP, and ICMP targets its PHP hub hands it, keeps their measurements in RRD file
 inventory records in a state store, joins the PHP mesh as a PHP edge node does, serves Icinga Web 2
 through the compat RPC, and takes over a PHP edge node in place (`imedge migrate-php`). The hub of
 step 2 is the program `imedge-hub`, so far a process that reads a configuration of the role hub,
-opens its central database in SQLite, serves its admin socket, the hub link, and, where
-configured, the REST interface under `/api/v1`, reports ready, and stops; its commands copy the
-central database and its tokens, and manage tenants, API tokens, the shared lifecycles and
+opens its central database in SQLite, opens or creates its CA, serves its admin socket, the hub
+link, and, where configured, the REST interface under `/api/v1`, reports ready, and stops; its
+commands copy the central database and its tokens, issue node certificates from its CA, show the
+overview of the certificates, and manage tenants, API tokens, the shared lifecycles and
 environments, and the tenant of a node over the admin socket. The PHP
 node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
@@ -588,8 +589,9 @@ golden path and the test pattern an agent copies from are named here.
   ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): a new ECDSA P-256 key, a
   certificate signing request that names the node's UUID as common name and as a `urn:uuid:` URI,
   the node's credentials read from PEM, and the crypto provider of rustls, `ring`. `names.rs`
-  reads the names of a node certificate: the URI, the common name, and the roles extension
-  `1.3.6.1.4.1.26840.5670.509.2`, provisional, a SEQUENCE OF UTF8String. `tls.rs` holds
+  reads the names of a node certificate: the URI, the common name, and the roles extension, a
+  SEQUENCE OF UTF8String at `.509.2` below the base the build variable `IMEDGE_ROLES_OID_BASE`
+  sets, the test base `1.3.6.1.4.1.32473` without it (`build.rs`). `tls.rs` holds
   `PeerVerifier`, one verifier for both directions: the chain against the trusted CAs, then the
   names through the identity policy of the trust domain the chain leads to, and on an outgoing
   link the node UUID given as the server name, which `server_name` alone builds; `peer_tls_with`
@@ -601,7 +603,25 @@ golden path and the test pattern an agent copies from are named here.
   entry drops the expired ones, and a verification that would change an entry is refused. The
   feature `testing` brings `TestCa`, a CA of tests that issues certificates of any shape;
   `tests/peer_tls.rs` runs handshakes in memory with it. `tls13_with` builds the same
-  configurations with TLS 1.3 alone, for the hub link.
+  configurations with TLS 1.3 alone, for the hub link, and `tls13_server_with` a listener whose
+  certificate `Presented` replaces from the next handshake on, as the hub renews its own. `ca.rs`
+  holds the hub's CA ([SEC-hub-ca-one-online-key](adr/SEC-hub-ca-one-online-key.md)): one
+  self-signed ECDSA P-256 CA of path length 0 that issues, from a node's request whose signature
+  it verifies, a node certificate with the node's UUID as URI and DNS name and its roles, under a
+  random serial number of 128 bits, valid from five minutes before its issue (`CLOCK_SKEW`), so
+  that a peer whose clock lags accepts it at once, and that zeroes its key when dropped.
+  `custody.rs` keeps it in the hub's state directory: `keys/ca.key` and `keys/ca.pem` in `keys/` of
+  mode 0700, each key of mode 0600 and owned by the hub's user, and the record `ca.fingerprint`. It
+  creates the CA only where neither file exists and no fingerprint is recorded, records the
+  fingerprint of files without one, and refuses a missing file, a key that does not match, or a
+  certificate of another fingerprint, naming the files and the record; a key alone without a record,
+  as an interrupted creation leaves it, is refused with the hint to remove it if the creation was
+  interrupted, or to put back its certificate if it is the key of a CA in use. It issues the hub's
+  own node certificate, `keys/node.pem` with `keys/node.key`, with the roles peer, control, and
+  admin, anew with a new key past two thirds of its validity, without a file, or from another CA,
+  and keeps the latest certificate it issued per node in `issued/`. It implements the port
+  `HubCertificates` of `imedge_app::certificates`, whose `overview` lists each registered node and
+  the certificates of the mesh without UUID or roles until the CA issues one for their node.
 - **`imedge-link`** — the protocol of the hub link
   ([API-hub-node-protocol §11](adr/API-hub-node-protocol.md),
   [OPS-hub-link-crates-chosen](adr/OPS-hub-link-crates-chosen.md)): the schema of the package
@@ -798,11 +818,14 @@ golden path and the test pattern an agent copies from are named here.
   and the roles hub and all-in-one, naming `imedge-hub`, until the switch of the hub imports such
   a node. The Cargo feature `php-hub`, on by default, alone pulls in `imedge-adapter-php-hub` and
   `imedge-wire`: `peer_links.rs`, `stream_view.rs`, `migrate_php.rs`, the PHP trust
-  of `[mesh]`, and the commands `migrate-php`, `csr`, `certificate`, and `trust` stand behind it. A
+  of `[mesh]`, the command `migrate-php`, and `csr`, `certificate`, and `trust` for the mesh stand
+  behind it. A
   build without it refuses a configuration with `[mesh]` at load, naming the feature, opens no peer
   link, and its compat RPC shows no change stream; such an edge node polls and stores locally,
   and links to the Rust hub alone, if to any. `[hub-link]` names the Rust hub by `address` and
-  `uuid`, with the node's certificate and key of the hub's CA and the CAs it trusts there;
+  `uuid`, with the node's certificate and key of the hub's CA and the CA it trusts there, which
+  `certificates.rs` keeps for the commands `csr`, `certificate`, and `trust` with `--hub-link`,
+  in any build;
   `hub_link.rs` joins the PKI adapter's TLS 1.3, under the strict identity policy alone, to
   `imedge-adapter-hub-link`, on a runtime of its own beside the peer links, which it shares
   nothing with, and hands it the state store, whose change stream the hub reads, and, while the
@@ -867,7 +890,8 @@ golden path and the test pattern an agent copies from are named here.
   is down, its calls for that peer fail as for an unreachable target. The same module
   serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the
   key where it has none, `certificate`, which stores a certificate of this node alone, and `trust`,
-  which refuses a second CA while the transition mode is on and `transition-ca` is not set. The
+  which refuses a second CA while the transition mode is on and `transition-ca` is not set, and
+  prints the SHA-256 fingerprint of each CA it adds. The
   command `rpc`, as the PHP node's, calls a method of the running node, or through it of another
   node, over the local socket, or over one `--socket` names without reading the configuration.
   The composition root builds the node's `NodeInfo` once and hands it
@@ -1027,7 +1051,11 @@ golden path and the test pattern an agent copies from are named here.
   ([API-versioned-rest-management §22](adr/API-versioned-rest-management.md)). A request line
   holds up to 2,048 bytes, room for the longest tenant name of 255 characters. A backup sends the
   token file after the copy of the database, as a second file the command keeps beside it, and
-  closes with a line `key <id>`, the key id the copy's credentials need.
+  closes with a line `key <id>`, the key id the copy's credentials need. Where the socket holds
+  the hub's CA (`with_certificates`), a backup sends `ca.fingerprint` as a further file, never a
+  key of the CA ([SEC-hub-ca-one-online-key §14](adr/SEC-hub-ca-one-online-key.md)); `ca-sign`
+  has the CA issue a node certificate, from a request in base64, with the roles it names, and
+  `certificates` answers the overview of the certificates.
 - **`imedge-adapter-rest`** — the REST interface of the hub
   ([API-versioned-rest-management](adr/API-versioned-rest-management.md), on `axum` and `utoipa`
   by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
@@ -1115,7 +1143,14 @@ golden path and the test pattern an agent copies from are named here.
   service manager and the stop request of systemd to `run_node`, so it reports ready only with
   its store open. `imedge-hub backup <directory>` writes `inventory.db` there through the running
   hub's admin socket, or, where no hub answers, from the database under the hub's lock, and the
-  token file `api-tokens` beside it, and prints the key id the copy's credentials need;
+  token file `api-tokens` and the record `ca.fingerprint` of the CA beside it, never a key, and
+  prints the key id the copy's credentials need; `ca.rs` opens or creates the hub's CA before any
+  listener, logs its fingerprint, issues or keeps the hub's own node certificate, and renews it on
+  a thread of its own once two thirds of its validity have passed; the overview reads the
+  certificates of the PHP mesh from `php-ca/signed/` of the state directory, which the switch of
+  the hub fills; `imedge-hub ca fingerprint` prints the fingerprint of the CA,
+  `imedge-hub ca sign --roles <roles> [<request>]` has the running hub issue a node certificate,
+  and `imedge-hub certificates` shows the overview;
   `imedge-hub credential-key rotate` replaces the key of the credentials while no hub answers on
   the admin socket;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
@@ -1161,11 +1196,11 @@ golden path and the test pattern an agent copies from are named here.
   state directory, owns it.
   Where
   `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
-  serves `imedge-adapter-node-link` on a runtime of its own, with the hub's certificate, which must
-  carry its UUID, and the CAs of `ca` under the strict identity policy alone; the section takes no
-  transition mode. It starts the `Ingest` of the change streams over the store, and the
-  `TrapForwarding` of the trap streams over the store, which sends the traps to the Icinga API
-  where `[icinga.api]` is set (`icinga::trap_events`) and only keeps them without it;
+  serves `imedge-adapter-node-link` on a runtime of its own, presenting the hub's own node
+  certificate and trusting the hub's CA alone, under the strict identity policy; the section names
+  no file and takes no transition mode. It starts the `Ingest` of the change streams over the
+  store, and the `TrapForwarding` of the trap streams over the store, which sends the traps to the
+  Icinga API where `[icinga.api]` is set (`icinga::trap_events`) and only keeps them without it;
   `tests/traps.rs` runs the hub as a process against the edge's adapter and a test double of the
   Icinga API. `tests/hub_link.rs`
   runs the hub as a process against the edge's adapter and peers of the test, and

@@ -18,7 +18,7 @@ use imedge_app::text::printable;
 use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::{composition, import_php};
+use imedge_node::{certificates, composition, import_php};
 #[cfg(feature = "php-hub")]
 use imedge_node::{migrate_php, peer_links};
 
@@ -118,19 +118,25 @@ enum Command {
         #[command(flatten)]
         output: Output,
     },
-    #[cfg(feature = "php-hub")]
     /// Print the node's certificate signing request, making its key first where it has none.
     Csr {
+        /// The request of the key of [hub-link], for a certificate of the Rust hub's CA, in place
+        /// of the key of the peer links of the PHP mesh.
+        #[arg(long)]
+        hub_link: bool,
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
-    #[cfg(feature = "php-hub")]
     /// Store the node's certificate, signed by the CA, e.g. by `imedge sign` of a PHP hub.
     Certificate {
         /// The signed certificate, e.g. --cert "-----BEGIN CERTIFICATE-----...".
         #[arg(long, allow_hyphen_values = true)]
         cert: String,
+        /// Store it as the certificate of [hub-link], a certificate of the Rust hub's CA, beside
+        /// the certificate of the PHP mesh.
+        #[arg(long)]
+        hub_link: bool,
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
@@ -154,12 +160,15 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
-    #[cfg(feature = "php-hub")]
-    /// Trust a CA certificate for the peer links.
+    /// Trust a CA certificate for the peer links, and print the SHA-256 fingerprint of each.
     Trust {
         /// The CA certificate, e.g. --ca-cert "-----BEGIN CERTIFICATE-----...".
         #[arg(long = "ca-cert", alias = "caCert", allow_hyphen_values = true)]
         ca_cert: String,
+        /// Make it the one CA of [hub-link], the Rust hub's, in place of a CA of the peer links of
+        /// the PHP mesh.
+        #[arg(long)]
+        hub_link: bool,
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
@@ -183,6 +192,69 @@ const SERVICE_GROUP: &str = "imedge";
 #[cfg(feature = "php-hub")]
 /// The service user of the unit `imedge`.
 const SERVICE_USER: &str = "imedge";
+
+/// The result of `$run` on the peer links of the PHP mesh, which a build without the feature
+/// `php-hub` does not have.
+macro_rules! mesh {
+    ($run:expr) => {{
+        #[cfg(feature = "php-hub")]
+        let ran = $run;
+        #[cfg(not(feature = "php-hub"))]
+        let ran = Err::<_, String>(
+            "this build has no peer links of the PHP mesh; name --hub-link".into(),
+        );
+        ran
+    }};
+}
+
+/// The commands `csr`, `certificate`, and `trust`, for the peer links of the PHP mesh or, with
+/// `--hub-link`, for the hub link.
+fn certificate_command(command: Command) -> Result<(), String> {
+    match command {
+        Command::Csr { hub_link, config } => {
+            let config = load(&config)?;
+            let request = if hub_link {
+                certificates::hub_link_csr(&config)?
+            } else {
+                mesh!(peer_links::csr(&config))?
+            };
+            print!("{request}");
+            Ok(())
+        }
+        Command::Certificate {
+            cert,
+            hub_link,
+            config,
+        } => {
+            let config = load(&config)?;
+            if hub_link {
+                certificates::store_hub_link_certificate(&config, &cert)?;
+            } else {
+                mesh!(peer_links::store_certificate(&config, &cert))?;
+            }
+            eprintln!("imedge: the certificate has been stored");
+            Ok(())
+        }
+        Command::Trust {
+            ca_cert,
+            hub_link,
+            config,
+        } => {
+            let config = load(&config)?;
+            let fingerprints = if hub_link {
+                vec![certificates::trust_hub_ca(&config, &ca_cert)?]
+            } else {
+                mesh!(peer_links::trust(&config, &ca_cert))?
+            };
+            eprintln!("imedge: the CA certificate is trusted");
+            for fingerprint in fingerprints {
+                println!("SHA-256 fingerprint of the CA: {fingerprint}");
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
 
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
@@ -254,17 +326,8 @@ fn run(command: Command) -> Result<(), String> {
             };
             migrate(&home, &options, &owner, &output)
         }
-        #[cfg(feature = "php-hub")]
-        Command::Csr { config } => {
-            let request = peer_links::csr(&load(&config)?)?;
-            print!("{request}");
-            Ok(())
-        }
-        #[cfg(feature = "php-hub")]
-        Command::Certificate { cert, config } => {
-            peer_links::store_certificate(&load(&config)?, &cert)?;
-            eprintln!("imedge: the certificate has been stored");
-            Ok(())
+        command @ (Command::Csr { .. } | Command::Certificate { .. } | Command::Trust { .. }) => {
+            certificate_command(command)
         }
         Command::Rpc {
             command,
@@ -278,12 +341,6 @@ fn run(command: Command) -> Result<(), String> {
                 None => load(&config)?.node.socket,
             };
             rpc(&socket, &command, target, params.as_deref())
-        }
-        #[cfg(feature = "php-hub")]
-        Command::Trust { ca_cert, config } => {
-            peer_links::trust(&load(&config)?, &ca_cert)?;
-            eprintln!("imedge: the CA certificate is trusted");
-            Ok(())
         }
     }
 }
@@ -525,21 +582,36 @@ mod tests {
         assert_eq!(id_of(table, "nobody-here"), None);
     }
 
-    // A build without the PHP hub's support offers none of the commands of the PHP mesh.
+    // A build without the PHP hub's support offers none of the commands of the PHP mesh: no
+    // `migrate-php`, and `csr`, `certificate`, and `trust` for the hub link alone (ticket 14 of
+    // the hub), refusing the files of the mesh.
     // Verifies: ARC-roles-by-composition
     #[cfg(not(feature = "php-hub"))]
     #[test]
     fn a_build_without_the_php_hub_offers_no_command_of_the_php_mesh() {
-        for command in ["migrate-php", "csr", "certificate", "trust"] {
-            let Err(error) = Cli::try_parse_from(["imedge", command]) else {
-                panic!("{command} is offered");
-            };
-            assert_eq!(
-                error.kind(),
-                clap::error::ErrorKind::InvalidSubcommand,
-                "{command}: {error}"
-            );
+        let Err(error) = Cli::try_parse_from(["imedge", "migrate-php"]) else {
+            panic!("migrate-php is offered");
+        };
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::InvalidSubcommand,
+            "{error}"
+        );
+        for command in [
+            &["csr"][..],
+            &["certificate", "--cert", "-"],
+            &["trust", "--ca-cert", "-"],
+        ] {
+            let mut args = vec!["imedge"];
+            args.extend_from_slice(command);
+            args.push("--hub-link");
+            assert!(Cli::try_parse_from(&args).is_ok(), "{command:?} --hub-link");
         }
+        let refused: Result<(), String> = mesh!(Ok(()));
+        assert_eq!(
+            refused,
+            Err("this build has no peer links of the PHP mesh; name --hub-link".into())
+        );
     }
 
     // The default build offers them.

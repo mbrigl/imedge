@@ -95,6 +95,25 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// The hub's CA (SEC-hub-ca-one-online-key): print the SHA-256 fingerprint of its
+    /// certificate, or issue a node certificate from a node's request, such as `imedge csr
+    /// --hub-link` prints it.
+    Ca {
+        #[command(subcommand)]
+        action: CaAction,
+        /// The configuration file of the hub, which names its state directory and admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
+        config: PathBuf,
+    },
+    /// Show the overview of the certificates: each registered node, and whether the hub's CA
+    /// issued it a certificate, and each certificate of the PHP mesh still without the node UUID
+    /// or the roles, with its node. The transition mode stays on while it lists one. The command
+    /// reaches the running hub over its admin socket.
+    Certificates {
+        /// The configuration file of the hub, which names its admin socket.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
     /// Manage the key of the credentials at rest, the file keys/credential.key of the state
     /// directory.
     CredentialKey {
@@ -103,6 +122,22 @@ enum Command {
         /// The configuration file of the hub, which names its state directory and admin socket.
         #[arg(long, default_value = config::DEFAULT_PATH, global = true)]
         config: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum CaAction {
+    /// Print the SHA-256 fingerprint of the CA certificate keys/ca.pem of the state directory,
+    /// which an operator compares with the one `imedge trust --hub-link` prints on an edge host.
+    Fingerprint,
+    /// Issue the certificate of the node that a certificate signing request names, with the
+    /// given roles, and print it. The running hub signs, over its admin socket.
+    Sign {
+        /// The roles, such as peer or peer,control,admin.
+        #[arg(long)]
+        roles: String,
+        /// The file of the request, a PEM document; standard input by default.
+        request: Option<PathBuf>,
     },
 }
 
@@ -275,6 +310,8 @@ fn run(command: Command) -> Result<(), String> {
             clear,
             config,
         } => stream(&config, node, clear),
+        Command::Ca { action, config } => ca(&config, action),
+        Command::Certificates { config } => certificates(&config),
         Command::Tenant { action, config } => {
             let request = match action {
                 TenantAction::List => "tenants".to_owned(),
@@ -338,6 +375,91 @@ fn administer(path: &Path, request: &str) -> Result<(), String> {
 fn ask(path: &Path, request: &str) -> Result<Vec<String>, String> {
     let config = HubConfig::load(path).map_err(|e| e.to_string())?;
     imedge_adapter_admin::request(&config.hub.admin_socket, request).map_err(|e| e.to_string())
+}
+
+fn ca(path: &Path, action: CaAction) -> Result<(), String> {
+    match action {
+        CaAction::Fingerprint => {
+            let config = HubConfig::load(path).map_err(|e| e.to_string())?;
+            let fingerprint =
+                imedge_adapter_pki::custody::ca_fingerprint(&config.hub.state_directory)
+                    .map_err(|e| e.to_string())?;
+            println!("SHA-256 fingerprint of the hub's CA: {fingerprint}");
+            Ok(())
+        }
+        CaAction::Sign { roles, request } => {
+            imedge_adapter_admin::parse_roles(&roles)?;
+            let pem = match &request {
+                Some(file) => std::fs::read_to_string(file)
+                    .map_err(|e| format!("cannot read {}: {e}", file.display()))?,
+                None => {
+                    use std::io::Read as _;
+                    let mut text = String::new();
+                    // A request is a few hundred bytes; 64 KiB bounds what standard input gives.
+                    #[allow(clippy::disallowed_methods, reason = "bounded to 64 KiB by take")]
+                    std::io::stdin()
+                        .take(64 * 1024)
+                        .read_to_string(&mut text)
+                        .map_err(|e| format!("cannot read the request: {e}"))?;
+                    text
+                }
+            };
+            let body: String = pem
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with("-----"))
+                .collect();
+            administer(path, &format!("ca-sign {roles} {body}"))
+        }
+    }
+}
+
+fn certificates(path: &Path) -> Result<(), String> {
+    let lines = ask(path, "certificates")?;
+    let mut names = std::collections::HashMap::new();
+    let mut unreissued = Vec::new();
+    println!("Registered nodes:");
+    for line in &lines {
+        match line.split(' ').collect::<Vec<_>>().as_slice() {
+            ["node", node, "issued", serial, expiry, name @ ..] => {
+                let name = name.join(" ");
+                let expiry = expiry
+                    .parse()
+                    .map_or_else(|_| (*expiry).to_owned(), imedge_adapter_admin::tokens::utc);
+                println!(
+                    "  {node} {}: a certificate of the hub's CA, serial {serial}, valid until \
+                     {expiry}",
+                    printable(&name)
+                );
+                names.insert(*node, name);
+            }
+            ["node", node, "none", name @ ..] => {
+                let name = name.join(" ");
+                println!(
+                    "  {node} {}: no certificate of the hub's CA",
+                    printable(&name)
+                );
+                names.insert(*node, name);
+            }
+            ["unreissued", node, file @ ..] => unreissued.push((*node, file.join(" "))),
+            _ => return Err(format!("the hub answered {line:?}")),
+        }
+    }
+    if unreissued.is_empty() {
+        println!("No certificate without UUID and roles.");
+        return Ok(());
+    }
+    println!(
+        "Certificates without UUID and roles ({}), which keep the transition mode on:",
+        unreissued.len()
+    );
+    for (node, file) in unreissued {
+        let name = names
+            .get(node)
+            .map_or("a node the hub does not know", String::as_str);
+        println!("  {}: node {node}, {}", printable(&file), printable(name));
+    }
+    Ok(())
 }
 
 fn stream(path: &Path, node: uuid::Uuid, clear: bool) -> Result<(), String> {

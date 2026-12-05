@@ -573,7 +573,16 @@ fn the_hub_refuses_plain_http_beyond_the_loopback() {
         log.contains("[rest] listen = \"0.0.0.0:0\" is no loopback address"),
         "{log}"
     );
-    assert!(!hub.dir.join("state").exists(), "the hub opened its state");
+    // The state directory holds the CA the test gave the hub, and nothing the hub wrote.
+    let state = hub.dir.join("state");
+    assert!(
+        !state.join("inventory.db").exists(),
+        "the hub opened its state"
+    );
+    assert!(
+        !state.join("ca.fingerprint").exists(),
+        "the hub opened its CA"
+    );
 
     let (hub, address) = rest_hub("rest-loopback");
     let child = hub.start();

@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use imedge_app::peer::{IdentityError, IdentityPolicy, VerifiedPeer, VerifiedPeers};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -26,7 +26,8 @@ use rustls::crypto::{
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::server::{ParsedCertificate, WebPkiClientVerifier};
+use rustls::server::{ClientHello, ParsedCertificate, ResolvesServerCert, WebPkiClientVerifier};
+use rustls::sign::CertifiedKey;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, OtherError,
     RootCertStore, ServerConfig, SignatureScheme,
@@ -115,6 +116,84 @@ fn tls_with(
         server: Arc::new(server),
         verified,
     })
+}
+
+/// The certificate and key a listener presents, replaceable while it listens: the hub renews
+/// its own node certificate without a restart (SEC-hub-ca-one-online-key §22).
+#[derive(Debug)]
+pub struct Presented(RwLock<Arc<CertifiedKey>>);
+
+impl Presented {
+    /// The certificate chain `chain` with its key `key`.
+    ///
+    /// # Errors
+    /// When the crypto of `provider` cannot load the key, or the key does not fit the
+    /// certificate.
+    pub fn new(
+        provider: &CryptoProvider,
+        chain: Vec<CertificateDer<'static>>,
+        key: &PrivateKeyDer<'static>,
+    ) -> Result<Self, PkiError> {
+        Ok(Presented(RwLock::new(certified(provider, chain, key)?)))
+    }
+
+    /// Presents `chain` with `key` from the next handshake on.
+    ///
+    /// # Errors
+    /// As [`Presented::new`]; the certificate presented so far stays then.
+    pub fn replace(
+        &self,
+        provider: &CryptoProvider,
+        chain: Vec<CertificateDer<'static>>,
+        key: &PrivateKeyDer<'static>,
+    ) -> Result<(), PkiError> {
+        let next = certified(provider, chain, key)?;
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = next;
+        Ok(())
+    }
+}
+
+impl ResolvesServerCert for Presented {
+    fn resolve(&self, _hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(
+            self.0
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        )
+    }
+}
+
+fn certified(
+    provider: &CryptoProvider,
+    chain: Vec<CertificateDer<'static>>,
+    key: &PrivateKeyDer<'static>,
+) -> Result<Arc<CertifiedKey>, PkiError> {
+    let certified = CertifiedKey::from_der(chain, key.clone_key(), provider)
+        .map_err(|e| PkiError::Tls(e.to_string()))?;
+    Ok(Arc::new(certified))
+}
+
+/// The TLS configuration of a listener that runs TLS 1.3 alone, as the hub link does
+/// (API-hub-node-protocol §2), with the verifier of [`peer_tls_with`] and the certificate of
+/// `presented`, and the identities its verifier gives the peers it accepts. A link of this
+/// configuration names its ALPN protocol itself.
+///
+/// # Errors
+/// When a root cannot serve as a trust anchor, or a domain holds none.
+pub fn tls13_server_with(
+    provider: Arc<CryptoProvider>,
+    domains: &[TrustDomain],
+    presented: Arc<Presented>,
+) -> Result<(Arc<ServerConfig>, Arc<Verified>), PkiError> {
+    let verifier = Arc::new(PeerVerifier::with_domains(provider.clone(), domains)?);
+    let verified = verifier.verified();
+    let server = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| PkiError::Tls(e.to_string()))?
+        .with_client_cert_verifier(verifier)
+        .with_cert_resolver(presented);
+    Ok((Arc::new(server), verified))
 }
 
 /// The server name under which an outgoing link expects the node `node`: the one place that
