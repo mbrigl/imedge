@@ -65,6 +65,45 @@ const COMPOSED: [&str; 4] = [
     "rrd.delete",
 ];
 
+// Ticket 26 of the hub, and decision 19: the methods of the local socket the PHP node does not
+// have are recorded beside the contract as Rust-only additions, with their caller, their reach,
+// and the reason; none is a method Icinga Web 2 calls.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn the_rust_only_methods_are_recorded_beside_the_contract() {
+    let text = std::fs::read_to_string(default_dir().join("methods.json")).unwrap();
+    let list: Value = serde_json::from_str(&text).unwrap();
+    let contract: BTreeSet<&str> = suite_names(&list, "methods");
+    let rust_only = suite_names(&list, "rustOnly");
+    assert_eq!(
+        rust_only,
+        BTreeSet::from(["node.getHubSettings", "node.reloadHubSettings"])
+    );
+    assert!(contract.is_disjoint(&rust_only));
+    for entry in list["rustOnly"].as_array().unwrap() {
+        for key in ["caller", "access", "reason"] {
+            let text = entry[key].as_str().unwrap_or_default();
+            assert!(!text.is_empty(), "{entry}: no {key}");
+        }
+        assert!(
+            entry["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("Rust-only addition")
+        );
+    }
+}
+
+/// The method names of the list `key` of `methods.json`.
+fn suite_names<'a>(list: &'a Value, key: &str) -> BTreeSet<&'a str> {
+    list[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["method"].as_str().unwrap())
+        .collect()
+}
+
 #[test]
 fn the_list_holds_every_method_icinga_web_2_calls() {
     let suite = suite();

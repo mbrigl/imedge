@@ -7,6 +7,8 @@
 //! answers, the form of a method's description, and the message of an unknown named parameter, as
 //! the compatibility contract recorded them.
 
+use imedge_app::hub_stream::Reader;
+use imedge_app::node::HubSettings;
 use imedge_app::peer::Access;
 use imedge_domain::NodeRole;
 use imedge_wire::jsonrpc::METHOD_NOT_FOUND;
@@ -68,6 +70,14 @@ pub const METHODS: &[Method] = &[
         description: "What the node does, under the names of the PHP features",
     },
     Method {
+        name: HUB_SETTINGS,
+        access: Access::Local,
+        parameters: &[],
+        returns: "object",
+        description: "The hub the node follows, the Rust hub the operator accepted, the node's \
+                      oldest kept position, and the position the PHP hub stored",
+    },
+    Method {
         name: "node.getIdentifier",
         access: Access::PeerRole,
         parameters: &[],
@@ -102,6 +112,14 @@ pub const METHODS: &[Method] = &[
         returns: "array",
         description: "The addresses the node listens on for peer links",
     },
+    Method {
+        name: RELOAD_HUB_SETTINGS,
+        access: Access::Local,
+        parameters: &[],
+        returns: "object",
+        description: "Takes the followed hub and the acceptance of the Rust hub that the \
+                      configuration file names into effect",
+    },
     #[cfg(debug_assertions)]
     Method {
         name: "node.wait",
@@ -111,6 +129,14 @@ pub const METHODS: &[Method] = &[
         description: "Waits delay seconds, 10 by default, and answers true; debug builds only",
     },
 ];
+
+/// The settings of the hubs the edge node follows, which the edge's commands `hub follow` and
+/// `hub accept` read on the local socket alone (API-hub-node-protocol §12, §13).
+pub const HUB_SETTINGS: &str = "node.getHubSettings";
+
+/// The reload of those settings from the configuration file, which those commands call after they
+/// wrote it, on the local socket alone.
+pub const RELOAD_HUB_SETTINGS: &str = "node.reloadHubSettings";
 
 /// The method that would load a feature at run time, which the node does not offer.
 pub const ENABLE_FEATURE: &str = "node.enableFeature";
@@ -218,6 +244,16 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
             Ok(settings)
         }
         "node.getUuid" => Ok(json!(info.uuid().to_string())),
+        HUB_SETTINGS => rpc
+            .node
+            .hub_settings()
+            .map(|settings| hub_settings(&settings))
+            .map_err(Failure::method),
+        RELOAD_HUB_SETTINGS => rpc
+            .node
+            .reload_hub_settings()
+            .map(|settings| hub_settings(&settings))
+            .map_err(Failure::method),
         "node.listListeners" => Ok(info
             .listeners
             .iter()
@@ -236,6 +272,27 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
         }
         _ => crate::metrics::node_method(rpc, method, params),
     }
+}
+
+/// The settings of the hubs as [`HUB_SETTINGS`] answers them: the followed hub by its node UUID,
+/// or `php-hub`; the accepted hub; the node's oldest kept position; the position the PHP hub
+/// stored, while the node keeps its floor; and whether an entry above that position is gone, which
+/// the PHP hub would miss (`phpHubMisses`).
+fn hub_settings(settings: &HubSettings) -> Value {
+    json!({
+        "followedHub": match settings.followed {
+            Some(Reader::PhpHub) => json!("php-hub"),
+            Some(Reader::Hub(hub)) => json!(hub.to_string()),
+            None => Value::Null,
+        },
+        "acceptedHub": settings.accepted.map(|hub| hub.to_string()),
+        "keptAbove": settings.positions.kept_above.to_string(),
+        "phpHubPosition": settings
+            .php_floor
+            .then(|| settings.positions.php_hub.to_string()),
+        "phpHubMisses": settings.php_floor
+            && settings.positions.php_hub_may_follow().is_err(),
+    })
 }
 
 /// Refuses a named parameter the method does not take, as PHP refuses one.

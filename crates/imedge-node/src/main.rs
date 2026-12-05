@@ -1,7 +1,8 @@
 //! The program `imedge`: runs the node, creates a configuration, imports one of a PHP node,
 //! switches a PHP edge node to this node, keeps the PHP node's certificate commands for the
-//! node's own key and certificates, and calls a method of a running node over its local socket,
-//! as the PHP node's `rpc` command does. The commands of the PHP mesh, `migrate-php`, `csr`,
+//! node's own key and certificates, changes the hub the node follows and accepts the Rust hub
+//! (`hub follow`, `hub accept`), and calls a method of a running node over its local socket, as
+//! the PHP node's `rpc` command does. The commands of the PHP mesh, `migrate-php`, `csr`,
 //! `certificate`, and `trust`, need the Cargo feature `php-hub`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -18,7 +19,7 @@ use imedge_app::text::printable;
 use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::{certificates, composition, import_php};
+use imedge_node::{certificates, composition, hub_command, import_php};
 #[cfg(feature = "php-hub")]
 use imedge_node::{migrate_php, peer_links};
 
@@ -160,6 +161,12 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Change the hub the node follows, or accept the Rust hub it follows, in its configuration
+    /// file; a running node takes the change into effect at once.
+    Hub {
+        #[command(subcommand)]
+        command: HubCommand,
+    },
     /// Call a method of the running node, or through it of another node, over its local socket.
     Rpc {
         /// The method, e.g. node.getConnections.
@@ -188,6 +195,29 @@ enum Command {
         /// the PHP mesh.
         #[arg(long)]
         hub_link: bool,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+}
+
+/// The commands of the hubs the node follows.
+#[derive(Subcommand)]
+enum HubCommand {
+    /// Follow the hub of the UUID: the Rust hub of [hub-link], or the PHP hub of [mesh.peers].
+    /// The node takes the hub's assignment and refuses the other hub's calls that change it. The
+    /// command refuses the PHP hub where an entry above the position it stored is gone.
+    Follow {
+        /// The node UUID of the hub.
+        hub: uuid::Uuid,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Accept the Rust hub the node follows: the node leaves out the PHP-hub adapter, its peer
+    /// link to the PHP hub, and the PHP hub's floor of its change stream. Refused while the node
+    /// follows the PHP hub.
+    Accept {
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
@@ -307,6 +337,31 @@ fn enroll(
     Ok(())
 }
 
+/// The commands `hub follow` and `hub accept`.
+fn hub_command(command: HubCommand) -> Result<(), String> {
+    let (done, what) = match command {
+        HubCommand::Follow { hub, config } => (
+            hub_command::follow(&config, hub)?,
+            format!("follows the hub {hub}"),
+        ),
+        HubCommand::Accept { config } => (
+            hub_command::accept(&config)?,
+            "has the Rust hub it follows accepted".to_owned(),
+        ),
+    };
+    let when = if done.reloaded {
+        "now"
+    } else {
+        "from its next start"
+    };
+    if done.written {
+        eprintln!("imedge: the node {what} {when}");
+    } else {
+        eprintln!("imedge: the configuration held the setting already; the node {what} {when}");
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -385,6 +440,7 @@ fn run(command: Command) -> Result<(), String> {
         command @ (Command::Csr { .. } | Command::Certificate { .. } | Command::Trust { .. }) => {
             certificate_command(command)
         }
+        Command::Hub { command } => hub_command(command),
         Command::Rpc {
             command,
             target,
@@ -539,7 +595,7 @@ fn run_node(path: &Path) -> Result<(), String> {
         "imedge: node {} ({}) starts as {}",
         config.node.name, config.node.uuid, config.node.role
     );
-    composition::run(&config).map_err(|e| e.to_string())?;
+    composition::run(&config, path).map_err(|e| e.to_string())?;
     eprintln!("imedge: stopped");
     Ok(())
 }

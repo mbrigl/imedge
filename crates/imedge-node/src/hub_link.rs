@@ -16,7 +16,7 @@ use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::calls::Answering;
-use imedge_app::hub_stream::Reader;
+use imedge_app::hub_stream::Following;
 use imedge_app::peer::Strict;
 use imedge_app::ports::{StateStore, TrapStore};
 use imedge_app::targets::KnownTargets;
@@ -32,9 +32,9 @@ pub struct HubLink {
 }
 
 /// The hub link the configuration names, over which the hub reads the change stream of `state`
-/// and, where the node follows that hub, the trap stream of `traps`, hands the node its
-/// assignment, which goes to `known` where the node follows that hub, and calls the node, which
-/// `answering` answers; none without the section `[hub-link]`.
+/// and, while the node follows that hub by `following`, the trap stream of `traps`, hands the
+/// node its assignment, which goes to `known` while the node follows that hub, and calls the
+/// node, which `answering` answers; none without the section `[hub-link]`.
 ///
 /// # Errors
 /// When a file of the section cannot be read, the node's certificate does not carry the node's
@@ -44,16 +44,15 @@ pub fn open(
     (state, traps): (&Arc<dyn StateStore>, &Arc<dyn TrapStore>),
     known: &Arc<KnownTargets>,
     answering: &Arc<Answering>,
+    following: &Arc<Following>,
 ) -> Result<Option<HubLink>, String> {
     let Some(section) = &config.hub_link else {
         return Ok(None);
     };
-    let mut settings = settings(config, section, state.clone())?;
+    let mut settings = settings(config, section, state.clone(), following.clone())?;
     settings.answering = Some(answering.clone());
     settings.traps = Some(traps.clone());
-    if follows(config, section) {
-        settings.assignments = Some(known.clone());
-    }
+    settings.assignments = Some(known.clone());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -67,6 +66,7 @@ fn settings(
     config: &Config,
     section: &HubLinkSection,
     stream: Arc<dyn StateStore>,
+    following: Arc<Following>,
 ) -> Result<HubLinkSettings, String> {
     let read = |path: &std::path::Path| {
         std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
@@ -102,17 +102,10 @@ fn settings(
         reconnect_after: RECONNECT_DELAY,
         stream,
         assignments: None,
+        following,
         answering: None,
         traps: None,
     })
-}
-
-/// Whether the node follows the hub of `section`, whose assignment it then applies; while it
-/// follows the PHP hub, it leaves the assignment unapplied (API-hub-node-protocol §12).
-fn follows(config: &Config, section: &HubLinkSection) -> bool {
-    config
-        .retention()
-        .is_some_and(|retention| retention.followed == Reader::Hub(section.uuid))
 }
 
 impl HubLink {
@@ -132,6 +125,13 @@ impl HubLink {
 #[cfg(all(test, feature = "php-hub"))]
 mod tests {
     use super::*;
+    use imedge_app::hub_stream::Reader;
+
+    /// Whether the node of `config` follows the hub of its `[hub-link]` at its start.
+    fn follows(config: &Config) -> bool {
+        let hub = config.hub_link.as_ref().unwrap().uuid;
+        Following::new(config.retention()).follows(Reader::Hub(hub))
+    }
 
     fn load(name: &str, text: &str) -> Config {
         let dir =
@@ -146,7 +146,8 @@ mod tests {
 
     // Criterion 5 of ticket 08 of the hub, in the composition: the node hands the Rust hub's
     // assignment to the targets it polls only while it follows that hub; while it follows the PHP
-    // hub of a peer link, it leaves the assignment unapplied and polls the PHP hub's targets.
+    // hub of a peer link, it leaves the assignment unapplied and polls the PHP hub's targets. The
+    // adapter reads whether it follows the hub from what the configuration's retention names.
     // Verifies: API-hub-node-protocol
     #[test]
     fn the_node_applies_the_assignment_of_the_hub_it_follows_alone() {
@@ -157,14 +158,14 @@ mod tests {
         let mesh = "\n[mesh]\nca = \"/nonexistent/ca.pem\"\n[mesh.peers]\n\
                     \"192.0.2.10:5661\" = \"6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b\"\n";
         let alone = load("follows-rust", &format!("{node}{hub}"));
-        assert!(follows(&alone, alone.hub_link.as_ref().unwrap()));
+        assert!(follows(&alone));
         let shadow = load("follows-php", &format!("{node}{hub}{mesh}"));
-        assert!(!follows(&shadow, shadow.hub_link.as_ref().unwrap()));
+        assert!(!follows(&shadow));
         let named = node.replace(
             "role = \"edge\"",
             "role = \"edge\"\nfollowed-hub = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"",
         );
         let switched = load("follows-named", &format!("{named}{hub}{mesh}"));
-        assert!(follows(&switched, switched.hub_link.as_ref().unwrap()));
+        assert!(follows(&switched));
     }
 }

@@ -710,3 +710,45 @@ fn acknowledgements_stay_and_a_trim_up_to_a_position_keeps_the_definitions() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// Ticket 26 of the hub: a command beside a stopped node reads the node's oldest kept position and
+// the position the PHP hub stored without writing to the store; it gets no answer while the
+// node holds the store, and zero for a node that has none yet.
+// Verifies: API-hub-node-protocol
+#[test]
+fn the_kept_positions_are_read_beside_a_stopped_node_alone() {
+    let dir = dir("kept-positions");
+    let path = dir.join("state.redb");
+    let none = imedge_adapter_store::kept_positions(&path).unwrap();
+    assert_eq!(
+        (none.kept_above, none.php_hub),
+        (StreamPosition::ZERO, StreamPosition::ZERO)
+    );
+    assert!(!path.exists(), "the read creates no store");
+
+    let store = RedbStateStore::open(&path).unwrap();
+    let target = Uuid::from_u128(1);
+    let written: Vec<StreamPosition> = (1..=3)
+        .map(|i| {
+            store
+                .apply(&walk(target, vec![interface(i, "up")]))
+                .unwrap()[0]
+                .position
+        })
+        .collect();
+    store.start_above(written[0]).unwrap();
+    store.trim_up_to(written[1]).unwrap();
+    let busy = imedge_adapter_store::kept_positions(&path).unwrap_err();
+    assert_eq!(busy.kind(), std::io::ErrorKind::ResourceBusy, "{busy}");
+    drop(store);
+
+    let before = std::fs::read(&path).unwrap();
+    let kept = imedge_adapter_store::kept_positions(&path).unwrap();
+    assert_eq!((kept.kept_above, kept.php_hub), (written[1], written[0]));
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "the read writes nothing"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -7,7 +7,9 @@ pub mod certificates;
 pub mod composition;
 pub mod config;
 pub mod enrollment;
+pub mod hub_command;
 pub mod hub_link;
+pub mod hubs;
 pub mod import_php;
 #[cfg(feature = "php-hub")]
 pub mod migrate_php;

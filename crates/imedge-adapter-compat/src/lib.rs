@@ -49,6 +49,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub use hub::{DESCRIBED_WITHIN, HubRouting, NodeView, SHIP};
+pub use node::{HUB_SETTINGS, RELOAD_HUB_SETTINGS};
 
 /// The most bytes the payload of a request on the local socket may take; a longer one closes the
 /// connection as soon as its length arrives, before the node buffers its payload. Icinga Web 2's
@@ -71,6 +72,9 @@ pub struct CompatRpc {
     /// stderr, with the priority `<4>` journald reads; a test hands in its own
     /// (`CompatRpc::logging_to`).
     log: Box<dyn Fn(&str) + Send + Sync>,
+    /// The user besides root whose connections may call [`RELOAD_HUB_SETTINGS`]: the node's
+    /// own, by default; a test hands in another (`CompatRpc::reloading_for`).
+    reloader: u32,
 }
 
 /// Why a method failed: the code and the message of the error response.
@@ -100,7 +104,18 @@ impl CompatRpc {
             hub: None,
             refusals: refusals::Refusals::new(),
             log: Box::new(|line| eprintln!("<4>imedge: {line}")),
+            reloader: nix::unistd::geteuid().as_raw(),
         }
+    }
+
+    /// The compat RPC letting the user `uid`, besides root, have the node reload the settings of
+    /// its hubs, in place of the node's own user: a hook of the tests, which a build without the
+    /// feature `testing` does not offer.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn reloading_for(mut self, uid: u32) -> Self {
+        self.reloader = uid;
+        self
     }
 
     /// The compat RPC handing each line of the log, a refusal or a cut answer of a discovery job,
@@ -318,11 +333,25 @@ impl CompatRpc {
 
     fn converse(&self, mut stream: UnixStream) -> io::Result<()> {
         stream.set_nonblocking(false)?;
+        // Of the group that may open the socket, Icinga Web 2's user among them, only root and
+        // the node's own user, as the edge's commands run, have the node reload its hubs.
+        let reloads =
+            nix::sys::socket::getsockopt(&stream, nix::sys::socket::sockopt::PeerCredentials)
+                .is_ok_and(|peer| peer.uid() == 0 || peer.uid() == self.reloader);
         let mut buffer = Vec::new();
         let mut chunk = [0u8; 64 * 1024];
         loop {
             while let Some(payload) = netstring::unframe_at_most(&mut buffer, REQUEST_AT_MOST)? {
                 let response = match Message::parse(&payload) {
+                    Ok(Message::Request(request))
+                        if request.method == RELOAD_HUB_SETTINGS && !reloads =>
+                    {
+                        Some(request.fail(
+                            METHOD_FAILED,
+                            "node.reloadHubSettings answers root and the node's own user alone, \
+                             as the edge's commands imedge hub follow and imedge hub accept run",
+                        ))
+                    }
                     Ok(Message::Request(request)) => {
                         Some(self.answer_over(&request, "the local socket"))
                     }

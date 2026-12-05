@@ -469,6 +469,16 @@ pub struct NodeSection {
         skip_serializing_if = "Option::is_none"
     )]
     pub followed_hub: Option<Uuid>,
+    /// The Rust hub the operator accepted, by its node UUID: the hub of `[hub-link]`, which the
+    /// node must follow. From then on the node leaves out the PHP-hub adapter, its peer links to
+    /// the PHP hub of `[mesh]`, and the PHP hub's floor of its change stream
+    /// (API-hub-node-protocol §13).
+    #[serde(
+        default,
+        rename = "accepted-hub",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accepted_hub: Option<Uuid>,
 }
 
 /// A feature: whether it is enabled, and its settings.
@@ -546,6 +556,16 @@ pub enum ConfigError {
          [mesh.peers]; name the hub the node follows"
     )]
     FollowedHubUnknown { path: PathBuf, uuid: Uuid },
+    #[error(
+        "{path}: accepted-hub names {uuid}, which is not the hub of [hub-link]; the operator \
+         accepts the Rust hub the node links to"
+    )]
+    AcceptedHubUnknown { path: PathBuf, uuid: Uuid },
+    #[error(
+        "{path}: accepted-hub names {uuid}, but the node follows another hub; the node follows \
+         the Rust hub it accepted, since it leaves out the PHP hub"
+    )]
+    AcceptedHubNotFollowed { path: PathBuf, uuid: Uuid },
 }
 
 /// A role this program does not run: it runs the role edge alone, and the hub runs as the program
@@ -597,6 +617,7 @@ impl Config {
                 listeners: Vec::new(),
                 connections: Vec::new(),
                 followed_hub: None,
+                accepted_hub: None,
             },
             features: BTreeMap::new(),
             metric_stores: BTreeMap::new(),
@@ -744,7 +765,7 @@ impl Config {
                 uuid: hub.uuid,
             });
         }
-        config.check_followed_hub(path)?;
+        config.check_hubs(path)?;
         for warning in config.warnings() {
             eprintln!("<4>imedge: {}: {warning}", path.display());
         }
@@ -783,7 +804,7 @@ impl Config {
     /// configured, since the node then refuses a PHP peer in its handshake, which ends the PHP
     /// hub's listener until it listens again.
     pub fn warnings(&self) -> Vec<String> {
-        match &self.mesh {
+        match self.peer_mesh() {
             Some(mesh) if !mesh.transition_mode && !mesh.peers.is_empty() => vec![
                 "the transition mode is off, so the node refuses the certificate of a PHP peer in \
                  its handshake, which ends the PHP hub's listener until it listens again"
@@ -816,6 +837,17 @@ impl Config {
         false
     }
 
+    /// Refuses a followed hub or an accepted one the configuration does not link to, as its load
+    /// does.
+    ///
+    /// # Errors
+    /// [`ConfigError::AcceptedHubUnknown`], [`ConfigError::AcceptedHubNotFollowed`], or
+    /// [`ConfigError::FollowedHubUnknown`].
+    pub fn check_hubs(&self, path: &Path) -> Result<(), ConfigError> {
+        self.check_accepted_hub(path)?;
+        self.check_followed_hub(path)
+    }
+
     /// Refuses a followed hub that is neither the hub of `[hub-link]` nor a PHP hub of
     /// `[mesh.peers]`.
     fn check_followed_hub(&self, path: &Path) -> Result<(), ConfigError> {
@@ -833,12 +865,52 @@ impl Config {
         }
     }
 
-    /// The PHP hubs the node links to: the peers of `[mesh.peers]`, the node's own hubs.
-    fn php_hubs(&self) -> Vec<Uuid> {
+    /// Refuses an accepted hub that is not the hub of `[hub-link]`, or that the node would not
+    /// follow without the acceptance, which leaves out the PHP hub it would follow by default.
+    fn check_accepted_hub(&self, path: &Path) -> Result<(), ConfigError> {
+        let Some(uuid) = self.node.accepted_hub else {
+            return Ok(());
+        };
+        if self.hub_link.as_ref().is_none_or(|hub| hub.uuid != uuid) {
+            return Err(ConfigError::AcceptedHubUnknown {
+                path: path.to_owned(),
+                uuid,
+            });
+        }
+        let mut unaccepted = self.clone();
+        unaccepted.node.accepted_hub = None;
+        if unaccepted.followed() != Some(Reader::Hub(uuid)) {
+            return Err(ConfigError::AcceptedHubNotFollowed {
+                path: path.to_owned(),
+                uuid,
+            });
+        }
+        Ok(())
+    }
+
+    /// The section `[mesh]` the node links to the PHP mesh by: none once the operator accepted
+    /// the Rust hub, after which the node leaves out the peer links and their transition mode
+    /// (API-hub-node-protocol §13).
+    pub fn peer_mesh(&self) -> Option<&MeshSection> {
         self.mesh
             .as_ref()
+            .filter(|_| self.node.accepted_hub.is_none())
+    }
+
+    /// The PHP hubs the node links to: the peers of `[mesh.peers]`, the node's own hubs; none
+    /// once the operator accepted the Rust hub.
+    pub fn php_hubs(&self) -> Vec<Uuid> {
+        self.peer_mesh()
             .map(|mesh| mesh.peers.values().copied().collect())
             .unwrap_or_default()
+    }
+
+    /// The hub the node follows (API-hub-node-protocol §12): the one `followed-hub` names, else
+    /// the PHP hub while `[mesh.peers]` names a peer link to it, else the hub of `[hub-link]`;
+    /// none where no hub reads the stream, or `followed-hub` names a hub the configuration does
+    /// not link to.
+    pub fn followed(&self) -> Option<Reader> {
+        self.retention().map(|retention| retention.followed)
     }
 
     /// What the node keeps of its change stream, by the hubs that read it
@@ -1038,6 +1110,65 @@ role = "ROLE"
         assert!(
             matches!(refused, Err(ConfigError::FollowedHubUnknown { .. })),
             "{refused:?}"
+        );
+    }
+
+    // Ticket 26 of the hub: the acceptance names the Rust hub the node follows, and no other; with
+    // it, the node has no peer links to the PHP mesh, no PHP hub, and no floor of the PHP hub.
+    // Verifies: API-hub-node-protocol
+    #[cfg(feature = "php-hub")]
+    #[test]
+    fn the_acceptance_names_the_followed_rust_hub_and_leaves_out_the_php_hub() {
+        let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();
+        let php: Uuid = "6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b".parse().unwrap();
+        let tail = format!(
+            "\n[hub-link]\naddress = \"192.0.2.30:5670\"\nuuid = \"{rust}\"\n\
+             \n[mesh]\nca = \"/nonexistent/ca.pem\"\n\
+             [mesh.peers]\n\"192.0.2.10:5661\" = \"{php}\"\n"
+        );
+        let node = |settings: &str| {
+            let node = MINIMAL.replace("ROLE", "edge");
+            let named = node.replace("role = \"edge\"", &format!("role = \"edge\"\n{settings}"));
+            format!("{named}{tail}")
+        };
+        let load = |name: &str, text: String| Config::load(&write(name, &text));
+        let accepted = load(
+            "accepted",
+            node(&format!(
+                "followed-hub = \"{rust}\"\naccepted-hub = \"{rust}\""
+            )),
+        )
+        .unwrap();
+        assert!(accepted.peer_mesh().is_none());
+        assert!(accepted.php_hubs().is_empty());
+        assert_eq!(
+            accepted.retention(),
+            Some(Retention {
+                followed: Reader::Hub(rust),
+                php_floor: false,
+                others: Vec::new(),
+            })
+        );
+        let shadow = load("accepted-php", node(&format!("accepted-hub = \"{rust}\"")));
+        assert!(
+            matches!(shadow, Err(ConfigError::AcceptedHubNotFollowed { .. })),
+            "{shadow:?}"
+        );
+        let php_named = node(&format!(
+            "followed-hub = \"{php}\"\naccepted-hub = \"{rust}\""
+        ));
+        let refused = load("accepted-php-named", php_named);
+        assert!(
+            matches!(refused, Err(ConfigError::AcceptedHubNotFollowed { .. })),
+            "{refused:?}"
+        );
+        let stranger = load(
+            "accepted-stranger",
+            node(&format!("accepted-hub = \"{php}\"")),
+        );
+        assert!(
+            matches!(stranger, Err(ConfigError::AcceptedHubUnknown { .. })),
+            "{stranger:?}"
         );
     }
 

@@ -46,6 +46,8 @@ pub const FROZEN: &[(&str, Access)] = &[
     ("snmp.deleteDiscoveryJobResults", Access::OwnHubs),
     // The compat RPC, on the local socket alone.
     ("node.enableFeature", Access::Local),
+    ("node.getHubSettings", Access::Local),
+    ("node.reloadHubSettings", Access::Local),
     #[cfg(debug_assertions)]
     ("node.wait", Access::Local),
     // The PHP-hub adapter.

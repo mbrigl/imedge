@@ -10,6 +10,7 @@ use std::io;
 use imedge_domain::{KeptTrap, NodeIdentity, NodeRole};
 use uuid::Uuid;
 
+use crate::hub_stream::{KeptPositions, Reader};
 use crate::management::MetricStoreManagement;
 use crate::ports::TrapStore;
 use crate::traps::RECENT_AT_MOST;
@@ -73,12 +74,45 @@ pub trait PeerLinks: Send + Sync {
     fn call(&self, target: Uuid, method: &str, params: &str) -> Result<String, RemoteError>;
 }
 
+/// The hubs the node follows as it runs with them, and the positions of its change stream that
+/// decide whether it may follow the PHP hub again (API-hub-node-protocol §12, §13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubSettings {
+    /// The hub the node follows; none where no hub reads its change stream.
+    pub followed: Option<Reader>,
+    /// The Rust hub the operator accepted, after which the node leaves out the PHP hub.
+    pub accepted: Option<Uuid>,
+    /// The node's oldest kept position and the position the PHP hub stored.
+    pub positions: KeptPositions,
+    /// Whether the node keeps every entry above the position the PHP hub stored.
+    pub php_floor: bool,
+}
+
+/// The port that reads the node's settings of its hubs again from where the operator wrote them,
+/// and takes them into effect while the node runs.
+pub trait HubControl: Send + Sync {
+    /// The settings the node runs with.
+    ///
+    /// # Errors
+    /// When the state store cannot be read.
+    fn settings(&self) -> io::Result<HubSettings>;
+
+    /// Reads the followed hub and the acceptance again and takes them into effect; returns the
+    /// settings the node then runs with.
+    ///
+    /// # Errors
+    /// Why the node keeps the settings it runs with, such as an entry above the position the PHP
+    /// hub stored that is gone, which names both positions.
+    fn reload(&self) -> Result<HubSettings, String>;
+}
+
 /// The node's use cases of the management port.
 pub struct NodeManagement {
     info: Arc<NodeInfo>,
     stores: Arc<dyn MetricStoreManagement>,
     links: Option<Arc<dyn PeerLinks>>,
     traps: Option<Arc<dyn TrapStore>>,
+    hubs: Option<Arc<dyn HubControl>>,
 }
 
 impl NodeManagement {
@@ -93,7 +127,37 @@ impl NodeManagement {
             stores,
             links,
             traps: None,
+            hubs: None,
         }
+    }
+
+    /// The node whose settings of its hubs `hubs` reads and reloads.
+    #[must_use]
+    pub fn with_hubs(mut self, hubs: Arc<dyn HubControl>) -> Self {
+        self.hubs = Some(hubs);
+        self
+    }
+
+    /// The settings of the hubs the node runs with.
+    ///
+    /// # Errors
+    /// When the node holds no such settings, as the hub, or its state store cannot be read.
+    pub fn hub_settings(&self) -> Result<HubSettings, String> {
+        self.hub_control()?.settings().map_err(|e| e.to_string())
+    }
+
+    /// Takes the settings of the hubs the operator wrote into effect ([`HubControl::reload`]).
+    ///
+    /// # Errors
+    /// When the node holds no such settings, or keeps those it runs with.
+    pub fn reload_hub_settings(&self) -> Result<HubSettings, String> {
+        self.hub_control()?.reload()
+    }
+
+    fn hub_control(&self) -> Result<&dyn HubControl, String> {
+        self.hubs
+            .as_deref()
+            .ok_or_else(|| "the node follows no hub it could change".to_owned())
     }
 
     /// The node listing the traps it keeps in `traps`.

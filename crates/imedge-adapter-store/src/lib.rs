@@ -26,14 +26,15 @@ use std::io;
 use std::path::Path;
 
 use imedge_app::clock::now_ms;
+use imedge_app::hub_stream::KeptPositions;
 use imedge_app::ports::{StateStore, TrapStore};
 use imedge_domain::{
     Change, ChangeAction, FieldValue, Fields, InventoryRecord, KeptTrap, RecordUpdate,
     StreamPosition, Trap, metric_file,
 };
 use redb::{
-    Database, ReadTransaction, ReadableDatabase, ReadableTable, ReadableTableMetadata,
-    TableDefinition, WriteTransaction,
+    Database, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable,
+    ReadableTableMetadata, TableDefinition, WriteTransaction,
 };
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -196,6 +197,60 @@ impl RedbStateStore {
         let (ms, seq) = held.unwrap_or((0, 0));
         Ok(StreamPosition { ms, seq })
     }
+}
+
+/// The node's oldest kept position, the horizon, and the position the PHP hub stored, the floor,
+/// of the state store in the file `path`, read without writing to it: for a command that runs
+/// beside a stopped node (API-hub-node-protocol §12). Both are zero where the file does not exist.
+///
+/// # Errors
+/// [`io::ErrorKind::ResourceBusy`] where another process holds the store, as the running node
+/// does; and when the file holds no store of this format, or one the node has to repair at its
+/// next start.
+pub fn kept_positions(path: &Path) -> io::Result<KeptPositions> {
+    if !path.exists() {
+        return Ok(KeptPositions {
+            kept_above: StreamPosition::ZERO,
+            php_hub: StreamPosition::ZERO,
+        });
+    }
+    let db = ReadOnlyDatabase::open(path).map_err(|e| match e {
+        redb::DatabaseError::DatabaseAlreadyOpen => io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            format!(
+                "the state store {}: another process holds it",
+                path.display()
+            ),
+        ),
+        other => failed(path.display(), other),
+    })?;
+    let txn = db.begin_read().map_err(io_error)?;
+    let meta = match txn.open_table(META) {
+        Ok(meta) => meta,
+        Err(redb::TableError::TableDoesNotExist(_)) => {
+            return Ok(KeptPositions {
+                kept_above: StreamPosition::ZERO,
+                php_hub: StreamPosition::ZERO,
+            });
+        }
+        Err(e) => return Err(io_error(e)),
+    };
+    let position = |key: &str| -> io::Result<StreamPosition> {
+        let held = meta.get(key).map_err(io_error)?.map(|v| v.value());
+        let (ms, seq) = held.unwrap_or((0, 0));
+        Ok(StreamPosition { ms, seq })
+    };
+    if let Some(version) = meta.get(VERSION).map_err(io_error)?.map(|v| v.value())
+        && version != FORMAT
+    {
+        return Err(corrupt(format!(
+            "the format {version:?}, where this node reads {FORMAT:?}"
+        )));
+    }
+    Ok(KeptPositions {
+        kept_above: position(HORIZON)?,
+        php_hub: position(FLOOR)?,
+    })
 }
 
 impl TrapStore for RedbStateStore {

@@ -10,6 +10,10 @@ use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
 
+/// The code of the error by which a node refuses a method it does not know, such as one of a
+/// program from before the method.
+pub use imedge_wire::jsonrpc::METHOD_NOT_FOUND;
+
 /// The most bytes the payload of the node's answer may take: the bound of a frame on the node's
 /// peer links, over which it passes on the answer of another node. The node's own answers of a
 /// discovery job's results or of a page of a walk have no byte bound and may pass it with text of

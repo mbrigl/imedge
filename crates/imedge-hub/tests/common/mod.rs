@@ -20,6 +20,7 @@ use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_adapter_sqlite::SqliteInventory;
+use imedge_app::hub_stream::Following;
 use imedge_app::peer::{Role, Strict};
 use imedge_app::ports::{InventoryRepository, StateStore};
 use imedge_domain::{Change, Fields, InventoryRecord, NodeIdentity, RecordUpdate, StreamPosition};
@@ -341,6 +342,7 @@ pub fn streaming(
         reconnect_after: Duration::from_millis(100),
         stream,
         assignments: None,
+        following: Arc::new(Following::new(None)),
         answering: None,
         traps: None,
     }

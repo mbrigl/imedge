@@ -21,6 +21,7 @@ use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, Settings};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::calls::{Answering, Buffer};
 use imedge_app::discovery::{Discovery, PHP_PACING};
+use imedge_app::hub_stream::{Following, Reader, Retention};
 use imedge_app::management::{MetricStoreInfo, MetricStoreManagement, SeriesRequest};
 use imedge_app::ports::{
     Answered, DiscoveryPort, InventoryRepository, MetricWriter, Pacing, SnmpPort, Sweep,
@@ -357,6 +358,7 @@ async fn a_token_reads_the_measurements_graphs_and_jobs_of_its_node_over_the_hub
     let mut settings = common::streaming(&hub, EDGE_A, "edge-a", &peer(&hub.ca, EDGE_A), state);
     settings.program_version = "0.9.0".into();
     settings.assignments = Some(known.clone());
+    settings.following = Arc::new(following(Reader::Hub(settings.hub)));
     settings.answering = Some(Arc::new(answering));
     let edge = tokio::spawn(keep_linked(settings));
 
@@ -693,6 +695,7 @@ async fn the_node_answers_the_typed_actions_of_its_tenant_over_the_hub() {
     .with_snmp(Arc::new(snmp));
     let mut settings = common::streaming(&hub, EDGE_A, "edge-a", &peer(&hub.ca, EDGE_A), state);
     settings.assignments = Some(known.clone());
+    settings.following = Arc::new(following(Reader::Hub(settings.hub)));
     settings.answering = Some(Arc::new(answering));
     let edge = tokio::spawn(keep_linked(settings));
 
@@ -943,4 +946,13 @@ async fn the_node_answers_the_typed_actions_of_its_tenant_over_the_hub() {
     let log = stop(&hub, child);
     assert!(!log.contains("acme-community-of-the-tests"), "{log}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The node following `reader` alone, keeping no floor of the PHP hub.
+fn following(reader: Reader) -> Following {
+    Following::new(Some(Retention {
+        followed: reader,
+        php_floor: false,
+        others: Vec::new(),
+    }))
 }

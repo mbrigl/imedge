@@ -1144,6 +1144,7 @@ dependencies = [
  "imedge-contract-tests",
  "imedge-domain",
  "imedge-wire",
+ "nix",
  "serde_json",
  "uuid",
 ]

@@ -21,6 +21,7 @@ use imedge_adapter_hub_link::keep_linked;
 use imedge_adapter_pki::testing::{Holder, TestCa};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::Identities;
+use imedge_app::hub_stream::{Following, Reader, Retention};
 use imedge_app::ports::{InventoryRepository, TrapStore};
 use imedge_app::targets::KnownTargets;
 use imedge_domain::trap::TRAPS_PER_TARGET;
@@ -332,6 +333,7 @@ fn edge(hub: &Hub, follows: bool) -> (Arc<Watched>, tokio::task::JoinHandle<()>)
     let mut settings = common::streaming(hub, EDGE, "edge-01", &peer(&hub.ca, EDGE), store.clone());
     if follows {
         settings.assignments = Some(Arc::new(KnownTargets::new(store, Identities::default())));
+        settings.following = Arc::new(following(Reader::Hub(settings.hub)));
     }
     settings.traps = Some(watched.clone());
     (watched, tokio::spawn(keep_linked(settings)))
@@ -872,4 +874,13 @@ async fn a_trap_older_than_72_hours_is_dropped_while_its_node_sends_none() {
     }
     let log = stop(&hub, child);
     assert!(log.contains("dropped 1 traps older than 72 hours"), "{log}");
+}
+
+/// The node following `reader` alone, keeping no floor of the PHP hub.
+fn following(reader: Reader) -> Following {
+    Following::new(Some(Retention {
+        followed: reader,
+        php_floor: false,
+        others: Vec::new(),
+    }))
 }

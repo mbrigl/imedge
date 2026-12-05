@@ -8,12 +8,14 @@
 //! the state store bounds all of it, as its trim at that limit does.
 
 use std::io;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use imedge_domain::{Change, StreamPosition};
 use uuid::Uuid;
 
 use crate::ports::StateStore;
+use crate::sync::lock;
 
 /// How long the node keeps an entry that only a hub it does not follow still needs
 /// (API-hub-node-protocol §7, Q-6).
@@ -125,6 +127,86 @@ impl Retention {
             Some(position) => store.trim_up_to(position),
             None => Ok(0),
         }
+    }
+}
+
+/// The node's oldest kept position and the position the PHP hub stored, which decide whether the
+/// node may follow the PHP hub again (API-hub-node-protocol §12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptPositions {
+    /// The horizon: the node keeps every entry above it, and lacks some at or below it.
+    pub kept_above: StreamPosition,
+    /// The floor: the position the PHP hub stored, up to which it has read every entry.
+    pub php_hub: StreamPosition,
+}
+
+/// Why the node does not take the PHP hub as the hub it follows: an entry above the position the
+/// PHP hub stored is gone, so that hub would miss it (API-hub-node-protocol §12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "an entry above the position the PHP hub stored is gone: the node keeps the entries above its \
+     oldest kept position {kept_above} alone, and the PHP hub stored {php_hub}"
+)]
+pub struct PhpHubWouldMiss {
+    pub kept_above: StreamPosition,
+    pub php_hub: StreamPosition,
+}
+
+impl KeptPositions {
+    /// The positions of the change stream of `store`.
+    ///
+    /// # Errors
+    /// When the state store cannot be read, or keeps no floor.
+    pub fn of(store: &dyn StateStore) -> io::Result<Self> {
+        Ok(KeptPositions {
+            kept_above: store.horizon()?,
+            php_hub: store.floor()?,
+        })
+    }
+
+    /// Whether the PHP hub, reading on from the position it stored, finds every entry after it.
+    ///
+    /// # Errors
+    /// [`PhpHubWouldMiss`] where an entry above that position is gone.
+    pub fn php_hub_may_follow(self) -> Result<(), PhpHubWouldMiss> {
+        if self.kept_above > self.php_hub {
+            return Err(PhpHubWouldMiss {
+                kept_above: self.kept_above,
+                php_hub: self.php_hub,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The hub the node follows and what it keeps of its change stream, which a reload of the node's
+/// configuration changes while the node runs (API-hub-node-protocol §12, §13). The adapters of
+/// the links read it at each message, so that the node applies the assignment of the followed
+/// hub alone and refuses the other hub's calls that change it from then on.
+#[derive(Debug)]
+pub struct Following(Mutex<Option<Retention>>);
+
+impl Following {
+    /// The node following by `retention`; none where no hub reads its change stream.
+    pub fn new(retention: Option<Retention>) -> Self {
+        Following(Mutex::new(retention))
+    }
+
+    /// What the node keeps of its change stream now.
+    pub fn retention(&self) -> Option<Retention> {
+        lock(&self.0).clone()
+    }
+
+    /// Whether the node follows `reader` now.
+    pub fn follows(&self, reader: Reader) -> bool {
+        lock(&self.0)
+            .as_ref()
+            .is_some_and(|retention| retention.followed == reader)
+    }
+
+    /// Takes `retention` into effect.
+    pub fn take(&self, retention: Option<Retention>) {
+        *lock(&self.0) = retention;
     }
 }
 
@@ -368,5 +450,62 @@ mod tests {
         assert_eq!(alone.trim_position(&stream, now).unwrap(), None);
         let unread = Stream::default();
         assert_eq!(following(false).trim_position(&unread, now).unwrap(), None);
+    }
+
+    // Ticket 26 of the hub: the node may follow the PHP hub again only where it keeps every entry
+    // above the position the PHP hub stored; the refusal names both positions.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_php_hub_may_follow_only_where_no_entry_above_its_position_is_gone() {
+        let stream = stream(&[1, 2, 3]);
+        stream.start_above(at(2 * HOUR)).unwrap();
+        stream.trim_up_to(at(2 * HOUR)).unwrap();
+        let kept = KeptPositions::of(&stream).unwrap();
+        assert_eq!(
+            kept.php_hub_may_follow(),
+            Ok(()),
+            "the trim reached the floor alone"
+        );
+        stream.trim_up_to(at(3 * HOUR)).unwrap();
+        let behind = KeptPositions::of(&stream).unwrap();
+        let refused = behind.php_hub_may_follow().unwrap_err();
+        assert_eq!(
+            refused,
+            PhpHubWouldMiss {
+                kept_above: at(3 * HOUR),
+                php_hub: at(2 * HOUR),
+            }
+        );
+        let text = refused.to_string();
+        assert!(text.contains(&at(3 * HOUR).to_string()), "{text}");
+        assert!(text.contains(&at(2 * HOUR).to_string()), "{text}");
+    }
+
+    // Ticket 26 of the hub: the hub the node follows changes while the node runs, and so does
+    // what it keeps of its stream.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_followed_hub_changes_while_the_node_runs() {
+        let following = Following::new(Some(Retention {
+            followed: Reader::PhpHub,
+            php_floor: true,
+            others: vec![HUB],
+        }));
+        assert!(following.follows(Reader::PhpHub));
+        assert!(!following.follows(Reader::Hub(HUB)));
+        let switched = Retention {
+            followed: Reader::Hub(HUB),
+            php_floor: true,
+            others: Vec::new(),
+        };
+        following.take(Some(switched.clone()));
+        assert!(following.follows(Reader::Hub(HUB)));
+        assert!(!following.follows(Reader::PhpHub));
+        assert_eq!(following.retention(), Some(switched));
+        following.take(None);
+        assert!(
+            !following.follows(Reader::Hub(HUB)),
+            "no hub reads the stream"
+        );
     }
 }

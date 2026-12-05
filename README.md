@@ -319,6 +319,58 @@ for the rest of it, and holds at most two enrollments at once. Several nodes beh
 such as a NAT, that enroll at once see the third connection dropped; the command then says that
 it is safe to run it again with the same token, and a later run succeeds.
 
+### Following the Rust hub and accepting it
+
+An edge node in shadow operation links to the PHP hub over `[mesh.peers]` and to the Rust hub
+over `[hub-link]`, and follows one of them
+([API-hub-node-protocol §12](docs/adr/API-hub-node-protocol.md)): it takes the targets and
+credentials of that hub alone, and refuses the other hub's calls that change a metric store or
+send a credential. Both hubs read its change stream, each from its own position. Without
+`followed-hub` in `[node]`, the node follows the PHP hub while `[mesh.peers]` names one. The
+switch names the Rust hub on each edge host:
+
+```console
+$ imedge hub follow <Rust hub UUID>
+$ imedge hub follow <PHP hub UUID>    # back to the PHP hub
+```
+
+The command writes `followed-hub` into `[node]` of the configuration (`--config`,
+`/etc/imedge/node.toml` by default) and changes no other line, so comments and layout stay; it
+replaces the file atomically with its owner, group, and mode. A running node takes the change at
+once, on its local socket: it ends its link to the hub it starts or stops following, and that hub
+sends its assignment, or the PHP hub its targets and credentials, on the new link. A stopped node
+takes it at its start. No entry of the change stream is lost. Before it names the PHP hub, the
+command compares the node's oldest kept position with the position the PHP hub stored, from the
+running node or from the state store of a stopped one; where an entry above the PHP hub's position
+is gone, it refuses, names both positions, and changes nothing. The PHP hub would miss that
+entry; follow the Rust hub, or migrate the node again. A node whose file names the PHP hub so
+starts anyway, since polling goes on, and logs an error naming both positions;
+`node.getHubSettings` then shows `phpHubMisses` as true.
+
+The command runs as root or as the node's user: of the members of the socket's group, only they
+have the running node take the setting. The running node takes `followed-hub` and `accepted-hub`
+alone; a hub of a changed `[hub-link]` or `[mesh.peers]` waits for the next start, and the command
+refuses to name it before. Where the node refuses, the command puts the old file back. Where the
+node's answer is lost, run the command again: the node may have taken the setting, and the second
+run writes the file and has the node take it once more, so that both agree. A node that runs a
+program from before these commands does not know them; restart it with the new program first.
+
+Once the Rust hub serves every node, the operator accepts it
+([API-hub-node-protocol §13](docs/adr/API-hub-node-protocol.md)):
+
+```console
+$ imedge hub accept
+```
+
+The command records `accepted-hub` in `[node]` the same way, and refuses, changing nothing, while
+the node follows the PHP hub. The node then leaves out the PHP-hub adapter: a running node ends
+its peer links to the PHP mesh and opens none again, and drops the PHP hub's floor of its change
+stream, which the PHP hub no longer reads; at each later start, it opens no peer link and says so
+in its log. `[mesh]` may stay in the file. A node with the acceptance follows the Rust hub alone;
+`imedge hub follow` refuses the PHP hub, and a running node takes an acceptance removed from the
+file only at its next start. `imedge rpc --command node.getHubSettings` shows the followed hub, the
+accepted one, and both positions.
+
 ### Importing a PHP hub's database
 
 A hub in SQLite mode takes over the inventory of a PHP hub by one import of its database

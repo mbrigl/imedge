@@ -19,6 +19,7 @@ use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
 use imedge_adapter_pki::{
     NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
 };
+use imedge_app::hub_stream::Following;
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::NodeInfo;
 use imedge_app::peer::{Access, PeerIdentity, Role, Strict};
@@ -41,22 +42,36 @@ pub struct PeerLinks {
 }
 
 /// The addresses the node listens on for peer links: those of the configuration, where it has
-/// the section [mesh].
+/// the section [mesh] and the operator has not accepted the Rust hub.
 pub fn listening(config: &Config) -> Vec<String> {
-    if config.mesh.is_some() {
+    if config.peer_mesh().is_some() {
         config.node.listeners.clone()
     } else {
         Vec::new()
     }
 }
 
-/// The peer links of the node `node` as the configuration holds them; none without the section
-/// [mesh].
+/// The peer links of the node `node` as the configuration holds them, over which the PHP hub
+/// changes the node only while the node follows it by `following`; none without the section
+/// [mesh], or once the operator accepted the Rust hub.
 ///
 /// # Errors
 /// When a file of the section cannot be read, the node's certificate names another node, a
 /// listener cannot be bound, or the runtime cannot be built.
-pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, String> {
+pub fn open(
+    config: &Config,
+    node: Arc<NodeInfo>,
+    following: Arc<Following>,
+) -> Result<Option<PeerLinks>, String> {
+    if let Some(hub) = config.node.accepted_hub
+        && config.mesh.is_some()
+    {
+        eprintln!(
+            "<5>imedge: the operator accepted the Rust hub {hub}: the node leaves out the PHP-hub \
+             adapter, its peer links of [mesh], and the PHP hub's floor of its change stream"
+        );
+        return Ok(None);
+    }
     let Some(section) = &config.mesh else {
         if !config.node.listeners.is_empty() || !config.node.connections.is_empty() {
             eprintln!(
@@ -83,7 +98,9 @@ pub fn open(config: &Config, node: Arc<NodeInfo>) -> Result<Option<PeerLinks>, S
             verified: tls.verified,
             server_name,
         }),
-        methods: Methods::for_node(node).with_own_hubs(section.peers.values().copied()),
+        methods: Methods::for_node(node)
+            .with_own_hubs(section.peers.values().copied())
+            .with_following(following),
     });
     let listeners = config
         .node
@@ -277,13 +294,16 @@ impl PeerLinks {
     }
 
     /// Accepts links on each listener and holds a link to each peer, until `stopping` is set.
-    pub fn run(self, stopping: &AtomicBool) {
+    /// Once `left_out` is set, as when the operator accepts the Rust hub while the node runs, it
+    /// closes the listeners, ends every link, and opens none again (API-hub-node-protocol §13).
+    pub fn run(self, stopping: &AtomicBool, left_out: &AtomicBool) {
         self.runtime.block_on(async {
+            let mut tasks = Some(tokio::task::JoinSet::new());
             for listener in self.listeners {
                 let mesh = self.mesh.clone();
                 match tokio::net::TcpListener::from_std(listener) {
                     Ok(listener) => {
-                        tokio::spawn(async move {
+                        tasks.as_mut().expect("held").spawn(async move {
                             if let Err(e) = mesh.serve(listener).await {
                                 eprintln!("<3>imedge: a peer link listener: {e}");
                             }
@@ -294,9 +314,23 @@ impl PeerLinks {
             }
             for (address, peer) in self.connections {
                 let mesh = self.mesh.clone();
-                tokio::spawn(async move { mesh.keep_connected(address, peer).await });
+                let held = tasks.as_mut().expect("held");
+                held.spawn(async move { mesh.keep_connected(address, peer).await });
             }
             while !stopping.load(Ordering::Acquire) {
+                if left_out.load(Ordering::Acquire) {
+                    // Dropping the tasks aborts them; a link a handshake still brings up is
+                    // ended at the next look.
+                    if tasks.take().is_some() {
+                        eprintln!(
+                            "<5>imedge: leaves out the peer links of the PHP mesh: the \
+                             operator accepted the Rust hub"
+                        );
+                    }
+                    for peer in self.mesh.peers() {
+                        self.mesh.end_link(peer.node);
+                    }
+                }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         });

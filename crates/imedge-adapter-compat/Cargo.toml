@@ -11,6 +11,9 @@ publish.workspace = true
 imedge-app.workspace = true
 imedge-domain.workspace = true
 imedge-wire.workspace = true
+# The credentials of the peer of the local socket, by which root and the node's own user alone
+# have the node reload the settings of its hubs.
+nix = { version = "0.31", default-features = false, features = ["socket", "user"] }
 serde_json.workspace = true
 uuid.workspace = true
 

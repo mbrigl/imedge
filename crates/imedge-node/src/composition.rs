@@ -3,6 +3,7 @@
 //! `imedge-hub` (ARC-roles-by-composition §5). The peer links and the change stream as the PHP
 //! hub's rows join behind `#[cfg(feature = "php-hub")]`.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
@@ -12,7 +13,7 @@ use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_rrd::{RrdMetricStores, Rrdtool, RunAs};
 use imedge_adapter_store::RedbStateStore;
 use imedge_adapter_systemd::{JournalEvents, SdNotify, SignalStop};
-use imedge_app::hub_stream::{OTHERS_KEPT_FOR, Retention};
+use imedge_app::hub_stream::{Following, KeptPositions, OTHERS_KEPT_FOR, Reader};
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::{NodeInfo, NodeManagement};
 use imedge_app::ports::EventSink;
@@ -25,6 +26,7 @@ use imedge_domain::Schedule;
 
 use crate::config::Config;
 use crate::hub_link;
+use crate::hubs::HubFile;
 use crate::snmp_targets::HubTargets;
 
 /// Why the node failed to start or to run.
@@ -135,8 +137,10 @@ impl<S: EventSink> EventSink for CountingSink<S> {
 /// collectors of its scenarios and of the hub's SNMP targets, whose measurements go through the queue to the
 /// metric store, their inventory records to the state store, and the events to the journal; the
 /// metric stores report their RRD files to the state store. Runs the node until it is asked to
-/// stop. The configuration has passed `Config::load`, so its role is edge.
-pub fn run(config: &Config) -> Result<(), NodeError> {
+/// stop. The configuration has passed `Config::load` from the file `path`, so its role is edge;
+/// the node reads the settings of its hubs from that file again on the call of the operator's
+/// commands ([`HubFile`]).
+pub fn run(config: &Config, path: &Path) -> Result<(), NodeError> {
     // Before any thread starts: it takes LISTEN_FDS and LISTEN_PID from the environment.
     let passed = imedge_adapter_systemd::passed_udp_socket(crate::config::TRAP_SOCKET)
         .map_err(NodeError::Traps)?;
@@ -144,8 +148,8 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     let mut stop = SignalStop::register().map_err(NodeError::Signals)?;
     let jobs = collector_jobs(config)?;
     let store = Arc::new(RedbStateStore::open(&config.node.state).map_err(NodeError::StateStore)?);
-    let state: Arc<dyn StateStore> = store.clone();
-    let trap_store: Arc<dyn TrapStore> = store;
+    let (state, trap_store): (Arc<dyn StateStore>, Arc<dyn TrapStore>) = (store.clone(), store);
+    php_hub_may_follow(config, &*state)?;
     let scenarios: Vec<_> = jobs.iter().map(|job| job.scenario.clone()).collect();
     // The UUIDs of the targets, which the hub's targets change while the node runs.
     let identities = Identities::new(config.target_identities());
@@ -158,30 +162,29 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
     // The metric stores report their RRD files to the state store, so that the change stream
     // carries them.
     let files = Arc::new(MetricFileRecords::new(state.clone(), identities.clone()));
-    let known = Arc::new(
-        KnownTargets::new(state.clone(), identities.clone())
-            .allowing(config.snmp.allowed_networks.clone()),
-    );
+    let known = known_targets(config, &state, &identities);
     let snmp = snmp_targets(config, &state, &known, &inventory)?;
     let info = Arc::new(node_info(config, links::listening(config)));
     let queue = Arc::new(MetricQueue::new(QUEUED_MEASUREMENTS));
     let written = WriterCounters::default();
     let events = CountingSink::new(JournalEvents::stderr());
     let (stopping, writing) = (AtomicBool::new(false), AtomicBool::new(false));
+    let following = Arc::new(Following::new(config.retention()));
     let listener = imedge_adapter_compat::bind(&config.node.socket).map_err(NodeError::Socket)?;
-    let peer_links = links::open(config, &info)?;
-    let links = peer_links.as_ref().map(links::port);
+    let peer_links = links::open(config, &info, &following)?;
     let traps = traps::open(config, &known, passed)?;
-    let node = Arc::new(traps::management(
-        NodeManagement::new(info, stores.clone(), links),
-        traps.as_ref(),
-        &trap_store,
-    ));
+    let hubs = HubSources {
+        started: (config, path),
+        following: &following,
+        state: &state,
+    };
+    let held = (traps.as_ref(), &trap_store);
+    let (node, left_out) = management(&hubs, (info, &stores), peer_links.as_ref(), held);
     // The hub takes the changes of the targets it named alone; a target the node named by a
     // derived UUID stays in the state store.
     let changes = Arc::new(ChangeStream::new(state.clone()).identified_by(identities));
     let (kept, ours) = ((&state, &trap_store), (&node, &stores, &changes));
-    let hub_link = open_hub_link(config, kept, &known, ours, &snmp, &queue)?;
+    let hub_link = open_hub_link(config, kept, (&known, &following), ours, &snmp, &queue)?;
     let compat = Arc::new(compat_rpc(
         links::with_hub_rows(CompatRpc::new(node), config, &changes),
         &snmp,
@@ -212,9 +215,9 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
         let stats =
             s.spawn(|| report_stats(&stores, &queue, &written, &events, interval, &stopping));
         s.spawn(|| report_files(&stores, &files, &stopping));
-        s.spawn(|| keep_by(config.retention(), state.as_ref(), &stopping));
+        s.spawn(|| keep_by(&following, state.as_ref(), &stopping));
         let trap_threads = traps::spawn(s, traps.as_ref(), config, &*trap_store, &stopping);
-        let links = peer_links.map(|links| s.spawn(|| links.run(&stopping)));
+        let links = peer_links.map(|links| s.spawn(|| links.run(&stopping, &left_out)));
         let hub_link = hub_link.map(|link| s.spawn(|| link.run(&stopping)));
         let hub_targets = {
             let (snmp, stores, stopping, known) = (&snmp, &stores, &stopping, &known);
@@ -257,7 +260,7 @@ pub fn run(config: &Config) -> Result<(), NodeError> {
 fn open_hub_link(
     config: &Config,
     (state, traps): (&Arc<dyn StateStore>, &Arc<dyn TrapStore>),
-    known: &Arc<KnownTargets>,
+    (known, following): (&Arc<KnownTargets>, &Arc<Following>),
     (node, stores, changes): (
         &Arc<NodeManagement>,
         &Arc<RrdMetricStores>,
@@ -283,7 +286,71 @@ fn open_hub_link(
     .with_snmp(snmp.targets.management.clone())
     .with_node(node.clone())
     .with_changes(changes.clone());
-    hub_link::open(config, (state, traps), known, &Arc::new(answers)).map_err(NodeError::HubLink)
+    hub_link::open(config, (state, traps), known, &Arc::new(answers), following)
+        .map_err(NodeError::HubLink)
+}
+
+/// Logs an error where the file names the PHP hub as the followed hub and an entry above the
+/// position the PHP hub stored is gone (API-hub-node-protocol §12), as `imedge hub follow`
+/// refuses to name it. The node starts anyway: the gap is there already, such as from a trim at
+/// the limit of the state store, and a refusal to poll would not undo it. `node.getHubSettings`
+/// shows the gap as `phpHubMisses`.
+fn php_hub_may_follow(config: &Config, state: &dyn StateStore) -> Result<(), NodeError> {
+    if config.node.followed_hub.is_none() || config.followed() != Some(Reader::PhpHub) {
+        return Ok(());
+    }
+    let positions = KeptPositions::of(state).map_err(NodeError::StateStore)?;
+    if let Err(gap) = positions.php_hub_may_follow() {
+        eprintln!(
+            "<3>imedge: followed-hub names the PHP hub, which misses entries of the change \
+             stream: {gap}; name the Rust hub with imedge hub follow <hub-uuid>, or migrate the \
+             node again"
+        );
+    }
+    Ok(())
+}
+
+/// What a running node reads the settings of its hubs again by: the configuration it started
+/// with and its file, the followed hub, and the change stream whose positions it checks.
+struct HubSources<'a> {
+    started: (&'a Config, &'a Path),
+    following: &'a Arc<Following>,
+    state: &'a Arc<dyn StateStore>,
+}
+
+/// The targets the hubs hand the node, which it sends a stored credential to within the allowed
+/// networks of `config` alone.
+fn known_targets(
+    config: &Config,
+    state: &Arc<dyn StateStore>,
+    identities: &Identities,
+) -> Arc<KnownTargets> {
+    Arc::new(
+        KnownTargets::new(state.clone(), identities.clone())
+            .allowing(config.snmp.allowed_networks.clone()),
+    )
+}
+
+/// The node's management port, which reads the settings of its hubs from the file `path` again
+/// on the call of the operator's commands ([`HubFile`]), and the flag by which the peer links
+/// learn that the operator accepted the Rust hub.
+fn management(
+    hubs: &HubSources<'_>,
+    (info, stores): (Arc<NodeInfo>, &Arc<RrdMetricStores>),
+    peer_links: Option<&links::PeerLinks>,
+    (traps, trap_store): (Option<&traps::Traps>, &Arc<dyn TrapStore>),
+) -> (Arc<NodeManagement>, Arc<AtomicBool>) {
+    let left_out = Arc::new(AtomicBool::new(false));
+    let (config, path) = hubs.started;
+    let hubs = HubFile::new(
+        (path.to_owned(), config.clone()),
+        hubs.following.clone(),
+        hubs.state.clone(),
+        links::actions(peer_links, config, &left_out),
+    );
+    let node = NodeManagement::new(info, stores.clone(), peer_links.map(links::port));
+    let node = traps::management(node.with_hubs(Arc::new(hubs)), traps, trap_store);
+    (Arc::new(node), left_out)
 }
 
 /// The traps of the edge node (G-10): the receiver of the section [traps], the intake it hands
@@ -486,6 +553,9 @@ impl Drop for StopsRrdcached<'_> {
 #[cfg(feature = "php-hub")]
 mod links {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use imedge_app::hub_stream::Following;
 
     use imedge_adapter_compat::CompatRpc;
     use imedge_adapter_rrd::RrdMetricStores;
@@ -497,15 +567,45 @@ mod links {
 
     use super::NodeError;
     use crate::config::Config;
+    use crate::hubs::PeerLinkActions;
 
     /// The port of the management port that calls other nodes over `links`.
     pub fn port(links: &PeerLinks) -> Arc<dyn imedge_app::node::PeerLinks> {
         links.port()
     }
 
-    /// The peer links of the section [mesh], none without it.
-    pub fn open(config: &Config, info: &Arc<NodeInfo>) -> Result<Option<PeerLinks>, NodeError> {
-        crate::peer_links::open(config, info.clone()).map_err(NodeError::PeerLinks)
+    /// The peer links of the section [mesh], over which the PHP hub changes the node only while
+    /// the node follows it by `following`; none without the section, or after the acceptance.
+    pub fn open(
+        config: &Config,
+        info: &Arc<NodeInfo>,
+        following: &Arc<Following>,
+    ) -> Result<Option<PeerLinks>, NodeError> {
+        crate::peer_links::open(config, info.clone(), following.clone())
+            .map_err(NodeError::PeerLinks)
+    }
+
+    /// What the node does to `links` when the operator changes its hubs: it ends its links to
+    /// the PHP hubs of the configuration when it follows them again, and sets `left_out`, which
+    /// [`PeerLinks::run`] reads, at the acceptance.
+    pub fn actions(
+        links: Option<&PeerLinks>,
+        config: &Config,
+        left_out: &Arc<AtomicBool>,
+    ) -> PeerLinkActions {
+        let Some(links) = links else {
+            return PeerLinkActions::none();
+        };
+        let (mesh, hubs) = (links.mesh.clone(), config.php_hubs());
+        let left_out = left_out.clone();
+        PeerLinkActions {
+            php_hub_followed: Box::new(move || {
+                for hub in &hubs {
+                    mesh.end_link(*hub);
+                }
+            }),
+            accepted: Box::new(move || left_out.store(true, Ordering::Release)),
+        }
     }
 
     /// The compat RPC that shows the change stream `changes` as the PHP hub's rows.
@@ -561,9 +661,18 @@ mod links {
     pub enum PeerLinks {}
 
     impl PeerLinks {
-        pub fn run(self, _: &AtomicBool) {
+        pub fn run(self, _: &AtomicBool, _: &AtomicBool) {
             match self {}
         }
+    }
+
+    /// No action: this build has no peer links.
+    pub fn actions(
+        _: Option<&PeerLinks>,
+        _: &Config,
+        _: &Arc<AtomicBool>,
+    ) -> crate::hubs::PeerLinkActions {
+        crate::hubs::PeerLinkActions::none()
     }
 
     /// The port over the peer links, which never exist in this build.
@@ -582,7 +691,11 @@ mod links {
         clippy::unnecessary_wraps,
         reason = "the signature of the build with the feature"
     )]
-    pub fn open(config: &Config, _: &Arc<NodeInfo>) -> Result<Option<PeerLinks>, NodeError> {
+    pub fn open(
+        config: &Config,
+        _: &Arc<NodeInfo>,
+        _: &Arc<imedge_app::hub_stream::Following>,
+    ) -> Result<Option<PeerLinks>, NodeError> {
         if !config.node.listeners.is_empty() || !config.node.connections.is_empty() {
             eprintln!(
                 "<4>imedge: built without the feature php-hub, the node opens and accepts no \
@@ -709,12 +822,14 @@ fn report_files(stores: &RrdMetricStores, files: &Arc<MetricFileRecords>, stoppi
     });
 }
 
-/// Trims the change stream by `retention` every [`RETENTION_EVERY`] until the node stops
-/// (API-hub-node-protocol §7), and logs what it trimmed; returns at once without a retention,
-/// where no hub reads the stream.
-fn keep_by(retention: Option<Retention>, state: &dyn StateStore, stopping: &AtomicBool) {
-    let Some(retention) = retention else { return };
+/// Trims the change stream every [`RETENTION_EVERY`] by what `following` keeps of it then, until
+/// the node stops (API-hub-node-protocol §7), and logs what it trimmed; trims nothing while no hub
+/// reads the stream.
+fn keep_by(following: &Following, state: &dyn StateStore, stopping: &AtomicBool) {
     every(RETENTION_EVERY, stopping, || {
+        let Some(retention) = following.retention() else {
+            return;
+        };
         match retention.trim(state, imedge_app::clock::now_ms()) {
             Ok(0) => {}
             Ok(trimmed) => eprintln!(

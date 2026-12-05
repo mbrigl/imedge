@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use imedge_app::hub_stream::{Following, Reader};
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{Access, CallRefused, Grants, PeerIdentity, Role, VerifiedPeers};
 use imedge_app::sync::{lock, read, write};
@@ -259,12 +260,18 @@ fn described(method: &str) -> Value {
 /// a namespace that an own hub calls (see [`Namespace::call_from_own_hub`]). A method offered by
 /// its name alone goes before the namespace it belongs to, so that two adapters may serve methods
 /// of one namespace.
+///
+/// Where they know the hub the node follows, they admit a method of the class [`Access::OwnHubs`]
+/// of an own hub only while the node follows the PHP hub: such a method changes a metric store or
+/// the node's state, or hands it the PHP hub's targets and credentials (API-hub-node-protocol
+/// §12).
 #[derive(Default)]
 pub struct Methods {
     grants: Grants,
     namespaces: HashMap<String, Arc<dyn Namespace>>,
     by_name: HashMap<String, Arc<dyn Namespace>>,
     own_hubs: Vec<Uuid>,
+    following: Option<Arc<Following>>,
 }
 
 impl Methods {
@@ -284,6 +291,21 @@ impl Methods {
     pub fn with_own_hubs(mut self, hubs: impl IntoIterator<Item = Uuid>) -> Self {
         self.own_hubs = hubs.into_iter().collect();
         self
+    }
+
+    /// These methods, refusing a method of the class [`Access::OwnHubs`] to the own hubs while
+    /// the node does not follow the PHP hub by `following`.
+    #[must_use]
+    pub fn with_following(mut self, following: Arc<Following>) -> Self {
+        self.following = Some(following);
+        self
+    }
+
+    /// Whether the node follows another hub than the PHP hub, its own hubs, now.
+    fn follows_another_hub(&self) -> bool {
+        self.following
+            .as_ref()
+            .is_some_and(|following| !following.follows(Reader::PhpHub))
     }
 
     /// Whether `node` is one of the node's own hubs.
@@ -415,6 +437,13 @@ impl Methods {
                 let refused = format!(
                     "{} is the node's own hub's alone, which {} is not",
                     request.method, peer.node
+                );
+                request.fail(CALL_REFUSED, &refused)
+            }
+            Some(Access::OwnHubs) if self.follows_another_hub() => {
+                let refused = format!(
+                    "the node does not follow the PHP hub, and {} changes the node",
+                    request.method
                 );
                 request.fail(CALL_REFUSED, &refused)
             }
@@ -971,6 +1000,16 @@ impl Mesh {
             || read(&self.shared.answered)
                 .iter()
                 .any(|n| n.identifier == target)
+    }
+
+    /// Ends the link to the node `peer` where the node holds one, as the peer closing it does:
+    /// a link the node keeps to `peer` ([`Mesh::keep_connected`]) opens again.
+    pub fn end_link(&self, peer: Uuid) {
+        let link = lock(&self.shared.links).get(&peer).cloned();
+        if let Some(link) = link {
+            self.drop_link(&link);
+            link.shutdown();
+        }
     }
 
     /// The peers the node holds a link to.

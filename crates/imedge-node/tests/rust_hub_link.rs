@@ -21,6 +21,7 @@ use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::Identities;
+use imedge_app::hub_stream::{Following, Reader, Retention};
 use imedge_app::inventory::Health;
 use imedge_app::peer::{Role, Strict};
 use imedge_app::ports::StateStore;
@@ -279,6 +280,7 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
         reconnect_after: Duration::from_millis(50),
         stream: Arc::new(RedbStateStore::open(&temp_dir("silent").join("state.redb")).unwrap()),
         assignments: None,
+        following: Arc::new(Following::new(None)),
         answering: None,
         traps: None,
     };
@@ -504,7 +506,7 @@ async fn the_node_applies_the_assignment_of_its_hub_and_keeps_its_secrets_in_mem
 }
 
 /// The settings of the node's adapter for `node`, linking to `hub`, whose assignments go to
-/// `assignments`.
+/// `assignments`, following that hub where it takes them.
 fn adapter(
     hub: &TestHub,
     ca: &TestCa,
@@ -527,6 +529,10 @@ fn adapter(
         liveness: Liveness::default(),
         reconnect_after: Duration::from_millis(50),
         stream: store,
+        following: Arc::new(match assignments {
+            Some(_) => following(Reader::Hub(HUB)),
+            None => Following::new(None),
+        }),
         assignments,
         answering: None,
         traps: None,
@@ -858,4 +864,114 @@ async fn the_node_refuses_a_change_of_a_metric_store_to_a_hub_without_the_contro
     assert!(matches!(answer(&mut link).await, Answered::Flushed(_)));
     assert_eq!(stores.0.load(std::sync::atomic::Ordering::Relaxed), 2);
     edge.abort();
+}
+
+/// Waits until the hub's `link` ends, past the node's pings and acknowledgements.
+async fn ended(link: &mut Link) {
+    while let Some(message) = next(link).await {
+        assert!(
+            matches!(
+                message,
+                Message::Ping(_) | Message::Changes(_) | Message::AssignmentTaken(_)
+            ),
+            "{message:?}"
+        );
+    }
+}
+
+// Ticket 26 of the hub, in the node's adapter: the hub the node follows changes while the link is
+// up. The node ends the link and links again whenever it starts or stops following the link's
+// hub, so that the hub sends its whole assignment after the new hello; it applies the assignment
+// only while it follows that hub, and refuses its call that changes a metric store otherwise.
+// Verifies: API-hub-node-protocol
+#[tokio::test]
+async fn the_node_links_again_when_the_hub_it_follows_changes() {
+    use imedge_link::v1::answer::Result as Answered;
+    use imedge_link::v1::origin::Kind;
+    let ca = TestCa::new("hub CA");
+    let control = ca.issue(&Holder::node(HUB, &[Role::Peer, Role::Control]));
+    let hub = TestHub::new(&ca, &control).await;
+    let node = Uuid::from_u128(0xe8);
+    let stores = Arc::new(Counted::default());
+    let mut settings = answering(&hub, &ca, node, stores.clone());
+    let following = Arc::new(following(Reader::PhpHub));
+    settings.following = following.clone();
+    let known = settings.assignments.clone().unwrap();
+    let edge = tokio::spawn(keep_linked(settings));
+
+    let (mut link, hello) = hub.welcome().await;
+    link.send(encode(assignment(&hello, node, 1)))
+        .await
+        .unwrap();
+    let left = taken(&mut link).await;
+    assert!(
+        !left.applied && left.reason.contains("follows another hub"),
+        "{left:?}"
+    );
+    link.send(encode(call(1, origin(Kind::Hub, None), flush())))
+        .await
+        .unwrap();
+    let Answered::Refused(why) = answer(&mut link).await else {
+        panic!("a flush of a hub the node does not follow");
+    };
+    assert!(why.contains("does not follow"), "{why}");
+
+    following.take(Some(Retention {
+        followed: Reader::Hub(HUB),
+        php_floor: true,
+        others: Vec::new(),
+    }));
+    ended(&mut link).await;
+    let (mut link, hello) = hub.welcome().await;
+    link.send(encode(assignment(&hello, node, 2)))
+        .await
+        .unwrap();
+    let applied = taken(&mut link).await;
+    assert!(applied.applied, "{applied:?}");
+    assert_eq!(
+        known.targets().iter().map(|t| t.uuid).collect::<Vec<_>>(),
+        [TARGET]
+    );
+    link.send(encode(call(2, origin(Kind::Hub, None), flush())))
+        .await
+        .unwrap();
+    assert!(matches!(answer(&mut link).await, Answered::Flushed(_)));
+
+    following.take(Some(Retention {
+        followed: Reader::PhpHub,
+        php_floor: true,
+        others: vec![HUB],
+    }));
+    ended(&mut link).await;
+    let (mut link, hello) = hub.welcome().await;
+    link.send(encode(call(3, origin(Kind::Hub, None), flush())))
+        .await
+        .unwrap();
+    let Answered::Refused(why) = answer(&mut link).await else {
+        panic!("a flush of the hub the node no longer follows");
+    };
+    assert!(why.contains("does not follow"), "{why}");
+    link.send(encode(assignment(&hello, node, 3)))
+        .await
+        .unwrap();
+    let left = taken(&mut link).await;
+    assert!(
+        !left.applied && left.reason.contains("follows another hub"),
+        "{left:?}"
+    );
+    assert_eq!(
+        stores.0.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "one flush ran"
+    );
+    edge.abort();
+}
+
+/// The node following `reader` alone, keeping no floor of the PHP hub.
+fn following(reader: Reader) -> Following {
+    Following::new(Some(Retention {
+        followed: reader,
+        php_floor: false,
+        others: Vec::new(),
+    }))
 }

@@ -1708,3 +1708,73 @@ async fn another_peer_cannot_take_the_hubs_share_of_the_same_call() {
     };
     assert_eq!((answer.id, answer.outcome.unwrap()), (json!(1), json!("x")));
 }
+
+/// A namespace of tests whose `store.change` the node's own hubs alone may call.
+struct Change;
+
+impl Namespace for Change {
+    fn methods(&self) -> Vec<(String, Access)> {
+        vec![("store.change".into(), Access::OwnHubs)]
+    }
+
+    fn call(&self, request: &Request) -> Response {
+        request.answer(json!(true))
+    }
+}
+
+// Ticket 26 of the hub: while the node follows another hub than the PHP hub, its own hub's call
+// that changes the node is refused, and passes again once the node follows the PHP hub; a read
+// passes throughout. Ending the link to a peer closes it on both sides.
+// Verifies: API-hub-node-protocol
+#[tokio::test]
+async fn an_own_hub_changes_the_node_only_while_the_node_follows_it() {
+    use imedge_app::hub_stream::Reader;
+    const RUST_HUB: Uuid = Uuid::from_u128(0x5);
+    let followed = Arc::new(following(Reader::PhpHub));
+    let mut methods = Methods::for_node(info(A, "edge"))
+        .with_own_hubs([B])
+        .with_following(followed.clone());
+    methods.offer("store", Role::Peer, Arc::new(Change));
+    let edge = Mesh::new(MeshSettings {
+        myself: A,
+        tls: None,
+        methods,
+    });
+    let hub = node(B);
+    join(&edge, &hub, &[Role::Peer]).await;
+    let change = || hub.call(A, "store.change", Value::Null);
+    assert_eq!(change().await.unwrap().unwrap(), json!(true));
+
+    followed.take(following(Reader::Hub(RUST_HUB)).retention());
+    let refused = change().await.unwrap().unwrap_err();
+    assert_eq!(refused.code, CALL_REFUSED);
+    assert!(
+        refused.message.contains("does not follow the PHP hub"),
+        "{refused:?}"
+    );
+    let name = hub.call(A, "node.getName", Value::Null).await.unwrap();
+    assert_eq!(name.unwrap(), json!("edge"), "a read passes");
+
+    followed.take(following(Reader::PhpHub).retention());
+    assert_eq!(change().await.unwrap().unwrap(), json!(true));
+
+    edge.end_link(B);
+    assert!(edge.peers().is_empty());
+    for _ in 0..100 {
+        if hub.peers().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(hub.peers().is_empty(), "the hub's side closed");
+}
+
+/// The node following `reader` alone, keeping no floor of the PHP hub.
+fn following(reader: imedge_app::hub_stream::Reader) -> imedge_app::hub_stream::Following {
+    use imedge_app::hub_stream::{Following, Retention};
+    Following::new(Some(Retention {
+        followed: reader,
+        php_floor: false,
+        others: Vec::new(),
+    }))
+}

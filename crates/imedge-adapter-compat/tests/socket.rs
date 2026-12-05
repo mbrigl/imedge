@@ -816,3 +816,133 @@ fn a_request_beyond_its_bound_closes_the_connection_before_its_payload() {
         Err(kind) => assert_eq!(kind, std::io::ErrorKind::ConnectionReset),
     }
 }
+
+/// The settings of the hubs of a node of the tests: it follows the PHP hub until a reload, which
+/// takes the Rust hub `RUST_HUB`, or refuses where `refusing` names why.
+struct Hubs {
+    followed: Mutex<imedge_app::hub_stream::Reader>,
+    refusing: Option<String>,
+}
+
+const RUST_HUB: Uuid = Uuid::from_u128(0x0a4e);
+
+impl imedge_app::node::HubControl for Hubs {
+    fn settings(&self) -> std::io::Result<imedge_app::node::HubSettings> {
+        use imedge_domain::StreamPosition;
+        let followed = *self.followed.lock().unwrap();
+        Ok(imedge_app::node::HubSettings {
+            followed: Some(followed),
+            accepted: None,
+            positions: imedge_app::hub_stream::KeptPositions {
+                kept_above: StreamPosition { ms: 5, seq: 1 },
+                php_hub: StreamPosition { ms: 7, seq: 0 },
+            },
+            php_floor: followed == imedge_app::hub_stream::Reader::PhpHub,
+        })
+    }
+
+    fn reload(&self) -> Result<imedge_app::node::HubSettings, String> {
+        if let Some(why) = &self.refusing {
+            return Err(why.clone());
+        }
+        *self.followed.lock().unwrap() = imedge_app::hub_stream::Reader::Hub(RUST_HUB);
+        self.settings().map_err(|e| e.to_string())
+    }
+}
+
+// Ticket 26 of the hub: the edge's commands of the followed hub read the node's settings of its
+// hubs on the local socket and have it reload them; a refusal reaches them with its reason, and
+// a node that follows no hub it could change says so. Over a link neither method is offered,
+// which the frozen table of the classes holds.
+// Verifies: API-hub-node-protocol
+#[test]
+fn the_local_socket_reads_and_reloads_the_settings_of_the_hubs() {
+    let hubs = Hubs {
+        followed: Mutex::new(imedge_app::hub_stream::Reader::PhpHub),
+        refusing: None,
+    };
+    let with_hubs = |hubs| {
+        let info = node(None).info().clone();
+        Arc::new(
+            NodeManagement::new(Arc::new(info), Arc::new(Table), None).with_hubs(Arc::new(hubs)),
+        )
+    };
+    serving(CompatRpc::new(with_hubs(hubs)), "hubs", |socket| {
+        let read = call(socket, request("node.getHubSettings", Value::Null, None));
+        assert_eq!(
+            read["result"],
+            json!({
+                "followedHub": "php-hub",
+                "acceptedHub": null,
+                "keptAbove": "5-1",
+                "phpHubPosition": "7-0",
+                "phpHubMisses": false,
+            })
+        );
+        let reloaded = call(socket, request("node.reloadHubSettings", Value::Null, None));
+        assert_eq!(
+            reloaded["result"]["followedHub"],
+            json!(RUST_HUB.to_string())
+        );
+        assert_eq!(reloaded["result"]["phpHubPosition"], Value::Null);
+        let methods = call(
+            socket,
+            request("node.getAvailableMethods", Value::Null, None),
+        );
+        assert!(methods["result"].get("node.reloadHubSettings").is_some());
+    });
+    let refusing = Hubs {
+        followed: Mutex::new(imedge_app::hub_stream::Reader::Hub(RUST_HUB)),
+        refusing: Some("an entry above 7-0 is gone".into()),
+    };
+    serving(
+        CompatRpc::new(with_hubs(refusing)),
+        "hubs-refused",
+        |socket| {
+            let refused = call(socket, request("node.reloadHubSettings", Value::Null, None));
+            assert_eq!(
+                refused["error"]["message"],
+                json!("an entry above 7-0 is gone")
+            );
+        },
+    );
+    // Icinga Web 2's user, a member of the socket's group, reads the settings, but has the node
+    // reload none: only root and the node's own user do, as the edge's commands run.
+    let me = nix::unistd::geteuid().as_raw();
+    let other = Hubs {
+        followed: Mutex::new(imedge_app::hub_stream::Reader::PhpHub),
+        refusing: None,
+    };
+    serving(
+        CompatRpc::new(with_hubs(other)).reloading_for(me.wrapping_add(1)),
+        "hubs-other-user",
+        |socket| {
+            let read = call(socket, request("node.getHubSettings", Value::Null, None));
+            assert_eq!(read["result"]["followedHub"], json!("php-hub"));
+            let reload = call(socket, request("node.reloadHubSettings", Value::Null, None));
+            if me == 0 {
+                assert!(reload.get("result").is_some(), "root reloads: {reload}");
+            } else {
+                assert!(
+                    reload["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("root and the node's own user alone"),
+                    "{reload}"
+                );
+                let read = call(socket, request("node.getHubSettings", Value::Null, None));
+                assert_eq!(read["result"]["followedHub"], json!("php-hub"), "unchanged");
+            }
+        },
+    );
+    serving(CompatRpc::new(node(None)), "hubs-none", |socket| {
+        let none = call(socket, request("node.getHubSettings", Value::Null, None));
+        assert!(
+            none["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("follows no hub"),
+            "{none}"
+        );
+    });
+}

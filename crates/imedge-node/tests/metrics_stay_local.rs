@@ -695,6 +695,7 @@ impl Edge {
                 reconnect_after: std::time::Duration::from_secs(60),
                 stream: self.state.clone(),
                 assignments: None,
+                following: Arc::new(imedge_app::hub_stream::Following::new(None)),
                 answering: None,
                 traps: None,
             };

@@ -17,6 +17,7 @@ use common::{Hub, peer, within};
 use imedge_adapter_hub_link::keep_linked;
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::Identities;
+use imedge_app::hub_stream::{Following, Reader, Retention};
 use imedge_app::ports::InventoryRepository;
 use imedge_app::targets::KnownTargets;
 use imedge_domain::NodeIdentity;
@@ -419,6 +420,7 @@ async fn each_node_polls_its_assignment_and_a_write_reaches_it_within_5_seconds(
         let targets = Arc::new(KnownTargets::new(store.clone(), Identities::default()));
         let mut settings = common::streaming(&hub, node, name, &peer(&hub.ca, node), store);
         settings.assignments = Some(targets.clone());
+        settings.following = Arc::new(following(Reader::Hub(settings.hub)));
         edges.push(tokio::spawn(keep_linked(settings)));
         known.push((targets, path));
     }
@@ -467,4 +469,13 @@ async fn each_node_polls_its_assignment_and_a_write_reaches_it_within_5_seconds(
         let file = std::fs::read(&path).unwrap();
         assert_eq!(holds_a_secret(&file), None, "{}", path.display());
     }
+}
+
+/// The node following `reader` alone, keeping no floor of the PHP hub.
+fn following(reader: Reader) -> Following {
+    Following::new(Some(Retention {
+        followed: reader,
+        php_floor: false,
+        others: Vec::new(),
+    }))
 }

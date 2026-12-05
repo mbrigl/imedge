@@ -267,5 +267,19 @@
         "icingaweb2-module-imedge@30a3efb application/clicommands/DiscoveryCommand.php (the local node and the node as target)"
       ]
     }
+  ],
+  "rustOnly": [
+    {
+      "method": "node.getHubSettings",
+      "caller": "imedge hub follow, imedge hub accept",
+      "access": "the local socket, every member of its group",
+      "reason": "Rust-only addition, no method of the PHP node and none Icinga Web 2 calls: the edge's commands read the followed hub, the accepted one, the node's oldest kept position, and the position the PHP hub stored from the running node, which holds the state store (API-hub-node-protocol §12, §13). It changes nothing, so the group that may open the socket may read it."
+    },
+    {
+      "method": "node.reloadHubSettings",
+      "caller": "imedge hub follow, imedge hub accept",
+      "access": "the local socket, root and the node's own user alone, by the peer credentials of the connection",
+      "reason": "Rust-only addition, no method of the PHP node and none Icinga Web 2 calls: the running node reads followed-hub and accepted-hub from its configuration file again once the edge's commands wrote it (API-hub-node-protocol §12, §13). It changes which hub the node follows, so Icinga Web 2's user, a member of the socket's group, may not call it."
+    }
   ]
 }

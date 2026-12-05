@@ -28,6 +28,11 @@
 //! (§9, §12). It acknowledges the generation of each assignment, saying whether it applied it.
 //! An assignment names the node's tenant too, which the node holds each call to.
 //!
+//! The hub the node follows may change while the link is up, when the operator names another
+//! (§12). The node reads it at each message, and ends the link once it follows the link's hub
+//! where it did not, or no longer follows it, so that the hub sends its whole assignment again
+//! after the next hello (§8); each hub reads the change stream on from its own position.
+//!
 //! The node answers the hub's calls of its management port and the hub's questions for its
 //! health (§9, §10), where it has the use case of the answers: it names their message kinds in
 //! its hello, checks the role each call requires of the hub's certificate before it hands the
@@ -55,7 +60,7 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use imedge_app::calls::{self, Answering, Origin, OriginKind};
 use imedge_app::distribution::{AssignedTarget, Assignment, Credential, apply};
-use imedge_app::hub_stream::{Read, read_changes};
+use imedge_app::hub_stream::{Following, Read, Reader, read_changes};
 use imedge_app::inventory::Health;
 use imedge_app::management::{GraphRequest, SeriesRequest};
 use imedge_app::peer::{Role, Roles, VerifiedPeers};
@@ -98,7 +103,8 @@ pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 /// answers its hub at once.
 pub const ENTRIES_AT_MOST: usize = 10_000;
 
-/// How often a read that waits for an entry looks into the change stream again.
+/// How often a read that waits for an entry looks into the change stream again, and a link
+/// whether the node still follows its hub as it did when the link came up.
 pub const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// The refusal of a read of the trap stream by a hub the node does not follow
@@ -155,9 +161,13 @@ pub struct HubLinkSettings {
     pub reconnect_after: Duration,
     /// The state store, whose change stream the hub reads.
     pub stream: Arc<dyn StateStore>,
-    /// The use case of the targets that applies the hub's assignments, where the node follows
-    /// this hub; none where it follows another hub and leaves this hub's assignments unapplied.
+    /// The use case of the targets that applies the hub's assignments while the node follows
+    /// this hub; none where the node takes no assignments.
     pub assignments: Option<Arc<KnownTargets>>,
+    /// The hub the node follows, which may change while the link is up: the node applies this
+    /// hub's assignments, takes its calls that change the node, and offers it the trap stream
+    /// only while it follows this hub.
+    pub following: Arc<Following>,
     /// The use case that answers the hub's calls and its questions for the health; none where the
     /// node takes neither.
     pub answering: Option<Arc<Answering>>,
@@ -167,6 +177,11 @@ pub struct HubLinkSettings {
 }
 
 impl HubLinkSettings {
+    /// Whether the node follows this hub now.
+    fn follows(&self) -> bool {
+        self.following.follows(Reader::Hub(self.hub))
+    }
+
     /// The message kinds beyond the first release that the node names in its hello: the
     /// assignment always, the call and the question for the health where it answers them, and the
     /// read of the trap stream where it keeps traps, also for a hub it does not follow, which
@@ -209,6 +224,11 @@ pub enum LinkError {
     Closed,
     #[error("the hub sent {0}, which the node does not take")]
     Unexpected(String),
+    #[error(
+        "the node {} this hub now, and links again, so that the hub sends its whole assignment",
+        if *.0 { "follows" } else { "no longer follows" }
+    )]
+    Following(bool),
 }
 
 type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
@@ -436,8 +456,11 @@ where
     // them, which end with the link.
     let room = Arc::new(Semaphore::new(CALLS_AT_MOST));
     let mut preparing: JoinSet<()> = JoinSet::new();
+    let followed = settings.follows();
+    let mut switched = std::pin::pin!(following_changes(settings, followed));
     loop {
         tokio::select! {
+            () = &mut switched => return LinkError::Following(!followed),
             answered = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
                 reading = None;
                 let what = ("a read of the hub", settings.hub);
@@ -469,7 +492,7 @@ where
                             // A read replaces one the node still holds: the hub asks one at a
                             // time.
                             let store = settings.traps.clone().expect("guarded");
-                            let follows = settings.assignments.is_some();
+                            let follows = settings.follows();
                             trapping =
                                 Some(Box::pin(answer_traps(store, follows, read, received)));
                         }
@@ -501,7 +524,7 @@ where
                                 continue;
                             };
                             let allowed = assigned.may(&message);
-                            let follows = settings.assignments.is_some();
+                            let follows = settings.follows();
                             let (hub, calls) = (settings.hub, outbox.calls.clone());
                             preparing.spawn(async move {
                                 let answered =
@@ -528,6 +551,17 @@ where
             () = sleep_until(heard + liveness.silence_at_most) => {
                 return LinkError::Silent(liveness.silence_at_most);
             },
+        }
+    }
+}
+
+/// Returns once whether the node follows the hub of `settings` differs from `followed`, as it
+/// looks every [`LOOK_EVERY`].
+async fn following_changes(settings: &HubLinkSettings, followed: bool) {
+    loop {
+        tokio::time::sleep(LOOK_EVERY).await;
+        if settings.follows() != followed {
+            return;
         }
     }
 }
@@ -654,8 +688,11 @@ async fn take(
             None => return unapplied("the assignment names no tenant UUID".into()),
         }
     }
-    let Some(known) = settings.assignments.clone() else {
+    if !settings.follows() {
         return unapplied("the node follows another hub".into());
+    }
+    let Some(known) = settings.assignments.clone() else {
+        return unapplied("the node takes no assignments".into());
     };
     let opened = match received(&settings.node, &assigned.sealing, assignment) {
         Ok(opened) => opened,
@@ -2066,6 +2103,7 @@ mod tests {
             reconnect_after: Duration::from_secs(1),
             stream,
             assignments: None,
+            following: Arc::new(Following::new(None)),
             answering: Some(Arc::new(Answering::new(
                 "0.1.0".into(),
                 Arc::new(Flushes::default()),

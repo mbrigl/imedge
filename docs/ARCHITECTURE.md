@@ -909,8 +909,28 @@ golden path and the test pattern an agent copies from are named here.
   the `SnmpManagement` of its targets, which answers the hub's calls and questions for its
   health. `[node] followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
   `[mesh.peers]`; without it the node follows the PHP hub while `[mesh.peers]` names one, else the
-  Rust hub. `Config::retention` gives the retention of `hub_stream.rs`, which a thread applies
-  every 10 minutes. It opens the metric stores under `[metric-stores."<dir>"]`, each
+  Rust hub. `[node] accepted-hub` records the operator's acceptance of the Rust hub the node
+  follows (API-hub-node-protocol §13): `Config::peer_mesh` and `Config::php_hubs` are then empty,
+  so the node opens no peer link and keeps no floor of the PHP hub. `Config::retention` gives the
+  retention of `hub_stream.rs`, which `Following` holds and a thread applies every 10 minutes;
+  the hub link, the PHP-hub adapter's methods, and that thread read it at each use, so that the
+  followed hub changes while the node runs. `hub_command.rs` serves the commands `hub follow` and
+  `hub accept`: each changes one line of `[node]`, checks that the new file loads to the old
+  configuration with that setting alone changed, and replaces the file atomically with its owner,
+  group, and mode. Before it names the PHP hub, it compares the node's oldest kept position with
+  the PHP hub's floor, read from the running node or, read-only, from the state store of a
+  stopped one (`imedge_adapter_store::kept_positions`). A running node takes the change through
+  the local methods `node.getHubSettings` and `node.reloadHubSettings` (`HubControl`), which
+  `hubs.rs` serves: it takes the two settings from the file into the configuration it started
+  with, refuses a hub that configuration does not link to, checks the positions once more, ends
+  the link to the PHP hub it starts following, which then sends its targets again, and at the
+  acceptance has the peer links end every link and open none again. The compat RPC answers
+  `node.reloadHubSettings` to root and the node's own user alone, by the peer credentials of the
+  connection, and `node.getHubSettings` to the socket's group; both are recorded as Rust-only
+  additions under `rustOnly` of the contract's `cases/methods.json`. A node whose file names the
+  PHP hub as followed, where an entry above the PHP hub's position is gone, starts anyway and logs
+  an error naming both positions; `node.getHubSettings` shows the gap as `phpHubMisses`.
+  It opens the metric stores under `[metric-stores."<dir>"]`, each
   named and identified by the settings the import of the PHP store carried; the measurements go
   to the store the setting `metricStore` of the snmp feature names, or to the only one. `[rrd]`
   names rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo feature `bench`, which no
