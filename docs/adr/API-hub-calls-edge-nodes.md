@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-02
 - **Deciders:** Project maintainer
-- **Applies to:** the calls and the questions for the health over the hub link, the message kinds Call, Answer, ReadHealth, and HealthReport of `imedge-link`, `calls.rs`, the request bounds of `management.rs`, and the walks, runs, and polls of `snmp_management.rs` in `imedge-app`, the calls in `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the hub's pace of assignments in `imedge-adapter-node-link`, and the special operations of the REST adapter that call edge nodes
+- **Applies to:** the calls and the questions for the health over the hub link, the message kinds Call, Answer, ReadHealth, and HealthReport of `imedge-link`, `calls.rs`, the request bounds of `management.rs`, and the walks, runs, and polls of `snmp_management.rs` in `imedge-app`, the calls in `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the hub's pace of assignments in `imedge-adapter-node-link`, the special operations of the REST adapter that call edge nodes, and the calls of the hub's local socket in `hub.rs` of `imedge-adapter-compat`
 
 ## Context
 
@@ -72,6 +72,26 @@ message kind `Call`, a field of its `oneof` beside those of ticket 09. A node of
 reads such a call as one without an operation and refuses it, so nothing runs. Clauses 1, 2, and 4
 name them below.
 
+Ticket 19 of the hub adds, under decisions 18 and 19, the operations that the compat RPC of the
+hub's local socket asks for Icinga Web 2
+([API-mysql-hub-serves-local-socket §4](API-mysql-hub-serves-local-socket.md)): the description
+of the node with its metric stores, the pending updates of the node's files, a graph or an export
+by the rrdtool command the module writes, the schedule of files for deletion and its list, the
+health of the node's targets, the candidates of a discovery job after a position, and a read of
+the node's change stream backwards from a position, which `node.getDbStream` shows in the PHP
+hub's tables ([ARC-php-schema-in-shared-crate §9](ARC-php-schema-in-shared-crate.md)). They are
+further fields of the same `oneof`, as those of ticket 25, and clauses 1, 2, and 4 name them
+below. A discovery job's answer also gains its duration and the bytes of its requests, the fields
+`duration_ms` and `bytes` of `DiscoveryJob`, which the module shows.
+
+The review of ticket 19 found that the hub told two of the node's failures apart by their text
+alone. A target that gave no answer must reach Icinga Web 2 as the PHP node's timeout, and an
+address outside the allowed networks as the node's code -32006, which the hub's local socket
+also logs as a refusal (Q-4). A node of another release that words either otherwise would have
+broken both. The answer therefore gains the field `failure`, the kind of its refusal or failure,
+beside its `oneof`. A node of an earlier build leaves it unset, which reads as no kind. No release
+of the hub link exists yet, so the hub falls back to no text.
+
 The maintainer judges at the pull request whether these are extensions or changes that need a
 superseding ADR. Q-3 (only a role grants an action), Q-4, and Q-6 (a hub serves 100 edge nodes)
 bound it.
@@ -104,16 +124,35 @@ tenant at each hub and bounded in size and time.
      - the read of the summaries of the data sources of a file over a period;
      - a walk of a target the node polls, and the run of a scenario's request on it;
      - a poll of a target by a scenario, besides its schedule;
-     - the list of the node's scenarios.
+     - the list of the node's scenarios;
+     - the description of the node with its metric stores, and the health of its targets;
+     - the pending updates of the files of a metric store;
+     - a graph or an export by an rrdtool command of the caller;
+     - the schedule of files for deletion, and its list;
+     - the read of a discovery job's candidates after a position;
+     - the read of the node's change stream backwards from a position, answered with the changes
+       of the targets the hub named alone.
    - A walk, the run of a scenario, and a poll must name the target by its UUID. The node must
-     ask the target with the target's own credential, at its own address.
+     ask the target with the target's own credential, at its own address. It must refuse a
+     target outside the allowed networks before any request, as it refuses an address.
+   - An answer that refuses or fails a call must carry its kind in the field `failure`. Two
+     kinds exist, and any other refusal or failure carries none:
+     - the target gave no answer, which fails the call;
+     - the call would send a credential to an address outside the allowed networks, which
+       refuses it.
+   - The hub must tell these apart by their kind, never by their text.
+   - The hub's local socket must answer the first as the PHP node's timeout, and the second
+     with the node's code -32006.
+   - It must log the second as it logs any refusal of the allowed networks: bounded, and with
+     the node that answered.
    - A node must refuse a call whose operation it does not know. Nothing may run for it.
    - An assignment must carry the tenant of the node, an empty field for the default tenant.
 2. **Roles.**
    - A call that changes the node must require the control role. These calls change it:
      - the flush, the forget, and the delete of a file;
      - the start, the stop, and the drop of a discovery job;
-     - a poll of a target by a scenario.
+     - a poll of a target by a scenario;
+     - the schedule of files for deletion.
    - Every other call, and the question for the health, must require the peer role.
    - The function `required_role` of `imedge-link` must declare the role of each message kind and
      each operation.
@@ -136,10 +175,23 @@ tenant at each hub and bounded in size and time.
    - A read of series or a graph must not name a data source or a consolidation function twice.
    - A read of series must ask at most 100,000 values, its columns times its rows.
    - The node must read at most 10,000 rows of a series, whatever the read asks.
+   - The node must wait at most 10 seconds for a discovery job's candidates, whatever the read
+     asks.
+   - The node must read at most 1,000 changes of a backward read of its change stream, whatever
+     the read asks.
    - A graph must draw at most 64 data sources.
    - A read of summaries must name at most 64 data sources, none twice.
    - A walk must ask for 1 to 1,000 bindings.
    - A poll must wait at most an hour before it runs.
+   - An rrdtool command must take at most 64 KiB. The node must run only a graph or an export.
+     The node must confine the command as its own local socket confines one:
+     - the verbs `graph`, `graphv`, and `xport` alone, run without a shell;
+     - the output of a graph to `-`;
+     - no option that points rrdtool at another rrdcached, and no line break;
+     - the store's own rrdcached, which runs with `-B`, so that it writes no file outside the
+       store's directory.
+   - A change of these rules of the store binds the hub link as well.
+   - A schedule must name at most 10,000 files for deletion.
    - The hub must refuse a request past these bounds before it calls the node. The REST interface
      must answer it with 422.
    - The node must refuse a call past these bounds before it runs the operation.
@@ -150,6 +202,10 @@ tenant at each hub and bounded in size and time.
        that the walk goes on. This cut is no refusal.
      - The run of a scenario must answer at most 1,000 bindings and at most 1 MiB of them. The
        node must stop a run once it finds more, and refuse it.
+     - The node must answer a backward read of its change stream with the last changes that
+       take at most 1 MiB together. It must answer one change at least, so that a reader gets
+       past a larger one. This cut is no refusal. A change that does not fit an answer fails as any
+       answer over 2 MiB does.
      - The node must hold at most 256 polls before they run. It must refuse a poll beyond them.
    - The node must send no answer to a call that encodes to more than 2 MiB. It must answer the
      call with the failure that names the size instead.
@@ -375,3 +431,11 @@ Tests cite this ADR with `Verifies:`.
 - An integration test of the hub ends the link of a node that sends an `Answer` or a
   `HealthReport` its hello did not name. It refuses the hello of a certificate without the peer
   role.
+- A unit test of `imedge-app::calls` fails a walk and a run of a silent target as no answer. It
+  refuses a target outside the allowed networks by that kind. Another answers one change of a
+  backward read that is larger than the budget.
+- Unit tests of `imedge-adapter-hub-link` and `imedge-adapter-node-link` carry the kind of a
+  failure in an answer and take it by its kind, whatever its text. Golden frames hold both kinds.
+- A test of the compat adapter's `hub.rs` answers a silent target with the PHP node's timeout,
+  whatever the node's text. It answers an address outside the allowed networks with -32006 and
+  logs it.
