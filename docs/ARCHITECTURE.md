@@ -584,6 +584,19 @@ golden path and the test pattern an agent copies from are named here.
   own, not an adapter, because two adapters share it and no adapter may depend on another
   ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and the
   application crate do not use it.
+- **`imedge-php-schema`** — the PHP hub's central schema as data
+  ([ARC-php-schema-in-shared-crate §2, §7](adr/ARC-php-schema-in-shared-crate.md)): the
+  translation of inventory records into the change stream entries the PHP hub writes, from
+  `src/translation.toml`, with its checksums and the records of RRD files in its five tables of
+  RRD files under the UUIDv5 of the PHP node's namespace over the definitions of an archive set
+  or a data source list (`lib.rs`, `rows.rs`); and the row an entry leaves in its table, with the
+  PHP hub's value conversions, a UUID or checksum of 36 characters into 16 bytes, a text of `0x`
+  into its bytes, a flag into `y` or `n`, a position into the label of an ENUM, and the record a
+  stored row stands for (`stored.rs`). It holds no SQL and performs no I/O. The edge node's
+  PHP-hub adapter, the hub's MySQL adapter, the node's migration from the PHP node, and their
+  tests use it, and no other crate (`PHP_SCHEMA` of the architecture test). Its golden files under
+  `tests/golden/` hold the entries the PHP node writes for the recorded walks and the definitions
+  of its RRD files.
 - **`imedge-adapter-pki`** — the node's keys and certificates and the mutual TLS of its peer
   links, without the specifics of any CA
   ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): a new ECDSA P-256 key, a
@@ -747,11 +760,9 @@ golden path and the test pattern an agent copies from are named here.
   read of either stream holds more entries than asked or more than 16 MiB of them, or where
   `Gone` of the trap stream names no position above the one asked from.
 - **`imedge-adapter-php-hub`** — everything a node does only for the PHP hub
-  ([ARC-php-schema-in-shared-crate](adr/ARC-php-schema-in-shared-crate.md)); so far the translation
-  of inventory records into the change stream entries the hub writes, the records of RRD files into
-  its five tables of RRD files with the UUIDv5 of the PHP node's namespace over the definitions of
-  an archive set or a data source list, `node.streamDbChanges`
-  (`stream.rs`), the routing messages and peer
+  ([ARC-php-schema-in-shared-crate](adr/ARC-php-schema-in-shared-crate.md)); so far
+  `node.streamDbChanges` on the translation of `imedge-php-schema` (`stream.rs`), the routing
+  messages and peer
   types of the PHP mesh (`mesh.rs`), the trust in the hub's CA and the transition mode (`trust.rs`),
   and the node's peer links in the PHP mesh (`link.rs`). `HubTrust` holds the trusted CAs and, among
   them, the PHP hub's CA, named by a document of its own or as the only CA. `TransitionMode` is the
@@ -1085,12 +1096,25 @@ golden path and the test pattern an agent copies from are named here.
   not answer holds up no stop for longer. Nodes, the hub itself included, register in the table
   of nodes as the PHP hub registers them, with the UUID's 16 bytes, the default tenant, and the
   stream position `0-0`; a known UUID keeps its row and its name, and a name another node holds,
-  compared without case, is refused, naming that node. So far it hands out no configuration and
-  takes no change stream (tickets 17 and 18 of the hub plan). `src/testing.rs`, under the feature
-  `testing`, starts a MariaDB server of a test of its own on a Unix socket in a temporary
-  directory, through `setpriv --pdeathsig KILL` where installed, stops the servers that dead test
-  processes left behind, and builds the central schema from `schema/php-hub/central-schema.md`,
-  read at run time; `tests/mysql.rs` runs the adapter against it.
+  compared without case, is refused, naming that node. `streams.rs` writes the change streams as the
+  PHP hub does: each entry of a batch in a savepoint of the batch's transaction, translated by
+  `imedge-php-schema` into an insert of the whole row, an update of its other columns by its key,
+  none for a row of no other column, or a delete by its key; a create of a row that exists keeps the
+  row, logged; an entry it cannot write, a record type without a table among them, rolls back to its
+  savepoint and stops the node's stream before it with the error in `datanode.db_stream_error`, the
+  position stored in the same transaction, which reads each node's row locked, so that an operator's
+  clear is not written over. `every_nodes_records` reads the inventory back from the tables, a row
+  as the record it stands for, the target's tenant from `snmp_agent`, of every node, since the
+  schema keeps no node of a row; the port's read by node is refused. `open` refuses a server that
+  may lose a commit, naming each setting with its value and the value it needs, or the setting it
+  could not read: `innodb_flush_log_at_trx_commit` other than 1, or `sync_binlog` other than 1 with
+  the binary log on. So far it hands out no configuration (ticket 18 of the hub plan).
+  `src/testing.rs`, under the feature `testing`, starts a MariaDB server of a test of its own on a
+  Unix socket in a temporary directory, through `setpriv --pdeathsig KILL` where installed, with
+  server options of the test where it asks, stops the servers that dead test processes left behind,
+  and builds the central schema from `schema/php-hub/central-schema.md`, read at run time, with the
+  foreign keys and the timestamps the description names; `tests/mysql.rs` and `tests/streams.rs` run
+  the adapter against it.
 - **`imedge-adapter-admin`** — the admin socket of the hub
   ([API-mysql-hub-serves-local-socket §1](adr/API-mysql-hub-serves-local-socket.md)): bound with
   mode 0600, refused where a live process answers, removed when the hub stops. A line of request
@@ -1223,7 +1247,8 @@ golden path and the test pattern an agent copies from are named here.
   its `[store.mysql]` section, `mysql.rs` runs the hub in MySQL mode on the PHP hub's database
   through `imedge-adapter-php-mysql` instead
   ([DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md)): with the admin
-  socket and the hub link, but without the REST interface
+  socket and the hub link, whose change streams the ingest writes into the PHP hub's tables
+  (`tests/mysql_streams.rs` against a MariaDB server of a test), but without the REST interface
   ([API-versioned-rest-management §26](adr/API-versioned-rest-management.md)), the Icinga ingest,
   and the forwarding of traps, whose sections the configuration refuses there, as it refuses a
   `port` or `ca` its way to the server leaves unused; a hub whose name another node holds in the
@@ -1454,15 +1479,17 @@ golden path and the test pattern an agent copies from are named here.
 - **Golden files** — `bench/golden.py` runs the PHP node with the harness of the baseline on
   each recorded walk and writes the golden files of the SNMP scenarios for one target: the
   measurements under `crates/imedge-domain/tests/golden/` and the change stream entries under
-  `crates/imedge-adapter-php-hub/tests/golden/`; with `--sequence` it polls walks in turn with an
+  `crates/imedge-php-schema/tests/golden/`; with `--sequence` it polls walks in turn with an
   outage of the target before the last, and `crates/imedge-node/tests/golden_stream.rs` holds the
   creates, updates, and deletes of the state store read through the PHP-hub adapter to them.
   `crates/imedge-contract-tests/hub-rows.py` has the PHP hub of `php-mesh.py` read a Rust and a
   PHP edge node that poll one walk and compares the rows in its database, those of their RRD
-  files included, and requests a graph of a Rust node's file through the hub.
+  files included, and requests a graph of a Rust node's file through the hub; with `--hubs` it
+  compares the rows the PHP hub and a Rust hub in MySQL mode write for one Rust node, and with
+  `--web` it requests the views of Icinga Web 2 on the Rust hub's database.
   `bench/rrd_definitions_golden.php` runs the PHP node's classes and rrdtool on a few
   measurements and records the UUIDs of their archive sets and data source lists under
-  `crates/imedge-adapter-php-hub/tests/golden/`. `bench/rrd_golden.py`
+  `crates/imedge-php-schema/tests/golden/`. `bench/rrd_golden.py`
   hands a fixed sequence of
   measurements to the PHP node's metric store through its Lua script and writes what
   `rrdtool info` and `rrdtool fetch` read from each file under

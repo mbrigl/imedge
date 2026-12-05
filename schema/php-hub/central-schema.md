@@ -757,6 +757,12 @@ The hub writes the actions so:
   reads on the stream of each, so a stream reads on at most 12 seconds after an operator cleared
   its error (`src/DbStreamWriter.php`, line 34).
 
+The Rust hub in MySQL mode writes the records of the hub link by these rules, through the
+translation of `crates/imedge-php-schema/`, with one difference: an update sets every column of
+the row but the key properties, since an entry of the hub link carries the whole record and not
+the columns that changed. A column the record no longer holds becomes NULL, or the default the
+translation names for it, as the PHP node's entry writes it.
+
 The tables and columns the entries of the analysed commits carry. The PHP-hub adapter of a Rust
 edge node translates its records into these rows
 ([ARC-php-schema-in-shared-crate](../../docs/adr/ARC-php-schema-in-shared-crate.md)):

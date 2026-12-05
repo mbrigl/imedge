@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 imedge-domain.workspace = true
 imedge-app.workspace = true
+# The translation of records into the PHP hub's rows (ARC-php-schema-in-shared-crate §7).
+imedge-php-schema.workspace = true
 # MySQL and MariaDB through sqlx with rustls on ring (OPS-crates-chosen-per-port §4,
 # DAT-hub-optionally-on-php-mysql §8), without the default features of sqlx: no macros, no
 # migrator, since the MySQL mode runs no migration (§4), and no RSA, so a server that asks for

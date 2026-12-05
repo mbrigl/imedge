@@ -14,6 +14,7 @@
 use std::fmt::Write as _;
 
 pub mod rows;
+pub mod stored;
 
 use imedge_domain::{Change, ChangeAction, FieldValue, InventoryRecord};
 use serde::Deserialize;

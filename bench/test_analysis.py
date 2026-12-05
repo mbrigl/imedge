@@ -1096,6 +1096,29 @@ class RustHub(unittest.TestCase):
         self.assertIn("Scale of Q-6: held", text)
         self.assertNotIn("Steps of the ramp", text)
 
+    def test_the_markdown_names_the_servers_settings_of_the_mysql_mode(self):
+        report = self.hub_report(25000.0)
+        report["settings"]["writer"] = {"store": "mysql", "innodb_flush_log_at_trx_commit": "1",
+                                        "sync_binlog": "1", "log_bin": "ON"}
+        text = analysis.render_markdown(report)
+        self.assertIn("MySQL mode, innodb_flush_log_at_trx_commit=1 sync_binlog=1 log_bin=ON",
+                      text)
+        self.assertNotIn("journal_mode", text)
+
+    def test_a_hub_in_mysql_mode_decides_only_on_a_server_that_keeps_each_commit(self):
+        php = self.php_report(1.0)
+        for flush, sync, log_bin, durable in (("1", "0", "OFF", True), ("1", "1", "ON", True),
+                                              ("2", "0", "OFF", False), ("1", "0", "ON", False),
+                                              (None, None, None, False)):
+            writer = {"store": "mysql", "innodb_flush_log_at_trx_commit": flush,
+                      "sync_binlog": sync, "log_bin": log_bin}
+            self.assertEqual(baseline.hub_durable(writer), durable, writer)
+            report = self.hub_report(2.0)
+            report["settings"]["writer"] = writer
+            status, text = RustNode.versus(self, php, report)
+            self.assertEqual(status, 0 if durable else 1, writer)
+            self.assertEqual("nor a MySQL server that keeps each commit" in text, not durable)
+
     def test_the_figure_of_the_hub_says_how_it_was_measured(self):
         ingest = {"changes": 200000, "drained": 200000, "seconds": 8.0, "changes_per_s": 25000.0,
                   "hub_position": "1-200000", "limited_by": "not saturated", "evidence": "x"}
@@ -1110,6 +1133,10 @@ class RustHub(unittest.TestCase):
         self.assertEqual((args.node, args.hub_nodes, args.hub_rate, args.hub_seconds),
                          ("hub", 3, 1000.0, 600))
         self.assertTrue(args.load_binary.endswith("imedge-hub-load"))
+        self.assertEqual((args.hub_store, args.hub_log_bin), ("sqlite", False))
+        args = baseline.build_parser().parse_args(["run", "--node", "hub", "--hub-store", "mysql",
+                                                   "--hub-log-bin"])
+        self.assertEqual((args.hub_store, args.hub_log_bin), ("mysql", True))
         self.assertEqual(baseline.build_parser().parse_args(["run", "--only", "ingest"]).only,
                          "ingest")
 

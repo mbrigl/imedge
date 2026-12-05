@@ -9,11 +9,13 @@
 //! (§4). It keeps the PHP hub's single instance lock (§6, `lock`): a record of its process in
 //! the table of instances, refreshed every 3 seconds, and refused while another hub's record is
 //! fresh. It registers nodes in the table of nodes as the PHP hub does: by UUID and name, at the
-//! stream position `0-0`.
+//! stream position `0-0`. It writes the change streams of the nodes as the PHP hub does
+//! (`streams`), through the translation of `imedge-php-schema`, and refuses to open a server
+//! that does not keep a commit durable, since the hub acknowledges a position to an edge node
+//! once its batch commits (API-hub-node-protocol §7).
 //!
-//! So far the adapter registers nodes and keeps the lock. It refuses the change streams and the
-//! configuration of the nodes, which the hub's further tickets of the MySQL mode build, with an
-//! error of the kind `Unsupported`.
+//! It refuses the configuration of the nodes, which a further ticket of the MySQL mode builds,
+//! with an error of the kind `Unsupported`.
 //!
 //! The pool of `sqlx` runs on a runtime of the adapter's own, behind the blocking port
 //! [`InventoryRepository`]. An error names the database and where it is reached, never its
@@ -25,19 +27,22 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod lock;
+mod streams;
 #[cfg(feature = "testing")]
 pub mod testing;
 
 pub use lock::{ANSWERED_WITHIN, OnLost, Process, REFRESH_EVERY, STALE_AFTER_MS};
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use imedge_app::distribution::{ConfigurationSource, NodeConfiguration};
-use imedge_app::ports::{InventoryRepository, NodeRegistered};
+use imedge_app::ports::{HubRecord, InventoryRepository, NodeEntries, NodeRegistered, StreamState};
 use imedge_domain::NodeIdentity;
+use imedge_php_schema::Translation;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlSslMode};
 use sqlx::{Connection as _, Row};
 use tokio::runtime::Runtime;
@@ -155,6 +160,12 @@ pub enum OpenError {
         path: String,
         age_ms: u64,
     },
+    #[error(
+        "the central database {at} does not keep a commit durable, and the hub acknowledges a \
+         position to an edge node once it commits (API-hub-node-protocol §7): {settings}; set \
+         them with SET GLOBAL, or in the server's configuration, before this hub starts"
+    )]
+    Durability { at: String, settings: String },
     #[error("the central database {at}: {reason}")]
     Store { at: String, reason: String },
 }
@@ -170,6 +181,7 @@ pub struct MysqlInventory {
     /// single instance lock leaves this hub the one that registers nodes in the database.
     registering: Mutex<()>,
     instance: lock::Instance,
+    translation: Translation,
 }
 
 impl MysqlInventory {
@@ -213,6 +225,7 @@ impl MysqlInventory {
                 reason: e.to_string(),
             })?;
         let version = runtime.block_on(schema_version(&pool, &at))?;
+        runtime.block_on(durable(&pool, &at))?;
         // The lock is taken on a connection of its own, outside the pool, which closes with the
         // named lock it holds while it looks and records.
         let instance = runtime.block_on(async {
@@ -252,12 +265,25 @@ impl MysqlInventory {
             pool,
             registering: Mutex::new(()),
             instance,
+            translation: Translation::php_hub(),
         })
     }
 
     /// The version of the central schema the database records, 14 or 15.
     pub fn schema_version(&self) -> u16 {
         self.version
+    }
+
+    /// The records of the rows of every table the translation writes, of every node, since the
+    /// central schema keeps no node of a row, as far as the columns hold them
+    /// ([`Translation::stored_record`]), ordered by target, type, and key.
+    pub fn every_nodes_records(&self) -> io::Result<Vec<HubRecord>> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.pool.acquire().await?;
+                streams::records(&mut connection, &self.translation).await
+            })
+            .map_err(|e| self.failed(e))
     }
 
     /// The UUID of this hub's record in the table of instances.
@@ -367,6 +393,87 @@ async fn schema_version(pool: &MySqlPool, at: &str) -> Result<u16, OpenError> {
         })
 }
 
+/// Refuses a server that may lose a commit it confirmed: `innodb_flush_log_at_trx_commit` must be
+/// 1, and `sync_binlog` must be 1 where the binary log is on. The error names each setting, its
+/// value, and the value it needs, or the setting it could not read.
+async fn durable(pool: &MySqlPool, at: &str) -> Result<(), OpenError> {
+    let rows = sqlx::query(
+        "SHOW GLOBAL VARIABLES WHERE Variable_name IN \
+         ('innodb_flush_log_at_trx_commit', 'sync_binlog', 'log_bin')",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| OpenError::Store {
+        at: at.to_owned(),
+        reason: e.to_string(),
+    })?;
+    let mut values = HashMap::new();
+    for row in &rows {
+        let (Ok(name), Ok(value)) = (row.try_get::<String, _>(0), row.try_get::<String, _>(1))
+        else {
+            continue;
+        };
+        values.insert(name.to_ascii_lowercase(), value);
+    }
+    let value = |name: &str| values.get(name).map(String::as_str);
+    let settings = durability_refusals(
+        value("innodb_flush_log_at_trx_commit"),
+        value("sync_binlog"),
+        value("log_bin"),
+    );
+    if settings.is_empty() {
+        Ok(())
+    } else {
+        Err(OpenError::Durability {
+            at: at.to_owned(),
+            settings: settings.join("; "),
+        })
+    }
+}
+
+/// The settings of [`durable`] that keep a commit from being durable, each with its value and the
+/// value it needs, and each setting the server did not show: `binary_log` is `1` or `ON`, in any
+/// case, where the binary log is on, and `0` or `OFF` where it is off.
+fn durability_refusals(
+    flush: Option<&str>,
+    sync: Option<&str>,
+    binary_log: Option<&str>,
+) -> Vec<String> {
+    let mut refused = Vec::new();
+    match flush {
+        Some("1") => {}
+        Some(flush) => refused.push(format!(
+            "innodb_flush_log_at_trx_commit is {flush} and must be 1"
+        )),
+        None => refused
+            .push("innodb_flush_log_at_trx_commit could not be read, and must be 1".to_owned()),
+    }
+    let on = match binary_log {
+        Some(on) if on == "1" || on.eq_ignore_ascii_case("ON") => true,
+        Some(off) if off == "0" || off.eq_ignore_ascii_case("OFF") => false,
+        Some(other) => {
+            refused.push(format!(
+                "log_bin is {other}, neither on nor off, so sync_binlog cannot be judged"
+            ));
+            false
+        }
+        None => {
+            refused.push("log_bin could not be read, so sync_binlog cannot be judged".to_owned());
+            false
+        }
+    };
+    match (on, sync) {
+        (true, Some("1")) | (false, _) => {}
+        (true, Some(sync)) => refused.push(format!(
+            "sync_binlog is {sync} and must be 1, since the binary log is on"
+        )),
+        (true, None) => refused.push(
+            "sync_binlog could not be read, and must be 1, since the binary log is on".to_owned(),
+        ),
+    }
+    refused
+}
+
 /// The UUID of the column `index` of `row`, 16 raw bytes.
 fn uuid_of(row: &sqlx::mysql::MySqlRow, index: usize) -> Result<Uuid, sqlx::Error> {
     let bytes: Vec<u8> = row.try_get(index)?;
@@ -446,6 +553,59 @@ impl InventoryRepository for MysqlInventory {
         self.insert_node(node, tenant)
     }
 
+    fn stream_state(&self, node: Uuid) -> io::Result<Option<StreamState>> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.pool.acquire().await?;
+                streams::state(&mut connection, node).await
+            })
+            .map_err(|e| self.failed(e))
+    }
+
+    /// Writes the batch in one transaction, as the PHP hub writes the entries of its edge nodes
+    /// (`streams`); the commit is durable, since the server keeps every commit durable or the
+    /// adapter did not open it.
+    fn write_streams(&self, batch: &[NodeEntries]) -> io::Result<Vec<StreamState>> {
+        self.runtime
+            .block_on(async {
+                let mut transaction = self.pool.begin().await?;
+                let states = streams::write(&mut transaction, &self.translation, batch).await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(states)
+            })
+            .map_err(|e| self.failed(e))
+    }
+
+    fn stop_stream(&self, node: Uuid, error: &str) -> io::Result<Option<StreamState>> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.pool.acquire().await?;
+                streams::set_error(&mut connection, node, Some(error)).await
+            })
+            .map_err(|e| self.failed(e))
+    }
+
+    fn clear_stream_error(&self, node: Uuid) -> io::Result<Option<StreamState>> {
+        self.runtime
+            .block_on(async {
+                let mut connection = self.pool.acquire().await?;
+                streams::set_error(&mut connection, node, None).await
+            })
+            .map_err(|e| self.failed(e))
+    }
+
+    /// Refused: the central schema keeps no node of a row, so it cannot tell the records of the
+    /// node `node` from those of every other node ([`MysqlInventory::every_nodes_records`]).
+    fn inventory_records(&self, node: Uuid) -> io::Result<Vec<HubRecord>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "the MySQL mode cannot read the inventory records of the node {node} alone: the \
+                 central schema keeps no node of a row"
+            ),
+        ))
+    }
+
     /// The database server's own backup copies the central database in MySQL mode; the hub
     /// writes no copy of it.
     fn back_up(&self, into: &Path) -> io::Result<()> {
@@ -465,5 +625,57 @@ impl ConfigurationSource for MysqlInventory {
     fn configuration(&self, node: Uuid) -> io::Result<Option<NodeConfiguration>> {
         let _ = node;
         Err(unsupported("hand the edge nodes their configuration"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::durability_refusals;
+
+    // Criterion 8 of ticket 17 of the hub: each setting that keeps a commit from being durable is
+    // named with its value and the value it needs, whatever form the server gives the binary log
+    // (MariaDB `1`, MySQL `ON`), and a setting the server did not show is named too.
+    // Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql
+    #[test]
+    fn each_setting_that_may_lose_a_commit_is_named_with_its_value_and_the_value_it_needs() {
+        for off in ["0", "OFF", "off"] {
+            assert!(
+                durability_refusals(Some("1"), Some("0"), Some(off)).is_empty(),
+                "{off}"
+            );
+        }
+        for on in ["1", "ON", "on"] {
+            assert!(
+                durability_refusals(Some("1"), Some("1"), Some(on)).is_empty(),
+                "{on}"
+            );
+            assert_eq!(
+                durability_refusals(Some("2"), Some("0"), Some(on)),
+                [
+                    "innodb_flush_log_at_trx_commit is 2 and must be 1",
+                    "sync_binlog is 0 and must be 1, since the binary log is on"
+                ],
+                "{on}"
+            );
+        }
+        assert_eq!(
+            durability_refusals(Some("0"), Some("0"), Some("OFF")),
+            ["innodb_flush_log_at_trx_commit is 0 and must be 1"]
+        );
+        assert_eq!(
+            durability_refusals(None, None, None),
+            [
+                "innodb_flush_log_at_trx_commit could not be read, and must be 1",
+                "log_bin could not be read, so sync_binlog cannot be judged"
+            ]
+        );
+        assert_eq!(
+            durability_refusals(Some("1"), None, Some("ON")),
+            ["sync_binlog could not be read, and must be 1, since the binary log is on"]
+        );
+        assert_eq!(
+            durability_refusals(Some("1"), Some("1"), Some("MAYBE")),
+            ["log_bin is MAYBE, neither on nor off, so sync_binlog cannot be judged"]
+        );
     }
 }

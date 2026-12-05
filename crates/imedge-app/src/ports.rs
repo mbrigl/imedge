@@ -483,7 +483,8 @@ pub trait InventoryRepository: Send + Sync {
     }
 
     /// The inventory records the change stream of the node `node` wrote, ordered by target, type,
-    /// and key. A store that keeps no records refuses it.
+    /// and key: those of that node alone. A store that keeps no records refuses it, and so does a
+    /// store that keeps no node of a record, such as the central schema of the MySQL mode.
     fn inventory_records(&self, node: Uuid) -> io::Result<Vec<HubRecord>> {
         let _ = node;
         Err(unsupported("keep inventory records"))

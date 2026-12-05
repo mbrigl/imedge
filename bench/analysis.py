@@ -450,8 +450,14 @@ def render_markdown(report):
     if report.get("node") == "hub":
         writer = (report.get("settings") or {}).get("writer") or {}
         scale = report.get("scale") or {}
-        lines += ["", f"The hub's writing connection: journal_mode={writer.get('journal_mode')} "
-                  f"synchronous={writer.get('synchronous')}.", "",
+        if writer.get("store") == "mysql":
+            shown = ("MySQL mode, innodb_flush_log_at_trx_commit="
+                     f"{writer.get('innodb_flush_log_at_trx_commit')} sync_binlog="
+                     f"{writer.get('sync_binlog')} log_bin={writer.get('log_bin')}")
+        else:
+            shown = (f"journal_mode={writer.get('journal_mode')} "
+                     f"synchronous={writer.get('synchronous')}")
+        lines += ["", f"The hub's writing connection: {shown}.", "",
                   f"Scale of Q-6: {'held' if scale.get('held') else 'NOT held'}; "
                   f"{scale.get('evidence')}."]
     shares = report.get("resolution") or {}

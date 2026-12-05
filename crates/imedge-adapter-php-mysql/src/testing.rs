@@ -108,6 +108,12 @@ impl MariaDb {
     /// Starts a server in a new directory of the temporary directory named after `name` and the
     /// process; none where MariaDB is not installed outside CI.
     pub fn start(name: &str) -> Option<MariaDb> {
+        Self::start_with(name, &[])
+    }
+
+    /// As [`MariaDb::start`], with the further options `options` of the server, such as
+    /// `--log-bin`.
+    pub fn start_with(name: &str, options: &[&str]) -> Option<MariaDb> {
         let found = (
             program("mariadbd"),
             program("mariadb-install-db"),
@@ -159,6 +165,7 @@ impl MariaDb {
                 "--innodb-buffer-pool-size=32M",
                 "--innodb-log-file-size=8M",
             ])
+            .args(options)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -372,7 +379,8 @@ fn description() -> String {
 }
 
 /// The statements that create the central schema at `version` on an empty database, from its
-/// description, with the tenant column of racks where `rack_tenant` holds: every table, and the
+/// description, with the tenant column of racks where `rack_tenant` holds: every table with the
+/// foreign keys the description names, cascading where it says "deleted with it", and the
 /// version record, which holds 14 and each version above it up to `version`, or `version`
 /// alone below 14.
 pub fn central_schema(version: u16, rack_tenant: bool) -> String {
@@ -381,7 +389,9 @@ pub fn central_schema(version: u16, rack_tenant: bool) -> String {
         .split("\n## ")
         .find(|s| s.starts_with("Tables\n"))
         .expect("the description has the section Tables");
-    let mut statements = String::new();
+    let primary = primary_keys(section);
+    // The tables refer to each other in no order of their own.
+    let mut statements = String::from("SET FOREIGN_KEY_CHECKS = 0;\n");
     for table in section.split("\n### `").skip(1) {
         let name = table.split('`').next().unwrap();
         let mut columns = Vec::new();
@@ -402,7 +412,28 @@ pub fn central_schema(version: u16, rack_tenant: bool) -> String {
             } else {
                 ""
             };
-            columns.push(format!("`{column}` {}{not_null}", sql_type(kind)));
+            // The database sets such a time on every insert and update.
+            let set = if kind == "timestamp" && meaning.starts_with("Set by the database") {
+                " DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
+            } else {
+                ""
+            };
+            columns.push(format!("`{column}` {}{not_null}{set}", sql_type(kind)));
+            if let Some(referred) = meaning
+                .split("foreign key to `")
+                .nth(1)
+                .and_then(|rest| rest.split('`').next())
+            {
+                let on_delete = if meaning.contains("deleted with it") {
+                    " ON DELETE CASCADE"
+                } else {
+                    ""
+                };
+                columns.push(format!(
+                    "FOREIGN KEY (`{column}`) REFERENCES `{referred}` (`{}`){on_delete}",
+                    primary[referred]
+                ));
+            }
             if meaning.to_ascii_lowercase().contains("name, unique") {
                 columns.push(format!("UNIQUE KEY (`{column}`)"));
             }
@@ -416,6 +447,7 @@ pub fn central_schema(version: u16, rack_tenant: bool) -> String {
             columns.join(",\n  ")
         ));
     }
+    statements.push_str("SET FOREIGN_KEY_CHECKS = 1;\n");
     let versions: Vec<u16> = if version < 14 {
         vec![version]
     } else {
@@ -428,6 +460,27 @@ pub fn central_schema(version: u16, rack_tenant: bool) -> String {
         ));
     }
     statements
+}
+
+/// The first column of the primary key of each table of the section *Tables*, which a foreign
+/// key of the description refers to.
+fn primary_keys(section: &str) -> std::collections::HashMap<&str, &str> {
+    let mut keys = std::collections::HashMap::new();
+    for table in section.split("\n### `").skip(1) {
+        let name = table.split('`').next().unwrap();
+        let first = table
+            .lines()
+            .filter(|l| l.starts_with("| `"))
+            .find_map(|line| {
+                let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+                (cells[5].starts_with("Primary key") || cells[5].starts_with("Key part"))
+                    .then(|| cells[1].trim_matches('`'))
+            });
+        if let Some(first) = first {
+            keys.insert(name, first);
+        }
+    }
+    keys
 }
 
 /// The SQL type of a type of the description: an `enum(a, b)` with its values quoted, any other

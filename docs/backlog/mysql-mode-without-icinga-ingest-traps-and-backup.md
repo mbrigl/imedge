@@ -7,8 +7,9 @@ there, and a running hub in MySQL mode answers `imedge-hub backup` that it write
 central database being its server's to back up; without a running hub the command finds no
 `inventory.db` and refuses. The hub's CA and token file lie in the state directory as in SQLite
 mode. No ADR and no ticket of the hub plan says whether a hub in MySQL mode ingests Icinga
-performance data, forwards traps to Icinga, or backs up its state directory; the plan's tickets 17
-to 19 build the change streams, the configuration, and Icinga Web 2 on the local socket. The human
+performance data, forwards traps to Icinga, or backs up its state directory; ticket 17 built the
+change streams, and the plan's tickets 18 and 19 build the configuration and Icinga Web 2 on the
+local socket. The human
 decides whether these come to the MySQL mode, or the spec says they stay with SQLite mode.
 
 **Where.** `crates/imedge-hub/src/config.rs` (`StoreSection::check`, the refusals `MysqlIcinga`

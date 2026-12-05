@@ -15,6 +15,6 @@ naming that field (`Join` stands in `crates/imedge-domain/src/scenario.rs`, and 
 `crates/imedge-domain/src/scenario/mapping.rs` matches its `with` against any field of the joined
 row). What the fix needs now is a decision, not code: the scenario's output
 then departs from the PHP node's, so the golden change stream entries of the PHP-hub adapter
-(`crates/imedge-adapter-php-hub/tests/golden/router.entries.json` and those of `switch`) change,
+(`crates/imedge-php-schema/tests/golden/router.entries.json` and those of `switch`) change,
 the parity with the PHP node no longer holds there, and the hub sees the STP state move to other
 rows when an edge node switches.

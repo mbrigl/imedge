@@ -8,7 +8,7 @@ hands the node one target with the walk. After the scheduled scenarios have run 
 reads, for that target:
 
 - the change stream entries the node wrote, in table, action, key, key properties, checksum,
-  and value, into `crates/imedge-adapter-php-hub/tests/golden/<walk>.entries.json`;
+  and value, into `crates/imedge-php-schema/tests/golden/<walk>.entries.json`;
 - the first measurement of each measured instance, with the name and type of each data source,
   into `crates/imedge-domain/tests/golden/<walk>.measurements.json`.
 
@@ -52,7 +52,7 @@ sys.path.insert(0, HERE)
 
 import baseline  # noqa: E402
 
-ENTRIES = os.path.join(REPO, "crates", "imedge-adapter-php-hub", "tests", "golden")
+ENTRIES = os.path.join(REPO, "crates", "imedge-php-schema", "tests", "golden")
 MEASUREMENTS = os.path.join(REPO, "crates", "imedge-domain", "tests", "golden")
 # The tables of RRD files belong to the metric store, not to the scenarios.
 RRD_PREFIX = "rrd_"

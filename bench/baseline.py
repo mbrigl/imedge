@@ -1420,9 +1420,16 @@ def pipeline(redis, commands):
 # The hub of the benchmark. The change sources of `imedge-hub-load` check its certificate by its
 # UUID as a DNS name, which the hub's CA writes into every node certificate.
 HUB_UUID = "3c0f6a52-81d4-4b7e-9f2a-6d5e4c3b2a19"
+# The roles extension of a node certificate under the base of a build without
+# IMEDGE_ROLES_OID_BASE (SEC-mtls-node-identity-roles §3, crates/imedge-adapter-pki/build.rs); a
+# node of the hub link needs the role peer.
+ROLES_OID = f"{os.environ.get('IMEDGE_ROLES_OID_BASE', '1.3.6.1.4.1.32473')}.509.2"
 HUB_NAME = HUB_UUID
 # The line in which the hub names the settings of its writing connection.
 HUB_WRITER = re.compile(r"writes with journal_mode=(\S+) synchronous=(\S+)")
+# The server settings that decide whether a commit of the hub in MySQL mode is durable, which the
+# hub checks at its start (DAT-hub-optionally-on-php-mysql, API-hub-node-protocol §7).
+MYSQL_DURABILITY = ("innodb_flush_log_at_trx_commit", "sync_binlog", "log_bin")
 # The answer of `imedge-hub stream <node>`.
 HUB_STREAM = re.compile(r"written up to (\d+-\d+), (flowing|stopped: .*)$")
 
@@ -1436,9 +1443,10 @@ def openssl(*args):
 def hub_pki(directory, nodes, state):
     """A CA of the run with openssl, and a certificate for each node UUID of `nodes`, each with its
     P-256 key: the layout `imedge-hub-load` reads, ca.pem and nodes/<uuid>.pem and .key. The hub
-    requires the node UUID as the URI of a certificate (SEC-mtls-node-identity-roles §2). The CA
-    goes into keys/ of the hub's new state directory `state` as the hub's own, so that the hub
-    issues its own certificate from it (SEC-hub-ca-one-online-key §7, §22)."""
+    requires the node UUID as the URI of a certificate (SEC-mtls-node-identity-roles §2), and the
+    role peer in its roles extension for the hello of the hub link (§3). The CA goes into keys/
+    of the hub's new state directory `state` as the hub's own, so that the hub issues its own
+    certificate from it (SEC-hub-ca-one-online-key §7, §22)."""
     os.makedirs(os.path.join(directory, "nodes"))
     config = os.path.join(directory, "openssl.cnf")
     with open(config, "w", encoding="ascii") as handle:
@@ -1456,7 +1464,8 @@ def hub_pki(directory, nodes, state):
         with open(extensions, "w", encoding="ascii") as handle:
             handle.write("[leaf]\nbasicConstraints = critical,CA:FALSE\n"
                          "keyUsage = critical,digitalSignature\n"
-                         f"extendedKeyUsage = serverAuth,clientAuth\nsubjectAltName = {names}\n")
+                         f"extendedKeyUsage = serverAuth,clientAuth\nsubjectAltName = {names}\n"
+                         f"{ROLES_OID} = ASN1:SEQUENCE:roles\n[roles]\nrole = UTF8:peer\n")
         openssl("req", "-new", *curve, "-keyout", f"{stem}.key", "-out", f"{stem}.csr",
                 "-subj", f"/CN={node}", "-config", config)
         openssl("x509", "-req", "-in", f"{stem}.csr", "-CA", ca, "-CAkey", ca_key,
@@ -1479,9 +1488,21 @@ def hub_pki(directory, nodes, state):
             handle.write(content)
 
 
+def hub_durable(writer):
+    """Whether the hub of these settings of its writing connection acknowledges only durable
+    positions: synchronous=FULL in SQLite mode, as it ships; in MySQL mode, the server's
+    settings that the hub demands at its start."""
+    writer = writer or {}
+    if writer.get("store") == "mysql":
+        return (writer.get("innodb_flush_log_at_trx_commit") == "1"
+                and (writer.get("log_bin") in ("0", "OFF") or writer.get("sync_binlog") == "1"))
+    return writer.get("synchronous") == "FULL"
+
+
 class HubBench:
-    """The Rust hub of `--hub-binary` in SQLite mode, as it ships, with its hub link on the
-    loopback, and the change sources of `--load-binary`."""
+    """The Rust hub of `--hub-binary` with its hub link on the loopback, and the change sources
+    of `--load-binary`: in SQLite mode as it ships, or with `--hub-store mysql` in MySQL mode on
+    a MariaDB of its own with the PHP hub's schema, the binary log on with `--hub-log-bin`."""
 
     def __init__(self, args, workdir):
         self.args = args
@@ -1496,6 +1517,43 @@ class HubBench:
         self.nodes = sorted(str(uuid.uuid5(NAMESPACE, f"hub-node-{i}"))
                             for i in range(1 + args.hub_nodes))
         self.address = None
+        self.db_socket = None
+        self.mariadb = None
+
+    def start_mariadb(self):
+        """The MariaDB of the MySQL mode, with the PHP hub's schema of the PHP baseline and its
+        version record, as `Bench.start_mariadb` starts the PHP hub's, and with the binary log
+        under `--hub-log-bin`, synchronised at each commit as the hub demands."""
+        data = os.path.join(self.work, "mariadb")
+        subprocess.run(["mariadb-install-db", f"--datadir={data}", "--skip-test-db",
+                        "--auth-root-authentication-method=socket"], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.db_socket = os.path.join(self.work, "mysql.sock")
+        binary_log = ([f"--log-bin={os.path.join(data, 'binlog')}", "--sync-binlog=1"]
+                      if self.args.hub_log_bin else [])
+        self.mariadb = self.processes.start(
+            ["mariadbd", "--no-defaults", f"--datadir={data}", f"--socket={self.db_socket}",
+             "--skip-networking", "--innodb-buffer-pool-size=1G", *binary_log],
+            os.path.join(self.work, "mariadb.log"))
+        wait_for(lambda: self.sql("SELECT 1", check=False) is not None, 60, "MariaDB")
+        self.sql("CREATE DATABASE imedge CHARACTER SET utf8mb4")
+        with open(os.path.join(CACHE, "inventory-feature", "schema", "mysql.sql"), "rb") as schema:
+            subprocess.run(self.mariadb_cmd("imedge"), stdin=schema, check=True)
+        self.sql("INSERT IGNORE INTO schema_migration VALUES (15, 'inventory', NOW())", "imedge")
+
+    def mariadb_cmd(self, database=None):
+        cmd = ["mariadb", "--no-defaults", "-S", self.db_socket, "-u", getpass.getuser(),
+               "-N", "-B"]
+        return cmd + ([database] if database else [])
+
+    def sql(self, statement, database=None, check=True):
+        result = subprocess.run(self.mariadb_cmd(database) + ["-e", statement],
+                                capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            if check:
+                raise RuntimeError(f"SQL failed: {result.stderr.strip()}")
+            return None
+        return [line.split("\t") for line in result.stdout.splitlines()]
 
     def write_config(self):
         hub_pki(self.pki, self.nodes, os.path.join(self.work, "state"))
@@ -1508,6 +1566,10 @@ class HubBench:
                 f'[hub]\nstate_directory = "{self.work}/state"\n'
                 f'admin_socket = "{self.work}/admin.sock"\n'
                 f'[hub-link]\nlisten = "{self.address}"\n')
+            if self.db_socket:
+                handle.write(f'[store]\nbackend = "mysql"\n[store.mysql]\n'
+                             f'socket = "{self.db_socket}"\ndatabase = "imedge"\n'
+                             f'user = "{getpass.getuser()}"\n')
 
     def start_hub(self):
         self.hub = self.processes.start([self.args.hub_binary, "run", "--config", self.config],
@@ -1525,7 +1587,11 @@ class HubBench:
 
     def writer_settings(self):
         """The journal mode and the synchronous of the hub's writing connection, as its log names
-        them."""
+        them; in MySQL mode the server's settings that decide whether a commit is durable."""
+        if self.db_socket:
+            values = dict(self.sql("SHOW GLOBAL VARIABLES WHERE Variable_name IN ("
+                                   + ",".join(f"'{n}'" for n in MYSQL_DURABILITY) + ")"))
+            return {"store": "mysql", **{name: values.get(name) for name in MYSQL_DURABILITY}}
         with open(os.path.join(self.work, "hub.log"), encoding="utf-8", errors="replace") as log:
             match = HUB_WRITER.search(log.read())
         return ({"journal_mode": match.group(1), "synchronous": match.group(2)} if match
@@ -1533,6 +1599,10 @@ class HubBench:
 
     def hub_pids(self):
         return phpnode.process_tree(self.hub.pid) if self.hub else []
+
+    def db_pids(self):
+        """The MariaDB of the MySQL mode, which writes what the hub sends it."""
+        return [self.mariadb.pid] if self.mariadb and self.mariadb.poll() is None else []
 
     def source_pids(self):
         return [p.pid for p in self.sources if p.poll() is None]
@@ -1569,7 +1639,8 @@ class HubBench:
 
 
 def hub_usage(bench):
-    return Usage({"node": bench.hub_pids, "simulator": bench.source_pids}, bench.work)
+    return Usage({"node": bench.hub_pids, "simulator": bench.source_pids,
+                  "database": bench.db_pids}, bench.work)
 
 
 def hub_limit(used, saturated_why):
@@ -1635,6 +1706,9 @@ def run_hub(args, out, workdir):
     bench = HubBench(args, workdir)
     ingest, load, writer, aborted = None, None, None, None
     try:
+        if args.hub_store == "mysql":
+            log("starting MariaDB for the hub in MySQL mode")
+            bench.start_mariadb()
         bench.write_config()
         log("starting the Rust hub")
         bench.start_hub()
@@ -1660,7 +1734,7 @@ def run_hub(args, out, workdir):
             "commit": first_line(["git", "-C", REPO, "rev-parse", "HEAD"])}},
         "settings": {"changes": args.changes, "hub_nodes": args.hub_nodes,
                      "hub_rate": args.hub_rate, "hub_seconds": args.hub_seconds,
-                     "writer": writer},
+                     "hub_store": args.hub_store, "writer": writer},
         "ingest": ingest,
         "load": load,
         "figures": {"central_db_changes_per_s": ingest_figure(ingest, "hub")},
@@ -1668,8 +1742,11 @@ def run_hub(args, out, workdir):
         "scale": analysis.hub_scale(load) if load else None,
         "steps": [],
         "notes": [
-            "The Rust hub in SQLite mode as it ships: one writing connection with the settings "
-            "of `settings.writer`, batched transactions, and the position of each node "
+            ("The Rust hub in SQLite mode as it ships: one writing connection with the settings "
+             "of `settings.writer`, " if args.hub_store == "sqlite" else
+             "The Rust hub in MySQL mode on a MariaDB of the run with the PHP hub's schema, the "
+             "server's settings that decide durability in `settings.writer`: ")
+            + "batched transactions, and the position of each node "
             "acknowledged only after its commit. The backlog of the PHP baseline reaches it as "
             "the change stream of one node over the hub link; the figure counts from the hub's "
             "first read to its read from the last change.",
@@ -2302,10 +2379,10 @@ def versus(php_path, rust_path, markdown=None):
     if kind == "hub":
         # The hub is compared as it ships (criterion 2) and at the scale of Q-6, or not at all.
         writer = (rust.get("settings") or {}).get("writer")
-        durable = (writer or {}).get("synchronous") == "FULL"
+        durable = hub_durable(writer)
         lines.append(f"Rust hub, its writing connection: {writer}"
-                     + ("" if durable else "; not synchronous=FULL as it ships, so the "
-                        "comparison decides nothing"))
+                     + ("" if durable else "; not synchronous=FULL as it ships, nor a MySQL "
+                        "server that keeps each commit, so the comparison decides nothing"))
         lines.append("")
         scale = rust.get("scale") or {}
         lines.append(f"Rust hub, scale of Q-6: {'held' if scale.get('held') else 'NOT held'}; "
@@ -2380,6 +2457,11 @@ def build_parser():
                             help="the PHP node: measure the ingest alone")
     run_parser.add_argument("--hub-binary", default=os.path.join(REPO, "target", "release",
                                                                  "imedge-hub"))
+    run_parser.add_argument("--hub-store", choices=("sqlite", "mysql"), default="sqlite",
+                            help="the hub's store: SQLite as it ships, or MySQL mode on a "
+                                 "MariaDB of the run (--hub-binary built with the feature mysql)")
+    run_parser.add_argument("--hub-log-bin", action="store_true",
+                            help="MySQL mode: the server's binary log on, with sync_binlog=1")
     run_parser.add_argument("--load-binary", default=os.path.join(REPO, "target", "release",
                                                                   "imedge-hub-load"),
                             help="the change sources of the hub, imedge-hub-load")

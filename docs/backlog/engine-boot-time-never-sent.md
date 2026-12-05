@@ -8,5 +8,5 @@ discovery. The walks were served over SNMPv2c only. Whether an SNMPv3 target mak
 send the boot count and time from its engine discovery, and so a different row, is not verified;
 the translation omits the column.
 
-**Where.** `schema/php-hub/central-schema.md`, `crates/imedge-adapter-php-hub/src/translation.toml`,
+**Where.** `schema/php-hub/central-schema.md`, `crates/imedge-php-schema/src/translation.toml`,
 `bench/golden.py` (it serves v2c only).

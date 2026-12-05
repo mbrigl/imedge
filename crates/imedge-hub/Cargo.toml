@@ -83,6 +83,8 @@ tokio-util.workspace = true
 # The MariaDB server of the tests of the MySQL mode; a dev-dependency, which the program of the
 # hub does not carry.
 imedge-adapter-php-mysql = { workspace = true, features = ["testing"] }
+# What the central schema holds of a record, which the tests of the MySQL mode compare.
+imedge-php-schema.workspace = true
 
 [lints]
 workspace = true

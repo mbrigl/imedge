@@ -169,7 +169,7 @@ impl Translation {
 impl Column {
     /// The field a value of the column holds, as the translation would have written it; none
     /// for null, and for a value the column's encoding cannot hold.
-    fn taken_back(&self, value: &Value) -> Option<FieldValue> {
+    pub(crate) fn taken_back(&self, value: &Value) -> Option<FieldValue> {
         let label = |position: u64| {
             let index = usize::try_from(position).ok()?.checked_sub(1)?;
             self.labels.get(index).cloned().map(FieldValue::Text)
@@ -217,7 +217,7 @@ fn plain_back(value: &Value) -> Option<FieldValue> {
 }
 
 /// The octets `0x` and hexadecimal digits spell.
-fn octets(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn octets(text: &str) -> Option<Vec<u8>> {
     let hex = text.strip_prefix("0x")?;
     if hex.is_empty() || !hex.len().is_multiple_of(2) {
         return None;

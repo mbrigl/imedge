@@ -3,13 +3,15 @@
 //! stream that holds no entry.
 #![allow(dead_code, reason = "each test uses a part")]
 
+pub mod streams;
+
 use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use imedge_adapter_hub_link::HubLinkSettings;
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
@@ -381,6 +383,59 @@ impl Hub {
         );
         (output.status.success(), text)
     }
+}
+
+/// The configuration of `hub` with the store set to the database `database` of the server's
+/// Unix socket `socket`, and the user's password in a file of the hub's user of mode 0600.
+pub fn on_mysql(hub: &Hub, socket: &std::path::Path, database: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let password = hub.dir.join("mysql.password");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&password)
+        .unwrap();
+    std::io::Write::write_all(&mut file, b"imedge\n").unwrap();
+    let mut config = std::fs::read_to_string(&hub.config).unwrap();
+    config.push_str(&format!(
+        "[store]\nbackend = \"mysql\"\n[store.mysql]\nsocket = \"{}\"\ndatabase = \"{database}\"\n\
+         user = \"imedge\"\npassword_file = \"{}\"\n",
+        socket.display(),
+        password.display()
+    ));
+    std::fs::write(&hub.config, config).unwrap();
+}
+
+/// Runs the hub of `hub` to its end, as a start it refuses ends, and returns its log; fails the
+/// test where the hub still runs after 30 seconds, as one that started does.
+pub fn refused(hub: &Hub) -> String {
+    let mut child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+            .arg("run")
+            .arg("--config")
+            .arg(&hub.config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let ran = child.into_child().wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&ran.stderr).into_owned();
+    assert!(
+        status.is_some_and(|status| !status.success()),
+        "the hub started: {log}"
+    );
+    log
 }
 
 /// A change stream that holds no entry, for an edge node whose stream the test does not read.

@@ -580,7 +580,9 @@ the device as the first, PHP node's rows do; the device stays changed until `php
 With `--hub-position` the script names the hub's position to the migration, as read at the hub after
 the stop, instead of the migration reading it through `mariadb`.
 `crates/imedge-contract-tests/hub-rows.py` holds the rows a Rust and a PHP node write for one walk
-against each other in the same mesh.
+against each other in the same mesh. With `--hubs` it holds the rows the PHP hub and a Rust hub in
+MySQL mode write for the same Rust node against each other, the Rust hub on a database `imedge_rust`
+beside the PHP hub's; `--web` then requests the views of Icinga Web 2 on that database over HTTP.
 
 The checks of Icinga Web 2 run in the Dev Container too. `bash bench/icingaweb2.sh install`
 fetches releases of Icinga Web 2, its libraries, and the IMEdge module into

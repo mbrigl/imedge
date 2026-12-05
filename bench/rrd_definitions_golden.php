@@ -3,7 +3,7 @@
  * Takes the golden file of the RRD definitions from the PHP node (ticket 31-rrd-files-in-the-change-stream).
  *
  *     php bench/rrd_definitions_golden.php <dir of the PHP clones> [rrdtool] \
- *         > crates/imedge-adapter-php-hub/tests/golden/rrd-definitions.json
+ *         > crates/imedge-php-schema/tests/golden/rrd-definitions.json
  *
  * For a few measurements it runs the PHP node's own path from a measurement to the rows of its
  * archive set and data source list: `DsHelper` picks the data sources, rrdtool creates the file
