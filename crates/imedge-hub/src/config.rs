@@ -56,6 +56,59 @@ pub struct StoreSection {
     pub mysql: Option<MysqlSection>,
 }
 
+/// The database of a PHP hub that an import reads (`imedge-hub import`), in the section
+/// `[store.mysql]` of its file, as the configuration of a hub in MySQL mode names it, so that such
+/// a configuration serves; the import reads no other setting of the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportSource {
+    pub mysql: MysqlSection,
+}
+
+#[derive(Deserialize)]
+struct SourceFile {
+    #[serde(default)]
+    store: Option<SourceStore>,
+}
+
+#[derive(Deserialize)]
+struct SourceStore {
+    #[serde(default)]
+    mysql: Option<MysqlSection>,
+}
+
+impl ImportSource {
+    /// Reads the file `path`, refusing what [`HubConfig::load`] refuses of `[store.mysql]`.
+    ///
+    /// # Errors
+    /// When the file cannot be read or parsed, names no `[store.mysql]`, or names the server twice
+    /// or not at all, or sets a port or a CA its way to the server does not use.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+        Self::parse(&text, path)
+    }
+
+    /// Reads the text of the file `path` as [`Self::load`] reads the file.
+    ///
+    /// # Errors
+    /// As [`Self::load`].
+    pub fn parse(text: &str, path: &Path) -> Result<Self, ConfigError> {
+        let file: SourceFile = toml::from_str(text).map_err(|source| ConfigError::Parse {
+            path: path.to_owned(),
+            source: Box::new(source),
+        })?;
+        let Some(mysql) = file.store.and_then(|s| s.mysql) else {
+            return Err(ConfigError::ImportNoSource {
+                path: path.to_owned(),
+            });
+        };
+        mysql.check_endpoint(path)?;
+        Ok(ImportSource { mysql })
+    }
+}
+
 impl StoreSection {
     /// The period of the comparison of each linked node's assignment with the store, in MySQL
     /// mode, whose database others write without telling the hub; none in SQLite mode, where
@@ -144,6 +197,36 @@ impl MysqlSection {
     /// The server's port over TCP.
     pub fn port(&self) -> u16 {
         self.port.unwrap_or(MYSQL_PORT)
+    }
+
+    /// Refuses a section that names the server twice or not at all, or sets a port or a CA its
+    /// way to the server does not use.
+    fn check_endpoint(&self, path: &Path) -> Result<(), ConfigError> {
+        let path = path.to_owned();
+        if self.socket.is_some() == self.host.is_some() {
+            return Err(ConfigError::MysqlWhere { path });
+        }
+        let ignored = |setting, reason| ConfigError::MysqlIgnored {
+            path: path.clone(),
+            setting,
+            reason,
+        };
+        if self.socket.is_some() && self.port.is_some() {
+            return Err(ignored("port", "the server is reached by its socket"));
+        }
+        if self.socket.is_some() && self.ca.is_some() {
+            return Err(ignored(
+                "ca",
+                "the server is reached by its socket, without TLS",
+            ));
+        }
+        if self.plain_tcp() && self.ca.is_some() {
+            return Err(ignored(
+                "ca",
+                "the server is reached on the loopback by plain TCP, without TLS",
+            ));
+        }
+        Ok(())
     }
 
     /// Whether the connection runs over plain TCP: to a host that is an address of the loopback,
@@ -299,7 +382,12 @@ impl IcingaSection {
     /// The UUID of the metric store of the hub `hub`.
     pub fn store_uuid(&self, hub: Uuid) -> Uuid {
         self.store_uuid
-            .unwrap_or_else(|| imedge_domain::uuid_v5(&hub, b"icinga-performance-data"))
+            .unwrap_or_else(|| Self::default_store_uuid(hub))
+    }
+
+    /// The UUID of the metric store of the hub `hub` where the configuration names none.
+    pub fn default_store_uuid(hub: Uuid) -> Uuid {
+        imedge_domain::uuid_v5(&hub, b"icinga-performance-data")
     }
 }
 
@@ -460,6 +548,10 @@ pub enum ConfigError {
     MysqlNotBuilt { path: PathBuf },
     #[error("{path}: [store] backend = \"mysql\" needs the section [store.mysql]")]
     MysqlNoSection { path: PathBuf },
+    #[error(
+        "{path}: names no section [store.mysql], the database of the PHP hub that the import reads"
+    )]
+    ImportNoSource { path: PathBuf },
     #[error("{path}: [store.mysql] is set, but [store] backend is \"sqlite\"")]
     MysqlUnused { path: PathBuf },
     #[error("{path}: [store.mysql] names the server by socket or by host, one of the two")]
@@ -592,34 +684,12 @@ impl StoreSection {
                 let Some(mysql) = &self.mysql else {
                     return Err(ConfigError::MysqlNoSection { path });
                 };
-                if mysql.socket.is_some() == mysql.host.is_some() {
-                    return Err(ConfigError::MysqlWhere { path });
-                }
+                mysql.check_endpoint(&path)?;
                 if !(1..=COMPARE_INTERVAL_AT_MOST).contains(&mysql.compare_interval) {
                     return Err(ConfigError::MysqlCompareInterval {
                         path,
                         seconds: mysql.compare_interval,
                     });
-                }
-                let ignored = |setting, reason| ConfigError::MysqlIgnored {
-                    path: path.clone(),
-                    setting,
-                    reason,
-                };
-                if mysql.socket.is_some() && mysql.port.is_some() {
-                    return Err(ignored("port", "the server is reached by its socket"));
-                }
-                if mysql.socket.is_some() && mysql.ca.is_some() {
-                    return Err(ignored(
-                        "ca",
-                        "the server is reached by its socket, without TLS",
-                    ));
-                }
-                if mysql.plain_tcp() && mysql.ca.is_some() {
-                    return Err(ignored(
-                        "ca",
-                        "the server is reached on the loopback by plain TCP, without TLS",
-                    ));
                 }
                 if config.rest.is_some() {
                     return Err(ConfigError::MysqlRest { path });
@@ -1221,6 +1291,33 @@ role = "ROLE"
             let config = store(&taken).unwrap();
             assert_eq!(config.store.mysql.unwrap().port(), 3307, "{taken}");
         }
+    }
+
+    // The source of an import is the section [store.mysql] of a file, such as the configuration
+    // of a hub in MySQL mode, whose other settings it reads not; it refuses a file without that
+    // section, and one that names the server twice or sets a port its socket does not use.
+    // Verifies: DAT-central-store-own-schema
+    #[test]
+    fn the_source_of_an_import_is_the_section_store_mysql_of_a_file() {
+        let path = Path::new("php.toml");
+        let hub = format!("{}{MYSQL}", MINIMAL.replace("ROLE", "hub"));
+        let source = ImportSource::parse(&hub, path).unwrap();
+        assert_eq!(source.mysql.database, "imedge");
+        assert!(matches!(
+            ImportSource::parse(&MINIMAL.replace("ROLE", "hub"), path),
+            Err(ConfigError::ImportNoSource { .. })
+        ));
+        assert!(matches!(
+            ImportSource::parse(&format!("{MYSQL}host = \"db\"\n"), path),
+            Err(ConfigError::MysqlWhere { .. })
+        ));
+        assert!(matches!(
+            ImportSource::parse(&format!("{MYSQL}port = 3307\n"), path),
+            Err(ConfigError::MysqlIgnored {
+                setting: "port",
+                ..
+            })
+        ));
     }
 
     // Over TCP, the hub speaks plain TCP to the loopback alone, and TLS to any other host.

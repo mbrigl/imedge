@@ -84,7 +84,10 @@ fn stop_this_hub() {
 /// How the hub reaches the database of `section`: the password from its file, which must be the
 /// hub's user's and closed to everyone else, as the password of the export to ClickHouse; TLS
 /// that verifies the server over TCP, but to the loopback.
-fn database(section: &MysqlSection, state: &std::path::Path) -> Result<Database, HubError> {
+pub(crate) fn database(
+    section: &MysqlSection,
+    state: &std::path::Path,
+) -> Result<Database, HubError> {
     let refused = |reason: String| HubError::Mysql(format!("[store.mysql] {reason}"));
     let password = section
         .password_file

@@ -319,6 +319,35 @@ for the rest of it, and holds at most two enrollments at once. Several nodes beh
 such as a NAT, that enroll at once see the third connection dropped; the command then says that
 it is safe to run it again with the same token, and a later run succeeds.
 
+### Importing a PHP hub's database
+
+A hub in SQLite mode takes over the inventory of a PHP hub by one import of its database
+([DAT-central-store-own-schema](docs/adr/DAT-central-store-own-schema.md)), before its first
+start, while the PHP hub, or a Rust hub in MySQL mode, may go on writing it. The program needs
+the Cargo feature `mysql`; a build without it refuses, naming it. The file names the database as
+`[store.mysql]` of a hub in MySQL mode does; the configuration is the hub's in SQLite mode:
+
+```console
+$ imedge-hub import /etc/imedge-hub/php-hub.toml --config /etc/imedge-hub/hub.toml
+```
+
+The import reads the database on one consistent snapshot and changes nothing in it. It writes
+into the hub's state directory whole or not at all, and refuses a database that holds inventory
+already, before it reads the source; the row the hub wrote for itself at a first start counts
+as none. Each node continues its change stream at the position the snapshot holds. It refuses
+what the hub's store cannot keep, such as two names of one tenant differing only in case, and
+prints why. A node of the source named as the hub under another UUID is refused, since the hub
+records itself under its name: where that node is the PHP hub, give the Rust hub its UUID in
+`[node] uuid`, otherwise rename one of them. Conflicting rows of the country ranges are fixed in
+the source database, not in Icinga Web 2. The import prints what it keeps otherwise as lines
+`reported:`, such as references of a tenant's object to one of the default tenant, references
+across tenants, objects of a deleted tenant, exact copies of a country range left out, and
+passphrases of fewer than 8 or more than 64 octets, naming no secret. The RRD files of the hub's
+own metric store, `[icinga] store_uuid`, are recorded with their tenant; move the store's
+directory yourself.
+The secrets are sealed with the key of the credentials, `keys/credential.key` of the state
+directory, which the import creates where it is missing.
+
 ### Switching an edge node from PHP to Rust
 
 Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each

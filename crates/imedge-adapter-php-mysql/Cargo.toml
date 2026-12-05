@@ -26,6 +26,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 # The runtime the pool of sqlx runs on, behind the blocking port; the pool needs its timers.
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+# The SHA-1 of a drawing, which the import verifies against the checksum the PHP hub keeps.
+sha1 = { version = "0.11", default-features = false }
 uuid.workspace = true
 # The random instance UUID of the hub's record in the table of instances.
 getrandom = { version = "0.4", default-features = false }

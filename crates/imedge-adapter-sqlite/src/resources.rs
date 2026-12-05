@@ -639,13 +639,25 @@ pub(crate) async fn create(
     owner: Owner,
     fields: &Fields,
 ) -> Result<Uuid, sqlx::Error> {
+    create_as(connection, key, name, new_uuid()?, owner, fields).await
+}
+
+/// Stores a new object of `name` with the identifier `id`, of the tenant `owner`, with `fields`,
+/// as [`create`] does; the import of a PHP hub keeps the identifiers of its objects so.
+pub(crate) async fn create_as(
+    connection: &mut SqliteConnection,
+    key: &CredentialKey,
+    name: &str,
+    id: Uuid,
+    owner: Owner,
+    fields: &Fields,
+) -> Result<Uuid, sqlx::Error> {
     let kind = writable(name)?;
     let Owner::Tenant(tenant) = owner else {
         return Err(sqlx::Error::Protocol(format!(
             "the store creates an object of {name} of a tenant alone"
         )));
     };
-    let id = new_uuid()?;
     let (own, placed) = split(&kind, fields);
     let own = keep_drawing(connection, &kind, own).await?;
     let mut columns = vec!["uuid", "tenant_uuid"];

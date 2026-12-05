@@ -1047,6 +1047,17 @@ golden path and the test pattern an agent copies from are named here.
   candidate's credential is a checked reference, gives each row of the reference data an
   identifier of its own, and keeps every row. A test reads the schema description and holds the
   map.
+  `import.rs` writes the snapshot of an import of a PHP hub (`SqliteInventory::import`, ticket 20 of
+  the hub): `held` refuses a database that holds inventory, naming the rows of each table, the row a
+  first start of the importing hub wrote for itself counting as none and going, and `refuse_held`
+  checks the same before the source is read; the snapshot goes into one transaction with the foreign
+  keys deferred, whole or not at all, each secret of a credential sealed through `create_as` as the
+  REST interface seals it, each node at its stream position, each object with its UUID and tenant;
+  the drawing of a facility keeps its SHA-1 checksum as lower-case hex. The files of the hub's own
+  metric store go to `hub_metric_files` as not yet written (`imported`): the tenant of the target of
+  their device where it exists, the default tenant where the device is a UUID of version 5, of a
+  host name that is no UUID, and none otherwise. `tests/import.rs` holds the sealing, the refusal of
+  a second import, and a snapshot that fails whole.
   `resources.rs` offers the port `ResourceRepository` of the REST interface: the nodes, the
   targets, the credentials with only whether each secret is set, the lifecycles and environments,
   shared or of a tenant, the inventory records by kind, and the written files of the hub's own
@@ -1155,6 +1166,33 @@ golden path and the test pattern an agent copies from are named here.
   and builds the central schema from `schema/php-hub/central-schema.md`, read at run time, with the
   foreign keys and the timestamps the description names; `tests/mysql.rs` and `tests/streams.rs` run
   the adapter against it.
+  `import/` reads the database for the import into the hub's own store (clauses 9 to 12 of
+  [DAT-central-store-own-schema](adr/DAT-central-store-own-schema.md), ticket 20 of the hub): on one
+  connection, `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY` at REPEATABLE READ and a
+  rollback at the end, so that the ingest of a hub on the same database goes on and the snapshot
+  holds each node's stream position with the rows it wrote. It reads the tenants, the nodes, the
+  classification with the five default lifecycles and three default environments as shared, the
+  credentials, the targets with their addresses in the canonical form, discovery, places, reference
+  data, the records through the translation of `imedge-php-schema`, and the RRD files with their
+  archive sets and data source lists, each definition checked against its UUID of version 5. What
+  the store cannot keep is refused and nothing is written: two names of one tenant differing in
+  case, a tenant's name of a shared lifecycle or environment, a reference to a missing object the
+  store keeps as a foreign key, a second placement of a rack or a device, a range with one end of
+  each family, ranges of one family that overlap otherwise than as exact copies, naming both source
+  rows, a drawing whose checksum does not match, a definition whose UUID does not, a node named as
+  the importing hub under another UUID (`Options::hub`), and a target or candidate of a tenant the
+  database does not hold on a node of that same tenant. What it keeps otherwise is reported per
+  table: references of a tenant's object to one without a tenant, counted; references across
+  tenants, each with both objects; objects of a tenant the database does not hold, counted, which no
+  token reaches and the distribution hands to no node of another tenant or without one; a passphrase
+  of fewer than 8 or more than 64 octets, naming the credential and neither the secret nor its
+  length; IPv6 ranges whose ends are both IPv4 mapped, written as `ipv4` and counted, and exact
+  copies of a range, left out and counted; records of a target without a node, left out and counted;
+  a credential or rack table without `tenant_uuid`, read as the default tenant's; a tenant of the
+  node of the importing hub's own UUID, which the import leaves out, as the hub records itself
+  without one. The countries' ranges are decided in one pass after their sort. `Object` of the
+  snapshot and `Database` show no secret to `Debug`. `tests/import.rs` reads a database of version
+  14 and one without the schema.
 - **`imedge-adapter-admin`** — the admin socket of the hub
   ([API-mysql-hub-serves-local-socket §1](adr/API-mysql-hub-serves-local-socket.md)): bound with
   mode 0600, refused where a live process answers, removed when the hub stops. A line of request
@@ -1354,6 +1392,15 @@ golden path and the test pattern an agent copies from are named here.
   on its last line;
   `imedge-hub credential-key rotate` replaces the key of the credentials while no hub answers on
   the admin socket;
+  `imedge-hub import <file>`, in the build with the feature `mysql`, imports the PHP hub's database
+  that `[store.mysql]` of the file names into the hub's own store, before the hub's first start or
+  after a first start that wrote nothing but the hub's own row (`import.rs`); it checks the store
+  before it reads the source, and passes the hub's identity, so that a node of the hub's name under
+  another UUID is refused; the build without it refuses, naming the feature. `tests/import.rs` runs
+  it against a MariaDB server of the test, during the ingest of a hub in MySQL mode, and the hub in
+  SQLite mode on the result with edge nodes of two tenants; its ignored test, run by hand once the
+  PHP hub of `php-mesh.py` ingested a walk and stopped, compares that hub's database with its
+  import through the repository ports;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
   stream through the admin socket alone, `imedge-hub tenant` and `imedge-hub token` manage
   tenants and API tokens there, `imedge-hub lifecycle` and `imedge-hub environment` the shared

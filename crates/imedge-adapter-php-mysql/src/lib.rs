@@ -28,6 +28,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod configuration;
+pub mod import;
 mod lock;
 mod streams;
 #[cfg(feature = "testing")]
@@ -80,8 +81,9 @@ pub enum Tls {
     Verified { ca: Option<PathBuf> },
 }
 
-/// The central database of the PHP hub and how the hub reaches it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The central database of the PHP hub and how the hub reaches it. Its `Debug` shows no
+/// password, so no log line or error can carry it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Database {
     pub endpoint: Endpoint,
     pub database: String,
@@ -90,6 +92,18 @@ pub struct Database {
     pub password: Option<String>,
     /// The TLS over TCP; a Unix socket takes none.
     pub tls: Tls,
+}
+
+impl std::fmt::Debug for Database {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Database")
+            .field("endpoint", &self.endpoint)
+            .field("database", &self.database)
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "***"))
+            .field("tls", &self.tls)
+            .finish()
+    }
 }
 
 impl Database {
@@ -632,6 +646,22 @@ impl ConfigurationSource for MysqlInventory {
 #[cfg(test)]
 mod tests {
     use super::durability_refusals;
+
+    // The Debug of a database shows where it is and who connects, and no password.
+    // Verifies: DAT-hub-optionally-on-php-mysql
+    #[test]
+    fn a_database_shows_no_password() {
+        let database = super::Database {
+            endpoint: super::Endpoint::Socket("/run/mysqld/mysqld.sock".into()),
+            database: "imedge".into(),
+            user: "imedge".into(),
+            password: Some("password-of-the-test".into()),
+            tls: super::Tls::Off,
+        };
+        let shown = format!("{database:?}");
+        assert!(shown.contains("imedge") && shown.contains("***"), "{shown}");
+        assert!(!shown.contains("password-of-the-test"), "{shown}");
+    }
 
     // Criterion 8 of ticket 17 of the hub: each setting that keeps a commit from being durable is
     // named with its value and the value it needs, whatever form the server gives the binary log

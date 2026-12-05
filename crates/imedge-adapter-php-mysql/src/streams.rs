@@ -268,7 +268,7 @@ fn bind<'q>(
 
 /// The type of a column, as `information_schema` names it, and whether it is an enumeration of
 /// `y` and `n`.
-struct Kind {
+pub(crate) struct Kind {
     data_type: String,
     flag: bool,
 }
@@ -281,24 +281,7 @@ pub(crate) async fn records(
     connection: &mut MySqlConnection,
     translation: &Translation,
 ) -> Result<Vec<HubRecord>, sqlx::Error> {
-    let mut kinds: HashMap<(String, String), Kind> = HashMap::new();
-    for row in sqlx::query(
-        "SELECT CAST(table_name AS CHAR), CAST(column_name AS CHAR), CAST(data_type AS CHAR), \
-         CAST(column_type AS CHAR) FROM information_schema.columns \
-         WHERE table_schema = DATABASE()",
-    )
-    .fetch_all(&mut *connection)
-    .await?
-    {
-        let column_type: String = row.try_get(3)?;
-        kinds.insert(
-            (row.try_get(0)?, row.try_get(1)?),
-            Kind {
-                data_type: row.try_get(2)?,
-                flag: column_type == "enum('y','n')",
-            },
-        );
-    }
+    let kinds = kinds(connection).await?;
     let mut tenants: HashMap<Uuid, Option<Uuid>> = HashMap::new();
     for row in sqlx::query("SELECT agent_uuid, tenant_uuid FROM snmp_agent")
         .fetch_all(&mut *connection)
@@ -312,41 +295,7 @@ pub(crate) async fn records(
     }
     let mut records = Vec::new();
     for (table, columns) in translation.stored_tables() {
-        let kinds: Vec<&Kind> = columns
-            .iter()
-            .map(|c| {
-                kinds
-                    .get(&(table.to_owned(), (*c).to_owned()))
-                    .ok_or_else(|| {
-                        sqlx::Error::Protocol(format!(
-                            "the central schema has no column {c} in the table {table}"
-                        ))
-                    })
-            })
-            .collect::<Result<_, _>>()?;
-        let selected = columns
-            .iter()
-            .zip(&kinds)
-            .map(|(c, kind)| {
-                if is_binary(&kind.data_type) {
-                    format!("HEX(`{c}`)")
-                } else {
-                    format!("CAST(`{c}` AS CHAR)")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT {selected} FROM `{table}`"
-        )))
-        .fetch_all(&mut *connection)
-        .await?;
-        for row in rows {
-            let mut cells = Vec::with_capacity(columns.len());
-            for (at, (column, kind)) in columns.iter().zip(&kinds).enumerate() {
-                let text: Option<String> = row.try_get(at)?;
-                cells.push(((*column).to_owned(), cell(text, kind)?));
-            }
+        for cells in stored_rows(connection, &kinds, table, &columns).await? {
             if let Some((target, record)) = translation.stored_record(table, &cells) {
                 let tenant = tenants
                     .get(&target)
@@ -367,6 +316,80 @@ pub(crate) async fn records(
         ))
     });
     Ok(records)
+}
+
+/// The type of every column of the database's tables, by table and column.
+pub(crate) async fn kinds(
+    connection: &mut MySqlConnection,
+) -> Result<HashMap<(String, String), Kind>, sqlx::Error> {
+    let mut kinds: HashMap<(String, String), Kind> = HashMap::new();
+    for row in sqlx::query(
+        "SELECT CAST(table_name AS CHAR), CAST(column_name AS CHAR), CAST(data_type AS CHAR), \
+         CAST(column_type AS CHAR) FROM information_schema.columns \
+         WHERE table_schema = DATABASE()",
+    )
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        let column_type: String = row.try_get(3)?;
+        kinds.insert(
+            (row.try_get(0)?, row.try_get(1)?),
+            Kind {
+                data_type: row.try_get(2)?,
+                flag: column_type == "enum('y','n')",
+            },
+        );
+    }
+    Ok(kinds)
+}
+
+/// Every row of `table`, each the value of its `columns` in their order, as the translation
+/// reads them back.
+pub(crate) async fn stored_rows(
+    connection: &mut MySqlConnection,
+    kinds: &HashMap<(String, String), Kind>,
+    table: &str,
+    columns: &[&str],
+) -> Result<Vec<Vec<(String, Cell)>>, sqlx::Error> {
+    let kinds: Vec<&Kind> = columns
+        .iter()
+        .map(|c| {
+            kinds
+                .get(&(table.to_owned(), (*c).to_owned()))
+                .ok_or_else(|| {
+                    sqlx::Error::Protocol(format!(
+                        "the central schema has no column {c} in the table {table}"
+                    ))
+                })
+        })
+        .collect::<Result<_, _>>()?;
+    let selected = columns
+        .iter()
+        .zip(&kinds)
+        .map(|(c, kind)| {
+            if is_binary(&kind.data_type) {
+                format!("HEX(`{c}`)")
+            } else {
+                format!("CAST(`{c}` AS CHAR)")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {selected} FROM `{table}`"
+    )))
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut stored = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells = Vec::with_capacity(columns.len());
+        for (at, (column, kind)) in columns.iter().zip(&kinds).enumerate() {
+            let text: Option<String> = row.try_get(at)?;
+            cells.push(((*column).to_owned(), cell(text, kind)?));
+        }
+        stored.push(cells);
+    }
+    Ok(stored)
 }
 
 fn is_binary(data_type: &str) -> bool {

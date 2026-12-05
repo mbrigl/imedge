@@ -14,6 +14,7 @@ pub mod export;
 pub mod hub_link;
 pub mod hub_stream;
 pub mod identities;
+pub mod import;
 pub mod ingest;
 pub mod inventory;
 pub mod management;

@@ -126,6 +126,19 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Import the database of a PHP hub into the hub's own store, which holds no inventory yet:
+    /// read on one consistent snapshot of the database that [store.mysql] of the file SOURCE
+    /// names, as the configuration of a hub in MySQL mode names it, and written whole or not at
+    /// all, each secret of a credential sealed. The command never writes to that database, and it
+    /// refuses while a hub runs on its store; it needs imedge-hub built with the Cargo feature
+    /// mysql.
+    Import {
+        /// The file whose section [store.mysql] names the PHP hub's database.
+        source: PathBuf,
+        /// The configuration file of the hub, which names its state directory.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
     /// Manage the key of the credentials at rest, the file keys/credential.key of the state
     /// directory.
     CredentialKey {
@@ -332,6 +345,13 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Run { config } => run_hub(&config),
         Command::Backup { directory, config } => back_up(&config, &directory),
+        Command::Import { source, config } => {
+            let config = HubConfig::load(&config).map_err(|e| e.to_string())?;
+            for line in imedge_hub::import::import(&config, &source)? {
+                println!("{}", printable(&line));
+            }
+            Ok(())
+        }
         Command::CredentialKey {
             action: CredentialKeyAction::Rotate,
             config,

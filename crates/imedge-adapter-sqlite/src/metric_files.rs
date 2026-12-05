@@ -142,6 +142,40 @@ pub(crate) async fn record(
     Ok(done.rows_affected() == 1)
 }
 
+/// Records a file the import of a PHP hub finds in the hub's own metric store, not written yet:
+/// with the target its subject names where that target exists, and the tenant given, recorded
+/// where it is `Some`, `Some(None)` for the default tenant. The receivers' first write takes it as
+/// it takes a file [`record`] recorded.
+pub(crate) async fn imported(
+    connection: &mut SqliteConnection,
+    file: &MetricFile,
+    target: Option<Uuid>,
+    tenant: Option<Option<Uuid>>,
+) -> Result<(), sqlx::Error> {
+    let (data_sources, archives, labels) = layout(file);
+    sqlx::query(
+        "INSERT INTO hub_metric_files (uuid, store_uuid, filename, device, metric, instance, \
+         tags, data_sources, labels, archives, target_uuid, tenant_uuid, tenant_recorded, \
+         written) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+    )
+    .bind(text(file.uuid))
+    .bind(text(file.store))
+    .bind(&file.filename)
+    .bind(&file.device)
+    .bind(&file.metric)
+    .bind(&file.instance)
+    .bind(&file.tags)
+    .bind(data_sources)
+    .bind(labels)
+    .bind(archives)
+    .bind(target.map(text))
+    .bind(tenant.flatten().map(text))
+    .bind(tenant.is_some())
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
 /// Gives the open file `file`, written already, the target `target` and the tenant it names, in
 /// one statement, where `target` exists and is the file's device. Returns whether it did.
 pub(crate) async fn claim(

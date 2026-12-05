@@ -1236,6 +1236,7 @@ dependencies = [
  "imedge-domain",
  "imedge-php-schema",
  "serde_json",
+ "sha1",
  "sqlx",
  "thiserror",
  "tokio",

@@ -9,6 +9,7 @@ pub mod composition;
 pub mod config;
 pub mod hub_link;
 pub mod icinga;
+pub mod import;
 #[cfg(feature = "mysql")]
 mod local_socket;
 #[cfg(feature = "mysql")]

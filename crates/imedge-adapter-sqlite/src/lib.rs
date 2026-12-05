@@ -20,6 +20,7 @@
 
 mod administration;
 mod configuration;
+mod import;
 mod metric_files;
 mod resources;
 mod seal;
@@ -36,6 +37,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use imedge_app::import::{Imported, Snapshot};
 use imedge_app::performance::{FileOwner, KnownFile, PerformanceFiles};
 use imedge_app::ports::{
     HubRecord, HubTrapStore, InventoryRepository, NodeEntries, NodeMoved, NodeRegistered,
@@ -503,6 +505,76 @@ impl SqliteInventory {
                 file.uuid
             ),
         ))
+    }
+}
+
+impl SqliteInventory {
+    /// Refuses, as [`SqliteInventory::import`] does, where this database holds inventory: so that
+    /// an import checks the store before it reads its source, and again as it writes. The row of
+    /// the hub `hub` among the nodes is none.
+    ///
+    /// # Errors
+    /// When the database holds inventory, which the error names by table, with the kind
+    /// [`io::ErrorKind::AlreadyExists`]; when the store fails.
+    pub fn refuse_held(&self, hub: Option<Uuid>) -> io::Result<()> {
+        let held = self
+            .runtime
+            .block_on(async {
+                let mut connection = self.writer.acquire().await?;
+                import::held(&mut connection, hub).await
+            })
+            .map_err(|e| failed(&self.path, e))?;
+        if held.is_empty() {
+            Ok(())
+        } else {
+            Err(self.holds(&held))
+        }
+    }
+
+    fn holds(&self, held: &[(String, i64)]) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "the central inventory {} holds inventory already ({}); the import writes into a \
+                 database without inventory alone (DAT-central-store-own-schema §9, §12)",
+                self.path.display(),
+                held.iter()
+                    .map(|(table, rows)| format!("{rows} rows of {table}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )
+    }
+
+    /// Imports the content of a PHP hub's database into this database, which must hold no
+    /// inventory (DAT-central-store-own-schema §9, §12): in one transaction of the one writing
+    /// connection, each secret of a credential sealed before it is written (§11). It writes all
+    /// of `snapshot`, or nothing. The row of the hub `hub` among the nodes, which a first start of
+    /// the hub wrote, counts as no inventory and goes; the hub writes it again at its start.
+    ///
+    /// # Errors
+    /// When the database holds inventory, which the error names by table, with the kind
+    /// [`io::ErrorKind::AlreadyExists`]; when a part of `snapshot` cannot be written, such as a
+    /// reference to an object that does not exist, or the store fails.
+    pub fn import(&self, snapshot: &Snapshot, hub: Option<Uuid>) -> io::Result<Imported> {
+        let held = self
+            .runtime
+            .block_on(async {
+                let mut transaction = self.writer.begin().await?;
+                sqlx::query("PRAGMA defer_foreign_keys = ON")
+                    .execute(&mut *transaction)
+                    .await?;
+                let held = import::held(&mut transaction, hub).await?;
+                if !held.is_empty() {
+                    transaction.rollback().await?;
+                    return Ok(Err(held));
+                }
+                let imported = import::write(&mut transaction, &self.key, snapshot, hub).await?;
+                transaction.commit().await?;
+                Ok::<_, sqlx::Error>(Ok(imported))
+            })
+            .map_err(|e| failed(&self.path, e))?;
+        held.map_err(|held| self.holds(&held))
     }
 }
 
