@@ -35,7 +35,9 @@ mod streams;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use lock::{ANSWERED_WITHIN, OnLost, Process, REFRESH_EVERY, STALE_AFTER_MS};
+pub use lock::{
+    ANSWERED_WITHIN, OnLost, Process, REFRESH_EVERY, Recorded, STALE_AFTER_MS, recorded,
+};
 pub use reader::MysqlReader;
 
 use std::collections::HashMap;

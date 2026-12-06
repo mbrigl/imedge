@@ -81,14 +81,14 @@ pub fn open(
         return Ok(None);
     };
     let trust = section
-        .trust()?
+        .trust(config.transition_mode())?
         .ok_or_else(|| format!("{} does not exist", section.ca.display()))?;
     let credentials =
         NodeCredentials::load(&section.certificate, &section.key).map_err(|e| e.to_string())?;
     let (chain, key) = credentials.into_parts();
     names_node(&chain[0], config.node.uuid)
         .map_err(|why| format!("{}: {why}", section.certificate.display()))?;
-    let policy = TransitionMode::new(section.transition_mode);
+    let policy = TransitionMode::new(config.transition_mode());
     let tls = link_tls(&trust, policy, chain, key)?;
     let mesh = Mesh::new(MeshSettings {
         myself: config.node.uuid,
@@ -388,7 +388,7 @@ pub fn trust(config: &Config, pem: &str) -> Result<Vec<String>, String> {
         return Ok(fingerprints);
     }
     let held = certificates(trusted.as_bytes(), "the trusted CAs").map_or(0, |held| held.len());
-    if section.transition_mode && section.transition_ca.is_none() && held + added.len() > 1 {
+    if config.transition_mode() && section.transition_ca.is_none() && held + added.len() > 1 {
         return Err(format!(
             "{} would hold {} CAs; with the transition mode on, more than one CA needs the PHP \
              hub's CA named first: store its certificate in a file of its own and name that \

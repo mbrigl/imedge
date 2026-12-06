@@ -458,3 +458,74 @@ async fn look_again(
     .await?;
     Ok(Refreshed::Kept)
 }
+
+/// A record of the table of instances as the switch of the hub reads it: whose process it names,
+/// whether it counts as running, and whether a Rust hub wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub uuid: Uuid,
+    pub host: String,
+    pub pid: u32,
+    pub path: String,
+    /// Whether the record has no stop time and was refreshed within [`STALE_AFTER_MS`].
+    pub fresh: bool,
+    /// Whether a Rust hub wrote it: the Rust hub leaves the columns of the PHP interpreter empty.
+    pub rust: bool,
+}
+
+/// The records of the table of instances of `database`, read on a connection of their own, without
+/// the named lock and without a write, at `now` by the clock of the reader.
+///
+/// # Errors
+/// When the server cannot be reached or the table cannot be read.
+pub fn recorded(database: &crate::Database) -> Result<Vec<Recorded>, OpenError> {
+    let at = database.named();
+    let failed = |e: &dyn std::fmt::Display| OpenError::Connect {
+        at: at.clone(),
+        reason: e.to_string(),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| failed(&e))?;
+    runtime.block_on(async {
+        let mut connection = tokio::time::timeout(
+            crate::CONNECT_WITHIN,
+            MySqlConnection::connect_with(&database.options()),
+        )
+        .await
+        .map_err(|e| failed(&e))?
+        .map_err(|e| failed(&e))?;
+        let fresh_since = signed(now_ms().saturating_sub(STALE_AFTER_MS));
+        let rows = sqlx::query(
+            "SELECT instance_uuid, fqdn, pid, binary_path, \
+             ts_stopped IS NULL AND ts_last_update >= ?, php_version = '' FROM daemon_info \
+             ORDER BY ts_last_update DESC",
+        )
+        .bind(fresh_since)
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|e| OpenError::Store {
+            at: at.clone(),
+            reason: e.to_string(),
+        })?;
+        let _ = connection.close().await;
+        rows.iter()
+            .map(|row| {
+                let uuid: Vec<u8> = row.try_get(0)?;
+                Ok(Recorded {
+                    uuid: Uuid::from_slice(&uuid).unwrap_or_default(),
+                    host: row.try_get(1)?,
+                    pid: row.try_get(2)?,
+                    path: row.try_get(3)?,
+                    fresh: row.try_get::<Option<i64>, _>(4)?.unwrap_or(0) != 0,
+                    rust: row.try_get::<Option<i64>, _>(5)?.unwrap_or(0) != 0,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()
+            .map_err(|e| OpenError::Store {
+                at: at.clone(),
+                reason: e.to_string(),
+            })
+    })
+}

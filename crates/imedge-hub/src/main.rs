@@ -139,6 +139,23 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Switch the PHP hub to this hub in one maintenance window
+    /// (docs/plan/hub/22-switch-and-rollback-of-the-hub.md): stop the PHP hub and check its stop
+    /// in its table of instances, take over its certificates and its metric store of Icinga
+    /// performance data, in SQLite mode import its database into a new database that replaces
+    /// the shadow hub's, in MySQL mode point the hub at its database and give the hub
+    /// /run/imedge/node.sock, then stop the shadow hub and start the hub. It refuses, changing
+    /// nothing, where it cannot stop the PHP hub or another hub instance writes its database. It
+    /// reaches no edge host; the runbook runs `imedge hub follow` there. It needs imedge-hub built
+    /// with the Cargo feature mysql. Each COMMAND runs through bash -c.
+    Switch(Box<SwitchArgs>),
+    /// Import a PHP node of the role all-in-one, the PHP hub where it polls as well, into two
+    /// configurations (ARC-roles-by-composition §3): the hub's, in MySQL mode on a copy of the
+    /// database of its inventory feature for the shadow operation, with a new UUID, beside the
+    /// file that names that database for `imedge-hub switch`; and the edge's, which keeps the PHP
+    /// node's UUID, written by `imedge import-php --beside-hub`, to start after the switch. It
+    /// needs imedge-hub built with the Cargo feature mysql.
+    MigratePhp(Box<MigratePhpArgs>),
     /// Compare the PHP hub with this Rust hub in shadow operation: the nodes, the rows the change
     /// streams wrote, and the configuration each hands the edge nodes, read from the PHP hub's
     /// database that [store.mysql] of the file PHP names and from this hub's store, both beside
@@ -507,6 +524,8 @@ fn run(command: Command) -> Result<(), String> {
             Ok(())
         }
         Command::Compare(args) => compare(&args),
+        Command::Switch(args) => switch(&args),
+        Command::MigratePhp(args) => migrate_php(&args),
         Command::CredentialKey {
             action: CredentialKeyAction::Rotate,
             config,
@@ -712,6 +731,185 @@ fn certificates(path: &Path) -> Result<(), String> {
         println!("  {}: node {node}, {}", printable(&file), printable(name));
     }
     Ok(())
+}
+
+/// The arguments of `imedge-hub migrate-php`.
+#[derive(clap::Args)]
+struct MigratePhpArgs {
+    /// The home directory of the PHP node's user.
+    #[arg(long, default_value = "/var/lib/imedge")]
+    home: PathBuf,
+    /// An environment file of the PHP node's unit, passed to the edge's program; repeatable.
+    #[arg(long = "env-file")]
+    env_files: Vec<PathBuf>,
+    /// The hub's configuration file to write.
+    #[arg(long, default_value = config::DEFAULT_PATH)]
+    output: PathBuf,
+    /// The file to write whose [store.mysql] names the PHP node's database, for the switch.
+    #[arg(long = "php-output", default_value = "/etc/imedge-hub/php.toml")]
+    php_output: PathBuf,
+    /// The copy of the PHP node's database on the same server that the hub's configuration
+    /// names for the shadow operation, until the switch.
+    #[arg(long = "shadow-database", default_value = "imedge_shadow")]
+    shadow_database: String,
+    /// The edge's configuration file to write.
+    #[arg(long = "edge-output", default_value = "/etc/imedge/node.toml")]
+    edge_output: PathBuf,
+    /// The file of the database password to write, of the hub's user with mode 0600.
+    #[arg(
+        long = "password-file",
+        default_value = "/etc/imedge-hub/mysql.password"
+    )]
+    password_file: PathBuf,
+    /// The edge's program.
+    #[arg(long = "edge-program", default_value = "/usr/bin/imedge")]
+    edge_program: PathBuf,
+    /// The hub's state directory, written into its configuration.
+    #[arg(long = "state-directory", default_value = config::DEFAULT_STATE_DIRECTORY)]
+    state_directory: PathBuf,
+    /// The hub's admin socket, written into its configuration.
+    #[arg(long = "admin-socket", default_value = config::DEFAULT_ADMIN_SOCKET)]
+    admin_socket: PathBuf,
+}
+
+#[cfg(feature = "mysql")]
+fn migrate_php(args: &MigratePhpArgs) -> Result<(), String> {
+    let done = imedge_hub::migrate_php::migrate(&imedge_hub::migrate_php::Options {
+        home: args.home.clone(),
+        env_files: args.env_files.clone(),
+        output: args.output.clone(),
+        php_output: args.php_output.clone(),
+        shadow_database: args.shadow_database.clone(),
+        edge_output: args.edge_output.clone(),
+        password_file: args.password_file.clone(),
+        edge_program: args.edge_program.clone(),
+        state_directory: args.state_directory.clone(),
+        admin_socket: args.admin_socket.clone(),
+    })?;
+    for line in done {
+        println!("imedge-hub migrate-php: {}", printable(&line));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "mysql"))]
+fn migrate_php(_args: &MigratePhpArgs) -> Result<(), String> {
+    Err(
+        "the import of a PHP node of the role all-in-one needs imedge-hub built with the Cargo \
+         feature mysql (DAT-hub-optionally-on-php-mysql §1), since the hub runs on its database"
+            .to_owned(),
+    )
+}
+
+/// The arguments of `imedge-hub switch`.
+#[derive(clap::Args)]
+struct SwitchArgs {
+    /// The file whose section [store.mysql] names the PHP hub's database, such as the comparison's
+    /// /etc/imedge-hub/php.toml.
+    php: PathBuf,
+    /// The configuration file of the hub, of the shadow operation; the switch rewrites it and
+    /// keeps the old one beside it.
+    #[arg(long, default_value = config::DEFAULT_PATH)]
+    config: PathBuf,
+    /// The home directory of the PHP hub's user, which holds .imedge.
+    #[arg(long, default_value = "/var/lib/imedge")]
+    php_home: PathBuf,
+    /// The configuration of the edge node beside the hub, whose socket the switch sets in MySQL
+    /// mode; skipped where it does not exist.
+    #[arg(long, default_value = "/etc/imedge/node.toml")]
+    edge_config: PathBuf,
+    /// The tmpfiles override that gives /run/imedge to root, in MySQL mode.
+    #[arg(long, default_value = "/etc/tmpfiles.d/imedge.conf")]
+    tmpfiles: PathBuf,
+    /// The socket unit of the hub's local socket, in MySQL mode.
+    #[arg(long, default_value = "/etc/systemd/system/imedge-hub.socket")]
+    socket_unit: PathBuf,
+    /// COMMAND that stops the PHP hub and keeps it from starting at a boot.
+    #[arg(long, default_value = "systemctl disable --now imedge")]
+    stop_php: String,
+    /// COMMAND that starts the PHP hub again where the switch fails after its stop.
+    #[arg(long, default_value = "systemctl enable --now imedge")]
+    start_php: String,
+    /// COMMAND that stops the hub of the shadow operation.
+    #[arg(long, default_value = "systemctl stop imedge-hub")]
+    stop_hub: String,
+    /// COMMAND that starts the hub.
+    #[arg(long, default_value = "systemctl enable --now imedge-hub")]
+    start_hub: String,
+    /// COMMAND that applies the tmpfiles override, in MySQL mode.
+    #[arg(
+        long,
+        default_value = "systemd-tmpfiles --create /etc/tmpfiles.d/imedge.conf"
+    )]
+    apply_tmpfiles: String,
+    /// COMMAND that enables the socket unit, in MySQL mode.
+    #[arg(
+        long,
+        default_value = "systemctl daemon-reload && systemctl enable --now imedge-hub.socket"
+    )]
+    enable_socket: String,
+    /// COMMAND that gives the PHP hub's metric store, in $STORE, to the hub's user.
+    #[arg(long, default_value = "chown -R imedge-hub:imedge-hub -- \"$STORE\"")]
+    take_store: String,
+    /// COMMAND that gives the store back to the PHP hub's user, where a failure undoes the switch.
+    #[arg(long, default_value = "chown -R imedge:imedge -- \"$STORE\"")]
+    give_store: String,
+    /// COMMAND that disables the socket unit, where a failure undoes the switch.
+    #[arg(long, default_value = "systemctl disable --now imedge-hub.socket")]
+    disable_socket: String,
+    /// COMMAND that applies the node's tmpfiles entry once the override is gone, where a failure
+    /// undoes the switch.
+    #[arg(
+        long,
+        default_value = "systemctl daemon-reload && systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf"
+    )]
+    restore_tmpfiles: String,
+    /// A listener of the PHP node, besides those of its node.json, that must refuse connections
+    /// once the PHP hub stopped; repeatable.
+    #[arg(long = "php-listener")]
+    php_listeners: Vec<String>,
+    /// Seconds the PHP hub's record may take to show it stopped; a record not refreshed for 60
+    /// seconds counts as stopped.
+    #[arg(long, default_value_t = 75)]
+    stopped_within: u64,
+}
+
+#[cfg(feature = "mysql")]
+fn switch(args: &SwitchArgs) -> Result<(), String> {
+    let options = imedge_hub::switch::Options {
+        config: args.config.clone(),
+        php: args.php.clone(),
+        php_home: args.php_home.clone(),
+        edge_config: args.edge_config.clone(),
+        tmpfiles: args.tmpfiles.clone(),
+        socket_unit: args.socket_unit.clone(),
+        stop_php: args.stop_php.clone(),
+        start_php: args.start_php.clone(),
+        stop_hub: args.stop_hub.clone(),
+        start_hub: args.start_hub.clone(),
+        apply_tmpfiles: args.apply_tmpfiles.clone(),
+        enable_socket: args.enable_socket.clone(),
+        take_store: args.take_store.clone(),
+        give_store: args.give_store.clone(),
+        disable_socket: args.disable_socket.clone(),
+        restore_tmpfiles: args.restore_tmpfiles.clone(),
+        php_listeners: args.php_listeners.clone(),
+        stopped_within: std::time::Duration::from_secs(args.stopped_within),
+    };
+    let done = imedge_hub::switch::switch(&options).map_err(|e| e.to_string())?;
+    for line in done {
+        println!("imedge-hub switch: {}", printable(&line));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "mysql"))]
+fn switch(_args: &SwitchArgs) -> Result<(), String> {
+    Err(
+        "the switch of the PHP hub needs imedge-hub built with the Cargo feature mysql \
+         (DAT-hub-optionally-on-php-mysql §1); this build holds the hub's own store alone"
+            .to_owned(),
+    )
 }
 
 fn stream(path: &Path, node: uuid::Uuid, clear: bool) -> Result<(), String> {

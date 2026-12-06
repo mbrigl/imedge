@@ -67,8 +67,10 @@ pub enum ImportError {
     #[error("{path}: {message}")]
     Invalid { path: PathBuf, message: String },
     #[error(
-        "{cause}: imedge imports only an edge node; a hub runs as the program imedge-hub, and \
-         the switch of the hub imports the hub of a PHP node (ARC-roles-by-composition §5)"
+        "{cause}: imedge imports only an edge node; a hub runs as the program imedge-hub, the \
+         switch of the hub (imedge-hub switch) imports the hub of a PHP node, and \
+         imedge-hub migrate-php splits a PHP node of the role all-in-one into the hub's \
+         configuration and the edge's (ARC-roles-by-composition §3, §5)"
     )]
     HubDuties { cause: String },
 }
@@ -81,7 +83,15 @@ pub struct ImportOptions {
     pub env_files: Vec<PathBuf>,
     /// The role of the Rust node, which must be edge, the one role this program runs.
     pub role: Option<NodeRole>,
+    /// The edge part of a PHP node of the role all-in-one, whose hub part `imedge-hub migrate-php`
+    /// imports: the import leaves out the hub-only features rather than refuse them, and the node
+    /// binds the edge's socket beside the hub's, [`EDGE_BESIDE_HUB_SOCKET`].
+    pub beside_hub: bool,
 }
+
+/// The local socket of an edge node beside a hub in MySQL mode, which serves the PHP node's
+/// socket `/run/imedge/node.sock` itself (API-mysql-hub-serves-local-socket §6).
+pub const EDGE_BESIDE_HUB_SOCKET: &str = "/run/imedge-edge/node.sock";
 
 /// Reads the configuration of the PHP node under `home` into a configuration of this node, an
 /// edge node. It refuses another role, and a PHP node with the duties of a hub.
@@ -107,19 +117,69 @@ pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportErro
         ));
     }
 
-    let features = read_features(home)?;
-    if let Some(cause) = hub_duty(&features) {
+    let mut features = read_features(home)?;
+    if options.beside_hub {
+        features.retain(|name, _| !HUB_ONLY_FEATURES.contains(&name.as_str()));
+    } else if let Some(cause) = hub_duty(&features) {
         return Err(ImportError::HubDuties { cause });
     }
     let mut config = Config::new(NodeIdentity { uuid, name }, NodeRole::Edge);
     config.node.connections = connections;
     config.node.listeners = listeners;
-    if let Some(socket) = read_socket(&options.env_files)? {
+    if options.beside_hub {
+        config.node.socket = PathBuf::from(EDGE_BESIDE_HUB_SOCKET);
+    } else if let Some(socket) = read_socket(&options.env_files)? {
         config.node.socket = socket;
     }
     config.metric_stores = read_metric_stores(home, &features)?;
+    if options.beside_hub {
+        leave_out_the_hubs_stores(&mut config.metric_stores, &mut features);
+    }
     config.features = features;
     Ok(config)
+}
+
+/// Leaves out the metric stores of Icinga performance data, whose enabled receiver of the
+/// implementation `PerfDataSpool` reads the spool of Icinga 2: the hub beside the edge node
+/// writes them (`imedge-hub migrate-php`), and two writers of one RRD file must not run.
+fn leave_out_the_hubs_stores(
+    stores: &mut BTreeMap<String, toml::Table>,
+    features: &mut BTreeMap<String, Feature>,
+) {
+    let spooled = |store: &toml::Table| {
+        store
+            .get("receivers")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|receivers| {
+                receivers.values().any(|receiver| {
+                    receiver.get("enabled").and_then(toml::Value::as_bool) == Some(true)
+                        && receiver.get("implementation").and_then(toml::Value::as_str)
+                            == Some("PerfDataSpool")
+                })
+            })
+    };
+    let hubs: Vec<String> = stores
+        .iter()
+        .filter(|(_, store)| spooled(store))
+        .map(|(dir, _)| dir.clone())
+        .collect();
+    for dir in &hubs {
+        stores.remove(dir);
+    }
+    if let Some(registered) = features
+        .get_mut("metrics")
+        .and_then(|metrics| metrics.settings.get_mut("registered-metric-stores"))
+    {
+        match registered {
+            toml::Value::Array(paths) => {
+                paths.retain(|p| !p.as_str().is_some_and(|p| hubs.iter().any(|h| h == p)));
+            }
+            toml::Value::Table(paths) => {
+                paths.retain(|_, p| !p.as_str().is_some_and(|p| hubs.iter().any(|h| h == p)));
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The duty of a hub the PHP node holds, if any: a hub-only feature, enabled or with settings,

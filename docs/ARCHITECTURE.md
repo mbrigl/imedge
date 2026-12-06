@@ -890,9 +890,11 @@ golden path and the test pattern an agent copies from are named here.
   dependencies, built into every build. The program refuses a configuration of the role hub, naming
   `imedge-hub`, and one of the role all-in-one, naming both programs; `init` writes neither.
   `import-php` and `migrate-php` refuse a PHP node with a hub-only feature, enabled or configured,
-  and the roles hub and all-in-one, naming `imedge-hub`, until the switch of the hub imports such
-  a node. The Cargo feature `php-hub`, on by default, alone pulls in `imedge-adapter-php-hub` and
-  `imedge-wire`: `peer_links.rs`, `stream_view.rs`, `migrate_php.rs`, the PHP trust
+  and the roles hub and all-in-one, naming `imedge-hub switch` and `imedge-hub migrate-php`; with
+  `--beside-hub` they import the edge part of a PHP node of the role all-in-one, leaving out the
+  hub-only features, with the socket `/run/imedge-edge/node.sock`. The Cargo feature `php-hub`,
+  on by default, alone pulls in `imedge-adapter-php-hub` and `imedge-wire`: `peer_links.rs`,
+  `stream_view.rs`, `migrate_php.rs`, the PHP trust
   of `[mesh]`, the command `migrate-php`, and `csr`, `certificate`, and `trust` for the mesh stand
   behind it. A
   build without it refuses a configuration with `[mesh]` at load, naming the feature, opens no peer
@@ -1457,6 +1459,33 @@ golden path and the test pattern an agent copies from are named here.
   in SQLite mode on an import, and on planted differences of rows and series; `tests/shadow.rs`
   holds that a hub in shadow operation reads a copy of the spool and writes its own RRD files
   alone, and binds no socket but its admin socket in MySQL mode;
+  `imedge-hub switch <file>`, in the build with the feature `mysql` alone, switches the PHP hub to
+  the hub (`switch.rs`): it reads the records of the table of instances through `recorded` of
+  `lock.rs`, which takes no lock, refuses a fresh record of a Rust hub or two fresh records, runs
+  the PHP hub's stop and waits until its record is stopped or stale and none of the PHP node's
+  listeners, those of its `node.json` and of `--php-listener`, accepts a connection, and where the
+  stop fails starts the PHP hub again and refuses, so that nothing changed; in SQLite mode it then
+  imports into a staging directory beside the store, which replaces the shadow hub's database once
+  the shadow hub stopped, keeping the token file and `ca.fingerprint`; it copies the PHP hub's CA
+  certificate and signed certificates, never its key, into `php-ca/`, rewrites the hub's
+  configuration line by line (`toml_lines.rs`), keeping the old one, and in MySQL mode writes the
+  tmpfiles override of `/run/imedge`, the socket unit, and the edge's socket beside the hub. A step
+  that fails after the shadow hub's stop is undone in reverse order (`undo_the_switch`), which
+  starts the PHP hub and the shadow hub again and names what it undid, or what failed of the undo
+  and `imedge-hub-rollback` as the way back. Each step that touches the host is a command of its
+  options, run through `bash -c`, systemd's by default; `tests/switch.rs` runs it with commands of
+  the test that log their order, against a MariaDB of the test, and
+  `packaging/imedge-hub-rollback.sh`, which undoes the files the switch wrote and starts the PHP
+  hub, and gives back the metric store that `[icinga] metric_store` of the switched configuration
+  names by default; `imedge-hub migrate-php`, in the same build, splits a PHP node of the role
+  all-in-one into the hub's configuration in MySQL mode on the copy of the shadow operation, the
+  file that names the PHP node's database for the switch, and the edge's, without the metric store
+  of Icinga performance data, which it has the edge's program write (`imedge import-php
+  --beside-hub`), since the hub's crate does not depend on the edge's (`migrate_php.rs`);
+  `crates/imedge-contract-tests/switch-hub.py` follows the README's runbook *Switching the hub*
+  against the PHP hub of `php-mesh.py`, with commands of its own in place of systemd; the README's
+  *What the Dev Container proves* says what it covers, and that no test applies `systemd-tmpfiles`
+  as at a reboot;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
   stream through the admin socket alone, `imedge-hub tenant` and `imedge-hub token` manage
   tenants and API tokens there, `imedge-hub lifecycle` and `imedge-hub environment` the shared

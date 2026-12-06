@@ -93,10 +93,14 @@ pub struct MeshSection {
     #[serde(default = "default_key")]
     pub key: PathBuf,
     /// Whether a certificate without the node UUID as a URI is accepted as the peer role alone
-    /// (SEC-mtls-node-identity-roles §5, §6): on through step 1, while the CA of the PHP hub
-    /// issues every certificate.
-    #[serde(default = "default_transition_mode", rename = "transition-mode")]
-    pub transition_mode: bool,
+    /// (SEC-mtls-node-identity-roles §5, §6). Where the file does not name it, it is on until the
+    /// operator accepts the Rust hub, and off from then on ([`Config::transition_mode`]).
+    #[serde(
+        default,
+        rename = "transition-mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transition_mode: Option<bool>,
     /// The certificate of the PHP hub's CA, the one CA whose certificates may pass by the
     /// transition mode; it must be one of `ca`. Where it is absent, the only CA of `ca` is the
     /// PHP hub's.
@@ -151,8 +155,9 @@ impl MeshSection {
     ///
     /// # Errors
     /// When a file cannot be read or holds no certificate, the transition CA is none of the
-    /// trusted CAs, or the transition mode is on and several CAs leave the PHP hub's unnamed.
-    pub fn trust(&self) -> Result<Option<HubTrust>, String> {
+    /// trusted CAs, or the transition mode `transition` is on and several CAs leave the PHP hub's
+    /// unnamed.
+    pub fn trust(&self, transition: bool) -> Result<Option<HubTrust>, String> {
         let ca = match std::fs::read(&self.ca) {
             Ok(ca) => ca,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -167,7 +172,7 @@ impl MeshSection {
             }
             None => HubTrust::new(&ca).map_err(|e| format!("{}: {e}", self.ca.display()))?,
         };
-        if self.transition_mode && trust.hub_ca().is_empty() {
+        if transition && trust.hub_ca().is_empty() {
             return Err(format!(
                 "{} holds {} CAs; name the PHP hub's CA, to which the transition mode applies, \
                  with transition-ca in [mesh]",
@@ -200,7 +205,7 @@ impl Default for MeshSection {
             ca: default_ca(),
             certificate: default_certificate(),
             key: default_key(),
-            transition_mode: default_transition_mode(),
+            transition_mode: None,
             transition_ca: None,
             peers: BTreeMap::new(),
         }
@@ -217,10 +222,6 @@ fn default_certificate() -> PathBuf {
 
 fn default_key() -> PathBuf {
     Path::new(DEFAULT_PKI_DIR).join("node.key")
-}
-
-fn default_transition_mode() -> bool {
-    true
 }
 
 /// How an edge node polls the SNMP targets its hub hands it.
@@ -752,10 +753,11 @@ impl Config {
                 why,
             })?;
             #[cfg(feature = "php-hub")]
-            mesh.trust().map_err(|why| ConfigError::Trust {
-                path: path.to_owned(),
-                why,
-            })?;
+            mesh.trust(config.transition_mode())
+                .map_err(|why| ConfigError::Trust {
+                    path: path.to_owned(),
+                    why,
+                })?;
         }
         if let Some(hub) = &config.hub_link
             && hub.uuid == config.node.uuid
@@ -805,7 +807,7 @@ impl Config {
     /// hub's listener until it listens again.
     pub fn warnings(&self) -> Vec<String> {
         match self.peer_mesh() {
-            Some(mesh) if !mesh.transition_mode && !mesh.peers.is_empty() => vec![
+            Some(mesh) if !self.transition_mode() && !mesh.peers.is_empty() => vec![
                 "the transition mode is off, so the node refuses the certificate of a PHP peer in \
                  its handshake, which ends the PHP hub's listener until it listens again"
                     .into(),
@@ -895,6 +897,19 @@ impl Config {
         self.mesh
             .as_ref()
             .filter(|_| self.node.accepted_hub.is_none())
+    }
+
+    /// Whether the peer links take a certificate without the node UUID as the peer role alone
+    /// (SEC-mtls-node-identity-roles §5, §6): as `transition-mode` of `[mesh]` names it; where
+    /// it names nothing, on until the operator accepts the Rust hub and off from then on. The
+    /// hub's overview of the certificates (`imedge-hub certificates`) must list no certificate
+    /// without UUID and roles before the runbook accepts the hub, so the acceptance stands for
+    /// both conditions of §6 (`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`).
+    pub fn transition_mode(&self) -> bool {
+        self.mesh
+            .as_ref()
+            .and_then(|mesh| mesh.transition_mode)
+            .unwrap_or(self.node.accepted_hub.is_none())
     }
 
     /// The PHP hubs the node links to: the peers of `[mesh.peers]`, the node's own hubs; none
@@ -1172,6 +1187,62 @@ role = "ROLE"
         );
     }
 
+    #[cfg(feature = "php-hub")]
+    // Criteria 16 and 17 of ticket 22 of the hub: where the file names no transition mode, it
+    // stays on while the node follows the switched Rust hub without the acceptance, and is off
+    // once the operator accepted it, after which the node opens and accepts no peer link, so a
+    // peer with a certificate without UUID and roles finds no link that takes it. A transition
+    // mode the file names wins.
+    // Verifies: SEC-mtls-node-identity-roles, API-hub-node-protocol
+    #[test]
+    fn the_transition_mode_is_on_until_the_acceptance_where_the_file_names_none() {
+        let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();
+        let php: Uuid = "6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b".parse().unwrap();
+        let node = |settings: &str, mesh: &str| {
+            let node = MINIMAL.replace("ROLE", "edge");
+            let named = node.replace(
+                "role = \"edge\"",
+                &format!(
+                    "role = \"edge\"\nlisteners = [\"127.0.0.1:0\"]\nfollowed-hub = \"{rust}\"\n\
+                     {settings}"
+                ),
+            );
+            format!(
+                "{named}\n[hub-link]\naddress = \"192.0.2.30:5670\"\nuuid = \"{rust}\"\n\
+                 \n[mesh]\nca = \"/nonexistent/ca.pem\"\n{mesh}\
+                 [mesh.peers]\n\"192.0.2.10:5661\" = \"{php}\"\n"
+            )
+        };
+        let load = |name: &str, text: String| Config::load(&write(name, &text)).unwrap();
+        let switched = load("switched", node("", ""));
+        assert!(switched.transition_mode(), "on until the acceptance");
+        assert!(switched.peer_mesh().is_some(), "the peer link stays");
+        assert_eq!(
+            crate::peer_links::listening(&switched),
+            ["127.0.0.1:0"],
+            "the node accepts peer links"
+        );
+        let accepted = load(
+            "accepted-mode",
+            node(&format!("accepted-hub = \"{rust}\""), ""),
+        );
+        assert!(!accepted.transition_mode(), "off once accepted");
+        assert!(
+            crate::peer_links::listening(&accepted).is_empty(),
+            "no peer link takes a certificate without UUID and roles"
+        );
+        let named = load(
+            "accepted-named",
+            node(
+                &format!("accepted-hub = \"{rust}\""),
+                "transition-mode = true\n",
+            ),
+        );
+        assert!(named.transition_mode(), "the file's setting wins");
+        let off = load("switched-off", node("", "transition-mode = false\n"));
+        assert!(!off.transition_mode());
+    }
+
     fn uuid_of(text: &str) -> String {
         toml::from_str::<Config>(text)
             .unwrap()
@@ -1190,8 +1261,9 @@ role = "ROLE"
         let peer =
             "\n[mesh.peers]\n\"192.0.2.20:5661\" = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\n";
         let config = Config::load(&write("mesh", &format!("{node}{peer}"))).unwrap();
-        let mesh = config.mesh.unwrap();
-        assert!(mesh.transition_mode, "on through step 1");
+        let mesh = config.mesh.clone().unwrap();
+        assert_eq!(mesh.transition_mode, None, "the file names none");
+        assert!(config.transition_mode(), "on through step 1");
         assert_eq!(mesh.key, Path::new("/var/lib/imedge/pki/node.key"));
         assert_eq!(mesh.peers.len(), 1);
 
@@ -1203,7 +1275,7 @@ role = "ROLE"
         );
         let off = format!("{node}\n[mesh]\ntransition-mode = false\n{peer}");
         let config = Config::load(&write("mesh-off", &off)).unwrap();
-        assert!(!config.mesh.unwrap().transition_mode);
+        assert!(!config.transition_mode());
         let without = Config::load(&write("mesh-none", &node)).unwrap();
         assert!(without.mesh.is_none(), "no section, no peer link");
     }
@@ -1251,7 +1323,7 @@ role = "ROLE"
         let other = TestCa::new("other CA");
         // One CA and no transition-ca: that CA is the PHP hub's, as in step 1.
         let config = Config::load(&mesh_config("ca-one", &[&hub], true, None)).unwrap();
-        let trust = config.mesh.unwrap().trust().unwrap().unwrap();
+        let trust = config.mesh.unwrap().trust(true).unwrap().unwrap();
         assert_eq!(trust.hub_ca(), trust.roots());
 
         // Several CAs and no transition-ca, with the transition mode on: refused, naming the key.
@@ -1266,7 +1338,7 @@ role = "ROLE"
         // Several CAs and a transition-ca among them: that one is the PHP hub's.
         let config =
             Config::load(&mesh_config("ca-named", &[&other, &hub], true, Some(&hub))).unwrap();
-        let trust = config.mesh.unwrap().trust().unwrap().unwrap();
+        let trust = config.mesh.unwrap().trust(true).unwrap().unwrap();
         assert_eq!(trust.hub_ca(), &trust.roots()[1..]);
 
         // A transition-ca that is none of the trusted CAs: refused.

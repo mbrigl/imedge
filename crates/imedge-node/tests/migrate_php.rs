@@ -643,8 +643,11 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
     let config = Config::load(&node.dir.join("node.toml")).unwrap();
     let mesh = config.mesh.as_ref().unwrap();
     assert_eq!(mesh.peers.get(HUB_ADDRESS), Some(&HUB));
-    assert!(mesh.transition_mode);
-    assert!(mesh.trust().unwrap().is_some());
+    assert_eq!(
+        mesh.transition_mode, None,
+        "the migration names no transition mode"
+    );
+    assert!(mesh.trust(true).unwrap().is_some());
     let config_dir = node.home.join(".imedge");
     for (copied, original) in [
         (&mesh.certificate, format!("ssl/certs/{NODE}.pem")),
@@ -795,7 +798,9 @@ fn a_php_node_with_the_duties_of_a_hub_is_refused_naming_imedge_hub_and_nothing_
         assert!(
             stderr.contains(&format!("{cause}: imedge imports only an edge node"))
                 && stderr.contains("the program imedge-hub")
-                && stderr.contains("the switch of the hub imports"),
+                && stderr.contains("the switch of the hub (imedge-hub switch) imports")
+                && stderr
+                    .contains("imedge-hub migrate-php splits a PHP node of the role all-in-one"),
             "{stderr}"
         );
         assert_eq!(files(&node.dir), before, "{cause}");

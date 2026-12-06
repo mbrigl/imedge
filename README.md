@@ -551,6 +551,202 @@ configuration that the Rust hub should hold:
 `crates/imedge-contract-tests/shadow-hub.py` follows this runbook in the Dev Container against the
 PHP hub of `php-mesh.py`, for MySQL mode.
 
+### Switching the hub
+
+The switch makes the Rust hub the production hub in one maintenance window, and a rollback takes
+the PHP hub back until the operator accepts the Rust hub
+(`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`). The command `imedge-hub switch` runs on
+the hub host and reaches no edge host
+([API-hub-node-protocol §12](docs/adr/API-hub-node-protocol.md)); the runbook runs
+`imedge hub follow` on each edge host.
+
+**Before.** Every edge node runs Rust, holds a certificate of the hub's CA, and is linked to the
+Rust hub in [shadow operation](#shadow-operation-of-the-hub); the comparison of the last days
+shows no difference. In MySQL mode, grant the Rust hub's database user on the PHP hub's database
+the rights it holds on the copy: the switch keeps `user` and `password_file` of `[store.mysql]`
+and takes the server and the database from `php.toml`, and checks that this user reads the PHP
+hub's database before it stops anything. The web server's user is a member of `imedge-web`
+(`packaging/install.sh --web-user`).
+
+**Switch**, as root on the hub host:
+
+```console
+# imedge-hub switch /etc/imedge-hub/php.toml
+```
+
+In this order, the command:
+
+1. refuses, changing nothing, where another hub instance writes the PHP hub's database: a fresh
+   record of a Rust hub, or two fresh records, in the table of instances;
+2. stops the PHP hub (`systemctl disable --now imedge`, which also keeps it from starting at the
+   next boot) and waits up to 75 s until its record is stopped or stale and none of the PHP
+   node's listeners, the keys of `listeners` in its `node.json` and each `--php-listener`, accepts
+   a connection; where it cannot stop it, or the record stays fresh, or a listener still accepts,
+   it starts the PHP hub again (`systemctl enable --now imedge`) and refuses, so that nothing
+   changed;
+3. SQLite mode: imports the PHP hub's database, as
+   [Importing a PHP hub's database](#importing-a-php-hubs-database) does, into a new database
+   file, now that the PHP hub's last positions and Icinga Web 2's last writes are in it; where the
+   import refuses, it starts the PHP hub again and leaves the shadow hub as it was;
+4. copies the PHP hub's CA certificate and the certificates it signed, from
+   `/var/lib/imedge/.imedge/CA`, into `php-ca/` of the state directory, for the overview of
+   `imedge-hub certificates`; never its key;
+5. stops the shadow hub; SQLite mode: moves its `inventory.db` with its `-wal` and `-shm` files
+   into `shadow-<date and time>/` of the state directory and puts the imported ones in place,
+   keeping the token file `api-tokens`, the credentials' key, and `ca.fingerprint`;
+6. keeps the shadow operation's `hub.toml` as `hub.toml.shadow-<date and time>` and writes the
+   new one: MySQL mode on the PHP hub's database; `[icinga] metric_store` and `store_uuid` of the
+   PHP hub's metric store of Icinga performance data, whose RRD files hold the production
+   history, and in SQLite mode its `spool_directory`; then gives that store to `imedge-hub`;
+7. MySQL mode: writes the tmpfiles override `/etc/tmpfiles.d/imedge.conf`, which gives
+   `/run/imedge` to root, applies it, writes and enables `/etc/systemd/system/imedge-hub.socket`,
+   which serves `/run/imedge/node.sock` to the group `imedge-web`, and sets `[node] socket` of an
+   edge node beside the hub, `/etc/imedge/node.toml`, to `/run/imedge-edge/node.sock`
+   ([API-mysql-hub-serves-local-socket §5–§7](docs/adr/API-mysql-hub-serves-local-socket.md));
+   restart that node;
+8. starts the hub, and names the certificates without UUID and roles that keep the transition
+   mode on: the PHP hub's own and those of nodes not yet reissued.
+
+Where a step after the shadow hub's stop fails, the command undoes the switch and says so: it
+puts the edge node's configuration back, disables the socket unit and removes it, removes the
+override and applies the node's tmpfiles entry again, gives the metric store back to `imedge`,
+puts the shadow operation's `hub.toml` back, in SQLite mode moves the imported database aside as
+`shadow-<date and time>-failed/` and the shadow one back, and starts the PHP hub and the shadow
+hub again. Where the undo fails as well, it names what failed; `imedge-hub-rollback` then takes
+the PHP hub back as after a switch.
+
+Each step's command is an option, such as `--stop-php` and `--start-hub`, for hosts without
+systemd and for the tests. Then, on each edge host:
+
+```console
+# imedge hub follow <Rust hub UUID>
+```
+
+The node continues its change stream at the position the PHP hub stored, or in SQLite mode the
+import took, and offers the Rust hub the traps it kept while it followed the PHP hub; each carries
+its stable identifier. In SQLite mode, add `[icinga.api]` to `hub.toml`, since the import takes no
+Icinga API, and restart the hub; a hub in MySQL mode forwards no trap to Icinga
+([backlog](docs/backlog/mysql-mode-without-icinga-ingest-traps-and-backup.md)).
+
+**Icinga performance data in MySQL mode.** A hub in MySQL mode reads no spool of Icinga 2's
+performance data (same backlog): from the switch on, nothing writes the RRD files of the PHP hub's
+metric store of Icinga performance data, whose graphs in Icinga Web 2 stop at the switch, and the
+spool directory of Icinga 2's perfdata writer grows by every check result. Where those graphs
+matter, switch in SQLite mode, whose hub writes them; an all-in-one node cannot (see below).
+Otherwise either keep the spool, which the PHP hub reads after a rollback, and watch its file
+system's free space, or, once no rollback is wanted, stop Icinga 2's writer (`icinga2 feature
+disable perfdata` and a reload of Icinga 2) and remove the spool's files.
+
+**Check.** `imedge-hub stream <node UUID>` shows each node's stream flowing from the PHP hub's
+position; `imedge rpc --command node.getHubSettings` on each edge host shows the Rust hub as
+followed; Icinga Web 2 shows the nodes and stores a target; the PHP hub stays stopped and
+disabled; `imedge-hub certificates` lists the certificates still to reissue.
+
+**The bound until the acceptance.** Until the acceptance, each edge node keeps its peer link to
+the PHP hub, the transition mode for the PHP hub's certificate, and every entry of its change
+stream above the PHP hub's position, past 72 hours
+([API-hub-node-protocol §7, §13](docs/adr/API-hub-node-protocol.md)). Accept within 7 days of the
+switch. A node keeps at most 500,000 entries of its stream; a node that writes more than about
+70,000 entries a day reaches that sooner and trims entries the PHP hub would need, so accept
+before `500,000 / entries per day` days have passed for it. Its health report does not show that
+fill yet
+([backlog](docs/backlog/health-report-without-the-fill-of-the-state-store.md)); a node with many
+targets and frequent changes counts as such a node.
+
+**Accept**, once the Rust hub serves every node:
+
+1. Reissue each certificate `imedge-hub certificates` lists without UUID and roles, then remove
+   `php-ca/` from the state directory, so that the overview lists none; an edge node whose
+   configuration does not name `transition-mode` keeps it on until then
+   ([SEC-mtls-node-identity-roles §6](docs/adr/SEC-mtls-node-identity-roles.md)).
+2. On each edge host, `imedge hub accept`; the node closes its peer link to the PHP hub, turns
+   the transition mode off, and drops the PHP hub's floor.
+3. Remove the PHP hub's CA
+   ([SEC-hub-ca-one-online-key §20](docs/adr/SEC-hub-ca-one-online-key.md)): on each edge host,
+   delete the PHP hub's CA certificate from the file that `[mesh] ca` of `node.toml` names, with
+   the PHP hub's entry of `[mesh.peers]`, and restart the node, which reaches the hub over
+   `[hub-link]` with the hub's own CA; on the hub host, delete the PHP hub's key
+   `/var/lib/imedge/.imedge/CA/ca_key.pem`. No command of the node does this yet.
+4. Remove what serves no rollback: the shadow hub's own RRD files below `/var/lib/imedge-hub`,
+   SQLite mode's `shadow-<date and time>/`, and MySQL mode's copy `imedge_shadow`. Uninstall the
+   PHP hub.
+
+**Roll back**, before the acceptance, as root on the hub host:
+
+```console
+# imedge-hub-rollback
+```
+
+It refuses an override or a socket unit the switch did not write; otherwise it disables and stops
+`imedge-hub.socket` and the hub, moves the override and the unit into
+`/var/lib/imedge-hub/rolled-back-<date and time>`, applies the node's tmpfiles entry, which gives
+`/run/imedge` back to `imedge`, gives the PHP hub's metric store back to `imedge`, the one
+`[icinga] metric_store` of `/etc/imedge-hub/hub.toml` names (`--config <file>`, or
+`--store <directory>` in its place), and starts the PHP hub. Then, on each edge host,
+`imedge hub follow <PHP hub UUID>`, and restore `hub.toml` from `hub.toml.shadow-<date and time>`
+for shadow operation. In MySQL mode the PHP hub starts on the same database, which keeps every
+row the Rust hub wrote
+([DAT-hub-optionally-on-php-mysql §7](docs/adr/DAT-hub-optionally-on-php-mysql.md)).
+In SQLite mode it starts on its own database, which the import left unchanged: **every write over
+REST since the switch is lost**, since the PHP hub's database never received it.
+
+**A PHP node of the role all-in-one**, the PHP hub where it polls as well, splits into the hub
+and an edge node beside it on the same host
+([ARC-roles-by-composition §3](docs/adr/ARC-roles-by-composition.md)), in this order:
+
+1. Before the switch, with the PHP node running:
+
+   ```console
+   # imedge-hub migrate-php --edge-program <the Rust edge program>
+   ```
+
+   writes `/etc/imedge-hub/hub.toml`, MySQL mode on the copy `imedge_shadow` of the node's
+   database under a new UUID, with the password in `/etc/imedge-hub/mysql.password`;
+   `/etc/imedge-hub/php.toml`, which names the node's database for the switch; and, by
+   `imedge import-php --beside-hub`, `/etc/imedge/node.toml` of the edge node, which keeps the
+   PHP node's UUID, leaves out the inventory feature and the metric store of Icinga performance
+   data, which stay with the hub, and binds `/run/imedge-edge/node.sock`. `--edge-program` names
+   the Rust edge's program where the PHP node's package still owns `/usr/bin/imedge`.
+2. Copy the database into `imedge_shadow` and run the hub in
+   [shadow operation](#shadow-operation-of-the-hub); the edge part does not run yet, since the
+   PHP node polls.
+3. Switch: have each Redis of the PHP node save its data, as step 4 of
+   [**2. Switch one edge node**](#switching-an-edge-node-from-php-to-rust) says, then
+   `imedge-hub switch /etc/imedge-hub/php.toml`, which stops the PHP node, polling and all, and
+   moves the hub onto the node's database.
+4. Then start the edge part: replace the PHP node's packages by the Rust node's as step 5 of
+   **2. Switch one edge node** says; move the configuration of step 1 aside, which shows what
+   the edge part takes, and migrate the PHP node's state and RRD files with
+   `imedge migrate-php --beside-hub --hub-position <the position the node's database holds for
+   the node's UUID> --output /etc/imedge/node.toml`; enroll the edge part at the hub
+   (`imedge enroll`) and `systemctl enable --now imedge`. No test runs this step yet; the tests
+   start the edge's program with the configuration of step 1.
+
+An all-in-one node switches in MySQL mode alone, since `imedge-hub migrate-php` writes a hub of
+MySQL mode and the edge part leaves the metric store of Icinga performance data out: its graphs of
+Icinga performance data stop at the switch, and the remedy of a switch in SQLite mode does not
+apply, until a hub in MySQL mode reads the spool
+([backlog](docs/backlog/mysql-mode-without-icinga-ingest-traps-and-backup.md)).
+
+The rollback stops the edge part first: `imedge-rollback-php --start true`, which stops and
+disables it and installs the PHP node's packages again without starting the PHP node; then
+`imedge-hub-rollback`, which stops the hub and starts the PHP node.
+
+**What the Dev Container proves.** `crates/imedge-contract-tests/switch-hub.py` follows this
+runbook, the switch and the rollback, in MySQL and SQLite mode, against the PHP hub of
+`php-mesh.py`, with two Rust edge nodes in shadow operation and Icinga Web 2: the PHP hub's stop
+ends its daemon and every worker and frees its listener, the switch checks the listener itself;
+each edge node streams on to the hub from the PHP hub's position, without an error, and the
+positions the hub stores start there and never step back; after the rollback it streams on to the
+PHP hub; the rows of the targets and their RRD files, and the values of sampled RRD
+files of the edge nodes, are the same after the switch; Icinga Web 2 shows the nodes before,
+during (its pages arrive without an error of PHP while no hub runs), and after the switch, and
+stores a target through its form. It runs the steps of systemd by commands of its own; the hub's
+Icinga RRD files, which the PHP hub of `php-mesh.py` does not write, `systemd-tmpfiles` at a
+reboot, the units, the packages, and the all-in-one order above are left to the tests of
+`crates/imedge-hub/tests/switch.rs`, which run the switch on the output of `migrate-php`, and to
+the operator: no test applies tmpfiles at a reboot.
+
 ### Switching an edge node from PHP to Rust
 
 Step 1 of the migration switches the edge nodes one at a time against the unchanged PHP hub, each

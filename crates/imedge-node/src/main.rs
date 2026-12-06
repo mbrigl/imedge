@@ -59,9 +59,14 @@ enum Command {
         #[arg(long = "env-file")]
         env_files: Vec<PathBuf>,
         /// The node role: edge, the one role imedge runs. A PHP node with the duties of a hub is
-        /// refused; the switch of the hub imports it with imedge-hub.
+        /// refused; imedge-hub imports it, and --beside-hub the edge part of an all-in-one node.
         #[arg(long)]
         role: Option<NodeRole>,
+        /// The edge part of a PHP node of the role all-in-one, whose hub part
+        /// `imedge-hub migrate-php` imports: leave out the hub-only features, and bind
+        /// /run/imedge-edge/node.sock beside the hub's socket.
+        #[arg(long = "beside-hub")]
+        beside_hub: bool,
         #[command(flatten)]
         output: Output,
     },
@@ -79,9 +84,14 @@ enum Command {
         #[arg(long = "env-file")]
         env_files: Vec<PathBuf>,
         /// The node role: edge, the one role imedge runs. A PHP node with the duties of a hub is
-        /// refused; the switch of the hub imports it with imedge-hub.
+        /// refused; imedge-hub imports it, and --beside-hub the edge part of an all-in-one node.
         #[arg(long)]
         role: Option<NodeRole>,
+        /// The edge part of a PHP node of the role all-in-one, whose hub part
+        /// `imedge-hub migrate-php` imports: leave out the hub-only features, and bind
+        /// /run/imedge-edge/node.sock beside the hub's socket.
+        #[arg(long = "beside-hub")]
+        beside_hub: bool,
         /// The node UUID of the hub at an address the PHP node connects to, as ADDRESS=UUID;
         /// one for each address.
         #[arg(long = "peer", value_parser = parse_peer)]
@@ -391,11 +401,13 @@ fn run(command: Command) -> Result<(), String> {
             home,
             env_files,
             role,
+            beside_hub,
             output,
         } => {
             let options = import_php::ImportOptions {
                 env_files: env_files_or_default(env_files),
                 role,
+                beside_hub,
             };
             let config = import_php::import(&home, &options).map_err(|e| e.to_string())?;
             write_output(&output, &config.to_toml())
@@ -405,6 +417,7 @@ fn run(command: Command) -> Result<(), String> {
             home,
             env_files,
             role,
+            beside_hub,
             peers,
             pki,
             redis_server,
@@ -420,6 +433,7 @@ fn run(command: Command) -> Result<(), String> {
                 import: import_php::ImportOptions {
                     env_files: env_files_or_default(env_files),
                     role,
+                    beside_hub,
                 },
                 peers: peers.into_iter().collect(),
                 pki: pki.unwrap_or_else(|| home.join("pki")),

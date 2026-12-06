@@ -131,7 +131,7 @@ web_user=imedge-check-web
 id "$web_user" > /dev/null 2>&1 || useradd -r -M "$web_user" || fail "cannot make the user $web_user"
 bash "$ROOT/packaging/install.sh" --release "$release" ${dest:+--dest "$dest"} --no-sysctl-apply \
   --web-user "$web_user" || fail "packaging/install.sh without --hub failed"
-for hub_part in usr/bin/imedge-hub etc/imedge-hub var/lib/imedge-hub usr/lib/tmpfiles.d/imedge-hub.conf \
+for hub_part in usr/bin/imedge-hub usr/sbin/imedge-hub-rollback etc/imedge-hub var/lib/imedge-hub usr/lib/tmpfiles.d/imedge-hub.conf \
   usr/lib/systemd/system/imedge-hub.service usr/lib/systemd/system/imedge-hub-compare.service \
   usr/lib/systemd/system/imedge-hub-compare.timer; do
   [[ ! -e "$dest/$hub_part" ]] || fail "packaging/install.sh without --hub installed /$hub_part"

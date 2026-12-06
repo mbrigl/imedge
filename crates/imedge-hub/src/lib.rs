@@ -15,4 +15,9 @@ pub mod import;
 #[cfg(feature = "mysql")]
 mod local_socket;
 #[cfg(feature = "mysql")]
+pub mod migrate_php;
+#[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(feature = "mysql")]
+pub mod switch;
+pub mod toml_lines;

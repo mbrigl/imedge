@@ -28,7 +28,7 @@
 # lines and drop-ins or by systemctl show, and fails otherwise. Whether the real distributions accept the installation, the
 # install job of CI decides.
 #
-# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
+# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
 # Usage:
 #     scripts/test-check-install.sh
@@ -208,6 +208,8 @@ for manager in dnf apt-get zypper; do
   check "$manager: /etc/imedge-hub, mode 0750" mode "$dir" etc/imedge-hub 750
   check "$manager: /etc/imedge-hub of the group imedge-hub" logged "$dir" "chown root:imedge-hub $dir/dest/etc/imedge-hub"
   check "$manager: the hub's program" mode "$dir" usr/bin/imedge-hub 755
+  check "$manager: the rollback of the hub's switch" same "$dir" imedge-hub-rollback.sh usr/sbin/imedge-hub-rollback
+  check "$manager: its mode" mode "$dir" usr/sbin/imedge-hub-rollback 755
   for hub_unit in imedge-hub.service imedge-hub-compare.service imedge-hub-compare.timer; do
     check "$manager: the hub's unit $hub_unit" same "$dir" "$hub_unit" "usr/lib/systemd/system/$hub_unit"
     check "$manager: the mode of $hub_unit" mode "$dir" "usr/lib/systemd/system/$hub_unit" 644

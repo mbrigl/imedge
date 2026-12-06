@@ -886,3 +886,63 @@ fn following(reader: Reader) -> Following {
         others: Vec::new(),
     }))
 }
+
+// Criterion 9 of ticket 22 of the hub: an edge node keeps its traps while it follows the PHP
+// hub, which has no call for them, and refuses the Rust hub its trap stream. Once `imedge hub
+// follow` names the Rust hub, the node offers the traps it kept, and the hub forwards each at
+// least once to the Icinga API, with the stable identifier of the node UUID and its position.
+// Verifies: API-hub-node-protocol
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_traps_kept_while_the_node_followed_the_php_hub_reach_icinga_once_it_follows_the_hub() {
+    if !available() {
+        return;
+    }
+    let ca = TestCa::new("Icinga CA");
+    let icinga = double(&ca, &[]).await;
+    let (hub, address) = trap_hub("traps-switched", &ca, icinga.port);
+    let made = made(&hub, &address);
+    icinga.hosts.lock().unwrap().insert(made.target.to_string());
+    let store = Arc::new(RedbStateStore::open(&hub.dir.join("edge.redb")).unwrap());
+    let edge = Arc::new(Watched {
+        store: store.clone(),
+        reads: Mutex::new(Vec::new()),
+    });
+    let mut settings =
+        common::streaming(&hub, EDGE, "edge-01", &peer(&hub.ca, EDGE), store.clone());
+    let followed = Arc::new(Following::new(Some(Retention {
+        followed: Reader::PhpHub,
+        php_floor: true,
+        others: vec![settings.hub],
+    })));
+    settings.following = followed.clone();
+    settings.traps = Some(edge.clone());
+    let rust_hub = settings.hub;
+    let kept: Vec<KeptTrap> = (1..=3)
+        .map(|n| edge.trap(made.target, &format!("1.3.6.1.4.1.8072.9999.{n}")))
+        .collect();
+    let child = hub.start();
+    let linked = tokio::spawn(keep_linked(settings));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(
+        icinga.received().is_empty(),
+        "nothing while the node follows the PHP hub"
+    );
+    assert!(edge.reads().is_empty(), "the node offers the hub no trap");
+
+    followed.take(Some(Retention {
+        followed: Reader::Hub(rust_hub),
+        php_floor: true,
+        others: Vec::new(),
+    }));
+    icinga
+        .until(Duration::from_secs(30), |r| r.len() >= kept.len())
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        icinga.identifiers(),
+        kept.iter().map(identifier).collect::<Vec<_>>(),
+        "each kept trap, with its stable identifier"
+    );
+    linked.abort();
+    stop(&hub, child);
+}

@@ -129,3 +129,74 @@ fn each_hub_reads_every_entry_from_its_own_position() {
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// Criterion 11 of ticket 22 of the hub: once the hub switched, the node follows the Rust hub,
+// which reads and acknowledges every entry; until the operator accepts the Rust hub, the
+// configuration keeps the peer link to the PHP hub, the transition mode, and the PHP hub's floor.
+// More than 72 hours later the node's trim keeps every entry above the PHP hub's position, so a
+// rollback finds them.
+// Verifies: API-hub-node-protocol
+#[test]
+fn a_switched_node_keeps_every_entry_above_the_php_hubs_position_past_72_hours() {
+    let dir = std::env::temp_dir().join(format!("imedge-switched-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let php_hub = Uuid::from_u128(0xa0);
+    let config_path = dir.join("node.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "[node]\nuuid = \"{EDGE}\"\nname = \"edge\"\nrole = \"edge\"\n\
+             state = \"{}\"\nconnections = [\"192.0.2.10:5661\"]\nfollowed-hub = \"{RUST_HUB}\"\n\
+             \n[hub-link]\naddress = \"192.0.2.30:5670\"\nuuid = \"{RUST_HUB}\"\n\
+             \n[mesh]\nca = \"{}\"\n[mesh.peers]\n\"192.0.2.10:5661\" = \"{php_hub}\"\n",
+            dir.join("state.redb").display(),
+            dir.join("ca.pem").display()
+        ),
+    )
+    .unwrap();
+    let config = imedge_node::config::Config::load(&config_path).unwrap();
+    assert_eq!(
+        config.php_hubs(),
+        [php_hub],
+        "the peer link stays configured"
+    );
+    assert!(config.transition_mode(), "the transition mode stays on");
+    let retention = config.retention().unwrap();
+    assert_eq!(retention.followed, Reader::Hub(RUST_HUB));
+    assert!(retention.php_floor, "the PHP hub's floor stays");
+
+    let store = Arc::new(RedbStateStore::open(&dir.join("state.redb")).unwrap());
+    let before = health(&store, "reachable");
+    store.start_above(before).unwrap();
+    let written: Vec<StreamPosition> = ["failing", "reachable", "failing"]
+        .into_iter()
+        .map(|s| health(&store, s))
+        .collect();
+    let read = read_changes(&*store, RUST_HUB, before, 10).unwrap();
+    assert_eq!(positions(read), written);
+    read_changes(&*store, RUST_HUB, written[2], 10).unwrap();
+    assert_eq!(store.acknowledged(RUST_HUB).unwrap(), written[2]);
+    // A stopped shadow hub among the others, too, leaves the floor where it is.
+    for retention in [
+        retention.clone(),
+        Retention {
+            others: vec![Uuid::from_u128(0x5a)],
+            ..retention
+        },
+    ] {
+        retention.trim(&*store, now_ms() + 100 * HOUR).unwrap();
+        let kept: Vec<StreamPosition> = store
+            .after(before, 10)
+            .unwrap()
+            .iter()
+            .map(|c| c.position)
+            .collect();
+        assert_eq!(
+            kept, written,
+            "every entry above the PHP hub's position stays"
+        );
+    }
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

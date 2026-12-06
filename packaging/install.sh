@@ -54,12 +54,14 @@
 #      /etc/imedge-hub, mode 0750, of root and the group imedge-hub, since its configuration
 #      holds credentials the edge's user must not read; the program /usr/bin/imedge-hub, the
 #      build with the feature mysql, whose command compare the comparison of the shadow operation
-#      runs; the units /usr/lib/systemd/system/imedge-hub.service, imedge-hub-compare.service,
-#      and imedge-hub-compare.timer, which runs the comparison once a day; and the tmpfiles entry
-#      /usr/lib/tmpfiles.d/imedge-hub.conf of /run/imedge-hub, the directory of the admin socket,
-#      created with the others in step 6. It enables no unit and ships no imedge-hub.socket: in
-#      shadow operation the PHP node serves /run/imedge/node.sock (§4, §7), and the README's
-#      runbook enables the hub and its timer.
+#      runs and whose command switch the switch from the PHP hub; the rollback of that switch
+#      /usr/sbin/imedge-hub-rollback; the units /usr/lib/systemd/system/imedge-hub.service,
+#      imedge-hub-compare.service, and imedge-hub-compare.timer, which runs the comparison once a
+#      day; and the tmpfiles entry /usr/lib/tmpfiles.d/imedge-hub.conf of /run/imedge-hub, the
+#      directory of the admin socket, created with the others in step 6. It enables no unit and
+#      ships no imedge-hub.socket: in shadow operation the PHP node serves /run/imedge/node.sock
+#      (§4, §7); the README's runbook enables the hub and its timer, and the switch writes that
+#      unit into /etc.
 #
 # Usage, as root, from a copy of this repository:
 #     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>] [--hub]
@@ -195,6 +197,7 @@ if ((hub)); then
     chown root:imedge-hub "$dest/etc/imedge-hub"
   fi
   install -D -m 0755 "$release/imedge-hub" "$dest/usr/bin/imedge-hub"
+  install -D -m 0755 "$here/imedge-hub-rollback.sh" "$dest/usr/sbin/imedge-hub-rollback"
   for unit in imedge-hub.service imedge-hub-compare.service imedge-hub-compare.timer; do
     install -D -m 0644 "$here/$unit" "$dest/usr/lib/systemd/system/$unit"
   done

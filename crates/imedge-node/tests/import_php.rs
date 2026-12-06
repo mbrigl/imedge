@@ -146,7 +146,8 @@ fn assert_refused_as_a_hub(output: &std::process::Output, cause: &str) {
     assert!(
         stderr.contains(&format!("{cause}: imedge imports only an edge node"))
             && stderr.contains("the program imedge-hub")
-            && stderr.contains("the switch of the hub imports"),
+            && stderr.contains("the switch of the hub (imedge-hub switch) imports")
+            && stderr.contains("imedge-hub migrate-php splits a PHP node of the role all-in-one"),
         "{stderr}"
     );
 }
@@ -294,6 +295,37 @@ fn every_field_of_the_php_configuration_arrives_in_the_toml_file() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
     assert_eq!(metadata.gid(), gid);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_starts(&fixture.dir, &path);
+}
+
+// Criterion 15 of ticket 22 of the hub, the edge's part: the edge part of a PHP node of the role
+// all-in-one leaves out the hub-only feature and its credentials, binds the edge's socket beside
+// the hub's, and starts with that configuration.
+// Verifies: ARC-roles-by-composition, API-mysql-hub-serves-local-socket
+#[test]
+fn the_edge_part_of_an_all_in_one_node_leaves_out_the_hubs_feature_and_binds_its_own_socket() {
+    let fixture = php_node("beside-hub");
+    with_inventory(&fixture, true);
+    let output = import(&fixture, &["--beside-hub"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let toml: toml::Table = toml::from_str(&text).unwrap();
+    assert_eq!(toml["node"]["role"].as_str(), Some("edge"));
+    assert_eq!(
+        toml["node"]["socket"].as_str(),
+        Some("/run/imedge-edge/node.sock")
+    );
+    assert!(toml["features"].get("inventory").is_none(), "{text}");
+    assert!(
+        !text.contains("not-a-real-secret") && !text.contains("dsn"),
+        "{text}"
+    );
+    let path = fixture.dir.join("beside-hub.toml");
+    std::fs::write(&path, &text).unwrap();
     assert_starts(&fixture.dir, &path);
 }
 
