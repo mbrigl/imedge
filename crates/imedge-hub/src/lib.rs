@@ -5,6 +5,8 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod ca;
+#[cfg(feature = "mysql")]
+pub mod compare;
 pub mod composition;
 pub mod config;
 pub mod hub_link;

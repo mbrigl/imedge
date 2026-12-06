@@ -490,6 +490,15 @@ pub trait InventoryRepository: Send + Sync {
         Err(unsupported("keep inventory records"))
     }
 
+    /// The inventory records of every node at once, as far as the store holds them, ordered by
+    /// target, type, and key: the read of a store that keeps no node of a record, such as the
+    /// central schema of the MySQL mode, which the comparison of the shadow operation reads. A
+    /// store that keeps the node of each record refuses it, and hands them node by node through
+    /// [`InventoryRepository::inventory_records`].
+    fn every_nodes_records(&self) -> io::Result<Vec<HubRecord>> {
+        Err(unsupported("read the records of every node at once"))
+    }
+
     /// The tenants, by name, which the hub's command manages (API-versioned-rest-management §5).
     /// A store that keeps no tenants refuses it.
     fn tenants(&self) -> io::Result<Vec<(Uuid, String)>> {

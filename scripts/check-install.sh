@@ -6,8 +6,9 @@
 #   1. the container gets what a host has and its image may lack: systemd, util-linux (runuser),
 #      the tools of useradd, and procps (sysctl), from the distribution's packages; on Debian and
 #      Ubuntu a policy-rc.d keeps the packages from starting daemons;
-#   2. packaging/install.sh runs and succeeds as on a hub host, the tmpfiles entries with it,
-#      whose 'systemd-tmpfiles --create' fails on an entry systemd refuses; with
+#   2. packaging/install.sh runs and succeeds, first as on an edge host, without --hub, which
+#      installs no part of the hub, then again as on a hub host, with --hub; the tmpfiles entries
+#      with it, whose 'systemd-tmpfiles --create' fails on an entry systemd refuses; with
 #      --no-sysctl-apply, since the container's /proc/sys is read-only, and with --web-user
 #      imedge-check-web, a system user the check makes first as the web server's user;
 #   3. 'systemd-analyze verify' accepts the unit, its hardening included, and the socket unit
@@ -32,7 +33,18 @@
 #      else the unit and its drop-ins, the last assignment winning) pass /run/imedge/node.sock
 #      alone as compat, owned by imedge-hub:imedge-web with mode 0660, and a socket at that path
 #      has that owner and mode (API-mysql-hub-serves-local-socket §5); the hub's package ships no
-#      such unit yet.
+#      such unit yet;
+#  11. the hub of a hub host, installed by --hub (API-mysql-hub-serves-local-socket §1, §4, §7):
+#      the service user imedge-hub, its home /var/lib/imedge-hub and /run/imedge-hub of its
+#      tmpfiles entry, both of imedge-hub with mode 0700, and /etc/imedge-hub of root and the
+#      group imedge-hub with mode 0750; 'imedge-hub --version' runs, and the program is the build
+#      with the feature mysql, which carries the comparison; the unit imedge-hub.service starts
+#      /usr/bin/imedge-hub as imedge-hub with the state directory imedge-hub; the timer
+#      imedge-hub-compare.timer runs imedge-hub-compare.service, which runs 'imedge-hub compare',
+#      once a day; the installation ships no imedge-hub.socket and enables none; and the hub,
+#      started as imedge-hub on a configuration of the check in /etc/imedge-hub, writes its state
+#      into its home, binds its admin socket in /run/imedge-hub with mode 0600, and stops on
+#      SIGTERM.
 #
 # It changes the system it runs on, so it runs only where it is told to:
 #   --image <image>  on the runner of the install job of CI: starts a container of that image
@@ -46,7 +58,8 @@
 # Usage:
 #     scripts/check-install.sh [--root <dir>] [--image <image>] [--in-container] [--release <dir>] [--dest <dir>]
 #
-#   --release  the directory of the release binaries imedge and imedge-shadow-compare
+#   --release  the directory of the release binaries imedge, imedge-shadow-compare, and
+#              imedge-hub, the last built with the feature mysql
 #              (target/<arch>-unknown-linux-musl/release, <arch> of uname -m)
 #   --dest     passed on to packaging/install.sh: the files go below it instead of /
 #
@@ -111,19 +124,31 @@ else
   fail "found neither dnf, apt-get, nor zypper"
 fi
 
-# 2. The installation of the README, as on a hub host, whose web server's user the check makes.
-echo "==> packaging/install.sh"
+# 2. The installation of the README, first as on an edge host, then as on a hub host, whose web
+# server's user the check makes.
+echo "==> packaging/install.sh without --hub"
 web_user=imedge-check-web
 id "$web_user" > /dev/null 2>&1 || useradd -r -M "$web_user" || fail "cannot make the user $web_user"
 bash "$ROOT/packaging/install.sh" --release "$release" ${dest:+--dest "$dest"} --no-sysctl-apply \
-  --web-user "$web_user" || fail "packaging/install.sh failed"
+  --web-user "$web_user" || fail "packaging/install.sh without --hub failed"
+for hub_part in usr/bin/imedge-hub etc/imedge-hub var/lib/imedge-hub usr/lib/tmpfiles.d/imedge-hub.conf \
+  usr/lib/systemd/system/imedge-hub.service usr/lib/systemd/system/imedge-hub-compare.service \
+  usr/lib/systemd/system/imedge-hub-compare.timer; do
+  [[ ! -e "$dest/$hub_part" ]] || fail "packaging/install.sh without --hub installed /$hub_part"
+done
+! id imedge-hub > /dev/null 2>&1 || fail "packaging/install.sh without --hub made the user imedge-hub"
+echo "==> packaging/install.sh --hub"
+bash "$ROOT/packaging/install.sh" --release "$release" ${dest:+--dest "$dest"} --no-sysctl-apply \
+  --web-user "$web_user" --hub || fail "packaging/install.sh --hub failed"
 
 # 3. The units: the service holds no capability, and the socket unit passes it the trap port.
 echo "==> systemd-analyze verify"
 unit="$dest/usr/lib/systemd/system/imedge.service"
 socket_unit="$dest/usr/lib/systemd/system/imedge-traps.socket"
-systemd-analyze verify "$unit" "$socket_unit" \
-  || fail "systemd-analyze verify refuses the unit imedge.service or imedge-traps.socket"
+units="$dest/usr/lib/systemd/system"
+systemd-analyze verify "$unit" "$socket_unit" "$units/imedge-hub.service" \
+  "$units/imedge-hub-compare.service" "$units/imedge-hub-compare.timer" \
+  || fail "systemd-analyze verify refuses the unit imedge.service, imedge-traps.socket, or a unit of the hub"
 if grep -Eq '^(AmbientCapabilities|CapabilityBoundingSet)=' "$unit"; then
   fail "the unit imedge.service grants a capability"
 fi
@@ -268,4 +293,72 @@ else
   fi
 fi
 
-echo "The installation passed: the unit, the tmpfiles entries, the ICMP range, imedge --version, imedge init as imedge, the licence, the group imedge-web, and the hub's socket unit where one is installed."
+# 11. The hub of a hub host.
+echo "==> the hub"
+hub_uid="$(id -u imedge-hub)" || fail "no service user imedge-hub"
+for dir_mode in "var/lib/imedge-hub $hub_uid 700" "run/imedge-hub $hub_uid 700"; do
+  read -r path owner want <<< "$dir_mode"
+  [[ -d "$dest/$path" ]] || fail "no directory /$path"
+  got="$(stat -c '%u %a' "$dest/$path")"
+  [[ "$got" == "$owner $want" ]] || fail "/$path has the owner and mode '$got', not '$owner $want' of imedge-hub"
+done
+[[ "$(stat -c '%a' "$dest/etc/imedge-hub")" == 750 ]] || fail "/etc/imedge-hub is not of mode 0750"
+hub="$dest/usr/bin/imedge-hub"
+version="$("$hub" --version)" || fail "imedge-hub --version failed"
+[[ "$version" == "imedge-hub "* ]] || fail "imedge-hub --version printed '$version'"
+echo "$version"
+hub_unit_file="$units/imedge-hub.service"
+for setting in "User=imedge-hub" "StateDirectory=imedge-hub" "Type=notify"; do
+  grep -qx "$setting" "$hub_unit_file" || fail "imedge-hub.service sets no $setting"
+done
+grep -Eqx 'ExecStart=/usr/bin/imedge-hub run( .*)?' "$hub_unit_file" \
+  || fail "imedge-hub.service does not start /usr/bin/imedge-hub run"
+grep -qx 'OnCalendar=daily' "$units/imedge-hub-compare.timer" \
+  || fail "imedge-hub-compare.timer runs not once a day"
+grep -qx 'Unit=imedge-hub-compare.service' "$units/imedge-hub-compare.timer" \
+  || fail "imedge-hub-compare.timer runs no imedge-hub-compare.service"
+grep -Eqx 'ExecStart=/usr/bin/imedge-hub compare .*' "$units/imedge-hub-compare.service" \
+  || fail "imedge-hub-compare.service runs no imedge-hub compare"
+grep -qx 'User=imedge-hub' "$units/imedge-hub-compare.service" \
+  || fail "imedge-hub-compare.service runs not as imedge-hub"
+# The installation ships no imedge-hub.socket and enables none; an operator's unit of step 10,
+# which the switch enables, is checked there.
+[[ ! -e "$units/imedge-hub.socket" ]] \
+  || fail "the installation ships imedge-hub.socket; the hub in shadow operation must bind no /run/imedge/node.sock (API-mysql-hub-serves-local-socket §4, §7)"
+if [[ -z "$hub_unit" ]]; then
+  for dir in "${unit_dirs[@]}"; do
+    [[ ! -e "$dir/sockets.target.wants/imedge-hub.socket" ]] \
+      || fail "imedge-hub.socket is enabled in $dir without a unit of the operator (API-mysql-hub-serves-local-socket §7)"
+  done
+fi
+compared="$("$hub" compare --config /nonexistent --php-store 00000000-0000-0000-0000-000000000001 /nonexistent 2>&1)"
+[[ "$compared" != *"Cargo feature mysql"* ]] || fail "imedge-hub is not the build with the feature mysql: $compared"
+hub_config="$dest/etc/imedge-hub/check-install.toml"
+printf '[node]\nuuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"\nname = "check-install"\nrole = "hub"\n[hub]\nstate_directory = "%s"\nadmin_socket = "%s"\n' \
+  "$dest/var/lib/imedge-hub" "$dest/run/imedge-hub/admin.sock" > "$hub_config" \
+  || fail "cannot write $hub_config"
+{ chown root:imedge-hub "$hub_config" && chmod 0640 "$hub_config"; } \
+  || fail "cannot give $hub_config to imedge-hub"
+runuser -u imedge-hub -- "$hub" run --config "$hub_config" > "$dest/var/lib/imedge-hub/check-install.log" 2>&1 &
+hub_pid=$!
+admin="$dest/run/imedge-hub/admin.sock"
+for ((i = 0; i < 300; i++)); do
+  [[ -e "$admin" ]] && break
+  kill -0 "$hub_pid" 2> /dev/null || break
+  sleep 0.1
+done
+if [[ ! -e "$admin" ]]; then
+  kill "$hub_pid" 2> /dev/null
+  wait "$hub_pid"
+  fail "the hub started as imedge-hub bound no admin socket: $(cat "$dest/var/lib/imedge-hub/check-install.log")"
+fi
+got="$(stat -c '%u %a' "$admin")"
+kill -TERM "$hub_pid"
+wait "$hub_pid" || fail "the hub did not stop on SIGTERM: $(cat "$dest/var/lib/imedge-hub/check-install.log")"
+[[ "$got" == "$hub_uid 600" ]] || fail "the admin socket has the owner and mode '$got', not '$hub_uid 600'"
+[[ -e "$dest/var/lib/imedge-hub/inventory.db" ]] || fail "the hub wrote no state into /var/lib/imedge-hub"
+[[ "$(stat -c '%u' "$dest/var/lib/imedge-hub/inventory.db")" == "$hub_uid" ]] \
+  || fail "the hub's state is not imedge-hub's"
+rm -rf "$hub_config" "$dest/var/lib/imedge-hub/"* || fail "cannot remove the hub's state of the check"
+
+echo "The installation passed: the unit, the tmpfiles entries, the ICMP range, imedge --version, imedge init as imedge, the licence, the group imedge-web, the hub's socket unit where one is installed, and the hub as imedge-hub."

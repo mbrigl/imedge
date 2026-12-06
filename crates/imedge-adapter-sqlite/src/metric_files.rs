@@ -260,16 +260,18 @@ pub(crate) async fn written(
         .collect()
 }
 
-/// The files of the store `store` the receivers have not written yet.
-pub(crate) async fn unwritten(
+/// The files of the store `store` the receivers have written, or not written yet.
+pub(crate) async fn files(
     connection: &mut SqliteConnection,
     store: Uuid,
+    written: bool,
 ) -> Result<Vec<KnownFile>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT uuid, filename, device, metric, instance, tags, labels FROM hub_metric_files \
-         WHERE store_uuid = ? AND written = 0 ORDER BY uuid",
+         WHERE store_uuid = ? AND written = ? ORDER BY uuid",
     )
     .bind(text(store))
+    .bind(i64::from(written))
     .fetch_all(&mut *connection)
     .await?;
     let decode = |e: Box<dyn std::error::Error + Send + Sync>| sqlx::Error::Decode(e);

@@ -156,11 +156,22 @@ first. It installs, and its header says each step:
 - the service `imedge`, `/usr/lib/systemd/system/imedge.service`, and the tmpfiles entry of its
   socket directory `/run/imedge`, `/usr/lib/tmpfiles.d/imedge.conf`, which it creates;
 - where `net.ipv4.ping_group_range` leaves the group `imedge` out, the file
-  `/etc/sysctl.d/60-imedge-ping.conf`, which admits it, applied at once (see ICMP below).
+  `/etc/sysctl.d/60-imedge-ping.conf`, which admits it, applied at once (see ICMP below);
+- on a hub host, with `--hub`, the hub: its service user `imedge-hub`, its group, and its home
+  `/var/lib/imedge-hub` with mode 0700; `/etc/imedge-hub`, mode 0750, of root and the group
+  `imedge-hub`; the program `/usr/bin/imedge-hub`, the build with the Cargo feature `mysql`
+  (`target/mysql/<arch>-unknown-linux-musl/release/imedge-hub` of `scripts/check-build.sh`, copied
+  beside the other release binaries); the service `imedge-hub.service`, which runs it as
+  `imedge-hub` with the state directory `/var/lib/imedge-hub`; the tmpfiles entry of its admin
+  socket's directory `/run/imedge-hub`; and the comparison of the shadow operation,
+  `imedge-hub-compare.service` with its daily timer `imedge-hub-compare.timer`. It enables none
+  of them and ships no `imedge-hub.socket`, so the hub serves no `/run/imedge/node.sock`
+  ([Shadow operation of the hub](#shadow-operation-of-the-hub)).
 
 The install job of CI runs the script in a container of each distribution, on x86_64, and checks
 the unit, the tmpfiles entry, the ICMP range, `imedge --version`, `imedge init` as the service
-user, and the licence ([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux
+user, the licence, and the hub of `--hub`, which it starts as `imedge-hub`
+([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux
 Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux.
 
 The unit and the tmpfiles entry go under `/usr/lib` on every distribution. systemd reads both
@@ -399,6 +410,146 @@ own metric store, `[icinga] store_uuid`, are recorded with their tenant; move th
 directory yourself.
 The secrets are sealed with the key of the credentials, `keys/credential.key` of the state
 directory, which the import creates where it is missing.
+
+### Shadow operation of the hub
+
+The Rust hub runs beside the PHP hub, fed by the same Rust edge nodes, and a daily comparison holds
+the two against each other (spec, *Shadow operation*). The PHP hub stays the production hub: it
+alone writes to the Icinga API, receives the traps, and serves `/run/imedge/node.sock`, and Icinga
+Web 2 writes the configuration into its database alone. The Rust hub in shadow operation:
+
+- writes a database of its own: in MySQL mode a copy of the PHP hub's, of the same schema; in
+  SQLite mode its own store from the [import](#importing-a-php-hubs-database);
+- names no `[hub] socket`, and its `imedge-hub.socket` stays disabled
+  ([API-mysql-hub-serves-local-socket §4, §7](docs/adr/API-mysql-hub-serves-local-socket.md));
+- names no `[icinga.api]`, so it writes nothing to Icinga, and asks for no trap stream, which an
+  edge node offers only to the hub it follows
+  ([API-hub-node-protocol §7](docs/adr/API-hub-node-protocol.md));
+- in SQLite mode, reads with `[icinga] spool_directory` a copy of the performance data spool,
+  never the PHP hub's, and writes its own RRD files below `/var/lib/imedge-hub`. A hub in MySQL
+  mode has no Icinga ingest
+  ([backlog](docs/backlog/mysql-mode-without-icinga-ingest-traps-and-backup.md)).
+
+**Set up.** As root on the hub host, after `packaging/install.sh --hub`:
+
+1. Edge nodes: each Rust edge node keeps `[mesh.peers]` of the PHP hub and follows it, which it
+   does without `followed-hub`, or after `imedge hub follow <PHP hub UUID>`
+   ([Following the Rust hub](#following-the-rust-hub-and-accepting-it)).
+2. The Rust hub's database, while the PHP hub runs on:
+   - MySQL mode: copy the PHP hub's database from one consistent snapshot into a database of its
+     own, on the same server or another, readable and writable by the Rust hub's database user:
+     ```console
+     # mariadb -e 'CREATE DATABASE imedge_shadow CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
+     # mariadb-dump --single-transaction imedge | mariadb imedge_shadow
+     ```
+   - SQLite mode: import the PHP hub's database as
+     [Importing a PHP hub's database](#importing-a-php-hubs-database) says.
+3. `/etc/imedge-hub/hub.toml`, mode 0640 of root and the group `imedge-hub`: the Rust hub's own
+   `[node] uuid`, not the PHP hub's; `[hub-link] listen`; in MySQL mode `[store]` with
+   `backend = "mysql"` and `[store.mysql]` naming `imedge_shadow`; in SQLite mode, where Icinga's
+   performance data is compared, `[icinga] spool_directory` of a second perfdata writer of
+   Icinga 2 that fills a directory of its own, such as `/var/spool/icinga2/perfdata-shadow`. No
+   `[hub] socket`, no `[icinga.api]`.
+4. `/etc/imedge-hub/php.toml`, mode 0640 of root and the group `imedge-hub`, whose
+   `[store.mysql]` names the PHP hub's database, with a user that may read it; `SELECT` is
+   enough, and the comparison reads on one snapshot of a read-only transaction. And
+   `/etc/imedge-hub/compare.env`, of the same owner and mode, which names the PHP hub's own metric
+   store of Icinga performance data, the `uuid` of its `.icinga-metrics/metric-store.json`:
+   ```sh
+   PHP_STORE=<UUID of the PHP hub's metric store>
+   COMPARE_OPTIONS=
+   ```
+   The PHP hub writes that store's files into its database, as no node's stream does; the
+   database does not tell them from a node's, so the comparison needs the UUID to leave them out
+   of the rows, and the daily run fails without the file.
+5. MySQL mode: wait one minute after the copy. The copy holds the PHP hub's record in the table
+   of instances, which nobody refreshes there; a minute on it is stale, and the Rust hub removes
+   it at its start
+   ([DAT-hub-optionally-on-php-mysql §6](docs/adr/DAT-hub-optionally-on-php-mysql.md)). Earlier,
+   the hub refuses to start, naming the record.
+6. Start the hub and its daily comparison:
+   ```console
+   # systemctl enable --now imedge-hub.service imedge-hub-compare.timer
+   ```
+7. Link each edge node to the Rust hub: issue an enrollment token for the node
+   ([Enrolling a node](#enrolling-a-node-at-the-rust-hub)), run `imedge enroll` on the edge host,
+   and restart its node, which takes the new `[hub-link]` at its start. It goes on following the
+   PHP hub: it applies the PHP hub's assignment alone, compares the Rust hub's and logs and
+   acknowledges each difference, and refuses the Rust hub's calls that change a metric store or
+   send a credential. Each hub reads its change stream from its own position.
+
+**Check.**
+
+- `imedge-hub stream <node UUID>` shows the Rust hub's position in each node's stream, without an
+  error; `imedge rpc --command node.getHubSettings` on an edge host shows the PHP hub as followed
+  and both positions.
+- The comparison runs once a day as `imedge-hub` (`systemctl list-timers imedge-hub-compare.timer`)
+  and keeps each report, `compare-<UTC time>.md` and `.json`, in `/var/lib/imedge-hub/reports`. It
+  compares the two databases entity by entity, grouped by target, table, and column. A run with
+  a difference of G-4 fails, which `systemctl --failed` shows. A target or a credential written
+  into the PHP hub's database after the copy or the import is listed apart, as *Configuration
+  drift*, and fails no run. Run it at once with `systemctl start imedge-hub-compare.service`, or
+  by hand:
+  ```console
+  # runuser -u imedge-hub -- imedge-hub compare --php-store <UUID> /etc/imedge-hub/php.toml
+  ```
+  The rows are compared exactly. A note of the report names a metric store whose files the PHP
+  hub alone holds, which may be its own store under another UUID than `PHP_STORE`. With `--rrd`
+  the run fails where `PHP_STORE` is not the `uuid` of `.icinga-metrics/metric-store.json` in
+  that directory. Without `--rrd` a wrong `PHP_STORE` is not detected: the rows of that store's
+  files are left out on both sides, which hides each difference among them, so take the UUID
+  from that file of the PHP hub's Icinga store directory. In SQLite mode the rows the
+  PHP hub holds alone that the import leaves out, by the import's own rule, are listed apart, as
+  *Known differences*, and fail no run.
+  Each hub writes the rows of a node's entries and the node's position in one transaction, and
+  the report names both positions of each node. While one hub has written an entry of a node
+  that the other has not yet, the two stand at different positions of its stream: the comparison
+  reads both again, every 10 s for up to 5 minutes (`--catch-up`), and takes the rows of that
+  node from a read at which its positions agreed; a note names the node. A node still at
+  different positions then is a difference, and so are its rows. At the same position both
+  hubs hold the rows of the same entries, unless the PHP hub writes old entries anew, as it does
+  after a node's row is created again while its Redis keeps the node's stream
+  ([backlog](docs/backlog/php-hub-writes-its-redis-copy-of-a-stream-anew-after-a-reset.md)).
+- Edge nodes linked to the PHP hub alone, such as those not yet enrolled at the Rust hub, show
+  each row the PHP hub wrote for their targets since the copy as a difference. Until every edge
+  node is linked to both hubs, name those that are with `--node <UUID>`, repeated, in
+  `COMPARE_OPTIONS`; the comparison then holds them and the rows of their targets alone, and its
+  report counts the rows of other targets it left out. A node neither hub knows fails the run.
+- RRD files of Icinga performance data, SQLite mode: with `COMPARE_OPTIONS="--rrd <directory of the
+  PHP hub's metric store>"`, the directory that holds `rrdcached/data`, the comparison also holds
+  that store's files against the Rust hub's own over the last day (`--period`), within a relative
+  tolerance of 1 % (`--relative`, `--absolute`). The user `imedge-hub` must read the PHP hub's files
+  and the store's `.icinga-metrics/metric-store.json`; it gets no access to the PHP hub's rrdcached
+  socket, which would let it write them, and the comparison never speaks to that rrdcached. An
+  rrdcached holds values for a while before it writes them: the comparison has the Rust hub's own
+  flush each of its files, and compares each pair up to the end of the period less a settle window
+  of 2 hours (`--settle-window`). The window must exceed the PHP hub's rrdcached's `-w` plus `-z`,
+  which its command line shows, plus the longest check interval of a host. A pair of which one file
+  was last updated before that window and the other within it is a difference, `(last update)`,
+  since one file stopped; a note counts the pairs whose period lies within the window.
+- The PHP node still answers on `/run/imedge/node.sock`, and `systemctl is-enabled
+  imedge-hub.socket` says it is not enabled.
+
+**Take the copy or the import again**, such as after much drift or after a change of the PHP hub's
+configuration that the Rust hub should hold:
+
+1. `systemctl stop imedge-hub.service`.
+2. MySQL mode: drop `imedge_shadow`, copy it again as in step 2 of *Set up*, and wait a minute.
+   SQLite mode: move the hub's store aside, `inventory.db` with its `-wal` and `-shm` files in
+   `/var/lib/imedge-hub`, and import again; the state directory keeps the hub's CA, so the edge
+   nodes need no new certificate.
+3. `systemctl start imedge-hub.service`. Each edge node's stream continues at the position the
+   copy or the import holds; the node still keeps those entries for the PHP hub.
+
+**Stop the shadow operation:**
+
+1. `systemctl disable --now imedge-hub-compare.timer imedge-hub.service`.
+2. On each edge host, remove `[hub-link]` from `/etc/imedge/node.toml` and restart the node; it
+   keeps following the PHP hub.
+3. MySQL mode: drop `imedge_shadow`. The reports stay in `/var/lib/imedge-hub/reports`.
+
+`crates/imedge-contract-tests/shadow-hub.py` follows this runbook in the Dev Container against the
+PHP hub of `php-mesh.py`, for MySQL mode.
 
 ### Switching an edge node from PHP to Rust
 

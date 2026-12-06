@@ -30,11 +30,13 @@
 mod configuration;
 pub mod import;
 mod lock;
+mod reader;
 mod streams;
 #[cfg(feature = "testing")]
 pub mod testing;
 
 pub use lock::{ANSWERED_WITHIN, OnLost, Process, REFRESH_EVERY, STALE_AFTER_MS};
+pub use reader::MysqlReader;
 
 use std::collections::HashMap;
 use std::io;
@@ -613,6 +615,10 @@ impl InventoryRepository for MysqlInventory {
                  central schema keeps no node of a row"
             ),
         ))
+    }
+
+    fn every_nodes_records(&self) -> io::Result<Vec<HubRecord>> {
+        MysqlInventory::every_nodes_records(self)
     }
 
     /// The database server's own backup copies the central database in MySQL mode; the hub

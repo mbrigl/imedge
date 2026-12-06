@@ -41,6 +41,9 @@ imedge-adapter-compat = { workspace = true, optional = true }
 # The translation into the PHP hub's tables, by which the local socket shows an edge node's change
 # stream to node.getDbStream (ARC-php-schema-in-shared-crate §9).
 imedge-php-schema = { workspace = true, optional = true }
+# The JSON of the report of the comparison of the shadow operation, and of the file that names the
+# PHP hub's metric store, which the feature mysql alone carries.
+serde_json = { workspace = true, optional = true }
 clap.workspace = true
 # The flags of the open of a password file that follows no link (O_NOFOLLOW), from nix's libc.
 nix = { version = "0.31", default-features = false, features = ["user"] }
@@ -59,6 +62,7 @@ mysql = [
   "dep:imedge-adapter-php-mysql",
   "dep:imedge-adapter-compat",
   "dep:imedge-php-schema",
+  "dep:serde_json",
   "nix/hostname",
   "nix/signal",
   "nix/user",

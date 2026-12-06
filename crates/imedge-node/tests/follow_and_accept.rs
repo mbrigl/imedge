@@ -219,6 +219,18 @@ async fn taken(link: &mut Link) -> AssignmentTaken {
 
 /// The Rust hub's call on `link` to flush a file of a metric store, and the node's answer.
 async fn flush(link: &mut Link) -> Answered {
+    called(
+        link,
+        imedge_link::v1::call::Operation::FlushFile(imedge_link::v1::FlushFile {
+            store: Uuid::from_u128(1).as_bytes().to_vec(),
+            file: "a.rrd".into(),
+        }),
+    )
+    .await
+}
+
+/// The Rust hub's call on `link` of `operation`, and the node's answer.
+async fn called(link: &mut Link, operation: imedge_link::v1::call::Operation) -> Answered {
     let call = Message::Call(imedge_link::v1::Call {
         id: 1,
         deadline_ms: 30_000,
@@ -227,12 +239,7 @@ async fn flush(link: &mut Link) -> Answered {
             tenant: Vec::new(),
             id: "token-7".into(),
         }),
-        operation: Some(imedge_link::v1::call::Operation::FlushFile(
-            imedge_link::v1::FlushFile {
-                store: Uuid::from_u128(1).as_bytes().to_vec(),
-                file: "a.rrd".into(),
-            },
-        )),
+        operation: Some(operation),
     });
     link.send(encode(call)).await.unwrap();
     loop {
@@ -620,6 +627,99 @@ async fn the_running_node_follows_either_hub_and_keeps_every_entry() {
     // the switches.
     switches.push(now_ms());
     the_rust_hub_reads_every_entry(&edge, child, (&hub, shadow), &switches).await;
+    std::fs::remove_dir_all(&edge.dir).unwrap();
+}
+
+// Criteria 5, 6, and 7 of ticket 21 of the hub: an edge node in shadow operation follows the PHP
+// hub by default and polls the target the PHP hub hands it. The Rust hub assigns another target:
+// the node applies none of it, logs each difference from the PHP hub's assignment, and names them
+// in its acknowledgement, which the Rust hub logs. The PHP hub reads the whole stream first, and
+// the Rust hub, behind it, still reads every entry from its own position. A later change of the
+// PHP hub's assignment the node compares again with the Rust hub's. The node refuses the Rust
+// hub's calls that change a metric store or send a credential to a device.
+// Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_node_in_shadow_operation_compares_the_rust_hubs_assignment_and_refuses_its_changes() {
+    let (mesh_ca, hub_ca) = (TestCa::new("mesh CA"), TestCa::new("hub CA"));
+    let (php, at_php, _) = php_hub(&mesh_ca).await;
+    let hub = RustHub::new(&hub_ca).await;
+    let edge = Edge::new("shadow", (&mesh_ca, &at_php), (&hub_ca, &hub.address()), "");
+    let written = edge.written();
+    let child = edge.start();
+    until("the peer link", || {
+        php.peers().iter().any(|p| p.node == EDGE)
+    })
+    .await;
+    hand_over(&php).await.unwrap();
+    assert_eq!(edge.targets(), [PHP_TARGET]);
+    let read = php_reads(&php).await;
+    let expected: Vec<String> = written.iter().map(ToString::to_string).collect();
+    assert_eq!(read[..3], expected, "the PHP hub reads every entry first");
+
+    let (mut shadow, compared) = hub.assign().await;
+    assert!(!compared.applied, "{compared:?}");
+    for named in [
+        "follows another hub",
+        "differs in 2 targets",
+        &PHP_TARGET.to_string(),
+        &RUST_TARGET.to_string(),
+    ] {
+        assert!(compared.reason.contains(named), "{named}: {compared:?}");
+    }
+    assert!(
+        !compared.reason.contains("passphrase"),
+        "no secret: {compared:?}"
+    );
+    assert_eq!(
+        edge.targets(),
+        [PHP_TARGET],
+        "the PHP hub's assignment stays"
+    );
+    // A later change of the PHP hub's assignment, such as a target Icinga Web 2 writes after the
+    // copy, is compared with the Rust hub's assignment the node keeps.
+    let emptied = php
+        .call(EDGE, "snmp.setKnownTargets", json!({"targets": {}}))
+        .await
+        .unwrap();
+    assert!(emptied.is_ok(), "{emptied:?}");
+    until("the comparison with the PHP hub's new assignment", || {
+        edge.log().contains(&format!(
+            "the followed hub's targets changed; the assignment of generation {} of the hub \
+             {HUB}, which the node does not follow, differs from them: the target {RUST_TARGET}",
+            compared.generation
+        ))
+    })
+    .await;
+    assert!(
+        !edge
+            .log()
+            .contains(&format!("differs from them: the target {PHP_TARGET}")),
+        "the PHP hub's former target is no difference now: {}",
+        edge.log()
+    );
+    let read = rust_reads(&mut shadow).await;
+    assert_eq!(read[..3], written, "the Rust hub reads every entry behind");
+
+    let Answered::Refused(why) = flush(&mut shadow).await else {
+        panic!("a flush of the hub the node does not follow");
+    };
+    assert!(why.contains("does not follow"), "{why}");
+    let discovery =
+        imedge_link::v1::call::Operation::StartDiscovery(imedge_link::v1::StartDiscovery {
+            credential: RUST_CREDENTIAL.as_bytes().to_vec(),
+            seed: "192.0.2.0/30".into(),
+        });
+    let Answered::Refused(why) = called(&mut shadow, discovery).await else {
+        panic!("a discovery with a credential of the hub the node does not follow");
+    };
+    assert!(why.contains("does not follow"), "{why}");
+    stop(child);
+    let log = edge.log();
+    assert!(
+        log.contains("differs from the followed hub's: the target"),
+        "{log}"
+    );
+    assert!(!log.contains("passphrase-of-the-rust-hub"), "{log}");
     std::fs::remove_dir_all(&edge.dir).unwrap();
 }
 

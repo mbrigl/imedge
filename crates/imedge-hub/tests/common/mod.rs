@@ -271,7 +271,52 @@ impl Hub {
 
 impl Drop for Hub {
     fn drop(&mut self) {
+        stop_rrdcached_below(&self.dir);
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Stops each rrdcached whose pid file lies below `dir`: a hub killed by SIGKILL, as the drop of
+/// [`Running`] kills one on a panic, leaves the rrdcached of its metric store running in a session
+/// of its own, which systemd ends with the hub's control group and a test must end itself.
+pub fn stop_rrdcached_below(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            stop_rrdcached_below(&path);
+            continue;
+        }
+        if path.file_name().and_then(|n| n.to_str()) != Some("rrdcached.pid") {
+            continue;
+        }
+        let Some(pid) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|p| p.trim().parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let alive = || {
+            std::fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|c| String::from_utf8_lossy(&c).contains("rrdcached"))
+        };
+        for signal in ["-TERM", "-KILL"] {
+            if !alive() {
+                break;
+            }
+            let _ = Command::new("kill")
+                .args([signal, &pid.to_string()])
+                .status();
+            let began = std::time::Instant::now();
+            while alive() && began.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
     }
 }
 

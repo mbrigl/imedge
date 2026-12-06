@@ -47,10 +47,22 @@
 #      (API-mysql-hub-serves-local-socket §5). It refuses the edge's user imedge, a user that does
 #      not exist, and a group imedge-web that holds another member already. A web server that
 #      runs takes up the group once it restarts, which the script tells and leaves to the
-#      operator.
+#      operator;
+#   9. with --hub, the hub beside the PHP hub or on a host of its own
+#      (API-mysql-hub-serves-local-socket §1): the service user imedge-hub with a group of its
+#      name and the home /var/lib/imedge-hub, mode 0700, where neither exists yet; the directory
+#      /etc/imedge-hub, mode 0750, of root and the group imedge-hub, since its configuration
+#      holds credentials the edge's user must not read; the program /usr/bin/imedge-hub, the
+#      build with the feature mysql, whose command compare the comparison of the shadow operation
+#      runs; the units /usr/lib/systemd/system/imedge-hub.service, imedge-hub-compare.service,
+#      and imedge-hub-compare.timer, which runs the comparison once a day; and the tmpfiles entry
+#      /usr/lib/tmpfiles.d/imedge-hub.conf of /run/imedge-hub, the directory of the admin socket,
+#      created with the others in step 6. It enables no unit and ships no imedge-hub.socket: in
+#      shadow operation the PHP node serves /run/imedge/node.sock (§4, §7), and the README's
+#      runbook enables the hub and its timer.
 #
 # Usage, as root, from a copy of this repository:
-#     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>]
+#     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>] [--hub]
 #
 #   --release          the directory of the release binaries
 #                      (target/<arch>-unknown-linux-musl/release, <arch> of uname -m)
@@ -67,10 +79,10 @@
 
 set -euo pipefail
 
-usage="packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>]"
+usage="packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>] [--hub]"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 release="$here/../target/$(uname -m)-unknown-linux-musl/release"
-dest="" apply_sysctl=1 web_user=""
+dest="" apply_sysctl=1 web_user="" hub=0
 while (($#)); do
   case "$1" in
     --release) (($# >= 2)) || { echo "install.sh: '--release' needs a directory — usage: $usage" >&2; exit 2; }
@@ -78,6 +90,7 @@ while (($#)); do
     --dest) (($# >= 2)) || { echo "install.sh: '--dest' needs a directory — usage: $usage" >&2; exit 2; }
       dest="$2"; shift 2 ;;
     --no-sysctl-apply) apply_sysctl=0; shift ;;
+    --hub) hub=1; shift ;;
     --web-user) (($# >= 2)) || { echo "install.sh: '--web-user' needs a user — usage: $usage" >&2; exit 2; }
       web_user="$2"; shift 2 ;;
     *) echo "install.sh: unknown argument '$1' — usage: $usage" >&2; exit 2 ;;
@@ -98,7 +111,9 @@ if [[ -n "$web_user" ]]; then
   done
 fi
 
-for bin in imedge imedge-shadow-compare; do
+bins=(imedge imedge-shadow-compare)
+if ((hub)); then bins+=(imedge-hub); fi
+for bin in "${bins[@]}"; do
   [[ -f "$release/$bin" ]] || fail "no release binary $release/$bin — build it first (README, Build, Test & Run)"
 done
 
@@ -157,13 +172,43 @@ install -D -m 0644 "$here/imedge.service" "$dest/usr/lib/systemd/system/imedge.s
 install -D -m 0644 "$here/imedge-traps.socket" "$dest/usr/lib/systemd/system/imedge-traps.socket"
 install -D -m 0644 "$here/imedge.tmpfiles" "$dest/usr/lib/tmpfiles.d/imedge.conf"
 install -D -m 0644 "$here/imedge-edge.tmpfiles" "$dest/usr/lib/tmpfiles.d/imedge-edge.conf"
+if ((hub)); then
+  # 9. The hub: its service user, home, configuration directory, program, units, and tmpfiles
+  # entry, put in place before step 6 creates the entries' directories.
+  if ! id imedge-hub > /dev/null 2>&1; then
+    nologin=/sbin/nologin
+    [[ -x /usr/sbin/nologin ]] && nologin=/usr/sbin/nologin
+    if getent group imedge-hub > /dev/null; then
+      useradd -r -g imedge-hub -d /var/lib/imedge-hub -s "$nologin" imedge-hub
+    else
+      useradd -r -U -d /var/lib/imedge-hub -s "$nologin" imedge-hub
+    fi
+  elif ! getent group imedge-hub > /dev/null; then
+    groupadd -r imedge-hub
+  fi
+  if [[ ! -d "$dest/var/lib/imedge-hub" ]]; then
+    install -d -m 0700 "$dest/var/lib/imedge-hub"
+    chown imedge-hub:imedge-hub "$dest/var/lib/imedge-hub"
+  fi
+  if [[ ! -d "$dest/etc/imedge-hub" ]]; then
+    install -d -m 0750 "$dest/etc/imedge-hub"
+    chown root:imedge-hub "$dest/etc/imedge-hub"
+  fi
+  install -D -m 0755 "$release/imedge-hub" "$dest/usr/bin/imedge-hub"
+  for unit in imedge-hub.service imedge-hub-compare.service imedge-hub-compare.timer; do
+    install -D -m 0644 "$here/$unit" "$dest/usr/lib/systemd/system/$unit"
+  done
+  install -D -m 0644 "$here/imedge-hub.tmpfiles" "$dest/usr/lib/tmpfiles.d/imedge-hub.conf"
+fi
 
 # 6. The socket directories, and systemd told of the unit.
 if [[ -n "$dest" ]]; then
   systemd-tmpfiles --root "$dest" --create --prefix /run/imedge
   systemd-tmpfiles --root "$dest" --create --prefix /run/imedge-edge
+  if ((hub)); then systemd-tmpfiles --root "$dest" --create --prefix /run/imedge-hub; fi
 else
   systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf /usr/lib/tmpfiles.d/imedge-edge.conf
+  if ((hub)); then systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge-hub.conf; fi
 fi
 if [[ -d "$dest/run/systemd/system" ]]; then
   systemctl daemon-reload
@@ -206,3 +251,6 @@ if [[ -n "$web_user" ]]; then
   echo "install.sh: the group imedge-web holds the web server's user $web_user alone; restart the web server, so that it takes the group up"
 fi
 echo "install.sh: the node is installed ($family); write its configuration with imedge init or imedge import-php"
+if ((hub)); then
+  echo "install.sh: the hub is installed; write /etc/imedge-hub/hub.toml and follow the README's runbook, Shadow operation of the hub"
+fi

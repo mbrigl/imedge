@@ -373,6 +373,39 @@ pub(crate) async fn start(
     Ok(key)
 }
 
+/// The key of the credentials of the database of `connection` in the state directory
+/// `directory`, read without writing anything: no new key, no key check, no end of a rotation.
+/// A reader beside the running hub, such as the comparison of the shadow operation, opens it so.
+///
+/// # Errors
+/// Where the key is missing while the database holds a key check, does not open that check, or
+/// is open to others or of another user than `owner`.
+pub(crate) async fn read_only(
+    directory: &Path,
+    owner: u32,
+    connection: &mut SqliteConnection,
+) -> io::Result<CredentialKey> {
+    let check = stored_check(connection).await.map_err(store)?;
+    let path = key_paths(directory).0;
+    let key = read_key(&path, owner)?;
+    match (&check, key) {
+        (None, Some(key)) => Ok(key),
+        (None, None) => Err(refused(
+            &path,
+            "it is missing; start the hub once to create it",
+        )),
+        (Some((id, sealed)), Some(key))
+            if *id == key.id().to_string() && key.opens_check(sealed) =>
+        {
+            Ok(key)
+        }
+        (Some((id, _)), _) => Err(refused(
+            &path,
+            &format!("it does not hold the key {id} the database expects"),
+        )),
+    }
+}
+
 /// The key of the file in the state directory `directory`, and whether it finished a rotation that
 /// broke off after its transaction: it finishes such a rotation by the key check `check`, and
 /// creates the key where the database expects none.

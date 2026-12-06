@@ -250,6 +250,12 @@ jobs:
         run: bash scripts/test-check-build.sh
       - name: Build, test, and lint the workspace, and check its dependencies
         run: bash scripts/check-build.sh
+      # The installation of a hub host puts the hub built with its feature mysql in place, whose
+      # command compare the daily comparison of the shadow operation runs; check-build.sh builds
+      # it in a target directory of its own. It goes beside the other binaries, over the hub built
+      # without the feature, so that the artifact keeps one flat directory.
+      - name: Put the hub built with its feature mysql beside the release binaries
+        run: cp target/mysql/x86_64-unknown-linux-musl/release/imedge-hub target/x86_64-unknown-linux-musl/release/imedge-hub
       # The install job installs the x86_64 release binaries built here, built once.
       - name: Keep the x86_64 release binaries for the install job
         uses: actions/upload-artifact@v7
@@ -258,6 +264,7 @@ jobs:
           path: |
             target/x86_64-unknown-linux-musl/release/imedge
             target/x86_64-unknown-linux-musl/release/imedge-shadow-compare
+            target/x86_64-unknown-linux-musl/release/imedge-hub
           if-no-files-found: error
           retention-days: 3
       # It runs every other self-test again after a move of every ADR and a cycle of the criteria,
@@ -281,8 +288,8 @@ jobs:
   # Linux Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux, which have free images.
   # scripts/check-install.sh starts the container with the docker of the runner image and checks
   # the unit, the tmpfiles entry, the sysctl file that admits the group imedge to unprivileged
-  # ICMP sockets, imedge --version, imedge init as the service user, and the licence in
-  # /usr/share/doc/imedge there.
+  # ICMP sockets, imedge --version, imedge init as the service user, the licence in
+  # /usr/share/doc/imedge, and the hub with its units, started as imedge-hub, there.
   install:
     needs: build
     runs-on: ubuntu-latest

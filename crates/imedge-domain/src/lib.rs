@@ -14,6 +14,7 @@ pub mod record;
 pub mod recorded_walk;
 pub mod scenario;
 mod schedule;
+pub mod series;
 pub mod stream;
 pub mod trap;
 

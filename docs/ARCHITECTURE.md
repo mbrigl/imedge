@@ -1421,6 +1421,42 @@ golden path and the test pattern an agent copies from are named here.
   SQLite mode on the result with edge nodes of two tenants; its ignored test, run by hand once the
   PHP hub of `php-mesh.py` ingested a walk and stopped, compares that hub's database with its
   import through the repository ports;
+  `imedge-hub compare <file>`, in the build with the feature `mysql` alone, compares in shadow
+  operation the PHP hub's database that `[store.mysql]` of the file names with the hub's own
+  store (`compare.rs`): it opens both read-only beside the running hubs, the PHP hub's through
+  `MysqlReader` of the MySQL adapter, which takes no lock and reads on one consistent snapshot of
+  a read-only transaction at REPEATABLE READ, which it sets itself, and a SQLite store through
+  `SqliteInventory::open_read_only`, read again until its positions stand still across the read,
+  at most five times before the run fails, so that each side's positions belong to its rows. It
+  holds them entity by entity through the inventory repository port, `every_nodes_records` where the
+  store keeps no node of a record (MySQL mode), else `inventory_records` node by node (the SQLite
+  store), translated by `imedge-php-schema` into the rows of the PHP hub's tables
+  (`Translation::held`), exactly, without the tolerance of the series. While a node's two positions
+  differ, it reads both sides again, a `MysqlReader` on a new snapshot (`renew`), for up to
+  `--catch-up`, and takes that node's rows, those of the targets either hub assigns it and, in
+  SQLite mode, of the devices of the records the store keeps as the node's, from the last read at
+  which they agreed; in MySQL mode, whose central schema keeps no record's node, no rows are
+  attributed that way. A node still behind then is a difference. It leaves out the hubs' own rows
+  and the files of each hub's own metric store of Icinga performance data, the PHP hub's named by
+  the required `--php-store`, since the database does not tell it from a node's; with `--rrd` a
+  `--php-store` other than the `uuid` of that directory's `.icinga-metrics/metric-store.json` fails
+  the run, and without it a wrong one is not detected and hides the rows of that store's files on
+  both sides. It reports each difference by target, table, and column, a node's positions in both,
+  the rows the import leaves out by its own rule (`MysqlReader::left_out`, the import's placement)
+  as known differences, and the targets, discovery candidates, and credentials one hub holds
+  otherwise apart, as configuration drift, a secret shown as `(secret)` alone. `--node` names the
+  nodes compared and fails on one neither hub knows. With `--rrd`, the PHP hub's metric store, it
+  also holds that store's RRD files of Icinga performance data against the hub's own over `--period`
+  within a tolerance, by `rrdtool fetch` and `imedge_domain::series`: the PHP hub's files on disk,
+  never through its rrdcached, the hub's own flushed through its rrdcached first, each pair up to
+  the end of the period less `--settle-window`, which must exceed the PHP hub's rrdcached's `-w`
+  plus `-z` plus the longest check interval; a pair of which one file stopped updating before that
+  window is a difference. Each run writes a Markdown and a JSON report of its own into `reports/` of
+  the state directory and fails on a difference of G-4, not on drift or a known difference.
+  `tests/compare.rs` runs it on two hubs fed the same change stream, in MySQL mode on a copy and
+  in SQLite mode on an import, and on planted differences of rows and series; `tests/shadow.rs`
+  holds that a hub in shadow operation reads a copy of the spool and writes its own RRD files
+  alone, and binds no socket but its admin socket in MySQL mode;
   `imedge-hub stream <node> [--clear]` shows, and clears, the error that stopped a node's change
   stream through the admin socket alone, `imedge-hub tenant` and `imedge-hub token` manage
   tenants and API tokens there, `imedge-hub lifecycle` and `imedge-hub environment` the shared
@@ -1505,11 +1541,20 @@ golden path and the test pattern an agent copies from are named here.
   user its only member, refusing the user `imedge`, an unknown user, and a group that holds
   another member already
   ([API-mysql-hub-serves-local-socket §5](adr/API-mysql-hub-serves-local-socket.md)); it leaves
-  the restart of the web server to the operator. No unit of
-  the hub ships yet, neither `imedge-hub.service` nor `imedge-hub.socket`: the hub's packaging
-  lies outside that ADR. The operator's socket unit must take these values of `[Socket]`, which
-  `scripts/check-install.sh` checks where the unit is installed, by `systemctl show` where systemd
-  runs and else from the unit and its drop-ins, the last assignment winning, and the hub checks
+  the restart of the web server to the operator. With `--hub` it installs the hub: the service
+  user `imedge-hub` with its home `/var/lib/imedge-hub` (0700), `/etc/imedge-hub` (0750, root and
+  the group `imedge-hub`), `/usr/bin/imedge-hub` of the build with the feature `mysql`, the units
+  `imedge-hub.service` (type notify, user `imedge-hub`, `StateDirectory=imedge-hub`),
+  `imedge-hub-compare.service` and its timer `imedge-hub-compare.timer` (`OnCalendar=daily`), which
+  run `imedge-hub compare` on `/etc/imedge-hub/php.toml` with the PHP hub's metric store of
+  `/etc/imedge-hub/compare.env`, and the tmpfiles entry
+  `/usr/lib/tmpfiles.d/imedge-hub.conf` of `/run/imedge-hub` (0700). It enables none of them and
+  ships no `imedge-hub.socket`, so a hub in shadow operation serves no `/run/imedge/node.sock`
+  ([API-mysql-hub-serves-local-socket §4, §7](adr/API-mysql-hub-serves-local-socket.md)); the
+  switch of the hub adds that unit. The operator's socket unit must take these values of
+  `[Socket]`, which `scripts/check-install.sh` checks where the unit is installed, by
+  `systemctl show` where systemd runs and else from the unit and its drop-ins, the last
+  assignment winning, and the hub checks
   the mode and the owners of the socket and its directory at its start:
 
   ```ini
@@ -2096,4 +2141,18 @@ the rows the hub wrote for the targets of a PHP and a Rust edge node, paired by 
 series of their RRD files against each other within a tolerance (`compare.rs`), through the `mysql`
 client and `rrdtool fetch`. The runbook of the shadow operation, the switch, and the rollback is in
 the README; `crates/imedge-contract-tests/switch-edge.py` runs it against the PHP hub of
+`php-mesh.py`.
+
+The shadow operation of the hub runs the Rust hub beside the PHP hub, on a copy of its database in
+MySQL mode or on its import in SQLite mode, fed by the same Rust edge nodes, each of which follows
+the PHP hub and compares the Rust hub's assignment, naming each difference in its log and in its
+acknowledgement, which the Rust hub logs (`compared` in `imedge-adapter-hub-link`, built on
+`imedge_app::distribution::differences`); it keeps the Rust hub's last assignment and compares it
+again, in its log, whenever the PHP hub's targets change (`Watched`). `imedge-hub compare` is a
+command of the hub's program, not of `imedge-shadow-compare`: that program belongs to the PHP-hub
+adapter, which the edge wires, and the hub's schema would put hub-only code into the edge's build.
+The comparison of RRD series within a tolerance lies in `imedge_domain::series`, which both
+comparisons use; an adapter may not depend on another. The README's runbook *Shadow operation of the
+hub* says how to set it up, check it, take the copy or the import again, and stop it;
+`crates/imedge-contract-tests/shadow-hub.py` follows it in MySQL mode against the PHP hub of
 `php-mesh.py`.

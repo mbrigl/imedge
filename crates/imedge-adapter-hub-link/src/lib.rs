@@ -458,9 +458,11 @@ where
     let mut preparing: JoinSet<()> = JoinSet::new();
     let followed = settings.follows();
     let mut switched = std::pin::pin!(following_changes(settings, followed));
+    let mut watcher = Watcher::new();
     loop {
         tokio::select! {
             () = &mut switched => return LinkError::Following(!followed),
+            () = watcher.next() => watcher.compare_again(settings),
             answered = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
                 reading = None;
                 let what = ("a read of the hub", settings.hub);
@@ -497,10 +499,8 @@ where
                                 Some(Box::pin(answer_traps(store, follows, read, received)));
                         }
                         Ok(Some(Message::Assignment(assignment))) => {
-                            let taken = Message::AssignmentTaken(
-                                take(settings, assigned, assignment).await,
-                            );
-                            match queue_first(&outbox.first, taken).await {
+                            let taken = take(settings, assigned, assignment, &mut watcher.watched);
+                            match queue_first(&outbox.first, taken.await).await {
                                 Ok(true) => heard = Instant::now(),
                                 Ok(false) => {}
                                 Err(ended) => return ended,
@@ -659,12 +659,24 @@ where
 
 /// Takes the assignment `assignment` of the hub of `settings`: applies it where the node follows
 /// that hub and its certificate carries the control role, and leaves it unapplied otherwise;
-/// returns the acknowledgement of its generation. The secrets are opened in memory alone, and no
-/// log line holds one.
+/// returns the acknowledgement of its generation. An assignment of a hub the node does not follow
+/// it compares, and keeps in `watched` to compare again. The secrets are opened in memory alone,
+/// and no log line holds one.
 async fn take(
     settings: &HubLinkSettings,
     assigned: &Assigned,
     assignment: imedge_link::v1::Assignment,
+    watched: &mut Option<Watched>,
+) -> Message {
+    Message::AssignmentTaken(taken(settings, assigned, assignment, watched).await)
+}
+
+/// The acknowledgement of [`take`].
+async fn taken(
+    settings: &HubLinkSettings,
+    assigned: &Assigned,
+    assignment: imedge_link::v1::Assignment,
+    watched: &mut Option<Watched>,
 ) -> AssignmentTaken {
     let generation = assignment.generation;
     let hub = settings.hub;
@@ -688,12 +700,30 @@ async fn take(
             None => return unapplied("the assignment names no tenant UUID".into()),
         }
     }
-    if !settings.follows() {
-        return unapplied("the node follows another hub".into());
-    }
+    let follows = settings.follows();
     let Some(known) = settings.assignments.clone() else {
+        if !follows {
+            return unapplied("the node follows another hub".into());
+        }
         return unapplied("the node takes no assignments".into());
     };
+    if !follows {
+        // The node compares the targets alone and opens no secret of a hub it does not follow.
+        return unapplied(match assigned_targets(assignment.targets) {
+            Ok(targets) => {
+                let known_generation = known.generation();
+                let (reason, lines) = compared(&known, &targets, generation, hub);
+                *watched = Some(Watched {
+                    generation,
+                    targets,
+                    known_generation,
+                    lines,
+                });
+                reason
+            }
+            Err(why) => format!("the node follows another hub, and {why}"),
+        });
+    }
     let opened = match received(&settings.node, &assigned.sealing, assignment) {
         Ok(opened) => opened,
         Err(why) => return unapplied(why),
@@ -720,19 +750,128 @@ async fn take(
     }
 }
 
-/// The assignment `assignment` to the node `node` in the words of the domain, each secret opened
-/// with `sealing`; why the node cannot read it otherwise, naming no secret.
-fn received(
-    node: &NodeIdentity,
-    sealing: &SealingKey,
-    assignment: imedge_link::v1::Assignment,
-) -> Result<Assignment, String> {
-    let generation = assignment.generation;
+/// The most differences of an assignment from the followed hub's that the acknowledgement names;
+/// the node's log names each.
+const DIFFERENCES_NAMED: usize = 10;
+
+/// Compares the targets `targets` of the assignment of generation `generation` of the hub `hub`,
+/// which the node does not follow, with the targets the followed hub handed it in `known`, and
+/// applies none of it (API-hub-node-protocol §12): logs each difference, and returns the reason of
+/// the acknowledgement, which names the first [`DIFFERENCES_NAMED`] of them for the hub's log,
+/// with the differences.
+fn compared(
+    known: &KnownTargets,
+    targets: &[AssignedTarget],
+    generation: u64,
+    hub: Uuid,
+) -> (String, Vec<String>) {
+    let lines = imedge_app::distribution::differences(&known.targets(), targets);
+    for line in &lines {
+        eprintln!(
+            "<4>imedge: the assignment of generation {generation} of the hub {hub}, which the \
+             node does not follow, differs from the followed hub's: {line}"
+        );
+    }
+    if lines.is_empty() {
+        let reason = "the node follows another hub, whose assignment names the same targets";
+        return (reason.into(), lines);
+    }
+    let mut reason = format!(
+        "the node follows another hub, whose assignment differs in {} targets: {}",
+        lines.len(),
+        lines[..lines.len().min(DIFFERENCES_NAMED)].join("; ")
+    );
+    if lines.len() > DIFFERENCES_NAMED {
+        reason.push_str("; …");
+    }
+    (reason, lines)
+}
+
+/// The reader's watch of the last assignment of its hub, which the node does not follow: it looks
+/// every [`LOOK_EVERY`] whether the followed hub's targets changed, and compares it again.
+struct Watcher {
+    watched: Option<Watched>,
+    look: tokio::time::Interval,
+}
+
+impl Watcher {
+    fn new() -> Self {
+        let mut look = tokio::time::interval(LOOK_EVERY);
+        look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        Watcher {
+            watched: None,
+            look,
+        }
+    }
+
+    /// Returns at the next look, never while no assignment is watched.
+    async fn next(&mut self) {
+        if self.watched.is_none() {
+            std::future::pending::<()>().await;
+        }
+        self.look.tick().await;
+    }
+
+    fn compare_again(&mut self, settings: &HubLinkSettings) {
+        if let (Some(watched), Some(known)) = (self.watched.as_mut(), &settings.assignments) {
+            watched.compare_again(known, settings.hub);
+        }
+    }
+}
+
+/// The last assignment of a hub the node does not follow: its generation and targets, and the
+/// generation of the followed hub's targets it was last compared with, with the differences found.
+struct Watched {
+    generation: u64,
+    targets: Vec<AssignedTarget>,
+    known_generation: u64,
+    lines: Vec<String>,
+}
+
+impl Watched {
+    /// Compares the assignment again where the followed hub's targets in `known` changed since,
+    /// so that a later change of the followed hub's assignment is compared as well as one of this
+    /// hub's; logs the differences where they changed.
+    fn compare_again(&mut self, known: &KnownTargets, hub: Uuid) {
+        let now = known.generation();
+        if now == self.known_generation {
+            return;
+        }
+        self.known_generation = now;
+        let lines = imedge_app::distribution::differences(&known.targets(), &self.targets);
+        if lines == self.lines {
+            return;
+        }
+        let generation = self.generation;
+        if lines.is_empty() {
+            eprintln!(
+                "<5>imedge: the followed hub's targets changed; the assignment of generation \
+                 {generation} of the hub {hub}, which the node does not follow, names the same \
+                 targets now"
+            );
+        }
+        for line in &lines {
+            eprintln!(
+                "<4>imedge: the followed hub's targets changed; the assignment of generation \
+                 {generation} of the hub {hub}, which the node does not follow, differs from \
+                 them: {line}"
+            );
+        }
+        self.lines = lines;
+    }
+}
+
+/// The targets `targets` of an assignment in the words of the domain; it opens no secret, so the
+/// node compares the assignment of a hub it does not follow without opening its credentials.
+fn assigned_targets(
+    targets: Vec<imedge_link::v1::AssignedTarget>,
+) -> Result<Vec<AssignedTarget>, String> {
     let uuid_of = |bytes: &[u8], what: &str| {
         Uuid::from_slice(bytes).map_err(|_| format!("{what} names no UUID"))
     };
-    let mut targets = Vec::with_capacity(assignment.targets.len());
-    for t in assignment.targets {
+    let assigned_in = targets;
+    let mut targets = Vec::with_capacity(assigned_in.len());
+    for t in assigned_in {
         let uuid = uuid_of(&t.target, "a target")?;
         targets.push(AssignedTarget {
             uuid,
@@ -749,6 +888,21 @@ fn received(
             },
         });
     }
+    Ok(targets)
+}
+
+/// The assignment `assignment` to the node `node` in the words of the domain, each secret opened
+/// with `sealing`; why the node cannot read it otherwise, naming no secret.
+fn received(
+    node: &NodeIdentity,
+    sealing: &SealingKey,
+    assignment: imedge_link::v1::Assignment,
+) -> Result<Assignment, String> {
+    let generation = assignment.generation;
+    let uuid_of = |bytes: &[u8], what: &str| {
+        Uuid::from_slice(bytes).map_err(|_| format!("{what} names no UUID"))
+    };
+    let targets = assigned_targets(assignment.targets)?;
     let mut credentials = Vec::with_capacity(assignment.credentials.len());
     for c in assignment.credentials {
         let uuid = uuid_of(&c.credential, "a credential")?;

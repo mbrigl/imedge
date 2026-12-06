@@ -367,3 +367,44 @@ fn a_target_of_the_default_tenant_gives_its_file_the_default_tenant() {
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// Ticket 21 of the hub: the comparison of the shadow operation opens the store read-only beside
+// the running hub, which holds its lock: it reads the nodes and the files the receivers wrote, and
+// every write fails.
+// Verifies: DAT-central-store-own-schema
+#[test]
+fn a_reader_beside_the_running_hub_reads_the_written_files_and_writes_nothing() {
+    let dir = temp_dir("read-only");
+    let store = SqliteInventory::open(&dir).unwrap();
+    let written = file(1, TARGET);
+    store.first_write(&written, FileOwner::Default).unwrap();
+    store
+        .put_node(&imedge_domain::NodeIdentity {
+            uuid: Uuid::from_u128(0xe1),
+            name: "edge-01".into(),
+        })
+        .unwrap();
+    assert!(
+        SqliteInventory::open(&dir).is_err(),
+        "the hub holds the lock"
+    );
+
+    let reader = SqliteInventory::open_read_only(&dir).unwrap();
+    let files = reader.written_files(STORE).unwrap();
+    assert_eq!(
+        files.iter().map(|f| f.uuid).collect::<Vec<_>>(),
+        [written.uuid]
+    );
+    assert_eq!(files[0].filename, written.filename);
+    assert_eq!(reader.nodes().unwrap().len(), 1);
+    let refused = reader
+        .put_node(&imedge_domain::NodeIdentity {
+            uuid: Uuid::from_u128(0xe2),
+            name: "edge-02".into(),
+        })
+        .unwrap_err();
+    assert!(refused.to_string().contains("readonly"), "{refused}");
+    assert_eq!(store.nodes().unwrap().len(), 1);
+    drop((reader, store));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -144,8 +144,8 @@ pub struct SqliteInventory {
     runtime: Runtime,
     writer: SqlitePool,
     readers: SqlitePool,
-    /// Held locked for as long as the store is open.
-    _lock: File,
+    /// Held locked for as long as the store is open; none for a reader beside the running hub.
+    _lock: Option<File>,
 }
 
 /// What the writing connection reports of the settings that keep a commit: its journal mode and
@@ -235,8 +235,70 @@ impl SqliteInventory {
             runtime,
             writer,
             readers,
-            _lock: lock,
+            _lock: Some(lock),
         })
+    }
+
+    /// Opens the database in the state directory `directory` for reading alone, beside the hub
+    /// that runs on it: it takes no lock, runs no migration, and writes neither a key nor a key
+    /// check; every connection is read-only, so a write fails. The comparison of the shadow
+    /// operation reads the Rust hub's store so.
+    ///
+    /// # Errors
+    /// When the database does not exist or cannot be opened, or the key of the credentials is
+    /// missing, does not open the database's key check, or is open to others.
+    pub fn open_read_only(directory: &Path) -> io::Result<Self> {
+        let path = directory.join(DATABASE);
+        if !path.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{}: no database of the hub", path.display()),
+            ));
+        }
+        let runtime = runtime()?;
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(false)
+            .foreign_keys(true)
+            .busy_timeout(BUSY_TIMEOUT)
+            .read_only(true);
+        let (writer, readers) = runtime
+            .block_on(async {
+                let writer = SqlitePoolOptions::new()
+                    .max_connections(1)
+                    .connect_with(options.clone())
+                    .await?;
+                let readers = SqlitePoolOptions::new()
+                    .max_connections(READERS)
+                    .connect_with(options)
+                    .await?;
+                Ok::<_, sqlx::Error>((writer, readers))
+            })
+            .map_err(|e| failed(&path, e))?;
+        let owner = hub_user(directory)?;
+        let key = runtime.block_on(async {
+            let mut connection = readers.acquire().await.map_err(|e| failed(&path, e))?;
+            seal::read_only(directory, owner.0, &mut connection).await
+        })?;
+        Ok(SqliteInventory {
+            path,
+            directory: directory.to_owned(),
+            key,
+            runtime,
+            writer,
+            readers,
+            _lock: None,
+        })
+    }
+
+    /// The files of the metric store `store` the receivers have written, as their records hold
+    /// them: the Rust hub's own files of Icinga performance data, which the comparison of the
+    /// shadow operation pairs with the PHP hub's.
+    ///
+    /// # Errors
+    /// When the database cannot be read.
+    pub fn written_files(&self, store: Uuid) -> io::Result<Vec<KnownFile>> {
+        self.on_readers(async |c| metric_files::files(c, store, true).await)
     }
 
     /// The database file.
@@ -625,7 +687,7 @@ impl PerformanceFiles for SqliteInventory {
     }
 
     fn unwritten(&self, store: Uuid) -> io::Result<Vec<KnownFile>> {
-        self.on_readers(async |c| metric_files::unwritten(c, store).await)
+        self.on_readers(async |c| metric_files::files(c, store, false).await)
     }
 }
 

@@ -85,6 +85,7 @@ pub(crate) async fn records(
             };
             let Some(Some(node)) = nodes.get(&target) else {
                 *unplaced.entry(table.to_owned()).or_default() += 1;
+                findings.left_out.push((target, record));
                 continue;
             };
             snapshot.records.push(Record {
@@ -334,6 +335,22 @@ async fn read_files(
     Ok((read, file_nodes))
 }
 
+/// The RRD files of the metric store `store`, with their definitions, as far as the database
+/// holds them whole: the files of a hub's own store of Icinga performance data, which the
+/// comparison of the shadow operation pairs with the Rust hub's.
+pub(crate) async fn files_of_store(
+    connection: &mut MySqlConnection,
+    store: Uuid,
+) -> Result<Vec<MetricFile>, sqlx::Error> {
+    let mut findings = Findings::default();
+    let (read, _) = read_files(connection, &Translation::php_hub(), &mut findings).await?;
+    Ok(read
+        .into_iter()
+        .map(|(_, file, _)| file)
+        .filter(|file| file.store == store)
+        .collect())
+}
+
 /// The RRD files: those of the nodes' stores as records of their nodes with the definitions they
 /// name, those of the hub's own stores as its own files.
 #[allow(clippy::too_many_arguments)]
@@ -401,6 +418,9 @@ async fn files(
             });
         let Some(node) = node else {
             *unplaced.entry(table.to_owned()).or_default() += 1;
+            if let Some(left) = translation.stored_record(table, &cells) {
+                findings.left_out.push(left);
+            }
             continue;
         };
         let Some((_, mut record)) = translation.stored_record(table, &cells) else {

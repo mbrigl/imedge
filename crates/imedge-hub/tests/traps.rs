@@ -701,7 +701,9 @@ async fn the_traps_kept_while_the_hub_is_away_reach_icinga_and_a_killed_hub_send
 }
 
 // Criterion 3 of ticket 13 of the hub: a node that does not follow the hub refuses it its trap
-// stream with the defined refusal, which the hub logs, and keeps its traps.
+// stream with the defined refusal, which the hub logs, and keeps its traps. It is criterion 8 of
+// ticket 21 as well: the hub stands for a Rust hub in shadow operation, whose node follows the
+// PHP hub, and the Icinga API of the test, which `[icinga.api]` names, receives nothing from it.
 // Verifies: API-hub-node-protocol
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hub_the_node_does_not_follow_is_refused_its_traps_and_the_node_keeps_them() {

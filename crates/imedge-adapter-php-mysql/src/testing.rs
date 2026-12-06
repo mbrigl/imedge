@@ -267,6 +267,44 @@ impl MariaDb {
         self.sql(Some(name), &central_schema(version, rack_tenant));
     }
 
+    /// Copies the database `from` into the new database `to` from one consistent snapshot, as
+    /// `mariadb-dump --single-transaction` takes it while a hub writes `from`, and lets the user
+    /// [`USER`] do all in it: the copy of the PHP hub's database that a hub in shadow operation
+    /// runs on.
+    pub fn copy_database(&self, from: &str, to: &str) {
+        let dump = self.client.with_file_name("mariadb-dump");
+        let output = Command::new(&dump)
+            .arg("--no-defaults")
+            .arg("--socket")
+            .arg(&self.socket)
+            .args(["--single-transaction", "--skip-triggers", from])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        self.sql(
+            None,
+            &format!(
+                "CREATE DATABASE {to} CHARACTER SET utf8mb4 COLLATE utf8mb4_bin; \
+                 GRANT ALL ON {to}.* TO '{USER}'@'localhost';"
+            ),
+        );
+        let mut load = Command::new(&self.client)
+            .arg("--no-defaults")
+            .arg("--socket")
+            .arg(&self.socket)
+            .arg(to)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(load.stdin.as_mut().unwrap(), &output.stdout).unwrap();
+        drop(load.stdin.take());
+        assert!(load.wait().unwrap().success(), "the load of the copy {to}");
+    }
+
     /// How the hub reaches the database `name`.
     pub fn database(&self, name: &str) -> Database {
         Database {

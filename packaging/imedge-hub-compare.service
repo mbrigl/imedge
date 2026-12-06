@@ -1,0 +1,24 @@
+# The daily comparison of the shadow operation (README, Shadow operation of the hub): the PHP hub's
+# database, which /etc/imedge-hub/php.toml names in its section [store.mysql], against the hub's
+# own store of /etc/imedge-hub/hub.toml. Each run writes a report of its own, compare-<UTC time>.md
+# and .json, into /var/lib/imedge-hub/reports and keeps every earlier one. The run fails where it
+# found a difference of G-4, so that systemctl --failed shows it; a drift of configuration fails
+# it not. /etc/imedge-hub/compare.env names in PHP_STORE the UUID of the PHP hub's own metric
+# store of Icinga performance data, the uuid of its .icinga-metrics/metric-store.json, whose files
+# the rows leave out; without compare.env the run fails. Further options, such as that store's
+# directory by --rrd, go into COMPARE_OPTIONS there.
+[Unit]
+Description=IMEdge hub: the comparison with the PHP hub in shadow operation
+Documentation=https://github.com/im-edge
+ConditionPathExists=/etc/imedge-hub/php.toml
+
+[Service]
+Type=oneshot
+User=imedge-hub
+Group=imedge-hub
+EnvironmentFile=/etc/imedge-hub/compare.env
+ExecStart=/usr/bin/imedge-hub compare --config /etc/imedge-hub/hub.toml --php-store ${PHP_STORE} $COMPARE_OPTIONS /etc/imedge-hub/php.toml
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+SyslogIdentifier=imedge-hub-compare

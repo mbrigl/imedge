@@ -1,0 +1,36 @@
+# The IMEdge hub (ARC-roles-by-composition, API-mysql-hub-serves-local-socket §1): its own service
+# user imedge-hub, its state in /var/lib/imedge-hub with mode 0700, and its admin socket in
+# /run/imedge-hub, which the tmpfiles entry /usr/lib/tmpfiles.d/imedge-hub.conf creates. It takes
+# /run/imedge/node.sock from imedge-hub.socket alone, which the installation does not ship: the
+# hub in shadow operation serves no such path, as the PHP node on the host serves it (§4, §7).
+[Unit]
+Description=IMEdge hub
+Documentation=https://github.com/im-edge
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/imedge-hub run --config /etc/imedge-hub/hub.toml
+User=imedge-hub
+Group=imedge-hub
+StateDirectory=imedge-hub
+StateDirectoryMode=0700
+# Hardening: the hub and the rrdcached and rrdtool it starts for its own metric store gain no
+# privilege by exec, see /usr, /boot, and /etc read-only, and get a /tmp of their own. The hub
+# writes its state, its metric store, and its reports below /var/lib/imedge-hub, and its admin
+# socket below /run/imedge-hub.
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+SyslogIdentifier=imedge-hub
+TimeoutStopSec=60
+# The hub starts an rrdcached for its metric store and stops it as it stops; should the hub die
+# without stopping it, control-group stops it with the hub all the same.
+KillMode=control-group
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

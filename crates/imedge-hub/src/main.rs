@@ -139,6 +139,17 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Compare the PHP hub with this Rust hub in shadow operation: the nodes, the rows the change
+    /// streams wrote, and the configuration each hands the edge nodes, read from the PHP hub's
+    /// database that [store.mysql] of the file PHP names and from this hub's store, both beside
+    /// the running hubs and without a write, each side on one snapshot; and, with --rrd, the RRD
+    /// files of Icinga performance data of both over the period, within the tolerance. The rows
+    /// are compared exactly and leave out the files of the hubs' own metric stores, the PHP hub's
+    /// named by --php-store. It writes the report as Markdown and JSON into the directory of the
+    /// reports, one pair per run, and fails where it finds a difference of G-4; a configuration
+    /// written after the copy or the import is drift, and a row the import leaves out a known
+    /// difference, each reported apart. It needs imedge-hub built with the Cargo feature mysql.
+    Compare(Box<CompareArgs>),
     /// Manage the key of the credentials at rest, the file keys/credential.key of the state
     /// directory.
     CredentialKey {
@@ -331,6 +342,149 @@ enum EnrollmentAction {
     Revoke { id: uuid::Uuid },
 }
 
+/// A period such as `3600`, `3600s`, `90m`, `12h`, or `1d`, in seconds, above 0.
+fn parse_period(text: &str) -> Result<u64, String> {
+    Some(parse_seconds(text)?)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| format!("{text}: a period is a number of s, m, h, or d above 0"))
+}
+
+/// A time such as `0`, `3600s`, `90m`, `12h`, or `1d`, in seconds.
+fn parse_seconds(text: &str) -> Result<u64, String> {
+    let (number, unit) = match text.find(|c: char| !c.is_ascii_digit()) {
+        Some(at) => text.split_at(at),
+        None => (text, "s"),
+    };
+    let factor = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3_600,
+        "d" => 86_400,
+        _ => return Err(format!("{text}: a period is a number of s, m, h, or d")),
+    };
+    number
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(factor))
+        .ok_or_else(|| format!("{text}: a time is a number of s, m, h, or d"))
+}
+
+/// What `imedge-hub compare` is asked for; a build without the MySQL mode reads none of it.
+#[derive(clap::Args)]
+#[cfg_attr(not(feature = "mysql"), allow(dead_code))]
+struct CompareArgs {
+    /// The file whose section [store.mysql] names the PHP hub's database.
+    php: PathBuf,
+    /// The UUID of the PHP hub's own metric store of Icinga performance data, the `uuid` of its
+    /// `.icinga-metrics/metric-store.json`: the rows leave its files out, which no change stream
+    /// writes. Required, since the database does not tell that store from a node's.
+    #[arg(long)]
+    php_store: uuid::Uuid,
+    /// The directory of that metric store, which holds `rrdcached/data`, to compare its RRD files
+    /// with the Rust hub's own. They are read on disk; the comparison never speaks to the PHP
+    /// hub's rrdcached. The run fails where the `uuid` of its
+    /// `.icinga-metrics/metric-store.json` is not --php-store.
+    #[arg(long)]
+    rrd: Option<PathBuf>,
+    /// The time before the end of the period that the series leave out, within which the PHP
+    /// hub's rrdcached may still hold values it has not written; a pair of RRD files of which one
+    /// was last updated before it and the other within it is a difference. It must exceed that
+    /// rrdcached's -w plus -z plus the longest check interval of a host.
+    #[arg(long, default_value = "2h", value_parser = parse_seconds)]
+    settle_window: u64,
+    /// How long both hubs are read again while the two stand at different positions of a node's
+    /// stream; a node still so then is a difference.
+    #[arg(long, default_value = "5m", value_parser = parse_seconds)]
+    catch_up: u64,
+    /// The period of the series up to now, such as 3600s, 90m, 12h, or 1d.
+    #[arg(long, default_value = "1d", value_parser = parse_period)]
+    period: u64,
+    /// The end of the period, in seconds since the epoch; now by default.
+    #[arg(long)]
+    end: Option<u64>,
+    /// How far two numbers may lie apart, relative to the larger.
+    #[arg(long, default_value_t = 0.01)]
+    relative: f64,
+    /// How far two numbers may lie apart, absolutely.
+    #[arg(long, default_value_t = 0.0)]
+    absolute: f64,
+    /// The directory of the reports; reports/ in the state directory by default.
+    #[arg(long)]
+    reports: Option<PathBuf>,
+    /// An edge node to compare, with the targets either hub assigns it; repeated for more. Every
+    /// node by default; name the nodes linked to both hubs while the rest are not yet.
+    #[arg(long = "node")]
+    nodes: Vec<uuid::Uuid>,
+    /// The configuration file of the hub, which names its store and its metric store.
+    #[arg(long, default_value = config::DEFAULT_PATH)]
+    config: PathBuf,
+}
+
+#[cfg(not(feature = "mysql"))]
+fn compare(_: &CompareArgs) -> Result<(), String> {
+    Err(
+        "the comparison of the shadow operation reads the PHP hub's database, so it needs \
+         imedge-hub built with the Cargo feature mysql (DAT-hub-optionally-on-php-mysql §1)"
+            .to_owned(),
+    )
+}
+
+/// Runs the comparison, prints where its report went, and fails where it found a difference of
+/// G-4.
+#[cfg(feature = "mysql")]
+fn compare(args: &CompareArgs) -> Result<(), String> {
+    use imedge_domain::series::Tolerance;
+    use imedge_hub::compare;
+
+    let config = HubConfig::load(&args.config).map_err(|e| e.to_string())?;
+    let reports = args
+        .reports
+        .clone()
+        .unwrap_or_else(|| config.hub.state_directory.join("reports"));
+    let written = compare::run(
+        &config,
+        &compare::Options {
+            php: args.php.clone(),
+            php_store: args.php_store,
+            php_rrd: args.rrd.clone(),
+            settle_window: args.settle_window,
+            catch_up: std::time::Duration::from_secs(args.catch_up),
+            period: args.period,
+            end: args.end,
+            tolerance: Tolerance {
+                relative: args.relative,
+                absolute: args.absolute,
+            },
+            reports,
+            nodes: args.nodes.clone(),
+        },
+    )?;
+    let report = &written.report;
+    println!(
+        "imedge-hub: compared {}: {} differences of G-4, {} of configuration drift; the report \
+         is {} and {}",
+        report
+            .compared
+            .iter()
+            .map(|(t, n)| format!("{t} {n}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        report.differences.len(),
+        report.drift.len(),
+        written.markdown.display(),
+        written.json.display()
+    );
+    if report.differs() {
+        return Err(format!(
+            "the comparison found {} differences of G-4 between the PHP hub and the Rust hub; \
+             see {}",
+            report.differences.len(),
+            written.markdown.display()
+        ));
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -352,6 +506,7 @@ fn run(command: Command) -> Result<(), String> {
             }
             Ok(())
         }
+        Command::Compare(args) => compare(&args),
         Command::CredentialKey {
             action: CredentialKeyAction::Rotate,
             config,

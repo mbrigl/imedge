@@ -27,7 +27,7 @@
 
 mod objects;
 mod places;
-mod records;
+pub(crate) mod records;
 mod reference;
 mod tenants;
 
@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use imedge_app::import::Snapshot;
-use imedge_domain::NodeIdentity;
+use imedge_domain::{InventoryRecord, NodeIdentity};
 use sqlx::mysql::{MySqlConnection, MySqlRow};
 use sqlx::{Connection as _, Row as _};
 use uuid::Uuid;
@@ -195,6 +195,18 @@ async fn version(connection: &mut MySqlConnection, at: &str) -> Result<u16, Open
         })
 }
 
+/// The records the import of the database on `connection` leaves out, by the rule it places
+/// records by, each with its target; read on the transaction `connection` holds. The comparison
+/// of the shadow operation takes them as known differences.
+pub(crate) async fn left_out(
+    connection: &mut MySqlConnection,
+    options: &Options,
+) -> Result<Vec<(Uuid, InventoryRecord)>, sqlx::Error> {
+    let mut findings = Findings::default();
+    snapshot(connection, options, &mut findings).await?;
+    Ok(findings.left_out)
+}
+
 /// Every table the import reads, in the store's words.
 async fn snapshot(
     connection: &mut MySqlConnection,
@@ -290,6 +302,9 @@ pub(crate) struct Findings {
     pub(crate) refusals: Lines,
     pub(crate) reports: Lines,
     pub(crate) tenantless: Vec<(String, usize)>,
+    /// The records the import leaves out, each with its target: those of a target that has
+    /// neither system information nor a node, and the RRD files no node is found for.
+    pub(crate) left_out: Vec<(Uuid, InventoryRecord)>,
 }
 
 impl Findings {

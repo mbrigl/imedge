@@ -439,9 +439,94 @@ pub fn apply(known: &KnownTargets, assignment: &Assignment) -> io::Result<Vec<St
     Ok(lines)
 }
 
+/// The differences of the targets `other` of the assignment of a hub the node does not follow from
+/// the targets `held` the node polls, which the hub it follows handed it
+/// (API-hub-node-protocol §12): each target only one of them names, and each target both name at
+/// another address, port, or credential, as one line each, ordered by the target's UUID. The node
+/// applies none of `other`; the lines name no secret.
+pub fn differences(held: &[KnownTarget], other: &[AssignedTarget]) -> Vec<String> {
+    use std::collections::BTreeMap;
+    let shown = |address: IpAddr, port: Option<u16>, credential: Uuid| {
+        let target = Target { address, port };
+        format!("{target} with the credential {credential}")
+    };
+    let followed: BTreeMap<Uuid, String> = held
+        .iter()
+        .map(|t| (t.uuid, shown(t.target.address, t.target.port, t.credential)))
+        .collect();
+    let compared: BTreeMap<Uuid, String> = other
+        .iter()
+        .map(|t| (t.uuid, shown(t.address, Some(t.port), t.credential)))
+        .collect();
+    let mut lines = Vec::new();
+    for uuid in followed
+        .keys()
+        .chain(compared.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        match (followed.get(uuid), compared.get(uuid)) {
+            (Some(a), Some(b)) if a != b => lines.push(format!(
+                "the target {uuid} is {a} at the followed hub and {b} at this hub"
+            )),
+            (Some(a), None) => lines.push(format!(
+                "the target {uuid} ({a}) is the followed hub's alone"
+            )),
+            (None, Some(b)) => lines.push(format!("the target {uuid} ({b}) is this hub's alone")),
+            _ => {}
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Criterion 6 of ticket 21 of the hub, in the use case: the node compares the assignment of
+    // a hub it does not follow with the targets the followed hub handed it, and names each target
+    // one of them names alone and each one at another address or credential.
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_assignment_of_a_hub_not_followed_differs_by_each_target() {
+        let known = |n: u128, address: &str| KnownTarget {
+            uuid: Uuid::from_u128(n),
+            target: Target {
+                address: address.parse().unwrap(),
+                port: Some(161),
+            },
+            credential: Uuid::from_u128(0xc1),
+            health: Health::Pending,
+        };
+        let assigned = |n: u128, address: &str, credential: u128| AssignedTarget {
+            uuid: Uuid::from_u128(n),
+            address: address.parse().unwrap(),
+            port: 161,
+            credential: Uuid::from_u128(credential),
+            health: Health::Reachable,
+        };
+        let held = [
+            known(1, "192.0.2.1"),
+            known(2, "192.0.2.2"),
+            known(3, "192.0.2.3"),
+        ];
+        let other = [
+            assigned(1, "192.0.2.1", 0xc1),
+            assigned(2, "192.0.2.2", 0xc2),
+            assigned(4, "192.0.2.4", 0xc1),
+        ];
+        let lines = differences(&held, &other);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains(&Uuid::from_u128(2).to_string()));
+        assert!(lines[0].contains(&Uuid::from_u128(0xc2).to_string()));
+        assert!(
+            lines[1].contains("192.0.2.3:161") && lines[1].ends_with("the followed hub's alone")
+        );
+        assert!(lines[2].contains("192.0.2.4:161") && lines[2].ends_with("this hub's alone"));
+        assert_eq!(
+            differences(&held[..1], &[assigned(1, "192.0.2.1", 0xc1)]),
+            Vec::<String>::new()
+        );
+    }
 
     const A: Uuid = Uuid::from_u128(0xa);
     const B: Uuid = Uuid::from_u128(0xb);

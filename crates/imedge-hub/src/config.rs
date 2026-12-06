@@ -359,7 +359,7 @@ fn default_rrdcached() -> PathBuf {
     PathBuf::from("/usr/bin/rrdcached")
 }
 
-pub(crate) fn default_rrdtool() -> PathBuf {
+pub fn default_rrdtool() -> PathBuf {
     PathBuf::from("/usr/bin/rrdtool")
 }
 
