@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use imedge_adapter_admin::RequestError;
 use imedge_adapter_admin::tokens::{self, TOKEN_FILE, TokenFile};
+use imedge_adapter_pki::custody::{ISSUED_DIRECTORY, PREVIOUS_SUFFIX};
 use imedge_adapter_sqlite::{DATABASE, KeyId, SqliteInventory, back_up_stopped};
 use imedge_adapter_systemd::{SdNotify, SignalStop};
 use imedge_app::certificates::CA_FINGERPRINT_FILE;
@@ -512,7 +513,10 @@ pub enum BackupWay {
 /// Writes a consistent copy of the central inventory into the directory `directory`, as the file
 /// `inventory.db` (DAT-central-store-own-schema §8), and the token file beside it, as
 /// `api-tokens`, and the record of the CA's fingerprint, as `ca.fingerprint`: through the running
-/// hub over its admin socket, or, where no hub answers there, from the files themselves. The
+/// hub over its admin socket, or, where no hub answers there, from the files themselves. Either
+/// way it copies the CA's record of the latest certificate of each node, and of the one each
+/// replaced, `issued/`, which decides whose certificate a renewal renews
+/// (API-node-renews-over-hub-link §3); it holds certificates alone, no key. The
 /// directory is created where it does not exist. It never copies the key of the credentials nor
 /// the keys of the CA (SEC-hub-ca-one-online-key §14), and returns the id of the key the copy
 /// needs, where the copy holds a key check (SEC-hub-credential-key-in-file §12).
@@ -526,17 +530,66 @@ pub fn back_up(
     std::fs::create_dir_all(directory)
         .map_err(|e| format!("cannot create {}: {e}", directory.display()))?;
     let into = directory.join(DATABASE);
-    match imedge_adapter_admin::request_backup(&config.hub.admin_socket, &into) {
-        Ok(key) => Ok((BackupWay::ThroughTheHub, key)),
+    let state = &config.hub.state_directory;
+    let taken = match imedge_adapter_admin::request_backup(&config.hub.admin_socket, &into) {
+        Ok(key) => (BackupWay::ThroughTheHub, key),
         Err(RequestError::NoHub(_)) => {
-            let state = &config.hub.state_directory;
             let key = back_up_stopped(state, &into).map_err(|e| e.to_string())?;
             tokens::copy_stopped(state, &directory.join(TOKEN_FILE)).map_err(|e| e.to_string())?;
             copy_fingerprint(state, directory)?;
-            Ok((BackupWay::WithoutAHub, key))
+            (BackupWay::WithoutAHub, key)
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => return Err(e.to_string()),
+    };
+    copy_issued(state, directory)?;
+    Ok(taken)
+}
+
+/// Copies the certificates of `issued/` of the state directory `state` into the new directory
+/// `issued/` of `directory`, each a new file of mode 0600, where the CA recorded any: the
+/// latest certificate of each node, `<uuid>.pem`, and the one it replaced,
+/// `<uuid>.previous.pem`. It holds the shared lock of `issued/`, so that no record of the CA
+/// changes while it copies, and each pair stays one record's.
+fn copy_issued(state: &Path, directory: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    let from = state.join(ISSUED_DIRECTORY);
+    let entries = match std::fs::read_dir(&from) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("cannot read {}: {e}", from.display())),
+    };
+    let locked = std::fs::File::open(&from)
+        .and_then(|locked| locked.lock_shared().map(|()| locked))
+        .map_err(|e| format!("cannot lock {}: {e}", from.display()))?;
+    let into = directory.join(ISSUED_DIRECTORY);
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&into)
+        .map_err(|e| format!("cannot create {}: {e}", into.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", from.display()))?;
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else { continue };
+        let stem = text
+            .strip_suffix(PREVIOUS_SUFFIX)
+            .or_else(|| text.strip_suffix(".pem"));
+        if stem.is_none_or(|stem| uuid::Uuid::parse_str(stem).is_err()) {
+            continue;
+        }
+        let certificate = std::fs::read(entry.path())
+            .map_err(|e| format!("cannot read {}: {e}", entry.path().display()))?;
+        let path = into.join(&name);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .and_then(|mut file| file.write_all(&certificate).and_then(|()| file.sync_all()))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
+    drop(locked);
+    Ok(())
 }
 
 /// Copies the record of the CA's fingerprint of the state directory `state` into the new file
@@ -584,7 +637,36 @@ pub fn rotate_credential_key(config: &HubConfig) -> Result<(KeyId, KeyId), Strin
 
 #[cfg(test)]
 mod tests {
-    use super::key_refusal;
+    use super::{copy_issued, key_refusal};
+    use imedge_adapter_pki::custody::ISSUED_DIRECTORY;
+
+    // The review of ticket 27 of the hub: the backup copies `issued/` only under the shared lock
+    // of the directory, so that no writer of the CA's record changes it while it copies.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn the_copy_of_the_record_waits_for_a_writer() {
+        let base = std::env::temp_dir().join(format!("imedge-copy-issued-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (state, backup) = (base.join("state"), base.join("backup"));
+        let issued = state.join(ISSUED_DIRECTORY);
+        std::fs::create_dir_all(&issued).unwrap();
+        std::fs::create_dir_all(&backup).unwrap();
+        let node = uuid::Uuid::from_u128(0xe1);
+        std::fs::write(issued.join(format!("{node}.pem")), "latest").unwrap();
+        let writer = std::fs::File::open(&issued).unwrap();
+        writer.lock().unwrap();
+        std::thread::scope(|scope| {
+            let copying = scope.spawn(|| copy_issued(&state, &backup));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let copied_while_held = copying.is_finished();
+            writer.unlock().unwrap();
+            copying.join().unwrap().unwrap();
+            assert!(!copied_while_held, "the copy waits for the writer");
+        });
+        let copied = backup.join(ISSUED_DIRECTORY).join(format!("{node}.pem"));
+        assert_eq!(std::fs::read_to_string(copied).unwrap(), "latest");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     // A REST key of mode 0600 passes whoever owns it; one of mode 0640 passes where root or the
     // hub's user owns it; a key its group may write or execute, or others may access, never does.

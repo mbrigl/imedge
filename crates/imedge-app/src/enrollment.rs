@@ -8,6 +8,11 @@
 //! certificate issued for it until the token expires, and records the node where the inventory
 //! lacks it, so that a hub stopped between the two writes ends the enrollment at the node's next
 //! attempt.
+//!
+//! A node renews its certificate of the hub's CA over its hub link (§9): [`Renewal`] has the CA
+//! issue the certificate of a new key with the node UUID and the roles of the certificate the link
+//! presents, whatever the request asks for, and refuses a request of another UUID than the link's
+//! and a link whose certificate lacks the role peer.
 
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,9 +21,9 @@ use std::time::{Duration, SystemTime};
 use imedge_domain::NodeIdentity;
 use uuid::Uuid;
 
-use crate::certificates::HubCertificates;
+use crate::certificates::{HubCertificates, Standing};
 use crate::hub_link::name_refused;
-use crate::peer::Roles;
+use crate::peer::{PeerIdentity, Role, Roles};
 use crate::ports::{InventoryRepository, NodeRegistered};
 
 /// How long a token lives by default: 24 hours after its issue (§3).
@@ -178,18 +183,20 @@ impl Enrollment {
         };
         (
             Some(node.uuid),
-            self.issue(&token, &node, request, requested.key_digest),
+            self.issue(&token, &node, request, (requested.key_digest, now)),
         )
     }
 
     /// Issues, or repeats, the certificate of the redeemable `token` for `node` and the key of
-    /// `key_digest`.
+    /// `key_digest`, at `now`. A repeat, and a run that lost the token to another of the same
+    /// node, record the certificate the node holds as its latest again, which the renewal over
+    /// the hub link renews (API-node-renews-over-hub-link §3).
     fn issue(
         &self,
         token: &EnrollmentToken,
         node: &NodeIdentity,
         request: &EnrollmentRequest<'_>,
-        key_digest: [u8; 32],
+        (key_digest, now): ([u8; 32], SystemTime),
     ) -> Result<Enrolled, Refusal> {
         if let Some(used) = &token.used {
             if used.key_digest != key_digest || used.node != node.uuid {
@@ -198,6 +205,9 @@ impl Enrollment {
             if let Some(refused) = name_refused(node) {
                 return Err(Refusal::Request(refused.to_string()));
             }
+            self.ca
+                .record_latest(node.uuid, &used.certificate)
+                .map_err(Refusal::Failed)?;
             self.record(node, token.tenant)?;
             return Ok(enrolled(token, node.uuid, used.certificate.clone(), true));
         }
@@ -216,6 +226,18 @@ impl Enrollment {
             .mark_used(token.id, &used)
             .map_err(|e| Refusal::Failed(format!("cannot mark the token used: {e}")))?
         {
+            // Another run used the token first; where it enrolled the same node, its certificate
+            // is the one the node holds, not the one this run had the CA record.
+            if let Some(winner) = self
+                .tokens
+                .redeemable(request.token, request.secret, now)
+                .and_then(|token| token.used)
+                .filter(|winner| winner.node == node.uuid)
+            {
+                self.ca
+                    .record_latest(winner.node, &winner.certificate)
+                    .map_err(Refusal::Failed)?;
+            }
             return Err(Refusal::Token);
         }
         self.record(node, token.tenant)?;
@@ -278,6 +300,143 @@ impl Enrollment {
     }
 }
 
+/// The use case of the renewal of a node's certificate over its hub link
+/// (SEC-enrollment-on-hub-link-port §9, API-node-renews-over-hub-link).
+pub struct Renewal {
+    ca: Arc<dyn HubCertificates>,
+    /// Held from the check of the link's certificate to the record of the renewed one, so that
+    /// two links of a node cannot both renew the same certificate.
+    renewing: Mutex<()>,
+}
+
+impl Renewal {
+    pub fn new(ca: Arc<dyn HubCertificates>) -> Self {
+        Renewal {
+            ca,
+            renewing: Mutex::new(()),
+        }
+    }
+
+    /// Renews the certificate `presented`, in DER, of the link whose certificate names `link`,
+    /// with the request `certificate_request`: the link's certificate must carry the role peer,
+    /// which the renewal requires, and the request must name the link's node UUID and verify.
+    /// Where the link's certificate is the one the CA recorded last for the node, the CA issues
+    /// the certificate of the request's key with the roles of the link's certificate, and
+    /// records it as the node's latest. Where it is the one the latest replaced and the request
+    /// is of the latest certificate's key, as a node asks again whose answer was lost, the
+    /// latest certificate is returned again and nothing is issued.
+    ///
+    /// # Errors
+    /// The refusal: [`Refusal::Request`] where the link or the request does not fit, or the
+    /// link's certificate is neither, [`Refusal::Failed`] where the CA cannot read its record,
+    /// or issue or record the certificate.
+    pub fn renew(
+        &self,
+        link: &PeerIdentity,
+        presented: &[u8],
+        certificate_request: &str,
+    ) -> Result<Renewed, Unrenewed> {
+        self.renewed(link, presented, certificate_request, true)
+    }
+
+    /// The renewal of a link whose certificate the hub renewed already: as [`Renewal::renew`],
+    /// but it issues nothing. It returns the latest certificate again where the link's
+    /// certificate is the one the latest replaced and the request is of the latest one's key, as
+    /// a node asks again on the same link whose answer came late or failed to be kept.
+    ///
+    /// # Errors
+    /// As [`Renewal::renew`], but where the link's certificate would renew afresh, or receives
+    /// nothing again, [`Unrenewed::Request`] with [`ONE_PER_LINK`]: the node renews again on
+    /// its next link, and need not enroll again.
+    pub fn renew_again(
+        &self,
+        link: &PeerIdentity,
+        presented: &[u8],
+        certificate_request: &str,
+    ) -> Result<Renewed, Unrenewed> {
+        self.renewed(link, presented, certificate_request, false)
+    }
+
+    /// [`Renewal::renew`], which issues only where `fresh`.
+    fn renewed(
+        &self,
+        link: &PeerIdentity,
+        presented: &[u8],
+        certificate_request: &str,
+        fresh: bool,
+    ) -> Result<Renewed, Unrenewed> {
+        if !link.roles.contains(Role::Peer) {
+            return Err(Unrenewed::Request(
+                "the link's certificate lacks the role peer, which a renewal requires".into(),
+            ));
+        }
+        let requested = self
+            .ca
+            .requested(certificate_request)
+            .map_err(Unrenewed::Request)?;
+        if requested.node != link.node {
+            return Err(Unrenewed::Request(format!(
+                "the request names the node {}, the link's certificate the node {}",
+                requested.node, link.node
+            )));
+        }
+        let _renewing = self.renewing.lock().unwrap_or_else(PoisonError::into_inner);
+        let standing = self
+            .ca
+            .standing(link.node, presented)
+            .map_err(|e| Unrenewed::Failed(format!("cannot read the issued certificates: {e}")))?;
+        match standing {
+            Standing::Replaced { latest, key_digest } if key_digest == requested.key_digest => {
+                Ok(Renewed {
+                    certificate: latest,
+                    again: true,
+                })
+            }
+            _ if !fresh => Err(Unrenewed::Request(ONE_PER_LINK.into())),
+            Standing::Latest => self
+                .ca
+                .issue(certificate_request, link.roles)
+                .map(|certificate| Renewed {
+                    certificate,
+                    again: false,
+                })
+                .map_err(Unrenewed::Failed),
+            Standing::Replaced { .. } | Standing::Other => Err(Unrenewed::EnrollAgain(format!(
+                "{NOT_THE_LATEST} {}; the node must enroll again with a new token",
+                link.node
+            ))),
+        }
+    }
+}
+
+/// The refusal of a renewal that would issue afresh on a link whose certificate the hub renewed
+/// already.
+pub const ONE_PER_LINK: &str =
+    "the hub renews one certificate per link; the node renews again on its next link";
+
+/// The start of the refusal of a renewal whose link's certificate the hub does not renew.
+pub const NOT_THE_LATEST: &str =
+    "the link's certificate is not the one the hub issued last for the node";
+
+/// Why the hub renews no certificate over a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unrenewed {
+    /// The link or the request does not fit; the node may ask again.
+    Request(String),
+    /// The hub failed; the node may ask again.
+    Failed(String),
+    /// The hub renews no certificate of the link's certificate: the node must enroll again.
+    EnrollAgain(String),
+}
+
+/// A renewed certificate, a PEM document, and whether the CA issued it for an earlier request of
+/// the same key, whose answer the node did not keep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renewed {
+    pub certificate: String,
+    pub again: bool,
+}
+
 fn enrolled(token: &EnrollmentToken, node: Uuid, certificate: String, repeat: bool) -> Enrolled {
     Enrolled {
         node,
@@ -335,18 +494,58 @@ mod tests {
     }
 
     /// A CA of the test: a request is `<node UUID> <key>`, and a certificate names its node, its
-    /// key, its roles, and its serial.
+    /// key, its roles, and its serial; it records the certificate it issued last for each node,
+    /// and the one that replaced. Where `slow` is set, an issue waits up to half a second for a
+    /// second one to start, so that two renewals that are not one at a time both issue.
     #[derive(Default)]
-    struct Ca(AtomicUsize);
+    struct Ca(AtomicUsize, Mutex<HashMap<Uuid, Recorded>>, Slow);
+
+    /// The latest certificate of a node, and the one it replaced.
+    #[derive(Default)]
+    struct Recorded {
+        latest: Vec<u8>,
+        previous: Option<Vec<u8>>,
+    }
+
+    /// Whether an issue waits for a second one, and how many started.
+    #[derive(Default)]
+    struct Slow {
+        on: AtomicBool,
+        started: Mutex<usize>,
+        changed: std::sync::Condvar,
+    }
+
+    /// The digest the CA of the test takes of the key `key`.
+    fn digest(key: &str) -> [u8; 32] {
+        let mut key_digest = [0u8; 32];
+        key_digest[..key.len()].copy_from_slice(key.as_bytes());
+        key_digest
+    }
+
+    impl Ca {
+        fn record(&self, node: Uuid, certificate: &[u8]) {
+            let mut recorded = self.1.lock().unwrap();
+            let entry = recorded.entry(node).or_default();
+            if entry.latest != certificate {
+                let replaced = std::mem::replace(&mut entry.latest, certificate.to_vec());
+                entry.previous = (!replaced.is_empty()).then_some(replaced);
+            }
+        }
+
+        fn latest(&self, node: Uuid) -> Option<String> {
+            let recorded = self.1.lock().unwrap();
+            recorded
+                .get(&node)
+                .map(|entry| String::from_utf8(entry.latest.clone()).unwrap())
+        }
+    }
 
     impl HubCertificates for Ca {
         fn requested(&self, request_pem: &str) -> Result<RequestedKey, String> {
             let (node, key) = request_pem.split_once(' ').ok_or("no request")?;
-            let mut key_digest = [0u8; 32];
-            key_digest[..key.len()].copy_from_slice(key.as_bytes());
             Ok(RequestedKey {
                 node: Uuid::parse_str(node).map_err(|e| e.to_string())?,
-                key_digest,
+                key_digest: digest(key),
             })
         }
 
@@ -359,8 +558,45 @@ mod tests {
         }
 
         fn issue(&self, request_pem: &str, roles: Roles) -> Result<String, String> {
+            let node = self.requested(request_pem)?.node;
+            if self.2.on.load(Ordering::SeqCst) {
+                let mut started = self.2.started.lock().unwrap();
+                *started += 1;
+                self.2.changed.notify_all();
+                let _ = self
+                    .2
+                    .changed
+                    .wait_timeout_while(started, Duration::from_millis(500), |n| *n < 2)
+                    .unwrap();
+            }
             let serial = self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(format!("{request_pem} {roles} #{serial}"))
+            let certificate = format!("{request_pem} {roles} #{serial}");
+            self.record(node, certificate.as_bytes());
+            Ok(certificate)
+        }
+
+        fn standing(&self, node: Uuid, certificate_der: &[u8]) -> io::Result<Standing> {
+            let recorded = self.1.lock().unwrap();
+            let Some(entry) = recorded.get(&node) else {
+                return Ok(Standing::Other);
+            };
+            if entry.latest == certificate_der {
+                return Ok(Standing::Latest);
+            }
+            if entry.previous.as_deref() != Some(certificate_der) {
+                return Ok(Standing::Other);
+            }
+            let latest = String::from_utf8(entry.latest.clone()).unwrap();
+            let key = latest.split(' ').nth(1).unwrap().to_owned();
+            Ok(Standing::Replaced {
+                latest,
+                key_digest: digest(&key),
+            })
+        }
+
+        fn record_latest(&self, node: Uuid, certificate_pem: &str) -> Result<(), String> {
+            self.record(node, certificate_pem.as_bytes());
+            Ok(())
         }
 
         fn issued(&self) -> io::Result<Vec<IssuedCertificate>> {
@@ -653,5 +889,196 @@ mod tests {
         assert_eq!(enrolled, 1);
         assert_eq!(ca.0.load(Ordering::SeqCst), 1);
         assert_eq!(nodes.nodes().unwrap().len(), 1);
+    }
+    // Criteria 1, 3, and 4 of ticket 27 of the hub, in the use case: a renewal issues the
+    // certificate of the request's key for the link's node with the roles of the link's
+    // certificate, and records it as the node's latest; a request of another node UUID than the
+    // link's, and a link whose certificate lacks the role peer, are refused, and the CA issues
+    // nothing. The review of the ticket: a link whose certificate is not the one the CA recorded
+    // last for the node is refused for good; where it is the one the latest replaced and the
+    // request is of the latest one's key, as after a lost answer, the latest certificate comes
+    // again, and the CA issues nothing.
+    // Verifies: SEC-enrollment-on-hub-link-port, API-node-renews-over-hub-link, SEC-mtls-node-identity-roles
+    #[test]
+    fn a_renewal_keeps_the_links_node_and_roles_and_refuses_another_node_or_no_peer() {
+        let ca = Arc::new(Ca::default());
+        ca.record(NODE, b"current");
+        let renewal = Renewal::new(ca.clone());
+        let roles = Roles::of(&[Role::Peer, Role::Control]);
+        let link = PeerIdentity { node: NODE, roles };
+
+        let other = renewal.renew(&link, b"current", &new_node(OTHER, "new-key"));
+        assert_eq!(
+            other,
+            Err(Unrenewed::Request(format!(
+                "the request names the node {OTHER}, the link's certificate the node {NODE}"
+            )))
+        );
+        let no_peer = PeerIdentity {
+            node: NODE,
+            roles: Roles::of(&[Role::Control]),
+        };
+        assert!(matches!(
+            renewal.renew(&no_peer, b"current", &new_node(NODE, "new-key")),
+            Err(Unrenewed::Request(why)) if why.contains("lacks the role peer")
+        ));
+        assert!(matches!(
+            renewal.renew(&link, b"current", "no request"),
+            Err(Unrenewed::Request(_))
+        ));
+        let unrecorded = renewal.renew(&link, b"another", &new_node(NODE, "new-key"));
+        assert_eq!(
+            unrecorded,
+            Err(Unrenewed::EnrollAgain(format!(
+                "the link's certificate is not the one the hub issued last for the node {NODE}; \
+                 the node must enroll again with a new token"
+            )))
+        );
+        assert_eq!(ca.0.load(Ordering::SeqCst), 0, "the CA issued nothing");
+
+        let renewed = renewal
+            .renew(&link, b"current", &new_node(NODE, "new-key"))
+            .unwrap();
+        assert_eq!(renewed.certificate, format!("{NODE} new-key {roles} #0"));
+        assert!(!renewed.again);
+        assert_eq!(ca.latest(NODE), Some(renewed.certificate.clone()));
+
+        let again = renewal
+            .renew(&link, b"current", &new_node(NODE, "new-key"))
+            .unwrap();
+        assert_eq!(again.certificate, renewed.certificate);
+        assert!(
+            again.again,
+            "the latest certificate again, for the same key"
+        );
+        let replaced = renewal.renew(&link, b"current", &new_node(NODE, "other-key"));
+        assert!(
+            matches!(replaced, Err(Unrenewed::EnrollAgain(why)) if why.contains("issued last"))
+        );
+        assert_eq!(ca.0.load(Ordering::SeqCst), 1, "the CA issued nothing more");
+    }
+
+    // The review of ticket 27 of the hub: on a link whose certificate the hub renewed already,
+    // the renewal issues nothing. The certificate the renewal replaced receives the latest again
+    // for a request of the latest one's key; any other request, and the latest certificate
+    // itself, receive the refusal that the node renews again on its next link, not for good.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn a_renewal_again_on_the_same_link_issues_nothing() {
+        let ca = Arc::new(Ca::default());
+        ca.record(NODE, b"current");
+        let renewal = Renewal::new(ca.clone());
+        let link = PeerIdentity {
+            node: NODE,
+            roles: Roles::of(&[Role::Peer]),
+        };
+        let one_per_link = Err(Unrenewed::Request(ONE_PER_LINK.into()));
+
+        assert_eq!(
+            renewal.renew_again(&link, b"current", &new_node(NODE, "new-key")),
+            one_per_link,
+            "the latest certificate renews afresh only on a link that did not renew"
+        );
+        let renewed = renewal
+            .renew(&link, b"current", &new_node(NODE, "new-key"))
+            .unwrap();
+        let again = renewal
+            .renew_again(&link, b"current", &new_node(NODE, "new-key"))
+            .unwrap();
+        assert_eq!(again.certificate, renewed.certificate);
+        assert!(again.again);
+        assert_eq!(
+            renewal.renew_again(&link, b"current", &new_node(NODE, "other-key")),
+            one_per_link
+        );
+        assert_eq!(
+            renewal.renew_again(&link, b"another", &new_node(NODE, "new-key")),
+            one_per_link
+        );
+        assert_eq!(ca.0.load(Ordering::SeqCst), 1, "the CA issued once");
+    }
+
+    // The review of ticket 27 of the hub: two renewals of the same certificate at once, of two
+    // keys, while the CA takes its time to issue: exactly one issues, and the other is refused,
+    // since the first one's certificate is the latest by then.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn two_renewals_of_one_certificate_at_once_issue_one() {
+        let ca = Arc::new(Ca::default());
+        ca.record(NODE, b"current");
+        ca.2.on.store(true, Ordering::SeqCst);
+        let renewal = Arc::new(Renewal::new(ca.clone()));
+        let link = PeerIdentity {
+            node: NODE,
+            roles: Roles::of(&[Role::Peer]),
+        };
+        let threads: Vec<_> = ["key-a", "key-b"]
+            .into_iter()
+            .map(|key| {
+                let (renewal, link) = (renewal.clone(), link);
+                std::thread::spawn(move || renewal.renew(&link, b"current", &new_node(NODE, key)))
+            })
+            .collect();
+        let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(ca.0.load(Ordering::SeqCst), 1, "{results:?}");
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert!(
+            results
+                .iter()
+                .any(|result| matches!(result, Err(Unrenewed::EnrollAgain(_)))),
+            "{results:?}"
+        );
+    }
+
+    // The review of ticket 27 of the hub: a repeat of the enrollment records the certificate the
+    // node holds as its latest again, which a renewal over the hub link renews.
+    // Verifies: SEC-enrollment-on-hub-link-port, API-node-renews-over-hub-link
+    #[test]
+    fn a_repeat_records_the_nodes_certificate_as_the_latest_again() {
+        let tokens = Tokens::with(token(None));
+        let ca = Arc::new(Ca::default());
+        let enrollment = Enrollment::new(tokens, ca.clone(), Arc::new(Nodes::default()));
+        let text = new_node(NODE, "key-a");
+        let now = SystemTime::now();
+        let first = enrollment.enroll(&request(&text, "edge-01"), now).unwrap();
+        ca.record(NODE, b"signed for another key");
+        let repeat = enrollment.enroll(&request(&text, "edge-01"), now).unwrap();
+        assert!(repeat.repeat);
+        assert_eq!(ca.latest(NODE), Some(first.certificate));
+    }
+
+    // The review of ticket 27 of the hub: a run that loses the token to another run of the same
+    // node, after its CA issued, records the certificate the other run's node holds as the
+    // latest again.
+    // Verifies: SEC-enrollment-on-hub-link-port, API-node-renews-over-hub-link
+    #[test]
+    fn a_run_that_loses_the_token_records_the_winners_certificate() {
+        let winner = TokenUse {
+            key_digest: digest("key-w"),
+            node: NODE,
+            certificate: "the winner's certificate".into(),
+        };
+        let tokens = Arc::new(Lost(Mutex::new(token(None)), winner));
+        let ca = Arc::new(Ca::default());
+        let enrollment = Enrollment::new(tokens, ca.clone(), Arc::new(Nodes::default()));
+        let text = new_node(NODE, "key-a");
+        let lost = enrollment.enroll(&request(&text, "edge-01"), SystemTime::now());
+        assert!(matches!(lost, Err(Refusal::Token)), "{lost:?}");
+        assert_eq!(ca.0.load(Ordering::SeqCst), 1, "this run's CA issued");
+        assert_eq!(ca.latest(NODE).as_deref(), Some("the winner's certificate"));
+    }
+
+    /// A token another run uses as `.1` between this run's check and its mark.
+    struct Lost(Mutex<EnrollmentToken>, TokenUse);
+
+    impl EnrollmentTokens for Lost {
+        fn redeemable(&self, _: Uuid, _: &[u8], _: SystemTime) -> Option<EnrollmentToken> {
+            Some(self.0.lock().unwrap().clone())
+        }
+
+        fn mark_used(&self, _: Uuid, _: &TokenUse) -> io::Result<bool> {
+            self.0.lock().unwrap().used = Some(self.1.clone());
+            Ok(false)
+        }
     }
 }

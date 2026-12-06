@@ -268,6 +268,7 @@ async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
         stopped_look_every: STOPPED_LOOK_EVERY,
         health_every: imedge_adapter_node_link::HEALTH_EVERY,
         enrollment: None,
+        renewal: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();

@@ -129,9 +129,12 @@ impl RustHub {
         let Some(Message::Hello(hello)) = next(&mut link).await else {
             panic!("a hello first");
         };
-        link.send(encode(Message::Welcome(Welcome { version: 1 })))
-            .await
-            .unwrap();
+        link.send(encode(Message::Welcome(Welcome {
+            version: 1,
+            kinds: Vec::new(),
+        })))
+        .await
+        .unwrap();
         (link, hello)
     }
 

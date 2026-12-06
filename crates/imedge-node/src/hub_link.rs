@@ -6,11 +6,16 @@
 //! (§7), and answers the hub's calls of the node's management port and its questions for the
 //! node's health (§9, §10). The link stands beside the peer links of the PHP mesh and shares
 //! nothing with them: neither their CAs nor their transition mode (§2, §12).
+//!
+//! The node renews its certificate of the hub's CA over the link (SEC-enrollment-on-hub-link-port
+//! §9) and keeps the renewed one in the files of `[hub-link]` (module `renewal`). At its start it
+//! first takes up a pending key that a renewal stopped between its last two writes left.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use imedge_adapter_hub_link::renew::Renewal;
 use imedge_adapter_hub_link::{HubLinkSettings, RECONNECT_DELAY, keep_linked};
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
@@ -23,6 +28,7 @@ use imedge_app::targets::KnownTargets;
 use imedge_link::Liveness;
 
 use crate::config::{Config, HubLinkSection};
+use crate::renewal::{self, FileRenewal};
 
 /// The hub link of a node, ready to run, with the runtime it runs on: one thread, which waits on
 /// the network, and the reads of the state store on blocking threads of their own.
@@ -71,8 +77,14 @@ fn settings(
     let read = |path: &std::path::Path| {
         std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
     };
-    let roots = certificates(&read(&section.ca)?, &section.ca.display().to_string())
-        .map_err(|e| e.to_string())?;
+    if renewal::finish_pending(section)? {
+        eprintln!(
+            "<5>imedge: took up the pending key of the certificate of the hub link as {}",
+            section.key.display()
+        );
+    }
+    let ca = read(&section.ca)?;
+    let roots = certificates(&ca, &section.ca.display().to_string()).map_err(|e| e.to_string())?;
     let (chain, key) = NodeCredentials::load(&section.certificate, &section.key)
         .map_err(|e| e.to_string())?
         .into_parts();
@@ -91,6 +103,7 @@ fn settings(
         policy: Arc::new(Strict),
     }];
     let tls = tls13_with(crypto_provider(), &domains, chain, key).map_err(|e| e.to_string())?;
+    let renewing = FileRenewal::new(config.node.uuid, section, ca)?;
     Ok(HubLinkSettings {
         node: config.identity(),
         program_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -105,6 +118,7 @@ fn settings(
         following,
         answering: None,
         traps: None,
+        renewal: Some(Arc::new(Renewal::new(Arc::new(renewing)))),
     })
 }
 

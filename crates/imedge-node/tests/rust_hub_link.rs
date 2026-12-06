@@ -106,9 +106,12 @@ impl TestHub {
         let Some(Message::Hello(hello)) = next(&mut link).await else {
             panic!("a hello first");
         };
-        link.send(encode(Message::Welcome(Welcome { version: 1 })))
-            .await
-            .unwrap();
+        link.send(encode(Message::Welcome(Welcome {
+            version: 1,
+            kinds: Vec::new(),
+        })))
+        .await
+        .unwrap();
         (link, hello)
     }
 }
@@ -283,6 +286,7 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
         following: Arc::new(Following::new(None)),
         answering: None,
         traps: None,
+        renewal: None,
     };
     let edge = tokio::spawn(keep_linked(settings));
 
@@ -536,6 +540,7 @@ fn adapter(
         assignments,
         answering: None,
         traps: None,
+        renewal: None,
     }
 }
 

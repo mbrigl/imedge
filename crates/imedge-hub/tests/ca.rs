@@ -254,8 +254,10 @@ async fn the_hub_renews_its_own_certificate_with_a_new_key_past_two_thirds() {
 // Criterion 10 of ticket 14 of the hub, clause 14: the backup, through the running hub and
 // without one, carries ca.fingerprint beside the database copy and never the CA key, which no
 // log holds either; the operator's copy of both key files, the backup's ca.fingerprint, and its
-// database copy restore a hub with its CA, whose certificates an edge node holds on.
-// Verifies: SEC-hub-ca-one-online-key
+// database copy restore a hub with its CA, whose certificates an edge node holds on. The review
+// of ticket 27 of the hub: either backup carries the CA's record `issued/` too, which the
+// restore puts back.
+// Verifies: SEC-hub-ca-one-online-key, API-node-renews-over-hub-link
 #[tokio::test]
 async fn the_backup_holds_no_ca_key_and_a_restore_keeps_the_ca() {
     let hub = Hub::new("ca-backup");
@@ -280,6 +282,18 @@ async fn the_backup_holds_no_ca_key_and_a_restore_keeps_the_ca() {
             record
         );
         assert_eq!(mode(&backup.join("ca.fingerprint")), 0o600);
+        // The CA's record of the latest certificate of each node, the hub's own among them, which
+        // decides whose certificate a renewal renews (API-node-renews-over-hub-link).
+        let mut kept = files(&backup.join("issued"));
+        let mut recorded = files(&state.join("issued"));
+        assert!(!recorded.is_empty());
+        for found in [&mut kept, &mut recorded] {
+            for (path, _) in found.iter_mut() {
+                *path = path.file_name().unwrap().into();
+            }
+            found.sort();
+        }
+        assert_eq!(kept, recorded);
         for (file, content) in files(backup) {
             assert_eq!(holds_key(&content, &forms), None, "{}", file.display());
         }
@@ -305,6 +319,14 @@ async fn the_backup_holds_no_ca_key_and_a_restore_keeps_the_ca() {
         if through.join(file).exists() {
             std::fs::copy(through.join(file), state.join(file)).unwrap();
         }
+    }
+    std::fs::create_dir(state.join("issued")).unwrap();
+    for (file, content) in files(&through.join("issued")) {
+        std::fs::write(
+            state.join("issued").join(file.file_name().unwrap()),
+            content,
+        )
+        .unwrap();
     }
     let child = hub.start();
     within(link(&edge(&hub, EDGE, "edge-01", &issued)))

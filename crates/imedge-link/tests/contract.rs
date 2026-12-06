@@ -25,11 +25,13 @@ use imedge_link::v1::{
     Welcome, answer, call, frame::Message, origin,
 };
 use imedge_link::v1::{
+    CertificateRenewed, FailureKind, PastChange, PastChanges, ReadChangesBefore, RenewCertificate,
+};
+use imedge_link::v1::{
     Describe, Description, DiscoveryStream, ListScheduledDeletions, MetricStore, PendingUpdates,
     ReadPending, ReadTargetsHealth, RrdFile, RrdFiles, RrdtoolOutput, RunRrdtool, ScheduleDeletion,
     StreamDiscoveryJob, StreamedCandidate, TargetHealth, TargetsHealth, run_rrdtool,
 };
-use imedge_link::v1::{FailureKind, PastChange, PastChanges, ReadChangesBefore};
 use imedge_link::{DESCRIPTOR_SET, FRAME_AT_MOST, codec, decode, encode};
 use prost::Message as _;
 use prost_types::{DescriptorProto, FileDescriptorSet};
@@ -72,7 +74,13 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
                 kinds: Vec::new(),
             }),
         ),
-        ("welcome.bin", Message::Welcome(Welcome { version: 1 })),
+        (
+            "welcome.bin",
+            Message::Welcome(Welcome {
+                version: 1,
+                kinds: Vec::new(),
+            }),
+        ),
         (
             "refusal.bin",
             Message::Refusal(Refusal {
@@ -139,7 +147,79 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
     frames.extend(golden_v1_traps());
     frames.extend(golden_v1_further_calls());
     frames.extend(golden_v1_local_socket_calls());
+    frames.extend(golden_v1_renewal());
     frames
+}
+
+/// The golden frames of the renewal of a node's certificate that version 1 added
+/// (API-node-renews-over-hub-link): a hello and a welcome that name its kind, the request, the
+/// renewed certificate, a refusal, and a refusal for good.
+fn golden_v1_renewal() -> Vec<(&'static str, Message)> {
+    let renewed = |certificate: &str, refused: &str| {
+        Message::CertificateRenewed(CertificateRenewed {
+            id: 3,
+            certificate: certificate.into(),
+            refused: refused.into(),
+            enroll_again: false,
+        })
+    };
+    vec![
+        (
+            "hello_renewal.bin",
+            Message::Hello(Hello {
+                versions: vec![1],
+                node: hex16("0b7c8e7e5f3a4c1d9e2f3a4b5c6d7e8f"),
+                name: "edge-01".into(),
+                program_version: "0.1.0".into(),
+                sealing_key: sealing_key(),
+                kinds: vec![7, 9, 11, 13, 15],
+            }),
+        ),
+        (
+            "welcome_renewal.bin",
+            Message::Welcome(Welcome {
+                version: 1,
+                kinds: vec![15],
+            }),
+        ),
+        (
+            "renew_certificate.bin",
+            Message::RenewCertificate(RenewCertificate {
+                id: 3,
+                deadline_ms: 30_000,
+                certificate_request: "-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n\
+                                      -----END CERTIFICATE REQUEST-----\n"
+                    .into(),
+            }),
+        ),
+        (
+            "certificate_renewed.bin",
+            renewed(
+                "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n",
+                "",
+            ),
+        ),
+        (
+            "certificate_renewed_refused.bin",
+            renewed(
+                "",
+                "the request names the node 0b7c8e7e-5f3a-4c1d-9e2f-3a4b5c6d7e90, the link's \
+                 certificate the node 0b7c8e7e-5f3a-4c1d-9e2f-3a4b5c6d7e8f",
+            ),
+        ),
+        (
+            "certificate_renewed_enroll_again.bin",
+            Message::CertificateRenewed(CertificateRenewed {
+                id: 3,
+                certificate: String::new(),
+                refused: "the link's certificate is not the one the hub issued last for the node \
+                          0b7c8e7e-5f3a-4c1d-9e2f-3a4b5c6d7e8f; the node must enroll again with a \
+                          new token"
+                    .into(),
+                enroll_again: true,
+            }),
+        ),
+    ]
 }
 
 /// The golden frames of the trap stream that version 1 added: a hello that names its kind, a read,
@@ -982,7 +1062,7 @@ fn framed(message: Message) -> Vec<u8> {
     out.to_vec()
 }
 
-// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen, API-node-renews-over-hub-link
 #[test]
 fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
     for (name, expected) in golden_v1() {
@@ -1011,8 +1091,9 @@ fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
 // Verifies: API-hub-node-protocol
 #[test]
 fn a_message_kind_this_build_does_not_know_is_none() {
-    // Field 15 of Frame, length-delimited, holding an empty message.
-    assert_eq!(decode(&[0x7a, 0x00]).unwrap(), None);
+    // Field 100 of Frame, length-delimited, holding an empty message; 15 and 16 are the renewal's
+    // now.
+    assert_eq!(decode(&[0xa2, 0x06, 0x00]).unwrap(), None);
     assert!(
         decode(&[0x0a, 0x05, 0x01]).is_err(),
         "a cut hello is no frame"

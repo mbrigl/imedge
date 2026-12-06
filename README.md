@@ -330,6 +330,29 @@ for the rest of it, and holds at most two enrollments at once. Several nodes beh
 such as a NAT, that enroll at once see the third connection dropped; the command then says that
 it is safe to run it again with the same token, and a later run succeeds.
 
+A linked node renews its certificate of the hub's CA itself, over its hub link
+([API-node-renews-over-hub-link](docs/adr/API-node-renews-over-hub-link.md)): once two thirds of its
+validity have passed, it makes a new key, and the hub issues the certificate with the node's UUID
+and the roles of its current one. The new key waits as `<key>.pending` until the node keeps a
+certificate of it. The node writes the key and the certificate where `[hub-link]` names them, so the
+user `imedge` must be able to replace them, then ends its hub link once and links again at once with
+them. A failed renewal keeps the current files and is tried again with the same key 15 minutes later
+on the same link, or on the next link; where the hub had issued already, as after a lost answer, it
+sends the same certificate again on either, and issues nothing. The hub issues a new certificate
+only for the certificate it issued last for the node, and at most once per link. The certificate
+that one replaced receives nothing new: it receives the latest certificate again, and only for a
+request of the latest one's key. A certificate `imedge-hub ca sign` signs for a node's UUID replaces
+that record, so the node's certificate of the hub link then cannot renew. `imedge-hub backup` copies
+the record, `issued/` of the state directory, which holds no key; a restore puts it back beside
+`ca.fingerprint`, owned by the hub's user `imedge-hub`, the directory of mode 0700 and its files of
+mode 0600, or each node must enroll again. A hub restored from a backup older than a node's last
+renewal refuses that node for good, and it must enroll again. A node the hub refuses for good logs
+once that it must enroll again, and asks no more. A node whose hub does not renew over the link
+warns once per link while its renewal is due. A node whose certificate expired while it was not
+linked logs that it must enroll again. For either, issue a new token that names it, run
+`imedge enroll` again, and restart the node (`systemctl restart imedge`), which reads the files of
+`[hub-link]` at its start.
+
 ### Following the Rust hub and accepting it
 
 An edge node in shadow operation links to the PHP hub over `[mesh.peers]` and to the Rust hub

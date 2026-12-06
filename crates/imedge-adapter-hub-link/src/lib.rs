@@ -48,10 +48,15 @@
 //! of [`UPLINK_AT_LEAST`] (API-hub-calls-edge-nodes §4).
 //!
 //! The module [`enroll`] holds the node's side of its enrollment at the hub's CA on the same port
-//! (SEC-enrollment-on-hub-link-port).
+//! (SEC-enrollment-on-hub-link-port), and the module [`renew`] the renewal of its certificate over
+//! the hub link (§9): where the composition gives the renewal, the node names its message kind in
+//! its hello, renews over a link whose hub names it in its welcome, and takes up the renewed
+//! certificate at its next link. A node whose certificate has expired logs once that it must
+//! enroll again with a new token.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod enroll;
+pub mod renew;
 
 use std::io;
 use std::sync::Arc;
@@ -75,8 +80,8 @@ use imedge_link::v1::{
     ReadChanges, ReadTraps, TrapBinding, TrapEntry, Traps, answer, call, field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, KINDS, Liveness, Required, SealingKey, TRAPS_KIND,
-    VERSIONS, WAIT_AT_MOST, codec, decode, encode, required_role,
+    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, KINDS, Liveness, RENEWAL_KIND, Required, SealingKey,
+    TRAPS_KIND, VERSIONS, WAIT_AT_MOST, codec, decode, encode, required_role,
 };
 use prost::Message as _;
 use rustls::ClientConfig;
@@ -174,6 +179,8 @@ pub struct HubLinkSettings {
     /// The traps the node keeps, whose trap stream it offers to the hub it follows; none where the
     /// node offers no trap stream.
     pub traps: Option<Arc<dyn TrapStore>>,
+    /// The renewal of the node's certificate over the link; none where the node renews none.
+    pub renewal: Option<Arc<renew::Renewal>>,
 }
 
 impl HubLinkSettings {
@@ -185,7 +192,7 @@ impl HubLinkSettings {
     /// The message kinds beyond the first release that the node names in its hello: the
     /// assignment always, the call and the question for the health where it answers them, and the
     /// read of the trap stream where it keeps traps, also for a hub it does not follow, which
-    /// gets the defined refusal.
+    /// gets the defined refusal, and the renewal where the node renews its certificate.
     fn kinds(&self) -> Vec<u32> {
         KINDS
             .iter()
@@ -193,6 +200,7 @@ impl HubLinkSettings {
             .filter(|kind| match *kind {
                 ASSIGNMENT_KIND => true,
                 TRAPS_KIND => self.traps.is_some(),
+                RENEWAL_KIND => self.renewal.is_some(),
                 _ => self.answering.is_some(),
             })
             .collect()
@@ -229,6 +237,8 @@ pub enum LinkError {
         if *.0 { "follows" } else { "no longer follows" }
     )]
     Following(bool),
+    #[error("the node renewed its certificate of the hub link, and links again with it")]
+    Renewed,
 }
 
 type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
@@ -241,6 +251,8 @@ pub struct Linked {
     sealing: SealingKey,
     /// The roles of the hub's certificate.
     roles: Roles,
+    /// Whether the hub's welcome names the renewal among the kinds it takes.
+    renews: bool,
 }
 
 impl Linked {
@@ -255,6 +267,7 @@ impl Linked {
         let assigned = Assigned {
             sealing: self.sealing,
             roles: self.roles,
+            renews: self.renews,
         };
         keep_alive(self.framed, settings, &assigned).await
     }
@@ -346,6 +359,7 @@ async fn open(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
             version: welcome.version,
             sealing,
             roles: hub.identity.roles,
+            renews: welcome.kinds.contains(&RENEWAL_KIND),
         }),
         Some(Message::Welcome(welcome)) => Err(LinkError::Version(welcome.version)),
         Some(Message::Refusal(refusal)) => Err(LinkError::Refused(refusal.reason)),
@@ -354,10 +368,26 @@ async fn open(settings: &HubLinkSettings) -> Result<Linked, LinkError> {
 }
 
 /// Holds the hub link of `settings` until the task is dropped: opens it, holds it up, and opens
-/// it again `settings.reconnect_after` after it ends or fails, logging why.
-pub async fn keep_linked(settings: HubLinkSettings) {
+/// it again `settings.reconnect_after` after it ends or fails, logging why. Each link presents the
+/// certificate renewed last. Where the certificate has expired, it logs once that the node renews
+/// nothing and must enroll again with a new token.
+pub async fn keep_linked(mut settings: HubLinkSettings) {
     let hub = format!("the hub link to {} at {}", settings.hub, settings.address);
+    let mut told_expired = false;
     loop {
+        if let Some(renewal) = settings.renewal.clone() {
+            if let Some(renewed) = renewal.take_renewed() {
+                settings.client = renewed.client;
+                settings.verified = renewed.verified;
+            }
+            if renewal.expired(std::time::SystemTime::now()) && !told_expired {
+                eprintln!(
+                    "<3>imedge: the certificate of the hub link has expired; the node renews \
+                     nothing and must enroll again with a new token: imedge enroll"
+                );
+                told_expired = true;
+            }
+        }
         match link(&settings).await {
             Ok(linked) => {
                 eprintln!("<5>imedge: {hub} is up, version {}", linked.version());
@@ -370,10 +400,12 @@ pub async fn keep_linked(settings: HubLinkSettings) {
     }
 }
 
-/// What the node needs of a link to take the hub's assignments and calls.
+/// What the node needs of a link to take the hub's assignments and calls, and whether the hub
+/// takes the renewal.
 struct Assigned {
     sealing: SealingKey,
     roles: Roles,
+    renews: bool,
 }
 
 impl Assigned {
@@ -437,6 +469,10 @@ struct Outgoing {
 /// it, and so does `liveness.silence_at_most` without a frame received while the reader listens:
 /// a wait for room in `outbox.first` is not the hub's silence, since the reader reads nothing
 /// then, and the writer's timeout of each send ends a link whose hub takes nothing.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one select over every source of the link, which reads best as one"
+)]
 async fn read<S>(
     mut frames: S,
     settings: &HubLinkSettings,
@@ -459,9 +495,22 @@ where
     let followed = settings.follows();
     let mut switched = std::pin::pin!(following_changes(settings, followed));
     let mut watcher = Watcher::new();
+    let mut renewal = renew::OnLink::new(settings.renewal.as_ref(), assigned.renews);
     loop {
         tokio::select! {
             () = &mut switched => return LinkError::Following(!followed),
+            () = sleep_until(renewal.at.unwrap_or_else(Instant::now)),
+                if renewal.at.is_some() && renewal.running.is_none() =>
+            {
+                renewal.start(outbox.first.clone());
+            },
+            ended = async { renewal.running.as_mut().expect("guarded").await },
+                if renewal.running.is_some() =>
+            {
+                if renewal.ended(ended) {
+                    return LinkError::Renewed;
+                }
+            },
             () = watcher.next() => watcher.compare_again(settings),
             answered = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
                 reading = None;
@@ -536,6 +585,9 @@ where
                                     let _ = calls.send(ready).await;
                                 }
                             });
+                        }
+                        Ok(Some(Message::CertificateRenewed(answer))) if renewal.renews() => {
+                            renewal.answered(answer);
                         }
                         Ok(Some(Message::Refusal(refusal))) => {
                             return LinkError::Refused(refusal.reason);
@@ -2265,10 +2317,12 @@ mod tests {
                 Box::new(Vec::new),
             ))),
             traps: None,
+            renewal: None,
         };
         let assigned = Assigned {
             sealing: SealingKey::generate(),
             roles: Roles::of(&[Role::Peer]),
+            renews: false,
         };
         (settings, assigned)
     }

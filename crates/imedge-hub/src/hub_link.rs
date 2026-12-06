@@ -10,7 +10,8 @@
 //! The same listener serves the enrollment of new nodes (SEC-enrollment-on-hub-link-port): under
 //! the ALPN protocol `imedge-enroll/1` it presents the hub's certificate and the CA certificate
 //! and requests no client certificate; the enrollment checks the one-time tokens of the token
-//! file and has the hub's CA issue the certificate.
+//! file and has the hub's CA issue the certificate. Over the hub link, a linked node renews its
+//! certificate of the hub's CA with the roles of its current one (§9).
 
 use std::sync::Arc;
 
@@ -23,7 +24,7 @@ use imedge_adapter_pki::custody::HubCa;
 use imedge_adapter_pki::enroll::enrollment_server;
 use imedge_adapter_pki::tls::{Presented, TrustDomain, tls13_server_with};
 use imedge_app::distribution::Distribution;
-use imedge_app::enrollment::Enrollment;
+use imedge_app::enrollment::{Enrollment, Renewal};
 use imedge_app::ingest::Ingest;
 use imedge_app::peer::Strict;
 use imedge_app::ports::InventoryRepository;
@@ -66,6 +67,7 @@ pub fn listen(
             .map_err(|e| HubError::HubLink(e.to_string()))?,
         enrollment: Arc::new(enrollment),
     });
+    settings.renewal = Some(Arc::new(Renewal::new(ca.clone())));
     let listener = std::net::TcpListener::bind(&section.listen)
         .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
         .map_err(|e| HubError::HubLink(format!("cannot listen on {}: {e}", section.listen)))?;
@@ -107,5 +109,6 @@ fn settings(ca: &HubCa, presented: Arc<Presented>) -> Result<NodeLinkSettings, S
         stopped_look_every: STOPPED_LOOK_EVERY,
         health_every: HEALTH_EVERY,
         enrollment: None,
+        renewal: None,
     })
 }

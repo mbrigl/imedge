@@ -441,6 +441,25 @@ pub fn fingerprint(der: &[u8]) -> String {
     text
 }
 
+/// The SHA-256 digest of the public key of the certificate `der`, as `SubjectPublicKeyInfo` in
+/// DER: the digest [`requested`] takes of a request's key.
+///
+/// # Errors
+/// When the certificate cannot be decoded.
+pub fn key_digest(der: &[u8]) -> Result<[u8; 32], PkiError> {
+    let read = |e: x509_cert::der::Error| PkiError::Read {
+        what: "a certificate".into(),
+        reason: e.to_string(),
+    };
+    let certificate = Certificate::from_der(der).map_err(read)?;
+    let key = certificate
+        .tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .map_err(read)?;
+    Ok(Sha256::digest(&key).into())
+}
+
 /// When the certificate `der` is valid, and its serial number in hexadecimal.
 ///
 /// # Errors

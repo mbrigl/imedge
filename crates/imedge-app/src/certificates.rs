@@ -34,6 +34,21 @@ pub struct UnidentifiedCertificate {
     pub node: Option<Uuid>,
 }
 
+/// Where a certificate of a node stands among those the CA recorded for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// The certificate the CA recorded last for the node.
+    Latest,
+    /// The certificate the latest one replaced: the latest certificate, a PEM document, and the
+    /// SHA-256 digest of its public key, as [`RequestedKey::key_digest`] has it.
+    Replaced {
+        latest: String,
+        key_digest: [u8; 32],
+    },
+    /// Neither, or the CA recorded none for the node.
+    Other,
+}
+
 /// The hub's CA as the admin socket uses it.
 pub trait HubCertificates: Send + Sync {
     /// Issues the certificate of the node that the request `request_pem` names, with `roles`, and
@@ -57,6 +72,21 @@ pub trait HubCertificates: Send + Sync {
     /// The SHA-256 digest of the CA certificate in DER, the fingerprint an enrollment token
     /// carries (SEC-enrollment-on-hub-link-port §3).
     fn ca_digest(&self) -> [u8; 32];
+
+    /// Where the certificate `certificate_der`, in DER, stands among those the CA recorded for
+    /// `node`: the latest, the one the latest replaced, or another (API-node-renews-over-hub-link
+    /// §3).
+    ///
+    /// # Errors
+    /// When the record cannot be read.
+    fn standing(&self, node: Uuid, certificate_der: &[u8]) -> io::Result<Standing>;
+
+    /// Records `certificate_pem` as the latest certificate of `node`, where it is not, as the CA
+    /// records each it issues: the latest one it replaces becomes the previous one.
+    ///
+    /// # Errors
+    /// When the record cannot be written.
+    fn record_latest(&self, node: Uuid, certificate_pem: &str) -> Result<(), String>;
 
     /// The latest certificate the CA issued for each node.
     ///

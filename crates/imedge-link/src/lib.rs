@@ -53,8 +53,20 @@ pub const HEALTH_KIND: u32 = 11;
 /// the kinds of its hello where it offers its trap stream (API-hub-node-protocol §5, §7).
 pub const TRAPS_KIND: u32 = 13;
 
+/// The number of the message kind of a renewal of the node's certificate in a frame
+/// (API-node-renews-over-hub-link): a node names it in the kinds of its hello where it renews its
+/// certificate over the hub link and takes the answer, and the hub names it in the kinds of its
+/// welcome where it takes the renewal from a node.
+pub const RENEWAL_KIND: u32 = 15;
+
 /// The message kinds beyond those of the first release that an edge node of this build takes.
-pub const KINDS: &[u32] = &[ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND, TRAPS_KIND];
+pub const KINDS: &[u32] = &[
+    ASSIGNMENT_KIND,
+    CALL_KIND,
+    HEALTH_KIND,
+    TRAPS_KIND,
+    RENEWAL_KIND,
+];
 
 /// The certificate role a message requires of its sender (API-hub-node-protocol §9): a peer role,
 /// which every node certificate of the hub link carries, or the control role, which an operation
@@ -68,7 +80,8 @@ pub enum Required {
 /// The role the sender of `message` must hold, which the receiver checks before it handles the
 /// message: the control role for an assignment, which sends credentials, and for a call whose
 /// operation changes a metric store or the node's discovery jobs, or has the node poll a target;
-/// the peer role for every other kind (API-hub-node-protocol §9).
+/// the peer role for every other kind, the renewal of a node's certificate among them
+/// (API-hub-node-protocol §9, SEC-enrollment-on-hub-link-port §9).
 pub fn required_role(message: &v1::frame::Message) -> Required {
     use v1::call::Operation;
     use v1::frame::Message;
@@ -116,7 +129,9 @@ pub fn required_role(message: &v1::frame::Message) -> Required {
         | Message::ReadHealth(_)
         | Message::HealthReport(_)
         | Message::ReadTraps(_)
-        | Message::Traps(_) => Required::Peer,
+        | Message::Traps(_)
+        | Message::RenewCertificate(_)
+        | Message::CertificateRenewed(_) => Required::Peer,
     }
 }
 
@@ -449,8 +464,9 @@ mod tests {
     }
 
     // Each message kind declares its role: what sends a credential or changes a metric store or
-    // the node's jobs requires the control role, every other kind the peer role.
-    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+    // the node's jobs requires the control role, every other kind the peer role, the renewal of a
+    // node's certificate among them.
+    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles, SEC-enrollment-on-hub-link-port
     #[test]
     fn each_message_kind_declares_the_role_it_requires() {
         use v1::call::Operation;
@@ -483,6 +499,8 @@ mod tests {
             Message::Answer(v1::Answer::default()),
             Message::ReadHealth(v1::ReadHealth::default()),
             Message::HealthReport(v1::HealthReport::default()),
+            Message::RenewCertificate(v1::RenewCertificate::default()),
+            Message::CertificateRenewed(v1::CertificateRenewed::default()),
             call(Operation::ReadSeries(v1::ReadSeries::default())),
             call(Operation::RenderGraph(v1::RenderGraph::default())),
             call(Operation::ListDiscoveryJobs(v1::ListDiscoveryJobs {})),

@@ -234,9 +234,7 @@ impl Files {
 
     /// The pending key, beside the key.
     fn pending(&self) -> PathBuf {
-        let mut name = self.key.clone().into_os_string();
-        name.push(".pending");
-        PathBuf::from(name)
+        crate::renewal::pending(&self.key)
     }
 
     /// Refuses files that are those of `[mesh]`, which the enrollment must leave untouched.
@@ -304,7 +302,7 @@ impl Files {
 
 /// Replaces `path` by `content` of mode `mode`: a new file beside it, synced, renamed, and the
 /// directory synced.
-fn durable(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
+pub(crate) fn durable(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     if let Some(dir) = path.parent()
         && !dir.as_os_str().is_empty()
@@ -330,7 +328,7 @@ fn durable(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
 }
 
 /// Syncs the directory of `path`, so that a rename into it is durable.
-fn sync_directory(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_directory(path: &Path) -> std::io::Result<()> {
     match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => std::fs::File::open(dir)?.sync_all(),
         _ => std::fs::File::open(".")?.sync_all(),

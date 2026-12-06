@@ -39,6 +39,14 @@
 //! whether the node is linked. Each message a node sends must be one the hub accepts from a node,
 //! and its certificate must carry the role the message requires; the hub ends the link otherwise.
 //!
+//! Where the hub renews certificates, its welcome names the message kind of the renewal, and over
+//! each link whose node names it too, the hub takes the node's request to renew its certificate
+//! (SEC-enrollment-on-hub-link-port §9, API-node-renews-over-hub-link): the renewal of the
+//! application crate has the hub's CA issue the certificate of the request's new key with the
+//! node UUID and the roles of the certificate the link presents, and the hub answers with it or
+//! with why it refused. It renews at most one certificate per link and runs one renewal of a
+//! link at a time.
+//!
 //! The listener never waits for one peer: each connection runs its handshake and its hello on a
 //! task of its own, within [`HANDSHAKE_TIMEOUT`], at most [`HANDSHAKES_AT_MOST`] at once and at
 //! most [`HANDSHAKES_PER_SOURCE_AT_MOST`] of one source, as the listener of the peer links does.
@@ -63,6 +71,7 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use imedge_app::calls::{Answer, CallError};
 use imedge_app::distribution::{Assignment, Distribution, Withheld};
+use imedge_app::enrollment::{Renewal, Renewed, Unrenewed};
 use imedge_app::hub_link::{NodeHello, Registration, register};
 use imedge_app::ingest::Ingest;
 pub use imedge_app::ingest::STOPPED_LOOK_EVERY;
@@ -76,12 +85,14 @@ use imedge_domain::{
 use imedge_link::enroll::ALPN as ENROLL_ALPN;
 use imedge_link::v1::frame::Message;
 use imedge_link::v1::{
-    Action, AssignedCredential, AssignedTarget, ChangeEntry, Changes, Health, NodeTenant, Ping,
-    Position, ReadChanges, ReadHealth, ReadTraps, Refusal, TrapEntry, Traps, Welcome, field,
+    Action, AssignedCredential, AssignedTarget, CertificateRenewed, ChangeEntry, Changes, Health,
+    NodeTenant, Ping, Position, ReadChanges, ReadHealth, ReadTraps, Refusal, RenewCertificate,
+    TrapEntry, Traps, Welcome, field,
 };
 use imedge_link::{
-    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND, Liveness, Required, TRAPS_KIND,
-    WAIT_AT_MOST, choose_version, codec, decode, encode, is_sealing_key, required_role, seal,
+    ALPN, ANSWER_AT_MOST, ASSIGNMENT_KIND, CALL_KIND, HEALTH_KIND, Liveness, RENEWAL_KIND,
+    Required, TRAPS_KIND, WAIT_AT_MOST, choose_version, codec, decode, encode, is_sealing_key,
+    required_role, seal,
 };
 use rustls::ServerConfig;
 use rustls::server::Acceptor;
@@ -203,6 +214,8 @@ pub struct NodeLinkSettings {
     pub health_every: Duration,
     /// The enrollment of new nodes on the same port; none where the hub serves none.
     pub enrollment: Option<EnrollmentSettings>,
+    /// The renewal of the nodes' certificates over their links; none where the hub renews none.
+    pub renewal: Option<Arc<Renewal>>,
 }
 
 /// Why the hub refused a link before it was up.
@@ -368,6 +381,19 @@ async fn linked(
             .kinds
             .contains(&ASSIGNMENT_KIND)
             .then_some(opened.sealing),
+        renewal: settings
+            .renewal
+            .clone()
+            .filter(|_| opened.kinds.contains(&RENEWAL_KIND))
+            .map(|renewal| {
+                (
+                    renewal,
+                    LinkCertificate {
+                        peer: opened.peer,
+                        der: opened.presented,
+                    },
+                )
+            }),
     };
     let ended = follow(opened.framed, &node, settings, ingest, configuration, link).await;
     links.down(node.uuid, serial);
@@ -395,20 +421,32 @@ pub const ASSIGNMENT_READS_AT_ONCE: usize = 2;
 /// The public half of the sealing key of a hello, where the node takes assignments.
 type Sealing = Option<Vec<u8>>;
 
-/// A link the hub took up: the node, the version and the message kinds its hello named, and the
-/// public half of its sealing key.
+/// A link the hub took up: the node, the version and the message kinds its hello named, the
+/// public half of its sealing key, and the identity of its certificate and the certificate in
+/// DER.
 struct Opened {
     framed: Link,
     node: NodeIdentity,
     version: String,
     kinds: Vec<u32>,
     sealing: Vec<u8>,
+    peer: PeerIdentity,
+    presented: Vec<u8>,
+}
+
+/// The certificate a node presented on its link: its identity, and the certificate in DER, which
+/// a renewal compares with the one the CA issued last for the node.
+#[derive(Clone)]
+struct LinkCertificate {
+    peer: PeerIdentity,
+    der: Vec<u8>,
 }
 
 /// What a link that is up needs beside its frames: [`Links`], where its calls come from, none
 /// where the node takes no calls, whether the node reports its health, the forwarding of its
 /// traps, where it offers its trap stream, and the public half of its sealing key, where the node
-/// takes assignments.
+/// takes assignments, and the renewal with the identity of the link's certificate, where both
+/// the hub and the node renew certificates over the link.
 struct Linked {
     links: Arc<Links>,
     calls: Option<tokio::sync::mpsc::Receiver<Pending>>,
@@ -416,6 +454,7 @@ struct Linked {
     /// The forwarding of traps, where the node offers its trap stream.
     traps: Option<Arc<TrapForwarding>>,
     sealing: Sealing,
+    renewal: Option<(Arc<Renewal>, LinkCertificate)>,
 }
 
 /// A handshake the listener runs: it holds a permit of [`HANDSHAKES_AT_MOST`] and counts toward
@@ -529,10 +568,14 @@ async fn open(
     if connection.alpn_protocol() != Some(ALPN) {
         return Err(Refused::NoAlpn);
     }
-    let peer = connection
+    let presented = connection
         .peer_certificates()
         .and_then(<[_]>::first)
-        .and_then(|der| settings.verified.verified(der))
+        .ok_or(Refused::Unverified)?
+        .to_vec();
+    let peer = settings
+        .verified
+        .verified(&presented)
         .ok_or(Refused::Unverified)?;
     if peer.transitional {
         return Err(Refused::Unverified);
@@ -550,8 +593,14 @@ async fn open(
     let program = hello.program_version.clone();
     match accept_hello(&peer.identity, hello, inventory).await {
         Ok((version, node)) => {
+            // The hub names the kinds it takes beyond the first release
+            // (API-hub-node-protocol §5).
+            let taken = settings.renewal.iter().map(|_| RENEWAL_KIND).collect();
             framed
-                .send(encode(Message::Welcome(Welcome { version })))
+                .send(encode(Message::Welcome(Welcome {
+                    version,
+                    kinds: taken,
+                })))
                 .await
                 .map_err(Refused::Tls)?;
             Ok(Opened {
@@ -560,6 +609,8 @@ async fn open(
                 version: program,
                 kinds,
                 sealing,
+                peer: peer.identity,
+                presented,
             })
         }
         Err(reason) => {
@@ -692,6 +743,7 @@ async fn follow(
 /// The work of [`follow`], whose every end is an error.
 #[allow(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "one select over every source of the link, which reads best as one"
 )]
 async fn following(
@@ -704,6 +756,11 @@ async fn following(
 ) -> Result<std::convert::Infallible, Ended> {
     let liveness = settings.liveness;
     let sealing = link.sealing.take();
+    let mut renewal = LinkRenewal {
+        renewal: link.renewal.take(),
+        running: None,
+        renewed: false,
+    };
     // The assignment sent last, its generation, and the one the link makes.
     let mut sent_last: Option<Assignment> = None;
     let mut generation = imedge_app::clock::now_ms();
@@ -813,6 +870,10 @@ async fn following(
                                 assigning = assign(sent_last.clone(), generation.wrapping_add(1));
                             }
                         }
+                        Ok(Some(Message::RenewCertificate(request))) => {
+                            let refused = renewal.take(request, received)?;
+                            sent = send_some(&mut framed, liveness, refused, sent).await?;
+                        }
                         Ok(Some(other)) => return Err(Ended::Unexpected(format!("{other:?}"))),
                         Err(e) => return Err(Ended::Broken(io::Error::new(io::ErrorKind::InvalidData, e))),
                     }
@@ -883,6 +944,12 @@ async fn following(
                     sent_last = Some(assignment);
                 }
             },
+            done = async { renewal.running.as_mut().expect("guarded").await },
+                if renewal.running.is_some() =>
+            {
+                let answer = renewal.finished(node, done);
+                sent = send_some(&mut framed, liveness, answer, sent).await?;
+            },
             () = sleep_until(answer_due.unwrap_or(now)), if answer_due.is_some() => {
                 return Err(Ended::NoAnswer(READ_DEADLINE));
             },
@@ -931,8 +998,10 @@ impl Pace {
 }
 
 /// Whether the hub accepts `message` from a node after its hello: pings, stream answers,
-/// acknowledgements, answers, and health reports (API-hub-node-protocol §9). Each requires the
-/// peer role, which the hello's check covers; a test holds them to `required_role`.
+/// acknowledgements, answers, health reports (API-hub-node-protocol §9), and the request to renew
+/// the node's certificate (API-node-renews-over-hub-link). Each requires the peer role, which the
+/// hello's check covers, and which the renewal checks again; a test holds them to
+/// `required_role`.
 fn from_node(message: &Message) -> bool {
     match message {
         Message::Ping(_)
@@ -940,7 +1009,8 @@ fn from_node(message: &Message) -> bool {
         | Message::Traps(_)
         | Message::AssignmentTaken(_)
         | Message::Answer(_)
-        | Message::HealthReport(_) => true,
+        | Message::HealthReport(_)
+        | Message::RenewCertificate(_) => true,
         Message::Hello(_)
         | Message::Welcome(_)
         | Message::Refusal(_)
@@ -948,8 +1018,186 @@ fn from_node(message: &Message) -> bool {
         | Message::Assignment(_)
         | Message::Call(_)
         | Message::ReadHealth(_)
-        | Message::ReadTraps(_) => false,
+        | Message::ReadTraps(_)
+        | Message::CertificateRenewed(_) => false,
     }
+}
+
+/// A renewal that runs: the id of its request, when the request's deadline passes, and the
+/// renewed certificate or the refusal, none where the deadline passed before the CA issued.
+type Renewing = std::pin::Pin<Box<dyn Future<Output = RenewalDone> + Send>>;
+
+/// The end of a renewal: the id of its request, when its deadline passes, and its result, none
+/// where the deadline passed before the CA issued.
+type RenewalDone = (u64, Instant, Option<Result<Renewed, Unrenewed>>);
+
+/// The renewal of one link: the use case with the identity of the link's certificate, where both
+/// sides renew over the link, the renewal that runs, and whether the hub renewed the link's
+/// certificate.
+struct LinkRenewal {
+    renewal: Option<(Arc<Renewal>, LinkCertificate)>,
+    running: Option<Renewing>,
+    renewed: bool,
+}
+
+impl LinkRenewal {
+    /// Takes the node's request `request`, which arrived at `arrived`: starts its renewal, one
+    /// that issues nothing where the hub renewed the link's certificate already, or returns the
+    /// refusal to send where a renewal of the link runs; drops a request whose deadline passed,
+    /// which the CA does not issue (API-hub-node-protocol §4).
+    ///
+    /// # Errors
+    /// Where the hub or the node renews no certificate over the link, which ends it.
+    fn take(
+        &mut self,
+        request: RenewCertificate,
+        arrived: Instant,
+    ) -> Result<Option<Message>, Ended> {
+        let Some((renewal, presented)) = self.renewal.clone() else {
+            return Err(Ended::Unexpected(format!("{request:?}")));
+        };
+        let due = arrived + Duration::from_millis(u64::from(request.deadline_ms));
+        if Instant::now() >= due {
+            dropped(&presented.peer, request.id);
+            return Ok(None);
+        }
+        if self.running.is_some() {
+            return Ok(Some(renewed_answer(
+                request.id,
+                Err(("a renewal of this link runs already".to_owned(), false)),
+            )));
+        }
+        self.running = Some(renew(renewal, presented, request, due, !self.renewed));
+        Ok(None)
+    }
+
+    /// The renewal that ran for `node` ended with `done`: logs it, and returns the answer to
+    /// send, none where the request's deadline passed. A certificate whose answer the hub sends,
+    /// issued afresh or sent again, counts as the link's renewal: a later request on the link
+    /// then issues nothing, and receives the refusal until the next link, not for good.
+    fn finished(&mut self, node: &NodeIdentity, (id, due, result): RenewalDone) -> Option<Message> {
+        self.running = None;
+        let Some(result) = result else {
+            eprintln!(
+                "<4>imedge-hub: dropped the renewal {id} of the node {} ({}) before the CA \
+                 issued: its deadline passed",
+                node.name, node.uuid
+            );
+            return None;
+        };
+        let answered = result.is_ok();
+        let result = logged_renewal(node, result);
+        if Instant::now() > due {
+            eprintln!(
+                "<4>imedge-hub: dropped the answer to the renewal {id} of the node {} ({}): its \
+                 deadline passed",
+                node.name, node.uuid
+            );
+            return None;
+        }
+        self.renewed |= answered;
+        Some(renewed_answer(id, result))
+    }
+}
+
+/// Renews the certificate `presented` of the link with `request`, whose deadline passes at
+/// `due`, on a blocking thread of its own, since the CA writes its record; issues afresh only
+/// where `fresh`, and nothing where the deadline passed before the thread ran.
+fn renew(
+    renewal: Arc<Renewal>,
+    presented: LinkCertificate,
+    request: RenewCertificate,
+    due: Instant,
+    fresh: bool,
+) -> Renewing {
+    let id = request.id;
+    Box::pin(async move {
+        let result = tokio::task::spawn_blocking(move || {
+            (Instant::now() < due).then(|| {
+                let (peer, der, asked) = (
+                    &presented.peer,
+                    &presented.der,
+                    &request.certificate_request,
+                );
+                if fresh {
+                    renewal.renew(peer, der, asked)
+                } else {
+                    renewal.renew_again(peer, der, asked)
+                }
+            })
+        })
+        .await
+        .unwrap_or_else(|e| Some(Err(Unrenewed::Failed(format!("the renewal failed: {e}")))));
+        (id, due, result)
+    })
+}
+
+/// Logs that the hub dropped the renewal `id` of the node of `peer`, whose deadline passed before
+/// it arrived.
+fn dropped(peer: &PeerIdentity, id: u64) {
+    eprintln!(
+        "<4>imedge-hub: dropped the renewal {id} of the node {}: its deadline passed before the \
+         CA issued",
+        peer.node
+    );
+}
+
+/// Logs the renewal `result` of the certificate of `node`, and returns the certificate, or why
+/// the hub refused and whether for good.
+fn logged_renewal(
+    node: &NodeIdentity,
+    result: Result<Renewed, Unrenewed>,
+) -> Result<String, (String, bool)> {
+    match result {
+        Ok(Renewed {
+            certificate,
+            again: false,
+        }) => {
+            eprintln!(
+                "<5>imedge-hub: renewed the certificate of the node {} ({}) for a new key, with \
+                 the roles of its certificate",
+                node.name, node.uuid
+            );
+            Ok(certificate)
+        }
+        Ok(Renewed {
+            certificate,
+            again: true,
+        }) => {
+            eprintln!(
+                "<5>imedge-hub: sent the node {} ({}) again the certificate it renewed last for \
+                 the same key, whose answer the node did not keep; issued nothing",
+                node.name, node.uuid
+            );
+            Ok(certificate)
+        }
+        Err(refusal) => {
+            let (why, enroll_again) = match refusal {
+                Unrenewed::Request(why) | Unrenewed::Failed(why) => (why, false),
+                Unrenewed::EnrollAgain(why) => (why, true),
+            };
+            eprintln!(
+                "<4>imedge-hub: refused to renew the certificate of the node {} ({}): {why}",
+                node.name, node.uuid
+            );
+            Err((why, enroll_again))
+        }
+    }
+}
+
+/// The answer to the renewal `id`: the renewed certificate, or why the hub refused and whether
+/// for good.
+fn renewed_answer(id: u64, result: Result<String, (String, bool)>) -> Message {
+    let (certificate, refused, enroll_again) = match result {
+        Ok(certificate) => (certificate, String::new(), false),
+        Err((why, enroll_again)) => (String::new(), why, enroll_again),
+    };
+    Message::CertificateRenewed(CertificateRenewed {
+        id,
+        certificate,
+        refused,
+        enroll_again,
+    })
 }
 
 /// Where the answer to a call goes.
@@ -1273,6 +1521,20 @@ async fn send_within(
         Ok(Ok(())) => Ok(Instant::now()),
         Ok(Err(e)) => Err(Ended::Broken(e)),
         Err(_) => Err(Ended::Silent(liveness.silence_at_most)),
+    }
+}
+
+/// Sends `message` where there is one, as [`send_within`] does; returns when the link sent its
+/// last frame, `sent` where it sent none.
+async fn send_some(
+    framed: &mut Link,
+    liveness: Liveness,
+    message: Option<Message>,
+    sent: Instant,
+) -> Result<Instant, Ended> {
+    match message {
+        Some(message) => send_within(framed, liveness, message).await,
+        None => Ok(sent),
     }
 }
 
@@ -1602,7 +1864,7 @@ mod tests {
     // number of the frame's message that decodes to a kind, so a kind added to the protocol is
     // among them without a change of this test. The match below fails to build when a kind is
     // added, and `from_node`'s match too.
-    // Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes
+    // Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes, API-node-renews-over-hub-link
     #[test]
     fn every_kind_the_hub_accepts_from_a_node_requires_the_peer_role() {
         // A frame whose field `number` holds an empty message, as protobuf encodes it: the key,
@@ -1621,8 +1883,8 @@ mod tests {
         let every: Vec<Message> = (1..=2047)
             .filter_map(|number| decode(&frame(number)).unwrap())
             .collect();
-        // The fourteen kinds of this build at least, one per field number.
-        assert!(every.len() >= 14, "{every:?}");
+        // The sixteen kinds of this build at least, one per field number.
+        assert!(every.len() >= 16, "{every:?}");
         let mut accepted = 0;
         for message in every {
             match &message {
@@ -1639,7 +1901,9 @@ mod tests {
                 | Message::ReadHealth(_)
                 | Message::HealthReport(_)
                 | Message::ReadTraps(_)
-                | Message::Traps(_) => {}
+                | Message::Traps(_)
+                | Message::RenewCertificate(_)
+                | Message::CertificateRenewed(_) => {}
             }
             if from_node(&message) {
                 accepted += 1;
@@ -1649,7 +1913,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(accepted, 6);
+        assert_eq!(accepted, 7);
     }
 
     // The withheld objects are logged when they change, not on each recomputation of the

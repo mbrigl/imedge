@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use imedge_app::certificates::{
-    CA_FINGERPRINT_FILE, HubCertificates, IssuedCertificate, RequestedKey, UnidentifiedCertificate,
+    CA_FINGERPRINT_FILE, HubCertificates, IssuedCertificate, RequestedKey, Standing,
+    UnidentifiedCertificate,
 };
 use imedge_app::peer::{Role, Roles};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -316,6 +317,16 @@ impl HubCa {
 
     /// Writes `issued` as the latest certificate of its node.
     fn record(&self, issued: &Issued) -> Result<(), CustodyError> {
+        self.record_pem(issued.node, &issued.certificate)
+    }
+
+    /// Writes `certificate` as the latest certificate of `node`, and the latest one it replaces,
+    /// where it is another, as the previous one (API-node-renews-over-hub-link §3). It holds an
+    /// exclusive lock of the directory of the record from the read to the last write, so that
+    /// the writers of the hub, its enrollment, its renewals, its own certificate, and the verb
+    /// `ca-sign` of its admin socket, record one after the other, and a reader that holds the
+    /// shared lock reads the latest and the previous certificate of one record.
+    fn record_pem(&self, node: Uuid, certificate: &str) -> Result<(), CustodyError> {
         let directory = self.state.join(ISSUED_DIRECTORY);
         match DirBuilder::new()
             .mode(KEY_DIRECTORY_MODE)
@@ -329,13 +340,38 @@ impl HubCa {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(named(&directory, &e)),
         }
-        replace(
-            &directory.join(format!("{}.pem", issued.node)),
-            issued.certificate.as_bytes(),
-            self.owner,
-        )
+        let locked = File::open(&directory).map_err(|e| named(&directory, &e))?;
+        locked.lock().map_err(|e| named(&directory, &e))?;
+        let latest = directory.join(format!("{node}.pem"));
+        match std::fs::read(&latest) {
+            Ok(replaced) if replaced == certificate.as_bytes() => return Ok(()),
+            Ok(replaced) => replace(
+                &directory.join(format!("{node}{PREVIOUS_SUFFIX}")),
+                &replaced,
+                self.owner,
+            )?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(named(&latest, &e)),
+        }
+        replace(&latest, certificate.as_bytes(), self.owner)
+    }
+
+    /// The first certificate of the file `path` in DER, none where the file does not exist.
+    fn recorded(path: &Path) -> io::Result<Option<Vec<u8>>> {
+        let pem = match std::fs::read(path) {
+            Ok(pem) => pem,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let found = certificates(&pem, &path.display().to_string())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        Ok(found.first().map(|der| der.to_vec()))
     }
 }
+
+/// The ending of the file of `issued/` that holds the certificate the latest one of a node
+/// replaced, `<uuid>.previous.pem`.
+pub const PREVIOUS_SUFFIX: &str = ".previous.pem";
 
 impl HubCertificates for HubCa {
     fn requested(&self, request_pem: &str) -> Result<RequestedKey, String> {
@@ -382,6 +418,40 @@ impl HubCertificates for HubCa {
             });
         }
         Ok(issued)
+    }
+
+    fn standing(&self, node: Uuid, certificate_der: &[u8]) -> io::Result<Standing> {
+        let directory = self.state.join(ISSUED_DIRECTORY);
+        let _locked = match File::open(&directory) {
+            Ok(locked) => {
+                locked.lock_shared()?;
+                locked
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Standing::Other),
+            Err(e) => return Err(e),
+        };
+        let latest_path = directory.join(format!("{node}.pem"));
+        let Some(latest) = Self::recorded(&latest_path)? else {
+            return Ok(Standing::Other);
+        };
+        if latest == certificate_der {
+            return Ok(Standing::Latest);
+        }
+        let previous = Self::recorded(&directory.join(format!("{node}{PREVIOUS_SUFFIX}")))?;
+        if previous.as_deref() != Some(certificate_der) {
+            return Ok(Standing::Other);
+        }
+        let key_digest = crate::ca::key_digest(&latest)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        Ok(Standing::Replaced {
+            latest: std::fs::read_to_string(&latest_path)?,
+            key_digest,
+        })
+    }
+
+    fn record_latest(&self, node: Uuid, certificate_pem: &str) -> Result<(), String> {
+        self.record_pem(node, certificate_pem)
+            .map_err(|e| e.to_string())
     }
 
     fn unidentified(&self) -> io::Result<Vec<UnidentifiedCertificate>> {
@@ -864,9 +934,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(&state);
     }
 
-    // The CA records the latest certificate of each node it issues, and the overview's reader
-    // finds the certificates without UUID or roles among those of a directory.
-    // Verifies: SEC-hub-ca-one-online-key
+    // The review of ticket 27 of the hub: the CA records a certificate only while it holds the
+    // lock of the record's directory, which another writer of the hub, such as the verb
+    // `ca-sign` of the admin socket, holds while it records; and it reads the standing of a
+    // certificate only under the shared lock, so that it reads one record.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn a_record_waits_for_the_lock_of_another_writer() {
+        let der = |pem: &str| certificates(pem.as_bytes(), "").unwrap()[0].to_vec();
+        let state = state("locked");
+        let (ca, _) = HubCa::open(&state).unwrap();
+        let edge = Uuid::from_u128(0xe1);
+        let first = ca
+            .authority()
+            .issue_with_new_key(
+                edge,
+                Roles::of(&[Role::Peer]),
+                Window::from_now(NODE_VALIDITY),
+            )
+            .unwrap();
+        ca.record_latest(edge, &first.certificate).unwrap();
+        let directory = state.join(ISSUED_DIRECTORY);
+        let other_writer = File::open(&directory).unwrap();
+        other_writer.lock().unwrap();
+        let second = ca
+            .authority()
+            .issue_with_new_key(
+                edge,
+                Roles::of(&[Role::Peer]),
+                Window::from_now(NODE_VALIDITY),
+            )
+            .unwrap();
+        let latest = directory.join(format!("{edge}.pem"));
+        std::thread::scope(|scope| {
+            let recording = scope.spawn(|| ca.record_latest(edge, &second.certificate));
+            let reading = scope.spawn(|| ca.standing(edge, &der(&first.certificate)));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            // What the threads did while the lock was held, asserted once it is let go, so that
+            // a failure does not leave a thread waiting for it.
+            let held = std::fs::read_to_string(&latest).unwrap();
+            let read_while_held = reading.is_finished();
+            other_writer.unlock().unwrap();
+            recording.join().unwrap().unwrap();
+            let standing = reading.join().unwrap().unwrap();
+            assert_eq!(
+                held, first.certificate,
+                "nothing recorded while another writer holds the lock"
+            );
+            assert!(
+                !read_while_held,
+                "the standing waits for the writer, and reads one record"
+            );
+            assert_ne!(standing, Standing::Other);
+        });
+        assert_eq!(
+            std::fs::read_to_string(&latest).unwrap(),
+            second.certificate
+        );
+        std::fs::remove_dir_all(&state).unwrap();
+    }
+
+    // The CA records the latest certificate of each node it issues, tells whether a certificate
+    // is the one it recorded last for a node, and the overview's reader finds the certificates
+    // without UUID or roles among those of a directory.
+    // Verifies: SEC-hub-ca-one-online-key, API-node-renews-over-hub-link
     #[test]
     fn issued_certificates_are_recorded_and_unidentified_ones_found() {
         let state = state("issued");
@@ -888,6 +1019,40 @@ mod tests {
         assert_eq!(issued.len(), 1);
         assert_eq!(issued[0].node, edge);
         assert_eq!(issued[0].serial.len(), 34, "{}", issued[0].serial);
+        let der = |pem: &str| certificates(pem.as_bytes(), "").unwrap()[0].to_vec();
+        assert_eq!(ca.standing(edge, &der(&pem)).unwrap(), Standing::Latest);
+        assert_eq!(
+            ca.standing(edge, &der(&roleless.certificate)).unwrap(),
+            Standing::Other
+        );
+        assert_eq!(
+            ca.standing(Uuid::from_u128(0xe2), &der(&pem)).unwrap(),
+            Standing::Other
+        );
+        // A renewal's certificate replaces it: the replaced one stands beside the latest, with the
+        // digest of the latest one's key, the digest a request of that key carries.
+        let key = new_key().unwrap();
+        let request = certificate_request(&key, edge).unwrap();
+        let renewed = HubCertificates::issue(&ca, &request, Roles::of(&[Role::Peer])).unwrap();
+        assert_eq!(
+            ca.standing(edge, &der(&pem)).unwrap(),
+            Standing::Replaced {
+                latest: renewed.clone(),
+                key_digest: crate::ca::requested(&request).unwrap().key_digest,
+            }
+        );
+        assert_eq!(ca.standing(edge, &der(&renewed)).unwrap(), Standing::Latest);
+        ca.record_latest(edge, &pem).unwrap();
+        assert_eq!(ca.standing(edge, &der(&pem)).unwrap(), Standing::Latest);
+        assert!(matches!(
+            ca.standing(edge, &der(&renewed)).unwrap(),
+            Standing::Replaced { .. }
+        ));
+        assert_eq!(
+            ca.issued().unwrap().len(),
+            1,
+            "the previous one is no node's latest"
+        );
         assert_eq!(
             ca.unidentified().unwrap(),
             [

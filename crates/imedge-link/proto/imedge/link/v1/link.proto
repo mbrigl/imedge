@@ -25,6 +25,8 @@ message Frame {
     HealthReport health_report = 12;
     ReadTraps read_traps = 13;
     Traps traps = 14;
+    RenewCertificate renew_certificate = 15;
+    CertificateRenewed certificate_renewed = 16;
   }
 }
 
@@ -49,6 +51,10 @@ message Hello {
 // The hub's answer to a hello it accepts: the major version both sides speak from now on.
 message Welcome {
   uint32 version = 1;
+  // The numbers of the message kinds of `Frame` beyond those of the first release that the hub
+  // takes from the node, such as 15 for the renewal of the node's certificate; the node sends no
+  // other kind of them (API-hub-node-protocol §5).
+  repeated uint32 kinds = 2;
 }
 
 // The hub's answer to a hello it refuses; the hub ends the link after it.
@@ -816,4 +822,32 @@ message TrapBinding {
   // The type of the value, such as `integer` or `octet-string`.
   string type = 2;
   string value = 3;
+}
+
+// The node's request to renew its certificate of the hub's CA over the hub link, once two thirds
+// of its validity have passed (SEC-enrollment-on-hub-link-port §9, API-node-renews-over-hub-link).
+// The node sends it only where the hub's welcome names its kind, 15, and the hub answers it with
+// `CertificateRenewed` only where the node's hello names it.
+message RenewCertificate {
+  // The request's id, which the answer carries.
+  uint64 id = 1;
+  // How long the node waits for the answer, in milliseconds from its arrival at the hub; the hub
+  // drops a request past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  // A PKCS #10 request, as a PEM document, of a new P-256 key with the node UUID of the link.
+  string certificate_request = 3;
+}
+
+// The hub's answer to a renewal: the certificate its CA issued with the roles of the link's
+// certificate, or why it issued none.
+message CertificateRenewed {
+  // The id of the request it answers.
+  uint64 id = 1;
+  // The renewed certificate, a PEM document; empty where the hub refused.
+  string certificate = 2;
+  // Why the hub issued no certificate; empty where it issued one.
+  string refused = 3;
+  // Whether the hub refused for good: it renews no certificate of the link's certificate, and the
+  // node must enroll again with a new token.
+  bool enroll_again = 4;
 }

@@ -202,6 +202,22 @@ pub fn verify_issued(
     certificate: &CertificateDer<'_>,
     ca: &CertificateDer<'_>,
 ) -> Result<(), PkiError> {
+    verify_issued_at(provider, certificate, ca, std::time::SystemTime::now())
+}
+
+/// Whether the CA certificate `ca` issued the certificate `certificate`, both in DER, and it is
+/// valid at `at` for TLS.
+///
+/// # Errors
+/// When either cannot be read, or the chain does not verify; the error says why.
+pub fn verify_issued_at(
+    provider: &CryptoProvider,
+    certificate: &CertificateDer<'_>,
+    ca: &CertificateDer<'_>,
+    at: std::time::SystemTime,
+) -> Result<(), PkiError> {
+    let at =
+        UnixTime::since_unix_epoch(at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default());
     let tls = |e: &dyn std::fmt::Display| PkiError::Tls(e.to_string());
     let mut roots = RootCertStore::empty();
     roots.add(ca.clone().into_owned()).map_err(|e| tls(&e))?;
@@ -210,7 +226,7 @@ pub fn verify_issued(
         &parsed,
         &roots,
         &[],
-        UnixTime::now(),
+        at,
         provider.signature_verification_algorithms.all,
     )
     .map_err(|e| tls(&e))

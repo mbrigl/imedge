@@ -53,6 +53,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Enrollment token** — The one-time token an operator issues at the hub for one enrollment:
   it names the tenant, the roles, and optionally the node, expires, carries the fingerprint of
   the hub's CA, and works once. Not an API token.
+- **Renewal** — The issue of a node certificate of the hub's CA for a new key over the node's hub
+  link, once two thirds of the current one's validity have passed; it keeps the node UUID and the
+  roles.
 - **Management port** — The one abstract interface through which anything outside a node uses
   it.
   _Avoid:_ node API.

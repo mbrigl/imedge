@@ -390,6 +390,7 @@ pub fn streaming(
         following: Arc::new(Following::new(None)),
         answering: None,
         traps: None,
+        renewal: None,
     }
 }
 

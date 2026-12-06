@@ -709,6 +709,10 @@ golden path and the test pattern an agent copies from are named here.
   `TokenText`, the token as an operator copies it,
   `imedge-enroll-1.<id>.<secret>.<CA fingerprint>.<hub UUID>` in hex. The request's `Debug` and
   the token's hide the secret; `contract/enroll-v1/` holds its descriptor set and golden frames.
+  The renewal of a node certificate over the hub link
+  ([API-node-renews-over-hub-link](adr/API-node-renews-over-hub-link.md)) is the kind 15,
+  `RenewCertificate`, with its answer `CertificateRenewed`, the kind 16 (`RENEWAL_KIND`); the
+  node names it in its hello, and the hub in the `kinds` of its welcome, the kinds it takes.
 - **`imedge-adapter-hub-link`** — the edge node's side of the hub link: it connects to the
   configured hub, runs TLS 1.3 with the ALPN protocol, refuses a hub whose certificate does not
   carry the configured UUID, sends the hello with a new sealing key, waits for the welcome, and
@@ -741,7 +745,20 @@ golden path and the test pattern an agent copies from are named here.
   `assignments` says, gets the refusal `NOT_FOLLOWED` and none of its traps; the node acknowledges
   nothing, and keeps each trap to its bounds. The composition always gives the node's traps.
   `enroll.rs` sends one enrollment request to the hub's address under `imedge-enroll/1`, within
-  15 seconds, and returns the certificate or the hub's refusal.
+  15 seconds, and returns the certificate or the hub's refusal. `renew.rs` renews the node's
+  certificate over the link where `HubLinkSettings::renewal` holds the composition's `Renewing`
+  and the hub's welcome names the renewal: once two thirds of the certificate's validity have
+  passed, it asks `Renewing` for a request of a new key, sends it, waits 30 seconds at most for
+  the answer, and hands the certificate to `Renewing::keep`, which returns the TLS of the next
+  link; the reader then ends the current link once (`LinkError::Renewed`), and `keep_linked`
+  takes the new TLS up before it links again. A failed
+  renewal is tried again after `RENEWAL_RETRY` (15 minutes) on the same link, or on the next
+  link, with a request of the same key, for which a hub that issued already sends the same
+  certificate again on either; an answer whose `enroll_again` is set ends the renewal for good,
+  and the node logs once that it must enroll again. Where the certificate has expired, the node
+  renews nothing and logs once that it must enroll again.
+  Where the renewal is due and the welcome does not name it, the node warns once per link that
+  its certificate expires unrenewed.
 - **`imedge-adapter-node-link`** — the hub's side of the hub link: it accepts links, each on a
   task of its own, at most `HANDSHAKES_AT_MOST` (256) handshakes at once, eight of one address
   or IPv6 /64, and each within `HANDSHAKE_TIMEOUT` (10 seconds), so that a peer that stalls holds
@@ -758,6 +775,15 @@ golden path and the test pattern an agent copies from are named here.
   those refused unread are logged once a minute at most, with their count. The hub link requires
   a verified identity, reads the hello, and registers the node through
   `hub_link::register` of the application crate before it answers with a welcome or a refusal.
+  Where `NodeLinkSettings::renewal` holds the use case `Renewal`, the welcome names the renewal,
+  and over a link whose hello names it too the hub takes the node's `RenewCertificate`: it renews
+  on a blocking thread with the identity of the link's certificate and the certificate itself,
+  one renewal of a link at a time, answers with `CertificateRenewed`, and logs it, or a refusal
+  for good with `enroll_again` set. It drops a request whose deadline passed before the CA
+  issued. A certificate whose answer the hub sent, issued afresh or again, counts as the link's
+  renewal. After it, the link runs `Renewal::renew_again`, which issues nothing: it sends
+  the latest certificate again for the replaced one's request of the latest one's key, and
+  refuses anything else until the next link, not for good.
   The registration refuses a hello for another node than the certificate, skips a name with `/`,
   refuses a name that is not ASCII of 1 to 255 bytes, as the PHP hub keeps it, keeps a known
   UUID as it is, and refuses a name another node holds, compared without regard to case, naming
@@ -999,7 +1025,15 @@ golden path and the test pattern an agent copies from are named here.
   CA certificate and the certificate, each synced and renamed. Where the configuration has no
   `[hub-link]`, it then adds the section with the hub's UUID, and keeps the file as it was where
   it does not load. It renames the pending key into the key's place last, so a rerun finishes a
-  run stopped at any point. The
+  run stopped at any point. `renewal.rs` is the composition's `Renewing` of the renewal over the
+  hub link, over the files of `[hub-link]`: it makes the new key and writes it as the pending key
+  before its first request, asks with that key until a renewal keeps a certificate of it, also
+  after a restart, keeps a renewed certificate only where the CA of `[hub-link]` issued it for
+  the node's UUID, the new key, and the current roles, valid now within the CA's `CLOCK_SKEW` and
+  outlasting the current one, and writes the certificate and the key in the enrollment's
+  order. `hub_link.rs` first takes up a pending key
+  that holds the certificate's key where the key does not (`finish_pending`), as a renewal
+  stopped between its last two writes leaves it. The
   command `rpc`, as the PHP node's, calls a method of the running node, or through it of another
   node, over the local socket, or over one `--socket` names without reading the configuration.
   The composition root builds the node's `NodeInfo` once and hands it
@@ -1402,7 +1436,8 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-hub backup <directory>` writes `inventory.db` there
   through the running hub's admin socket, or, where no hub answers, from the database under the
   hub's lock, and the
-  token file `api-tokens` and the record `ca.fingerprint` of the CA beside it, never a key, and
+  token file `api-tokens` and the record `ca.fingerprint` of the CA beside it, and the CA's record
+  `issued/` of the latest certificate of each node and the one it replaced, never a key, and
   prints the key id the copy's credentials need; `ca.rs` opens or creates the hub's CA before any
   listener, logs its fingerprint, issues or keeps the hub's own node certificate, and renews it on
   a thread of its own once two thirds of its validity have passed; the overview reads the
@@ -1532,14 +1567,25 @@ golden path and the test pattern an agent copies from are named here.
   serves `imedge-adapter-node-link` on a runtime of its own, presenting the hub's own node
   certificate and trusting the hub's CA alone, under the strict identity policy; the section names
   no file and takes no transition mode. On the same listener it serves the enrollment with the
-  hub's CA and the token file through the use case `Enrollment` of the application crate, which
+  hub's CA and the token file through the use case `Enrollment` of the application crate, and
+  the renewal over the hub link through the use case `Renewal`, which issues the request's key
+  with the node UUID and the roles of the link's certificate and refuses another UUID or a
+  certificate without the role peer. It renews only the certificate the CA recorded last for the
+  node; the one the latest replaced, with a request of the latest one's key, receives the latest
+  certificate again, and any other is refused, for good on a link that has not renewed
+  (`HubCertificates::standing`, the files `issued/<uuid>.pem` and `issued/<uuid>.previous.pem`,
+  which `HubCa` writes under an exclusive lock of `issued/`, so that the hub's writers, the verb
+  `ca-sign` of the admin socket among them, record one after the other; `standing` and the
+  backup read under the shared lock). A repeat of an enrollment records the
+  node's certificate as its latest again (`HubCertificates::record_latest`). `Enrollment`
   serializes the enrollments, so that a token is used once, and checks the token, the request,
   and the node: a token naming a node fits that node alone, a known node enrolls only with a
   token naming it, and the tenant and the name must fit the inventory; a used token serves a
   repeat of its key and node alone. The token is checked before the request is read. A thread
   deletes the expired rows of the token file each minute. `tests/enrollment.rs` runs the hub as a
   process against nodes of the test, and against the edge's program `imedge`, which it finds
-  beside its own. It starts the `Ingest` of the change streams
+  beside its own; `tests/renewal.rs` runs the renewal so against `imedge` and peers of the test.
+  It starts the `Ingest` of the change streams
   over the
   store, and the `TrapForwarding` of the trap streams over the store, which sends the traps to the
   Icinga API where `[icinga.api]` is set (`icinga::trap_events`) and only keeps them without it;

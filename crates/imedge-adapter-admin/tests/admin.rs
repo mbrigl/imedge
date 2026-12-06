@@ -534,6 +534,16 @@ impl imedge_app::certificates::HubCertificates for Signs {
     fn issued(&self) -> std::io::Result<Vec<imedge_app::certificates::IssuedCertificate>> {
         Ok(Vec::new())
     }
+    fn standing(
+        &self,
+        _node: uuid::Uuid,
+        _certificate_der: &[u8],
+    ) -> std::io::Result<imedge_app::certificates::Standing> {
+        Ok(imedge_app::certificates::Standing::Other)
+    }
+    fn record_latest(&self, _node: uuid::Uuid, _certificate_pem: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn unidentified(
         &self,
     ) -> std::io::Result<Vec<imedge_app::certificates::UnidentifiedCertificate>> {

@@ -134,10 +134,21 @@ impl EdgeNode {
     /// Starts the edge node as [`EdgeNode::start`] does, with the sections `more` added to its
     /// configuration, in which `DIR` stands for its directory.
     pub fn start_with(hub: &Hub, node: Uuid, name: &str, more: &str) -> EdgeNode {
+        Self::start_issued(hub, node, name, &peer(&hub.ca, node), more)
+    }
+
+    /// Starts the edge node as [`EdgeNode::start_with`] does, with the certificate `issued` of the
+    /// hub's CA.
+    pub fn start_issued(
+        hub: &Hub,
+        node: Uuid,
+        name: &str,
+        issued: &super::Issued,
+        more: &str,
+    ) -> EdgeNode {
         use std::os::unix::fs::PermissionsExt;
         let dir = hub.dir.join(name);
         std::fs::create_dir_all(&dir).unwrap();
-        let issued = peer(&hub.ca, node);
         let files = [
             ("hub-ca.pem", hub.ca.certificate().to_owned()),
             ("hub-node.pem", issued.certificate.clone()),

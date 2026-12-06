@@ -698,6 +698,7 @@ impl Edge {
                 following: Arc::new(imedge_app::hub_stream::Following::new(None)),
                 answering: None,
                 traps: None,
+                renewal: None,
             };
             let edge = tokio::spawn(keep_linked(settings));
             let (tcp, _) = listener.accept().await.unwrap();
@@ -713,6 +714,7 @@ impl Edge {
             ));
             link.send(imedge_link::encode(Message::Welcome(Welcome {
                 version: 1,
+                kinds: Vec::new(),
             })))
             .await
             .unwrap();
