@@ -75,8 +75,17 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
    the resulting RRD files shall hold the same values.
 4. **G-4** — When a Rust hub takes over from a PHP hub, by importing its MySQL database into SQLite
    or by running on that MySQL database, and both hubs then ingest the same change streams, the
-   central database of the Rust hub shall hold the same inventory records, targets, and tenants as
-   the one of the PHP hub.
+   Rust hub shall hold the same inventory records, targets, and tenants as the PHP hub, except for
+   these known differences, each for its reason:
+   in SQLite mode, the records of a target that has neither system information nor a node, which
+   the import leaves out, since no change stream holds them;
+   the Rust hub's record of its own node, which the PHP hub never writes;
+   the RRD files of each hub's own metric store of Icinga performance data, with the definitions
+   only they use, which each hub writes from Icinga and not from a change stream, so that SQLite
+   mode holds them to the same values within a tolerance and MySQL mode, which ingests none,
+   leaves them out;
+   and, during shadow operation, the configuration drift, which Icinga Web 2 writes into the PHP
+   hub's database alone.
 5. **G-5** — When Icinga Web 2 talks to a Rust node over the local socket, every call of the
    recorded compatibility contract shall return what the PHP node returns, except where the
    contract records a deviation with its reason and the PHP node's response.
@@ -90,9 +99,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
    same identity, connections, listeners, and feature settings.
 9. **G-9** — When a hub distributes configuration, each edge node shall receive only the targets
    and credentials of its own assignment and tenant.
-10. **G-10** — When a target sends an SNMP v1, v2c, or v3 trap or inform to an edge node, the node
-    shall acknowledge each inform, keep the trap, and forward it through the hub to the Icinga
-    API; a client shall read the recent traps of a target over REST.
+10. **G-10** — When a target sends an SNMP v1, v2c, or v3 trap or inform to an edge node whose hub
+    runs in SQLite mode, the node shall acknowledge each inform, keep the trap, and forward it
+    through the hub to the Icinga API; a client shall read the recent traps of a target over REST.
 11. **G-11** — When a Rust edge node connects to a PHP hub, the hub shall register it, hand it the
     credentials and targets of its assignment, and write its change stream into the central
     database as it does for a PHP edge node.
@@ -115,7 +124,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   allowed networks of a node, are sent to no address outside them. A hub in MySQL mode keeps them
   in the PHP hub's database, which Icinga Web 2 writes in plain text.
 - **Q-5** — Compatibility: the compatibility contract suite, recorded against the PHP node, passes
-  against the Rust node in every release until the hub has switched in step 2.
+  in every release against the Rust edge node until the hub has switched in step 2, and against
+  the hub's local socket in MySQL mode, but for the deviations the hub's tests record, for as long
+  as the MySQL mode exists.
 - **Q-6** — Scale: an edge node polls 2,000 targets, a hub serves 100 edge nodes and stores 1,000
   changes per second in the central database, an edge node buffers 72 hours of changes while its
   hub is unreachable, and one peer link of an edge node holds at most 64 MiB in a frame it
@@ -149,6 +160,11 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 - Until its module moves to the hub's management interface, Icinga Web 2 stays on direct access
   to the PHP hub's MySQL database, and an installation with Icinga Web 2 runs the hub in MySQL
   mode. The move of the module is a later plan, not part of step 2.
+- The MySQL mode ends once the Icinga Web 2 module uses the REST interface: each hub in MySQL mode
+  imports its MySQL database into SQLite once, and a later release drops the MySQL mode. The plan
+  of the module's move names that release.
+- A hub in MySQL mode serves no REST interface, ingests no performance data of Icinga, forwards no
+  trap, and writes no backup; the tools of the database server back up its MySQL database.
 - The local socket stays at `/run/imedge/node.sock`, the service name stays `imedge`.
 - rrdcached and rrdtool remain the store and the graph renderer for measurements.
 - The edge node runs on the common Linux distributions with systemd, on x86_64 and aarch64: RHEL,

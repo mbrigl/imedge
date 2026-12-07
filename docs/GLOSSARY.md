@@ -200,6 +200,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Central database** — The SQLite database of a hub, `inventory.db` in its state directory,
   which holds the central inventory in a schema of this project, not the central schema. Only the
   running hub opens it, and a lock file beside it keeps a second hub out.
+- **SQLite mode** — A hub that keeps the central inventory in its central database. The default.
+- **MySQL mode** — A hub, built with the Cargo feature `mysql`, that runs on the PHP hub's MySQL
+  or MariaDB database in the central schema, for today's Icinga Web 2 module.
 - **Discovery** — The scan of address ranges for targets that answer.
   _Avoid:_ scan job.
 - **Discovery job** — One running or finished discovery with its results.
@@ -213,3 +216,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Shadow operation** — PHP and Rust nodes querying the same targets into separate stores, for
   comparison. For the hubs: the Rust hub reads the same edge nodes' change streams beside the PHP
   hub into a store of its own, while the edge nodes follow the PHP hub.
+- **Configuration drift** — The targets, discovery candidates, and credentials that Icinga Web 2
+  writes into the PHP hub's database during shadow operation, after the Rust hub's copy or import
+  of it, and that only the PHP hub therefore holds.
+- **Known difference** — A difference between the PHP hub and the Rust hub that G-4 names as an
+  exception, with its reason.
