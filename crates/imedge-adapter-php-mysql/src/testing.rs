@@ -59,6 +59,29 @@ fn running(pid: u32) -> bool {
 /// process is the one its pid file names, where that process names a path inside the directory,
 /// the directory followed by `/`, so that the directory of another process whose number begins
 /// alike is not taken for it.
+/// The error logs mariadb-install-db leaves in the data directory, and the free space of its
+/// file system, for the message of a failed installation: it names only the directory, which a
+/// CI run does not keep, and a full disk of the runner has failed it before.
+fn server_logs(data: &Path) -> String {
+    let mut logs = Command::new("df")
+        .args(["-h", "--"])
+        .arg(data.parent().unwrap_or(data))
+        .output()
+        .map(|o| format!("\n--- df ---\n{}", String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+    let Ok(entries) = std::fs::read_dir(data) else {
+        return logs;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "err" || e == "log") {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            logs.push_str(&format!("\n--- {} ---\n{text}", path.display()));
+        }
+    }
+    logs
+}
+
 fn sweep() {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
         return;
@@ -140,10 +163,11 @@ impl MariaDb {
             .unwrap();
         assert!(
             installed.status.success(),
-            "mariadb-install-db failed with {}: {}{}",
+            "mariadb-install-db failed with {}: {}{}{}",
             installed.status,
             String::from_utf8_lossy(&installed.stdout),
-            String::from_utf8_lossy(&installed.stderr)
+            String::from_utf8_lossy(&installed.stderr),
+            server_logs(&data)
         );
         let socket = dir.join("mysqld.sock");
         let mut command = match program("setpriv") {
