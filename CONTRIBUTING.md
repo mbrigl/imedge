@@ -98,6 +98,7 @@ scripts/check-build.sh # the build script: build, test, lint, and the dependency
                       # before a commit, a merge, and a push; their blob list nuc.blobs
 nuc.toml              # the minimum nuc the hooks need and the hook/ rules they run
 .github/workflows/    # checks.yml runs the checks; review-binding.yml reads each pull request's hand-off
+                      # mutants.yml runs cargo-mutants on the past week's changes and reports
 .github/              # Dependabot, issue & pull request templates, code owners
 .devcontainer/        # Dev Container definition (base image + Features)
 .vscode/              # shared editor settings

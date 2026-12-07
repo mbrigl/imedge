@@ -100,6 +100,12 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   instead, against a run of the PHP node's ingest alone (`--only ingest`), in about 10 minutes a
   run: about 20 minutes for the default two runs, about 10 with `--runs 1`. It runs on
   instruction only, not in `scripts/check-all.sh`
+- **Mutation testing:** `scripts/sensor-mutants.sh [<base> [<head>]]` runs cargo-mutants
+  (`cargo install --locked cargo-mutants`) on the functions the commits from the merge base with
+  `main`, or from `<base>`, changed, and lists the mutants that survive; on instruction only.
+  [`mutants.yml`](.github/workflows/mutants.yml) runs it once a week on the commits of the past
+  week, and over the whole workspace when started by hand with `-f scope=full`, and keeps its
+  report
 
 ## Usage
 
