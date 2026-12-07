@@ -45,8 +45,8 @@ Forces:
 
 ## Decision
 
-We will let an edge node ask the hub over its hub link to renew its certificate of the hub's CA,
-in a request and an answer of `imedge.link.v1`.
+We will let an edge node ask the hub over its hub link to renew its certificate of the hub's CA.
+The request and the answer are messages of `imedge.link.v1`.
 
 1. **Message kinds.**
    - The request `RenewCertificate` must be the message kind 15 of the frame. It must carry an
@@ -81,8 +81,8 @@ in a request and an answer of `imedge.link.v1`.
    - The repeat of an enrollment must record the certificate the node holds as its latest again.
    - The hub's backup must copy the record, which holds certificates alone, and a restore must
      put it back.
-   - The hub's CA must hold an exclusive lock of the record from its read to its last write, so
-     that its writers record one after the other.
+   - The hub's CA must hold an exclusive lock of the record from its read to its last write. Its
+     writers thus record one after the other.
    - The hub must hold a shared lock of the record while it reads a certificate's standing or
      copies the record into a backup.
    - The hub's CA must take only the public key from the request, and the node UUID and the roles
@@ -99,8 +99,8 @@ in a request and an answer of `imedge.link.v1`.
      nothing for it ([API-hub-node-protocol §4](API-hub-node-protocol.md)).
    - The hub must answer a request that does not hold with a refusal, and keep the link.
 4. **The node.**
-   - The node must make a new ECDSA P-256 key for a renewal, and keep it beside its key as a
-     pending key until it keeps a certificate of it.
+   - The node must make a new ECDSA P-256 key for a renewal. It must keep that key beside its key
+     as a pending key until it keeps a certificate of it.
    - The node must ask with that key on each try, across links and restarts.
    - The node must keep a renewed certificate only where the CA of its `[hub-link]` issued it.
    - The node must keep a renewed certificate only where it carries the node's UUID, the new key,
@@ -113,8 +113,8 @@ in a request and an answer of `imedge.link.v1`.
    - The node must rename the pending key into the key's place last.
    - At its start, the node must take up a pending key that holds the key of the certificate
      where the key does not.
-   - Once it has kept a renewed certificate, the node must end its current link once, in order,
-     and link again at once with the renewed certificate.
+   - Once it has kept a renewed certificate, the node must end its current link once, in order.
+     It must then link again at once with the renewed certificate.
    - After a failed renewal, the node must keep its current certificate and key.
    - The node must then renew again after a delay on the same link, or on its next link. Where
      the hub had issued already, it receives the same certificate again on either.
@@ -123,7 +123,7 @@ in a request and an answer of `imedge.link.v1`.
    - A node whose certificate has expired must send no request, and must log that it has to
      enroll again with a new token.
    - The node must log a warning once per link where its renewal is due and the welcome does
-     not name the kind 15: its certificate then expires unrenewed.
+     not name the kind 15. Its certificate then expires unrenewed.
 
 **Out of scope:**
 
@@ -227,34 +227,37 @@ in a request and an answer of `imedge.link.v1`.
 Tests cite this ADR with `Verifies:`.
 
 - A contract test in `imedge-link` decodes the golden frames of the request, the answer, a
-  refusal, a refusal for good, and the welcome and the hello that name the kind 15.
+  refusal, and a refusal for good. It also decodes the welcome and the hello that name the kind
+  15.
 - A test of the use case asserts that a renewal keeps the link's UUID and roles. It asserts
   that the use case refuses a request of another UUID and a link without the role peer. It
   asserts that the use case refuses a link whose certificate is not the CA's latest for good. It
   asserts that the replaced certificate with the latest one's key receives it again.
 - A test of the use case asserts that two renewals of one certificate at once issue one
   certificate.
-- A test of the use case asserts that on a link that renewed, it issues nothing, serves the
-  latest certificate again, and refuses anything else until the next link.
-- A test of the CA asserts that it records only while it holds the lock of the record, and reads
-  a certificate's standing only under the shared lock.
+- A test of the use case covers a link that renewed. It asserts that the use case issues nothing
+  there, serves the latest certificate again, and refuses anything else until the next link.
+- A test of the CA asserts that it records only while it holds the lock of the record. It also
+  asserts that the CA reads a certificate's standing only under the shared lock.
 - A test of the hub's backup asserts that it copies the record only under the shared lock.
-- Tests of the enrollment assert that a repeat, and a run that lost the token to another of the
-  same node, record the certificate the node holds.
+- Tests of the enrollment cover a repeat, and a run that lost the token to another run of the
+  same node. They assert that each records the certificate the node holds.
 - A test of the hub's backup asserts that it carries the record, and a restore puts it back.
 - Integration tests run the hub as a process. They assert:
-  - an edge node renews over its hub link, receives a certificate of a new key with its UUID and
-    roles, ends its link once and links again at once, and links again with the renewed
-    certificate once the old one expired;
+  - an edge node renews over its hub link and receives a certificate of a new key with its UUID
+    and roles;
+  - the node ends its link once and links again at once;
+  - the node links again with the renewed certificate once the old one expired;
   - the hub refuses a request of another UUID, and issues nothing;
   - the hub answers the replaced certificate with the latest one's key with the latest
-    certificate again, refuses it with another key for good, and issues nothing for either;
-  - a link that received the latest certificate again counts as renewed, and a request of a new
-    key on it is refused until the next link, not for good;
+    certificate again, and issues nothing;
+  - the hub refuses the replaced certificate with another key for good, and issues nothing;
+  - a link that received the latest certificate again counts as renewed;
+  - on such a link, a request of a new key is refused until the next link, not for good;
   - a node whose renewal failed after the hub issued receives the same certificate on its next
     link, and links with it;
-  - a node that asks again on the same link with the same key receives the same certificate,
-    and a request of another key there is refused until the next link, not for good;
+  - a node that asks again on the same link with the same key receives the same certificate;
+  - on that link, a request of another key is refused until the next link, not for good;
   - the hub drops a request past its deadline, and issues nothing;
   - the hub issues the roles of the link's certificate, whatever roles the request names;
   - the hub issues one certificate per link;
