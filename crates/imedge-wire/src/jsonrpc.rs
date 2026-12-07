@@ -38,8 +38,7 @@ pub const ADDRESS_NOT_ALLOWED: i64 = -32006;
 
 /// The code of a failed method as the PHP nodes send it, on the local socket and over the peer
 /// link: [`INTERNAL_ERROR`], but positive, since the PHP jsonrpc library, which Icinga Web 2 and
-/// the PHP hub read answers with, refuses -32603 (the maintainer, 2026-11-24;
-/// `docs/backlog/php-error-codes-on-the-wire.md`).
+/// the PHP hub read answers with, refuses -32603 (the maintainer, 2026-11-24).
 ///
 /// Mirrors im-edge/node@65f829b: the error code of a failed method.
 pub const METHOD_FAILED: i64 = 32603;

@@ -133,7 +133,14 @@ architecture, the operator runs [`packaging/install.sh`](packaging/install.sh):
 
 On RHEL, Alma Linux, and Rocky Linux it refuses a host where the PHP node's package
 `imedge-node` is installed, whose files have the same paths; the switch removes that package
-first. It installs, and its header says each step:
+first. With `--hub` on such a host, the PHP hub's, it installs the hub alone instead, beside the
+PHP hub, as [Shadow operation of the hub](#shadow-operation-of-the-hub) needs: `rrdtool`, the
+licence, the hub of `--hub` below, and the group of `--web-user`. It writes no file of the edge
+node and leaves the PHP node's user, home, program, service, and tmpfiles entry as its package
+installed them; it needs no release binary but `imedge-hub` there. The package decides this, not
+an option, so the runbooks run `packaging/install.sh --hub` on every hub host, and the script says
+which it did. Once the package is removed, `packaging/install.sh` installs the edge node there too.
+It installs, and its header says each step:
 
 - `rrdtool` and `rrdcached` of the system, which the node runs for its metric stores:
   - RHEL, Alma Linux, Rocky Linux: `dnf install rrdtool`;
@@ -142,7 +149,9 @@ first. It installs, and its header says each step:
   - SUSE Linux Enterprise, openSUSE Leap: `zypper install rrdtool rrdtool-cached`;
 - the service user `imedge`, its group, and its home `/var/lib/imedge`, on a new host; a host of a
   PHP node has them, and they stay as they are; a group `imedge` without the user gets the user,
-  and the user without the group gets the group;
+  and the user without the group gets the group; in the home, the directory `pki` of `imedge`,
+  mode 0750, where it does not exist yet, into which the node renews its certificate of the hub
+  link;
 - the directory `/etc/imedge`, and the program `/usr/bin/imedge`;
 - with the programs, on every distribution, the repository's MIT [`LICENSE`](LICENSE) and its
   [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), as the MIT License asks of a copy of the
@@ -169,10 +178,10 @@ first. It installs, and its header says each step:
   ([Shadow operation of the hub](#shadow-operation-of-the-hub)).
 
 The install job of CI runs the script in a container of each distribution, on x86_64, and checks
-the unit, the tmpfiles entry, the ICMP range, `imedge --version`, `imedge init` as the service
-user, the licence, and the hub of `--hub`, which it starts as `imedge-hub`
-([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux
-Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux.
+the unit, the tmpfiles entry, the directory `pki`, the ICMP range, `imedge --version`,
+`imedge init` as the service user, the licence, and the hub of `--hub`, which it starts as
+`imedge-hub` ([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux Enterprise is
+covered by openSUSE Leap, and RHEL by Alma Linux.
 
 The unit and the tmpfiles entry go under `/usr/lib` on every distribution. systemd reads both
 directories on each of them, and `/usr/lib` is where the PHP node's package `imedge-node` puts the
@@ -295,8 +304,8 @@ node keeps them meanwhile within its bounds.
 
 A node takes its certificate of the Rust hub's CA with a one-time token, without copying a key
 or a certificate by hand
-([SEC-enrollment-on-hub-link-port](docs/adr/SEC-enrollment-on-hub-link-port.md)). On the hub,
-which must listen with `[hub-link] listen`, the operator issues a token for the node's tenant
+([SEC-enrollment-on-hub-link-port](docs/adr/SEC-enrollment-on-hub-link-port.md)). On the
+hub, which must listen with `[hub-link] listen`, the operator issues a token for the node's tenant
 (its UUID or `default`) and roles, bound to the node's UUID where the hub knows the node already
 and for every edge node of the PHP mesh, which the hub may not know yet
 ([backlog](docs/backlog/generic-enrollment-token-enrolls-a-php-node-uuid.md)). The token carries
@@ -309,26 +318,33 @@ $ imedge-hub enrollment list
 $ imedge-hub enrollment revoke <id>
 ```
 
-On the node, the command reads the token from standard input, so it stays out of the shell's
-history and the process list:
+On the node, as root, the command reads the token from standard input, so it stays out of the
+shell's history and the process list:
 
 ```console
 $ imedge enroll --address <hub>:<port> < token
 ```
 
-The node makes a new key and trusts only the hub of the token's UUID with a certificate of the
-CA of the token's fingerprint, so another node of that CA cannot play the hub and learn the
-token. It writes its key, its certificate, and the CA certificate where `[hub-link]` names them,
-or into `/var/lib/imedge/pki` (`--pki`), adding the section `[hub-link]` with the hub's address
-and UUID where the configuration has none. Its certificates of the PHP hub's CA under `[mesh]`
-stay as they are, and it refuses `[hub-link]` files that are those of `[mesh]`. A token works
-once. Until the certificate is written, the new key waits in `<key>.pending`; when a run fails
-after the hub used the token, such as when its answer is lost, run the same command with the same
-token again: it sends the pending key, and the hub answers with the same certificate. A source
-that draws 10 refusals within a minute, or leaves 10 connections without a request, is refused
-for the rest of it, and holds at most two enrollments at once. Several nodes behind one address,
-such as a NAT, that enroll at once see the third connection dropped; the command then says that
-it is safe to run it again with the same token, and a later run succeeds.
+The node makes a new key and trusts only the hub of the token's UUID with a certificate of the CA of
+the token's fingerprint, so another node of that CA cannot play the hub and learn the token. It
+writes its key, its certificate, and the CA certificate where `[hub-link]` names them, or into
+`/var/lib/imedge/pki` (`--pki`), adding the section `[hub-link]` with the hub's address and UUID
+where the configuration has none. Run as root, it gives the pending key, the key, the certificates,
+and the directories of the key and the certificate where it made them to the service user
+`imedge`, which renews them. Before it sends the token, it refuses where that user or its group
+does not exist, where `imedge` cannot enter a directory on the way, and where a directory of the
+key or the certificate exists and `imedge` cannot write to it, naming the `chown` that fixes it.
+It also refuses a symbolic link on the way to those directories, run as root or not, such as a
+`/var/lib/imedge` linked to another disk, since `imedge` could swap such a link while root
+writes there: name the real path with `--pki`, or in `[hub-link]`. Its certificates of
+the PHP hub's CA under `[mesh]` stay as they are, and it refuses `[hub-link]` files that are those
+of `[mesh]`. A token works once. Until the certificate is written, the new key waits in
+`<key>.pending`; when a run fails after the hub used the token, such as when its answer is lost, run
+the same command with the same token again: it sends the pending key, and the hub answers with the
+same certificate. A source that draws 10 refusals within a minute, or leaves 10 connections without
+a request, is refused for the rest of it, and holds at most two enrollments at once. Several nodes
+behind one address, such as a NAT, that enroll at once see the third connection dropped; the command
+then says that it is safe to run it again with the same token, and a later run succeeds.
 
 A linked node renews its certificate of the hub's CA itself, over its hub link
 ([API-node-renews-over-hub-link](docs/adr/API-node-renews-over-hub-link.md)): once two thirds of its
@@ -453,7 +469,9 @@ Web 2 writes the configuration into its database alone. The Rust hub in shadow o
   mode has no Icinga ingest
   ([ticket](docs/plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
 
-**Set up.** As root on the hub host, after `packaging/install.sh --hub`:
+**Set up.** As root on the hub host, after `packaging/install.sh --hub`, which installs the hub
+alone beside the PHP hub there, the PHP node's files untouched
+([Installing the node](#installing-the-node)):
 
 1. Edge nodes: each Rust edge node keeps `[mesh.peers]` of the PHP hub and follows it, which it
    does without `followed-hub`, or after `imedge hub follow <PHP hub UUID>`
@@ -577,8 +595,7 @@ PHP hub of `php-mesh.py`, for MySQL mode.
 ### Switching the hub
 
 The switch makes the Rust hub the production hub in one maintenance window, and a rollback takes
-the PHP hub back until the operator accepts the Rust hub
-(`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`). The command `imedge-hub switch` runs on
+the PHP hub back until the operator accepts the Rust hub. The command `imedge-hub switch` runs on
 the hub host and reaches no edge host
 ([API-hub-node-protocol §12](docs/adr/API-hub-node-protocol.md)); the runbook runs
 `imedge hub follow` on each edge host.
@@ -614,9 +631,12 @@ In this order, the command:
 4. copies the PHP hub's CA certificate and the certificates it signed, from
    `/var/lib/imedge/.imedge/CA`, into `php-ca/` of the state directory, for the overview of
    `imedge-hub certificates`; never its key;
-5. stops the shadow hub; SQLite mode: moves its `inventory.db` with its `-wal` and `-shm` files
-   into `shadow-<date and time>/` of the state directory and puts the imported ones in place,
-   keeping the token file `api-tokens`, the credentials' key, and `ca.fingerprint`;
+5. stops the shadow hub, and checks again that the PHP hub has stopped, as in step 2 but without
+   waiting, since a worker of it may have escaped the stop; where it runs again, the command says
+   so, removes the imported database, and starts the PHP hub and the shadow hub again; SQLite
+   mode: moves the shadow hub's `inventory.db` with its `-wal` and `-shm` files into
+   `shadow-<date and time>/` of the state directory and puts the imported ones in place, keeping
+   the token file `api-tokens`, the credentials' key, and `ca.fingerprint`;
 6. keeps the shadow operation's `hub.toml` as `hub.toml.shadow-<date and time>` and writes the
    new one: MySQL mode on the PHP hub's database; `[icinga] metric_store` and `store_uuid` of the
    PHP hub's metric store of Icinga performance data, whose RRD files hold the production
@@ -717,10 +737,15 @@ REST since the switch is lost**, since the PHP hub's database never received it.
 and an edge node beside it on the same host
 ([ARC-roles-by-composition §3](docs/adr/ARC-roles-by-composition.md)), in this order:
 
-1. Before the switch, with the PHP node running:
+1. Before the switch, with the PHP node running, after `packaging/install.sh --hub`, which
+   installs the hub alone there, without the edge's program and `/etc/imedge`: the edge's program
+   is the release binary `imedge`, built as in *Installing the node* in the copy of the
+   repository the script ran from (here `/root/imedge`; the directory the script's `--release`
+   names, where it named one), and the directory takes the edge's configuration:
 
    ```console
-   # imedge-hub migrate-php --edge-program <the Rust edge program>
+   # install -d -m 0755 /etc/imedge
+   # imedge-hub migrate-php --edge-program /root/imedge/target/x86_64-unknown-linux-musl/release/imedge
    ```
 
    writes `/etc/imedge-hub/hub.toml`, MySQL mode on the copy `imedge_shadow` of the node's
@@ -729,7 +754,7 @@ and an edge node beside it on the same host
    `imedge import-php --beside-hub`, `/etc/imedge/node.toml` of the edge node, which keeps the
    PHP node's UUID, leaves out the inventory feature and the metric store of Icinga performance
    data, which stay with the hub, and binds `/run/imedge-edge/node.sock`. `--edge-program` names
-   the Rust edge's program where the PHP node's package still owns `/usr/bin/imedge`.
+   the Rust edge's program, since the PHP node's package still owns `/usr/bin/imedge`.
 2. Copy the database into `imedge_shadow` and run the hub in
    [shadow operation](#shadow-operation-of-the-hub); the edge part does not run yet, since the
    PHP node polls.
@@ -793,12 +818,10 @@ again with `dnf`. On the other distributions the node is installed new
   database, gets the definitions of every RRD file, which the stream keeps, but no row whose
   create fell out of the stream's last 500,000 entries, as from a PHP node.
 - A call the hub relays for another node is checked against the hub's certificate, not the
-  caller's ([backlog](docs/backlog/forwarded-call-checked-against-the-relay.md)); only the node's
-  own hub, the peers of `[mesh.peers]`, changes a metric store over a link
-  ([backlog](docs/backlog/store-changes-by-the-own-hub.md)). Whoever reaches the hub can thus
-  have the node send a credential it holds to an address of the caller's choice, through a
-  discovery job, a walk, or a target. Name the networks the devices live in, and the node sends a
-  stored credential only inside them:
+  caller's; only the node's own hub, the peers of `[mesh.peers]`, changes a metric store over a
+  link. Whoever reaches the hub can thus have the node send a credential it holds to an address
+  of the caller's choice, through a discovery job, a walk, or a target. Name the networks the
+  devices live in, and the node sends a stored credential only inside them:
 
   ```toml
   [snmp]
@@ -810,9 +833,8 @@ again with `dnf`. On the other distributions the node is installed new
   outside is held but not polled. Each refusal goes to the journal with the method and the link
   it came over. Without the setting the node behaves as the PHP node and warns once at start;
   the import and the migration of a PHP node write none.
-- The PHP hub of the analysed commits ships no credential once its database has migration 15
-  ([backlog](docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md)), for PHP and Rust
-  nodes alike.
+- The PHP hub of the analysed commits ships no credential once its database has migration 15,
+  for PHP and Rust nodes alike.
 - The node keeps the hub's credentials in memory only; it polls nothing after a restart until the
   hub has connected and handed them over again.
 - After a rollback the PHP node does not know the RRD files the Rust node created for instances

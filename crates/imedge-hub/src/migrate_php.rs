@@ -1,7 +1,7 @@
 //! The import of a PHP node of the role all-in-one, which the PHP hub is where it polls as well:
 //! the hub's part into a configuration of `imedge-hub`, and the edge's part, by the edge's program
 //! `imedge import-php --beside-hub`, into a configuration of `imedge`
-//! (ARC-roles-by-composition §3; `docs/plan/hub/22-switch-and-rollback-of-the-hub.md`).
+//! (ARC-roles-by-composition §3; the README's runbook *Switching the hub*).
 //!
 //! The edge keeps the PHP node's UUID and name, since the targets, the stream position, and the
 //! metric stores of the central database name that node; the hub takes a new UUID and the name

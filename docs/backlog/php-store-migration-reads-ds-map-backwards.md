@@ -11,5 +11,5 @@ source differ, and its unit test holds a `dsMap` of the wrong direction. Found b
 hub, which records the direction from the golden files.
 
 **Where.** `crates/imedge-adapter-php-hub/src/php_node.rs` (`php_file` and its tests), and the
-import of a PHP hub's Icinga files of `docs/plan/hub/20-import-a-php-hub-into-sqlite.md`, which
-reads the same hash.
+import of a PHP hub's Icinga files by `imedge-hub import` (the README's *Importing a PHP hub's
+database*), which reads the same hash.

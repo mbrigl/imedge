@@ -17,7 +17,9 @@
 #   4. /run/imedge is a directory of the service user imedge, mode 0755, and
 #      /usr/lib/tmpfiles.d/imedge.conf holds its entry alone; /run/imedge-edge, of the entry
 #      /usr/lib/tmpfiles.d/imedge-edge.conf, is a directory of imedge, mode 0750
-#      (API-mysql-hub-serves-local-socket §5, §6);
+#      (API-mysql-hub-serves-local-socket §5, §6); /var/lib/imedge/pki is a directory of imedge,
+#      mode 0750, into which the node renews its certificate of the hub link
+#      (API-node-renews-over-hub-link);
 #   5. net.ipv4.ping_group_range admits the gid of the group imedge: the range of
 #      /etc/sysctl.d/60-imedge-ping.conf where install.sh wrote it, the kernel's otherwise; the
 #      container starts with the empty range '1 0' of Debian and Ubuntu, so that install.sh
@@ -168,6 +170,10 @@ echo "==> /run/imedge-edge"
 [[ -d "$dest/run/imedge-edge" ]] || fail "systemd-tmpfiles made no directory /run/imedge-edge"
 got="$(stat -c '%u %a' "$dest/run/imedge-edge")"
 [[ "$got" == "$uid 750" ]] || fail "/run/imedge-edge has the owner and mode '$got', not '$uid 750' of imedge"
+echo "==> /var/lib/imedge/pki"
+[[ -d "$dest/var/lib/imedge/pki" ]] || fail "packaging/install.sh made no directory /var/lib/imedge/pki"
+got="$(stat -c '%u %a' "$dest/var/lib/imedge/pki")"
+[[ "$got" == "$uid 750" ]] || fail "/var/lib/imedge/pki has the owner and mode '$got', not '$uid 750' of imedge"
 
 # 5. ICMP without a capability.
 echo "==> net.ipv4.ping_group_range"

@@ -4,10 +4,10 @@
 //! two thirds of its validity have passed (§22).
 //!
 //! The overview of the certificates reads the certificates of the PHP mesh from the directory
-//! [`MESH_CERTIFICATES`] of the state directory. The switch of the hub
-//! (`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`) puts there the certificates of the PHP
-//! hub's `CA/signed` and the PHP hub's own (§15); until then the directory does not exist and the
-//! overview lists no certificate of the mesh.
+//! [`MESH_CERTIFICATES`] of the state directory. The switch of the hub (the README's runbook
+//! *Switching the hub*) puts there the certificates of the PHP hub's `CA/signed` and the PHP hub's
+//! own (§15); until then the directory does not exist and the overview lists no certificate of the
+//! mesh.
 
 use std::path::Path;
 use std::sync::Arc;

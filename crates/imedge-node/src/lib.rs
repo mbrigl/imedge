@@ -17,6 +17,7 @@ mod no_follow;
 #[cfg(feature = "php-hub")]
 pub mod peer_links;
 pub mod renewal;
+pub mod service_user;
 pub mod snmp_targets;
 #[cfg(feature = "php-hub")]
 pub mod stream_view;

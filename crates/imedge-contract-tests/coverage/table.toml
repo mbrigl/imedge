@@ -174,7 +174,7 @@ field_of = "facility"
 link_column = "inventory_facility.map_svg_checksum"
 binding = "own"
 operations = ["list", "get", "create", "update", "delete"]
-note = "the facility's field drawing; the store keeps each drawing once by its checksum, the SHA-1 of its text as lower-case hex where the PHP hub keeps its 20 raw bytes, while a facility names it, and refuses a drawing whose checksum another text holds; the import (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) writes the checksum as hex"
+note = "the facility's field drawing; the store keeps each drawing once by its checksum, the SHA-1 of its text as lower-case hex where the PHP hub keeps its 20 raw bytes, while a facility names it, and refuses a drawing whose checksum another text holds; the import (`imedge-hub import`) writes the checksum as hex"
 
 [[table]]
 table = "inventory_vendor"
@@ -210,7 +210,7 @@ field_of = "rack"
 link_column = "inventory_facility_rack_map.rack_uuid"
 binding = "own"
 operations = ["list", "get", "create", "update", "delete"]
-note = "the rack's fields facility, units, and offsets, its placement in one facility at most where the PHP hub's key allows several, a proposed deviation the import (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) reports; the row carries the rack's tenant"
+note = "the rack's fields facility, units, and offsets, its placement in one facility at most where the PHP hub's key allows several, a proposed deviation the import (`imedge-hub import`) reports; the row carries the rack's tenant"
 
 [[table]]
 table = "inventory_device_model"
@@ -237,7 +237,7 @@ field_of = "device"
 link_column = "inventory_rack_device_map.device_uuid"
 binding = "own"
 operations = ["list", "get", "create", "update", "delete"]
-note = "the device's fields rack, units, and offsets, its placement in one rack at most where the PHP hub's key allows several, a proposed deviation the import (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) reports; the devices of a rack list by the filter rack"
+note = "the device's fields rack, units, and offsets, its placement in one rack at most where the PHP hub's key allows several, a proposed deviation the import (`imedge-hub import`) reports; the devices of a rack list by the filter rack"
 
 [[table]]
 table = "rrd_archive_set"
@@ -282,7 +282,7 @@ module = "both"
 type = "mac-address-block"
 binding = "shared"
 operations = ["list", "get"]
-gap = "the module's import command (ImportCommand.php:49) writes the IEEE registry of MAC address blocks; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+gap = "the module's import command (ImportCommand.php:49) writes the IEEE registry of MAC address blocks; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (`imedge-hub import`) brings until a later ticket adds such a command"
 proposed = true
 note = "a client finds the vendor of a MAC address as the module does, by up to three lists with the filters prefix and prefix-length (36, 28, then 24 bits), the first that holds an entry; the prefix is lower-case hex, where the PHP hub keeps its raw octets; the module's database compares company case-insensitively (central-schema.md, data_mac_address_block), while the filter company here compares by exact equality, a proposed deviation for the maintainer"
 
@@ -292,7 +292,7 @@ module = "both"
 type = "postal-code"
 binding = "shared"
 operations = ["list", "get"]
-gap = "the module's import command (ImportCommand.php:32) writes the postal codes of a country; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+gap = "the module's import command (ImportCommand.php:32) writes the postal codes of a country; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (`imedge-hub import`) brings until a later ticket adds such a command"
 proposed = true
 note = "proposed deviation, for the maintainer: the module's place lookup (LookupController.php:18) searches places and postal codes by a part of the text, which no filter of the generic core states, since a filter compares by equality; a further kind of filter needs a revision of the core and of API-versioned-rest-management §24, so that part stopped here, and a client lists by country-code, postal-code, place, or state; the module's database compares place case-insensitively (central-schema.md, data_known_zipcode), while the filter place here compares by exact equality, a proposed deviation for the maintainer"
 
@@ -302,7 +302,7 @@ module = "both"
 type = "autonomous-system"
 binding = "shared"
 operations = ["list", "get"]
-gap = "the module's import command (ImportCommand.php:58) writes the autonomous systems; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+gap = "the module's import command (ImportCommand.php:58) writes the autonomous systems; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (`imedge-hub import`) brings until a later ticket adds such a command"
 proposed = true
 
 [[table]]
@@ -311,7 +311,7 @@ module = "both"
 type = "ip-country-range"
 binding = "shared"
 operations = ["list", "get"]
-gap = "the module's import command (ImportCommand.php:67) writes the countries of ranges of IP addresses; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (docs/plan/hub/20-import-a-php-hub-into-sqlite.md) brings until a later ticket adds such a command"
+gap = "the module's import command (ImportCommand.php:67) writes the countries of ranges of IP addresses; no token writes shared data (§14), and the hub's command offers no import of reference data, so a hub keeps what the import of a PHP hub's database (`imedge-hub import`) brings until a later ticket adds such a command"
 proposed = true
 note = "proposed deviation, for the maintainer: the module finds the country of an address by the range that holds it (DiscoverResultsTable.php:36, SnmpDevicesTable.php:43), which no filter of the generic core states, since a filter compares by equality; a filter by range needs a revision of the core and of API-versioned-rest-management §24, so that part stopped here, and a client lists by family, first-address, or country-code; the addresses are in their text form, the family ipv4 or ipv6, where the PHP hub keeps raw octets and IPv4 or IPv6"
 

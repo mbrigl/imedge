@@ -33,10 +33,10 @@
 //! - it starts each metric store's rrdcached as the service user, so that rrdcached's own files,
 //!   the journal and the RRD files, are that user's and made with its rights alone; it makes the
 //!   directories rrdcached needs the same way and gives them to the service user first;
-//! - last, [`hand_over`] gives what root itself wrote to the service user: the key, certificate,
-//!   CA, and the directory of the key where it made it, the state store, and each store's
-//!   inventory. It opens each the same way and changes the owner of what it opened. A directory
-//!   it made further out on the way to the key stays root's, of mode 0755.
+//! - last, [`crate::service_user::hand_over`] gives what root itself wrote to the service user:
+//!   the key, certificate, CA, and the directory of the key where it made it, the state store,
+//!   and each store's inventory. It opens each the same way and changes the owner of what it
+//!   opened. A directory it made further out on the way to the key stays root's, of mode 0755.
 //!
 //! What it still opens by path: the inventory below the store's directory, whose files follow no
 //! link but whose directory is checked before and opened after (a link swapped onto the way in
@@ -44,11 +44,10 @@
 //! and the sockets of rrdcached and of the Redis server, which it connects to as root.
 
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -70,7 +69,8 @@ use uuid::Uuid;
 use crate::composition;
 use crate::config::{Config, MeshSection};
 use crate::import_php::{self, ImportOptions};
-use crate::no_follow::{self, find_parent, kind_at, names, open, walk, why};
+use crate::no_follow::{self, names, open, walk, why};
+use crate::service_user::{Access, ServiceUser};
 
 /// The state store's file in the home directory.
 const STATE_FILE: &str = "state.redb";
@@ -139,16 +139,9 @@ pub struct Migrated {
     /// What an operator learns of: a hub's position that `force` passed over, a PHP node without
     /// a dump of its stream, or a last position ahead of the clock beyond the store's ceiling.
     pub warnings: Vec<String>,
-    /// What the migration wrote as root, each file or directory alone, for [`hand_over`] to give
-    /// to the service user.
+    /// What the migration wrote as root, each file or directory alone, for
+    /// [`crate::service_user::hand_over`] to give to the service user.
     pub handed: Vec<PathBuf>,
-}
-
-/// The service user, which runs the node and gets what the migration wrote, and its group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ServiceUser {
-    pub uid: u32,
-    pub gid: u32,
 }
 
 /// The configuration of the PHP node under `home` as this node's, with the section `[mesh]`
@@ -307,117 +300,11 @@ pub fn migrate(
     })
 }
 
-/// Gives each path of `handed` to the user `uid` and the group `gid`, once the metric stores'
-/// rrdcached have stopped. It opens every directory on the way from `/` by itself with
-/// `O_NOFOLLOW`, and changes the owner of what it opened, so a link the service user put in place
-/// of a directory or a file leads it nowhere. It goes on past a path it refuses and returns how
-/// many entries it gave.
-///
-/// # Errors
-/// Naming each path it refused, a line each: a link or a `..` on the way or in place of the
-/// path; a file with a second hard link; an entry neither a file nor a directory, or owned by
-/// neither root nor `uid`; and a failure to open or change one.
-pub fn hand_over(handed: &[PathBuf], uid: u32, gid: u32) -> Result<usize, String> {
-    let mut given = 0;
-    let mut refused = Vec::new();
-    let owner = ServiceUser { uid, gid };
-    for path in handed {
-        match open_parent(path).and_then(|(dir, name)| owner.give(&dir, &name, path)) {
-            Ok(()) => given += 1,
-            Err(why) => refused.push(why),
-        }
-    }
-    if refused.is_empty() {
-        Ok(given)
-    } else {
-        Err(refused.join("\n"))
-    }
-}
-
-/// Opens the directory of `path` from `/`, each directory on the way by itself and none through
-/// a link, and returns it with the last name of `path`.
-fn open_parent(path: &Path) -> Result<(OwnedFd, OsString), String> {
-    find_parent(path)?.ok_or_else(|| format!("{} does not exist", path.display()))
-}
-
-/// What the service user needs of a directory.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Access {
-    /// To enter it, on the way to a store.
-    Enter,
-    /// To make, write, and remove its files: a store, or a directory of its rrdcached.
-    Write,
-}
-
-impl ServiceUser {
-    /// Gives the entry `name` of the directory `dir`, which is `path`.
-    fn give(self, dir: &OwnedFd, name: &OsStr, path: &Path) -> Result<(), String> {
-        let refuse = |why: &str| format!("{} {why}", path.display());
-        // A first look without opening it: a link, a device, or a pipe is never opened.
-        let kind = kind_at(dir, name).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
-        if kind != SFlag::S_IFREG && kind != SFlag::S_IFDIR {
-            return Err(refuse(
-                "is a symbolic link or no file or directory; the migration follows no link and \
-                 gives nothing but files and directories to the service user",
-            ));
-        }
-        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_NOCTTY;
-        let file = File::from(open(dir, name, flags).map_err(|e| refuse(&e))?);
-        let meta = file
-            .metadata()
-            .map_err(|e| refuse(&format!("cannot be read: {e}")))?;
-        if meta.uid() != 0 && meta.uid() != self.uid {
-            return Err(refuse(&format!(
-                "is owned by the user {}, neither by root, which runs the migration, nor by the \
-                 service user",
-                meta.uid()
-            )));
-        }
-        if meta.is_file() {
-            if meta.nlink() != 1 {
-                return Err(refuse(
-                    "has a second hard link, which may name a file of root's elsewhere",
-                ));
-            }
-        } else if !meta.is_dir() {
-            return Err(refuse("was replaced while the migration opened it"));
-        }
-        std::os::unix::fs::fchown(&file, Some(self.uid), Some(self.gid))
-            .map_err(|e| refuse(&format!("cannot be given to the service user: {e}")))
-    }
-
-    /// Refuses the directory `dir`, which is `path`, where the service user lacks `access` to it,
-    /// as the permission bits of its owner, its group, or others grant it. rrdcached runs with the
-    /// service user's group alone, without supplementary groups.
-    fn may(self, path: &Path, dir: &OwnedFd, access: Access) -> Result<(), String> {
-        let stat = fstat(dir).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
-        let bits = if stat.st_uid == self.uid {
-            stat.st_mode >> 6
-        } else if stat.st_gid == self.gid {
-            stat.st_mode >> 3
-        } else {
-            stat.st_mode
-        };
-        let (needed, what) = match access {
-            Access::Enter => (0o1, "enter"),
-            Access::Write => (0o7, "write to"),
-        };
-        if bits & needed == needed {
-            return Ok(());
-        }
-        Err(format!(
-            "{} is owned by {}:{} with mode {:o}, which the service user ({}:{}) cannot {what}; \
-             rrdcached runs as that user in the metric store. Give the store and its rrdcached \
-             directories to the service user, or open the way to them",
-            path.display(),
-            stat.st_uid,
-            stat.st_gid,
-            stat.st_mode & 0o7777,
-            self.uid,
-            self.gid
-        ))
-    }
-}
+/// What the migration tells the operator where the service user lacks access to a directory of
+/// a metric store or on the way to it.
+const FOR_RRDCACHED: &str = "rrdcached runs as that user in the metric store. Give the store \
+                             and its rrdcached directories to the service user, or open the way \
+                             to them";
 
 /// The user and group the stores' rrdcached and the Redis server of each dump run as: the service
 /// user where the migration runs as root (`euid` 0), so that they act on what that user wrote with
@@ -445,12 +332,12 @@ fn ready_store(store: &Path, service: ServiceUser, make: bool) -> Result<(), Str
         if path == store {
             Ok(())
         } else {
-            service.may(path, dir, Access::Enter)
+            service.may(path, dir, Access::Enter, FOR_RRDCACHED)
         }
     };
     let dir = no_follow::walk_visiting(&names(store)?, false, &mut on_the_way)?
         .ok_or_else(|| format!("the metric store {} does not exist", store.display()))?;
-    service.may(store, &dir, Access::Write)?;
+    service.may(store, &dir, Access::Write, FOR_RRDCACHED)?;
     let layout = Layout::of_store(store);
     let Some(base) = ready_dir(&dir, &layout.base, service, make)? else {
         return Ok(());
@@ -497,7 +384,7 @@ fn ready_dir(
         Err(Errno::ENOENT) => return Ok(None),
         Err(e) => return Err(at(why(e))),
     };
-    service.may(path, &dir, Access::Write)?;
+    service.may(path, &dir, Access::Write, FOR_RRDCACHED)?;
     Ok(Some(dir))
 }
 
@@ -806,6 +693,7 @@ mod tests {
     use std::os::unix::fs::{MetadataExt, symlink};
 
     use super::*;
+    use crate::service_user::hand_over;
 
     /// A fresh directory of the test, and the owner of what the test makes: the test's user and
     /// group.

@@ -23,7 +23,7 @@ The contract fixture, which every node the suite runs against must hold:
 For the PHP node, both devices are rows of the central database, which the inventory feature
 ships to the node. The snmp feature of the analysed commit refuses the column
 `snmp_credential.tenant_uuid` of migration 15, so the script drops that column once the node
-has migrated (docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md).
+has migrated.
 
 It needs `bench/setup.sh` once, and sudo for the relay of the responders on port 161. Its ports
 and its working directory differ from those of the baseline benchmark, so both may run at once.

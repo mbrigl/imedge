@@ -6,8 +6,7 @@ that pushed kept only the last four lines of the hook's output, so the failing s
 unknown. The same command passed right after, and so did a full `scripts/check-all.sh` on that
 commit before. A search of about one hour on 2026-12-01 did not reproduce the failure: 8 runs of
 the hook's command, 5 runs of `cargo test --workspace` under 64 busy loops, over 1,500 runs of
-single test binaries under load, and 96 concurrent runs of `cargo deny check` all passed. The
-logs lie in `.scratch/flaky-hunt/` of that machine, which git ignores.
+single test binaries under load, and 96 concurrent runs of `cargo deny check` all passed.
 
 Suspects, none confirmed:
 

@@ -21,10 +21,28 @@
 //! key's place last, so that a run that stops at any point leaves the pending key for the next
 //! run to finish with.
 //!
+//! The command opens the directory of each file from `/`, one directory at a time with
+//! `O_NOFOLLOW` and no `..` (`crate::no_follow`), and reads, writes, and renames the files through
+//! the directories it opened, none through a link. Run as root, it works in directories the
+//! service user owns, which could swap a directory for a link while the request travels: the
+//! writes still land in the directory the command opened.
+//!
+//! Where the command runs as root, it gives the pending key, and with it the key, the
+//! certificate, the CA certificate, and the directories of the key and of the certificate where it
+//! made them, to the service user, which renews them as it runs the node
+//! (API-node-renews-over-hub-link); it changes the owner of each file through the file it
+//! opened. Before it writes anything, it refuses a directory on the way that the service user
+//! cannot enter, and a directory of the key or of the certificate that exists and that the
+//! service user cannot write to, naming the chown, as the migration refuses a metric store. It
+//! gives the pending key before it sends the request, so that a service user it cannot give the
+//! files to leaves the token unused.
+//!
 //! Neither the token nor its secret appears in an error or the command's output.
 
+use std::ffi::OsString;
 use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use imedge_adapter_hub_link::enroll::{EnrollError, enroll as exchange};
@@ -39,6 +57,8 @@ use imedge_link::enroll::v1::enroll_refusal::Reason;
 use uuid::Uuid;
 
 use crate::config::{Config, DEFAULT_PKI_DIR};
+use crate::no_follow;
+use crate::service_user::{Access, ServiceUser};
 
 /// What an enrollment gave the node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,11 +75,15 @@ pub struct Enrolled {
     pub repeated: bool,
 }
 
-/// Where the hub is and where its files go: the address the command names or the section's, and
-/// the directory of the files where the configuration has no section.
+/// Where the hub is and where its files go: the address the command names or the section's, the
+/// directory of the files where the configuration has no section, and the service user that gets
+/// them where the command runs as root.
 pub struct Destination<'a> {
     pub address: Option<&'a str>,
     pub pki: Option<&'a Path>,
+    /// The service user, which renews the files as it runs the node
+    /// (API-node-renews-over-hub-link); `None` where the files stay the command's user's.
+    pub owner: Option<ServiceUser>,
 }
 
 /// Enrolls the node of the configuration `path` with the token of the text `token` at the hub of
@@ -107,7 +131,8 @@ pub fn enroll(path: &Path, token: &str, destination: &Destination<'_>) -> Result
         None => Files::in_directory(destination.pki.unwrap_or(Path::new(DEFAULT_PKI_DIR))),
     };
     files.apart_from_mesh(&config)?;
-    let (key, repeated) = files.pending_key()?;
+    let opened = files.open(destination.owner)?;
+    let (key, repeated) = opened.pending_key(destination.owner)?;
     let request = EnrollRequest {
         token_id: token.id.to_vec(),
         secret: token.secret().to_vec(),
@@ -144,13 +169,17 @@ pub fn enroll(path: &Path, token: &str, destination: &Destination<'_>) -> Result
         return Err(kept("the hub's certificate was not verified".into()));
     }
     let (roles, ca_der) = checked(&config, &token, &key, &enrolled).map_err(kept)?;
-    files
-        .write_certificates(&enrolled.certificate, &enrolled.ca_certificate)
+    opened
+        .write_certificates(
+            &enrolled.certificate,
+            &enrolled.ca_certificate,
+            destination.owner,
+        )
         .map_err(kept)?;
     if section.is_none() {
         add_section(path, &address, hub, &files).map_err(kept)?;
     }
-    files.take_key().map_err(kept)?;
+    opened.take_key().map_err(kept)?;
     Ok(Enrolled {
         hub,
         roles,
@@ -263,40 +292,204 @@ impl Files {
         Ok(())
     }
 
-    /// The pending key of an earlier run, and true; or a new key, kept as the pending key of mode
-    /// 0600 before it is used, and false.
-    fn pending_key(&self) -> Result<(String, bool), String> {
-        let pending = self.pending();
-        match std::fs::read_to_string(&pending) {
-            Ok(key) => return Ok((key, true)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("cannot read {}: {e}", pending.display())),
+    /// Opens the directory of each file from `/`, none through a link or a `..`. Where `owner`
+    /// is named, the service user that renews the files as root runs the command, it first
+    /// checks each directory without making one: the service user must enter each directory on
+    /// the way, and write to the directories of the key and the certificate where they exist.
+    /// It then makes those missing, of root and mode 0755, and gives the directories of the key
+    /// and the certificate among them to the service user.
+    fn open(&self, owner: Option<ServiceUser>) -> Result<Opened, String> {
+        let mut missing = Vec::new();
+        for (file, renewed) in [
+            (&self.ca, false),
+            (&self.certificate, true),
+            (&self.key, true),
+        ] {
+            let dir = directory_of(file)?;
+            match walk_checked(&dir, false, owner)? {
+                Some(opened) => {
+                    if let (true, Some(owner)) = (renewed, owner) {
+                        let chown = format!(
+                            "the node renews its certificate of the hub link there as that \
+                             user: give it the directory, as `chown {}:{} {}`, or name another \
+                             in [hub-link] or with --pki",
+                            owner.uid,
+                            owner.gid,
+                            dir.display()
+                        );
+                        owner.may(&dir, &opened, Access::Write, &chown)?;
+                    }
+                }
+                None if renewed => missing.push(dir),
+                None => {}
+            }
+        }
+        let at = |file: &Path| -> Result<At, String> {
+            let path = directory_of(file)?;
+            let dir = walk_checked(&path, true, owner)?
+                .ok_or_else(|| format!("cannot open {}", path.display()))?;
+            if let (true, Some(owner)) = (missing.contains(&path), owner) {
+                std::os::unix::fs::fchown(&dir, Some(owner.uid), Some(owner.gid)).map_err(|e| {
+                    format!("cannot give {} to the service user: {e}", path.display())
+                })?;
+            }
+            let name = file
+                .file_name()
+                .ok_or_else(|| format!("{} names no file", file.display()))?
+                .to_owned();
+            Ok(At {
+                dir,
+                name,
+                path: file.to_owned(),
+            })
+        };
+        let key = at(&self.key)?;
+        let pending = At {
+            dir: key
+                .dir
+                .try_clone()
+                .map_err(|e| format!("cannot open {}: {e}", self.key.display()))?,
+            name: self.pending().file_name().unwrap_or_default().to_owned(),
+            path: self.pending(),
+        };
+        Ok(Opened {
+            ca: at(&self.ca)?,
+            certificate: at(&self.certificate)?,
+            key,
+            pending,
+        })
+    }
+}
+
+/// The directory of `file`, the working directory for a bare name.
+fn directory_of(file: &Path) -> Result<PathBuf, String> {
+    match file.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => Ok(dir.to_owned()),
+        Some(_) => std::env::current_dir()
+            .map_err(|e| format!("cannot find the directory of {}: {e}", file.display())),
+        None => Err(format!("{} names no file", file.display())),
+    }
+}
+
+/// Opens the directory `dir` from `/`, none through a link, and with `create` makes each one
+/// missing; with the service user `owner`, it refuses a directory on the way and `dir` itself
+/// where that user cannot enter it, since the node reads the files below it as that user.
+fn walk_checked(
+    dir: &Path,
+    create: bool,
+    owner: Option<ServiceUser>,
+) -> Result<Option<OwnedFd>, String> {
+    let mut enter = |path: &Path, opened: &OwnedFd| match owner {
+        Some(owner) => owner.may(
+            path,
+            opened,
+            Access::Enter,
+            "the node reads the files of the hub link below it as that user: open the way to it, \
+             or name another directory in [hub-link] or with --pki",
+        ),
+        None => Ok(()),
+    };
+    no_follow::walk_visiting(&no_follow::names(dir)?, create, &mut enter)
+}
+
+/// The most bytes of a pending key the command reads, far above a PEM key of P-256 or RSA-4096.
+const KEY_AT_MOST: u64 = 64 * 1024;
+
+/// A file of the hub link: the directory it lies in, opened from `/` with no link followed, its
+/// name there, and its path for the messages.
+struct At {
+    dir: OwnedFd,
+    name: OsString,
+    path: PathBuf,
+}
+
+impl At {
+    /// Replaces the file by `content` of mode `mode` through its directory, of the service user
+    /// `owner` where one is named.
+    fn replace(&self, content: &[u8], mode: u32, owner: Option<ServiceUser>) -> Result<(), String> {
+        no_follow::replace_at(
+            &self.dir,
+            &self.name,
+            &self.path,
+            content,
+            mode,
+            owner.map(|o| (o.uid, o.gid)),
+        )
+    }
+}
+
+/// The files of the hub link, each written through the directory [`Files::open`] opened, so that
+/// a directory swapped for a link once it was opened leads no write elsewhere.
+struct Opened {
+    ca: At,
+    certificate: At,
+    key: At,
+    pending: At,
+}
+
+impl Opened {
+    /// The pending key of an earlier run, given to the service user `owner` where one is named,
+    /// and true; or a new key, kept as the pending key of mode 0600 before it is used, and false.
+    fn pending_key(&self, owner: Option<ServiceUser>) -> Result<(String, bool), String> {
+        let pending = &self.pending;
+        if let Some(file) = no_follow::open_file_at(&pending.dir, &pending.name, &pending.path)? {
+            if let Some(owner) = owner {
+                let uid = file
+                    .metadata()
+                    .map_err(|e| format!("cannot read {}: {e}", pending.path.display()))?
+                    .uid();
+                if uid != 0 && uid != owner.uid {
+                    return Err(format!(
+                        "{} is owned by the user {uid}, neither by root, which runs the command, \
+                         nor by the service user",
+                        pending.path.display()
+                    ));
+                }
+                std::os::unix::fs::fchown(&file, Some(owner.uid), Some(owner.gid)).map_err(
+                    |e| {
+                        format!(
+                            "cannot give {} to the service user: {e}",
+                            pending.path.display()
+                        )
+                    },
+                )?;
+            }
+            let mut key = String::new();
+            #[allow(clippy::disallowed_methods, reason = "bounded to KEY_AT_MOST by take")]
+            std::io::Read::read_to_string(&mut std::io::Read::take(file, KEY_AT_MOST), &mut key)
+                .map_err(|e| format!("cannot read {}: {e}", pending.path.display()))?;
+            return Ok((key, true));
         }
         let key = new_key().map_err(|e| e.to_string())?;
-        durable(&pending, key.as_bytes(), 0o600)?;
+        pending.replace(key.as_bytes(), 0o600, owner)?;
         Ok((key, false))
     }
 
-    /// Writes the CA certificate and the certificate.
-    fn write_certificates(&self, certificate: &str, ca: &str) -> Result<(), String> {
-        durable(&self.ca, format!("{}\n", ca.trim()).as_bytes(), 0o644)?;
-        durable(&self.certificate, certificate.as_bytes(), 0o644)
+    /// Writes the CA certificate and the certificate, of the service user `owner` where one is
+    /// named.
+    fn write_certificates(
+        &self,
+        certificate: &str,
+        ca: &str,
+        owner: Option<ServiceUser>,
+    ) -> Result<(), String> {
+        self.ca
+            .replace(format!("{}\n", ca.trim()).as_bytes(), 0o644, owner)?;
+        self.certificate
+            .replace(certificate.as_bytes(), 0o644, owner)
     }
 
     /// Puts the pending key in the key's place, the last write of an enrollment: a run stopped
     /// before it leaves the pending key, so that the next run sends it again and ends with the
     /// same certificate.
     fn take_key(&self) -> Result<(), String> {
-        let pending = self.pending();
-        std::fs::rename(&pending, &self.key)
-            .and_then(|()| sync_directory(&self.key))
-            .map_err(|e| {
-                format!(
-                    "cannot move {} to {}: {e}",
-                    pending.display(),
-                    self.key.display()
-                )
-            })
+        no_follow::rename_at(&self.key.dir, &self.pending.name, &self.key.name).map_err(|e| {
+            format!(
+                "cannot move {} to {}: {e}",
+                self.pending.path.display(),
+                self.key.path.display()
+            )
+        })
     }
 }
 

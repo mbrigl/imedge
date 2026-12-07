@@ -34,7 +34,7 @@ The fixture of the peer link, which `cases/peer-link.json` expects:
 
 Both targets belong to the edge node in the central database. The snmp feature of the analysed
 commit refuses the column `snmp_credential.tenant_uuid` of migration 15, so the script drops that
-column, as `php-node.py` does (docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md).
+column, as `php-node.py` does.
 
 It needs `bench/setup.sh` once and `openssl` for the keys of the relay and the tunnel. Its ports
 and its working directory differ from those of `php-node.py` and the baseline benchmark, so they

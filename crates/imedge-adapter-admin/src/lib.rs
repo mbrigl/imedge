@@ -36,11 +36,12 @@
 //!   ` expires <time>` or ` expired <time>` in UTC for a token that expires;
 //! - `token-revoke <id>` — the hub revokes the token at once and answers `ok`;
 //! - `enrollment-issue <tenant UUID or default> <roles> <node UUID or -> <lifetime in seconds
-//!   or ->` — the hub issues a one-time token of the enrollment (SEC-enrollment-on-hub-link-port
-//!   §3) with the roles `<roles>`, such as `peer,control`, for the node where one is named, which
-//!   expires after the lifetime, 24 hours where none is named and 7 days at most, and answers
-//!   `ok <id> <token> <expiry>`, the expiry in seconds since the Unix epoch: the one time the
-//!   token is shown. The token names the hub's node UUID and the fingerprint of its CA;
+//!   or ->` — the hub issues a one-time token of the enrollment
+//!   (SEC-enrollment-on-hub-link-port §3) with the roles `<roles>`, such as `peer,control`,
+//!   for the node where one is named, which expires after the lifetime, 24 hours where none is
+//!   named and 7 days at most, and answers `ok <id> <token> <expiry>`, the expiry in seconds since
+//!   the Unix epoch: the one time the token is shown. The token names the hub's node UUID and the
+//!   fingerprint of its CA;
 //! - `enrollments` — `ok list <count>`, followed by a line
 //!   `<id> <tenant> <roles> <node UUID or -> expires|expired <time> unused|used` per one-time
 //!   token, the time in UTC;

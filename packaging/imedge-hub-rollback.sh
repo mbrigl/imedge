@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
 # Takes the hub back to the PHP hub after `imedge-hub switch`, until the operator accepts the Rust
-# hub (docs/plan/hub/22-switch-and-rollback-of-the-hub.md): stops the Rust hub and its socket
-# unit imedge-hub.socket, moves that unit and the tmpfiles override of /run/imedge aside, applies
-# the node's tmpfiles entry again, which gives /run/imedge back to imedge, gives the PHP hub's
+# hub (the README's runbook *Switching the hub*): stops the Rust hub and its socket unit
+# imedge-hub.socket, moves that unit and the tmpfiles override of /run/imedge aside, applies the
+# node's tmpfiles entry again, which gives /run/imedge back to imedge, gives the PHP hub's
 # metric store back to imedge, and starts the PHP hub. In MySQL mode the PHP hub starts on the same
 # database, which holds every row the Rust hub wrote (DAT-hub-optionally-on-php-mysql §7); in
 # SQLite mode it starts on its own database, which the import left unchanged, so every write over

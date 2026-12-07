@@ -1,8 +1,8 @@
-//! The switch of the PHP hub to the hub's program and its rollback
-//! (`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`): `imedge-hub switch` as a process
-//! against a MariaDB of the test, whose database stands for the PHP hub's, a home directory laid
-//! out as the PHP hub's, and commands of the test in place of systemd, which log what they are
-//! asked to do. The rollback script of `packaging/` runs the same way.
+//! The switch of the PHP hub to the hub's program and its rollback (the README's runbook *Switching
+//! the hub*): `imedge-hub switch` as a process against a MariaDB of the test, whose database stands
+//! for the PHP hub's, a home directory laid out as the PHP hub's, and commands of the test in place
+//! of systemd, which log what they are asked to do. The rollback script of `packaging/` runs the
+//! same way.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "mysql")]
 
@@ -645,6 +645,114 @@ fn a_failure_after_the_shadow_hub_stopped_undoes_the_switch_and_starts_both_hubs
     assert_eq!(std::fs::read_to_string(&switch.hub.config).unwrap(), config);
     assert_eq!(std::fs::read_to_string(&switch.edge_config).unwrap(), edge);
     assert!(!switch.tmpfiles.exists() && !switch.socket_unit.exists());
+}
+
+impl Switch {
+    /// A stop of the shadow hub during which a worker of the PHP hub that escaped its stop
+    /// refreshes a record of the PHP hub, as bench run 8 found one after a switch.
+    fn stop_hub_while_a_php_worker_runs(&self) -> String {
+        self.logging(
+            "stop-hub",
+            &format!(
+                "mariadb --no-defaults --socket '{}' imedge -e \"{}\"",
+                self.db.socket().display(),
+                record(4343, false)
+            ),
+        )
+    }
+
+    /// The entries of the hub's state directory whose names start with `prefix`.
+    fn in_state(&self, prefix: &str) -> Vec<PathBuf> {
+        std::fs::read_dir(self.hub.dir.join("state"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(prefix))
+            .collect()
+    }
+}
+
+// Decision 51 of the hub's pull request: bench run 8 found a fresh record of the PHP hub after
+// the switch, likely of a worker of it that escaped the stop. Just before the hub takes over the
+// PHP hub's database, here by pointing [store.mysql] at it, the switch checks again that the PHP
+// hub has stopped; a record that is fresh again stops the switch, which says so and undoes what
+// it did, and the PHP hub and the shadow hub run again on the shadow operation's configuration.
+// Verifies: DAT-hub-optionally-on-php-mysql
+#[test]
+fn a_php_hub_that_runs_again_before_the_hub_takes_its_database_stops_the_switch_in_mysql_mode() {
+    let Some(switch) = Switch::new("switch-escaped-mysql") else {
+        return;
+    };
+    let db = &switch.db;
+    db.copy_database("imedge", "imedge_shadow");
+    db.sql(
+        Some("imedge_shadow"),
+        "UPDATE daemon_info SET ts_stopped = ts_last_update",
+    );
+    on_mysql(&switch.hub, db.socket(), "imedge_shadow");
+    switch.name_php();
+    let config = std::fs::read_to_string(&switch.hub.config).unwrap();
+    let edge = std::fs::read_to_string(&switch.edge_config).unwrap();
+    let (ok, said) = switch.run(&[("--stop-hub", switch.stop_hub_while_a_php_worker_runs())]);
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("the PHP hub runs again since its stop")
+            && said.contains("the PHP hub's record of the process 4343 on hub-host is still fresh"),
+        "{said}"
+    );
+    assert_eq!(
+        switch.logged(),
+        ["stop-php", "stop-hub", "start-php", "start-hub"],
+        "{said}"
+    );
+    assert_eq!(std::fs::read_to_string(&switch.hub.config).unwrap(), config);
+    assert_eq!(std::fs::read_to_string(&switch.edge_config).unwrap(), edge);
+    assert!(!switch.tmpfiles.exists() && !switch.socket_unit.exists());
+}
+
+// Decision 51 in SQLite mode: a record of the PHP hub that is fresh again after the import, just
+// before the switch swaps the databases, stops the switch; the shadow hub's database stays in
+// place, the imported one is removed, and the PHP hub and the shadow hub run again.
+// Verifies: DAT-central-store-own-schema
+#[test]
+fn a_php_hub_that_runs_again_before_the_swap_stops_the_switch_in_sqlite_mode() {
+    let Some(switch) = Switch::new("switch-escaped-sqlite") else {
+        return;
+    };
+    let password = switch.hub.dir.join("mysql.password");
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&password)
+            .unwrap();
+        std::io::Write::write_all(&mut file, b"imedge\n").unwrap();
+    }
+    switch.name_php();
+    let (ok, said) = switch
+        .hub
+        .command(&["import", &switch.php.display().to_string()]);
+    assert!(ok, "{said}");
+    let config = std::fs::read_to_string(&switch.hub.config).unwrap();
+    let database = switch.hub.dir.join("state/inventory.db");
+    let shadow = std::fs::read(&database).unwrap();
+    let (ok, said) = switch.run(&[("--stop-hub", switch.stop_hub_while_a_php_worker_runs())]);
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("the PHP hub runs again since its stop")
+            && said.contains("the PHP hub's record of the process 4343 on hub-host is still fresh"),
+        "{said}"
+    );
+    assert_eq!(
+        switch.logged(),
+        ["stop-php", "stop-hub", "start-php", "start-hub"],
+        "{said}"
+    );
+    assert_eq!(std::fs::read(&database).unwrap(), shadow);
+    assert_eq!(switch.in_state("shadow-"), Vec::<PathBuf>::new());
+    assert_eq!(switch.in_state("switch-"), Vec::<PathBuf>::new());
+    assert_eq!(std::fs::read_to_string(&switch.hub.config).unwrap(), config);
 }
 
 /// `rrdtool <args>` in the time zone UTC; its output.

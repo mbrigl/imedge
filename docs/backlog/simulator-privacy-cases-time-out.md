@@ -56,10 +56,9 @@ octets long in BER, and only then; load plays no part.
 The reproduction is deterministic: a test that advances the counter with the public
 `async_snmp::transport::alloc_request_id()` into each class before it queries the DES, 3DES, and
 AES users of every authentication protocol fails exactly the twelve DES and 3DES cases with a
-request-id of three octets (0x8001), twice, and none with two (0x81) or four (0x800001)
-(`.scratch/flake-sim-experiment2.log`, the test in `.scratch/flake-sim-experiment-test.rs`).
-120 runs of the test under load, eight at once beside 16 busy processors, did not fail
-(`.scratch/flake-sim-stress1.log`), as the cause predicts.
+request-id of three octets (0x8001), twice, and none with two (0x81) or four (0x800001).
+`crates/imedge-adapter-snmp/tests/des_padding.rs` pins that class today. 120 runs of the test
+under load, eight at once beside 16 busy processors, did not fail, as the cause predicts.
 
 The defect is the collector's, not only the test's: against any agent that pads as pysnmp does,
 the node drops each DES or 3DES answer whose scoped PDU is a multiple of 8 octets long, about one
@@ -71,7 +70,7 @@ hide that.
 2026-12-02 a failing test prints the simulator's log and standard error, and keeps its directory.
 
 **Patched locally on 2026-12-02.** The maintainer chose the local patch (decision 35 of
-2026-12-01, recorded in
+2026-12-02, recorded in
 [OPS-async-snmp-patched-locally](../adr/OPS-async-snmp-patched-locally.md)):
 
 - The workspace builds async-snmp 0.18.1 from `vendor/async-snmp/` through `[patch.crates-io]`.

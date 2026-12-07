@@ -1,6 +1,6 @@
 //! Changes single settings of a TOML file line by line, so that its comments and its layout stay:
 //! the switch of the hub sets the database and the metric store of the hub's configuration, and
-//! the socket of the edge node beside it (`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`).
+//! the socket of the edge node beside it (the README's runbook *Switching the hub*).
 //! It knows tables of plain or dotted names and settings of one line, which is what those files
 //! hold where they are changed; the caller parses the result again and compares what it wanted.
 

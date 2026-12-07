@@ -19,6 +19,7 @@ use imedge_app::text::printable;
 use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
+use imedge_node::service_user::ServiceUser;
 use imedge_node::{certificates, composition, hub_command, import_php};
 #[cfg(feature = "php-hub")]
 use imedge_node::{migrate_php, peer_links};
@@ -158,7 +159,8 @@ enum Command {
     /// trusts the CA of the token's fingerprint and the hub of the token's UUID alone. Without
     /// [hub-link], the command adds the section with the hub's address and UUID. The certificate
     /// of the PHP hub's CA stays. The new key waits in <key>.pending until the certificate is
-    /// written, so that a run after a lost answer sends it again with the same token.
+    /// written, so that a run after a lost answer sends it again with the same token. Run as
+    /// root, the command gives the files it writes to the service user imedge, which renews them.
     Enroll {
         /// The hub's address, host:port, where the configuration has no [hub-link].
         #[arg(long)]
@@ -248,7 +250,6 @@ struct Output {
 /// The group of the service user of the unit `imedge`.
 const SERVICE_GROUP: &str = "imedge";
 
-#[cfg(feature = "php-hub")]
 /// The service user of the unit `imedge`.
 const SERVICE_USER: &str = "imedge";
 
@@ -326,7 +327,14 @@ fn enroll(
     std::io::stdin()
         .read_line(&mut token)
         .map_err(|e| format!("cannot read the token from standard input: {e}"))?;
-    let destination = imedge_node::enrollment::Destination { address, pki };
+    let owner = owner_as(nix::unistd::geteuid().as_raw(), &|path| {
+        std::fs::read_to_string(path)
+    })?;
+    let destination = imedge_node::enrollment::Destination {
+        address,
+        pki,
+        owner,
+    };
     let enrolled = imedge_node::enrollment::enroll(config, &token, &destination);
     token.clear();
     let enrolled = enrolled?;
@@ -345,6 +353,28 @@ fn enroll(
     }
     eprintln!("imedge: the node links to the hub with its new certificate from its next start");
     Ok(())
+}
+
+/// The service user imedge of the group imedge, which gets the files a command writes where it
+/// runs as root (`euid` 0), as `read` reads /etc/passwd and /etc/group; none otherwise, where
+/// the files stay the command's user's.
+fn owner_as(
+    euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+) -> Result<Option<ServiceUser>, String> {
+    if euid != 0 {
+        return Ok(None);
+    }
+    let table = |path: &str| read(path).map_err(|e| format!("cannot read {path}: {e}"));
+    let missing = |what: &str| {
+        format!(
+            "the {what} {SERVICE_USER} does not exist; run as root, the command gives the files \
+             it writes to the service user, which packaging/install.sh makes"
+        )
+    };
+    let uid = id_of(&table("/etc/passwd")?, SERVICE_USER).ok_or_else(|| missing("user"))?;
+    let gid = id_of(&table("/etc/group")?, SERVICE_GROUP).ok_or_else(|| missing("group"))?;
+    Ok(Some(ServiceUser { uid, gid }))
 }
 
 /// The commands `hub follow` and `hub accept`.
@@ -540,7 +570,7 @@ fn migrate(
         return Err(format!("{} exists; it is never replaced", named.display()));
     }
     Config::parse(&text, &named).map_err(|e| e.to_string())?;
-    let service = migrate_php::ServiceUser { uid, gid };
+    let service = ServiceUser { uid, gid };
     let migrated = migrate_php::migrate(home, &config, options, service)?;
     write_output(output, &text)?;
     for warning in &migrated.warnings {
@@ -561,7 +591,7 @@ fn migrate(
             printable(&store.display().to_string())
         );
     }
-    let given = migrate_php::hand_over(&migrated.handed, uid, gid).map_err(|why| {
+    let given = imedge_node::service_user::hand_over(&migrated.handed, uid, gid).map_err(|why| {
         format!(
             "the migration is complete, but these files it wrote were not given to \
              {owner}:{group}. Before you start the node, find out who put each of these in place, and give what \
@@ -693,7 +723,7 @@ fn group_id(name: &str) -> Result<u32, String> {
 mod tests {
     use clap::Parser;
 
-    use super::{Cli, id_of};
+    use super::{Cli, ServiceUser, id_of, owner_as};
 
     // The review of 2026-11-29: a user or group the files of /etc do not list, such as one of
     // LDAP alone, is named by its number, as chown takes it; a name the files list wins.
@@ -706,6 +736,41 @@ mod tests {
         assert_eq!(id_of(table, "4242"), Some(4242));
         assert_eq!(id_of(table, "1000"), Some(1001));
         assert_eq!(id_of(table, "nobody-here"), None);
+    }
+
+    // Decision 43 of the hub's pull request: run as root, `imedge enroll` gives its files to
+    // the service user imedge of the group imedge, and refuses where either does not exist; run
+    // as another user, it gives them to nobody and reads neither file.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn the_files_of_a_command_run_as_root_go_to_the_service_user() {
+        let tables = |passwd: &'static str, group: &'static str| {
+            move |path: &str| match path {
+                "/etc/passwd" => Ok(passwd.to_owned()),
+                "/etc/group" => Ok(group.to_owned()),
+                _ => Err(std::io::Error::other("no such table")),
+            }
+        };
+        let users = "root:x:0:0::/root:/bin/sh\nimedge:x:981:981::/var/lib/imedge:/sbin/nologin\n";
+        let groups = "root:x:0:\nwheel:x:10:\nimedge:x:975:\n";
+        assert_eq!(
+            owner_as(0, &tables(users, groups)),
+            Ok(Some(ServiceUser { uid: 981, gid: 975 }))
+        );
+        let unread = |_: &str| -> std::io::Result<String> { panic!("read as another user") };
+        assert_eq!(owner_as(1000, &unread), Ok(None));
+        let no_user = owner_as(0, &tables("root:x:0:0::/root:/bin/sh\n", groups)).unwrap_err();
+        assert_eq!(
+            no_user,
+            "the user imedge does not exist; run as root, the command gives the files it writes \
+             to the service user, which packaging/install.sh makes"
+        );
+        let no_group = owner_as(0, &tables(users, "root:x:0:\n")).unwrap_err();
+        assert_eq!(
+            no_group,
+            "the group imedge does not exist; run as root, the command gives the files it writes \
+             to the service user, which packaging/install.sh makes"
+        );
     }
 
     // A build without the PHP hub's support offers none of the commands of the PHP mesh: no

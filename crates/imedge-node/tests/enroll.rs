@@ -1,11 +1,12 @@
-//! The edge's command `enroll` (SEC-enrollment-on-hub-link-port §5) as a process, against a hub
-//! of the test that serves the enrollment on the loopback with a CA of its own: the node makes a
-//! new key, receives its certificate of the hub's CA, and keeps it beside its certificate of the
+//! The edge's command `enroll` (SEC-enrollment-on-hub-link-port §5) as a process, against a
+//! hub of the test that serves the enrollment on the loopback with a CA of its own: the node makes
+//! a new key, receives its certificate of the hub's CA, and keeps it beside its certificate of the
 //! PHP hub's CA; it trusts the CA of the token's fingerprint alone; and neither its output nor its
 //! files hold the token.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::Write as _;
+use std::os::unix::fs::MetadataExt as _;
 #[cfg(feature = "php-hub")]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -27,6 +28,8 @@ use imedge_app::peer::{Role, Roles};
 use imedge_link::enroll::v1::{EnrollRequest, EnrollResponse, Enrolled, enroll_response::Outcome};
 use imedge_link::enroll::{ALPN, TokenText, codec};
 use imedge_node::config::Config;
+use imedge_node::enrollment::Destination;
+use imedge_node::service_user::ServiceUser;
 use prost::Message as _;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -65,6 +68,15 @@ type Received = Arc<Mutex<Vec<(String, String)>>>;
 /// certificate, takes one request after another, and has `ca` issue the certificate with the
 /// roles peer and control where the request carries [`SECRET`]. It keeps the requests it read.
 async fn hub(ca: Arc<CertificateAuthority>, fake: Fake) -> (String, Received) {
+    hub_with(ca, fake, Arc::new(|| {})).await
+}
+
+/// [`hub`], which runs `before_answer` once it read a request and before it answers.
+async fn hub_with(
+    ca: Arc<CertificateAuthority>,
+    fake: Fake,
+    before_answer: Arc<dyn Fn() + Send + Sync>,
+) -> (String, Received) {
     let own = ca
         .issue_with_new_key(
             fake.presents,
@@ -115,6 +127,7 @@ async fn hub(ca: Arc<CertificateAuthority>, fake: Fake) -> (String, Received) {
                 losing -= 1;
                 continue;
             }
+            before_answer();
             let roles = Roles::of(&[Role::Peer, Role::Control]);
             let issued = match fake.lying {
                 Some(node) => ca.issue_with_new_key(node, roles, Window::from_now(NODE_VALIDITY)),
@@ -402,10 +415,10 @@ async fn enroll_at(config: &Path, address: &str, pki: &Path, token: &str) -> (bo
     .unwrap()
 }
 
-// SEC-enrollment-on-hub-link-port §5 with the token's hub UUID: another node of the hub's CA that
-// plays the hub presents a certificate the pinned CA issued, but not of the hub the token names;
-// the node refuses it in the handshake and never sends the token. A token of another hub than
-// the one [hub-link] names is refused before any connection.
+// SEC-enrollment-on-hub-link-port §5 with the token's hub UUID: another node of the hub's CA
+// that plays the hub presents a certificate the pinned CA issued, but not of the hub the token
+// names; the node refuses it in the handshake and never sends the token. A token of another hub
+// than the one [hub-link] names is refused before any connection.
 // Verifies: SEC-enrollment-on-hub-link-port
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_refuses_another_node_of_the_hubs_ca_that_plays_the_hub() {
@@ -446,8 +459,8 @@ async fn a_node_refuses_another_node_of_the_hubs_ca_that_plays_the_hub() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-on-hub-link-port §5: the enrollment leaves the files of [mesh] untouched, so it
-// refuses to write the files of the hub link where they are those of [mesh], and sends nothing.
+// SEC-enrollment-on-hub-link-port §5: the enrollment leaves the files of [mesh] untouched, so
+// it refuses to write the files of the hub link where they are those of [mesh], and sends nothing.
 // Verifies: SEC-enrollment-on-hub-link-port
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_refuses_files_of_the_hub_link_that_are_those_of_the_mesh() {
@@ -473,9 +486,9 @@ async fn a_node_refuses_files_of_the_hub_link_that_are_those_of_the_mesh() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-on-hub-link-port §6 from the node's side: a run whose answer is lost after the
-// hub read the request leaves the new key pending, and the next run sends the same key again and
-// ends the enrollment; a run that stops after it wrote the certificate but before the key took
+// SEC-enrollment-on-hub-link-port §6 from the node's side: a run whose answer is lost after
+// the hub read the request leaves the new key pending, and the next run sends the same key again
+// and ends the enrollment; a run that stops after it wrote the certificate but before the key took
 // its place also leaves the key pending, and the next run ends with a key that matches the
 // certificate.
 // Verifies: SEC-enrollment-on-hub-link-port
@@ -563,4 +576,383 @@ async fn a_run_that_does_not_end_leaves_its_key_for_the_next_run() {
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&dir2).unwrap();
     std::fs::remove_dir_all(&dir3).unwrap();
+}
+
+/// A group of this process besides its own, which a file of its user may be given to without
+/// root; it stands for the service user's group. `None`, and a notice, where it has none.
+fn other_group() -> Option<u32> {
+    let own = nix::unistd::getegid();
+    let found = nix::unistd::getgroups()
+        .unwrap()
+        .into_iter()
+        .find(|group| *group != own && group.as_raw() != 0);
+    if found.is_none() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "the user of CI must have a group besides its own"
+        );
+        eprintln!("the user of the test has no group besides its own: this test checks nothing");
+    }
+    found.map(nix::unistd::Gid::as_raw)
+}
+
+/// Enrolls the node of `config` at `address` with the files in `pki` by the library, as the
+/// command run as root does with the service user `owner`.
+async fn enroll_for(
+    config: &Path,
+    address: &str,
+    pki: &Path,
+    token: &str,
+    owner: ServiceUser,
+) -> Result<imedge_node::enrollment::Enrolled, String> {
+    let (config, address, pki, token) = (
+        config.to_owned(),
+        address.to_owned(),
+        pki.to_owned(),
+        token.to_owned(),
+    );
+    tokio::task::spawn_blocking(move || {
+        let destination = Destination {
+            address: Some(&address),
+            pki: Some(&pki),
+            owner: Some(owner),
+        };
+        imedge_node::enrollment::enroll(&config, &token, &destination)
+    })
+    .await
+    .unwrap()
+}
+
+// Decision 43 of the hub's pull request (renewal on a default install): `imedge enroll` run as
+// root gives what it writes to the service user, so that the node renews its certificate as
+// that user: the directory of the key where it made it, the pending key, and with it the key,
+// the certificate, and the CA certificate. A directory it made further out stays as it was
+// made. A user that is not root may give a file of its own to a group it holds alone, so a
+// group of the test's user stands for the service user's here.
+// Verifies: API-node-renews-over-hub-link, SEC-enrollment-on-hub-link-port
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_as_root_gives_its_files_to_the_service_user() {
+    let Some(group) = other_group() else {
+        return;
+    };
+    let (dir, config) = edge("owner", false);
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub(ca.clone(), Fake::HONEST).await;
+    let pki = dir.join("var/hub");
+    let owner = ServiceUser {
+        uid: nix::unistd::geteuid().as_raw(),
+        gid: group,
+    };
+    let enrolled = enroll_for(&config, &address, &pki, &token(&ca), owner).await;
+    assert!(enrolled.is_ok(), "{enrolled:?}");
+    assert_eq!(received.lock().unwrap().len(), 1);
+    let own = nix::unistd::getegid().as_raw();
+    let gid = |path: &Path| std::fs::metadata(path).unwrap().gid();
+    for given in [
+        pki.clone(),
+        pki.join("hub-node.key"),
+        pki.join("hub-node.pem"),
+        pki.join("hub-ca.pem"),
+    ] {
+        assert_eq!(gid(&given), group, "{}", given.display());
+    }
+    for kept in [dir.join("var"), config.clone()] {
+        assert_eq!(gid(&kept), own, "{}", kept.display());
+    }
+
+    // A pending key an earlier run left, as one of root's before this change, is given too.
+    let (dir2, config2) = edge("owner-pending", false);
+    let pki2 = dir2.join("hub");
+    std::fs::create_dir_all(&pki2).unwrap();
+    let pending = pki2.join("hub-node.key.pending");
+    std::fs::write(&pending, imedge_adapter_pki::new_key().unwrap()).unwrap();
+    let enrolled = enroll_for(&config2, &address, &pki2, &token(&ca), owner).await;
+    assert!(enrolled.as_ref().is_ok_and(|e| e.repeated), "{enrolled:?}");
+    assert_eq!(gid(&pki2.join("hub-node.key")), group);
+    assert_eq!(gid(&pki2), own, "a directory that was there stays as it is");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&dir2).unwrap();
+}
+
+// A service user the run cannot give its pending key to stops the enrollment before it sends the
+// token, so that the token stays unused for the next run. The directory exists, open to the
+// service user's group, so that the run gets as far as the pending key.
+// Verifies: SEC-enrollment-on-hub-link-port
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_service_user_the_files_cannot_be_given_to_stops_the_enrollment_before_the_token() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if nix::unistd::geteuid().is_root() {
+        eprintln!("root may give a file to any user: this test checks nothing");
+        return;
+    }
+    let (dir, config) = edge("foreign-owner", false);
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub(ca.clone(), Fake::HONEST).await;
+    let pki = dir.join("hub");
+    std::fs::create_dir(&pki).unwrap();
+    std::fs::set_permissions(&pki, std::fs::Permissions::from_mode(0o770)).unwrap();
+    let owner = ServiceUser {
+        uid: nix::unistd::geteuid().as_raw() + 1,
+        gid: nix::unistd::getegid().as_raw(),
+    };
+    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+        .await
+        .unwrap_err();
+    assert!(
+        why.contains("hub-node.key.pending") && why.contains("service user"),
+        "{why}"
+    );
+    assert!(
+        received.lock().unwrap().is_empty(),
+        "no request reached the hub"
+    );
+    assert!(Config::load(&config).unwrap().hub_link.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Review round 2 of the fix of decision 43: run as root, the enrollment refuses a pending key of
+// a third user, neither root nor the service user, before it gives it away or sends it. The test
+// runs as such a third user to the service user it names.
+// Verifies: SEC-enrollment-on-hub-link-port
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let own = nix::unistd::geteuid().as_raw();
+    if own == 0 {
+        eprintln!("root's own pending key is no third user's: this test checks nothing");
+        return;
+    }
+    let (dir, config) = edge("third-user", false);
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub(ca.clone(), Fake::HONEST).await;
+    let pki = dir.join("hub");
+    std::fs::create_dir(&pki).unwrap();
+    std::fs::set_permissions(&pki, std::fs::Permissions::from_mode(0o770)).unwrap();
+    let pending = pki.join("hub-node.key.pending");
+    std::fs::write(&pending, "not a key of this node").unwrap();
+    let owner = ServiceUser {
+        uid: own + 1,
+        gid: nix::unistd::getegid().as_raw(),
+    };
+    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{} is owned by the user {own}, neither by root, which runs the command, nor by the \
+             service user",
+            pending.display()
+        )
+    );
+    assert!(
+        received.lock().unwrap().is_empty(),
+        "no request reached the hub"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&pending).unwrap(),
+        "not a key of this node"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Writes `[hub-link]` of the hub at `address` into `config`, with the CA certificate in `dir`,
+/// the certificate in `dir/<certificates>`, and the key in `dir/<keys>`.
+fn hub_link(config: &Path, address: &str, dir: &Path, certificates: &str, keys: &str) {
+    let mut text = std::fs::read_to_string(config).unwrap();
+    text.push_str(&format!(
+        "\n[hub-link]\naddress = \"{address}\"\nuuid = \"{HUB}\"\nca = \"{}\"\n\
+         certificate = \"{}\"\nkey = \"{}\"\n",
+        dir.join("hub-ca.pem").display(),
+        dir.join(certificates).join("hub-node.pem").display(),
+        dir.join(keys).join("hub-node.key").display(),
+    ));
+    std::fs::write(config, text).unwrap();
+}
+
+// The review of the fix of decision 43, finding 5: run as root, the enrollment refuses, before it
+// sends the token, a directory of the key or of the certificate that exists and that the service
+// user cannot write to, as the migration refuses a store, naming the chown; the renewal would
+// fail there later and quietly. Here the directory is the test user's, of mode 0550.
+// Verifies: API-node-renews-over-hub-link, SEC-enrollment-on-hub-link-port
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write_to() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub(ca.clone(), Fake::HONEST).await;
+    let owner = ServiceUser {
+        uid: nix::unistd::geteuid().as_raw(),
+        gid: nix::unistd::getegid().as_raw(),
+    };
+    let closed = |path: &Path| {
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o550)).unwrap();
+    };
+    let opened = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    };
+
+    // The directory of the key, as `--pki` names it, of an enrollment before the fix.
+    let (dir, config) = edge("closed-pki", false);
+    let pki = dir.join("hub");
+    closed(&pki);
+    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{pki} is owned by {uid}:{gid} with mode 550, which the service user ({uid}:{gid}) \
+             cannot write to; the node renews its certificate of the hub link there as that \
+             user: give it the directory, as `chown {uid}:{gid} {pki}`, or name another in \
+             [hub-link] or with --pki",
+            pki = pki.display(),
+            uid = owner.uid,
+            gid = owner.gid
+        )
+    );
+    opened(&pki);
+
+    // The directory of the certificate apart from that of the key, which the run would make.
+    let (dir2, config2) = edge("closed-certificates", false);
+    hub_link(&config2, &address, &dir2, "certificates", "keys");
+    closed(&dir2.join("certificates"));
+    let why = enroll_for(&config2, &address, &dir2, &token(&ca), owner)
+        .await
+        .unwrap_err();
+    assert!(
+        why.starts_with(&format!(
+            "{} is owned by",
+            dir2.join("certificates").display()
+        )) && why.contains("chown"),
+        "{why}"
+    );
+    assert!(!dir2.join("keys").exists(), "nothing was written");
+    opened(&dir2.join("certificates"));
+
+    assert!(
+        received.lock().unwrap().is_empty(),
+        "no request reached the hub"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&dir2).unwrap();
+}
+
+// Finding 5 of that review, the other half: a directory of the certificate apart from that of
+// the key, which the run makes, goes to the service user with the directory of the key.
+// Verifies: API-node-renews-over-hub-link
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_as_root_gives_each_directory_it_made_for_the_renewal() {
+    let Some(group) = other_group() else {
+        return;
+    };
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, _received) = hub(ca.clone(), Fake::HONEST).await;
+    let (dir, config) = edge("apart", false);
+    hub_link(&config, &address, &dir, "certificates", "keys");
+    let owner = ServiceUser {
+        uid: nix::unistd::geteuid().as_raw(),
+        gid: group,
+    };
+    let enrolled = enroll_for(&config, &address, &dir, &token(&ca), owner).await;
+    assert!(enrolled.is_ok(), "{enrolled:?}");
+    let gid = |path: &Path| std::fs::metadata(path).unwrap().gid();
+    for given in [
+        "keys",
+        "keys/hub-node.key",
+        "certificates",
+        "certificates/hub-node.pem",
+    ] {
+        assert_eq!(gid(&dir.join(given)), group, "{given}");
+    }
+    assert_eq!(gid(&dir), nix::unistd::getegid().as_raw());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Review round 2 of the fix of decision 43, finding 1: run as root, the enrollment writes the
+// pending key, the certificates, and the key through the directories it opened from `/` with no
+// link followed, so a directory the service user swaps for a link while the request travels
+// leads no write elsewhere: the files land in the directory the run opened, wherever it was
+// moved, and nothing in the link's target.
+// Verifies: API-node-renews-over-hub-link, SEC-enrollment-on-hub-link-port
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_directory_swapped_for_a_link_during_the_enrollment_leads_no_write_elsewhere() {
+    let (dir, config) = edge("swapped", false);
+    let pki = dir.join("hub");
+    let (away, elsewhere) = (dir.join("hub.away"), dir.join("elsewhere"));
+    let swap = {
+        let (pki, away, elsewhere) = (pki.clone(), away.clone(), elsewhere.clone());
+        Arc::new(move || {
+            std::fs::rename(&pki, &away).unwrap();
+            std::fs::create_dir(&elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &pki).unwrap();
+        })
+    };
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub_with(ca.clone(), Fake::HONEST, swap).await;
+    let owner = ServiceUser {
+        uid: nix::unistd::geteuid().as_raw(),
+        gid: nix::unistd::getegid().as_raw(),
+    };
+    let enrolled = enroll_for(&config, &address, &pki, &token(&ca), owner).await;
+    assert!(enrolled.is_ok(), "{enrolled:?}");
+    assert_eq!(received.lock().unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "nothing written through the link"
+    );
+    for name in ["hub-ca.pem", "hub-node.pem", "hub-node.key"] {
+        assert!(away.join(name).is_file(), "{name}");
+    }
+    assert!(!away.join("hub-node.key.pending").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Review round 2, finding 2: run as root, the enrollment refuses, before it sends the token, a
+// directory on the way to the files of the hub link that the service user cannot enter, as the
+// migration refuses one on the way to a store: the node could not reach its key. Here the way
+// is the test user's directory of mode 0700, and the service user another user of its group.
+// Verifies: API-node-renews-over-hub-link
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_as_root_refuses_a_way_the_service_user_cannot_enter() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if nix::unistd::geteuid().is_root() {
+        eprintln!(
+            "root's own files are no test of another user's access: this test checks nothing"
+        );
+        return;
+    }
+    let (dir, config) = edge("closed-way", false);
+    let way = dir.join("closed");
+    std::fs::create_dir(&way).unwrap();
+    std::fs::set_permissions(&way, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let pki = way.join("hub");
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub(ca.clone(), Fake::HONEST).await;
+    let owner = ServiceUser {
+        uid: nix::unistd::geteuid().as_raw() + 1,
+        gid: nix::unistd::getegid().as_raw(),
+    };
+    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{way} is owned by {uid}:{gid} with mode 700, which the service user ({other}:{gid}) \
+             cannot enter; the node reads the files of the hub link below it as that user: open \
+             the way to it, or name another directory in [hub-link] or with --pki",
+            way = way.display(),
+            uid = owner.uid - 1,
+            gid = owner.gid,
+            other = owner.uid
+        )
+    );
+    assert!(!pki.exists(), "nothing was made");
+    assert!(
+        received.lock().unwrap().is_empty(),
+        "no request reached the hub"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

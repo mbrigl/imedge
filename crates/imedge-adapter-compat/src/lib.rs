@@ -14,7 +14,7 @@
 //! codes are negative: the PHP jsonrpc library, which Icinga Web 2 and the PHP hub read answers
 //! with, rewrites -32602 and -32603 into "Got invalid error code …". The node sends the codes of
 //! JSON-RPC 2.0 once no PHP code reads its answers, with step 2 or REST (the maintainer,
-//! 2026-11-24; `docs/backlog/php-error-codes-on-the-wire.md`).
+//! 2026-11-24).
 //!
 //! Mirrors im-edge/node@65f829b: the routing of a request by its target and
 //! the answer to an unknown target.

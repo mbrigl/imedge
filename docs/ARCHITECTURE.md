@@ -611,8 +611,8 @@ golden path and the test pattern an agent copies from are named here.
   socket with it
   ([ARC-php-schema-in-shared-crate §3](adr/ARC-php-schema-in-shared-crate.md)). It is a crate of its
   own, not an adapter, because two adapters share it and no adapter may depend on another
-  ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and the
-  application crate do not use it.
+  ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and
+  the application crate do not use it.
 - **`imedge-php-schema`** — the PHP hub's central schema as data
   ([ARC-php-schema-in-shared-crate §2, §7](adr/ARC-php-schema-in-shared-crate.md)): the
   translation of inventory records into the change stream entries the PHP hub writes, from
@@ -982,8 +982,7 @@ golden path and the test pattern an agent copies from are named here.
   an empty list allows no address. `import-php` and `migrate-php` write no such setting. The
   allowed networks protect only in part: a node cannot tell who asked a call that its own hub
   passes on, so any caller the hub admits reaches every address inside them; a check of a call at
-  its origin waits for the protocol of step 2
-  (`docs/backlog/forwarded-call-checked-against-the-relay.md`).
+  its origin waits for the protocol of step 2.
   `[traps]` names the UDP address the node listens on for the traps and informs of its targets
   (`listen`) and how many traps of each target it keeps (`per-target`, 1,000 by default). Without
   the section the node listens for none and lists none. The module `traps` of `composition.rs`
@@ -1028,10 +1027,18 @@ golden path and the test pattern an agent copies from are named here.
   CA certificate and the certificate, each synced and renamed. Where the configuration has no
   `[hub-link]`, it then adds the section with the hub's UUID, and keeps the file as it was where
   it does not load. It renames the pending key into the key's place last, so a rerun finishes a
-  run stopped at any point. `renewal.rs` is the composition's `Renewing` of the renewal over the
-  hub link, over the files of `[hub-link]`: it makes the new key and writes it as the pending key
-  before its first request, asks with that key until a renewal keeps a certificate of it, also
-  after a restart, keeps a renewed certificate only where the CA of `[hub-link]` issued it for
+  run stopped at any point. It opens each directory from `/` with no link followed and reads,
+  writes, and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory
+  swapped for a link meanwhile leads no write elsewhere. Run as root, it gives the pending key,
+  before it sends the request, and then the certificates to the service user `imedge`, through
+  each file it opened, with the directories of the key and the certificate where it made them,
+  so that the renewal replaces them as that user; before it writes anything, it refuses a
+  directory on the way that user cannot enter, and such a directory that exists where that user
+  cannot write to it (`ServiceUser::may`, as the migration refuses a store).
+  `renewal.rs` is the composition's `Renewing` of the renewal over the hub link, over the files
+  of `[hub-link]`: it makes the new key and writes it as the pending key before its first
+  request, asks with that key until a renewal keeps a certificate of it, also after a restart,
+  keeps a renewed certificate only where the CA of `[hub-link]` issued it for
   the node's UUID, the new key, and the current roles, valid now within the CA's `CLOCK_SKEW` and
   outlasting the current one, and writes the certificate and the key in the enrollment's
   order. `hub_link.rs` first takes up a pending key
@@ -1284,17 +1291,18 @@ golden path and the test pattern an agent copies from are named here.
   has the CA issue a node certificate, from a request in base64, with the roles it names, and
   `certificates` answers the overview of the certificates.
   `enrollment-issue`, `enrollments`, and `enrollment-revoke` manage the one-time tokens of the
-  enrollment ([SEC-enrollment-on-hub-link-port §3](adr/SEC-enrollment-on-hub-link-port.md)) in
-  the same token file, as lines `enroll`: the id, the tenant, the roles, the node or none, the
-  SHA-256 hash of the 32 random bytes of the secret, the expiry, 24 hours by default and 7 days at
-  most, and once used the digest of the key, the node, and the certificate issued, so that the
-  node that repeats its request with that key after a lost answer receives the same certificate.
-  A used token cannot be revoked, and a line is deleted 7 days past its expiry, at a read of the
-  enrollment tokens or the hub's prune each minute. The file is replaced by a synced file renamed
-  into place, and the directory synced. Each token names the hub's node UUID beside the CA's
-  fingerprint, which `with_certificates` takes. `TokenFile` implements the port
-  `EnrollmentTokens`, comparing the hash in constant time; a tenant with an unused enrollment
-  token cannot be deleted.
+  enrollment
+  ([SEC-enrollment-on-hub-link-port §3](adr/SEC-enrollment-on-hub-link-port.md)) in the
+  same token file, as lines `enroll`: the id, the tenant, the roles, the node or none, the SHA-256
+  hash of the 32 random bytes of the secret, the expiry, 24 hours by default and 7 days at most, and
+  once used the digest of the key, the node, and the certificate issued, so that the node that
+  repeats its request with that key after a lost answer receives the same certificate. A used token
+  cannot be revoked, and a line is deleted 7 days past its expiry, at a read of the enrollment
+  tokens or the hub's prune each minute.
+  The file is replaced by a synced file renamed into place, and the directory synced. Each token
+  names the hub's node UUID beside the CA's fingerprint, which `with_certificates` takes.
+  `TokenFile` implements the port `EnrollmentTokens`, comparing the hash in constant time; a tenant
+  with an unused enrollment token cannot be deleted.
 - **`imedge-adapter-rest`** — the REST interface of the hub
   ([API-versioned-rest-management](adr/API-versioned-rest-management.md), on `axum` and `utoipa`
   by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
@@ -1504,7 +1512,10 @@ golden path and the test pattern an agent copies from are named here.
   listeners, those of its `node.json` and of `--php-listener`, accepts a connection, and where the
   stop fails starts the PHP hub again and refuses, so that nothing changed; in SQLite mode it then
   imports into a staging directory beside the store, which replaces the shadow hub's database once
-  the shadow hub stopped, keeping the token file and `ca.fingerprint`; it copies the PHP hub's CA
+  the shadow hub stopped, keeping the token file and `ca.fingerprint`; just before the hub takes
+  over the PHP hub's database, by that swap or by the configuration of MySQL mode, it checks the
+  record and the listeners once more (`still_stopped`) and undoes the switch where the PHP hub
+  runs again; it copies the PHP hub's CA
   certificate and signed certificates, never its key, into `php-ca/`, rewrites the hub's
   configuration line by line (`toml_lines.rs`), keeping the old one, and in MySQL mode writes the
   tmpfiles override of `/run/imedge`, the socket unit, and the edge's socket beside the hub. A step
@@ -1605,10 +1616,10 @@ golden path and the test pattern an agent copies from are named here.
   `ProtectSystem=full`, and `PrivateTmp=yes`, the tmpfiles entry of the socket directory
   `/run/imedge`, and the rollback script `/usr/sbin/imedge-rollback-php`. No package carries
   them; the README's *Installing the node* runs `install.sh`, which refuses a host of the PHP
-  node's package, installs rrdtool by dnf, apt, or zypper and the unit and the tmpfiles entry at
-  the paths of the PHP node's package under `/usr/lib` on every named distribution, and the
-  comparison and the rollback on the dnf family alone, and the repository's `LICENSE` and
-  `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one. Where
+  node's package without `--hub`, installs rrdtool by dnf, apt, or zypper and the unit and the
+  tmpfiles entry at the paths of the PHP node's package under `/usr/lib` on every named
+  distribution, and the comparison and the rollback on the dnf family alone, and the repository's
+  `LICENSE` and `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one. Where
   `net.ipv4.ping_group_range` leaves the group `imedge` out, it writes and applies
   `/etc/sysctl.d/60-imedge-ping.conf`, which widens the range to the group, so the ICMP collector
   opens its unprivileged socket. Beside `imedge.conf` it installs
@@ -1629,11 +1640,16 @@ golden path and the test pattern an agent copies from are named here.
   `/usr/lib/tmpfiles.d/imedge-hub.conf` of `/run/imedge-hub` (0700). It enables none of them and
   ships no `imedge-hub.socket`, so a hub in shadow operation serves no `/run/imedge/node.sock`
   ([API-mysql-hub-serves-local-socket §4, §7](adr/API-mysql-hub-serves-local-socket.md)); the
-  switch of the hub adds that unit. The operator's socket unit must take these values of
-  `[Socket]`, which `scripts/check-install.sh` checks where the unit is installed, by
-  `systemctl show` where systemd runs and else from the unit and its drop-ins, the last
-  assignment winning, and the hub checks
-  the mode and the owners of the socket and its directory at its start:
+  switch of the hub adds that unit. On the PHP hub's host, where the PHP node's package is
+  installed, `--hub` installs the hub alone, for the shadow operation and the switch: rrdtool, the
+  licence, the hub's files above, and the group of `--web-user`, and no file of the edge, so that
+  the PHP node's files stay as its package installed them; without `--hub` the script refuses
+  that host. The switch and the hub's rollback run no file of the edge; `imedge-hub migrate-php`
+  runs the edge's release binary there, by `--edge-program`. The operator's socket unit must
+  take these values of `[Socket]`, which `scripts/check-install.sh` checks where the unit is
+  installed, by `systemctl show` where systemd runs and else from the unit and its drop-ins, the
+  last assignment winning, and the hub checks the mode and the owners of the socket and its
+  directory at its start:
 
   ```ini
   [Socket]
@@ -2195,7 +2211,7 @@ created (`RedbStateStore::open_file`). Each store's rrdcached runs as the servic
 migration runs as root (`RunAs` of the RRD adapter, std's `CommandExt::uid` and `gid`), in
 directories the migration made for it and gave to that user first (`ready_store`), so its journal
 and RRD files are the service user's. Once the stores' rrdcached have stopped and the configuration
-is written, `migrate_php::hand_over` gives what the migration wrote as root to the service user the
+is written, `service_user::hand_over` gives what the migration wrote as root to the service user the
 same way, changing the owner of the descriptor it opened, so a link the service user puts in a
 directory of its own leads it nowhere. The inventory below each store, rrdcached's socket, and
 `--output` are still opened by path. Text of the service user's choosing that reaches root's

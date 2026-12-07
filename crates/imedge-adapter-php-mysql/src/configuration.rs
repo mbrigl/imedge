@@ -14,8 +14,8 @@
 //! scope*). The source reads them only of a credential of the node's tenant, which the selection
 //! may hand the node, so that no plain text of another tenant passes through the hub's memory. It
 //! reads `snmp_credential.tenant_uuid` by name, which the PHP hub of the analysed commits fails
-//! on (`docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md`); a database at version 14
-//! or 15 holds that column (`schema/php-hub/central-schema.md`, *Findings* 1).
+//! on; a database at version 14 or 15 holds that column (`schema/php-hub/central-schema.md`,
+//! *Findings* 1).
 //!
 //! Mirrors im-edge/inventory-feature@5701d2b: the selection of the targets and the credentials
 //! the hub ships to a node, and the columns of the credential it ships

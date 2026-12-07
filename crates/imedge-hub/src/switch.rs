@@ -1,8 +1,7 @@
-//! The switch of the PHP hub to the Rust hub (`imedge-hub switch`,
-//! `docs/plan/hub/22-switch-and-rollback-of-the-hub.md`), in the hub's MySQL mode and in its
-//! SQLite mode. The command stops the PHP hub itself, and refuses, changing nothing, where it
-//! cannot stop it or where another hub instance writes the PHP hub's database
-//! (DAT-hub-optionally-on-php-mysql §6).
+//! The switch of the PHP hub to the Rust hub (`imedge-hub switch`, the README's runbook *Switching
+//! the hub*), in the hub's MySQL mode and in its SQLite mode. The command stops the PHP hub itself,
+//! and refuses, changing nothing, where it cannot stop it or where another hub instance writes the
+//! PHP hub's database (DAT-hub-optionally-on-php-mysql §6).
 //!
 //! - **MySQL mode** (DAT-hub-optionally-on-php-mysql §5, API-mysql-hub-serves-local-socket §7):
 //!   it stops the PHP hub and checks that its record in the table of instances is stopped or
@@ -25,7 +24,9 @@
 //! the certificates that keep the transition mode on.
 //!
 //! After the stop it also checks that no listener of the PHP node, of `listeners` in its
-//! `node.json` and of `--php-listener`, accepts a connection. A refusal after the stop command
+//! `node.json` and of `--php-listener`, accepts a connection. Once the shadow hub stopped, just
+//! before the hub takes over the PHP hub's database, it checks the record and the listeners once
+//! more, since a worker of the PHP hub may have escaped the stop. A refusal after the stop command
 //! ran starts the PHP hub again, so that nothing changed. A failure after the shadow hub stopped
 //! undoes what the switch did, in the reverse order, and starts the PHP hub and the shadow hub
 //! again; where that fails too, the message names `imedge-hub-rollback`.
@@ -629,16 +630,7 @@ fn stop_the_php_hub(
         .map_err(|e| format!("cannot stop the PHP hub: {e}"))?;
     let deadline = Instant::now() + options.stopped_within;
     loop {
-        let records = imedge_adapter_php_mysql::recorded(database).map_err(|e| e.to_string())?;
-        let still = match records.iter().find(|r| r.fresh) {
-            Some(record) => Some(format!(
-                "the PHP hub's record of the process {} on {} is still fresh",
-                record.pid, record.host
-            )),
-            None => accepting(listeners)
-                .map(|listener| format!("the PHP node still accepts connections on {listener}")),
-        };
-        match still {
+        match running(database, listeners)? {
             None => return Ok(()),
             Some(still) if Instant::now() >= deadline => {
                 return Err(format!(
@@ -648,6 +640,39 @@ fn stop_the_php_hub(
             }
             Some(_) => std::thread::sleep(Duration::from_millis(500)),
         }
+    }
+}
+
+/// What shows that the PHP hub runs: a fresh record in its table of instances, or one of
+/// `listeners` that accepts a connection; `None` where neither does.
+fn running(
+    database: &imedge_adapter_php_mysql::Database,
+    listeners: &[String],
+) -> Result<Option<String>, String> {
+    let records = imedge_adapter_php_mysql::recorded(database).map_err(|e| e.to_string())?;
+    Ok(match records.iter().find(|r| r.fresh) {
+        Some(record) => Some(format!(
+            "the PHP hub's record of the process {} on {} is still fresh",
+            record.pid, record.host
+        )),
+        None => accepting(listeners)
+            .map(|listener| format!("the PHP node still accepts connections on {listener}")),
+    })
+}
+
+/// Refuses where the PHP hub runs again since its stop, as a worker of it that escaped the stop
+/// does (decision 51 of the hub's pull request): checked just before the hub takes over the PHP
+/// hub's database, which no two hubs may write at once.
+fn still_stopped(
+    database: &imedge_adapter_php_mysql::Database,
+    listeners: &[String],
+) -> Result<(), String> {
+    match running(database, listeners)? {
+        None => Ok(()),
+        Some(why) => Err(format!(
+            "the PHP hub runs again since its stop: {why}; stop each of its processes, then \
+             switch again"
+        )),
     }
 }
 
@@ -839,10 +864,13 @@ pub fn switch(options: &Options) -> Result<Done, SwitchError> {
         options,
         (mode, &state, &staging, &stamp),
         (&switched, &php),
+        (&php_database, &listeners),
         &mut undo,
         &mut done,
     );
     if let Err(why) = switched_files {
+        // The imported database, where a failure came before the swap moved it.
+        let _ = std::fs::remove_dir_all(&staging);
         let store = php
             .store
             .as_ref()
@@ -876,14 +904,19 @@ pub fn switch(options: &Options) -> Result<Done, SwitchError> {
 }
 
 /// The switch's changes past the stop of the shadow hub, each recorded in `undo`: the
-/// databases, the configuration, the metric store, the socket, and the start of the hub.
+/// databases, the configuration, the metric store, the socket, and the start of the hub. First
+/// it checks again that the PHP hub of `database` and `listeners` has stopped, just before the
+/// hub takes over its database: by the swap of the imported database in SQLite mode, and by the
+/// configuration that names the PHP hub's database in MySQL mode.
 fn switch_files(
     options: &Options,
     (mode, state, staging, stamp): (Backend, &Path, &Path, &str),
     (switched, php): (&str, &PhpHub),
+    (database, listeners): (&imedge_adapter_php_mysql::Database, &[String]),
     undo: &mut Undo,
     done: &mut Done,
 ) -> Result<(), String> {
+    still_stopped(database, listeners)?;
     if mode == Backend::Sqlite {
         done.push(swap_databases(state, staging, stamp, undo)?);
     }

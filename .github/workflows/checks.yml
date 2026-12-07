@@ -187,15 +187,32 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The hub's tests, the per-role reruns, the static release builds, and the simulator tests
+    # take about 42 minutes on a 16-core host (scripts/check-all.sh); the hosted runner is slower.
+    timeout-minutes: 90
     # clang compiles the C code of ring and SQLite for the aarch64 musl release binary
     # (.cargo/config.toml).
+    #
+    # The job builds the workspace in several target directories (the per-role reruns, the hub
+    # with its feature mysql, the self-test of the build script), which fill the runner's disk
+    # with full debug information. Line tables keep the file and line of a panic's backtrace;
+    # incremental builds help no single run.
     env:
       CC_aarch64_unknown_linux_musl: clang
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The runner image carries toolsets the job uses none of; without removing them, the linker
+      # dies of a full disk (SIGBUS). df shows the space before and after.
+      - name: Free the runner's disk of toolsets the job does not use
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       # rustup reads rust-toolchain.toml and installs the pinned version, its components, and the
       # musl targets.
       - name: Install the pinned Rust toolchain
@@ -208,7 +225,12 @@ jobs:
       # (crates/imedge-adapter-snmp/tests/traps.rs, crates/imedge-node/tests/traps.rs). The tests
       # of the MySQL mode of the hub start a MariaDB server of their own with mariadbd,
       # mariadb-install-db, and mariadb of the package mariadb-server, and fail in CI without them
-      # (crates/imedge-adapter-php-mysql/src/testing.rs).
+      # (crates/imedge-adapter-php-mysql/src/testing.rs). The simulator tests of the SNMP adapter,
+      # the test of the patched async-snmp among them (OPS-async-snmp-patched-locally), and the
+      # tests of the hub that poll an agent start snmpsim-command-responder of snmpsim, which pipx
+      # installs with the package cryptography as in the Dev Container, and fail in CI without it
+      # (crates/imedge-adapter-snmp/tests/common/mod.rs,
+      # crates/imedge-hub/tests/common/processes.rs).
       # clang cross-compiles the C code of ring and SQLite for the aarch64 release binary; musl-gcc
       # of musl-tools compiles it for the x86_64 one, as in the Dev Container.
       # musl-dev:arm64 holds the C headers of musl for aarch64, against which clang compiles the
@@ -227,8 +249,18 @@ jobs:
             'Components: main universe' 'Architectures: arm64' \
             'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
             | sudo tee /etc/apt/sources.list.d/ubuntu-ports-arm64.sources > /dev/null
-      - name: Install rrdtool, rrdcached, redis-server, snmp, mariadb-server, clang, musl-tools, and musl-dev:arm64
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends rrdtool rrdcached redis-server snmp mariadb-server clang musl-tools musl-dev:arm64
+      # The runner image may carry a newer binutils, gcc, or snmp than its archive serves, and the
+      # cross toolchain musl-dev:arm64 pulls in needs the archive's version: apt then downgrades
+      # them, which the ephemeral runner allows. The list of what moved stays in the log.
+      - name: Install rrdtool, rrdcached, redis-server, snmp, mariadb-server, clang, musl-tools, musl-dev:arm64, and pipx
+        run: sudo apt-get update -q && sudo apt-get install -y -q --allow-downgrades --no-install-recommends rrdtool rrdcached redis-server snmp mariadb-server clang musl-tools musl-dev:arm64 pipx
+      - name: Install snmpsim with the package cryptography
+        run: |
+          # The hosted image ships pipx with its bin directory on PATH; the apt package and the
+          # line below keep the step working on a runner image without them.
+          pipx install snmpsim
+          pipx inject snmpsim cryptography
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:

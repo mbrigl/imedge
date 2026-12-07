@@ -13,20 +13,24 @@
 # the few programs of the system the scripts call.
 # The cases hold, for each package manager, the packages it is asked for, the files installed with
 # their modes, the programs installed on the dnf family alone, the service user made once, and the
-# sysctl file that admits the group; a host of a PHP node, whose user and home exist and stay as
-# they are; a group imedge without the user, and the user without the group; the daemon-reload
-# where systemd runs; packaging/install.sh alone with the ranges it meets, empty, covering the gid,
-# and leaving it out below or above, each also with the tab between its numbers that the real
-# sysctl -n prints, and the sysctl file it then applies; a check that skips
-# itself without --in-container or --image; the container that --image starts; and the failures:
-# the PHP node's package still installed, no package manager, a package without rrdcached, a unit
-# that systemd-analyze refuses, a tmpfiles entry that systemd-tmpfiles refuses, and an imedge
-# init that fails. A hub host's install with --web-user, the check's own, gets the group
-# imedge-web with the web server's user alone and the socket directory /run/imedge-edge, and is
-# refused for the edge's user, an unknown user, or a group with another member. An operator's
-# socket unit of the hub passes with the owner, group, and mode of §5 that systemd takes, by its
-# lines and drop-ins or by systemctl show, and fails otherwise. Whether the real distributions accept the installation, the
-# install job of CI decides.
+# sysctl file that admits the group, and the directory pki of the home made by the service user; a
+# host of a PHP node, whose user and home exist and stay as they are, and which gets pki; a group
+# imedge without the user, and the user without the group; the daemon-reload where systemd runs;
+# packaging/install.sh alone with the ranges it meets, empty, covering the gid, and leaving it out
+# below or above, each also with the tab between its numbers that the real sysctl -n prints, and the
+# sysctl file it then applies; a check that skips itself without --in-container or --image; the
+# container that --image starts; the PHP hub's host, where imedge-node is installed, on which
+# install.sh --hub installs the hub alone, without a file of the edge and without touching the PHP
+# node's files, with or without the edge's release binaries, and without --hub refuses; and the
+# failures: the PHP node's package still installed, no package manager, a package without
+# rrdcached, a unit that systemd-analyze refuses, a tmpfiles entry that systemd-tmpfiles refuses, a
+# pki that is a symbolic link, a pki that exists with a mode the service user cannot write to, and
+# an imedge init that fails. A hub host's install with
+# --web-user, the check's own, gets the group imedge-web with the web server's user alone and the
+# socket directory /run/imedge-edge, and is refused for the edge's user, an unknown user, or a group
+# with another member. An operator's socket unit of the hub passes with the owner, group, and mode
+# of §5 that systemd takes, by its lines and drop-ins or by systemctl show, and fails otherwise.
+# Whether the real distributions accept the installation, the install job of CI decides.
 #
 # Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
@@ -141,6 +145,8 @@ no_line_like() { ! grep -qxE -- "$2" "$1/log"; }
 # shellcheck disable=SC2317,SC2329 # run by check
 said() { grep -qF -- "$2" "$1/out"; }
 # shellcheck disable=SC2317,SC2329 # run by check
+not_said() { ! grep -qF -- "$2" "$1/out"; }
+# shellcheck disable=SC2317,SC2329 # run by check
 mode() { [[ "$(stat -c '%a' "$1/dest/$2")" == "$3" ]]; }
 # shellcheck disable=SC2317,SC2329 # run by check
 same() { cmp -s "$ROOT/packaging/$2" "$1/dest/$3"; }
@@ -175,6 +181,9 @@ for manager in dnf apt-get zypper; do
   check "$manager: no group of its own" no_line_like "$dir" "groupadd -r imedge"
   check "$manager: its home, mode 0750" mode "$dir" var/lib/imedge 750
   check "$manager: the home given to it" logged "$dir" "chown imedge:imedge $dir/dest/var/lib/imedge"
+  check "$manager: its directory pki, mode 0750" mode "$dir" var/lib/imedge/pki 750
+  check "$manager: the directory pki made by imedge" logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
+  check "$manager: no chown of pki as root" no_line_like "$dir" "chown .*/var/lib/imedge/pki"
   check "$manager: /etc/imedge" mode "$dir" etc/imedge 755
   check "$manager: the program" mode "$dir" usr/bin/imedge 755
   check "$manager: the licence beside it" copied "$dir" LICENSE usr/share/doc/imedge/LICENSE
@@ -246,7 +255,9 @@ chmod 0700 "$dir/dest/var/lib/imedge"
 check "a PHP node's host: the check passes" [ "$(run_check "$dir")" = 0 ]
 check "a PHP node's host: no new user" no_line_like "$dir" "useradd .* imedge"
 check "a PHP node's host: the home untouched" mode "$dir" var/lib/imedge 700
-check "a PHP node's host: the home's owner untouched" no_line_like "$dir" "chown .*$dir/dest/var/lib/imedge(/.*)?"
+check "a PHP node's host: the home's owner untouched" no_line_like "$dir" "chown .*$dir/dest/var/lib/imedge"
+check "a PHP node's host: the directory pki made" mode "$dir" var/lib/imedge/pki 750
+check "a PHP node's host: the directory pki made by imedge" logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
 check "where systemd runs: a daemon-reload" logged "$dir" "systemctl daemon-reload"
 
 # A group imedge without the user, and the user without the group: the missing one is made.
@@ -457,6 +468,90 @@ check "the PHP node's package installed: named" said "$dir" "the PHP node's pack
 check "the PHP node's package installed: no package installed" not_logged "$dir" "dnf -y install rrdtool"
 check "the PHP node's package installed: nothing installed" absent "$dir" usr/bin/imedge
 
+# The PHP hub's host: imedge-node installed, its user, home, program, unit, and tmpfiles entry in
+# place, systemd running. install.sh --hub installs the hub alone and leaves the PHP node's files as
+# they are and writes none of the edge's; without --hub it refuses as before.
+# php_hub_host <case> — the PHP node's package and files in <case>.
+php_hub_host() {
+  stand_in "$1/bin" rpm 'case "$*" in "-q imedge-node") exit 0 ;; esac; exit 1'
+  touch "$1/user" "$1/group" "$1/web-user"
+  mkdir -p "$1/dest/var/lib/imedge" "$1/dest/usr/bin" "$1/dest/usr/lib/systemd/system" \
+    "$1/dest/usr/lib/tmpfiles.d" "$1/dest/run/systemd/system"
+  chmod 0700 "$1/dest/var/lib/imedge"
+  for file in "${PHP_FILES[@]}"; do
+    printf 'the PHP node: %s\n' "$file" > "$1/dest/$file"
+  done
+  php_files "$1" > "$1/php-files"
+}
+# php_files <case> — the path, mode, and content of each of the PHP node's files, and its home.
+php_files() {
+  (cd "$1/dest" && stat -c '%n %a' "${PHP_FILES[@]}" var/lib/imedge && sha256sum "${PHP_FILES[@]}")
+}
+PHP_FILES=(usr/bin/imedge usr/bin/imedge-worker usr/lib/systemd/system/imedge.service usr/lib/tmpfiles.d/imedge.conf)
+# The edge's files, of steps 2 to 7 of install.sh, none of which the hub alone writes.
+EDGE_FILES=(var/lib/imedge/pki etc/imedge usr/bin/imedge-shadow-compare usr/sbin/imedge-rollback-php
+  usr/lib/systemd/system/imedge-traps.socket usr/lib/tmpfiles.d/imedge-edge.conf run/imedge
+  run/imedge-edge "$PING_CONF")
+# shellcheck disable=SC2317,SC2329 # run by check
+php_untouched() { [[ "$(php_files "$1")" == "$(< "$1/php-files")" ]]; }
+dir="$(new_case php-hub dnf)"
+php_hub_host "$dir"
+check "the PHP hub's host, --hub: install.sh passes" [ "$(run_install "$dir" --hub --web-user imedge-check-web)" = 0 ]
+check "the PHP hub's host, --hub: the hub alone, said" said "$dir" "the hub alone, beside the PHP hub"
+check "the PHP hub's host, --hub: the PHP node's package looked for" logged "$dir" "rpm -q imedge-node"
+check "the PHP hub's host, --hub: rrdtool and rrdcached" logged "$dir" "dnf -y install rrdtool"
+check "the PHP hub's host, --hub: the PHP node's files untouched" php_untouched "$dir"
+check "the PHP hub's host, --hub: no user imedge made" no_line_like "$dir" "useradd .* imedge"
+check "the PHP hub's host, --hub: no group imedge made" no_line_like "$dir" "groupadd -r imedge"
+check "the PHP hub's host, --hub: nothing given to imedge" no_line_like "$dir" "chown imedge:.*"
+check "the PHP hub's host, --hub: nothing run as imedge" not_logged "$dir" "runuser -u imedge "
+for file in "${EDGE_FILES[@]}"; do
+  check "the PHP hub's host, --hub: no edge file /$file" absent "$dir" "$file"
+done
+check "the PHP hub's host, --hub: no tmpfiles entry of the edge applied" no_line_like "$dir" "systemd-tmpfiles .*--prefix /run/imedge(-edge)?"
+check "the PHP hub's host, --hub: no sysctl" not_logged "$dir" "sysctl"
+check "the PHP hub's host, --hub: the licence" copied "$dir" LICENSE usr/share/doc/imedge/LICENSE
+check "the PHP hub's host, --hub: the third-party notices" copied "$dir" THIRD-PARTY-NOTICES.md usr/share/doc/imedge/THIRD-PARTY-NOTICES.md
+check "the PHP hub's host, --hub: the hub's service user" logged_like "$dir" 'useradd -r -U -d /var/lib/imedge-hub -s (/usr)?/sbin/nologin imedge-hub'
+check "the PHP hub's host, --hub: the hub's home, mode 0700" mode "$dir" var/lib/imedge-hub 700
+check "the PHP hub's host, --hub: the hub's home given to it" logged "$dir" "chown imedge-hub:imedge-hub $dir/dest/var/lib/imedge-hub"
+check "the PHP hub's host, --hub: /etc/imedge-hub, mode 0750" mode "$dir" etc/imedge-hub 750
+check "the PHP hub's host, --hub: /etc/imedge-hub of the group imedge-hub" logged "$dir" "chown root:imedge-hub $dir/dest/etc/imedge-hub"
+check "the PHP hub's host, --hub: the hub's program" mode "$dir" usr/bin/imedge-hub 755
+check "the PHP hub's host, --hub: the hub's rollback" same "$dir" imedge-hub-rollback.sh usr/sbin/imedge-hub-rollback
+for hub_unit in imedge-hub.service imedge-hub-compare.service imedge-hub-compare.timer; do
+  check "the PHP hub's host, --hub: the hub's unit $hub_unit" same "$dir" "$hub_unit" "usr/lib/systemd/system/$hub_unit"
+done
+check "the PHP hub's host, --hub: no socket unit of the hub" absent "$dir" usr/lib/systemd/system/imedge-hub.socket
+check "the PHP hub's host, --hub: the hub's tmpfiles entry" same "$dir" imedge-hub.tmpfiles usr/lib/tmpfiles.d/imedge-hub.conf
+check "the PHP hub's host, --hub: that entry applied" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge-hub"
+check "the PHP hub's host, --hub: /run/imedge-hub, mode 0700" mode "$dir" run/imedge-hub 700
+check "the PHP hub's host, --hub: a daemon-reload" logged "$dir" "systemctl daemon-reload"
+check "the PHP hub's host, --hub: the group imedge-web" logged "$dir" "groupadd -r imedge-web"
+check "the PHP hub's host, --hub: the web server's user in it" logged "$dir" "usermod -a -G imedge-web imedge-check-web"
+check "the PHP hub's host, --hub: the edge not said installed" not_said "$dir" "the node is installed"
+check "the PHP hub's host, --hub: the hub said installed" said "$dir" "the hub is installed"
+# The edge's release binaries are not needed there.
+dir="$(new_case php-hub-no-edge dnf)"
+php_hub_host "$dir"
+rm "$dir/release/imedge" "$dir/release/imedge-shadow-compare"
+check "the PHP hub's host, --hub, no edge binaries: install.sh passes" [ "$(run_install "$dir" --hub)" = 0 ]
+check "the PHP hub's host, --hub, no edge binaries: the hub's program" mode "$dir" usr/bin/imedge-hub 755
+check "the PHP hub's host, --hub, no edge binaries: the PHP node's files untouched" php_untouched "$dir"
+# Without --hub the refusal stays, before anything is installed.
+dir="$(new_case php-hub-no-flag dnf)"
+php_hub_host "$dir"
+check "the PHP hub's host without --hub: exit 1" [ "$(run_install "$dir" --web-user imedge-check-web)" = 1 ]
+check "the PHP hub's host without --hub: named" said "$dir" "the PHP node's package imedge-node is installed"
+check "the PHP hub's host without --hub: no package installed" not_logged "$dir" "dnf -y install rrdtool"
+check "the PHP hub's host without --hub: the PHP node's files untouched" php_untouched "$dir"
+for file in "${EDGE_FILES[@]}" usr/share/doc/imedge/LICENSE usr/bin/imedge-hub var/lib/imedge-hub; do
+  check "the PHP hub's host without --hub: nothing at /$file" absent "$dir" "$file"
+done
+check "the PHP hub's host without --hub: no user made" not_logged "$dir" "useradd"
+check "the PHP hub's host without --hub: no group imedge-web made" not_logged "$dir" "groupadd"
+check "the PHP hub's host without --hub: no member added" not_logged "$dir" "usermod"
+
 dir="$(new_case no-manager dnf)"
 rm "$dir/bin/dnf"
 check "no package manager: exit 1" [ "$(run_check "$dir")" = 1 ]
@@ -478,8 +573,37 @@ stand_in "$dir/bin" systemd-tmpfiles 'exit 65'
 check "an entry systemd-tmpfiles refuses: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "an entry systemd-tmpfiles refuses: named" said "$dir" "packaging/install.sh without --hub failed"
 
+# A directory pki that exists stays as it is, and the check refuses it where the service user
+# cannot write to it, as one of mode 0700 here; that it is the service user's, the stat of the
+# check decides in the container, since every file of a case is the case's user's.
+dir="$(new_case pki-kept apt-get)"
+mkdir -p "$dir/dest/var/lib/imedge/pki"
+chmod 0700 "$dir/dest/var/lib/imedge/pki"
+check "a directory pki of mode 0700: exit 1" [ "$(run_check "$dir")" = 1 ]
+check "a directory pki of mode 0700: named" said "$dir" "/var/lib/imedge/pki has the owner and mode"
+check "a directory pki of mode 0700: kept" mode "$dir" var/lib/imedge/pki 700
+check "a directory pki of mode 0700: not made again" not_logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
+
+# The home is imedge's, which could put a link in place of pki while install.sh runs as root: a
+# link there, to a directory or to nothing, is refused and nothing is made or given through it.
+for target in directory nothing; do
+  dir="$(new_case "pki-link-$target" dnf)"
+  mkdir -p "$dir/dest/var/lib/imedge"
+  [[ "$target" == directory ]] && mkdir -m 0700 "$dir/elsewhere"
+  ln -s "$dir/elsewhere" "$dir/dest/var/lib/imedge/pki"
+  check "a pki that links to $target: exit 1" [ "$(run_install "$dir")" = 1 ]
+  check "a pki that links to $target: named" said "$dir" "/var/lib/imedge/pki is a symbolic link"
+  check "a pki that links to $target: nothing made through it" not_logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
+  check "a pki that links to $target: nothing given through it" no_line_like "$dir" "chown .*pki"
+  check "a pki that links to $target: nothing installed after it" absent "$dir" usr/bin/imedge
+done
+elsewhere_mode="$(stat -c %a "$work/pki-link-directory/elsewhere")"
+check "a pki that links to a directory: its mode untouched" [ "$elsewhere_mode" = 700 ]
+check "a pki that links to nothing: nothing made there" [ ! -e "$work/pki-link-nothing/elsewhere" ]
+
 dir="$(new_case init-fails dnf)"
-stand_in "$dir/bin" runuser 'exit 1'
+# runuser fails for the init alone, since install.sh makes pki through it too.
+stand_in "$dir/bin" runuser 'case "$*" in *" init "*) exit 1 ;; esac; shift 3; exec "$@"'
 check "an imedge init that fails: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "an imedge init that fails: named" said "$dir" "imedge init as the service user failed"
 

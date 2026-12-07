@@ -904,7 +904,7 @@ impl Config {
     /// it names nothing, on until the operator accepts the Rust hub and off from then on. The
     /// hub's overview of the certificates (`imedge-hub certificates`) must list no certificate
     /// without UUID and roles before the runbook accepts the hub, so the acceptance stands for
-    /// both conditions of §6 (`docs/plan/hub/22-switch-and-rollback-of-the-hub.md`).
+    /// both conditions of §6 (the README's runbook *Switching the hub*).
     pub fn transition_mode(&self) -> bool {
         self.mesh
             .as_ref()

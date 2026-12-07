@@ -139,15 +139,14 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
-    /// Switch the PHP hub to this hub in one maintenance window
-    /// (docs/plan/hub/22-switch-and-rollback-of-the-hub.md): stop the PHP hub and check its stop
-    /// in its table of instances, take over its certificates and its metric store of Icinga
-    /// performance data, in SQLite mode import its database into a new database that replaces
-    /// the shadow hub's, in MySQL mode point the hub at its database and give the hub
-    /// /run/imedge/node.sock, then stop the shadow hub and start the hub. It refuses, changing
-    /// nothing, where it cannot stop the PHP hub or another hub instance writes its database. It
-    /// reaches no edge host; the runbook runs `imedge hub follow` there. It needs imedge-hub built
-    /// with the Cargo feature mysql. Each COMMAND runs through bash -c.
+    /// Switch the PHP hub to this hub in one maintenance window (the README's runbook *Switching
+    /// the hub*): stop the PHP hub and check its stop in its table of instances, take over its
+    /// certificates and its metric store of Icinga performance data, in SQLite mode import its
+    /// database into a new database that replaces the shadow hub's, in MySQL mode point the hub at
+    /// its database and give the hub /run/imedge/node.sock, then stop the shadow hub and start the
+    /// hub. It refuses, changing nothing, where it cannot stop the PHP hub or another hub instance
+    /// writes its database. It reaches no edge host; the runbook runs `imedge hub follow` there. It
+    /// needs imedge-hub built with the Cargo feature mysql. Each COMMAND runs through bash -c.
     Switch(Box<SwitchArgs>),
     /// Import a PHP node of the role all-in-one, the PHP hub where it polls as well, into two
     /// configurations (ARC-roles-by-composition §3): the hub's, in MySQL mode on a copy of the

@@ -188,9 +188,8 @@ class Php:
 
     def tenant_column(self, database, present):
         """Adds or drops `snmp_credential.tenant_uuid` of migration 15, which `php-mesh.py` drops
-        for the PHP hub's snmp feature
-        (docs/backlog/php-hub-cannot-ship-credentials-of-schema-15.md), and which the Rust hub
-        and the comparison read at version 15."""
+        for the PHP hub's snmp feature,
+        and which the Rust hub and the comparison read at version 15."""
         there = self.sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = "
                          f"'{database}' AND table_name = 'snmp_credential' AND "
                          "column_name = 'tenant_uuid'", database)[0][0] != "0"
