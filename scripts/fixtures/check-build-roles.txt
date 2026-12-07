@@ -1,0 +1,47 @@
+# Cases of the tests each build of a role runs, in the step Tests of each role of
+# scripts/check-build.sh (role_tests), read by scripts/test-check-build.sh.
+#
+# One case per line, four fields separated by ' | ':
+#
+#   <the step the run stops at> | <what the output holds> | <name> | <change>
+#
+# The step is 'release' or 'roles'. The self-test's cargo passes every step and stops the static
+# release build, so a run that stops at 'release' passed the tests of each role. It runs no test
+# but those of the edge without its feature php-hub, which it hands to cargo itself; a run that
+# stops at 'roles' failed there, and cargo's output names a test that failed. The second field is
+# '<key>', then ' @ <subject>' for each datum the line names, read as by table_holds of
+# scripts/lib/selftest.sh; a field that starts with '!' holds where no such line holds.
+#
+# The key build/roles:tests is the line that names each cargo test of the step, with its
+# arguments, each integration test as --test=<name>. The key build/step:seconds is the line the
+# step prints when it ends, with its label in double quotes.
+#
+# A line that starts with '#' is a comment, not a case. The change is '-', or a list of steps
+# separated by '; ', each '<file> <form>[ <gate>]', applied to a copy of the workspace, where the
+# case's run alone sees them. The form is one of:
+#
+#   file    a test file whose first line is #![cfg(<gate>)]
+#   item    a test file with a test under #[cfg(<gate>)]
+#   module  a test file that declares the module <name>_support of a directory beside it, in
+#           which a function stands under #[cfg(<gate>)]
+#   plain   a test file without a gate
+#   stale   the test of ticket 14 of the hub as it stood before it, in src/main.rs of the edge:
+#           a build without the feature php-hub offers no csr, certificate, or trust
+#
+# The gate is a feature, such as php-hub, for feature = "php-hub", or not- and a feature, for
+# not(feature = "php-hub").
+#
+release | build/roles:tests @ imedge-node @ --no-default-features @ gated | a test file gated on not php-hub runs in the edge's build without it | crates/imedge-node/tests/gated.rs file not-php-hub
+release | !build/roles:tests @ --no-default-features @ gated | a test file the build without php-hub leaves empty does not run there | crates/imedge-node/tests/gated.rs file php-hub
+release | build/roles:tests @ imedge-node @ --no-default-features @ gated | a test gated on php-hub as an item runs in the edge's build without it | crates/imedge-node/tests/gated.rs item php-hub
+release | build/roles:tests @ imedge-node @ --no-default-features @ gated | a test whose module names php-hub runs in the edge's build without it | crates/imedge-node/tests/gated.rs module php-hub
+release | build/roles:tests @ imedge-node @ --features=bench @ gated | a test gated on bench runs in the edge's build with it | crates/imedge-node/tests/gated.rs item bench
+release | build/roles:tests @ imedge-hub @ --features=mysql @ gated | a test file gated on mysql runs in the hub's build with it | crates/imedge-hub/tests/gated.rs file mysql
+release | !build/roles:tests @ --features=mysql @ gated | a test file the build with mysql leaves empty does not run there | crates/imedge-hub/tests/gated.rs file not-mysql
+release | !build/roles:tests @ plain | a test without a gate runs in no build of a role | crates/imedge-node/tests/plain.rs plain; crates/imedge-hub/tests/plain.rs plain
+release | build/roles:tests @ imedge-node @ --no-run | every test of the edge alone is built, which only the features the workspace unifies change | crates/imedge-node/tests/plain.rs plain
+release | build/roles:tests @ imedge-hub @ --no-run | every test of the hub alone is built, which only the features the workspace unifies change | crates/imedge-hub/tests/plain.rs plain
+release | build/roles:tests @ imedge-node @ --no-default-features @ rust_hub_link @ renewal @ hub_link_certificates | the edge's build without php-hub runs the tests of the hub link it names | -
+release | build/roles:tests @ imedge-node @ --lib @ --bins @ traps | the edge alone runs its unit tests and the traps it names | -
+release | build/roles:tests @ imedge-hub @ --features=mysql @ service | the hub's build with mysql runs the service it names | -
+roles | build/step:seconds @ "Tests of each role" | the stale test of ticket 14 put back fails the step | crates/imedge-node/src/main.rs stale

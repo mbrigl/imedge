@@ -35,10 +35,16 @@
 # Their cargo stops the build that follows the lints. Two cases hold the line each step prints when
 # it ends, with the whole seconds it ran.
 #
+# The cases of scripts/fixtures/check-build-roles.txt hold which tests the step Tests of each role
+# runs: a test whose code names a feature runs in the build that turns it on or off, unless that
+# build leaves its file empty, a test without a gate runs in no such build, and the edge and the
+# hub alone build every test. Their cargo compiles nothing, but for one case: the stale test of
+# ticket 14 of the hub, put back, fails the step in the edge's build without its feature php-hub.
+#
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
 # Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
 # Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-hub-optionally-on-php-mysql
-# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
+# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -443,6 +449,114 @@ while IFS= read -r line; do
   out="$(PATH="$work/bounds-bin:$path" bash "$CHECK" --root "$dir" 2>&1)"; rc=$?
   if ((rc == 1)) && [[ "$out" == *"check-build: $label failed"* ]] && table_holds "$out" "$field" \
     && seconds_named "$out" "$field"; then
+    passed=$((passed + 1))
+    continue
+  fi
+  failed=$((failed + 1))
+  echo "FAIL: $name (expected exit 1 at '$label' with '$field'; got $rc)" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
+done < "$TABLE"
+
+# The cases of scripts/fixtures/check-build-roles.txt hold which tests each build of a role runs.
+# Their cargo passes every step without compiling, names each cargo test of the step on the line
+# check-build.sh prints for it, and stops the static release build; only for the case that puts
+# the stale test of ticket 14 back does it hand the test of the edge without php-hub to cargo.
+mkdir -p "$work/roles-bin"
+cat > "$work/roles-bin/cargo" << FAKE
+#!/usr/bin/env bash
+case "\$1" in
+  test)
+    [[ -z "\${FAKE_REAL_TEST:-}" || " \$* " != *" \$FAKE_REAL_TEST "* ]] || exec "$real_cargo" "\$@"
+    exit 0 ;;
+  clippy | deny) exit 0 ;;
+  build)
+    [[ " \$* " == *" --release "* ]] || exit 0
+    echo "cargo build --release stopped by the self-test" >&2
+    exit 1 ;;
+  *) exec "$real_cargo" "\$@" ;;
+esac
+FAKE
+chmod +x "$work/roles-bin/cargo"
+roles="$(workspace roles)"
+(cd "$roles" && cargo fetch --locked --quiet)
+
+# roles_gate <gate> — the predicate of cfg for a gate of the table.
+roles_gate() {
+  if [[ "$1" == not-* ]]; then echo "not(feature = \"${1#not-}\")"; else echo "feature = \"$1\""; fi
+}
+
+# roles_change <change> — applies the steps of a change to the copy, and prints each path it
+# wrote or replaced, so that the next case starts from the workspace as it stands.
+roles_change() {
+  local step file form gate path
+  [[ "$1" == - ]] && return 0
+  while IFS=' ' read -r file form gate; do
+    path="$roles/$file"
+    echo "$file"
+    case "$form" in
+      file) printf '//! A test of the self-test.\n#![cfg(%s)]\n\n#[test]\nfn gated() {}\n' \
+        "$(roles_gate "$gate")" > "$path" ;;
+      item) printf '//! A test of the self-test.\n\n#[cfg(%s)]\n#[test]\nfn gated() {}\n' \
+        "$(roles_gate "$gate")" > "$path" ;;
+      module)
+        step="$(basename "$file" .rs)_support"
+        mkdir -p "$(dirname "$path")/$step"
+        echo "$(dirname "$file")/$step"
+        printf '//! A test of the self-test.\n\nmod %s;\n\n#[test]\nfn gated() {}\n' "$step" \
+          > "$path"
+        printf '#[cfg(%s)]\npub fn gated() {}\n' "$(roles_gate "$gate")" \
+          > "$(dirname "$path")/$step/mod.rs" ;;
+      plain) printf '//! A test of the self-test.\n\n#[test]\nfn plain() {}\n' > "$path" ;;
+      stale)
+        cat >> "$path" << 'STALE'
+
+#[cfg(all(test, not(feature = "php-hub")))]
+mod stale_ticket_14 {
+    use clap::Parser;
+
+    use super::Cli;
+
+    // A build without the PHP hub's support offers none of the commands of the PHP mesh.
+    #[test]
+    fn a_build_without_the_php_hub_offers_no_command_of_the_php_mesh() {
+        for command in ["migrate-php", "csr", "certificate", "trust"] {
+            let Err(error) = Cli::try_parse_from(["imedge", command]) else {
+                panic!("{command} is offered");
+            };
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::InvalidSubcommand,
+                "{command}: {error}"
+            );
+        }
+    }
+}
+STALE
+        ;;
+      *) echo "fixture table: no form '$form'" >&2; exit 2 ;;
+    esac
+  done <<< "${1//; /$'\n'}"
+}
+
+TABLE="$ROOT/scripts/fixtures/check-build-roles.txt"
+while IFS= read -r line; do
+  [[ -n "$line" && "$line" != '#'* ]] || continue
+  IFS=$'\x1f' read -r stop field name change <<< "${line// | /$'\x1f'}"
+  case "$stop" in
+    roles) label="Tests of each role" real="--no-default-features" ;;
+    release) label="Static release binaries" real="" ;;
+    *) echo "fixture table: '$name' stops at no step '$stop'" >&2; exit 2 ;;
+  esac
+  mapfile -t changed < <(roles_change "$change")
+  (cd "$roles" && cargo fmt --all)
+  out="$(PATH="$work/roles-bin:$path" FAKE_REAL_TEST="$real" bash "$CHECK" --root "$roles" 2>&1)"
+  rc=$?
+  for file in "${changed[@]}"; do
+    rm -rf "${roles:?}/$file"
+    [[ ! -e "$ROOT/$file" ]] || cp "$ROOT/$file" "$roles/$file"
+  done
+  if ((rc == 1)) && [[ "$out" == *"check-build: $label failed"* ]] && table_holds "$out" "$field" \
+    && { [[ "$stop" != roles ]] || [[ "$out" == *"test result: FAILED"* ]]; }; then
     passed=$((passed + 1))
     continue
   fi
