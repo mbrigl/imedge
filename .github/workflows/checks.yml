@@ -261,6 +261,12 @@ jobs:
           pipx install snmpsim
           pipx inject snmpsim cryptography
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # The tests ask the python beside the responder in its venv for cryptography; asking it
+          # here shows a missing package in a minute, with the error, not after the build.
+          export PATH="$PATH:$HOME/.local/bin"
+          responder="$(readlink -f "$(command -v snmpsim-command-responder)")"
+          head -n 2 "$responder"
+          "$(dirname "$responder")/python" -I -c 'import cryptography; print(cryptography.__version__)'
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
