@@ -13,9 +13,10 @@ module calls, and routes each call to the edge node it names
 
 The specification makes this the constellation of every installation with Icinga Web 2 until the
 module moves to the hub's REST interface, a later plan
-([specification, *Constraints*](../SPECIFICATION.md#constraints)). A drafted change of the
-specification proposes that the MySQL mode ends then; nothing about that end is decided yet
-([ticket](../plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
+([specification, *Constraints*](../SPECIFICATION.md#constraints)). The MySQL mode ends then:
+each hub in MySQL mode imports its database into SQLite once, and a later release drops the mode
+([specification, *Constraints*](../SPECIFICATION.md#constraints)). The proposed
+[DAT-mysql-mode-ends-with-rest](../adr/DAT-mysql-mode-ends-with-rest.md) records the decision.
 
 ```mermaid
 flowchart LR
@@ -252,8 +253,8 @@ The `imedge-hub` commands that reach the running hub use its admin socket, mode 
 | What | State | Why |
 | --- | --- | --- |
 | REST interface | Not served; `[rest]` is refused | Icinga Web 2 writes the database without telling the hub, and the module's own JSON API serves scripts there ([API-versioned-rest-management §26](../adr/API-versioned-rest-management.md)) |
-| Icinga ingest (perfdata spool, API event stream) | Not supported; refused | Nothing writes the PHP hub's Icinga RRD files after the switch, so their graphs in Icinga Web 2 stop at the switch, and the spool of Icinga 2's perfdata writer grows ([ticket 08](../plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)) |
-| Trap forwarding to Icinga 2 | Not supported; `[icinga.api]` is refused | Same ticket. The edge nodes keep their traps within their bounds |
+| Icinga ingest (perfdata spool, API event stream) | Not supported; refused | Nothing writes the PHP hub's Icinga RRD files after the switch, so their graphs in Icinga Web 2 stop at the switch, and the spool of Icinga 2's perfdata writer grows ([specification, *Constraints*](../SPECIFICATION.md#constraints)) |
+| Trap forwarding to Icinga 2 | Not supported; `[icinga.api]` is refused | Same constraint. The edge nodes keep their traps within their bounds |
 | ClickHouse export | Not supported; refused | It exports what the Icinga ingest takes |
 | `imedge-hub backup` | Refused: "the hub in MySQL mode writes no backup" | The inventory lies in the PHP hub's database; back it up with the server's tools |
 | Credentials at rest | In plain text in the database | Icinga Web 2 writes them so; Q-4 excepts this mode |

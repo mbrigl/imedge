@@ -471,7 +471,7 @@ Web 2 writes the configuration into its database alone. The Rust hub in shadow o
 - in SQLite mode, reads with `[icinga] spool_directory` a copy of the performance data spool,
   never the PHP hub's, and writes its own RRD files below `/var/lib/imedge-hub`. A hub in MySQL
   mode has no Icinga ingest
-  ([ticket](docs/plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
+  ([specification, *Constraints*](docs/SPECIFICATION.md#constraints)).
 
 **Set up.** As root on the hub host, after `packaging/install.sh --hub`, which installs the hub
 alone beside the PHP hub there, the PHP node's files untouched
@@ -673,12 +673,12 @@ The node continues its change stream at the position the PHP hub stored, or in S
 import took, and offers the Rust hub the traps it kept while it followed the PHP hub; each carries
 its stable identifier. In SQLite mode, add `[icinga.api]` to `hub.toml`, since the import takes no
 Icinga API, and restart the hub; a hub in MySQL mode forwards no trap to Icinga
-([ticket](docs/plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
+([specification, *Constraints*](docs/SPECIFICATION.md#constraints)).
 
 **Icinga performance data in MySQL mode.** A hub in MySQL mode reads no spool of Icinga 2's
-performance data (same ticket): from the switch on, nothing writes the RRD files of the PHP hub's
-metric store of Icinga performance data, whose graphs in Icinga Web 2 stop at the switch, and the
-spool directory of Icinga 2's perfdata writer grows by every check result. Where those graphs
+performance data (same constraint): from the switch on, nothing writes the RRD files of the PHP
+hub's metric store of Icinga performance data, whose graphs in Icinga Web 2 stop at the switch, and
+the spool directory of Icinga 2's perfdata writer grows by every check result. Where those graphs
 matter, switch in SQLite mode, whose hub writes them; an all-in-one node cannot (see below).
 Otherwise either keep the spool, which the PHP hub reads after a rollback, and watch its file
 system's free space, or, once no rollback is wanted, stop Icinga 2's writer (`icinga2 feature
@@ -775,10 +775,10 @@ and an edge node beside it on the same host
    start the edge's program with the configuration of step 1.
 
 An all-in-one node switches in MySQL mode alone, since `imedge-hub migrate-php` writes a hub of
-MySQL mode and the edge part leaves the metric store of Icinga performance data out: its graphs of
-Icinga performance data stop at the switch, and the remedy of a switch in SQLite mode does not
-apply, until a hub in MySQL mode reads the spool
-([ticket](docs/plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
+MySQL mode and the edge part leaves the metric store of Icinga performance data out. Its graphs of
+Icinga performance data stop at the switch, since a hub in MySQL mode reads no spool
+([specification, *Constraints*](docs/SPECIFICATION.md#constraints)), and the remedy of a switch in
+SQLite mode does not apply.
 
 The rollback stops the edge part first: `imedge-rollback-php --start true`, which stops and
 disables it and installs the PHP node's packages again without starting the PHP node; then
