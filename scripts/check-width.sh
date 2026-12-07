@@ -147,19 +147,19 @@ columns() {
 }
 
 # body <key> <text> — sets BODY to what the line says after its indent and its marker: the comment
-# marker and the spaces after it, or a list dash and a key of YAML. The quotes of a docstring hold
+# marker and the blanks after it, or a list dash and a key of YAML. The quotes of a docstring hold
 # no space, and stay.
 body() {
   local b="$2"
   b="${b#"${b%%[! $'\t']*}"}"
   case "$1" in
-    rust) [[ "$b" =~ ^//[/!]?\ *(.*)$ ]] && b="${BASH_REMATCH[1]}" ;;
-    python) [[ "$b" =~ ^#+\ *(.*)$ ]] && b="${BASH_REMATCH[1]}" ;;
+    rust) [[ "$b" =~ ^//[/!]?[[:blank:]]*(.*)$ ]] && b="${BASH_REMATCH[1]}" ;;
+    python) [[ "$b" =~ ^#+[[:blank:]]*(.*)$ ]] && b="${BASH_REMATCH[1]}" ;;
     workflow)
-      if [[ "$b" =~ ^#+\ *(.*)$ ]]; then b="${BASH_REMATCH[1]}"
+      if [[ "$b" =~ ^#+[[:blank:]]*(.*)$ ]]; then b="${BASH_REMATCH[1]}"
       else
-        [[ "$b" =~ ^-\ +(.*)$ ]] && b="${BASH_REMATCH[1]}"
-        [[ "$b" =~ ^[A-Za-z0-9_.-]+:\ +(.*)$ ]] && b="${BASH_REMATCH[1]}"
+        [[ "$b" =~ ^-[[:blank:]]+(.*)$ ]] && b="${BASH_REMATCH[1]}"
+        [[ "$b" =~ ^[A-Za-z0-9_.-]+:[[:blank:]]+(.*)$ ]] && b="${BASH_REMATCH[1]}"
       fi ;;
   esac
   while [[ "$b" =~ $LINK_SPACE_RE ]]; do
