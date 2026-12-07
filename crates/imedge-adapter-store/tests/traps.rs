@@ -93,7 +93,7 @@ fn traps_are_kept_per_target_and_listed_newest_first_whole() {
     );
 }
 
-// Verifies: G-10, API-hub-node-protocol
+// Verifies: G-10, API-hub-link-drops-deleted-nodes
 #[test]
 fn a_target_keeps_its_most_recent_traps_up_to_the_bound_and_the_others_keep_theirs() {
     let dir = dir("bound");
@@ -133,7 +133,7 @@ fn stored_traps_are_listed_after_a_restart_and_positions_go_on_rising() {
     assert!(after > before, "{after} after {before}");
 }
 
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn no_trap_older_than_72_hours_is_kept() {
     let dir = dir("age");
@@ -197,7 +197,7 @@ fn positions(read: TrapRead) -> Vec<(Uuid, u32)> {
 // The trap stream as the hub the node follows reads it (ticket 13 of the hub): the traps of every
 // target after a position, in the order the node kept them, at most as many as asked; a read from
 // the last one holds none.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_trap_stream_holds_the_traps_of_every_target_after_a_position_in_order() {
     let dir = dir("stream-read");
@@ -222,7 +222,7 @@ fn the_trap_stream_holds_the_traps_of_every_target_after_a_position_in_order() {
 // A read below the traps dropped by age or by the bound of all targets gets the defined answer that
 // names the position at and below which the node keeps none; a trap dropped past the bound of its
 // target leaves the horizon as it is (API-hub-node-protocol §7).
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_read_below_the_traps_dropped_by_age_is_gone_and_one_past_its_targets_bound_is_not() {
     let dir = dir("stream-gone");

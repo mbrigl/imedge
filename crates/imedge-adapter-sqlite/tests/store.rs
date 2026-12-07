@@ -375,7 +375,7 @@ fn the_bundled_sqlite_cannot_load_an_extension() {
 // Ticket 03 of the hub: the hub registers a linked node by UUID and name, at the start of its
 // change stream, keeps a known UUID as it is, and refuses a name another node holds, compared
 // without regard to case (API-hub-node-protocol §6).
-// Verifies: API-hub-node-protocol, DAT-central-store-own-schema
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-central-store-own-schema
 #[test]
 fn a_node_registers_once_by_uuid_and_a_name_no_other_holds() {
     let dir = temp_dir("register");

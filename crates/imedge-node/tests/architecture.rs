@@ -1031,7 +1031,7 @@ fn php_schema_violations(metadata: &Value) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-php-schema-in-shared-crate, DAT-hub-optionally-on-php-mysql
+// Verifies: ARC-php-schema-in-shared-crate, DAT-mysql-mode-ends-with-rest
 #[test]
 fn the_php_schema_and_the_mysql_adapter_are_used_as_the_adr_says() {
     let metadata = metadata();
@@ -1259,7 +1259,7 @@ fn hub_link_sources() -> Vec<(String, String)> {
 
 // Criterion 15 of ticket 03 of the hub: the hub link's crates reach no crate of the PHP mesh,
 // name nothing of the PHP hub, and each adapter is wired by its role alone.
-// Verifies: API-hub-node-protocol, ARC-roles-by-composition
+// Verifies: API-hub-link-drops-deleted-nodes, ARC-roles-by-composition
 #[test]
 fn the_hub_link_stands_apart_from_the_php_mesh() {
     assert_eq!(
@@ -1286,7 +1286,7 @@ fn the_hub_link_stands_apart_from_the_php_mesh() {
     );
 }
 
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_hub_link_crate_on_the_php_mesh_or_wired_by_the_other_role_is_found() {
     let reaching = with_dependency("imedge-link", "imedge-wire");

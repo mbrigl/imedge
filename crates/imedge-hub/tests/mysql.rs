@@ -17,7 +17,7 @@ use common::{Hub, on_mysql, refused};
 
 // Criterion of the build without the feature: the setting MySQL is refused with a message that
 // names the feature.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[cfg(not(feature = "mysql"))]
 #[test]
 fn a_hub_built_without_the_feature_refuses_the_setting_mysql() {
@@ -121,7 +121,7 @@ mod with_the_feature {
     // Criterion of the versions: on the central schema at version 14, and at 15 with and without
     // the tenant column of racks, the hub reports ready to systemd, runs no migration, and leaves
     // the schema and its version record as they were.
-    // Verifies: DAT-hub-optionally-on-php-mysql, ARC-php-schema-in-shared-crate
+    // Verifies: DAT-mysql-mode-ends-with-rest, ARC-php-schema-in-shared-crate
     #[test]
     fn the_hub_runs_on_versions_14_and_15_and_leaves_the_schema() {
         let Some(db) = MariaDb::start("hub-versions") else {
@@ -155,7 +155,7 @@ mod with_the_feature {
     }
 
     // Criterion of another version: the hub refuses and names the version.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_database_at_another_version_is_refused_and_named() {
         let Some(db) = MariaDb::start("hub-version") else {
@@ -181,7 +181,7 @@ mod with_the_feature {
     // port of its hub link alone; the port its REST interface listens on in SQLite mode takes no
     // connection, and a configuration that sets [rest] beside MySQL is refused
     // (API-versioned-rest-management §26).
-    // Verifies: API-versioned-rest-management, DAT-hub-optionally-on-php-mysql
+    // Verifies: API-versioned-rest-management, DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_hub_in_mysql_mode_starts_no_rest_interface() {
         let Some(db) = MariaDb::start("hub-rest") else {
@@ -305,7 +305,7 @@ mod with_the_feature {
     // Criterion of the registration: on a database at version 15 without nodes, an edge node that
     // links over the hub link is recorded with its UUID and name at the position 0-0; when it
     // links again, by another name, its row stays as it was.
-    // Verifies: DAT-hub-optionally-on-php-mysql, API-hub-node-protocol
+    // Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-drops-deleted-nodes
     #[tokio::test(flavor = "multi_thread")]
     async fn an_edge_node_registers_in_the_php_hubs_table_of_nodes() {
         let Some(db) = MariaDb::start("hub-register") else {
@@ -352,7 +352,7 @@ mod with_the_feature {
     // Criterion of the second hub: while a Rust hub runs in MySQL mode, a second one on the same
     // database refuses to start and names the first one's host and process. Once the first stops
     // cleanly, its record holds its stop time, and the second starts.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_second_rust_hub_on_the_same_database_is_refused() {
         let Some(db) = MariaDb::start("hub-second") else {
@@ -389,7 +389,7 @@ mod with_the_feature {
 
     // Criterion of the PHP hub's record: while a PHP hub's record is fresh, the Rust hub refuses to
     // start, naming it.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_fresh_record_of_a_php_hub_refuses_the_start() {
         let Some(db) = MariaDb::start("hub-php") else {
@@ -413,7 +413,7 @@ mod with_the_feature {
 
     // A node of another UUID that holds the hub's name, such as the PHP hub's own row, keeps
     // its row: the hub records nothing, refuses to start, and names that node.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_hub_whose_name_another_node_holds_refuses_to_start() {
         let Some(db) = MariaDb::start("hub-name") else {
@@ -451,7 +451,7 @@ mod with_the_feature {
 
     // A running hub whose record another hub removed, and whose record is fresh, has lost the
     // lock: it stops as on SIGTERM and ends with the error that names the other hub.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_hub_that_lost_the_lock_stops_naming_the_other_hub() {
         let Some(db) = MariaDb::start("hub-lost") else {
@@ -493,7 +493,7 @@ mod with_the_feature {
 
     // Criterion of the stale records: a stopped record and one not refreshed for a minute are
     // removed, and the hub starts and records itself alone.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn stopped_and_stale_records_are_removed_and_the_hub_starts() {
         let Some(db) = MariaDb::start("hub-stale") else {

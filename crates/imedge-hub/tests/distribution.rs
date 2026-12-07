@@ -248,7 +248,7 @@ fn holds_a_secret(bytes: &[u8]) -> Option<&'static str> {
 // write over REST of a target of a node reaches it as a new generation within 5 seconds, whose
 // acknowledgement the hub logs. No frame and no line of the hub's log holds a secret in plain
 // text.
-// Verifies: API-hub-node-protocol, SEC-hub-credential-key-in-file, G-9, Q-4
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-hub-credential-key-in-file, G-9, Q-4
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_node_receives_its_own_targets_and_credentials_sealed_to_it() {
     let (hub, address) = rest_hub("distribution");
@@ -330,7 +330,7 @@ async fn each_node_receives_its_own_targets_and_credentials_sealed_to_it() {
 // hub read nothing, the node's answers neither. Once the node acknowledges, it receives one
 // assignment, the newest state, and none of the states between; after its acknowledgement no
 // further one follows.
-// Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+// Verifies: API-hub-calls-edge-nodes, API-hub-link-drops-deleted-nodes
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn writes_while_an_assignment_is_unacknowledged_send_only_the_newest_after_it() {
     const WRITES: u16 = 20;
@@ -405,7 +405,7 @@ async fn polled(known: &KnownTargets, expected: &[Uuid]) -> Duration {
 // with the edge node's adapter, and each applies its own targets with the credentials they use to
 // the use case of the targets it polls; a write over REST of a target of a node reaches that node
 // within 5 seconds, and it applies it. The node's state store file holds no secret.
-// Verifies: API-hub-node-protocol, G-9, Q-4
+// Verifies: API-hub-link-drops-deleted-nodes, G-9, Q-4
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_node_polls_its_assignment_and_a_write_reaches_it_within_5_seconds() {
     let (hub, address) = rest_hub("distribution-applied");

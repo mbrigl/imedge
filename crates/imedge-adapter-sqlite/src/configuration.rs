@@ -173,7 +173,7 @@ mod tests {
     // The source reads the tables of the resource types whose writes pass the point of the
     // distribution, and no other but the inventory records of a target's health; so a write
     // over REST that changes an assignment reaches the edge nodes.
-    // Verifies: API-hub-node-protocol, API-versioned-rest-management
+    // Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
     #[test]
     fn the_source_reads_the_kinds_whose_writes_pass_the_point() {
         let kinds: Vec<&str> = READS.iter().map(|(kind, _)| *kind).collect();

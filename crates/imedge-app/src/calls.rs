@@ -1331,7 +1331,7 @@ mod tests {
     // A token's call reaches the node only for the node's tenant at the calling hub, and only once
     // an assignment of that hub has named it; the hub itself and the local socket pass. A refused
     // call runs nothing.
-    // Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes
+    // Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
     #[test]
     fn a_call_of_a_token_of_another_tenant_is_refused_and_runs_nothing() {
         let (counted, answering) = answering();
@@ -1381,7 +1381,7 @@ mod tests {
     }
 
     // A call that changes the node is refused from a hub the node does not follow; a read is not.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_hub_the_node_does_not_follow_changes_nothing() {
         let (counted, answering) = answering();
@@ -1470,7 +1470,7 @@ mod tests {
     // job, and a poll, are refused from a hub the node does not follow and run nothing; a walk, a
     // read of summaries, and a poll past their bounds are refused before they run; a node without
     // SNMP targets or discovery fails the call that needs them and still names its scenarios.
-    // Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+    // Verifies: API-hub-calls-edge-nodes, API-hub-link-drops-deleted-nodes
     #[test]
     fn the_further_calls_that_change_the_node_follow_the_rules_of_a_call() {
         let (counted, answering) = answering();
@@ -1614,7 +1614,7 @@ mod tests {
     }
 
     // The health names the version, the buffers, and each metric store.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_health_names_the_version_the_buffers_and_the_stores() {
         let (_, answering) = answering();
@@ -1625,7 +1625,7 @@ mod tests {
         assert_eq!(health.stores[0].files, None);
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn each_state_has_a_name_and_back() {
         for state in [

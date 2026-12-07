@@ -76,7 +76,7 @@
 # every time.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
-# Verifies: OPS-hub-link-crates-chosen, DAT-hub-optionally-on-php-mysql
+# Verifies: OPS-hub-link-crates-chosen, DAT-mysql-mode-ends-with-rest
 #
 # Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, the C headers of
 # musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.

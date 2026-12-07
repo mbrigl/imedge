@@ -386,7 +386,7 @@ mod tests {
     // Ticket 26 of the hub: the setting goes into the table [node] after its last setting, or in
     // place of the line that holds it, and every other line, comments and blank lines among
     // them, stays as it was.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_setting_changes_one_line_of_the_table_node_alone() {
         let added = with_node_setting(NODE, "followed-hub", "\"a\"").unwrap();
@@ -417,7 +417,7 @@ mod tests {
 
     // Ticket 26 of the hub: the command writes the configuration atomically in place of the old
     // file, with its owner, group, and mode, through a link to it, and leaves no staged file.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_file_is_replaced_with_its_owner_group_and_mode() {
         let dir = std::env::temp_dir().join(format!("imedge-hub-command-{}", std::process::id()));

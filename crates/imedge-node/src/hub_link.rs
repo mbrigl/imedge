@@ -163,7 +163,7 @@ mod tests {
     // assignment to the targets it polls only while it follows that hub; while it follows the PHP
     // hub of a peer link, it leaves the assignment unapplied and polls the PHP hub's targets. The
     // adapter reads whether it follows the hub from what the configuration's retention names.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_node_applies_the_assignment_of_the_hub_it_follows_alone() {
         let node = "[node]\nuuid = \"4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40\"\nname = \"edge-01\"\n\

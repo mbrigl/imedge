@@ -188,7 +188,7 @@ fn withheld_once(log: &str) {
 // database reaches its node as a new generation within the period of the comparison and a
 // margin, and a comparison that finds no change sends no node anything. No frame and no line of
 // the hub's log holds a secret.
-// Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql, G-9, Q-4
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest, G-9, Q-4
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_node_of_the_database_receives_its_own_and_a_change_within_the_period() {
     let (a, b, d) = ((Some(ACME), EDGE_A), (Some(BETA), EDGE_B), (None, EDGE_D));
@@ -291,7 +291,7 @@ async fn each_node_of_the_database_receives_its_own_and_a_change_within_the_peri
 // of datanode is deleted while it is linked has its hub link closed by the hub at its next
 // comparison; a new link of the node is refused as an unknown node, while another node links on.
 // Once its row is back, it links again.
-// Verifies: API-hub-link-drops-deleted-nodes, DAT-hub-optionally-on-php-mysql
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_deleted_while_linked_is_dropped_and_refused_as_unknown() {
     let rows = insert(
@@ -388,7 +388,7 @@ fn reachable(db: &MariaDb, uuid: Uuid, bound: Duration, nodes: &[&EdgeNode]) -> 
 // node while it runs is polled within the period of the comparison and the time a first poll
 // takes. Afterwards no secret of the credentials is in the hub's log, a node's log, or a node's
 // state store file.
-// Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql, G-9, Q-4
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest, G-9, Q-4
 #[test]
 fn the_edge_nodes_poll_their_targets_from_the_database_and_keep_no_secret() {
     let scratch = std::env::temp_dir().join(format!("imedge-hub-agent-{}", std::process::id()));

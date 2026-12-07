@@ -1007,7 +1007,7 @@ role = "ROLE"
 
     // The operator names the Rust hub by its address and UUID; the certificates of the hub link
     // lie apart from those of the PHP hub's CA (API-hub-node-protocol §2).
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_hub_link_names_the_hub_by_address_and_uuid() {
         let node = MINIMAL.replace("ROLE", "edge");
@@ -1070,7 +1070,7 @@ role = "ROLE"
     // a peer link to the PHP hub follows the PHP hub, and keeps the Rust hub's entries for at most
     // 72 hours; a node with the hub link alone follows its hub. The setting names either hub, and
     // no other.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[cfg(feature = "php-hub")]
     #[test]
     fn the_followed_hub_is_the_php_hub_of_a_peer_link_and_else_the_hub_of_the_hub_link() {
@@ -1130,7 +1130,7 @@ role = "ROLE"
 
     // Ticket 26 of the hub: the acceptance names the Rust hub the node follows, and no other; with
     // it, the node has no peer links to the PHP mesh, no PHP hub, and no floor of the PHP hub.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[cfg(feature = "php-hub")]
     #[test]
     fn the_acceptance_names_the_followed_rust_hub_and_leaves_out_the_php_hub() {
@@ -1193,7 +1193,7 @@ role = "ROLE"
     // once the operator accepted it, after which the node opens and accepts no peer link, so a
     // peer with a certificate without UUID and roles finds no link that takes it. A transition
     // mode the file names wins.
-    // Verifies: SEC-mtls-node-identity-roles, API-hub-node-protocol
+    // Verifies: SEC-mtls-node-identity-roles, API-hub-link-drops-deleted-nodes
     #[test]
     fn the_transition_mode_is_on_until_the_acceptance_where_the_file_names_none() {
         let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();

@@ -842,7 +842,7 @@ role = "ROLE"
         );
     }
 
-    // Verifies: API-hub-node-protocol, SEC-hub-ca-one-online-key
+    // Verifies: API-hub-link-drops-deleted-nodes, SEC-hub-ca-one-online-key
     #[test]
     fn the_hub_link_listens_where_the_section_says() {
         assert!(
@@ -1054,7 +1054,7 @@ role = "ROLE"
 
     // The hub's own store is the default, and a section of MySQL beside it is refused, so that
     // no operator believes the hub runs on MySQL.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn the_store_is_the_hubs_own_by_default() {
         let config = parse("hub").unwrap();
@@ -1068,7 +1068,7 @@ role = "ROLE"
     }
 
     // §2: a build without the feature refuses the setting MySQL, naming the feature.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[cfg(not(feature = "mysql"))]
     #[test]
     fn without_the_feature_the_setting_mysql_is_refused_naming_it() {
@@ -1087,8 +1087,8 @@ role = "ROLE"
     // by host, and compares the assignments every 30 seconds unless it names another period of 1
     // second to a day; it refuses the REST interface (API-versioned-rest-management §26) and the
     // receivers of the Icinga ingest beside it, but keeps the hub's own metric store.
-    // Verifies: DAT-hub-optionally-on-php-mysql, API-versioned-rest-management
-    // Verifies: API-hub-node-protocol
+    // Verifies: DAT-mysql-mode-ends-with-rest, API-versioned-rest-management
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[cfg(feature = "mysql")]
     #[test]
     fn the_setting_mysql_needs_its_section_and_takes_no_rest() {
@@ -1262,7 +1262,7 @@ role = "ROLE"
     // A port or a CA that the way to the server leaves unused is refused, not ignored: a port
     // beside the socket, and a CA beside the socket or a host of the loopback, which the hub
     // reaches without TLS.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[cfg(feature = "mysql")]
     #[test]
     fn a_port_or_a_ca_the_hub_would_not_use_is_refused() {

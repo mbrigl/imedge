@@ -132,7 +132,7 @@ fn put_key_file(hub: &Hub, file: &str, content: &[u8]) {
 // and prints the fingerprint; it issues its own node certificate with its UUID and the roles
 // peer, control, and admin, which an edge node accepts on the hub link. The command prints the
 // same fingerprint.
-// Verifies: SEC-hub-ca-one-online-key, API-hub-node-protocol
+// Verifies: SEC-hub-ca-one-online-key, API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn a_hub_that_creates_its_ca_holds_its_own_certificate_which_an_edge_node_accepts() {
     let mut hub = Hub::new("ca-creates");

@@ -192,7 +192,7 @@ mod tests {
 
     // An address is read as the PHP hub reads it, by its length, and any other length is refused
     // rather than guessed.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn an_address_of_4_bytes_is_ipv4_and_one_of_16_ipv6() {
         assert_eq!(

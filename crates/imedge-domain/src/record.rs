@@ -139,7 +139,7 @@ mod tests {
 
     // A change of any part of a record changes its checksum, and so does the kind of a value
     // that reads alike.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_checksum_changes_with_every_part_of_a_record() {
         let base = record(vec![("mtu".into(), FieldValue::Integer(1500))]);

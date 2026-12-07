@@ -622,7 +622,7 @@ fn a_store_inside_a_terminal() {
 // values the RRD file holds for the period, as rrdtool's own fetch gives them, and a graph is the
 // PNG image rrdtool renders. A file outside the data directory, a name that is no data source or
 // no function, and an empty read are refused before rrdtool runs.
-// Verifies: API-hub-node-protocol, API-versioned-rest-management
+// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
 #[test]
 fn a_read_of_series_gives_the_values_the_file_holds_and_a_graph_its_image() {
     use imedge_app::management::{Column, GraphRequest, SeriesRequest};

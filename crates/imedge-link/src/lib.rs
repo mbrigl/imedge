@@ -345,7 +345,7 @@ impl fmt::Debug for SealingKey {
 mod tests {
     use super::*;
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_highest_shared_version_is_chosen() {
         assert_eq!(choose_version(&[1]), Some(1));
@@ -354,7 +354,7 @@ mod tests {
         assert_eq!(choose_version(&[]), None);
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn each_sealing_key_is_new_and_a_p256_point() {
         let first = SealingKey::generate();
@@ -370,7 +370,7 @@ mod tests {
 
     // A sealed secret opens with the key of the hello it was sealed to, for its node, credential,
     // generation, and field alone, and holds no plain text.
-    // Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+    // Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
     #[test]
     fn a_sealed_secret_opens_for_its_key_node_credential_generation_and_field_alone() {
         let key = SealingKey::generate();
@@ -425,7 +425,7 @@ mod tests {
     // data (the credential UUID, the generation big-endian, and the field's name) are a contract
     // between the builds of hub and node, and a change of their layout fails here, not at an
     // older node.
-    // Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+    // Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
     #[test]
     fn a_recorded_sealed_secret_opens_with_the_key_of_its_seed() {
         let (private, public) =
@@ -466,7 +466,7 @@ mod tests {
     // Each message kind declares its role: what sends a credential or changes a metric store or
     // the node's jobs requires the control role, every other kind the peer role, the renewal of a
     // node's certificate among them.
-    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+    // Verifies: API-hub-link-drops-deleted-nodes, SEC-mtls-node-identity-roles
     // Verifies: SEC-enrollment-tokens-by-hub-command
     #[test]
     fn each_message_kind_declares_the_role_it_requires() {
@@ -530,7 +530,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_ping_comes_well_before_the_silence_ends_a_link() {
         assert_eq!(PING_AFTER, Duration::from_secs(15));

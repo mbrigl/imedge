@@ -328,7 +328,7 @@ fn the_receivers_write_what_icinga_2_checks() {
 // the result of the passive service `SNMP Traps` of the target's host in Icinga 2, a WARNING whose
 // output ends with the node UUID and the trap's position and whose check source is the node; a
 // host without that service refuses the event for good.
-// Verifies: API-hub-node-protocol, OPS-crates-chosen-per-port
+// Verifies: API-hub-link-drops-deleted-nodes, OPS-crates-chosen-per-port
 #[test]
 #[ignore = "needs the program icinga2 on the PATH; run with --ignored"]
 fn icinga_2_records_the_event_of_a_trap_on_the_service_of_its_host() {

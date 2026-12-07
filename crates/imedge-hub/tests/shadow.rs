@@ -66,7 +66,7 @@ fn line(at: u64, host: &str, rta: f64) -> String {
 // reads. The PHP hub's spool file and its RRD file stay as they were, byte for byte and in their
 // time of change, and the Rust hub's own RRD file in its own state directory holds the values of
 // the copy.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_shadow_hub_takes_the_copy_of_the_spool_and_writes_only_its_own_rrd_files() {
     if !available() {

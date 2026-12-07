@@ -323,7 +323,8 @@ fn ask(socket: &PathBuf, method: &str, params: Value, target: Option<&str>) -> V
 // store reaches the node as a typed call whose origin is the local socket, and comes back in the
 // PHP node's form; one that names the hub or its own metric store is answered by the hub, and
 // carries nothing over the link.
-// Verifies: API-mysql-hub-serves-local-socket, API-hub-node-protocol, API-icinga-via-compat-adapter
+// Verifies: API-mysql-hub-serves-local-socket, API-hub-link-drops-deleted-nodes
+// Verifies: API-icinga-via-compat-adapter
 #[test]
 fn a_request_for_an_edge_node_goes_over_the_hub_link_and_one_for_the_hub_stays() {
     let (rpc, link, _) = hub();
@@ -417,7 +418,7 @@ fn an_unknown_target_is_refused_as_the_contract_records() {
 // Criterion 4 of ticket 19 of the hub: each call that ships the configuration, for the hub or
 // naming none, starts the distribution once and answers true; one for an unknown target ships
 // nothing.
-// Verifies: API-mysql-hub-serves-local-socket, API-hub-node-protocol
+// Verifies: API-mysql-hub-serves-local-socket, API-hub-link-drops-deleted-nodes
 #[test]
 fn the_ship_calls_start_the_distribution_at_once() {
     let (rpc, _, compared) = hub();

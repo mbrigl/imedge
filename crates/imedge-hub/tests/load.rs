@@ -47,7 +47,7 @@ fn sources(
     (hub, nodes)
 }
 
-// Verifies: Q-1, Q-6, API-hub-node-protocol
+// Verifies: Q-1, Q-6, API-hub-link-drops-deleted-nodes
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_sources_of_the_benchmark_are_stored_by_the_hub() {
     let hub = Hub::new("load");

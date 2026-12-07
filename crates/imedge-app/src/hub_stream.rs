@@ -319,7 +319,7 @@ mod tests {
     }
 
     // A read acknowledges the position it asks from, and answers the entries after it.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_read_acknowledges_its_position_and_answers_what_follows() {
         let stream = stream(&[1, 2, 3]);
@@ -332,7 +332,7 @@ mod tests {
 
     // A read below what the node keeps gets the defined error with the position above which the
     // node keeps every entry, and acknowledges nothing.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_read_below_what_the_node_keeps_is_gone() {
         let stream = stream(&[5, 6]);
@@ -353,7 +353,7 @@ mod tests {
 
     // A node that follows the PHP hub, beside a Rust hub that reads nothing, trims after 72 hours
     // what the PHP hub acknowledged, and keeps every entry above the PHP hub's position.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_node_trims_after_72_hours_what_only_a_hub_it_does_not_follow_needs() {
         let retention = Retention {
@@ -375,7 +375,7 @@ mod tests {
 
     // A trim that raises the horizon above the read's position while the read runs makes the
     // read gone; the entries above the new horizon alone would skip the trimmed ones silently.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_trim_during_the_read_makes_the_read_gone() {
         /// A stream whose trim runs inside each read of its entries.
@@ -423,7 +423,7 @@ mod tests {
 
     // The followed Rust hub's acknowledgement bounds the trim, and so does the PHP hub's floor
     // until the acceptance; without a hub the node does not follow, nothing is trimmed.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_followed_hub_and_the_php_floor_bound_the_trim() {
         let stream = stream(&[1, 2, 3, 4]);
@@ -454,7 +454,7 @@ mod tests {
 
     // Ticket 26 of the hub: the node may follow the PHP hub again only where it keeps every entry
     // above the position the PHP hub stored; the refusal names both positions.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_php_hub_may_follow_only_where_no_entry_above_its_position_is_gone() {
         let stream = stream(&[1, 2, 3]);
@@ -483,7 +483,7 @@ mod tests {
 
     // Ticket 26 of the hub: the hub the node follows changes while the node runs, and so does
     // what it keeps of its stream.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_followed_hub_changes_while_the_node_runs() {
         let following = Following::new(Some(Retention {

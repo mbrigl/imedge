@@ -64,7 +64,7 @@ serves none before ticket 19, so the socket is the Rust edge node's.
 It prints each table with the rows of both and exits 0 when they are equal. The working
 directory, ports, and node of the script differ from those of `rust-node.py`, so both may run.
 
-Verifies: API-mixed-operation-compatible, DAT-hub-optionally-on-php-mysql
+Verifies: API-mixed-operation-compatible, DAT-mysql-mode-ends-with-rest
 Verifies: G-4, ARC-php-schema-in-shared-crate
 """
 

@@ -1887,7 +1887,7 @@ mod tests {
 
     // An answer stops before the entry that would take it past its bound, but holds one entry
     // whatever its size.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn an_answer_holds_at_least_one_entry_and_stays_within_its_bytes() {
         let changes: Vec<Change> = (1..=10).map(|i| change(i, &"x".repeat(1000))).collect();
@@ -2123,7 +2123,7 @@ mod tests {
     // The review of ticket 25 of the hub: a call whose operation this build does not know, such
     // as one a later minor version adds, arrives without an operation; the node refuses it and
     // runs nothing (API-hub-calls-edge-nodes §1).
-    // Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+    // Verifies: API-hub-calls-edge-nodes, API-hub-link-drops-deleted-nodes
     #[tokio::test]
     async fn a_call_of_an_operation_this_build_does_not_know_is_refused_and_runs_nothing() {
         use prost::Message as _;
@@ -2560,7 +2560,7 @@ mod tests {
 
     // A delete carries the key of the record before it, and neither fields nor a checksum; an
     // integer beyond 64 bits travels in decimal.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_delete_carries_its_key_alone_and_a_wide_integer_its_decimal() {
         let mut deleted = change(1, "gone");
@@ -2649,7 +2649,7 @@ mod tests {
     // Criterion 3 of ticket 13 of the hub, at the node: a hub the node does not follow gets the
     // defined refusal and no trap; the hub it follows gets the traps after its position in order,
     // within the bytes it asks, at least one, and the defined answer below the horizon.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[tokio::test]
     async fn the_trap_stream_goes_to_the_hub_the_node_follows_and_is_refused_to_another() {
         let store: Arc<dyn TrapStore> = Arc::new(Kept {

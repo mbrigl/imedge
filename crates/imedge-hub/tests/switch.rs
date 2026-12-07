@@ -296,8 +296,9 @@ impl Switch {
 // the PHP hub's database and refuses a certificate without UUID and roles on the hub link. The
 // rollback disables the socket unit first, removes the override and the unit, and starts the PHP
 // hub on the same database, which keeps every row the hub wrote.
-// Verifies: DAT-hub-optionally-on-php-mysql, API-mysql-hub-serves-local-socket
-// Verifies: SEC-hub-ca-one-online-key, SEC-mtls-node-identity-roles, API-hub-node-protocol
+// Verifies: DAT-mysql-mode-ends-with-rest, API-mysql-hub-serves-local-socket
+// Verifies: SEC-hub-ca-one-online-key, SEC-mtls-node-identity-roles
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
     clippy::too_many_lines,
@@ -478,7 +479,7 @@ async fn the_switch_in_mysql_mode_stops_the_php_hub_first_and_the_rollback_keeps
 // Criterion 4 of the ticket: the switch refuses, and changes nothing, where the PHP hub cannot be
 // stopped, where its record stays fresh after the stop, and where another hub instance writes the
 // PHP hub's database, a Rust hub's or a second PHP hub's.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn the_switch_refuses_and_changes_nothing_where_it_cannot_stop_the_php_hub_or_another_hub_writes() {
     let Some(switch) = Switch::new("switch-refused") else {
@@ -592,7 +593,7 @@ fn the_switch_refuses_and_changes_nothing_where_it_cannot_stop_the_php_hub_or_an
 // Finding 12 of review 1 of ticket 22: a failure after the shadow hub stopped, here the start of
 // the switched hub, undoes what the switch did in the reverse order, starts the PHP hub and the
 // shadow hub again on the shadow operation's configuration, and says so.
-// Verifies: DAT-hub-optionally-on-php-mysql, API-mysql-hub-serves-local-socket
+// Verifies: DAT-mysql-mode-ends-with-rest, API-mysql-hub-serves-local-socket
 #[test]
 fn a_failure_after_the_shadow_hub_stopped_undoes_the_switch_and_starts_both_hubs_again() {
     let Some(switch) = Switch::new("switch-undone") else {
@@ -676,7 +677,7 @@ impl Switch {
 // PHP hub's database, here by pointing [store.mysql] at it, the switch checks again that the PHP
 // hub has stopped; a record that is fresh again stops the switch, which says so and undoes what
 // it did, and the PHP hub and the shadow hub run again on the shadow operation's configuration.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_php_hub_that_runs_again_before_the_hub_takes_its_database_stops_the_switch_in_mysql_mode() {
     let Some(switch) = Switch::new("switch-escaped-mysql") else {
@@ -783,7 +784,8 @@ fn spool_line(at: u64, host: &str, rta: f64) -> String {
 // database file that replaces the shadow one, which goes aside, and keeps the token file and
 // `ca.fingerprint`. The hub then holds the target, asks the edge node from the last position, and
 // writes the PHP hub's metric store from the PHP hub's spool.
-// Verifies: DAT-central-store-own-schema, SEC-hub-ca-one-online-key, API-hub-node-protocol
+// Verifies: DAT-central-store-own-schema, SEC-hub-ca-one-online-key
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 #[allow(clippy::too_many_lines, reason = "one switch, step by step")]
 fn the_switch_in_sqlite_mode_imports_after_the_stop_into_a_database_that_replaces_the_shadow_one() {
@@ -1069,7 +1071,7 @@ fn assert_edge_starts(dir: &Path, config: &Path) {
 // credentials, and the metric store of Icinga performance data. The hub runs in shadow operation
 // on the copy; the switch, on the files the import wrote, stops the PHP node and points the hub at
 // its database; then the hub and the edge node each start with their own configuration.
-// Verifies: ARC-roles-by-composition, DAT-hub-optionally-on-php-mysql
+// Verifies: ARC-roles-by-composition, DAT-mysql-mode-ends-with-rest
 #[test]
 #[allow(clippy::too_many_lines, reason = "the runbook's order, step by step")]
 fn the_hubs_program_splits_an_all_in_one_php_node_into_two_configurations_that_switch_and_start() {

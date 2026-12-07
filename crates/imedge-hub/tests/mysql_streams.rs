@@ -100,7 +100,7 @@ fn read_back(records: &[HubRecord]) -> BTreeSet<String> {
 // an operator who knows it gone may. The hub returns and writes on to two thirds, the edge node
 // links again there, and the hub continues each time at its stored position: its rows hold every
 // record of the node's state store, none lost, and no create met a row it wrote already.
-// Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
 #[test]
 fn the_hub_in_mysql_mode_continues_each_stream_at_its_stored_position_after_a_kill() {
     let Some(db) = MariaDb::start("hub-streams-kill") else {
@@ -194,7 +194,7 @@ fn store_records(store: &RedbStateStore) -> Vec<(Uuid, InventoryRecord)> {
 // the schema keeps as a UUIDv5 alone. SQLite mode is read through the repository port; MySQL
 // mode refuses a read by node there, since the central schema keeps no node of a row, and is
 // read through the adapter's records of every node, which here are those of the one node.
-// Verifies: DAT-hub-optionally-on-php-mysql, ARC-php-schema-in-shared-crate
+// Verifies: DAT-mysql-mode-ends-with-rest, ARC-php-schema-in-shared-crate
 #[test]
 fn the_hub_in_sqlite_mode_and_in_mysql_mode_hold_the_same_records() {
     let Some(db) = MariaDb::start("hub-streams-same") else {
@@ -233,7 +233,7 @@ fn the_hub_in_sqlite_mode_and_in_mysql_mode_hold_the_same_records() {
 // row, while another node's stream flows on to its end; once the operator clears the error with
 // the hub's command, the hub reads the stream on within 12 seconds, and the same entry stops it
 // again.
-// Verifies: DAT-hub-optionally-on-php-mysql, API-hub-node-protocol
+// Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-drops-deleted-nodes
 #[test]
 fn an_entry_without_a_table_stops_its_nodes_stream_until_the_operator_clears_it() {
     let Some(db) = MariaDb::start("hub-streams-stop") else {
@@ -296,7 +296,7 @@ fn an_entry_without_a_table_stops_its_nodes_stream_until_the_operator_clears_it(
 // 1, or with the binary log on and sync_binlog other than 1, the hub refuses to start, names each
 // such setting with its value and the value it needs, and records neither itself nor any node,
 // so it acknowledges no position.
-// Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_server_that_may_lose_a_commit_keeps_the_hub_from_starting() {
     let Some(db) = MariaDb::start_with("hub-durable", &["--log-bin=binlog", "--sync-binlog=0"])

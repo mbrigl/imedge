@@ -201,7 +201,7 @@ mod tests {
     // Review of ticket 26 of the hub: the operator prepares a new Rust hub in [hub-link] for the
     // next start and names it as followed; the running node, linked to the hub it started with,
     // refuses the reload and keeps following that hub, since it takes [hub-link] only at a start.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_reload_takes_no_hub_the_node_did_not_start_with() {
         let dir = scratch("h2");
@@ -235,7 +235,7 @@ mod tests {
     // Ticket 26 of the hub: a reload checks the positions once more before the node follows the
     // PHP hub, since an entry may be gone between the command's check and the reload; it then
     // keeps following the Rust hub and names both positions.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_reload_keeps_the_rust_hub_where_an_entry_above_the_php_hubs_position_is_gone() {
         let dir = scratch("gap");

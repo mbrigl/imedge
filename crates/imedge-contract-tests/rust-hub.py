@@ -52,7 +52,7 @@ at the end until Ctrl-C or SIGTERM, for a look by hand; the links stay changed u
 writes `report.json` into the working directory and exits 0 when every step holds.
 
 Verifies: API-mysql-hub-serves-local-socket, API-icinga-via-compat-adapter, Q-5
-Verifies: ARC-php-schema-in-shared-crate, API-hub-node-protocol
+Verifies: ARC-php-schema-in-shared-crate, API-hub-link-drops-deleted-nodes
 """
 
 import argparse

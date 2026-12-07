@@ -523,7 +523,7 @@ mod tests {
     // asked, for ten minutes of pauses, the delivery tries the same trap again, records no position
     // above the last trap the receiver took, and holds the one answer it has; once the receiver
     // returns, it takes every trap.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn while_the_receiver_is_down_the_position_stays_at_the_last_trap_it_took() {
         let down = vec![TrapDelivery::Failed("connection refused".into()); 40];
@@ -561,7 +561,7 @@ mod tests {
 
     // Decision 37 of the maintainer: a trap the receiver refuses for good, such as for a host
     // without the service of traps, is counted and passed, so that the traps after it go on.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_trap_the_receiver_refuses_for_good_blocks_no_later_trap() {
         let refused = TrapDelivery::Refused("404: no service SNMP Traps".into());
@@ -583,7 +583,7 @@ mod tests {
     // Finding 5 of the review of ticket 13 of the hub, on a clock of the test: the trim drops the
     // traps older than 72 hours whether or not their node sends more, at most 1,000 in one
     // transaction, and ends early once the hub stops.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_trim_drops_the_traps_older_than_72_hours_in_short_transactions() {
         const HOUR: u64 = 3_600_000;
@@ -631,7 +631,7 @@ mod tests {
 
     // A trap whose target the hub does not know with the node's tenant is neither kept nor
     // forwarded, and is counted; the position passes it.
-    // Verifies: API-hub-node-protocol, API-versioned-rest-management
+    // Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
     #[test]
     fn a_trap_of_a_target_of_another_tenant_is_neither_kept_nor_forwarded() {
         let (forwarding, store, receiver) = forwarding(Vec::new());
@@ -682,7 +682,7 @@ mod tests {
     }
 
     // Criterion 6 of ticket 13 of the hub: the event names the node UUID and the trap's position.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_text_of_an_event_ends_with_the_node_uuid_and_the_traps_position() {
         let mut trap = kept(1_795_293_390_123, TARGET);
@@ -706,7 +706,7 @@ mod tests {
     // event, so the identifier stays the only `Trap` line and the last one, and none puts a tag,
     // an entity, or a backslash sequence such as `\n` into it. Review 2, finding 4: none reorders
     // a line by a format character of bidirectional text. The escaping is visible.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn no_text_of_a_trap_breaks_a_line_or_puts_markup_into_the_event() {
         let forged = "Trap 00000000-0000-0000-0000-0000000000e2/1-1";

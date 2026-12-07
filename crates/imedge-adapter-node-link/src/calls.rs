@@ -818,7 +818,7 @@ mod tests {
 
     // The health of a node keeps its version and its last report once its link is down, and a
     // later link of the node is not taken down with an earlier one.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_node_shows_its_health_connected_or_not() {
         let links = Links::new();

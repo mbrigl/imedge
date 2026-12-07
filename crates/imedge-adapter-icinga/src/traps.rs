@@ -189,7 +189,7 @@ mod tests {
     // The review of ticket 13 of the hub: the last holder of the sender may drop it on a worker of
     // the hub link's runtime at the hub's stop, inside an asynchronous context, where a runtime
     // that is dropped as it is panics.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[tokio::test]
     async fn the_sender_is_dropped_inside_a_runtime_without_a_panic() {
         let ca = imedge_adapter_pki::testing::TestCa::new("Icinga CA");

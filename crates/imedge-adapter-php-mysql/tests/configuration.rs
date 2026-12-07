@@ -237,7 +237,7 @@ fn holds_a_secret(text: &str) -> Option<&'static str> {
 // its target in Maintenance, and the credential of its discovery candidate. The node of the
 // default tenant receives only what has no tenant: a target of no tenant whose credential is
 // acme's is withheld, and so is a target of acme.
-// Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql, G-9, Q-4
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest, G-9, Q-4
 #[test]
 fn each_node_receives_its_own_targets_and_the_credentials_they_use() {
     let Some(db) = MariaDb::start("configuration") else {
@@ -351,7 +351,7 @@ fn the_default_tenant_receives_what_has_no_tenant(inventory: &MysqlInventory) {
 // which a target of that tenant assigned to the node names, never passes through the hub's
 // memory; the default tenant's credential is another tenant's for a node of a tenant, and acme's
 // for the node of the default tenant.
-// Verifies: API-hub-node-protocol, Q-4
+// Verifies: API-hub-link-drops-deleted-nodes, Q-4
 #[test]
 fn the_source_reads_no_secret_of_a_credential_of_another_tenant() {
     let Some(db) = MariaDb::start("configuration-secrets") else {
@@ -377,7 +377,7 @@ fn the_source_reads_no_secret_of_a_credential_of_another_tenant() {
 // tenant from the column of migration 15, which a database at version 14 created from the full
 // schema holds as well (`schema/php-hub/central-schema.md`, *Findings* 1), so the node of acme
 // receives it at either version.
-// Verifies: DAT-hub-optionally-on-php-mysql, G-9
+// Verifies: DAT-mysql-mode-ends-with-rest, G-9
 #[test]
 fn a_credential_of_a_tenant_reaches_its_node_at_versions_14_and_15() {
     let Some(db) = MariaDb::start("configuration-versions") else {

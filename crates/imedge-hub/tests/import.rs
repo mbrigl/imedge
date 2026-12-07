@@ -1504,7 +1504,7 @@ fn continued(
 // the snapshot alone, as a read before shows them. The hub in SQLite mode on the imported database
 // then continues the edge node's stream at that position, and once both hubs read the stream to
 // its end, both hold the same inventory records.
-// Verifies: DAT-central-store-own-schema, API-hub-node-protocol
+// Verifies: DAT-central-store-own-schema, API-hub-link-drops-deleted-nodes
 #[test]
 fn an_import_during_the_ingest_reads_one_snapshot_and_the_edge_continues_at_its_position() {
     let Some(db) = MariaDb::start("import-ingest") else {
@@ -1672,7 +1672,7 @@ fn the_import_keeps_the_hub_able_to_start() {
 // use, each secret opened as the node opens it; the target of tenant A that names a credential
 // of tenant B reaches no node with that credential. The targets of a tenant the database does not
 // hold reach neither the node of tenant A nor the node without a tenant they are on.
-// Verifies: API-hub-node-protocol, SEC-hub-credential-key-in-file, G-9
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-hub-credential-key-in-file, G-9
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_nodes_of_two_tenants_receive_their_own_targets_and_credentials_from_the_import() {
     let Some(db) = MariaDb::start("import-distribution") else {

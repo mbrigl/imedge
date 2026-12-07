@@ -255,7 +255,7 @@ fn metric_store(dir: &std::path::Path) -> RrdMetricStores {
 // renders on the node; an admin token starts and stops discovery jobs, and a token reads a
 // finished one with its results; a token of the default tenant reaches none of it; and the node
 // shows its version, the fill of its buffer, and whether it is connected.
-// Verifies: API-hub-node-protocol, API-versioned-rest-management
+// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
 // Verifies: DAT-metrics-local-sensor-value-travels, G-7
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
@@ -595,7 +595,8 @@ impl SnmpPort for Agent {
 // token has a scenario poll the target, flushes and forgets the file, and drops a discovery job; a
 // token of another tenant is refused as for a missing object, and a token of the role read takes
 // no action that changes the node.
-// Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes, API-versioned-rest-management, G-7
+// Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
+// Verifies: API-versioned-rest-management, G-7
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
     clippy::too_many_lines,

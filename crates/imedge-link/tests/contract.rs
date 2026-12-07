@@ -1062,7 +1062,8 @@ fn framed(message: Message) -> Vec<u8> {
     out.to_vec()
 }
 
-// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen, API-node-renews-over-hub-link
+// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
+// Verifies: API-node-renews-over-hub-link
 #[test]
 fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
     for (name, expected) in golden_v1() {
@@ -1088,7 +1089,7 @@ fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
 
 // A message kind a later minor version adds arrives at this build as a frame without a message,
 // which the receiver ignores (API-hub-node-protocol §5).
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_message_kind_this_build_does_not_know_is_none() {
     // Field 100 of Frame, length-delimited, holding an empty message; 15 and 16 are the renewal's
@@ -1100,7 +1101,7 @@ fn a_message_kind_this_build_does_not_know_is_none() {
     );
 }
 
-// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
 #[test]
 fn a_frame_over_64_mib_is_refused_once_its_length_arrives() {
     let over = u32::try_from(FRAME_AT_MOST + 1).unwrap();
@@ -1241,7 +1242,7 @@ fn compiled() -> FileDescriptorSet {
     FileDescriptorSet::decode(DESCRIPTOR_SET).unwrap()
 }
 
-// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
 #[test]
 fn the_compiled_schema_keeps_every_released_version() {
     let current = compiled();
@@ -1265,7 +1266,7 @@ fn message<'a>(set: &'a mut FileDescriptorSet, name: &str) -> &'a mut Descriptor
 }
 
 // The comparison finds each change that breaks a reader, and lets an added field pass.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_comparison_finds_each_breaking_change() {
     let release = compiled();
@@ -1348,7 +1349,7 @@ fn golden_enroll_v1() -> Vec<(&'static str, Vec<u8>)> {
 // The golden frames of the enrollment decode and encode back unchanged, the released schema of
 // its package is kept, and a frame over 64 KiB is refused once its length arrives
 // (SEC-enrollment-tokens-by-hub-command §2).
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-hub-node-protocol
+// Verifies: SEC-enrollment-tokens-by-hub-command, API-hub-link-drops-deleted-nodes
 #[test]
 fn the_enrollment_keeps_its_golden_frames_its_schema_and_its_frame_bound() {
     use imedge_link::enroll::v1::{EnrollRequest, EnrollResponse};

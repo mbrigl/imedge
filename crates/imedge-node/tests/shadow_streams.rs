@@ -61,7 +61,7 @@ fn positions(read: Read) -> Vec<StreamPosition> {
 // position. Once 72 hours passed, the node trims the entries the PHP hub acknowledged, keeps
 // every entry above the PHP hub's position, and the Rust hub, which read nothing meanwhile, gets
 // the defined answer.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn each_hub_reads_every_entry_from_its_own_position() {
     let dir = std::env::temp_dir().join(format!("imedge-shadow-{}", std::process::id()));
@@ -135,7 +135,7 @@ fn each_hub_reads_every_entry_from_its_own_position() {
 // configuration keeps the peer link to the PHP hub, the transition mode, and the PHP hub's floor.
 // More than 72 hours later the node's trim keeps every entry above the PHP hub's position, so a
 // rollback finds them.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_switched_node_keeps_every_entry_above_the_php_hubs_position_past_72_hours() {
     let dir = std::env::temp_dir().join(format!("imedge-switched-{}", std::process::id()));

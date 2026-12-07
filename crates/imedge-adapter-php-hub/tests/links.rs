@@ -1725,7 +1725,7 @@ impl Namespace for Change {
 // Ticket 26 of the hub: while the node follows another hub than the PHP hub, its own hub's call
 // that changes the node is refused, and passes again once the node follows the PHP hub; a read
 // passes throughout. Ending the link to a peer closes it on both sides.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn an_own_hub_changes_the_node_only_while_the_node_follows_it() {
     use imedge_app::hub_stream::Reader;

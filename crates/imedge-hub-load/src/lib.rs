@@ -655,7 +655,7 @@ mod tests {
 
     // A read is answered as the edge node answers it: the entries after its position, within
     // its count and bytes but at least one; it acknowledges its position.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_read_takes_the_entries_after_its_position_within_its_bounds() {
         let source = Source::default();

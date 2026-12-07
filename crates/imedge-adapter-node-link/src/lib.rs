@@ -1896,7 +1896,8 @@ mod tests {
     // number of the frame's message that decodes to a kind, so a kind added to the protocol is
     // among them without a change of this test. The match below fails to build when a kind is
     // added, and `from_node`'s match too.
-    // Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes, API-node-renews-over-hub-link
+    // Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
+    // Verifies: API-node-renews-over-hub-link
     #[test]
     fn every_kind_the_hub_accepts_from_a_node_requires_the_peer_role() {
         // A frame whose field `number` holds an empty message, as protobuf encodes it: the key,
@@ -1950,7 +1951,7 @@ mod tests {
 
     // The withheld objects are logged when they change, not on each recomputation of the
     // assignment, and again once they change back.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn withheld_objects_are_logged_once_per_change() {
         let told = Mutex::new(Told::default());
@@ -1973,7 +1974,7 @@ mod tests {
     // The review of ticket 18 of the hub: why the hub cannot make a node's assignment, such as a
     // store that fails, is logged when it changes, not on every comparison, and once that the hub
     // can make it again. A node the store does not know ends its link instead (decision 57).
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_trouble_of_the_assignment_is_logged_once_per_change() {
         let told = Mutex::new(Told::default());
@@ -1989,7 +1990,7 @@ mod tests {
     }
 
     // The review of ticket 03 of the hub: one host may not hold every handshake of the listener.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[tokio::test]
     async fn one_source_holds_at_most_its_share_of_the_handshakes() {
         let all = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
@@ -2009,7 +2010,7 @@ mod tests {
 
     // An entry decodes into the domain's words, and one without its position, a target, a known
     // action, a checksum of 20 bytes, or a value of each field is unreadable.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn an_entry_decodes_and_a_malformed_one_says_why() {
         let good = || ChangeEntry {

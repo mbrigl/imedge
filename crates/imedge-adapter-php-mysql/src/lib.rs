@@ -661,7 +661,7 @@ mod tests {
     use super::durability_refusals;
 
     // The Debug of a database shows where it is and who connects, and no password.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_database_shows_no_password() {
         let database = super::Database {
@@ -679,7 +679,7 @@ mod tests {
     // Criterion 8 of ticket 17 of the hub: each setting that keeps a commit from being durable is
     // named with its value and the value it needs, whatever form the server gives the binary log
     // (MariaDB `1`, MySQL `ON`), and a setting the server did not show is named too.
-    // Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql
+    // Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
     #[test]
     fn each_setting_that_may_lose_a_commit_is_named_with_its_value_and_the_value_it_needs() {
         for off in ["0", "OFF", "off"] {

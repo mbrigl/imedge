@@ -134,7 +134,7 @@ fn hex(uuid: Uuid) -> String {
 // Criterion 3 of ticket 17 of the hub: a create of a row that exists leaves the row with its old
 // values, as the PHP hub skips the duplicate key, and the node's stream flows on to the entries
 // after it.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_create_of_a_row_that_exists_keeps_its_values_and_the_stream_flows_on() {
     let Some(db) = MariaDb::start("streams-create") else {
@@ -214,7 +214,7 @@ fn a_create_of_a_row_that_exists_keeps_its_values_and_the_stream_flows_on() {
 // Criterion 4 of ticket 17 of the hub, the clear of an operator: a batch reads the state of each
 // node locked, so a clear that an operator's transaction holds while the batch starts is waited
 // for and read, not written over with the error the batch would have read from its snapshot.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_clear_of_the_operator_during_a_batch_is_kept_and_read_by_it() {
     let Some(db) = MariaDb::start("streams-clear") else {
@@ -267,7 +267,7 @@ fn a_clear_of_the_operator_during_a_batch_is_kept_and_read_by_it() {
 // in the node's row; the stream of another node in the same batch flows on. The stopped node's
 // further entries are not written until the error is cleared, and then the same entry stops it
 // again.
-// Verifies: DAT-hub-optionally-on-php-mysql, API-hub-node-protocol
+// Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-drops-deleted-nodes
 #[test]
 fn an_entry_of_a_record_type_without_a_table_stops_its_nodes_stream_alone() {
     let Some(db) = MariaDb::start("streams-stop") else {
@@ -411,7 +411,7 @@ fn file_entries(file: &MetricFile, target: Uuid, seq: u64) -> Vec<StreamEntry> {
 // the stream are written, and every foreign key among the tables of RRD files holds; two files of
 // the same definitions share their rows; a file whose definitions never came is refused by the
 // foreign key, which stops its node's stream.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn the_foreign_keys_among_the_tables_of_rrd_files_hold() {
     let Some(db) = MariaDb::start("streams-rrd") else {
@@ -480,7 +480,7 @@ fn the_foreign_keys_among_the_tables_of_rrd_files_hold() {
 // confirmed is refused before the hub records itself, naming each setting, its value, and the
 // value it needs: innodb_flush_log_at_trx_commit other than 1, and, with the binary log on,
 // sync_binlog other than 1. Once the settings change at run time, the database opens.
-// Verifies: API-hub-node-protocol, DAT-hub-optionally-on-php-mysql
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_server_that_may_lose_a_commit_is_refused_naming_each_setting() {
     let Some(db) = MariaDb::start("streams-durable") else {
@@ -609,7 +609,7 @@ fn rows_of(db: &MariaDb, name: &str) -> Vec<(String, Vec<String>)> {
 // in every table of the section *Change stream entries* as the PHP hub writes from the entries
 // the PHP node wrote from the same walk, converted as the schema description says. An entry the
 // golden file marks as a deviation holds the translation's form, which is compared.
-// Verifies: DAT-hub-optionally-on-php-mysql, ARC-php-schema-in-shared-crate
+// Verifies: DAT-mysql-mode-ends-with-rest, ARC-php-schema-in-shared-crate
 #[test]
 fn the_rows_of_the_golden_walks_equal_those_the_php_hub_writes_from_the_php_nodes_entries() {
     let Some(db) = MariaDb::start("streams-golden") else {
