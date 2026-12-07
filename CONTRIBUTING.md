@@ -74,7 +74,7 @@ scripts/check-host-values.sh # no path of the Dev Container and no value of the 
                       # tracked test data; its table names where it searches and what it lets stand
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
-Cargo.toml            # the Rust workspace (ARC-hexagonal-ports-adapters); Cargo.lock pins it
+Cargo.toml            # the Rust workspace (ARC-composition-roots-only-wire); Cargo.lock pins it
 Cargo.lock            # the resolved versions of every crate, built with --locked
 rust-toolchain.toml   # the pinned Rust toolchain and its musl targets (OPS-rust-stable-cargo)
 deny.toml             # the dependency gates of cargo deny (SEC-no-system-libraries)

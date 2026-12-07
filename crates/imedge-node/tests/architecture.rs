@@ -1,4 +1,4 @@
-//! The structural test of the shape (ARC-hexagonal-ports-adapters): it reads `cargo metadata` of
+//! The structural test of the shape (ARC-composition-roots-only-wire): it reads `cargo metadata` of
 //! the workspace and fails on a dependency against the rules of the ADR.
 //!
 //! - The domain crate depends on pure utility crates only (§1, §2).
@@ -211,7 +211,7 @@ fn violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-hexagonal-ports-adapters, OPS-rust-stable-cargo
+// Verifies: ARC-composition-roots-only-wire, OPS-rust-stable-cargo
 #[test]
 fn the_workspace_keeps_the_shape_of_ports_and_adapters() {
     let graph = graph(&metadata());
@@ -233,7 +233,7 @@ fn with_dependency(krate: &str, dep: &str) -> Graph {
     graph
 }
 
-// Verifies: ARC-hexagonal-ports-adapters
+// Verifies: ARC-composition-roots-only-wire
 #[test]
 fn the_domain_depending_on_tokio_fails() {
     let found = violations(&with_dependency(DOMAIN, "tokio"));
@@ -247,7 +247,7 @@ fn the_domain_depending_on_tokio_fails() {
     );
 }
 
-// Verifies: ARC-hexagonal-ports-adapters
+// Verifies: ARC-composition-roots-only-wire
 #[test]
 fn a_forbidden_crate_reached_through_another_fails() {
     let mut graph = with_dependency(DOMAIN, "serde");
@@ -263,7 +263,7 @@ fn a_forbidden_crate_reached_through_another_fails() {
     );
 }
 
-// Verifies: ARC-hexagonal-ports-adapters
+// Verifies: ARC-composition-roots-only-wire
 #[test]
 fn the_application_depending_on_an_adapter_fails() {
     let found = violations(&with_dependency(APPLICATION, "imedge-adapter-systemd"));
@@ -275,7 +275,7 @@ fn the_application_depending_on_an_adapter_fails() {
     );
 }
 
-// Verifies: ARC-hexagonal-ports-adapters, ARC-roles-by-composition
+// Verifies: ARC-composition-roots-only-wire, ARC-roles-by-composition
 #[test]
 fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
     for root in ROOTS {
@@ -291,7 +291,7 @@ fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
     );
 }
 
-// Verifies: ARC-hexagonal-ports-adapters
+// Verifies: ARC-composition-roots-only-wire
 #[test]
 fn an_adapter_depending_on_another_adapter_fails() {
     let mut graph = with_dependency("imedge-adapter-systemd", "imedge-adapter-other");
@@ -308,7 +308,7 @@ fn an_adapter_depending_on_another_adapter_fails() {
     );
 }
 
-// Verifies: ARC-hexagonal-ports-adapters
+// Verifies: ARC-composition-roots-only-wire
 #[test]
 fn an_adapter_without_the_application_crate_fails() {
     let mut graph = graph(&metadata());

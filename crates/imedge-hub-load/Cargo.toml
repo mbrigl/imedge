@@ -8,9 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 # A tool of the benchmark apart from the hexagon, as imedge-contract-tests is: no program of a
-# release carries it, and it depends on no adapter (ARC-hexagonal-ports-adapters §5). It speaks the
-# protocol of imedge-link itself, so that bench/baseline.py speaks no TLS, Protocol Buffers, or
-# HPKE.
+# release carries it, and it depends on no adapter (ARC-composition-roots-only-wire §5). It speaks
+# the protocol of imedge-link itself, so that bench/baseline.py speaks no TLS, Protocol Buffers,
+# or HPKE.
 [[bin]]
 name = "imedge-hub-load"
 path = "src/main.rs"

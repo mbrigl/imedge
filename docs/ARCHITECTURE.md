@@ -31,7 +31,7 @@ node certificates over the admin socket, import a PHP hub's database, compare th
 Rust hub in shadow operation, and switch the hub. The PHP
 node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
-[ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
+[ARC-composition-roots-only-wire](adr/ARC-composition-roots-only-wire.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
 [`plan/rust-migration/`](plan/rust-migration/spec.md). The hub's plan closed with the design
 revision of 2026-12-07 (`docs/plan/hub/spec.md` in the history).
@@ -80,7 +80,7 @@ golden path and the test pattern an agent copies from are named here.
   IPv4-mapped IPv6 address and one of NAT64's `64:ff9b::/96` judged as IPv4. It performs no
   I/O
   and depends on pure utility crates only
-  ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md)).
+  ([ARC-composition-roots-only-wire](adr/ARC-composition-roots-only-wire.md)).
   - Its build script reads every definition under `scenarios/` with `scenario/definition.rs`,
     fails the build on an error, naming the scenario, and embeds the files. It and the crate
     include `oid.rs`, the one reader of a dotted object identifier, which the SNMP port and
@@ -611,7 +611,7 @@ golden path and the test pattern an agent copies from are named here.
   socket with it
   ([ARC-php-schema-in-shared-crate §3](adr/ARC-php-schema-in-shared-crate.md)). It is a crate of its
   own, not an adapter, because two adapters share it and no adapter may depend on another
-  ([ARC-hexagonal-ports-adapters §6](adr/ARC-hexagonal-ports-adapters.md)); the domain and
+  ([ARC-composition-roots-only-wire §6](adr/ARC-composition-roots-only-wire.md)); the domain and
   the application crate do not use it.
 - **`imedge-php-schema`** — the PHP hub's central schema as data
   ([ARC-php-schema-in-shared-crate §2, §7](adr/ARC-php-schema-in-shared-crate.md)): the

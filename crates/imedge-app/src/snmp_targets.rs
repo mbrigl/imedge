@@ -463,7 +463,7 @@ mod tests {
     // Revision 2026-11-26, ticket 07: the use case starts a new schedule only where what it
     // polls changed: the same targets again keep the running one; a new target, a new
     // credential, and a new SNMP context of a target each start one.
-    // Verifies: ARC-hexagonal-ports-adapters
+    // Verifies: ARC-composition-roots-only-wire
     #[test]
     fn a_new_schedule_starts_only_where_what_it_polls_changed() {
         let port = Devices::new(devices());
@@ -671,7 +671,7 @@ mod tests {
     // Revision 2026-11-26, ticket 07: a scenario triggered through the management port runs
     // besides the schedule as the schedule polls the target: with the timeout of its profile's
     // quirks and in each SNMP context its records name.
-    // Verifies: ARC-hexagonal-ports-adapters
+    // Verifies: ARC-composition-roots-only-wire
     #[test]
     fn a_triggered_scenario_keeps_the_quirks_and_contexts_of_its_target() {
         let port = Devices::new(devices());
@@ -785,7 +785,7 @@ mod tests {
     // Revision 2026-11-26, ticket 07: the loop runs `changed` before the first targets are
     // planned and polled, and again for a later change before the new target is asked; it stops
     // the SNMP port as it stops. Each call reports what the port was asked by then.
-    // Verifies: ARC-hexagonal-ports-adapters
+    // Verifies: ARC-composition-roots-only-wire
     #[test]
     fn the_loop_follows_each_change_of_the_targets_and_stops_the_port() {
         let port = Devices::new(devices());
@@ -856,7 +856,7 @@ mod tests {
     // their generation and before it planned them waits for its own `changed`. The first
     // `changed` hands on the router itself, so that the change lands in that window every time;
     // the schedule planned by then holds the UPS alone, and the router waits for the next.
-    // Verifies: ARC-hexagonal-ports-adapters
+    // Verifies: ARC-composition-roots-only-wire
     #[test]
     fn a_change_while_the_loop_plans_waits_for_its_own_change() {
         let port = Devices::new(devices());

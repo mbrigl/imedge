@@ -1,5 +1,5 @@
 //! The port traits. An adapter crate implements them; the composition root wires them
-//! (ARC-hexagonal-ports-adapters §4, §5).
+//! (ARC-composition-roots-only-wire §4, §5).
 
 use std::io;
 

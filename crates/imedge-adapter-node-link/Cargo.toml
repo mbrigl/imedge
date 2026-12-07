@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 imedge-domain.workspace = true
-# Every adapter builds on the application crate (ARC-hexagonal-ports-adapters §4); this one
+# Every adapter builds on the application crate (ARC-composition-roots-only-wire §4); this one
 # calls its registration of a node behind the port InventoryRepository.
 imedge-app.workspace = true
 imedge-link.workspace = true

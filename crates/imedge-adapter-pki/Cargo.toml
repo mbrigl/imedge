@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Every adapter builds on the application crate (ARC-hexagonal-ports-adapters §4); this one
+# Every adapter builds on the application crate (ARC-composition-roots-only-wire §4); this one
 # implements its port VerifiedPeers.
 imedge-app.workspace = true
 # OPS-crates-chosen-per-port §9: new keys are ECDSA P-256 (SEC-mtls-node-identity-roles §7).

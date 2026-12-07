@@ -1,5 +1,5 @@
 //! Use cases and port traits of the IMEdge node. The crate depends only on the domain crate and
-//! pure utility crates (ARC-hexagonal-ports-adapters §3); adapter crates implement its ports.
+//! pure utility crates (ARC-composition-roots-only-wire §3); adapter crates implement its ports.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod answer;

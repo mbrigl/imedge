@@ -122,7 +122,8 @@ fn start(config: &Path, notify: &Path, socket: &UnixDatagram, log: &Path) -> Run
     child
 }
 
-// Verifies: OPS-rust-stable-cargo, ARC-hexagonal-ports-adapters, DAT-embedded-store-replaces-redis
+// Verifies: OPS-rust-stable-cargo, ARC-composition-roots-only-wire
+// Verifies: DAT-embedded-store-replaces-redis
 #[test]
 fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
     let dir = temp_dir("notify");

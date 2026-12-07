@@ -1,4 +1,4 @@
-//! The composition root of the IMEdge node (ARC-hexagonal-ports-adapters §5): it reads the
+//! The composition root of the IMEdge node (ARC-composition-roots-only-wire §5): it reads the
 //! configuration and wires the adapters of the node role (ARC-roles-by-composition). The modules
 //! that join the PHP-hub adapter to the node stand behind the Cargo feature `php-hub`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

@@ -1,6 +1,6 @@
-# The workspace of the node (ARC-hexagonal-ports-adapters): the domain crate, the application crate
-# with the port traits, one crate per adapter, and the composition crates of the roles: imedge-node
-# of the edge and imedge-hub of the hub (ARC-roles-by-composition §5).
+# The workspace of the node (ARC-composition-roots-only-wire): the domain crate, the application
+# crate with the port traits, one crate per adapter, and the composition crates of the roles:
+# imedge-node of the edge and imedge-hub of the hub (ARC-roles-by-composition §5).
 [workspace]
 resolver = "3"
 members = ["crates/*"]

@@ -67,7 +67,7 @@ mod tests {
         }
     }
 
-    // Verifies: ARC-hexagonal-ports-adapters
+    // Verifies: ARC-composition-roots-only-wire
     #[test]
     fn the_node_reports_ready_then_waits_then_reports_stopping() {
         let recorder = Recorder::default();
