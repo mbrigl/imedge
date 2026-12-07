@@ -85,6 +85,29 @@ impl Node {
         while let Some(Ok(_)) = within(self.link.next()).await {}
     }
 
+    /// Answers the hub's reads of the change stream with no entry until the hub read it `reads`
+    /// times, and returns how often the hub asked for the trap stream meanwhile.
+    pub async fn reads_of_traps(&mut self, reads: usize) -> usize {
+        let (mut changes, mut traps) = (0, 0);
+        while changes < reads {
+            let payload = within(self.link.next()).await.unwrap().unwrap();
+            match decode(&payload).unwrap() {
+                Some(Message::ReadChanges(read)) => {
+                    changes += 1;
+                    let answer = Message::Changes(Changes {
+                        id: read.id,
+                        entries: Vec::new(),
+                        gone: None,
+                    });
+                    self.link.send(encode(answer)).await.unwrap();
+                }
+                Some(Message::ReadTraps(_)) => traps += 1,
+                _ => {}
+            }
+        }
+        traps
+    }
+
     /// Sends the acknowledgement of the generation `generation` as applied, and no more.
     pub async fn taken(&mut self, generation: u64) {
         let taken = Message::AssignmentTaken(AssignmentTaken {

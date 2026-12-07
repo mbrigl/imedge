@@ -2,7 +2,9 @@
 //! the Cargo feature `mysql`, on a MariaDB server of the test whose central schema is built from
 //! its description. It accepts the schema at version 14 or 15 and runs no migration, starts no
 //! REST interface, registers its edge nodes over the hub link as the PHP hub does, and keeps the
-//! PHP hub's single instance lock. The program built without the feature refuses the setting.
+//! PHP hub's single instance lock. It asks no edge node for its trap stream, and its backup
+//! command writes nothing (DAT-mysql-mode-ends-with-rest §9). The program built without the
+//! feature refuses the setting.
 //!
 //! The tests of the MySQL mode need MariaDB, as the adapter's tests do
 //! (`imedge_adapter_php_mysql::testing`).
@@ -43,6 +45,7 @@ mod with_the_feature {
     use imedge_adapter_php_mysql::testing::MariaDb;
     use uuid::Uuid;
 
+    use crate::common::assigned::raw;
     use crate::common::{HUB, Hub, edge, on_mysql, peer, refused, within};
 
     const EDGE: Uuid = Uuid::from_u128(0xe1e1_e1e1_e1e1_4e1e_8e1e_e1e1_e1e1_e1e1);
@@ -226,6 +229,67 @@ mod with_the_feature {
             "no REST in MySQL mode"
         );
         hub.terminate(child);
+    }
+
+    // Clause 9 of DAT-mysql-mode-ends-with-rest: the hub in SQLite mode asks a node that keeps
+    // traps for its trap stream at once; the same hub in MySQL mode asks it for none, while it
+    // reads the node's change stream again and again.
+    // Verifies: DAT-mysql-mode-ends-with-rest
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hub_in_mysql_mode_asks_no_edge_node_for_its_trap_stream() {
+        let Some(db) = MariaDb::start("hub-traps") else {
+            return;
+        };
+        db.central_database("hub", 15, true);
+        let hub = Hub::new("mysql-traps");
+        let child = hub.start();
+        let (mut node, _) = raw(&hub, EDGE, "edge-01").await;
+        assert!(node.reads_of_traps(3).await > 0, "SQLite mode reads traps");
+        drop(node);
+        hub.terminate(child);
+        assert!(hub.receive().starts_with("STOPPING=1"));
+
+        on_mysql(&hub, db.socket(), "hub");
+        let child = hub.start();
+        let (mut node, _) = raw(&hub, EDGE, "edge-01").await;
+        assert_eq!(
+            node.reads_of_traps(3).await,
+            0,
+            "no trap stream in MySQL mode"
+        );
+        drop(node);
+        hub.terminate(child);
+    }
+
+    // Clause 9 of DAT-mysql-mode-ends-with-rest: the backup command of a running hub in MySQL
+    // mode fails, writes nothing into the directory it names, and its message names the central
+    // database and the tools of its server.
+    // Verifies: DAT-mysql-mode-ends-with-rest
+    #[test]
+    fn the_backup_command_of_a_hub_in_mysql_mode_writes_nothing_and_names_the_database() {
+        let Some(db) = MariaDb::start("hub-backup") else {
+            return;
+        };
+        db.central_database("hub", 15, true);
+        let hub = Hub::new("mysql-backup");
+        on_mysql(&hub, db.socket(), "hub");
+        let child = hub.start();
+        let copy = hub.dir.join("backup");
+        let (success, text) = hub.command(&["backup", copy.to_str().unwrap()]);
+        hub.terminate(child);
+        assert!(!success, "{text}");
+        assert!(
+            text.contains(&format!(
+                "the hub in MySQL mode writes no backup; back up the central database hub on {} \
+                 with the tools of its server",
+                db.socket().display()
+            )),
+            "{text}"
+        );
+        let written: Vec<_> = std::fs::read_dir(&copy)
+            .map(|entries| entries.map(|e| e.unwrap().path()).collect())
+            .unwrap_or_default();
+        assert!(written.is_empty(), "{written:?}");
     }
 
     // Criterion of the registration: on a database at version 15 without nodes, an edge node that
