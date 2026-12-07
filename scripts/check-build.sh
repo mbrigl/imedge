@@ -119,9 +119,9 @@ RELEASE_BINARIES=(imedge-node:imedge imedge-hub:imedge-hub
 # The composition crate of each role (ARC-roles-by-composition §5), and the adapters only that
 # role wires: the collectors, the state store, the peer link to the PHP hub, and the edge's side
 # of the hub link of an edge node (§1), and those of the hub: the central inventory in SQLite, the
-# admin socket, the hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), the REST interface
-# (API-versioned-rest-management), the Icinga ingest, and its export to ClickHouse. Each adapter
-# joins its list with the ticket that makes it.
+# admin socket, the hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), the REST
+# interface (API-versioned-rest-management), the Icinga ingest, and its export to ClickHouse. Each
+# adapter joins its list with the ticket that makes it.
 EDGE_CRATE=imedge-node
 HUB_CRATE=imedge-hub
 EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp

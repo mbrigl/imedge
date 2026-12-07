@@ -44,7 +44,8 @@ message Hello {
   // form of SEC 1, 65 bytes, for DHKEM(P-256, HKDF-SHA256) (API-hub-link-drops-deleted-nodes §8).
   bytes sealing_key = 5;
   // The numbers of the message kinds of `Frame` beyond those of the first release that the node
-  // takes, such as 7 for an assignment; the hub sends no other kind (API-hub-link-drops-deleted-nodes §5).
+  // takes, such as 7 for an assignment; the hub sends no other kind
+  // (API-hub-link-drops-deleted-nodes §5).
   repeated uint32 kinds = 6;
 }
 
@@ -152,8 +153,9 @@ message Field {
 }
 
 // The hub's whole assignment of an edge node: its targets and the credentials they and the
-// node's discovery candidates use, with a generation (API-hub-link-drops-deleted-nodes §8). The node applies
-// it at once and in full, in place of the one before, and acknowledges its generation.
+// node's discovery candidates use, with a generation (API-hub-link-drops-deleted-nodes §8). The
+// node applies it at once and in full, in place of the one before, and acknowledges its
+// generation.
 message Assignment {
   // The number of this assignment; a later one of a link carries a higher number. It binds each
   // sealed secret of the assignment.
@@ -216,7 +218,8 @@ message AssignedCredential {
 
 // A secret sealed to the node with HPKE under the sealing key of its hello: DHKEM(P-256,
 // HKDF-SHA256), HKDF-SHA256, and AES-256-GCM, the node UUID in the info, and the credential UUID,
-// the generation, and the name of the field in the associated data (API-hub-link-drops-deleted-nodes §8).
+// the generation, and the name of the field in the associated data
+// (API-hub-link-drops-deleted-nodes §8).
 message Sealed {
   // The encapsulated key of the sender, an uncompressed P-256 point, 65 bytes.
   bytes encapsulated_key = 1;
@@ -232,8 +235,8 @@ message AssignmentTaken {
   string reason = 3;
 }
 
-// Who a call is made for (API-hub-link-drops-deleted-nodes §9): the hub itself, the local socket, or a REST
-// token, with its tenant and an identifier that holds no secret.
+// Who a call is made for (API-hub-link-drops-deleted-nodes §9): the hub itself, the local socket,
+// or a REST token, with its tenant and an identifier that holds no secret.
 message Origin {
   enum Kind {
     KIND_UNSPECIFIED = 0;
@@ -248,8 +251,8 @@ message Origin {
   string id = 3;
 }
 
-// The hub's call of an operation of the node's management port (API-hub-link-drops-deleted-nodes §9). The
-// node answers it with an `Answer` of the same id.
+// The hub's call of an operation of the node's management port
+// (API-hub-link-drops-deleted-nodes §9). The node answers it with an `Answer` of the same id.
 message Call {
   uint64 id = 1;
   // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
@@ -759,9 +762,10 @@ message MetricStoreState {
   uint64 scheduled_deletions = 4;
 }
 
-// The hub's read of a node's trap stream: the traps after a position (API-hub-link-drops-deleted-nodes §7).
-// The position is the hub's acknowledgement of every trap up to it, which the hub has kept and
-// forwarded. The node offers its trap stream only to the hub it follows.
+// The hub's read of a node's trap stream: the traps after a position
+// (API-hub-link-drops-deleted-nodes §7). The position is the hub's acknowledgement of every trap
+// up to it, which the hub has kept and forwarded. The node offers its trap stream only to the hub
+// it follows.
 message ReadTraps {
   // The request's id, which the answer carries.
   uint64 id = 1;

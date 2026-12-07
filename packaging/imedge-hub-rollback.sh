@@ -9,8 +9,8 @@
 # SQLite mode it starts on its own database, which the import left unchanged, so every write over
 # REST since the switch is lost. The script leaves the Rust hub's state directory as it is, its
 # token file and ca.fingerprint among it, and the PHP hub's directory CA as well. It reaches no
-# edge host (API-hub-link-drops-deleted-nodes §12): the runbook then runs `imedge hub follow <PHP hub UUID>`
-# on every edge host.
+# edge host (API-hub-link-drops-deleted-nodes §12): the runbook then runs
+# `imedge hub follow <PHP hub UUID>` on every edge host.
 #
 # Usage, as root on the hub host:
 #     imedge-hub-rollback.sh [--config FILE] [--tmpfiles FILE] [--socket-unit FILE] [--store DIR]

@@ -19,8 +19,8 @@ imedge-adapter-sqlite.workspace = true
 imedge-adapter-admin.workspace = true
 # The REST interface (API-versioned-rest-management), which the hub alone wires.
 imedge-adapter-rest.workspace = true
-# The hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), which the hub alone wires, on the
-# TLS of the PKI adapter.
+# The hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), which the hub alone
+# wires, on the TLS of the PKI adapter.
 imedge-adapter-node-link.workspace = true
 imedge-adapter-pki.workspace = true
 imedge-link.workspace = true
