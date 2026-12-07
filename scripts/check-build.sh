@@ -49,7 +49,8 @@
 #   9. cargo build --release for the musl targets of x86_64 and aarch64 of each binary of a
 #      release (RELEASE_BINARIES), and of the hub with its feature mysql, and ldd and readelf on
 #      each: no shared library, no program interpreter, and no method node.wait, which only
-#      debug builds offer (API-icinga-via-compat-adapter §5)
+#      debug builds offer (API-icinga-via-compat-adapter §5); with --static-release on every run,
+#      else only when what the build depends on changed since the step last passed (see below)
 # Every step runs with PROTOC set to a file that does not exist, so that a build script that calls
 # protoc fails whether or not the runner has one: the schema of the hub link compiles through
 # protox alone (OPS-hub-link-crates-chosen §2).
@@ -59,6 +60,18 @@
 # The static release step decides Q-2 for the release binaries. The bundled SQLite is compiled
 # without the loading of extensions everywhere, by LIBSQLITE3_FLAGS in .cargo/config.toml; the
 # tests of the SQLite adapter hold that.
+#
+# The static release step is the slowest of the script, and what it decides of Q-2 moves with the
+# dependencies: the gates of steps 3 to 4b decide most of it from the dependency graph in seconds.
+# Its check that no release binary offers node.wait moves with the code; a local run that skips
+# the step leaves that to CI. CI runs the step on every run, with --static-release. A run without
+# the option, as scripts/check-all.sh makes it, builds the release binaries only when a file they
+# depend on differs from the one of the step's last pass in the same target directory: a
+# Cargo.toml, Cargo.lock, a build.rs, a file under .cargo/, rust-toolchain.toml, or this script.
+# A stamp in the target directory holds the digest of those files, which git tracks or would
+# track, at that pass. A run that skips the step says so on a line that ends in
+# [build/release:skipped]. A root that is no git repository has no such list, and its run builds
+# every time.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
 # Verifies: OPS-hub-link-crates-chosen, DAT-hub-optionally-on-php-mysql
@@ -67,7 +80,7 @@
 # musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.
 #
 # Usage:
-#     scripts/check-build.sh [--root <dir>]
+#     scripts/check-build.sh [--root <dir>] [--static-release]
 # Exit code 0 when every step passes, 1 when one fails, 2 on an unknown argument.
 
 set -uo pipefail
@@ -76,9 +89,11 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/check-build.sh [--root <dir>]"
+usage="scripts/check-build.sh [--root <dir>] [--static-release]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
+always_release=0
+[[ "${1:-}" == --static-release ]] && { always_release=1; shift; }
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
@@ -119,6 +134,11 @@ MYSQL_CRATES=(sqlx-mysql mysql mysql_async mysql_common imedge-adapter-php-mysql
 # The target directory of the release build of the hub with its feature mysql, apart from the
 # default build's, so that the release binary of the hub stays the one without the feature.
 MYSQL_TARGET_DIR="${CARGO_TARGET_DIR:-target}/mysql"
+# The files the static release step depends on, as pathspecs of git (see the header), and the
+# stamp of its last pass.
+RELEASE_INPUTS=(':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' ':(glob)**/build.rs' .cargo
+  rust-toolchain.toml scripts/check-build.sh)
+RELEASE_STAMP="${CARGO_TARGET_DIR:-target}/check-build-static-release.stamp"
 
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key
@@ -345,12 +365,32 @@ role_tests() {
     cargo test -p imedge-adapter-pki --locked --features testing || return 1
 }
 
+# release_digest — the digest of the files the static release step depends on, each path with
+# its content; prints nothing when the root is no git repository.
+release_digest() {
+  local files
+  files="$(git ls-files -co --exclude-standard -- "${RELEASE_INPUTS[@]}" 2> /dev/null)" || return 0
+  sort -u <<< "$files" | while IFS= read -r file; do
+    [[ -f "$file" ]] && printf '%s %s\n' "$file" "$(sha256sum < "$file")"
+  done | sha256sum | cut -d' ' -f1
+}
+
 # static_release — each release binary an installation runs, for each musl target, and the hub
 # built with its feature mysql (DAT-hub-optionally-on-php-mysql §8), links no shared library
 # (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64 binaries;
-# readelf reads all, since ldd cannot run a binary of another architecture.
+# readelf reads all, since ldd cannot run a binary of another architecture. Without
+# --static-release, it skips when the stamp of its last pass holds the digest of today's inputs.
 static_release() {
-  local target entry bin dynamic
+  local target entry bin dynamic digest
+  digest="$(release_digest)"
+  if ((!always_release)) && [[ -n "$digest" ]] \
+    && [[ "$(cat "$RELEASE_STAMP" 2> /dev/null)" == "$digest" ]]; then
+    echo "check-build: skipped the static release binaries for x86_64 and aarch64, the hub" \
+      "with its feature mysql among them: no file they depend on changed since they last passed" \
+      "in ${CARGO_TARGET_DIR:-target}; CI builds them on every run, and --static-release builds" \
+      "them here [build/release:skipped]"
+    return 0
+  fi
   for target in "${RELEASE_TARGETS[@]}"; do
     for entry in "${RELEASE_BINARIES[@]}"; do
       cargo build --release --locked --target "$target" -p "${entry%%:*}" --bin "${entry#*:}" \
@@ -362,6 +402,8 @@ static_release() {
       -p "$HUB_CRATE" --bin imedge-hub --features mysql || return 1
     static_binary "$MYSQL_TARGET_DIR/$target/release/imedge-hub" || return 1
   done
+  [[ -n "$digest" ]] || return 0
+  mkdir -p "$(dirname "$RELEASE_STAMP")" && echo "$digest" > "$RELEASE_STAMP"
 }
 
 # static_binary <path> — the binary links no shared library, names no program interpreter, and

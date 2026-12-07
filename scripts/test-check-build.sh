@@ -19,8 +19,10 @@
 # role wires, which fails the gate that keeps them apart. One makes the hub depend on the MySQL
 # adapter outside its feature mysql, which fails the gate that keeps the MySQL client out of the
 # default hub. A third cargo passes every step up to the static release and builds the comparison of
-# the shadow operation as a dynamically linked program, which fails that step. The workspace as it
-# stands passes in the run of check-build.sh itself.
+# the shadow operation as a dynamically linked program, which fails that step. The same cargo,
+# on a copy that is a git repository, holds that a run without --static-release builds the release
+# binaries only after a change to a file they depend on, and names the step it skipped. The
+# workspace as it stands passes in the run of check-build.sh itself.
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
 # and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
@@ -248,8 +250,8 @@ expect "a system SQLite through .cargo/config.toml fails" "$dir" \
 export PATH="$path"
 
 # A cargo that passes every step but the static release, and builds each release binary as a
-# file of its own: a text file, which ldd and readelf read as no dynamic executable, or, for the
-# comparison of the shadow operation, a copy of a dynamically linked program of this host.
+# file of its own, naming it: a text file, which ldd and readelf read as no dynamic executable, or,
+# for the binary FAKE_DYNAMIC names, a copy of a dynamically linked program of this host.
 dynamic_program="$(type -P true)"
 mkdir -p "$work/static-bin"
 cat > "$work/static-bin/cargo" << FAKE
@@ -265,7 +267,8 @@ while (( \$# > 1 )); do
 done
 out="\${CARGO_TARGET_DIR:-target}/\$target/release/\$binary"
 mkdir -p "\$(dirname "\$out")"
-if [[ "\$binary" == imedge-shadow-compare ]]; then
+echo "the self-test's cargo builds \$binary for \$target"
+if [[ "\$binary" == "\${FAKE_DYNAMIC:-}" ]]; then
   cp "$dynamic_program" "\$out"
 else
   echo "a static binary of the self-test" > "\$out"
@@ -273,8 +276,73 @@ fi
 FAKE
 chmod +x "$work/static-bin/cargo"
 dir="$(workspace static)"
-PATH="$work/static-bin:$path" expect "a shipped binary besides the node that links a shared library fails" \
+FAKE_DYNAMIC=imedge-shadow-compare PATH="$work/static-bin:$path" \
+  expect "a shipped binary besides the node that links a shared library fails" \
   "$dir" "ldd finds shared libraries in" "imedge-shadow-compare" "Static release binaries failed"
+
+# The static release step runs where it decides something (revision 2026-12-07, ticket 06):
+# without --static-release, only when a file the release build depends on changed since the step
+# last passed in the same target directory, and a run that skips it says so; with the option, as
+# CI runs it, always. The copy is a git repository, whose files git would track; a target
+# directory of its own keeps the stamp of each pass apart from the other cases.
+release_key="[build/release:skipped]"
+built="the self-test's cargo builds imedge-hub for aarch64-unknown-linux-musl"
+dir="$(workspace release)"
+git -C "$dir" init -q
+fixture "$dir"
+
+# release_case <name> <built|skipped|failed> [args...] — the build script, run on the copy with
+# the self-test's cargo and the arguments, builds the release binaries and passes, skips them and
+# says so, or fails at the step.
+release_case() {
+  local name="$1" want="$2" out rc got
+  shift 2
+  out="$(PATH="$work/static-bin:$path" CARGO_TARGET_DIR="$own_target/release" \
+    bash "$CHECK" --root "$dir" "$@" 2>&1)"; rc=$?
+  got="rc $rc"
+  if ((rc == 0)) && [[ "$out" == *"$built"* && "$out" != *"$release_key"* ]]; then
+    got=built
+  elif ((rc == 0)) && [[ "$out" != *"the self-test's cargo builds"* ]] \
+    && grep -q "^check-build: skipped the static release binaries .* \[build/release:skipped\]$" \
+      <<< "$out"; then
+    got=skipped
+  elif ((rc == 1)) && [[ "$out" == *"Static release binaries failed"* ]]; then
+    got=failed
+  fi
+  if [[ "$got" == "$want" ]]; then
+    passed=$((passed + 1))
+    return
+  fi
+  failed=$((failed + 1))
+  echo "FAIL: $name (expected the release binaries $want; got $got)" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
+}
+
+release_case "the first run builds the release binaries" built
+release_case "a run with nothing changed skips them and names what it skipped" skipped
+echo "// A change of the self-test, to no dependency." >> "$dir/crates/imedge-domain/src/lib.rs"
+release_case "a change that touches no dependency skips them" skipped
+release_case "with --static-release, as CI runs it, a run builds them" built --static-release
+echo "# A change of the self-test." >> "$dir/Cargo.lock"
+release_case "a change to Cargo.lock builds them" built
+release_case "the run after that pass skips them again" skipped
+echo "# A change of the self-test." >> "$dir/.cargo/config.toml"
+release_case "a change under .cargo/ builds them" built
+echo "// A build script of the self-test." > "$dir/crates/imedge-wire/build.rs"
+release_case "a new build script builds them" built
+echo "# A change of the self-test." >> "$dir/rust-toolchain.toml"
+release_case "a change to the toolchain builds them" built
+echo "# A change of the self-test." >> "$dir/scripts/check-build.sh"
+release_case "a change to the build script builds them" built
+echo "# A change of the self-test." >> "$dir/crates/imedge-hub/Cargo.toml"
+FAKE_DYNAMIC=imedge-hub release_case "a change to a Cargo.toml builds them, and fails" failed
+release_case "the run after a failed one builds them again" built
+
+# A root that is no git repository has no list of the files the build depends on: each run
+# builds the release binaries, the one after a pass too.
+dir="$(workspace release-no-git)"
+release_case "a root without git builds them" built
+release_case "a root without git builds them again after a pass" built
 
 # bounds_call <call> — the Rust statement of a call of the table, or exit 2 for an unknown one.
 bounds_call() {

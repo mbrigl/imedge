@@ -79,7 +79,11 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   `<arch>` being `x86_64` or `aarch64`, into `target/<arch>-unknown-linux-musl/release/`. The C
   code of ring needs a compiler for the target: `musl-gcc` (musl-tools) for x86_64, and
   `CC_aarch64_unknown_linux_musl=clang` for aarch64. No package carries the binaries:
-  [Installing the node](#installing-the-node) puts them in place
+  [Installing the node](#installing-the-node) puts them in place. CI builds both targets on every
+  run, with `scripts/check-build.sh --static-release`. A local run of the script, as
+  `scripts/check-all.sh` makes it, builds them only when a `Cargo.toml`, `Cargo.lock`, a
+  `build.rs`, a file under `.cargo/`, `rust-toolchain.toml`, or the script changed since they last
+  passed in the same target directory; otherwise it names the step it skipped
 - **Roles extension:** a node certificate carries its roles in an extension whose object
   identifier lies at `.509.2` below a base that the build variable `IMEDGE_ROLES_OID_BASE` sets,
   such as `IMEDGE_ROLES_OID_BASE=1.3.6.1.4.1.<your enterprise number> cargo build ...`. Without

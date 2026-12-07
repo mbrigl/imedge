@@ -286,8 +286,11 @@ jobs:
       # The check's own tests run first: a check that is wrong passes nothing worth trusting.
       - name: Self-test the build script
         run: bash scripts/test-check-build.sh
+      # CI builds the static release binaries of both targets on every run; a local run builds
+      # them only when a file they depend on changed since their last pass
+      # (scripts/check-build.sh). The install job takes the x86_64 ones from this step.
       - name: Build, test, and lint the workspace, and check its dependencies
-        run: bash scripts/check-build.sh
+        run: bash scripts/check-build.sh --static-release
       # The installation of a hub host puts the hub built with its feature mysql in place, whose
       # command compare the daily comparison of the shadow operation runs; check-build.sh builds
       # it in a target directory of its own. It goes beside the other binaries, over the hub built
