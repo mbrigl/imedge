@@ -773,7 +773,10 @@ struct MigratePhpArgs {
 
 #[cfg(feature = "mysql")]
 fn migrate_php(args: &MigratePhpArgs) -> Result<(), String> {
-    let done = imedge_hub::migrate_php::migrate(&imedge_hub::migrate_php::Options {
+    let edge = imedge_adapter_systemd::EdgeCommand {
+        program: args.edge_program.clone(),
+    };
+    let options = imedge_hub::migrate_php::Options {
         home: args.home.clone(),
         env_files: args.env_files.clone(),
         output: args.output.clone(),
@@ -781,10 +784,10 @@ fn migrate_php(args: &MigratePhpArgs) -> Result<(), String> {
         shadow_database: args.shadow_database.clone(),
         edge_output: args.edge_output.clone(),
         password_file: args.password_file.clone(),
-        edge_program: args.edge_program.clone(),
         state_directory: args.state_directory.clone(),
         admin_socket: args.admin_socket.clone(),
-    })?;
+    };
+    let done = imedge_hub::migrate_php::migrate(&options, &edge)?;
     for line in done {
         println!("imedge-hub migrate-php: {}", printable(&line));
     }
@@ -823,46 +826,45 @@ struct SwitchArgs {
     /// The socket unit of the hub's local socket, in MySQL mode.
     #[arg(long, default_value = "/etc/systemd/system/imedge-hub.socket")]
     socket_unit: PathBuf,
-    /// COMMAND that stops the PHP hub and keeps it from starting at a boot.
-    #[arg(long, default_value = "systemctl disable --now imedge")]
-    stop_php: String,
-    /// COMMAND that starts the PHP hub again where the switch fails after its stop.
-    #[arg(long, default_value = "systemctl enable --now imedge")]
-    start_php: String,
-    /// COMMAND that stops the hub of the shadow operation.
-    #[arg(long, default_value = "systemctl stop imedge-hub")]
-    stop_hub: String,
-    /// COMMAND that starts the hub.
-    #[arg(long, default_value = "systemctl enable --now imedge-hub")]
-    start_hub: String,
-    /// COMMAND that applies the tmpfiles override, in MySQL mode.
-    #[arg(
-        long,
-        default_value = "systemd-tmpfiles --create /etc/tmpfiles.d/imedge.conf"
-    )]
-    apply_tmpfiles: String,
-    /// COMMAND that enables the socket unit, in MySQL mode.
-    #[arg(
-        long,
-        default_value = "systemctl daemon-reload && systemctl enable --now imedge-hub.socket"
-    )]
-    enable_socket: String,
-    /// COMMAND that gives the PHP hub's metric store, in $STORE, to the hub's user.
-    #[arg(long, default_value = "chown -R imedge-hub:imedge-hub -- \"$STORE\"")]
-    take_store: String,
-    /// COMMAND that gives the store back to the PHP hub's user, where a failure undoes the switch.
-    #[arg(long, default_value = "chown -R imedge:imedge -- \"$STORE\"")]
-    give_store: String,
-    /// COMMAND that disables the socket unit, where a failure undoes the switch.
-    #[arg(long, default_value = "systemctl disable --now imedge-hub.socket")]
-    disable_socket: String,
+    /// COMMAND that stops the PHP hub and keeps it from starting at a boot; by default
+    /// `systemctl disable --now imedge`. Each COMMAND runs by `bash -c`, in place of systemd's.
+    #[arg(long)]
+    stop_php: Option<String>,
+    /// COMMAND that starts the PHP hub again where the switch fails after its stop; by default
+    /// `systemctl enable --now imedge`.
+    #[arg(long)]
+    start_php: Option<String>,
+    /// COMMAND that stops the hub of the shadow operation; by default `systemctl stop imedge-hub`.
+    #[arg(long)]
+    stop_hub: Option<String>,
+    /// COMMAND that starts the hub; by default `systemctl enable --now imedge-hub`.
+    #[arg(long)]
+    start_hub: Option<String>,
+    /// COMMAND that applies the tmpfiles override, in MySQL mode; by default `systemd-tmpfiles
+    /// --create /etc/tmpfiles.d/imedge.conf`.
+    #[arg(long)]
+    apply_tmpfiles: Option<String>,
+    /// COMMAND that enables the socket unit, in MySQL mode; by default `systemctl daemon-reload
+    /// && systemctl enable --now imedge-hub.socket`.
+    #[arg(long)]
+    enable_socket: Option<String>,
+    /// COMMAND that gives the PHP hub's metric store, in $STORE, to the hub's user; by default
+    /// `chown -R imedge-hub:imedge-hub -- "$STORE"`.
+    #[arg(long)]
+    take_store: Option<String>,
+    /// COMMAND that gives the store back to the PHP hub's user, where a failure undoes the switch;
+    /// by default `chown -R imedge:imedge -- "$STORE"`.
+    #[arg(long)]
+    give_store: Option<String>,
+    /// COMMAND that disables the socket unit, where a failure undoes the switch; by default
+    /// `systemctl disable --now imedge-hub.socket`.
+    #[arg(long)]
+    disable_socket: Option<String>,
     /// COMMAND that applies the node's tmpfiles entry once the override is gone, where a failure
-    /// undoes the switch.
-    #[arg(
-        long,
-        default_value = "systemctl daemon-reload && systemd-tmpfiles --create /usr/lib/tmpfiles.d/imedge.conf"
-    )]
-    restore_tmpfiles: String,
+    /// undoes the switch; by default `systemctl daemon-reload && systemd-tmpfiles --create
+    /// /usr/lib/tmpfiles.d/imedge.conf`.
+    #[arg(long)]
+    restore_tmpfiles: Option<String>,
     /// A listener of the PHP node, besides those of its node.json, that must refuse connections
     /// once the PHP hub stopped; repeatable.
     #[arg(long = "php-listener")]
@@ -882,20 +884,26 @@ fn switch(args: &SwitchArgs) -> Result<(), String> {
         edge_config: args.edge_config.clone(),
         tmpfiles: args.tmpfiles.clone(),
         socket_unit: args.socket_unit.clone(),
+        php_listeners: args.php_listeners.clone(),
+        stopped_within: std::time::Duration::from_secs(args.stopped_within),
+    };
+    // systemd's commands, or those the operator names (ARC-composition-roots-only-wire §9).
+    let services = imedge_adapter_systemd::OperatorCommands {
         stop_php: args.stop_php.clone(),
         start_php: args.start_php.clone(),
         stop_hub: args.stop_hub.clone(),
         start_hub: args.start_hub.clone(),
         apply_tmpfiles: args.apply_tmpfiles.clone(),
+        restore_tmpfiles: args.restore_tmpfiles.clone(),
         enable_socket: args.enable_socket.clone(),
+        disable_socket: args.disable_socket.clone(),
         take_store: args.take_store.clone(),
         give_store: args.give_store.clone(),
-        disable_socket: args.disable_socket.clone(),
-        restore_tmpfiles: args.restore_tmpfiles.clone(),
-        php_listeners: args.php_listeners.clone(),
-        stopped_within: std::time::Duration::from_secs(args.stopped_within),
+        otherwise: imedge_adapter_systemd::SystemdServices,
     };
-    let done = imedge_hub::switch::switch(&options).map_err(|e| e.to_string())?;
+    let progress = |step: &str| println!("imedge-hub switch: {step}");
+    let done =
+        imedge_hub::switch::switch(&options, &services, &progress).map_err(|e| e.to_string())?;
     for line in done {
         println!("imedge-hub switch: {}", printable(&line));
     }

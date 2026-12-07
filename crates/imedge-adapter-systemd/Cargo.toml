@@ -1,6 +1,6 @@
 [package]
 name = "imedge-adapter-systemd"
-description = "Adapter to systemd: readiness notification and the stop signals"
+description = "Adapter to systemd: readiness notification, the stop signals, and the control of services"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

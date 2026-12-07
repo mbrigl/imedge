@@ -10,10 +10,12 @@
 //! PHP node's database, which `php.toml` names for `imedge-hub switch`; the switch moves it onto
 //! that database and gives it the PHP node's metric store of Icinga performance data, which the
 //! edge's part leaves out. The hub crate does not depend on the edge's
-//! (ARC-roles-by-composition §5), so it runs the edge's program.
+//! (ARC-roles-by-composition §5), so the edge's program writes the edge's part, behind the port
+//! [`EdgeProgram`] that an adapter implements (ARC-composition-roots-only-wire §9).
 
 use std::path::PathBuf;
 
+use imedge_app::ports::EdgeProgram;
 use uuid::Uuid;
 
 use crate::switch::{json, read_php_hub, replace};
@@ -37,8 +39,6 @@ pub struct Options {
     pub edge_output: PathBuf,
     /// The file of the database password to write, mode 0600; refused where it exists.
     pub password_file: PathBuf,
-    /// The edge's program.
-    pub edge_program: PathBuf,
     /// The hub's state directory and admin socket, written into its configuration.
     pub state_directory: PathBuf,
     pub admin_socket: PathBuf,
@@ -102,35 +102,15 @@ fn kernel_uuid() -> Result<Uuid, String> {
         .map_err(|e: uuid::Error| failed(e.to_string()))
 }
 
-/// Writes the edge's configuration of the PHP node by the edge's program.
-fn edge_part(options: &Options) -> Result<(), String> {
-    let output = std::process::Command::new(&options.edge_program)
-        .arg("import-php")
-        .arg("--beside-hub")
-        .arg("--home")
-        .arg(&options.home)
-        .args(
-            options
-                .env_files
-                .iter()
-                .flat_map(|f| [std::ffi::OsStr::new("--env-file"), f.as_os_str()]),
-        )
-        .output()
-        .map_err(|e| format!("cannot run {}: {e}", options.edge_program.display()))?;
-    if output.status.success() {
-        replace(
-            &options.edge_output,
-            &output.stdout,
-            0o640,
-            owned_by("root", "imedge"),
-        )
-    } else {
-        Err(format!(
-            "{} import-php --beside-hub failed: {}",
-            options.edge_program.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
+/// Writes the edge's configuration of the PHP node by the edge's program `edge`.
+fn edge_part(options: &Options, edge: &dyn EdgeProgram) -> Result<(), String> {
+    let written = edge.import_beside_hub(&options.home, &options.env_files)?;
+    replace(
+        &options.edge_output,
+        &written,
+        0o640,
+        owned_by("root", "imedge"),
+    )
 }
 
 /// The hub's configuration for the shadow operation on `mysql`, the copy.
@@ -173,12 +153,13 @@ fn hub_text(
     Ok(text)
 }
 
-/// Imports the PHP node of `options.home`, and says what it wrote.
+/// Imports the PHP node of `options.home`, its edge's part by the edge's program `edge`, and says
+/// what it wrote.
 ///
 /// # Errors
 /// Where the PHP node has no inventory feature, its data source name is none the hub reads, an
 /// output exists, or the edge's program fails; the hub's files are removed again then.
-pub fn migrate(options: &Options) -> Result<Vec<String>, String> {
+pub fn migrate(options: &Options, edge: &dyn EdgeProgram) -> Result<Vec<String>, String> {
     for path in [
         &options.output,
         &options.php_output,
@@ -240,7 +221,7 @@ pub fn migrate(options: &Options) -> Result<Vec<String>, String> {
             owned_by("root", "imedge-hub"),
         )
     })
-    .and_then(|()| edge_part(options));
+    .and_then(|()| edge_part(options, edge));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&options.output);
         let _ = std::fs::remove_file(&options.php_output);

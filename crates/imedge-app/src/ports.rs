@@ -4,7 +4,7 @@
 use std::io;
 
 use std::net::{IpAddr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -757,6 +757,194 @@ pub trait RrdFiles {
         start: u64,
         end: u64,
     ) -> io::Result<imedge_domain::series::Series>;
+}
+
+/// An action on the services of the hub's host that the switch of the hub ([`crate::switch`])
+/// takes: the start, stop, enabling, and disabling of the PHP hub, the hub, and the hub's socket
+/// unit, and the steps systemd's tools take beside them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAction<'a> {
+    /// Stops the PHP hub and keeps it from starting at a boot.
+    StopPhpHub,
+    /// Starts the PHP hub again, and has it start at a boot.
+    StartPhpHub,
+    /// Stops the hub of the shadow operation.
+    StopHub,
+    /// Starts the hub, and has it start at a boot.
+    StartHub,
+    /// Applies the tmpfiles override that gives `/run/imedge` to root.
+    ApplyTmpfiles,
+    /// Applies the edge node's own tmpfiles entry once the override is gone.
+    RestoreTmpfiles,
+    /// Enables and starts the hub's socket unit.
+    EnableSocket,
+    /// Disables and stops the hub's socket unit.
+    DisableSocket,
+    /// Gives the PHP hub's metric store in this directory to the hub's user.
+    TakeStore(&'a Path),
+    /// Gives the PHP hub's metric store in this directory back to the PHP hub's user.
+    GiveStore(&'a Path),
+}
+
+/// The control of the services of the hub's host (ARC-composition-roots-only-wire §9): an adapter
+/// starts the processes, such as `systemctl`, or the commands the operator names.
+pub trait ServiceControl {
+    /// Takes `action` and waits until it is done.
+    ///
+    /// # Errors
+    /// When the action fails or cannot be taken; the error says why, without naming the step.
+    fn run(&self, action: ServiceAction<'_>) -> Result<(), String>;
+}
+
+/// A record of a hub's process in the PHP hub's table of instances.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceRecord {
+    pub host: String,
+    pub pid: u32,
+    pub path: String,
+    /// Whether the record has no stop time and was refreshed lately: its process counts as
+    /// running.
+    pub fresh: bool,
+    /// Whether a Rust hub wrote it.
+    pub rust: bool,
+}
+
+/// What shows whether the PHP hub runs, for the switch of the hub ([`crate::switch`]).
+pub trait PhpHubWatch {
+    /// The records of the PHP hub's table of instances.
+    ///
+    /// # Errors
+    /// When the PHP hub's database cannot be read; the error says why.
+    fn records(&self) -> Result<Vec<InstanceRecord>, String>;
+
+    /// The first listener of the PHP node that still accepts a connection; none where each
+    /// refuses.
+    fn accepting(&self) -> Option<String>;
+
+    /// Waits a moment before the next look, while the PHP hub stops.
+    fn pause(&self);
+}
+
+/// The files of the hub that the switch of the hub ([`crate::switch`]) writes, moves, and puts
+/// back. The paths stand in the switch's [`crate::switch::Plan`]; each error says why and names
+/// its file.
+pub trait SwitchFiles {
+    /// Imports the PHP hub's database into a new database beside the shadow hub's (SQLite mode),
+    /// and says what it imported.
+    ///
+    /// # Errors
+    /// When the import refuses.
+    fn import(&self) -> Result<Vec<String>, String>;
+
+    /// Removes what [`SwitchFiles::import`] wrote and no swap moved; leaves nothing to undo.
+    fn discard_import(&self);
+
+    /// Copies the PHP hub's CA certificate and its certificates of `CA/signed` into the hub's
+    /// state directory, and says how many certificates it copied.
+    ///
+    /// # Errors
+    /// When a certificate cannot be read or written.
+    fn import_certificates(&self) -> Result<usize, String>;
+
+    /// Creates the directory the shadow hub's database moves into.
+    ///
+    /// # Errors
+    /// When it cannot be created; nothing moved then.
+    fn set_aside(&self) -> Result<(), String>;
+
+    /// Moves the shadow hub's database files into the directory of [`SwitchFiles::set_aside`],
+    /// and the imported ones into their place.
+    ///
+    /// # Errors
+    /// When a file cannot be moved, which may leave the swap half way.
+    fn swap(&self) -> Result<(), String>;
+
+    /// Moves the files of a swap that may have failed half way aside, and the shadow hub's
+    /// database back into its place; returns the directory the files of the swap went into.
+    ///
+    /// # Errors
+    /// When a file cannot be moved.
+    fn swap_back(&self) -> Result<PathBuf, String>;
+
+    /// Keeps a copy of the configuration of the shadow operation beside it.
+    ///
+    /// # Errors
+    /// When the copy cannot be written.
+    fn keep_config(&self) -> Result<(), String>;
+
+    /// Replaces the hub's configuration by the switched one.
+    ///
+    /// # Errors
+    /// When it cannot be written; the configuration stays as it was.
+    fn write_config(&self) -> Result<(), String>;
+
+    /// Puts the kept configuration of the shadow operation back.
+    ///
+    /// # Errors
+    /// When it cannot be written.
+    fn restore_config(&self) -> Result<(), String>;
+
+    /// Writes the tmpfiles override that gives `/run/imedge` to root.
+    ///
+    /// # Errors
+    /// When it cannot be written.
+    fn write_override(&self) -> Result<(), String>;
+
+    /// Removes the tmpfiles override, where it is there.
+    ///
+    /// # Errors
+    /// When it cannot be removed.
+    fn remove_override(&self) -> Result<(), String>;
+
+    /// Writes the socket unit of the hub's local socket.
+    ///
+    /// # Errors
+    /// When it cannot be written.
+    fn write_socket_unit(&self) -> Result<(), String>;
+
+    /// Removes the socket unit, where it is there.
+    ///
+    /// # Errors
+    /// When it cannot be removed.
+    fn remove_socket_unit(&self) -> Result<(), String>;
+
+    /// The text of the configuration of the edge node beside the hub; none where it does not
+    /// exist.
+    ///
+    /// # Errors
+    /// When it exists and cannot be read.
+    fn edge_config(&self) -> Result<Option<String>, String>;
+
+    /// Writes the edge node's configuration `before` with the socket of the edge node beside the
+    /// hub.
+    ///
+    /// # Errors
+    /// When it cannot be written.
+    fn point_edge_at_its_socket(&self, before: &str) -> Result<(), String>;
+
+    /// Writes the edge node's configuration `before` back.
+    ///
+    /// # Errors
+    /// When it cannot be written.
+    fn put_edge_back(&self, before: &str) -> Result<(), String>;
+
+    /// The certificates without UUID and roles that keep the transition mode on, each as a line.
+    ///
+    /// # Errors
+    /// When they cannot be read.
+    fn holding_the_transition_mode(&self) -> Result<Vec<String>, String>;
+}
+
+/// The edge's program, which writes the edge's part of a PHP node of the role all-in-one
+/// (ARC-roles-by-composition §3): an adapter runs it, so that the hub's crate does not depend on
+/// the edge's (ARC-roles-by-composition §5, ARC-composition-roots-only-wire §9).
+pub trait EdgeProgram {
+    /// The configuration of the edge node of the PHP node under `home`, beside the hub, read with
+    /// the environment files `env_files` of the PHP node's unit.
+    ///
+    /// # Errors
+    /// When the program cannot be run or fails; the error says why.
+    fn import_beside_hub(&self, home: &Path, env_files: &[PathBuf]) -> Result<Vec<u8>, String>;
 }
 
 fn unsupported(what: &str) -> io::Error {

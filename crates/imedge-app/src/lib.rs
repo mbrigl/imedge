@@ -32,6 +32,7 @@ pub mod snmp;
 mod snmp_collect;
 pub mod snmp_management;
 pub mod snmp_targets;
+pub mod switch;
 pub mod sync;
 pub mod targets;
 pub mod text;

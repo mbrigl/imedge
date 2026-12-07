@@ -289,6 +289,13 @@ golden path and the test pattern an agent copies from are named here.
   node's positions differ, settles each node's rows on the last read at which they agreed, and
   reports the differences of G-4, the known differences, and the configuration drift
   (`Report`, with its Markdown).
+  `switch.rs` is the switch of the PHP hub to the hub that `imedge-hub switch` runs: the order of
+  its steps, the undo of each, and its refusals, with the list of what each failure leaves before
+  its code. It takes the services of the host through the port `ServiceControl` (`ServiceAction`:
+  the stop, start, enabling, and disabling of the PHP hub, the hub, and the socket unit, the
+  tmpfiles, and the owner of the metric store), the PHP hub's table of instances and listeners
+  through `PhpHubWatch`, and the hub's files through `SwitchFiles`; its tests run it on fakes of
+  these that fail at each step in turn.
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
@@ -356,7 +363,11 @@ golden path and the test pattern an agent copies from are named here.
   `<node UUID>/<ms>-<seq>`.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
-  journal. `passed_udp_socket` takes the UDP socket systemd passes by socket activation
+  journal. For the hub's switch `SystemdServices` implements `ServiceControl` by `systemctl`,
+  `systemd-tmpfiles`, and `chown`, and `OperatorCommands` by the commands the operator names, run
+  through `bash -c`, the rest going to systemd's; for the hub's migration of a PHP node
+  `EdgeCommand` implements `EdgeProgram` by the edge's program `imedge import-php --beside-hub`.
+  `passed_udp_socket` takes the UDP socket systemd passes by socket activation
   (`sd_listen_fds(3)`) by its name, through the crate `listenfd`, only where `LISTEN_PID` names
   the node, close-on-exec, and before any thread starts, since it removes `LISTEN_PID` and
   `LISTEN_FDS` from the environment
@@ -1527,31 +1538,35 @@ golden path and the test pattern an agent copies from are named here.
   holds that a hub in shadow operation reads a copy of the spool and writes its own RRD files
   alone, and binds no socket but its admin socket in MySQL mode;
   `imedge-hub switch <file>`, in the build with the feature `mysql` alone, switches the PHP hub to
-  the hub (`switch.rs`): it reads the records of the table of instances through `recorded` of
-  `lock.rs`, which takes no lock, refuses a fresh record of a Rust hub or two fresh records, runs
-  the PHP hub's stop and waits until its record is stopped or stale and none of the PHP node's
-  listeners, those of its `node.json` and of `--php-listener`, accepts a connection, and where the
-  stop fails starts the PHP hub again and refuses, so that nothing changed; in SQLite mode it then
-  imports into a staging directory beside the store, which replaces the shadow hub's database once
-  the shadow hub stopped, keeping the token file and `ca.fingerprint`; just before the hub takes
-  over the PHP hub's database, by that swap or by the configuration of MySQL mode, it checks the
-  record and the listeners once more (`still_stopped`) and undoes the switch where the PHP hub
-  runs again; it copies the PHP hub's CA
-  certificate and signed certificates, never its key, into `php-ca/`, rewrites the hub's
-  configuration line by line (`toml_lines.rs`), keeping the old one, and in MySQL mode writes the
-  tmpfiles override of `/run/imedge`, the socket unit, and the edge's socket beside the hub. A step
-  that fails after the shadow hub's stop is undone in reverse order (`undo_the_switch`), which
-  starts the PHP hub and the shadow hub again and names what it undid, or what failed of the undo
-  and `imedge-hub-rollback` as the way back. Each step that touches the host is a command of its
-  options, run through `bash -c`, systemd's by default; `tests/switch.rs` runs it with commands of
+  the hub (`switch.rs` reads the configuration and the PHP hub's files into the plan, refusing
+  where it cannot, implements the ports of the hub's files and of the table of instances, and
+  wires them; the switch is the use case `switch.rs` of `imedge-app`): it reads the records of the
+  table of instances through `recorded` of `lock.rs`, which takes no lock, refuses a fresh record
+  of a Rust hub or two fresh records, stops the PHP hub and waits until its record is stopped or
+  stale and none of the PHP node's listeners, those of its `node.json` and of `--php-listener`,
+  accepts a connection, and where the stop fails starts the PHP hub again and refuses, so that
+  nothing changed; in SQLite mode it then imports into a staging directory beside the store,
+  which replaces the shadow hub's database once the shadow hub stopped, keeping the token file and
+  `ca.fingerprint`; just before the hub takes over the PHP hub's database, by that swap or by the
+  configuration of MySQL mode, it checks the record and the listeners once more and undoes the
+  switch where the PHP hub runs again; it copies the PHP hub's CA certificate and signed
+  certificates, never its key, into `php-ca/`, rewrites the hub's configuration line by line
+  (`toml_lines.rs`), keeping the old one, and in MySQL mode writes the tmpfiles override of
+  `/run/imedge`, the socket unit, and the edge's socket beside the hub. A step that fails after
+  the shadow hub's stop is undone in reverse order, which starts the PHP hub and the shadow hub
+  again and names what it undid, or what failed of the undo and `imedge-hub-rollback` as the way
+  back. Each action on the host's services is systemd's by default, through the systemd adapter,
+  or a command of its options run through `bash -c`; `tests/switch.rs` runs it with commands of
   the test that log their order, against a MariaDB of the test, and
   `packaging/imedge-hub-rollback.sh`, which undoes the files the switch wrote and starts the PHP
   hub, and gives back the metric store that `[icinga] metric_store` of the switched configuration
   names by default; `imedge-hub migrate-php`, in the same build, splits a PHP node of the role
   all-in-one into the hub's configuration in MySQL mode on the copy of the shadow operation, the
   file that names the PHP node's database for the switch, and the edge's, without the metric store
-  of Icinga performance data, which it has the edge's program write (`imedge import-php
-  --beside-hub`), since the hub's crate does not depend on the edge's (`migrate_php.rs`);
+  of Icinga performance data, which the edge's program writes (`imedge import-php --beside-hub`)
+  behind the port `EdgeProgram` of the systemd adapter, since the hub's crate does not depend on
+  the edge's (`migrate_php.rs`); neither runs a process itself, which the structural test holds
+  (ARC-composition-roots-only-wire §9);
   `crates/imedge-contract-tests/switch-hub.py` follows the README's runbook *Switching the hub*
   against the PHP hub of `php-mesh.py`, with commands of its own in place of systemd; the README's
   *What the Dev Container proves* says what it covers, and that no test applies `systemd-tmpfiles`
@@ -1875,7 +1890,8 @@ golden path and the test pattern an agent copies from are named here.
   fakes of its ports beside its code, the adapter against a real socket beside its code, and the
   program as a process in `crates/imedge-node/tests/service.rs` and
   `crates/imedge-hub/tests/service.rs`. The structural test of the shape
-  is `crates/imedge-node/tests/architecture.rs`; it reads `cargo metadata`.
+  is `crates/imedge-node/tests/architecture.rs`; it reads `cargo metadata`, and the sources of
+  both composition crates, which start no process outside their tests.
 
 ## Tenant of a file of Icinga performance data
 

@@ -1,44 +1,37 @@
 //! The switch of the PHP hub to the Rust hub (`imedge-hub switch`, the README's runbook *Switching
-//! the hub*), in the hub's MySQL mode and in its SQLite mode. The command stops the PHP hub itself,
-//! and refuses, changing nothing, where it cannot stop it or where another hub instance writes the
-//! PHP hub's database (DAT-hub-optionally-on-php-mysql §6).
+//! the hub*), in the hub's MySQL mode and in its SQLite mode: the wiring of the use case
+//! [`imedge_app::switch`], which holds the order of the steps, the undo of each, and the refusals,
+//! and lists what each failure leaves (ARC-composition-roots-only-wire §8). This module reads the
+//! configuration and the PHP hub's files into the use case's plan, refusing, changing nothing,
+//! where it cannot, and implements the use case's ports of the hub's files ([`HubFiles`]) and of
+//! the PHP hub's table of instances and listeners ([`PhpHubRecords`]). The control of the
+//! services is the systemd adapter's, by systemd's commands or by those the operator names
+//! (§9).
 //!
 //! - **MySQL mode** (DAT-hub-optionally-on-php-mysql §5, API-mysql-hub-serves-local-socket §7):
-//!   it stops the PHP hub and checks that its record in the table of instances is stopped or
-//!   stale, imports the PHP hub's certificates, stops the shadow hub, points `[store.mysql]` of
-//!   the hub's configuration at the PHP hub's database instead of the copy, writes the tmpfiles
-//!   override that gives `/run/imedge` to root and applies it, writes and enables the socket unit
-//!   `imedge-hub.socket`, sets the socket of the edge node beside the hub, and starts the hub.
-//! - **SQLite mode** (DAT-central-store-own-schema §9, §12): it stops the PHP hub and checks its
-//!   stop, then imports the PHP hub's database into a new database file beside the shadow
-//!   hub's, sealed with the same key of the credentials. Once the import succeeds, it stops the
-//!   shadow hub, moves its database aside, puts the new one in its place, and starts the hub. The
-//!   token file, `ca.fingerprint`, and the keys stay in the state directory.
+//!   the hub's configuration names the PHP hub's database instead of the copy, the tmpfiles
+//!   override gives `/run/imedge` to root, the socket unit `imedge-hub.socket` serves the local
+//!   socket, and the edge node beside the hub takes a socket of its own.
+//! - **SQLite mode** (DAT-central-store-own-schema §9, §12): the PHP hub's database is imported
+//!   into a new database file beside the shadow hub's, sealed with the same key of the
+//!   credentials, which replaces the shadow hub's. The token file, `ca.fingerprint`, and the keys
+//!   stay in the state directory.
 //!
 //! In both modes the hub's metric store of Icinga performance data becomes the PHP hub's: the
 //! store whose receiver reads the spool of Icinga 2, with its UUID, so that the hub writes the
-//! PHP hub's RRD files, which hold the production history. The command gives that store to the
-//! hub's user. It reads the PHP hub's `CA/ca_cert.pem` and the certificates of `CA/signed` for the
-//! overview of the certificates without UUID and roles, never `CA/ca_key.pem`, and changes
-//! nothing below the PHP hub's directory `CA` (SEC-hub-ca-one-online-key §15 to §18). It names
-//! the certificates that keep the transition mode on.
-//!
-//! After the stop it also checks that no listener of the PHP node, of `listeners` in its
-//! `node.json` and of `--php-listener`, accepts a connection. Once the shadow hub stopped, just
-//! before the hub takes over the PHP hub's database, it checks the record and the listeners once
-//! more, since a worker of the PHP hub may have escaped the stop. A refusal after the stop command
-//! ran starts the PHP hub again, so that nothing changed. A failure after the shadow hub stopped
-//! undoes what the switch did, in the reverse order, and starts the PHP hub and the shadow hub
-//! again; where that fails too, the message names `imedge-hub-rollback`.
-//!
-//! Each effect outside the hub's own files is a command of the operator's system, run by `bash
-//! -c`, with a default for a host with systemd: a test passes its own. The command reaches no
-//! edge host (API-hub-node-protocol §12): the runbook runs `imedge hub follow` there.
+//! PHP hub's RRD files, which hold the production history. The switch reads the PHP hub's
+//! `CA/ca_cert.pem` and the certificates of `CA/signed` for the overview of the certificates
+//! without UUID and roles, never `CA/ca_key.pem`, and changes nothing below the PHP hub's
+//! directory `CA` (SEC-hub-ca-one-online-key §15 to §18). It names the certificates that keep the
+//! transition mode on. The command reaches no edge host (API-hub-node-protocol §12): the runbook
+//! runs `imedge hub follow` there.
 
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
+use imedge_app::ports::{InstanceRecord, PhpHubWatch, ServiceControl, SwitchFiles};
+use imedge_app::switch::{Mode, Plan, Ports};
 use uuid::Uuid;
 
 use crate::config::{Backend, HubConfig, ImportSource};
@@ -64,9 +57,6 @@ pub const SOCKET_UNIT: &str = "# Written by imedge-hub switch: the local socket 
                                Service=imedge-hub.service\n\n[Install]\n\
                                WantedBy=sockets.target\n";
 
-/// The socket of the edge node on a host that runs the hub (API-mysql-hub-serves-local-socket §6).
-pub const EDGE_SOCKET: &str = "/run/imedge-edge/node.sock";
-
 /// What the switch is given.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -82,20 +72,6 @@ pub struct Options {
     pub tmpfiles: PathBuf,
     /// The socket unit the switch writes.
     pub socket_unit: PathBuf,
-    pub stop_php: String,
-    pub start_php: String,
-    pub stop_hub: String,
-    pub start_hub: String,
-    pub apply_tmpfiles: String,
-    pub enable_socket: String,
-    /// Gives the PHP hub's metric store, in `$STORE`, to the hub's user.
-    pub take_store: String,
-    /// Gives it back to the PHP hub's user, where a failure undoes the switch.
-    pub give_store: String,
-    /// Disables the socket unit, and applies the node's tmpfiles entry once the override is
-    /// gone, where a failure undoes the switch.
-    pub disable_socket: String,
-    pub restore_tmpfiles: String,
     /// Listeners of the PHP node besides those of its `node.json`, which must refuse connections
     /// once it stopped.
     pub php_listeners: Vec<String>,
@@ -321,24 +297,6 @@ pub fn switched_config(
     Ok(text)
 }
 
-/// Runs `command` by `bash -c` with `env`, naming `step`.
-pub(crate) fn run(step: &str, command: &str, env: &[(&str, &Path)]) -> Result<(), String> {
-    println!("imedge-hub switch: {step}");
-    let mut bash = std::process::Command::new("bash");
-    bash.arg("-c").arg(command);
-    for (key, value) in env {
-        bash.env(key, value);
-    }
-    let status = bash
-        .status()
-        .map_err(|e| format!("{step}: cannot run bash: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{step}: `{command}` failed with {status}"))
-    }
-}
-
 /// Writes `content` to `path` whole: a new file beside it, with the mode, owner, and group of
 /// the file it replaces or those given, renamed over it.
 pub(crate) fn replace(
@@ -485,18 +443,7 @@ fn stamp() -> String {
     format!("{year:04}{month:02}{day:02}-{h:02}{m:02}{s:02}")
 }
 
-/// What the switch did, line by line, for the operator.
-pub type Done = Vec<String>;
-
-/// Why the switch stopped: before anything changed, or past the stop of the PHP hub, where it
-/// started the PHP hub again where it could.
-#[derive(Debug, thiserror::Error)]
-pub enum SwitchError {
-    #[error("{0}; nothing changed")]
-    Refused(String),
-    #[error("{0}")]
-    Failed(String),
-}
+pub use imedge_app::switch::{Done, EDGE_SOCKET, SwitchError};
 
 /// What the switch checked before it stops anything.
 struct Prepared {
@@ -509,8 +456,9 @@ struct Prepared {
     php_database: imedge_adapter_php_mysql::Database,
 }
 
-/// Checks all the switch can check before it stops the PHP hub: the files, the hub's access to
-/// the PHP hub's database in MySQL mode, and that the PHP hub alone writes that database.
+/// Checks all the switch can check here before it stops the PHP hub: the files, and the hub's
+/// access to the PHP hub's database in MySQL mode. The use case checks that the PHP hub alone
+/// writes that database.
 fn prepared(options: &Options) -> Result<Prepared, String> {
     let text = std::fs::read_to_string(&options.config)
         .map_err(|e| format!("cannot read {}: {e}", options.config.display()))?;
@@ -558,32 +506,6 @@ fn prepared(options: &Options) -> Result<Prepared, String> {
             state.display()
         ));
     }
-    let writers = imedge_adapter_php_mysql::recorded(&php_database).map_err(|e| e.to_string())?;
-    let fresh: Vec<_> = writers.iter().filter(|r| r.fresh).collect();
-    if let Some(rust) = fresh.iter().find(|r| r.rust) {
-        return Err(format!(
-            "another hub instance writes the PHP hub's database {}: the Rust hub of the process \
-             {} ({}) on {}",
-            php_database.named(),
-            rust.pid,
-            rust.path,
-            rust.host
-        ));
-    }
-    if fresh.len() > 1 {
-        return Err(format!(
-            "{} hub instances write the PHP hub's database {}: the processes {}; stop all but the \
-             PHP hub",
-            fresh.len(),
-            php_database.named(),
-            fresh
-                .iter()
-                .map(|r| format!("{} on {}", r.pid, r.host))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-
     Ok(Prepared {
         config,
         mode,
@@ -609,85 +531,40 @@ fn reachable(address: &str) -> Option<std::net::SocketAddr> {
     })
 }
 
-/// The first of `listeners` that still accepts a connection.
-fn accepting(listeners: &[String]) -> Option<String> {
-    listeners.iter().find_map(|listener| {
-        let at = reachable(listener)?;
-        std::net::TcpStream::connect_timeout(&at, Duration::from_secs(1))
-            .ok()
-            .map(|_| listener.clone())
-    })
+/// The PHP hub's table of instances in its database, and the listeners of the PHP node.
+pub struct PhpHubRecords {
+    database: imedge_adapter_php_mysql::Database,
+    listeners: Vec<String>,
 }
 
-/// Stops the PHP hub, and waits until its record in the table of instances is stopped or stale
-/// and none of `listeners` accepts a connection.
-fn stop_the_php_hub(
-    options: &Options,
-    database: &imedge_adapter_php_mysql::Database,
-    listeners: &[String],
-) -> Result<(), String> {
-    run("stop the PHP hub", &options.stop_php, &[])
-        .map_err(|e| format!("cannot stop the PHP hub: {e}"))?;
-    let deadline = Instant::now() + options.stopped_within;
-    loop {
-        match running(database, listeners)? {
-            None => return Ok(()),
-            Some(still) if Instant::now() >= deadline => {
-                return Err(format!(
-                    "{still} {} seconds after the stop: the PHP hub still runs",
-                    options.stopped_within.as_secs()
-                ));
-            }
-            Some(_) => std::thread::sleep(Duration::from_millis(500)),
-        }
+impl PhpHubWatch for PhpHubRecords {
+    fn records(&self) -> Result<Vec<InstanceRecord>, String> {
+        let records =
+            imedge_adapter_php_mysql::recorded(&self.database).map_err(|e| e.to_string())?;
+        Ok(records
+            .into_iter()
+            .map(|r| InstanceRecord {
+                host: r.host,
+                pid: r.pid,
+                path: r.path,
+                fresh: r.fresh,
+                rust: r.rust,
+            })
+            .collect())
     }
-}
 
-/// What shows that the PHP hub runs: a fresh record in its table of instances, or one of
-/// `listeners` that accepts a connection; `None` where neither does.
-fn running(
-    database: &imedge_adapter_php_mysql::Database,
-    listeners: &[String],
-) -> Result<Option<String>, String> {
-    let records = imedge_adapter_php_mysql::recorded(database).map_err(|e| e.to_string())?;
-    Ok(match records.iter().find(|r| r.fresh) {
-        Some(record) => Some(format!(
-            "the PHP hub's record of the process {} on {} is still fresh",
-            record.pid, record.host
-        )),
-        None => accepting(listeners)
-            .map(|listener| format!("the PHP node still accepts connections on {listener}")),
-    })
-}
-
-/// Refuses where the PHP hub runs again since its stop, as a worker of it that escaped the stop
-/// does (decision 51 of the hub's pull request): checked just before the hub takes over the PHP
-/// hub's database, which no two hubs may write at once.
-fn still_stopped(
-    database: &imedge_adapter_php_mysql::Database,
-    listeners: &[String],
-) -> Result<(), String> {
-    match running(database, listeners)? {
-        None => Ok(()),
-        Some(why) => Err(format!(
-            "the PHP hub runs again since its stop: {why}; stop each of its processes, then \
-             switch again"
-        )),
+    fn accepting(&self) -> Option<String> {
+        self.listeners.iter().find_map(|listener| {
+            let at = reachable(listener)?;
+            std::net::TcpStream::connect_timeout(&at, Duration::from_secs(1))
+                .ok()
+                .map(|_| listener.clone())
+        })
     }
-}
 
-/// What the switch changed past the stop of the shadow hub, so that a failure undoes it.
-#[derive(Default)]
-struct Undo {
-    /// The shadow hub's database files moved into this directory, the imported ones in place.
-    swapped: Option<PathBuf>,
-    /// The shadow operation's configuration, kept as this file before the switched one.
-    kept: Option<PathBuf>,
-    store_taken: Option<PathBuf>,
-    override_written: bool,
-    unit_written: bool,
-    /// The edge node's configuration before the switch set its socket.
-    edge: Option<String>,
+    fn pause(&self) {
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 fn remove_if_there(path: &Path) -> Result<(), String> {
@@ -699,55 +576,17 @@ fn remove_if_there(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Undoes `undo` in the reverse order and starts the PHP hub and the shadow hub again; the
-/// steps it took, or the first that failed.
-fn undo_the_switch(options: &Options, state: &Path, undo: &Undo) -> Result<Vec<String>, String> {
-    let mut steps = Vec::new();
-    if let Some(edge) = &undo.edge {
-        replace(&options.edge_config, edge, 0o640, None)?;
-        steps.push(format!("put {} back", options.edge_config.display()));
+/// Moves the database files of the hub's store from `from` into `to`.
+fn move_database(from: &Path, to: &Path) -> Result<(), String> {
+    let database = imedge_adapter_sqlite::DATABASE;
+    for suffix in ["", "-wal", "-shm"] {
+        let name = format!("{database}{suffix}");
+        if from.join(&name).exists() {
+            std::fs::rename(from.join(&name), to.join(&name))
+                .map_err(|e| format!("cannot move {name} to {}: {e}", to.display()))?;
+        }
     }
-    if undo.unit_written {
-        run("disable imedge-hub.socket", &options.disable_socket, &[])?;
-        remove_if_there(&options.socket_unit)?;
-        steps.push(format!("removed {}", options.socket_unit.display()));
-    }
-    if undo.override_written {
-        remove_if_there(&options.tmpfiles)?;
-        run(
-            "apply the node's tmpfiles entry",
-            &options.restore_tmpfiles,
-            &[],
-        )?;
-        steps.push(format!("removed {}", options.tmpfiles.display()));
-    }
-    if let Some(store) = &undo.store_taken {
-        run(
-            "give the PHP hub's metric store back",
-            &options.give_store,
-            &[("STORE", store)],
-        )?;
-        steps.push(format!("gave {} back", store.display()));
-    }
-    if let Some(kept) = &undo.kept {
-        std::fs::copy(kept, &options.config)
-            .map_err(|e| format!("cannot put {} back: {e}", options.config.display()))?;
-        steps.push(format!(
-            "put the shadow operation's {} back",
-            options.config.display()
-        ));
-    }
-    if let Some(aside) = &undo.swapped {
-        let failed = swap_back(state, aside)?;
-        steps.push(format!(
-            "put the shadow hub's database back, the imported one into {}",
-            failed.display()
-        ));
-    }
-    run("start the PHP hub again", &options.start_php, &[])?;
-    run("start the shadow hub again", &options.start_hub, &[])?;
-    steps.push("the PHP hub and the shadow hub run again".into());
-    Ok(steps)
+    Ok(())
 }
 
 /// Puts the shadow hub's database back from `aside` into `state`, after the files of a swap that
@@ -761,43 +600,130 @@ fn swap_back(state: &Path, aside: &Path) -> Result<PathBuf, String> {
         .mode(0o700)
         .create(&failed)
         .map_err(|e| format!("cannot create {}: {e}", failed.display()))?;
-    let database = imedge_adapter_sqlite::DATABASE;
-    for (from, to) in [(state, failed.as_path()), (aside, state)] {
-        for suffix in ["", "-wal", "-shm"] {
-            let name = format!("{database}{suffix}");
-            if from.join(&name).exists() {
-                std::fs::rename(from.join(&name), to.join(&name))
-                    .map_err(|e| format!("cannot move {name} to {}: {e}", to.display()))?;
-            }
-        }
-    }
+    move_database(state, &failed)?;
+    move_database(aside, state)?;
     Ok(failed)
 }
 
-/// The lines that name the certificates holding the transition mode on.
-fn transition_mode_lines(state: &Path) -> Result<Done, String> {
-    let mut done = Done::new();
-    let holding = holding_the_transition_mode(state)?;
-    if holding.is_empty() {
-        done.push("no certificate without UUID and roles holds the transition mode on".into());
-    } else {
-        done.push(format!(
-            "the transition mode stays on: {} certificates without UUID and roles hold it on, the \
-             PHP hub's own among them until the acceptance:",
-            holding.len()
-        ));
-        done.extend(holding.into_iter().map(|line| format!("  {line}")));
-    }
-    Ok(done)
+/// The hub's files the switch writes, moves, and puts back.
+pub struct HubFiles {
+    options: Options,
+    state: PathBuf,
+    /// The directory of the imported database, `switch-<stamp>` of the state directory.
+    staging: PathBuf,
+    /// The directory the shadow hub's database moves into, `shadow-<stamp>`.
+    aside: PathBuf,
+    /// The copy of the shadow operation's configuration.
+    kept: PathBuf,
+    switched: String,
+    owner: (u32, u32),
+    php_ca: PathBuf,
 }
 
-/// Switches the PHP hub to the hub of the configuration `options.config`.
+impl SwitchFiles for HubFiles {
+    fn import(&self) -> Result<Vec<String>, String> {
+        import_into(
+            &self.switched,
+            &self.options,
+            &self.state,
+            &self.staging,
+            self.owner,
+        )
+    }
+
+    fn discard_import(&self) {
+        let _ = std::fs::remove_dir_all(&self.staging);
+    }
+
+    fn import_certificates(&self) -> Result<usize, String> {
+        import_certificates(&self.php_ca, &self.state, self.owner)
+    }
+
+    fn set_aside(&self) -> Result<(), String> {
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&self.aside)
+            .map_err(|e| format!("cannot create {}: {e}", self.aside.display()))
+    }
+
+    fn swap(&self) -> Result<(), String> {
+        move_database(&self.state, &self.aside)?;
+        move_database(&self.staging, &self.state)?;
+        let _ = std::fs::remove_dir_all(&self.staging);
+        Ok(())
+    }
+
+    fn swap_back(&self) -> Result<PathBuf, String> {
+        swap_back(&self.state, &self.aside)
+    }
+
+    fn keep_config(&self) -> Result<(), String> {
+        std::fs::copy(&self.options.config, &self.kept)
+            .map(|_| ())
+            .map_err(|e| format!("cannot keep {}: {e}", self.options.config.display()))
+    }
+
+    fn write_config(&self) -> Result<(), String> {
+        replace(&self.options.config, &self.switched, 0o640, None)
+    }
+
+    fn restore_config(&self) -> Result<(), String> {
+        std::fs::copy(&self.kept, &self.options.config)
+            .map(|_| ())
+            .map_err(|e| format!("cannot put {} back: {e}", self.options.config.display()))
+    }
+
+    fn write_override(&self) -> Result<(), String> {
+        replace(&self.options.tmpfiles, OVERRIDE, 0o644, None)
+    }
+
+    fn remove_override(&self) -> Result<(), String> {
+        remove_if_there(&self.options.tmpfiles)
+    }
+
+    fn write_socket_unit(&self) -> Result<(), String> {
+        replace(&self.options.socket_unit, SOCKET_UNIT, 0o644, None)
+    }
+
+    fn remove_socket_unit(&self) -> Result<(), String> {
+        remove_if_there(&self.options.socket_unit)
+    }
+
+    fn edge_config(&self) -> Result<Option<String>, String> {
+        let path = &self.options.edge_config;
+        if !path.exists() {
+            return Ok(None);
+        }
+        std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))
+    }
+
+    fn point_edge_at_its_socket(&self, before: &str) -> Result<(), String> {
+        let edge = toml_lines::set(before, "node", "socket", &EDGE_SOCKET.into());
+        replace(&self.options.edge_config, &edge, 0o640, None)
+    }
+
+    fn put_edge_back(&self, before: &str) -> Result<(), String> {
+        replace(&self.options.edge_config, before, 0o640, None)
+    }
+
+    fn holding_the_transition_mode(&self) -> Result<Vec<String>, String> {
+        holding_the_transition_mode(&self.state)
+    }
+}
+
+/// Switches the PHP hub to the hub of the configuration `options.config`, with `services` for
+/// the services of the host; `progress` is told each step it takes on them.
 ///
 /// # Errors
 /// [`SwitchError::Refused`] where it changed nothing, such as when the PHP hub cannot be stopped
 /// or another hub instance writes its database; [`SwitchError::Failed`] past that point.
-pub fn switch(options: &Options) -> Result<Done, SwitchError> {
-    let refused = SwitchError::Refused;
+pub fn switch(
+    options: &Options,
+    services: &dyn ServiceControl,
+    progress: &dyn Fn(&str),
+) -> Result<Done, SwitchError> {
     let Prepared {
         config,
         mode,
@@ -806,154 +732,65 @@ pub fn switch(options: &Options) -> Result<Done, SwitchError> {
         switched,
         owner,
         php_database,
-    } = prepared(options).map_err(refused)?;
-    let mut done = Done::new();
-    let listeners: Vec<String> = php
-        .listeners
-        .iter()
-        .chain(&options.php_listeners)
-        .cloned()
-        .collect();
-    if let Err(e) = stop_the_php_hub(options, &php_database, &listeners) {
-        // The stop command may have stopped or disabled the PHP hub: start it again, so that
-        // nothing changed.
-        return Err(refused(
-            match run("start the PHP hub again", &options.start_php, &[]) {
-                Ok(()) => format!("{e}; started the PHP hub again"),
-                Err(again) => format!("{e}; and {again}: start the PHP hub by hand"),
-            },
-        ));
-    }
-    done.push(
-        "the PHP hub is stopped: its record in the table of instances is stopped or stale, and \
-         no listener of it accepts a connection"
-            .into(),
-    );
-    // From here on a failure before the shadow hub stops starts the PHP hub again.
-    let again = |why: String| {
-        let started = run("start the PHP hub again", &options.start_php, &[]);
-        SwitchError::Failed(match started {
-            Ok(()) => format!("{why}; the PHP hub runs again, and the shadow hub as before"),
-            Err(e) => format!("{why}; and {e}"),
-        })
-    };
+    } = prepared(options).map_err(SwitchError::Refused)?;
     let stamp = stamp();
-    let staging = state.join(format!("switch-{stamp}"));
-    if mode == Backend::Sqlite {
-        let imported = import_into(&switched, options, &state, &staging, owner);
-        match imported {
-            Ok(lines) => done.extend(lines),
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&staging);
-                return Err(again(format!("the import refused: {e}")));
-            }
-        }
-    }
-    let copied = import_certificates(&php.ca, &state, owner).map_err(&again)?;
-    done.push(format!(
-        "took over the PHP hub's CA certificate and {copied} certificates of {} into {}",
-        php.ca.join("signed").display(),
-        state.join("php-ca").display()
-    ));
-    if let Err(e) = run("stop the shadow hub", &options.stop_hub, &[]) {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(again(e));
-    }
-    let mut undo = Undo::default();
-    let switched_files = switch_files(
-        options,
-        (mode, &state, &staging, &stamp),
-        (&switched, &php),
-        (&php_database, &listeners),
-        &mut undo,
-        &mut done,
-    );
-    if let Err(why) = switched_files {
-        // The imported database, where a failure came before the swap moved it.
-        let _ = std::fs::remove_dir_all(&staging);
-        let store = php
-            .store
-            .as_ref()
-            .map(|s| format!(" --store {}", s.directory.display()))
-            .unwrap_or_default();
-        return Err(SwitchError::Failed(
-            match undo_the_switch(options, &state, &undo) {
-                Ok(steps) => format!("{why}; undone: {}", steps.join("; ")),
-                Err(e) => format!(
-                    "{why}; undoing it failed: {e}; run imedge-hub-rollback{store} to start the \
-                     PHP hub again"
-                ),
-            },
-        ));
-    }
-    done.push(format!(
-        "the hub {} runs in place of the PHP hub {} ({}); run `imedge hub follow {}` on every \
-         edge host",
-        config.node.uuid, php.name, php.uuid, config.node.uuid
-    ));
-    // The hub runs: a failure to list the certificates is a line of the output, not a failed
-    // switch.
-    match transition_mode_lines(&state) {
-        Ok(lines) => done.extend(lines),
-        Err(e) => done.push(format!(
-            "the hub runs, but cannot list the certificates that hold the transition mode on: \
-             {e}; run `imedge-hub certificates`"
-        )),
-    }
-    Ok(done)
-}
-
-/// The switch's changes past the stop of the shadow hub, each recorded in `undo`: the
-/// databases, the configuration, the metric store, the socket, and the start of the hub. First
-/// it checks again that the PHP hub of `database` and `listeners` has stopped, just before the
-/// hub takes over its database: by the swap of the imported database in SQLite mode, and by the
-/// configuration that names the PHP hub's database in MySQL mode.
-fn switch_files(
-    options: &Options,
-    (mode, state, staging, stamp): (Backend, &Path, &Path, &str),
-    (switched, php): (&str, &PhpHub),
-    (database, listeners): (&imedge_adapter_php_mysql::Database, &[String]),
-    undo: &mut Undo,
-    done: &mut Done,
-) -> Result<(), String> {
-    still_stopped(database, listeners)?;
-    if mode == Backend::Sqlite {
-        done.push(swap_databases(state, staging, stamp, undo)?);
-    }
-    let kept = options.config.with_file_name(format!(
-        "{}.shadow-{stamp}",
-        options
-            .config
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    ));
-    std::fs::copy(&options.config, &kept)
-        .map_err(|e| format!("cannot keep {}: {e}", options.config.display()))?;
-    undo.kept = Some(kept.clone());
-    replace(&options.config, switched, 0o640, None)?;
-    done.push(format!(
-        "{} names the PHP hub's {}; the shadow operation's file is {}",
-        options.config.display(),
-        if mode == Backend::Mysql {
-            "database and metric store"
-        } else {
-            "metric store"
+    let name = options
+        .config
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let kept = options
+        .config
+        .with_file_name(format!("{name}.shadow-{stamp}"));
+    let aside = state.join(format!("shadow-{stamp}"));
+    let plan = Plan {
+        mode: match mode {
+            Backend::Mysql => Mode::Mysql,
+            Backend::Sqlite => Mode::Sqlite,
         },
-        kept.display()
-    ));
-    if let Some(store) = &php.store {
-        undo.store_taken = Some(store.directory.clone());
-        run(
-            "give the PHP hub's metric store to the hub",
-            &options.take_store,
-            &[("STORE", &store.directory)],
-        )?;
-    }
-    if mode == Backend::Mysql {
-        serve_the_socket(options, undo, done)?;
-    }
-    run("start the hub", &options.start_hub, &[])
+        hub: config.node.uuid,
+        php_name: php.name.clone(),
+        php_uuid: php.uuid,
+        php_ca: php.ca.clone(),
+        store: php.store.as_ref().map(|s| s.directory.clone()),
+        database: php_database.named(),
+        config: options.config.clone(),
+        kept: kept.clone(),
+        state: state.clone(),
+        aside: aside.clone(),
+        edge_config: options.edge_config.clone(),
+        tmpfiles: options.tmpfiles.clone(),
+        socket_unit: options.socket_unit.clone(),
+        stopped_within: options.stopped_within,
+    };
+    let watch = PhpHubRecords {
+        database: php_database,
+        listeners: php
+            .listeners
+            .iter()
+            .chain(&options.php_listeners)
+            .cloned()
+            .collect(),
+    };
+    let files = HubFiles {
+        options: options.clone(),
+        staging: state.join(format!("switch-{stamp}")),
+        state,
+        aside,
+        kept,
+        switched,
+        owner,
+        php_ca: php.ca,
+    };
+    imedge_app::switch::switch(
+        &plan,
+        &Ports {
+            services,
+            php: &watch,
+            files: &files,
+            progress,
+        },
+    )
 }
 
 /// Imports the PHP hub's database, which `[store.mysql]` of `options.php` names, into a new
@@ -991,66 +828,6 @@ fn import_into(
     crate::import::import(&config, &options.php)
 }
 
-/// Moves the shadow hub's database files of `state` into `shadow-<stamp>`, and the imported ones
-/// of `staging` into their place; says where the shadow hub's went.
-fn swap_databases(
-    state: &Path,
-    staging: &Path,
-    stamp: &str,
-    undo: &mut Undo,
-) -> Result<String, String> {
-    let aside = state.join(format!("shadow-{stamp}"));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&aside)
-        .map_err(|e| format!("cannot create {}: {e}", aside.display()))?;
-    // Before the first move: a swap that fails half way is undone as well.
-    undo.swapped = Some(aside.clone());
-    let database = imedge_adapter_sqlite::DATABASE;
-    for (from, to) in [(state, aside.as_path()), (staging, state)] {
-        for suffix in ["", "-wal", "-shm"] {
-            let name = format!("{database}{suffix}");
-            if from.join(&name).exists() {
-                std::fs::rename(from.join(&name), to.join(&name))
-                    .map_err(|e| format!("cannot move {name} to {}: {e}", to.display()))?;
-            }
-        }
-    }
-    let _ = std::fs::remove_dir_all(staging);
-    Ok(format!(
-        "moved the shadow hub's database to {} and put the imported one in its place",
-        aside.display()
-    ))
-}
-
-/// Serves the PHP hub's local socket from the hub in MySQL mode
-/// (API-mysql-hub-serves-local-socket §5–§7): the tmpfiles override of /run/imedge, the socket
-/// unit, and the edge node's socket beside it.
-fn serve_the_socket(options: &Options, undo: &mut Undo, done: &mut Done) -> Result<(), String> {
-    undo.override_written = true;
-    replace(&options.tmpfiles, OVERRIDE, 0o644, None)?;
-    run(
-        "apply the tmpfiles override of /run/imedge",
-        &options.apply_tmpfiles,
-        &[],
-    )?;
-    undo.unit_written = true;
-    replace(&options.socket_unit, SOCKET_UNIT, 0o644, None)?;
-    run("enable imedge-hub.socket", &options.enable_socket, &[])?;
-    if options.edge_config.exists() {
-        let before = std::fs::read_to_string(&options.edge_config)
-            .map_err(|e| format!("cannot read {}: {e}", options.edge_config.display()))?;
-        let edge = toml_lines::set(&before, "node", "socket", &EDGE_SOCKET.into());
-        undo.edge = Some(before);
-        replace(&options.edge_config, &edge, 0o640, None)?;
-        done.push(format!(
-            "{} names the socket {EDGE_SOCKET}; restart the edge node to take it",
-            options.edge_config.display()
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1073,22 +850,42 @@ mod tests {
         let database = imedge_adapter_sqlite::DATABASE;
         std::fs::write(state.join(database), "shadow").unwrap();
         std::fs::write(staging.join(database), "imported").unwrap();
+        let files = HubFiles {
+            options: Options {
+                config: dir.join("hub.toml"),
+                php: dir.join("php.toml"),
+                php_home: dir.join("php-home"),
+                edge_config: dir.join("node.toml"),
+                tmpfiles: dir.join("imedge.conf"),
+                socket_unit: dir.join("imedge-hub.socket"),
+                php_listeners: Vec::new(),
+                stopped_within: Duration::ZERO,
+            },
+            aside: state.join("shadow-stamp"),
+            state: state.clone(),
+            staging: staging.clone(),
+            kept: dir.join("hub.toml.shadow-stamp"),
+            switched: String::new(),
+            owner: (0, 0),
+            php_ca: dir.join("CA"),
+        };
         // The imported database cannot leave the staging directory: the shadow one went aside
         // first, and the swap fails half way.
         std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let mut undo = Undo::default();
-        let swapped = swap_databases(&state, &staging, "stamp", &mut undo);
+        files.set_aside().unwrap();
+        let swapped = files.swap();
         std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(swapped.is_err(), "{swapped:?}");
         assert!(
             !state.join(database).exists(),
             "the swap failed after the first move"
         );
-        let aside = undo
-            .swapped
-            .clone()
-            .expect("the half swap is recorded for the undo");
-        swap_back(&state, &aside).unwrap();
+        // The use case records the swap for its undo once the directory aside exists, before
+        // the first move (imedge_app::switch, step 7).
+        assert_eq!(
+            files.swap_back().unwrap(),
+            state.join("shadow-stamp-failed")
+        );
         assert_eq!(
             std::fs::read_to_string(state.join(database)).unwrap(),
             "shadow"

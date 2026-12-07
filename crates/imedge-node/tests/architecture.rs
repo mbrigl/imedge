@@ -30,6 +30,11 @@
 //!   on `imedge-adapter-php-mysql`, under its feature `mysql`, which is off by default; and the
 //!   MySQL adapter reaches no `imedge-wire` (§7, §8). The manifests' declarations decide, since
 //!   `cargo metadata` resolves the default features alone.
+//! - Neither composition crate starts a process outside its tests
+//!   (ARC-composition-roots-only-wire §9): the search reads the `src/` of each and finds
+//!   `Command` of a `process` module, such as `std::process::Command`, outside the items under
+//!   `#[cfg(test)]` and the files of modules declared there. A comment or a string is no code; a
+//!   `Command` reached by another name, such as a renamed import, escapes it.
 //! - The crates of the hub link, `imedge-link` and its two adapters, reach neither `imedge-wire`
 //!   nor the PHP-hub adapter, and each adapter is wired by its role's composition crate alone;
 //!   their sources and schema name no table, method, routing message, or peer type of the PHP
@@ -553,11 +558,53 @@ fn php_hub_tables_in_file(path: &str, text: &str, tables: &[String]) -> Vec<Stri
 /// comments, nested block comments among them, and character literals, so that a quote in either
 /// opens no string. A literal left open runs to the end of the source.
 fn string_literals(source: &str) -> Vec<String> {
+    scan(source).1
+}
+
+/// The contents of the plain string literal whose text starts at `i` of `chars`, escapes decoded
+/// as [`string_literals`] says, and the index past its closing quote.
+fn plain_string(chars: &[char], mut i: usize) -> (String, usize) {
+    let at = |i: usize| chars.get(i).copied();
+    let mut literal = String::new();
+    while let Some(c) = at(i) {
+        i += 1;
+        match c {
+            '"' => break,
+            '\\' => {
+                let escaped = at(i).unwrap_or(' ');
+                i += 1;
+                literal.push(match escaped {
+                    'n' | 't' | 'r' | '0' | '\n' => ' ',
+                    'x' => {
+                        i += 2;
+                        ' '
+                    }
+                    'u' => {
+                        while at(i).is_some_and(|c| c != '}') {
+                            i += 1;
+                        }
+                        i += 1;
+                        ' '
+                    }
+                    other => other,
+                });
+            }
+            other => literal.push(other),
+        }
+    }
+    (literal, i)
+}
+
+/// The code of a Rust source without its comments, string literals, and character literals, each
+/// a space, and the contents of its string literals, as [`string_literals`] reads them.
+fn scan(source: &str) -> (String, Vec<String>) {
     let chars: Vec<char> = source.chars().collect();
     let at = |i: usize| chars.get(i).copied();
     let mut literals = Vec::new();
+    let mut code = String::new();
     let mut i = 0;
     while let Some(c) = at(i) {
+        code.push(' ');
         if c == '/' && at(i + 1) == Some('/') {
             while at(i).is_some_and(|c| c != '\n') {
                 i += 1;
@@ -589,37 +636,13 @@ fn string_literals(source: &str) -> Vec<String> {
             } else if at(i + 2) == Some('\'') {
                 i += 3;
             } else {
+                code.pop();
+                code.push(c);
                 i += 1;
             }
         } else if c == '"' {
-            let mut literal = String::new();
-            i += 1;
-            while let Some(c) = at(i) {
-                i += 1;
-                match c {
-                    '"' => break,
-                    '\\' => {
-                        let escaped = at(i).unwrap_or(' ');
-                        i += 1;
-                        literal.push(match escaped {
-                            'n' | 't' | 'r' | '0' | '\n' => ' ',
-                            'x' => {
-                                i += 2;
-                                ' '
-                            }
-                            'u' => {
-                                while at(i).is_some_and(|c| c != '}') {
-                                    i += 1;
-                                }
-                                i += 1;
-                                ' '
-                            }
-                            other => other,
-                        });
-                    }
-                    other => literal.push(other),
-                }
-            }
+            let (literal, end) = plain_string(&chars, i + 1);
+            i = end;
             literals.push(literal);
         } else if matches!(c, 'r' | 'b' | 'c') {
             // A raw string, `r"…"`, `br#"…"#`, or `cr"…"`, ends at its quote and as many `#` as
@@ -644,12 +667,16 @@ fn string_literals(source: &str) -> Vec<String> {
                     continue;
                 }
             }
+            code.pop();
+            code.push(c);
             i += 1;
         } else {
+            code.pop();
+            code.push(c);
             i += 1;
         }
     }
-    literals
+    (code, literals)
 }
 
 /// The names of the PHP hub that a text of SQL of the crate `krate` names against the boundary of
@@ -1326,5 +1353,223 @@ fn only_the_hub_wires_the_export_to_clickhouse() {
     assert_eq!(
         clickhouse_violations(&crossed),
         ["imedge-node wires imedge-adapter-clickhouse, which imedge-hub alone wires"]
+    );
+}
+
+/// The code of a Rust source outside its tests, as [`scan`] reads it, without each item under
+/// `#[cfg(test)]`; and the modules it declares under `#[cfg(test)]` in files of their own.
+fn production_code(source: &str) -> (String, Vec<String>) {
+    let mut code: Vec<char> = scan(source).0.chars().collect();
+    let attribute: Vec<char> = "#[cfg(test)]".chars().collect();
+    let mut out_of_line = Vec::new();
+    let mut i = 0;
+    while i + attribute.len() <= code.len() {
+        if code[i..i + attribute.len()] != attribute[..] {
+            i += 1;
+            continue;
+        }
+        // The item the attribute stands on runs to its first `;` or the end of its first block.
+        let start = i;
+        let mut k = i + attribute.len();
+        let mut depth = 0usize;
+        while k < code.len() {
+            match code[k] {
+                '[' | '(' => depth += 1,
+                ']' | ')' => depth = depth.saturating_sub(1),
+                ';' if depth == 0 => {
+                    let item: String = code[i + attribute.len()..k].iter().collect();
+                    let words: Vec<&str> = item.split_whitespace().collect();
+                    if let [.., "mod", name] = words[..] {
+                        out_of_line.push(name.to_owned());
+                    }
+                    break;
+                }
+                '{' if depth == 0 => {
+                    let mut braces = 0usize;
+                    while k < code.len() {
+                        match code[k] {
+                            '{' => braces += 1,
+                            '}' => {
+                                braces -= 1;
+                                if braces == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        k += 1;
+                    }
+                    break;
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        let end = (k + 1).min(code.len());
+        code[start..end].iter_mut().for_each(|c| *c = ' ');
+        i = end;
+    }
+    (code.into_iter().collect(), out_of_line)
+}
+
+/// Whether `code`, as [`production_code`] gives it, names `Command` of `std::process` or of
+/// another crate's `process`, such as tokio's, whole or in a group of a `use`.
+fn starts_a_process(code: &str) -> bool {
+    let word = |text: &str| {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|w| w == "Command")
+    };
+    code.match_indices("process").any(|(at, _)| {
+        let before = code[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            return false;
+        }
+        let rest = code[at + "process".len()..].trim_start();
+        let Some(rest) = rest.strip_prefix("::") else {
+            return false;
+        };
+        let rest = rest.trim_start();
+        if let Some(group) = rest.strip_prefix('{') {
+            word(&group[..group.find('}').unwrap_or(group.len())])
+        } else {
+            let path = rest
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or_default();
+            path == "Command"
+        }
+    })
+}
+
+/// Each source file of `files`, path and text, that starts a process outside its tests, by
+/// [`starts_a_process`]. A file that a `#[cfg(test)]` declaration of `mod <name>;` names, in the
+/// directory of a `lib.rs`, `main.rs`, or `mod.rs`, or in that of the declaring file's stem, is
+/// a test.
+fn process_violations(files: &[(String, String)]) -> Vec<String> {
+    let mut tests = BTreeSet::new();
+    let mut found = Vec::new();
+    let read: Vec<(&String, String)> = files
+        .iter()
+        .map(|(path, text)| {
+            let (code, out_of_line) = production_code(text);
+            let path_of = std::path::Path::new(path.as_str());
+            let dir = path_of.parent().unwrap_or(std::path::Path::new(""));
+            let stem = path_of.file_stem().unwrap_or_default().to_string_lossy();
+            let base = if ["lib", "main", "mod"].contains(&stem.as_ref()) {
+                dir.to_path_buf()
+            } else {
+                dir.join(stem.as_ref())
+            };
+            for name in out_of_line {
+                tests.insert(base.join(format!("{name}.rs")).display().to_string());
+                tests.insert(base.join(&name).join("mod.rs").display().to_string());
+            }
+            (path, code)
+        })
+        .collect();
+    for (path, code) in read {
+        if !tests.contains(path) && starts_a_process(&code) {
+            found.push(format!(
+                "{path} starts a process outside its tests, which only an adapter may \
+                 (ARC-composition-roots-only-wire §9)"
+            ));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The source files under `src/` of each composition crate, path and text.
+fn composition_sources() -> Vec<(String, String)> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let mut stack: Vec<std::path::PathBuf> = ROOTS
+        .iter()
+        .map(|krate| {
+            std::path::Path::new(root)
+                .join("crates")
+                .join(krate)
+                .join("src")
+        })
+        .collect();
+    let mut files = Vec::new();
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            files.push((path.display().to_string(), text));
+        }
+    }
+    files
+}
+
+// Ticket 02 of the revision of 2026-12-07, criterion 1: neither composition crate starts a
+// process outside its tests.
+// Verifies: ARC-composition-roots-only-wire
+#[test]
+fn the_composition_crates_start_no_process() {
+    let files = composition_sources();
+    for krate in ROOTS {
+        assert!(
+            files
+                .iter()
+                .any(|(path, _)| path.contains(&format!("/crates/{krate}/src/"))),
+            "the sources of {krate} are read"
+        );
+    }
+    assert_eq!(process_violations(&files), Vec::<String>::new());
+}
+
+// Ticket 02 of the revision of 2026-12-07, criterion 2: a composition crate that starts a process
+// outside its tests is found, and the file named; one in its tests, a comment, or a string is
+// not.
+// Verifies: ARC-composition-roots-only-wire
+#[test]
+fn a_composition_crate_that_starts_a_process_is_found() {
+    let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
+    let files = [
+        file(
+            "src/switch.rs",
+            "fn run() { let _ = std::process::Command::new(\"bash\").status(); }",
+        ),
+        file(
+            "src/grouped.rs",
+            "use std::process::{Stdio, Command};\nfn run() {}",
+        ),
+        file(
+            "src/tokio.rs",
+            "async fn run() { tokio::process :: Command::new(\"rrdtool\"); }",
+        ),
+        file(
+            "src/tested.rs",
+            "fn id() -> u32 { std::process::id() }\n#[cfg(test)]\nmod tests {\n    use \
+             std::process::Command;\n    #[test]\n    fn t() { let _ = \
+             Command::new(\"bash\"); }\n}\n#[cfg(test)]\nfn helper() { \
+             std::process::Command::new(\"x\"); }\n",
+        ),
+        file(
+            "src/said.rs",
+            "// std::process::Command\n/* process::Command */\nconst S: &str = \
+             \"std::process::Command\";\nuse std::os::unix::process::CommandExt;",
+        ),
+        file("src/lib.rs", "#[cfg(test)]\nmod fixtures;\npub mod switch;"),
+        file("src/fixtures.rs", "use std::process::Command;"),
+        file(
+            "src/after.rs",
+            "#[cfg(test)]\nmod t {}\nfn run() { std::process::Command::new(\"x\"); }",
+        ),
+    ];
+    assert_eq!(
+        process_violations(&files),
+        [
+            "src/after.rs starts a process outside its tests, which only an adapter may \
+             (ARC-composition-roots-only-wire §9)",
+            "src/grouped.rs starts a process outside its tests, which only an adapter may \
+             (ARC-composition-roots-only-wire §9)",
+            "src/switch.rs starts a process outside its tests, which only an adapter may \
+             (ARC-composition-roots-only-wire §9)",
+            "src/tokio.rs starts a process outside its tests, which only an adapter may \
+             (ARC-composition-roots-only-wire §9)",
+        ]
     );
 }
