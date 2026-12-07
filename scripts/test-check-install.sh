@@ -230,7 +230,7 @@ for manager in dnf apt-get zypper; do
   check "$manager: the hub's tmpfiles entry" same "$dir" imedge-hub.tmpfiles usr/lib/tmpfiles.d/imedge-hub.conf
   check "$manager: that entry created below --dest" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge-hub"
   check "$manager: /run/imedge-hub, mode 0700" mode "$dir" run/imedge-hub 700
-  check "$manager: the hub started as imedge-hub" logged "$dir" "runuser -u imedge-hub -- $dir/dest/usr/bin/imedge-hub run --config $dir/dest/etc/imedge-hub/check-install.toml"
+  check "$manager: the hub started as imedge-hub" logged_like "$dir" "runuser -u imedge-hub -- sh -c .* $dir/dest/run/imedge-hub/check-install.pid $dir/dest/usr/bin/imedge-hub run --config $dir/dest/etc/imedge-hub/check-install.toml"
   check "$manager: the hub's configuration of the check removed" absent "$dir" etc/imedge-hub/check-install.toml
   check "$manager: the hub's state of the check removed" absent "$dir" var/lib/imedge-hub/inventory.db
   check "$manager: imedge init as imedge" logged "$dir" "runuser -u imedge -- $dir/dest/usr/bin/imedge init --output $dir/dest/var/lib/imedge/check-install.toml"

@@ -345,7 +345,12 @@ printf '[node]\nuuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"\nname = "check-ins
   || fail "cannot write $hub_config"
 { chown root:imedge-hub "$hub_config" && chmod 0640 "$hub_config"; } \
   || fail "cannot give $hub_config to imedge-hub"
-runuser -u imedge-hub -- "$hub" run --config "$hub_config" > "$dest/var/lib/imedge-hub/check-install.log" 2>&1 &
+# runuser forks the hub and, on SIGTERM, kills it and then itself with that signal, so the check
+# signals the hub, whose pid the shell it replaces writes into the hub's own /run/imedge-hub.
+hub_pidfile="$dest/run/imedge-hub/check-install.pid"
+# shellcheck disable=SC2016 # expanded by the shell runuser starts
+runuser -u imedge-hub -- sh -c 'echo "$$" > "$1" && shift && exec "$@"' sh "$hub_pidfile" \
+  "$hub" run --config "$hub_config" > "$dest/var/lib/imedge-hub/check-install.log" 2>&1 &
 hub_pid=$!
 admin="$dest/run/imedge-hub/admin.sock"
 for ((i = 0; i < 300; i++)); do
@@ -359,12 +364,12 @@ if [[ ! -e "$admin" ]]; then
   fail "the hub started as imedge-hub bound no admin socket: $(cat "$dest/var/lib/imedge-hub/check-install.log")"
 fi
 got="$(stat -c '%u %a' "$admin")"
-kill -TERM "$hub_pid"
+kill -TERM "$(cat "$hub_pidfile")" || fail "cannot read the hub's pid from $hub_pidfile"
 wait "$hub_pid" || fail "the hub did not stop on SIGTERM: $(cat "$dest/var/lib/imedge-hub/check-install.log")"
 [[ "$got" == "$hub_uid 600" ]] || fail "the admin socket has the owner and mode '$got', not '$hub_uid 600'"
 [[ -e "$dest/var/lib/imedge-hub/inventory.db" ]] || fail "the hub wrote no state into /var/lib/imedge-hub"
 [[ "$(stat -c '%u' "$dest/var/lib/imedge-hub/inventory.db")" == "$hub_uid" ]] \
   || fail "the hub's state is not imedge-hub's"
-rm -rf "$hub_config" "$dest/var/lib/imedge-hub/"* || fail "cannot remove the hub's state of the check"
+rm -rf "$hub_config" "$hub_pidfile" "$dest/var/lib/imedge-hub/"* || fail "cannot remove the hub's state of the check"
 
 echo "The installation passed: the unit, the tmpfiles entries, the ICMP range, imedge --version, imedge init as imedge, the licence, the group imedge-web, the hub's socket unit where one is installed, and the hub as imedge-hub."
