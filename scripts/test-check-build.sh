@@ -538,6 +538,8 @@ STALE
   done <<< "${1//; /$'\n'}"
 }
 
+# The test the form stale puts back, which a run that stops at 'roles' names as failed.
+stale_test=a_build_without_the_php_hub_offers_no_command_of_the_php_mesh
 TABLE="$ROOT/scripts/fixtures/check-build-roles.txt"
 while IFS= read -r line; do
   [[ -n "$line" && "$line" != '#'* ]] || continue
@@ -547,7 +549,9 @@ while IFS= read -r line; do
     release) label="Static release binaries" real="" ;;
     *) echo "fixture table: '$name' stops at no step '$stop'" >&2; exit 2 ;;
   esac
-  mapfile -t changed < <(roles_change "$change")
+  # Not in a subshell, so that an error of the table stops the self-test.
+  roles_change "$change" > "$work/roles-changed"
+  mapfile -t changed < "$work/roles-changed"
   (cd "$roles" && cargo fmt --all)
   out="$(PATH="$work/roles-bin:$path" FAKE_REAL_TEST="$real" bash "$CHECK" --root "$roles" 2>&1)"
   rc=$?
@@ -556,7 +560,8 @@ while IFS= read -r line; do
     [[ ! -e "$ROOT/$file" ]] || cp "$ROOT/$file" "$roles/$file"
   done
   if ((rc == 1)) && [[ "$out" == *"check-build: $label failed"* ]] && table_holds "$out" "$field" \
-    && { [[ "$stop" != roles ]] || [[ "$out" == *"test result: FAILED"* ]]; }; then
+    && { [[ "$stop" != roles ]] \
+      || grep -qE "^test stale_ticket_14::$stale_test \.\.\. FAILED$" <<< "$out"; }; then
     passed=$((passed + 1))
     continue
   fi

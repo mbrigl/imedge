@@ -366,6 +366,8 @@ lints() {
 #   its dependencies that the workspace unifies in. Such a difference shows as a test that no
 #   longer compiles, so every test target is built, and only the unit tests and the list above
 #   run.
+# A test without a gate whose result a feature changes through the code of src/ alone runs again
+# only where its list above names it.
 role_tests() {
   local -a lean bench mysql
   mapfile -t lean < <(gated_tests "$EDGE_CRATE" php-hub off "${EDGE_LEAN_TESTS[@]}")
@@ -404,30 +406,26 @@ role_test() {
 
 # gated_tests <crate> <feature> <on|off> [name...] — the integration tests of the crate whose code
 # names the feature, and then each name given, each once, as '--test=<name>'. A test is a file
-# crates/<crate>/tests/<name>.rs, or a directory crates/<crate>/tests/<name>/ with a main.rs, as
-# cargo finds them. Its code is its file, or its directory, and the directories of the modules
-# the file declares. A file whose first line #![cfg(...)] is the feature or its negation alone,
-# and which the build thus leaves empty, is left out. A name in a comment or a string counts too:
-# a test too many runs, and none is missed.
+# crates/<crate>/tests/<name>.rs, as cargo finds it. Its code is its file and the directories of
+# the modules it declares on a line that starts with mod or pub mod; a module under #[path] is
+# not read. A file whose first line #![cfg(...)] is the feature or its negation alone, and which
+# the build thus leaves empty, is left out. A name in a comment or a string counts too: a test too
+# many runs, and none is missed.
 gated_tests() {
-  local crate="$1" feature="$2" state="$3" dir="crates/$1/tests" file name module empty
+  local crate="$1" feature="$2" state="$3" dir="crates/$1/tests" file module empty
   local named="feature[[:space:]]*=[[:space:]]*\"$feature\""
   local -a code names=()
   shift 3
   empty="#![cfg(feature = \"$feature\")]"
   [[ "$state" == off ]] || empty="#![cfg(not(feature = \"$feature\"))]"
-  for file in "$dir"/*.rs "$dir"/*/main.rs; do
+  for file in "$dir"/*.rs; do
     [[ -f "$file" ]] || continue
-    if [[ "$file" == */main.rs ]]; then
-      name="$(basename "$(dirname "$file")")" code=("$(dirname "$file")")
-    else
-      name="$(basename "$file" .rs)" code=("$file")
-      [[ "$(grep -m1 '^#!\[cfg(' "$file")" != "$empty" ]] || continue
-      while IFS= read -r module; do
-        [[ ! -d "$dir/$module" ]] || code+=("$dir/$module")
-      done < <(sed -nE 's/^(pub(\([a-z]+\))? )?mod ([a-z0-9_]+);.*/\3/p' "$file")
-    fi
-    grep -rqE "$named" "${code[@]}" && names+=("$name")
+    [[ "$(grep -m1 '^#!\[cfg(' "$file")" != "$empty" ]] || continue
+    code=("$file")
+    while IFS= read -r module; do
+      [[ ! -d "$dir/$module" ]] || code+=("$dir/$module")
+    done < <(sed -nE 's/^(pub(\([a-z]+\))? )?mod ([a-z0-9_]+);.*/\3/p' "$file")
+    grep -rqE "$named" "${code[@]}" && names+=("$(basename "$file" .rs)")
   done
   for name in "${names[@]}" "$@"; do echo "--test=$name"; done | awk '!seen[$0]++'
 }

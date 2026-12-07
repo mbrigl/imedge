@@ -8,7 +8,8 @@
 # The step is 'release' or 'roles'. The self-test's cargo passes every step and stops the static
 # release build, so a run that stops at 'release' passed the tests of each role. It runs no test
 # but those of the edge without its feature php-hub, which it hands to cargo itself; a run that
-# stops at 'roles' failed there, and cargo's output names a test that failed. The second field is
+# stops at 'roles' failed there, and cargo's output names the test the form stale puts back as
+# failed. The second field is
 # '<key>', then ' @ <subject>' for each datum the line names, read as by table_holds of
 # scripts/lib/selftest.sh; a field that starts with '!' holds where no such line holds.
 #
