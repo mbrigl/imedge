@@ -38,8 +38,11 @@ jobs:
         run: printf '%s\n' "$HAND_OFF" > "$RUNNER_TEMP/hand-off.md"
         env:
           HAND_OFF: ${{ github.event.pull_request.body }}
-      - name: Report the commits the review of the hand-off did not see, merges, and commits mixing ADRs with other paths
-        run: bash scripts/sensor-review-binding.sh --hand-off "$RUNNER_TEMP/hand-off.md" "$BASE" "$HEAD_SHA"
+      - name: >-
+          Report the commits the review of the hand-off did not see, merges, and commits mixing
+          ADRs with other paths
+        run: bash scripts/sensor-review-binding.sh --hand-off "$RUNNER_TEMP/hand-off.md" "$BASE"
+          "$HEAD_SHA"
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
