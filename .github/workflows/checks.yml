@@ -100,6 +100,10 @@ jobs:
         run: bash scripts/test-check-host-values.sh
       - name: Check that the tracked test data holds no value of the host
         run: bash scripts/check-host-values.sh
+      - name: Self-test the check of the width of comments and workflows
+        run: bash scripts/test-check-width.sh
+      - name: Check that the comments of the code and the workflows end by column 100
+        run: bash scripts/check-width.sh
 
   traceability:
     runs-on: ubuntu-latest

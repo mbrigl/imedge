@@ -1,0 +1,81 @@
+# The table of scripts/check-width.sh: the paths it leaves out, as they are not the project's own,
+# each with its reason. Its cases, read by scripts/test-check-width.sh, stand at the end; the check
+# skips them.
+#
+# A line that starts with '#' is a comment. Every other line has fields separated by ' | ', and
+# its first field says its kind:
+#
+#   exclude | <path> | <why>   a git pathspec glob of files the check does not read
+#
+# The rule stands in docs/CONVENTIONS.md, "Comments and workflows wrap at 100 columns".
+
+# A copy of async-snmp with the change of OPS-async-snmp-patched-locally: its comments are
+# upstream's, and the ADR allows it to differ from the published package only in that change.
+exclude | vendor/** | the patched copy of async-snmp, upstream's code
+
+# Cases of the self-test. One case per line, four fields separated by ' | ':
+#
+#   <pass or fail> | <what the output holds, or -> | <name> | <tree>
+#
+# A run exits 0 for pass and 1 for fail. The second field is '<key>', then ' @ <subject>' for each
+# datum the line names, such as the file and line, read as by table_holds of
+# scripts/lib/selftest.sh. A field may start with '!': it then holds where no such line holds.
+#
+# The tree is a list of steps separated by '; ', applied in order to a git repository with no
+# commit that holds a copy of this table. The steps:
+#
+#   <path> <text>             appends the line <text> to the file at the path, tracked
+#   untracked <path> <text>   appends the line to the file, left untracked
+#   table <line>              appends the line to the copy of the table
+#   notable                   deletes the copy of the table
+#
+# A text is written as it stands, its spaces after the path included, but for a fill; it cannot
+# hold '; ', which ends a step:
+#
+#   {words to <n>}     words of four letters, each after a space, up to column <n>
+#   {letters to <n>}   the letter 'a', up to column <n>
+#
+# A fill ends where the text before it and the fill reach column <n>, counted in characters; a fill
+# of words that would end in a space ends in an 'x' instead. The text after a fill follows it.
+pass | - | a Rust doc comment of 100 columns passes | crates/x/src/lib.rs /// A{words to 100}
+fail | width/rust:wide @ crates/x/src/lib.rs:1 | a Rust doc comment of 101 columns fails | crates/x/src/lib.rs /// A{words to 101}
+pass | - | a URL alone on a comment line of 120 columns passes | crates/x/src/lib.rs // https://example.com/{letters to 120}
+fail | width/rust:wide @ crates/x/src/lib.rs:1 | a URL with words before it can break and fails | crates/x/src/lib.rs /// See https://example.com/{letters to 120}
+pass | - | a Markdown link alone is one word and passes | crates/x/src/lib.rs /// [the text of a link](https://example.com/{letters to 119})
+fail | width/rust:wide @ crates/x/src/lib.rs:1 | a Markdown link with a word beside it fails | crates/x/src/lib.rs /// See [the text of a link](https://example.com/{letters to 119})
+fail | width/rust:wide @ crates/x/src/lib.rs:2 | an inner doc comment of 101 columns fails on its line | crates/x/src/lib.rs //! A crate.; crates/x/src/lib.rs //! A{words to 101}
+fail | width/rust:wide @ crates/x/tests/t.rs:2 | an indented comment of 101 columns fails | crates/x/tests/t.rs fn f() {; crates/x/tests/t.rs     // A{words to 101}; crates/x/tests/t.rs }
+pass | - | an indented URL alone passes | crates/x/src/lib.rs         //   https://example.com/{letters to 120}
+pass | - | a line of Rust code of 120 columns is rustfmt's and passes | crates/x/src/lib.rs     let text = "a{words to 118}";
+pass | - | a trailing comment on a line of code is the code's and passes | crates/x/src/lib.rs     call(x) // A{words to 120}
+pass | - | characters are counted, not bytes: 100 with em dashes pass | crates/x/src/lib.rs // A{words to 90} — — — — —
+fail | width/rust:wide @ crates/x/src/lib.rs:1 | 101 characters with an em dash fail | crates/x/src/lib.rs // A{words to 99} —
+fail | width/python:wide @ tools/x/x.py:1 | a Python comment of 101 columns fails | tools/x/x.py # A{words to 101}
+pass | - | a URL alone on a Python comment line passes | tools/x/x.py # https://example.com/{letters to 120}
+fail | width/python:wide @ tools/x/x.py:2 | a line of the module's docstring fails | tools/x/x.py """A module.; tools/x/x.py It{words to 101}; tools/x/x.py """
+fail | width/python:wide @ tools/x/x.py:1 | a docstring of one line fails | tools/x/x.py """A{words to 98}"""
+fail | width/python:wide @ tools/x/x.py:3 | a line of a function's docstring fails | tools/x/x.py import os; tools/x/x.py def f():; tools/x/x.py     """A{words to 101}; tools/x/x.py     """; tools/x/x.py     return os
+fail | width/python:wide @ tools/x/x.py:4 | a raw docstring in single quotes after a comment fails | tools/x/x.py #!/usr/bin/env python3; tools/x/x.py # A comment.; tools/x/x.py r'''A module.; tools/x/x.py It{words to 101}; tools/x/x.py '''
+pass | - | a URL alone in a docstring passes | tools/x/x.py """A module.; tools/x/x.py https://example.com/{letters to 120}; tools/x/x.py """
+pass | - | a URL alone in a raw docstring of one line passes | tools/x/x.py r"""https://example.com/{letters to 117}"""
+pass | - | a line of Python code of 120 columns passes | tools/x/x.py text = "a{words to 119}"
+pass | - | a line of a string that is no docstring passes | tools/x/x.py import os; tools/x/x.py TEXT = """; tools/x/x.py A{words to 120}; tools/x/x.py """
+pass | - | a comment character in a string that is no docstring starts no comment | tools/x/x.py TEXT = """; tools/x/x.py # A{words to 120}; tools/x/x.py """
+fail | width/python:wide @ tools/x/x.py:4 | a comment after a string that is no docstring fails | tools/x/x.py TEXT = """; tools/x/x.py text; tools/x/x.py """; tools/x/x.py # A{words to 101}
+pass | - | a string after a line of code that ends in no colon is no docstring | tools/x/x.py import os; tools/x/x.py os.system(; tools/x/x.py     """; tools/x/x.py A{words to 120}; tools/x/x.py     """); tools/x/x.py TEXT = 1
+fail | width/python:wide @ tools/x/x.py:4 | a comment after a docstring of one line fails | tools/x/x.py """A module."""; tools/x/x.py TEXT = """; tools/x/x.py """; tools/x/x.py # A{words to 101}
+fail | width/workflow:wide @ .github/workflows/x.yml:2 | a line of a workflow of 101 columns fails | .github/workflows/x.yml on: push; .github/workflows/x.yml       - run: echo a{words to 101}
+fail | width/workflow:wide @ .github/workflows/x.yaml:1 | a workflow ending in .yaml is read | .github/workflows/x.yaml # A{words to 101}
+pass | - | a URL alone as the value of a key passes | .github/workflows/x.yml         url: https://example.com/{letters to 120}
+pass | - | a URL alone as an item of a list passes | .github/workflows/x.yml       - https://example.com/{letters to 120}
+pass | - | a URL alone on a comment line of a workflow passes | .github/workflows/x.yml       # https://example.com/{letters to 120}
+pass | - | a YAML file outside the workflows passes | .github/dependabot.yml # A{words to 120}
+pass | - | a Markdown file passes, which docs/prose-width of check-docs.sh reads | docs/x.md A{words to 120}
+pass | - | a file under vendor/, which the table leaves out, passes | vendor/x/src/lib.rs // A{words to 120}
+fail | width/rust:wide @ crates/x/src/new.rs:1 | a new file git does not ignore is read before it is added | untracked crates/x/src/new.rs // A{words to 101}
+pass | - | a file git ignores is not read | untracked .gitignore ignored/; untracked ignored/x.rs // A{words to 120}
+pass | - | an exclusion of the table leaves its path out | table exclude | crates/old/** | a case of the self-test; crates/old/src/lib.rs // A{words to 120}
+fail | width/table:form @ scripts/fixtures/check-width.txt | a line of the table without its reason fails | table exclude | crates/**
+fail | width/table:form @ scripts/fixtures/check-width.txt | a line of the table of no known kind fails | table include | crates/** | a reason
+fail | width/table:absent @ scripts/fixtures/check-width.txt | a missing table fails | notable
+fail | width/rust:wide @ crates/x/src/lib.rs:2 | a second line past column 100 is named too | crates/x/src/lib.rs // A{words to 101}; crates/x/src/lib.rs // B{words to 102}
