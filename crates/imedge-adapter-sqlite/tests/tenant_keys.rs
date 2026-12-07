@@ -16,6 +16,12 @@
 //! a foreign key of it names a table bound to a tenant (§14, §16); it holds its tenant in that
 //! foreign key's column. A table bound through a parent that the schema declares by no foreign
 //! key, such as the node's stream positions, is beyond what the pragmas tell.
+//!
+//! A key must keep the default tenant's rows apart, too. Its rows hold no tenant: `tenant_uuid`
+//! is NULL, and SQLite counts each NULL in a unique key as distinct. So a key of a table whose
+//! `tenant_uuid` may be NULL must hold that column as `coalesce(tenant_uuid, ...)` or
+//! `ifnull(tenant_uuid, ...)`, which turn the NULL into a value; neither the bare column nor
+//! another expression of it, such as `lower(tenant_uuid)`, which keeps the NULL, will do.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,6 +105,23 @@ impl Key {
                 .any(|word| holders.contains(&word.to_ascii_lowercase()));
         }
         false
+    }
+
+    /// Whether the key holds the column as `coalesce(column, ...)` or `ifnull(column, ...)`,
+    /// compared regardless of ASCII case and of white space.
+    fn folds_null(&self, column: &str) -> bool {
+        let list: String = self
+            .sql
+            .as_deref()
+            .and_then(key_list)
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        ["coalesce", "ifnull"]
+            .iter()
+            .any(|f| list.contains(&format!("{f}({column},")))
     }
 
     /// Whether the key is the row's own UUID alone.
@@ -239,8 +262,21 @@ async fn bound_tables(connection: &mut SqliteConnection) -> BTreeMap<String, BTr
     }
 }
 
-/// The unique keys of the tables bound to a tenant that leave the tenant out and that no exception
-/// names, and the exceptions that name no such key.
+/// Whether the table's column `tenant_uuid` may be NULL.
+async fn tenant_may_be_null(connection: &mut SqliteConnection, table: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT \"notnull\" FROM pragma_table_info(?) WHERE lower(name) = 'tenant_uuid'",
+    )
+    .bind(table)
+    .fetch_optional(connection)
+    .await
+    .unwrap()
+    .is_some_and(|not_null| not_null == 0)
+}
+
+/// The unique keys of the tables bound to a tenant that leave the tenant out, or that hold a
+/// `tenant_uuid` which may be NULL without turning the NULL into a value, and that no exception
+/// names; and the exceptions that name no such key.
 async fn keys_without_tenant(connection: &mut SqliteConnection) -> (Vec<String>, Vec<String>) {
     let exceptions: BTreeSet<(&str, &str)> = EXCEPTIONS
         .iter()
@@ -252,20 +288,28 @@ async fn keys_without_tenant(connection: &mut SqliteConnection) -> (Vec<String>,
     let mut excepted = BTreeSet::new();
     let mut findings = Vec::new();
     for (table, holders) in bound_tables(connection).await {
+        let nullable = holders.contains(TENANT) && tenant_may_be_null(connection, &table).await;
         for key in unique_keys(connection, &table).await {
-            if key.holds(&holders) || key.own_uuid() {
+            let fault = if key.own_uuid() {
                 continue;
-            }
+            } else if !key.holds(&holders) {
+                let holders: Vec<&str> = holders.iter().map(String::as_str).collect();
+                format!("leaves out {}", holders.join(" and "))
+            } else if nullable && !key.folds_null(TENANT) {
+                format!(
+                    "holds {TENANT}, which may be NULL, without coalesce: the default tenant's \
+                     rows repeat it"
+                )
+            } else {
+                continue;
+            };
             if exceptions.contains(&(table.as_str(), key.label.as_str())) {
                 excepted.insert((table.clone(), key.label));
                 continue;
             }
-            let holders: Vec<&str> = holders.iter().map(String::as_str).collect();
             findings.push(format!(
-                "table {table}: {} (index {}) leaves out {}",
-                key.label,
-                key.index,
-                holders.join(" and ")
+                "table {table}: {} (index {}) {fault}",
+                key.label, key.index
             ));
         }
     }
@@ -323,9 +367,26 @@ fn every_unique_key_of_a_table_bound_to_a_tenant_holds_its_tenant() {
 
 /// A migration of the test: a table of its own tenant with a name unique across tenants and a code
 /// unique per tenant, a table bound through it with a label unique across tenants and a name
-/// unique per parent, a table bound through that one with a text unique across tenants, and a
-/// table whose tenant column is spelt in mixed case with a name unique across tenants.
+/// unique per parent, a table bound through that one with a text unique across tenants, a table
+/// whose tenant column is spelt in mixed case with a name unique across tenants, a table whose
+/// tenant may be NULL with a name unique per tenant by the bare column, and a code by an
+/// expression of the column that keeps the NULL, and a table whose tenant may not be NULL with
+/// the same key by the bare column.
 const MIGRATION: &str = "
+CREATE TABLE gizmos (
+  uuid TEXT PRIMARY KEY,
+  tenant_uuid TEXT,
+  name TEXT NOT NULL,
+  code TEXT NOT NULL,
+  UNIQUE (tenant_uuid, name)
+);
+CREATE UNIQUE INDEX gizmos_code ON gizmos (lower(tenant_uuid), lower(code));
+CREATE TABLE sprockets (
+  uuid TEXT PRIMARY KEY,
+  tenant_uuid TEXT NOT NULL,
+  name TEXT NOT NULL,
+  UNIQUE (tenant_uuid, name)
+);
 CREATE TABLE gadgets (
   uuid TEXT PRIMARY KEY,
   Tenant_UUID TEXT,
@@ -354,7 +415,7 @@ CREATE TABLE widget_part_notes (
 
 // Verifies: DAT-central-store-own-schema, API-versioned-rest-management
 #[test]
-fn a_unique_name_across_tenants_fails_naming_its_table_and_index() {
+fn a_key_that_does_not_keep_the_tenants_apart_fails_naming_its_table_and_index() {
     let dir = directory("migration");
     migrated(&dir);
     let (findings, stale) = runtime().block_on(async {
@@ -367,6 +428,10 @@ fn a_unique_name_across_tenants_fails_naming_its_table_and_index() {
         [
             "table gadgets: UNIQUE (name) (index sqlite_autoindex_gadgets_2) leaves out \
              tenant_uuid",
+            "table gizmos: gizmos_code (index gizmos_code) holds tenant_uuid, which may be NULL, \
+             without coalesce: the default tenant's rows repeat it",
+            "table gizmos: UNIQUE (tenant_uuid, name) (index sqlite_autoindex_gizmos_2) holds \
+             tenant_uuid, which may be NULL, without coalesce: the default tenant's rows repeat it",
             "table widget_part_notes: UNIQUE (text) (index sqlite_autoindex_widget_part_notes_1) \
              leaves out part_uuid",
             "table widget_parts: widget_parts_label (index widget_parts_label) leaves out \
