@@ -99,6 +99,10 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 
 ## Usage
 
+The [operator manual](docs/manual/README.md) takes an operator from an empty host to a running
+setup of each constellation, PHP and Rust compared on the way; the runbooks below are its
+sources for each procedure.
+
 The program `imedge` runs the node as the service `imedge`, configured by one TOML file,
 `/etc/imedge/node.toml`. On a new host the operator writes that file with a new UUID,
 `imedge init --output /etc/imedge/node.toml`. Where the configuration of a PHP node is present,
