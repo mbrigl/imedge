@@ -46,7 +46,9 @@ skimmed. The design revision drops what prevented nothing
   MIT-licensed (the maintainer, 2026-11-29), so what rests on them keeps their copyright notice and
   licence text through [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md), to which each such
   `NOTICE.md` points. Nothing may rest on a repository whose licence `docs/reference/README.md`
-  does not record.
+  does not record. A claim of how the PHP hub or node behaves, on which a test, a
+  comparison, or a runbook rests, cites the file and line at the analysed commit it was read
+  from. Reviews of tickets 20, 21, 22, and 24 of the hub found such a claim false.
 - **Third-party data keeps its licence beside it** — a file copied under another licence that
   permits it, such as Datadog's BSD-licensed walks, stands in its own directory beside that
   licence's text and a notice of its origin, commit, and changes, while a GPL-licensed walk, such
@@ -60,7 +62,28 @@ skimmed. The design revision drops what prevented nothing
   unbounded queues and reads that `clippy.toml` names outside a test; a use bounded by other
   means carries an `#[allow]` whose reason names the bound. A module whose sum or count decides
   such a bound denies clippy's `arithmetic_side_effects` outside a test, so its arithmetic is
-  checked or saturating, or carries an `#[allow]` whose reason says why it cannot overflow.
+  checked or saturating, or carries an `#[allow]` whose reason says why it cannot overflow. The
+  bound covers cost too: the work per input grows at most linearly with it, and a test at the
+  bound measures that. A bound on what a link sends holds against the link's timeouts at the
+  slowest peer it serves. Reviews of the hub plan sent back a quadratic cost three times (tickets
+  10 and 20) and a bound that broke a link's timer four times (ticket 09).
+- **A tenant's rows are filtered inside the store** — a read or a write bound to a tenant is
+  filtered and checked inside the store's read or transaction, never after it. Reviews of tickets
+  13 and 24 of the hub found lists that read the rows of every tenant and filtered or paged them
+  afterwards.
+- **A tenant test holds the default tenant and a gone owner** — a test of a read or a write bound
+  to a tenant holds a row of another tenant, a row of the default tenant (none), and a row whose
+  owner was deleted meanwhile. Reviews of tickets 04, 06, 07, 08, 10, 13, 15, and 17 of the hub
+  each found a tenant case missed, mostly at those edges.
+- **A command of several steps says what each failure leaves** — a command or an exchange whose
+  steps have side effects, such as a switch, a migration, or a renewal, lists each step's failure
+  and what the operator or the peer does next, before its code. A refusal after a side effect
+  undoes it or names it. Reviews found these one round at a time in tickets 22 and 27 of the hub,
+  and ticket 02 left a lock file that only root owned.
+- **A fake keeps the rules the criterion rests on** — a fake peer or store in a test of a
+  criterion enforces the rules of the real one that the criterion rests on, and a fixture holds
+  the real case. In the hub plan the fake hub of ticket 27 renewed any certificate, and the fake
+  store and static RRD files of ticket 21 never reached the real path.
 - **Absence is no answer** — a timeout or a failed report counts as no answer, and a cut walk
   or a failed SNMP context as a partial one; neither counts as an empty answer. A partial answer
   is no whole answer: a target's answer is whole only where every part of it is (`Answer` of

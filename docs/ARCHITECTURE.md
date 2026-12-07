@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-11-28, due after 50 changes. The revision that took the count
+> **Last design revision:** 2026-12-07, due after 50 changes. The revision that took the count
 > moves the date; the number is this project's to set; a sensor counts the changes outside
 > `docs/` since the commit that set the date and says when the next is due
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
@@ -20,22 +20,25 @@ The code is the Cargo workspace under `crates/`: the edge node of step 1, which 
 TCP, and ICMP targets its PHP hub hands it, keeps their measurements in RRD files and their
 inventory records in a state store, joins the PHP mesh as a PHP edge node does, serves Icinga Web 2
 through the compat RPC, and takes over a PHP edge node in place (`imedge migrate-php`). The hub of
-step 2 is the program `imedge-hub`, so far a process that reads a configuration of the role hub,
-opens its central database in SQLite, opens or creates its CA, serves its admin socket, the hub
-link, and, where configured, the REST interface under `/api/v1`, reports ready, and stops; its
-commands copy the central database and its tokens, issue node certificates from its CA, show the
-overview of the certificates, and manage tenants, API tokens, the shared lifecycles and
-environments, and the tenant of a node over the admin socket. The PHP
+step 2 is the program `imedge-hub`. It keeps the central inventory, targets, credentials, and
+tenants in SQLite, or, built with the MySQL mode, in the PHP hub's database. It registers its Rust
+edge nodes over the hub link, writes their change streams and traps, and hands each its
+assignment. It serves REST under `/api/v1` in SQLite mode, and the compat RPC on the local socket
+in MySQL mode. In SQLite mode it also stores Icinga performance data in RRD files, exports it to
+ClickHouse where configured, and forwards traps to the Icinga API. Its CA issues, enrolls, and
+renews node certificates. Its commands copy its database and tokens, manage tenants, tokens, and
+node certificates over the admin socket, import a PHP hub's database, compare the PHP hub with the
+Rust hub in shadow operation, and switch the hub. The PHP
 node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
 [ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
-[`plan/rust-migration/`](plan/rust-migration/spec.md), and for the hub the plan under
-[`plan/hub/`](plan/hub/spec.md).
+[`plan/rust-migration/`](plan/rust-migration/spec.md). The hub's plan closed with the design
+revision of 2026-12-07 (`docs/plan/hub/spec.md` in the history).
 
 Outside the system, once built: monitored devices (SNMP and further protocols), PHP nodes of the
-same mesh during the mixed operation, the central MySQL database, rrdcached and rrdtool, Icinga 2,
-Icinga Web 2, and further clients of the REST interface.
+same mesh during the mixed operation, the central MySQL database, rrdcached and rrdtool, Icinga 2
+and its API, Icinga Web 2, ClickHouse, and further clients of the REST interface, such as Grafana.
 
 ## Building blocks
 

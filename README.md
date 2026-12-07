@@ -451,7 +451,7 @@ Web 2 writes the configuration into its database alone. The Rust hub in shadow o
 - in SQLite mode, reads with `[icinga] spool_directory` a copy of the performance data spool,
   never the PHP hub's, and writes its own RRD files below `/var/lib/imedge-hub`. A hub in MySQL
   mode has no Icinga ingest
-  ([backlog](docs/backlog/mysql-mode-without-icinga-ingest-traps-and-backup.md)).
+  ([ticket](docs/plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
 
 **Set up.** As root on the hub host, after `packaging/install.sh --hub`:
 
@@ -649,10 +649,10 @@ The node continues its change stream at the position the PHP hub stored, or in S
 import took, and offers the Rust hub the traps it kept while it followed the PHP hub; each carries
 its stable identifier. In SQLite mode, add `[icinga.api]` to `hub.toml`, since the import takes no
 Icinga API, and restart the hub; a hub in MySQL mode forwards no trap to Icinga
-([backlog](docs/backlog/mysql-mode-without-icinga-ingest-traps-and-backup.md)).
+([ticket](docs/plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
 
 **Icinga performance data in MySQL mode.** A hub in MySQL mode reads no spool of Icinga 2's
-performance data (same backlog): from the switch on, nothing writes the RRD files of the PHP hub's
+performance data (same ticket): from the switch on, nothing writes the RRD files of the PHP hub's
 metric store of Icinga performance data, whose graphs in Icinga Web 2 stop at the switch, and the
 spool directory of Icinga 2's perfdata writer grows by every check result. Where those graphs
 matter, switch in SQLite mode, whose hub writes them; an all-in-one node cannot (see below).
@@ -749,7 +749,7 @@ An all-in-one node switches in MySQL mode alone, since `imedge-hub migrate-php` 
 MySQL mode and the edge part leaves the metric store of Icinga performance data out: its graphs of
 Icinga performance data stop at the switch, and the remedy of a switch in SQLite mode does not
 apply, until a hub in MySQL mode reads the spool
-([backlog](docs/backlog/mysql-mode-without-icinga-ingest-traps-and-backup.md)).
+([ticket](docs/plan/revision-2026-12-07/08-the-specification-plans-the-end-of-the-mysql-mode.md)).
 
 The rollback stops the edge part first: `imedge-rollback-php --start true`, which stops and
 disables it and installs the PHP node's packages again without starting the PHP node; then

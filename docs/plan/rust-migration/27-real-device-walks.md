@@ -34,7 +34,7 @@ devices differ.
 
 - Warning: the hub plan supersedes ARC-php-hub-rows-in-adapter by `ARC-php-schema-in-shared-crate`
   and DAT-metrics-stay-local-sensor-excepted by `DAT-metrics-local-sensor-value-travels`
-  ([`docs/plan/hub/spec.md`](../hub/spec.md), *ADR impact*, decisions 5 and 7). When those
+  (`docs/plan/hub/spec.md`, *ADR impact*, decisions 5 and 7). When those
   supersessions land on `main`, every `Verifies:` marker and citation of the old ADRs moves to the
   new ones. A test of this ticket that cites either old ADR moves with them: the branch rebases
   and cites the new ADR before it lands.
