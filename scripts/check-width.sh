@@ -2,10 +2,11 @@
 #
 # Check that the comments of the code and the lines of the workflows end by column 100.
 #
-# The rule stands in docs/CONVENTIONS.md, "Comments and workflows wrap at 100 columns". rustfmt
-# holds the code of Rust to its width but wraps no comment on stable Rust, and the rule
-# docs/prose-width of scripts/check-docs.sh holds Markdown prose; before this check, reviewers
-# measured the rest by hand. Each finding names the file and the line and ends in its key:
+# The rule stands here alone, as this check decides it (NUC-documents-are-fixed §6): comments and
+# workflows end by column 100, so that a diff shows the sentence that changed (the maintainer,
+# 2026-12-07). rustfmt holds the code of Rust to its width but wraps no comment on stable Rust,
+# and the rule docs/prose-width of scripts/check-docs.sh holds Markdown prose; before this check,
+# reviewers measured the rest by hand. Each finding names the file and the line and ends in its key:
 #
 #   width/rust      a line of a .rs file whose first characters but blanks are '//': a comment,
 #                   a doc comment '///', or an inner doc comment '//!'
@@ -176,7 +177,7 @@ if ((${#files[@]})); then
     ((COLUMNS_OF > 100)) || continue
     body "$key" "$text"
     [[ "$BODY" == *[[:blank:]]* ]] || continue
-    add_error "$rel:$ln: $COLUMNS_OF columns — wrap it at 100 (docs/CONVENTIONS.md); only a line that cannot break may pass [width/$key:wide]"
+    add_error "$rel:$ln: $COLUMNS_OF columns — wrap it at 100 (scripts/check-width.sh); only a line that cannot break may pass [width/$key:wide]"
   done < <(cd "$ROOT" && read_lines "${files[@]}")
 fi
 

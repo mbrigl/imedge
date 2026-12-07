@@ -7,7 +7,7 @@
 #
 #   exclude | <path> | <why>   a git pathspec glob of files the check does not read
 #
-# The rule stands in docs/CONVENTIONS.md, "Comments and workflows wrap at 100 columns".
+# The rule stands in the header of scripts/check-width.sh.
 
 # A copy of async-snmp with the change of OPS-async-snmp-patched-locally: its comments are
 # upstream's, and the ADR allows it to differ from the published package only in that change.

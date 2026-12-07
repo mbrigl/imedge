@@ -23,11 +23,6 @@ skimmed. The design revision drops what prevented nothing
   checks is held to the same cases. A case expects a key, a rule identifier and a reason word that
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
-- **Comments and workflows wrap at 100 columns** — a comment or doc comment of a `.rs` file, a
-  comment or docstring of a `.py` file, and every line of a workflow under `.github/workflows/`
-  end by column 100, but a line that cannot break, such as a URL alone or a string a test
-  compares, so that a diff shows the sentence that changed. `scripts/check-width.sh` holds it on
-  every path but those its table names as not the project's own (the maintainer, 2026-12-07).
 - **PHP-hub work in commits of its own** — a change to `crates/imedge-adapter-php-hub/`,
   `crates/imedge-php-schema/`, or `crates/imedge-adapter-php-mysql/`, or to their test data, stands
   in commits apart from generic changes, with the crate's scope, such as `adapter-php-hub`, so that
