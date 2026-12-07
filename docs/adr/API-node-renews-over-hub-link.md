@@ -1,6 +1,6 @@
 # API-node-renews-over-hub-link: An edge node asks the hub over its hub link to renew its certificate
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-06
 - **Deciders:** Project maintainer
 - **Applies to:** the renewal of a node certificate over the hub link, the message kinds RenewCertificate and CertificateRenewed and the kinds of the Welcome of `imedge-link`, `renew.rs` of `imedge-adapter-hub-link`, the renewal in `imedge-adapter-node-link`, `Renewal` in `enrollment.rs` of `imedge-app`, and `renewal.rs` of `imedge-node`
