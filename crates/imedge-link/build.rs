@@ -2,7 +2,7 @@
 //! Rust code with `prost-build`, so that no build calls `protoc` (OPS-hub-link-crates-chosen §2).
 //! It also writes the compiled descriptor set without source information, which the crate embeds
 //! as `DESCRIPTOR_SET` for the contract test. The request of an enrollment gets no derived
-//! `Debug`, so that no log shows its secret (SEC-enrollment-on-hub-link-port §8).
+//! `Debug`, so that no log shows its secret (SEC-enrollment-tokens-by-hub-command §8).
 
 use std::path::PathBuf;
 

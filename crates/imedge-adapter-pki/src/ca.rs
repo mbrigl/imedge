@@ -89,7 +89,7 @@ impl Window {
     }
 
     /// When two thirds of the window have passed, the point of a renewal
-    /// (SEC-enrollment-on-hub-link-port §9).
+    /// (SEC-enrollment-tokens-by-hub-command §9).
     pub fn renewal_at(&self) -> SystemTime {
         let length = self
             .not_after
@@ -328,7 +328,7 @@ pub struct Requested {
 }
 
 /// The node the request `request_pem` names and the digest of its key, without an issue
-/// (SEC-enrollment-on-hub-link-port §6): the checks of [`CertificateAuthority::issue_within`].
+/// (SEC-enrollment-tokens-by-hub-command §6): the checks of [`CertificateAuthority::issue_within`].
 ///
 /// # Errors
 /// As [`CertificateAuthority::issue_within`] refuses a request.

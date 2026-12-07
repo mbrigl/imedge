@@ -1,4 +1,4 @@
-//! The enrollment on the hub link's port (SEC-enrollment-on-hub-link-port §1, §2, §7, §8): a
+//! The enrollment on the hub link's port (SEC-enrollment-tokens-by-hub-command §1, §2, §7, §8): a
 //! connection whose client hello names `imedge-enroll/1` runs a TLS handshake that requests no
 //! client certificate, carries one request of the package `imedge.enroll.v1`, receives one
 //! response, and ends.
@@ -437,7 +437,7 @@ mod tests {
 
     // Ten refused requests of one source within a minute refuse it for the rest of that minute,
     // and no other source; the window then counts anew.
-    // Verifies: SEC-enrollment-on-hub-link-port
+    // Verifies: SEC-enrollment-tokens-by-hub-command
     #[test]
     fn ten_refusals_within_a_minute_refuse_the_source_for_the_rest_of_it() {
         let mut refusals = Refusals::default();
@@ -459,7 +459,7 @@ mod tests {
 
     // The dropped connections are logged once per minute at most, each line with how many were
     // dropped since the last one.
-    // Verifies: SEC-enrollment-on-hub-link-port
+    // Verifies: SEC-enrollment-tokens-by-hub-command
     #[test]
     fn the_drops_are_logged_once_a_minute_with_their_count() {
         let mut drops = Drops::default();

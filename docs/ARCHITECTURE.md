@@ -665,7 +665,7 @@ golden path and the test pattern an agent copies from are named here.
   `HubCertificates` of `imedge_app::certificates`, whose `overview` lists each registered node and
   the certificates of the mesh without UUID or roles until the CA issues one for their node.
   `enroll.rs` holds the TLS of the enrollment
-  ([SEC-enrollment-on-hub-link-port](adr/SEC-enrollment-on-hub-link-port.md)):
+  ([SEC-enrollment-tokens-by-hub-command](adr/SEC-enrollment-tokens-by-hub-command.md)):
   `enrollment_server`, TLS 1.3 without a client certificate, presenting the hub's own certificate
   followed by the CA certificate; and `enrollment_client` with `PinnedCa`, which takes as the
   trust anchor the certificate of the hub's chain whose SHA-256 digest is the token's
@@ -1292,7 +1292,7 @@ golden path and the test pattern an agent copies from are named here.
   `certificates` answers the overview of the certificates.
   `enrollment-issue`, `enrollments`, and `enrollment-revoke` manage the one-time tokens of the
   enrollment
-  ([SEC-enrollment-on-hub-link-port §3](adr/SEC-enrollment-on-hub-link-port.md)) in the
+  ([SEC-enrollment-tokens-by-hub-command §3](adr/SEC-enrollment-tokens-by-hub-command.md)) in the
   same token file, as lines `enroll`: the id, the tenant, the roles, the node or none, the SHA-256
   hash of the 32 random bytes of the secret, the expiry, 24 hours by default and 7 days at most, and
   once used the digest of the key, the node, and the certificate issued, so that the node that

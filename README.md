@@ -304,7 +304,7 @@ node keeps them meanwhile within its bounds.
 
 A node takes its certificate of the Rust hub's CA with a one-time token, without copying a key
 or a certificate by hand
-([SEC-enrollment-on-hub-link-port](docs/adr/SEC-enrollment-on-hub-link-port.md)). On the
+([SEC-enrollment-tokens-by-hub-command](docs/adr/SEC-enrollment-tokens-by-hub-command.md)). On the
 hub, which must listen with `[hub-link] listen`, the operator issues a token for the node's tenant
 (its UUID or `default`) and roles, bound to the node's UUID where the hub knows the node already
 and for every edge node of the PHP mesh, which the hub may not know yet

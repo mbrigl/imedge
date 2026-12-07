@@ -1,5 +1,5 @@
 //! The node's side of the renewal of its certificate of the hub's CA over its hub link
-//! (SEC-enrollment-on-hub-link-port §9, API-node-renews-over-hub-link).
+//! (SEC-enrollment-tokens-by-hub-command §9, API-node-renews-over-hub-link).
 //!
 //! Once two thirds of the certificate's validity have passed, and where the hub's welcome names the
 //! message kind of the renewal, the node asks the composition for a request of a new key with its

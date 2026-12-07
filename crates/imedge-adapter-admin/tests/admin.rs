@@ -618,11 +618,11 @@ fn ca_sign_refuses_an_unknown_role_and_a_request_that_is_no_base64() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-on-hub-link-port §3: `enrollment-issue` answers the text of a one-time token
+// SEC-enrollment-tokens-by-hub-command §3: `enrollment-issue` answers the text of a one-time token
 // with its id, its secret, and the fingerprint of the hub's CA, once; it refuses no role, an
 // unknown role, and a lifetime beyond 7 days; `enrollments` lists the token without its secret;
 // `enrollment-revoke` revokes it once.
-// Verifies: SEC-enrollment-on-hub-link-port
+// Verifies: SEC-enrollment-tokens-by-hub-command
 #[test]
 fn the_command_issues_lists_and_revokes_an_enrollment_token() {
     use imedge_adapter_admin::request;

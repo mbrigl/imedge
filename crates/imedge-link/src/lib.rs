@@ -3,7 +3,7 @@
 //! sealing key of a hello. The crate performs no I/O. The adapter `imedge-adapter-hub-link`
 //! speaks it for an edge node, and `imedge-adapter-node-link` for the hub. The module [`enroll`]
 //! holds the enrollment of a node at the hub's CA on the hub link's port
-//! (SEC-enrollment-on-hub-link-port).
+//! (SEC-enrollment-tokens-by-hub-command).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod enroll;
@@ -81,7 +81,7 @@ pub enum Required {
 /// message: the control role for an assignment, which sends credentials, and for a call whose
 /// operation changes a metric store or the node's discovery jobs, or has the node poll a target;
 /// the peer role for every other kind, the renewal of a node's certificate among them
-/// (API-hub-node-protocol §9, SEC-enrollment-on-hub-link-port §9).
+/// (API-hub-node-protocol §9, SEC-enrollment-tokens-by-hub-command §9).
 pub fn required_role(message: &v1::frame::Message) -> Required {
     use v1::call::Operation;
     use v1::frame::Message;
@@ -466,7 +466,7 @@ mod tests {
     // Each message kind declares its role: what sends a credential or changes a metric store or
     // the node's jobs requires the control role, every other kind the peer role, the renewal of a
     // node's certificate among them.
-    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles, SEC-enrollment-on-hub-link-port
+    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles, SEC-enrollment-tokens-by-hub-command
     #[test]
     fn each_message_kind_declares_the_role_it_requires() {
         use v1::call::Operation;

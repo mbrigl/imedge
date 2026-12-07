@@ -7,11 +7,11 @@
 //! calls of the REST interface to the nodes and their health.
 //! The hub link knows no transition mode (§2): a certificate without the node UUID fails.
 //!
-//! The same listener serves the enrollment of new nodes (SEC-enrollment-on-hub-link-port): under
-//! the ALPN protocol `imedge-enroll/1` it presents the hub's certificate and the CA certificate
-//! and requests no client certificate; the enrollment checks the one-time tokens of the token
-//! file and has the hub's CA issue the certificate. Over the hub link, a linked node renews its
-//! certificate of the hub's CA with the roles of its current one (§9).
+//! The same listener serves the enrollment of new nodes (SEC-enrollment-tokens-by-hub-command):
+//! under the ALPN protocol `imedge-enroll/1` it presents the hub's certificate and the CA
+//! certificate and requests no client certificate; the enrollment checks the one-time tokens of the
+//! token file and has the hub's CA issue the certificate. Over the hub link, a linked node renews
+//! its certificate of the hub's CA with the roles of its current one (§9).
 
 use std::sync::Arc;
 

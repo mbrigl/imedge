@@ -386,8 +386,8 @@ impl Around {
 }
 
 /// How often the hub deletes the rows of the enrollment tokens past their keeping, 7 days after
-/// they expired (SEC-enrollment-on-hub-link-port §4), so that a hub that reads no token for weeks
-/// keeps none longer.
+/// they expired (SEC-enrollment-tokens-by-hub-command §4), so that a hub that reads no token for
+/// weeks keeps none longer.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 
 /// The thread that deletes the rows of the enrollment tokens past their keeping at once and then

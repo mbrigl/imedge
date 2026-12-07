@@ -1,12 +1,13 @@
 # A token without a node UUID enrolls a UUID that only the PHP hub knows
 
-**Observed.** [SEC-enrollment-on-hub-link-port §6](../adr/SEC-enrollment-on-hub-link-port.md)
-refuses a token without a node UUID for a UUID the hub already registered, so that a token cannot
-take over a known node. The use case asks `InventoryRepository::node_tenant`, which in SQLite mode
-reads the hub's own `nodes` table. That table holds the hub itself and the nodes that linked to
-the Rust hub or enrolled at it. It holds none of the PHP hub's nodes until ticket 20 imports
-them. In SQLite mode before that import, a token issued without `--node` thus enrolls the UUID of
-an edge node of the PHP mesh that never linked to the Rust hub.
+**Observed.**
+[SEC-enrollment-tokens-by-hub-command §6](../adr/SEC-enrollment-tokens-by-hub-command.md) refuses a
+token without a node UUID for a UUID the hub already registered, so that a token cannot take over a
+known node. The use case asks `InventoryRepository::node_tenant`, which in SQLite mode reads the
+hub's own `nodes` table. That table holds the hub itself and the nodes that linked to the Rust hub
+or enrolled at it. It holds none of the PHP hub's nodes until ticket 20 imports them. In SQLite mode
+before that import, a token issued without `--node` thus enrolls the UUID of an edge node of the PHP
+mesh that never linked to the Rust hub.
 
 The impact: the holder of such a generic token obtains a certificate of the hub's CA with that
 node's UUID, and the Rust hub accepts it on its hub link as that node. This is the takeover of a

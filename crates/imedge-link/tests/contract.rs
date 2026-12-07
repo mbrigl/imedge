@@ -1347,8 +1347,8 @@ fn golden_enroll_v1() -> Vec<(&'static str, Vec<u8>)> {
 
 // The golden frames of the enrollment decode and encode back unchanged, the released schema of
 // its package is kept, and a frame over 64 KiB is refused once its length arrives
-// (SEC-enrollment-on-hub-link-port §2).
-// Verifies: SEC-enrollment-on-hub-link-port, API-hub-node-protocol
+// (SEC-enrollment-tokens-by-hub-command §2).
+// Verifies: SEC-enrollment-tokens-by-hub-command, API-hub-node-protocol
 #[test]
 fn the_enrollment_keeps_its_golden_frames_its_schema_and_its_frame_bound() {
     use imedge_link::enroll::v1::{EnrollRequest, EnrollResponse};

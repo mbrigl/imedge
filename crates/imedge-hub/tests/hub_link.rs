@@ -112,7 +112,7 @@ async fn an_untrusted_certificate_no_alpn_or_a_certificate_without_uuid_register
 
     // Since ticket 15 of the hub, the listener chooses its TLS configuration by the ALPN protocol
     // of the client hello and refuses a hello without one before the handshake
-    // (SEC-enrollment-on-hub-link-port §1), where it used to refuse after it.
+    // (SEC-enrollment-tokens-by-hub-command §1), where it used to refuse after it.
     let trusted = hub.ca.issue(&Holder::node(EDGE, &[Role::Peer]));
     let client = tls(&trusted, &[&hub.ca]).client;
     let tcp = TcpStream::connect(&hub.address).await.unwrap();

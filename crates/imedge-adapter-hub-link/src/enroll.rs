@@ -1,5 +1,5 @@
-//! The node's side of the enrollment on the hub link's port (SEC-enrollment-on-hub-link-port §1,
-//! §2, §5): the node connects to the hub's address under the ALPN protocol `imedge-enroll/1`,
+//! The node's side of the enrollment on the hub link's port (SEC-enrollment-tokens-by-hub-command
+//! §1, §2, §5): the node connects to the hub's address under the ALPN protocol `imedge-enroll/1`,
 //! without a client certificate, sends one request with its token and its certificate signing
 //! request, and reads the response. The TLS client configuration, whose verifier pins the hub's
 //! CA by the token's fingerprint, comes from the composition, which also checks what the hub

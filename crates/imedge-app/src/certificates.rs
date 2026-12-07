@@ -60,7 +60,7 @@ pub trait HubCertificates: Send + Sync {
     fn issue(&self, request_pem: &str, roles: Roles) -> Result<String, String>;
 
     /// The node that the request `request_pem` names and the SHA-256 digest of its public key,
-    /// once its signature verifies, without an issue (SEC-enrollment-on-hub-link-port §6).
+    /// once its signature verifies, without an issue (SEC-enrollment-tokens-by-hub-command §6).
     ///
     /// # Errors
     /// When the request cannot be read, does not verify, or names no node or two.
@@ -70,7 +70,7 @@ pub trait HubCertificates: Send + Sync {
     fn ca_certificate(&self) -> String;
 
     /// The SHA-256 digest of the CA certificate in DER, the fingerprint an enrollment token
-    /// carries (SEC-enrollment-on-hub-link-port §3).
+    /// carries (SEC-enrollment-tokens-by-hub-command §3).
     fn ca_digest(&self) -> [u8; 32];
 
     /// Where the certificate `certificate_der`, in DER, stands among those the CA recorded for

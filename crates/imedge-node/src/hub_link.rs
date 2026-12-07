@@ -7,9 +7,10 @@
 //! node's health (§9, §10). The link stands beside the peer links of the PHP mesh and shares
 //! nothing with them: neither their CAs nor their transition mode (§2, §12).
 //!
-//! The node renews its certificate of the hub's CA over the link (SEC-enrollment-on-hub-link-port
-//! §9) and keeps the renewed one in the files of `[hub-link]` (module `renewal`). At its start it
-//! first takes up a pending key that a renewal stopped between its last two writes left.
+//! The node renews its certificate of the hub's CA over the link
+//! (SEC-enrollment-tokens-by-hub-command §9) and keeps the renewed one in the files of `[hub-link]`
+//! (module `renewal`). At its start it first takes up a pending key that a renewal stopped between
+//! its last two writes left.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

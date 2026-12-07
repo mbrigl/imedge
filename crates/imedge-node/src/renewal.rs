@@ -1,5 +1,5 @@
 //! The node's certificate of the hub's CA, renewed over its hub link
-//! (SEC-enrollment-on-hub-link-port §5, §9): the composition's part of the renewal of the
+//! (SEC-enrollment-tokens-by-hub-command §5, §9): the composition's part of the renewal of the
 //! hub-link adapter, over the files of `[hub-link]`.
 //!
 //! Once two thirds of the certificate's validity have passed, the node makes a new ECDSA P-256 key
@@ -266,7 +266,7 @@ mod tests {
     // holds the renewed certificate's key at its next start and takes it up; a pending key of
     // another certificate, such as one of a renewal that stopped before the certificate, stays
     // where it is.
-    // Verifies: SEC-enrollment-on-hub-link-port, API-node-renews-over-hub-link
+    // Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
     #[test]
     fn a_pending_key_of_the_certificate_is_taken_up_and_another_left() {
         let dir = std::env::temp_dir().join(format!("imedge-pending-{}", std::process::id()));
