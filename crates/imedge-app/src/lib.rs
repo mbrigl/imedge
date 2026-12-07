@@ -7,6 +7,7 @@ pub mod calls;
 pub mod certificates;
 pub mod clock;
 mod collect;
+pub mod compare;
 pub mod discovery;
 pub mod distribution;
 pub mod enrollment;

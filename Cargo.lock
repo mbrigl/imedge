@@ -1365,6 +1365,8 @@ name = "imedge-app"
 version = "0.1.0"
 dependencies = [
  "imedge-domain",
+ "serde",
+ "serde_json",
  "thiserror",
  "uuid",
 ]

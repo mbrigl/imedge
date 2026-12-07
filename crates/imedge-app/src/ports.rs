@@ -700,6 +700,65 @@ pub enum NodeRegistered {
     NameHeldBy(Uuid),
 }
 
+/// The translation of inventory records into the rows of the PHP hub's central schema, which the
+/// comparison of the shadow operation ([`crate::compare`]) holds two hubs' records by. The
+/// translation itself stays in its own crate (ARC-php-schema-in-shared-crate §2, §8); an adapter
+/// that may use it implements this port.
+pub trait CentralSchema {
+    /// The record `record` of the target `target`, written by the node `node`, as the PHP hub's
+    /// row would hold it, with the target of that row; none for a record the schema holds not.
+    fn held(
+        &self,
+        node: Uuid,
+        target: Uuid,
+        record: &InventoryRecord,
+    ) -> Option<(Uuid, InventoryRecord)>;
+
+    /// The row of the central schema the record `record` of the target `target` stands for, its
+    /// node left out, since the central schema keeps none; none for a record the schema holds
+    /// not.
+    fn row(&self, target: Uuid, record: &InventoryRecord) -> Option<CentralRow>;
+}
+
+/// A row of the PHP hub's central schema, each value as text: bytes in hexadecimal, a flag as `y`
+/// or `n`, NULL as none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CentralRow {
+    pub table: String,
+    /// The values of the key columns, joined by `/`.
+    pub key: String,
+    pub columns: std::collections::BTreeMap<String, Option<String>>,
+}
+
+/// The RRD files of one metric store, read by the comparison of the shadow operation
+/// ([`crate::compare`]). An adapter runs rrdtool for it (ARC-composition-roots-only-wire §9).
+pub trait RrdFiles {
+    /// Has the store's rrdcached write the values it holds of the file `path`, so that a read
+    /// after it sees them; nothing where the reader speaks to no rrdcached.
+    ///
+    /// # Errors
+    /// When the rrdcached cannot be asked, or refuses; the error says why.
+    fn flush(&self, path: &Path) -> io::Result<()>;
+
+    /// The time of the last update of the file `path` on disk, in seconds since the epoch.
+    ///
+    /// # Errors
+    /// When the file cannot be read; the error says why.
+    fn last_update(&self, path: &Path) -> io::Result<u64>;
+
+    /// The averages of the file `path` on disk from `start` to `end`, in seconds since the epoch,
+    /// ending with the row that holds `end`.
+    ///
+    /// # Errors
+    /// When the file cannot be read; the error says why.
+    fn series(
+        &self,
+        path: &Path,
+        start: u64,
+        end: u64,
+    ) -> io::Result<imedge_domain::series::Series>;
+}
+
 fn unsupported(what: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,

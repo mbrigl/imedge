@@ -280,6 +280,15 @@ golden path and the test pattern an agent copies from are named here.
   subscribed, and whose `compare` tells them alike where others write the store without telling
   the hub; and, on the edge node, `apply`, which hands a received assignment to
   `KnownTargets`, the use case of the targets that the PHP-hub adapter feeds as well.
+  `compare.rs` is the comparison of the shadow operation that `imedge-hub compare` runs: it holds
+  the PHP hub's store against the Rust hub's through the ports `InventoryRepository` and
+  `ConfigurationSource` of each side, by the rows of the PHP hub's central schema that the port
+  `CentralSchema` translates the records into, and the RRD files of each hub's own metric store
+  of Icinga performance data through the port `RrdFiles` of each side, which it has flush the
+  Rust hub's files before it reads them and never the PHP hub's. It reads both sides again while a
+  node's positions differ, settles each node's rows on the last read at which they agreed, and
+  reports the differences of G-4, the known differences, and the configuration drift
+  (`Report`, with its Markdown).
   `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
   request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
   It asks only an address that is one of the node's targets, with that target's own credential,
@@ -416,6 +425,10 @@ golden path and the test pattern an agent copies from are named here.
   the instance. `rrdtool.rs` runs rrdtool once per command for graphs, exports, and summaries,
   with the command's words, split as rrdtool's pipe mode splits a line, as its arguments, in the
   data directory with the configured locale and time zone, and only the verbs a call allows.
+  `files.rs` holds `RrdFileReader`, the port `RrdFiles` of the hub's comparison of the shadow
+  operation: it runs `rrdtool last` and `rrdtool fetch` on a file in the C locale, and
+  `rrdtool flushcached` through the rrdcached of its socket, where it is given one; the reader of
+  the PHP hub's files has none, so that it never has the PHP hub's rrdcached write them.
   `confined` refuses a `graph` or `graphv` whose file is not `-` and any word that names a daemon,
   so a command writes no file and reaches only the store's own rrdcached; it judges the words
   rrdtool runs. Once the composition
@@ -1194,6 +1207,8 @@ golden path and the test pattern an agent copies from are named here.
   [ARC-php-schema-in-shared-crate §6, §7](adr/ARC-php-schema-in-shared-crate.md)), behind the
   ports `InventoryRepository` and `ConfigurationSource`, on `sqlx` with its pure-Rust MySQL client
   over the Unix socket or TCP, the latter with TLS that verifies the server but to the loopback.
+  `SchemaRows` of `central_rows.rs` implements the port `CentralSchema` of the comparison of the
+  shadow operation by the translation of `imedge-php-schema`, each value as text.
   `MysqlInventory::open` reads the version of the schema, refuses any other and a database
   without the schema, and never migrates it. It then takes the PHP hub's single instance lock in
   `lock.rs`: under the named lock `imedge-hub.instances` of the server it refuses while a record of
@@ -1471,36 +1486,39 @@ golden path and the test pattern an agent copies from are named here.
   import through the repository ports;
   `imedge-hub compare <file>`, in the build with the feature `mysql` alone, compares in shadow
   operation the PHP hub's database that `[store.mysql]` of the file names with the hub's own
-  store (`compare.rs`): it opens both read-only beside the running hubs, the PHP hub's through
+  store (`compare.rs` reads the configuration, wires the adapters, and writes the report; the
+  comparison is the use case `compare.rs` of `imedge-app`): it opens both read-only beside the
+  running hubs, the PHP hub's through
   `MysqlReader` of the MySQL adapter, which takes no lock and reads on one consistent snapshot of
   a read-only transaction at REPEATABLE READ, which it sets itself, and a SQLite store through
   `SqliteInventory::open_read_only`, read again until its positions stand still across the read,
   at most five times before the run fails, so that each side's positions belong to its rows. It
   holds them entity by entity through the inventory repository port, `every_nodes_records` where the
   store keeps no node of a record (MySQL mode), else `inventory_records` node by node (the SQLite
-  store), translated by `imedge-php-schema` into the rows of the PHP hub's tables
-  (`Translation::held`), exactly, without the tolerance of the series. While a node's two positions
-  differ, it reads both sides again, a `MysqlReader` on a new snapshot (`renew`), for up to
-  `--catch-up`, and takes that node's rows, those of the targets either hub assigns it and, in
-  SQLite mode, of the devices of the records the store keeps as the node's, from the last read at
-  which they agreed; in MySQL mode, whose central schema keeps no record's node, no rows are
-  attributed that way. A node still behind then is a difference. It leaves out the hubs' own rows
-  and the files of each hub's own metric store of Icinga performance data, the PHP hub's named by
-  the required `--php-store`, since the database does not tell it from a node's; with `--rrd` a
-  `--php-store` other than the `uuid` of that directory's `.icinga-metrics/metric-store.json` fails
-  the run, and without it a wrong one is not detected and hides the rows of that store's files on
-  both sides. It reports each difference by target, table, and column, a node's positions in both,
-  the rows the import leaves out by its own rule (`MysqlReader::left_out`, the import's placement)
-  as known differences, and the targets, discovery candidates, and credentials one hub holds
-  otherwise apart, as configuration drift, a secret shown as `(secret)` alone. `--node` names the
-  nodes compared and fails on one neither hub knows. With `--rrd`, the PHP hub's metric store, it
-  also holds that store's RRD files of Icinga performance data against the hub's own over `--period`
-  within a tolerance, by `rrdtool fetch` and `imedge_domain::series`: the PHP hub's files on disk,
-  never through its rrdcached, the hub's own flushed through its rrdcached first, each pair up to
-  the end of the period less `--settle-window`, which must exceed the PHP hub's rrdcached's `-w`
-  plus `-z` plus the longest check interval; a pair of which one file stopped updating before that
-  window is a difference. Each run writes a Markdown and a JSON report of its own into `reports/` of
-  the state directory and fails on a difference of G-4, not on drift or a known difference.
+  store), translated by `imedge-php-schema` into the rows of the PHP hub's tables through the port
+  `CentralSchema` (`SchemaRows` of the MySQL adapter), exactly, without the tolerance of the series.
+  While a node's two positions differ, it reads both sides again, a `MysqlReader` on a new snapshot
+  (`renew`), for up to `--catch-up`, and takes that node's rows, those of the targets either hub
+  assigns it and, in SQLite mode, of the devices of the records the store keeps as the node's, from
+  the last read at which they agreed; in MySQL mode, whose central schema keeps no record's node, no
+  rows are attributed that way. A node still behind then is a difference. It leaves out the hubs'
+  own rows and the files of each hub's own metric store of Icinga performance data, the PHP hub's
+  named by the required `--php-store`, since the database does not tell it from a node's; with
+  `--rrd` a `--php-store` other than the `uuid` of that directory's
+  `.icinga-metrics/metric-store.json` fails the run, and without it a wrong one is not detected and
+  hides the rows of that store's files on both sides. It reports each difference by target, table,
+  and column, a node's positions in both, the rows the import leaves out by its own rule
+  (`MysqlReader::left_out`, the import's placement) as known differences, and the targets, discovery
+  candidates, and credentials one hub holds otherwise apart, as configuration drift, a secret shown
+  as `(secret)` alone. `--node` names the nodes compared and fails on one neither hub knows. With
+  `--rrd`, the PHP hub's metric store, it also holds that store's RRD files of Icinga performance
+  data against the hub's own over `--period` within a tolerance, by `rrdtool fetch` through
+  `RrdFileReader` of the RRD adapter and `imedge_domain::series`: the PHP hub's files on disk, never
+  through its rrdcached, the hub's own flushed through its rrdcached first, each pair up to the end
+  of the period less `--settle-window`, which must exceed the PHP hub's rrdcached's `-w` plus `-z`
+  plus the longest check interval; a pair of which one file stopped updating before that window is a
+  difference. Each run writes a Markdown and a JSON report of its own into `reports/` of the state
+  directory and fails on a difference of G-4, not on drift or a known difference.
   `tests/compare.rs` runs it on two hubs fed the same change stream, in MySQL mode on a copy and
   in SQLite mode on an import, and on planted differences of rows and series; `tests/shadow.rs`
   holds that a hub in shadow operation reads a copy of the spool and writes its own RRD files

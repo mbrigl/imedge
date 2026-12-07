@@ -14,6 +14,9 @@
 //! that does not keep a commit durable, since the hub acknowledges a position to an edge node
 //! once its batch commits (API-hub-node-protocol §7).
 //!
+//! It translates the records of both hubs into the rows of the central schema for the comparison
+//! of the shadow operation (`SchemaRows`, the port `CentralSchema`).
+//!
 //! It reads the configuration of each edge node from the tables Icinga Web 2 writes
 //! (`configuration`): its targets, discovery candidates, and the credentials they name, with
 //! their tenants, for the distribution of the application crate to select from.
@@ -27,6 +30,7 @@
 //! of instances with its refresh, its stop, and the removal of stopped and stale records
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod central_rows;
 mod configuration;
 pub mod import;
 mod lock;
@@ -35,6 +39,7 @@ mod streams;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use central_rows::SchemaRows;
 pub use lock::{
     ANSWERED_WITHIN, OnLost, Process, REFRESH_EVERY, Recorded, STALE_AFTER_MS, recorded,
 };
