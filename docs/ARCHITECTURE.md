@@ -225,142 +225,135 @@ golden path and the test pattern an agent copies from are named here.
   (`pin_variants`), polls the health scenario on every target, and reads its SNMP contexts from its
   `snmp_context` records; `ScenarioChoice::PhpNode` plans every target on `generic` alone.
   The change streams over the hub link
-  ([API-hub-node-protocol §7](adr/API-hub-node-protocol.md)) have three modules.
-  `hub_link.rs` registers a node by its hello. `hub_stream.rs` is the edge node's side:
-  `read_changes` answers a hub's read, which records the hub's acknowledgement in the state
-  store, or says that the stream keeps the entries above its horizon alone; `Retention` trims
-  what the followed hub and the PHP hub's floor no longer need once it is 72 hours old, and only
-  while a hub the node does not follow reads the stream. `ingest.rs` is the hub's side, the same
-  for every store: `Ingest`, the one writer, takes what the links received into batches through
-  `InventoryRepository::write_streams`. It drops an entry at or below the node's position, stops
-  a node's stream at an entry whose record does not match its checksum
-  (`InventoryRecord::checksum` of the domain), and answers each link with the node's position once
-  the batch is durable; a link looks every 12 seconds (`STOPPED_LOOK_EVERY`) whether an operator
-  cleared a stopped stream's error.
-  `resources.rs` is the management port of the hub's resources, which the REST interface calls
-  alone ([API-versioned-rest-management §1](adr/API-versioned-rest-management.md)): the port
-  `ResourceRepository`, the objects of the central inventory by kind as fields of values, each
-  with its owner (a tenant, the default tenant, shared, or no one), with `write`, which runs a
-  write's checks and its write in one transaction of the store's writer; the port
-  `TokenAuthority`, which answers for a presented token its tenant and role; and the port
-  `DistributionPoint`, which receives each committed write of a type that the configuration
-  source reads (`CONFIGURATION_READS`).
-  `calls.rs` holds the calls of the hub to its edge nodes in the words of the domain
-  ([API-hub-node-protocol §9, §10](adr/API-hub-node-protocol.md),
-  [API-hub-calls-edge-nodes](adr/API-hub-calls-edge-nodes.md)): `Origin`, the hub itself, the
-  local socket, or a token with its tenant and identifier; `Call`, an operation of the node's
-  management port: series and graphs of a metric store, the state and the summaries of a file,
-  its flush, forget, and delete, the discovery jobs and the drop of one, a walk of a target, the
-  run and the poll of a scenario on it, and the list of the node's SNMP scenarios (`scenarios`);
-  `Answer` and `CallError`; the node's `HealthReport` and the hub's `NodeHealth`. The port
-  `NodeCalls` is the hub's way to its nodes, which the adapter of the hub link implements;
-  `WithHealth` lays the health of each node over the objects of `ResourceRepository` as fields of
-  the node. `Answering` is the node's side: it holds a token's call to the node's tenant at the
-  calling hub, which that hub's assignment names, refuses a call that changes the node from a hub
-  it does not follow, refuses a read past the bounds of its answer (`Call::bounded`, with
-  `SeriesRequest::bounded` and `GraphRequest::bounded` of `management.rs`: no name twice, at most
-  `SERIES_VALUES_AT_MOST` values of a series, `GRAPH_DATA_SOURCES_AT_MOST` data sources of a
-  graph or of summaries, `WALK_AT_MOST` bindings of a walk, `TRIGGER_DELAY_AT_MOST` seconds before
-  a poll), and runs the call on the metric stores, on `Discovery`, and, where `with_snmp` hands it
-  the node's `SnmpManagement`, on the targets the node polls, each named by its UUID and asked
-  with its own credential. A page of a walk ends before its bindings take
-  `BINDINGS_BYTES_AT_MOST` by `binding_bytes` and says the walk goes on; the run of a scenario
-  answers at most `SCENARIO_AT_MOST` bindings and `BINDINGS_BYTES_AT_MOST` of them, or is refused;
-  a node holds at most `TRIGGERED_AT_MOST` polls before they run. A walk and the run of a scenario
-  change nothing, so a hub the node does not follow may ask them too. A binding travels as the
-  parts of `value_parts`.
-  `distribution.rs` is the distribution of configuration to the edge nodes
-  ([API-hub-node-protocol §8](adr/API-hub-node-protocol.md)): the port `ConfigurationSource`,
-  which reads for one node its tenant, its targets with what their lifecycles enable and their
-  health, its discovery candidates, and the credentials they name with their secrets; `select`,
-  which keeps the targets whose lifecycle enables monitoring or discovery, ordered by address,
-  and the credentials they and the candidates use, and withholds, with the reason, a target or a
-  candidate whose tenant or whose credential's tenant is not the node's; `Distribution`, the hub's
-  `DistributionPoint`, which logs each change by kind and identifier and tells the links that
-  subscribed, and whose `compare` tells them alike where others write the store without telling
-  the hub; and, on the edge node, `apply`, which hands a received assignment to
-  `KnownTargets`, the use case of the targets that the PHP-hub adapter feeds as well.
-  `compare.rs` is the comparison of the shadow operation that `imedge-hub compare` runs: it holds
-  the PHP hub's store against the Rust hub's through the ports `InventoryRepository` and
-  `ConfigurationSource` of each side, by the rows of the PHP hub's central schema that the port
-  `CentralSchema` translates the records into, and the RRD files of each hub's own metric store
-  of Icinga performance data through the port `RrdFiles` of each side, which it has flush the
-  Rust hub's files before it reads them and never the PHP hub's. It reads both sides again while a
-  node's positions differ, settles each node's rows on the last read at which they agreed, and
-  reports the differences of G-4, the known differences, and the configuration drift
-  (`Report`, with its Markdown).
-  `switch.rs` is the switch of the PHP hub to the hub that `imedge-hub switch` runs: the order of
-  its steps, the undo of each, and its refusals, with the list of what each failure leaves before
-  its code. It takes the services of the host through the port `ServiceControl` (`ServiceAction`:
-  the stop, start, enabling, and disabling of the PHP hub, the hub, and the socket unit, the
-  tmpfiles, and the owner of the metric store), the PHP hub's table of instances and listeners
-  through `PhpHubWatch`, and the hub's files through `SwitchFiles`; its tests run it on fakes of
-  these that fail at each step in turn.
-  `snmp_management.rs` is the management port of the SNMP targets: their health, a scenario's
-  request run once on a target, a page of a walk of a target's subtree, and a triggered scenario.
-  It asks only an address that is one of the node's targets, with that target's own credential,
-  so that no caller has a stored credential sent elsewhere, and refuses a walk, a scenario, or a
-  triggered scenario of an address outside the allowed networks before any request
-  (`SnmpManagementError::NotAllowed`). `snmp_targets.rs` holds
-  `SnmpTargets`, the schedule of the targets a node is handed over an `SnmpPort`: it plans them,
-  runs their scenarios on a schedule it starts anew only where what it polls changes, keeping each
-  scenario's event state (`EventStates`), polls a triggered scenario besides it with the target's
-  quirks and contexts, runs a callback of the composition root whenever the targets change, and
-  stops the port as it stops. `discovery.rs` holds the discovery jobs over the port `DiscoveryPort`:
-  a sweep of the addresses of a seed at the PHP node's pace (`PHP_PACING`), its candidates by
-  address and as a stream of its last 1,000 positions in the form of Redis stream IDs, in memory. A
-  sweep asks only the addresses of the seed inside the allowed networks. Before a job starts, the
-  node looks at up to `LOOKED_AHEAD_AT_MOST` (256, a /24) addresses outside them for one inside or
-  for the end of the seed: a seed that ends there with none, or has a line that is no address before
-  the first, is refused (`DiscoveryError::NotAllowed`, `DiscoveryError::Seed`); one whose allowed
-  part lies further on starts. The look runs only where the node has room for the job. Its sweep is
-  handed each address outside as one it skips (`SweepAddress` `Ok(None)`), so a stopped sweep ends
-  between any two addresses. A seed yields at most `ADDRESSES_PER_JOB_AT_MOST` (2^24, a /8, some 56
-  minutes at the PHP node's pace) addresses, asked and skipped; the next fails the sweep with
-  its reason, so no seed keeps a sweep going for ever. These three checks are every path by which
-  the node sends a stored credential to an address, so the PHP hub's methods, the compat RPC, and
-  the schedule all pass them. A credential hides its secrets from Debug and hands them out only
-  through `Secret::expose`; `in_context` names an SNMP context by the profile's rule or the
-  SNMPv3 context name. `snmp::raw_values` turns an answer into the raw values a scenario's
-  mapping reads. `peer.rs` holds what a peer link knows of its peer
-  ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate roles,
-  the `CertificateNames` of a node certificate, an `IdentityPolicy` that turns those into a
+  ([API-hub-link-drops-deleted-nodes §7](adr/API-hub-link-drops-deleted-nodes.md)) have three
+  modules. `hub_link.rs` registers a node by its hello. `hub_stream.rs` is the edge node's side:
+  `read_changes` answers a hub's read, which records the hub's acknowledgement in the state store,
+  or says that the stream keeps the entries above its horizon alone; `Retention` trims what the
+  followed hub and the PHP hub's floor no longer need once it is 72 hours old, and only while a hub
+  the node does not follow reads the stream. `ingest.rs` is the hub's side, the same for every
+  store: `Ingest`, the one writer, takes what the links received into batches through
+  `InventoryRepository::write_streams`. It drops an entry at or below the node's position, stops a
+  node's stream at an entry whose record does not match its checksum (`InventoryRecord::checksum` of
+  the domain), and answers each link with the node's position once the batch is durable; a link
+  looks every 12 seconds (`STOPPED_LOOK_EVERY`) whether an operator cleared a stopped stream's
+  error. `resources.rs` is the management port of the hub's resources, which the REST interface
+  calls alone ([API-versioned-rest-management §1](adr/API-versioned-rest-management.md)): the port
+  `ResourceRepository`, the objects of the central inventory by kind as fields of values, each with
+  its owner (a tenant, the default tenant, shared, or no one), with `write`, which runs a write's
+  checks and its write in one transaction of the store's writer; the port `TokenAuthority`, which
+  answers for a presented token its tenant and role; and the port `DistributionPoint`, which
+  receives each committed write of a type that the configuration source reads
+  (`CONFIGURATION_READS`). `calls.rs` holds the calls of the hub to its edge nodes in the words of
+  the domain ([API-hub-link-drops-deleted-nodes §9, §10](adr/API-hub-link-drops-deleted-nodes.md),
+  [API-hub-calls-edge-nodes](adr/API-hub-calls-edge-nodes.md)): `Origin`, the hub itself, the local
+  socket, or a token with its tenant and identifier; `Call`, an operation of the node's management
+  port: series and graphs of a metric store, the state and the summaries of a file, its flush,
+  forget, and delete, the discovery jobs and the drop of one, a walk of a target, the run and the
+  poll of a scenario on it, and the list of the node's SNMP scenarios (`scenarios`); `Answer` and
+  `CallError`; the node's `HealthReport` and the hub's `NodeHealth`. The port `NodeCalls` is the
+  hub's way to its nodes, which the adapter of the hub link implements; `WithHealth` lays the health
+  of each node over the objects of `ResourceRepository` as fields of the node. `Answering` is the
+  node's side: it holds a token's call to the node's tenant at the calling hub, which that hub's
+  assignment names, refuses a call that changes the node from a hub it does not follow, refuses a
+  read past the bounds of its answer (`Call::bounded`, with `SeriesRequest::bounded` and
+  `GraphRequest::bounded` of `management.rs`: no name twice, at most `SERIES_VALUES_AT_MOST` values
+  of a series, `GRAPH_DATA_SOURCES_AT_MOST` data sources of a graph or of summaries, `WALK_AT_MOST`
+  bindings of a walk, `TRIGGER_DELAY_AT_MOST` seconds before a poll), and runs the call on the
+  metric stores, on `Discovery`, and, where `with_snmp` hands it the node's `SnmpManagement`, on the
+  targets the node polls, each named by its UUID and asked with its own credential. A page of a walk
+  ends before its bindings take `BINDINGS_BYTES_AT_MOST` by `binding_bytes` and says the walk goes
+  on; the run of a scenario answers at most `SCENARIO_AT_MOST` bindings and `BINDINGS_BYTES_AT_MOST`
+  of them, or is refused; a node holds at most `TRIGGERED_AT_MOST` polls before they run. A walk and
+  the run of a scenario change nothing, so a hub the node does not follow may ask them too. A
+  binding travels as the parts of `value_parts`. `distribution.rs` is the distribution of
+  configuration to the edge nodes
+  ([API-hub-link-drops-deleted-nodes §8](adr/API-hub-link-drops-deleted-nodes.md)): the port
+  `ConfigurationSource`, which reads for one node its tenant, its targets with what their lifecycles
+  enable and their health, its discovery candidates, and the credentials they name with their
+  secrets; `select`, which keeps the targets whose lifecycle enables monitoring or discovery,
+  ordered by address, and the credentials they and the candidates use, and withholds, with the
+  reason, a target or a candidate whose tenant or whose credential's tenant is not the node's;
+  `Distribution`, the hub's `DistributionPoint`, which logs each change by kind and identifier and
+  tells the links that subscribed, and whose `compare` tells them alike where others write the store
+  without telling the hub; and, on the edge node, `apply`, which hands a received assignment to
+  `KnownTargets`, the use case of the targets that the PHP-hub adapter feeds as well. `compare.rs`
+  is the comparison of the shadow operation that `imedge-hub compare` runs: it holds the PHP hub's
+  store against the Rust hub's through the ports `InventoryRepository` and `ConfigurationSource` of
+  each side, by the rows of the PHP hub's central schema that the port `CentralSchema` translates
+  the records into, and the RRD files of each hub's own metric store of Icinga performance data
+  through the port `RrdFiles` of each side, which it has flush the Rust hub's files before it reads
+  them and never the PHP hub's. It reads both sides again while a node's positions differ, settles
+  each node's rows on the last read at which they agreed, and reports the differences of G-4, the
+  known differences, and the configuration drift (`Report`, with its Markdown). `switch.rs` is the
+  switch of the PHP hub to the hub that `imedge-hub switch` runs: the order of its steps, the undo
+  of each, and its refusals, with the list of what each failure leaves before its code. It takes the
+  services of the host through the port `ServiceControl` (`ServiceAction`: the stop, start,
+  enabling, and disabling of the PHP hub, the hub, and the socket unit, the tmpfiles, and the owner
+  of the metric store), the PHP hub's table of instances and listeners through `PhpHubWatch`, and
+  the hub's files through `SwitchFiles`; its tests run it on fakes of these that fail at each step
+  in turn. `snmp_management.rs` is the management port of the SNMP targets: their health, a
+  scenario's request run once on a target, a page of a walk of a target's subtree, and a triggered
+  scenario. It asks only an address that is one of the node's targets, with that target's own
+  credential, so that no caller has a stored credential sent elsewhere, and refuses a walk, a
+  scenario, or a triggered scenario of an address outside the allowed networks before any request
+  (`SnmpManagementError::NotAllowed`). `snmp_targets.rs` holds `SnmpTargets`, the schedule of the
+  targets a node is handed over an `SnmpPort`: it plans them, runs their scenarios on a schedule it
+  starts anew only where what it polls changes, keeping each scenario's event state (`EventStates`),
+  polls a triggered scenario besides it with the target's quirks and contexts, runs a callback of
+  the composition root whenever the targets change, and stops the port as it stops. `discovery.rs`
+  holds the discovery jobs over the port `DiscoveryPort`: a sweep of the addresses of a seed at the
+  PHP node's pace (`PHP_PACING`), its candidates by address and as a stream of its last 1,000
+  positions in the form of Redis stream IDs, in memory. A sweep asks only the addresses of the seed
+  inside the allowed networks. Before a job starts, the node looks at up to `LOOKED_AHEAD_AT_MOST`
+  (256, a /24) addresses outside them for one inside or for the end of the seed: a seed that ends
+  there with none, or has a line that is no address before the first, is refused
+  (`DiscoveryError::NotAllowed`, `DiscoveryError::Seed`); one whose allowed part lies further on
+  starts. The look runs only where the node has room for the job. Its sweep is handed each address
+  outside as one it skips (`SweepAddress` `Ok(None)`), so a stopped sweep ends between any two
+  addresses. A seed yields at most `ADDRESSES_PER_JOB_AT_MOST` (2^24, a /8, some 56 minutes at the
+  PHP node's pace) addresses, asked and skipped; the next fails the sweep with its reason, so no
+  seed keeps a sweep going for ever. These three checks are every path by which the node sends a
+  stored credential to an address, so the PHP hub's methods, the compat RPC, and the schedule all
+  pass them. A credential hides its secrets from Debug and hands them out only through
+  `Secret::expose`; `in_context` names an SNMP context by the profile's rule or the SNMPv3 context
+  name. `snmp::raw_values` turns an answer into the raw values a scenario's mapping reads. `peer.rs`
+  holds what a peer link knows of its peer
+  ([SEC-mtls-node-identity-roles](adr/SEC-mtls-node-identity-roles.md)): the certificate roles, the
+  `CertificateNames` of a node certificate, an `IdentityPolicy` that turns those into a
   `PeerIdentity` (`Strict` requires the node UUID as a URI) and says whether it took them by a
-  transition mode, the port `VerifiedPeers`, by which a link knows its peer by the identity the
-  TLS verifier gave it, and `Grants`, the role each RPC namespace requires, checked before a
-  call. A role grants only itself: the admin role does not imply the peer role.
-  `traps.rs` holds the traps of an edge node (G-10). `TrapIntake` judges each trap the receiver
-  decoded: it takes a trap only from the address of a target, an IPv4-mapped address as its IPv4
-  form, and only with that target's credential. That is the community for SNMPv1 and SNMPv2c,
-  compared in constant time, and for SNMPv3 the user, the keys the receiver checked it with, and
-  at least the credential's security level. A target may send 100 traps at once and 20 a second
-  after that. The queue to the state store holds 2,000 traps; a full queue refuses a trap before
-  its target's burst is spent. Each refusal is counted by its reason (`TrapCounts`) and names no
-  secret. `TrapIntake::take` says whether it queued the trap, and an inform it did not queue, like
-  one the intake refuses, stays unacknowledged.
-  `keep_traps` writes at most 500 traps per transaction with a pause of 50 ms between two, so a
-  flood takes the state store's writer at most twenty times a second and the change stream
-  waits at most one such transaction. `NodeManagement::recent_traps` is the management port's
-  listing of the recent traps of a target, newest first, at most 1,000; a node without `[traps]`
-  lists none. The port `TrapStore` keeps, lists, and trims the traps, and offers the trap stream:
-  the traps after a position in the stream's order (`traps_after`) and its horizon, the highest
-  position the age or the bound of all targets dropped (`trap_horizon`); `read_traps` answers a
-  read of the stream with the traps, or with `TrapRead::Gone` where the read lies below the
-  horizon. A trap dropped past the bound of its target leaves the horizon as it is: the hub then
-  misses that trap, as the retention rule says, and no more.
-  `trap_forwarding.rs` is the hub's forwarding of the traps of its edge nodes (ticket 13 of the
-  hub, decision 37 of the maintainer): `TrapForwarding::keep` keeps the traps of one answer of a
-  node's trap stream through the port `HubTrapStore`, once by node and position, and drops one
-  out of the stream's order; `step` sends the event of one trap to the port `TrapEvents` at a
-  time. A trap the receiver took or refused for good moves the delivery on; one it could not be
-  asked about is tried again after a pause of one second, doubled up to 30 seconds, and no trap
-  after it is sent meanwhile. Once every trap of the answer is through, `step` records the
-  answer's last position durably, and only then does the hub read the stream on: the hub holds
-  one answer per node and asks for no position above the last trap the receiver took. A trap
-  whose target the hub knows with another tenant than the node's, or not at all, is neither kept
-  nor sent, and is counted. `skip` moves a node's position to the horizon of a node that dropped
-  traps the hub never read. `text` is the event's output, and `identifier` the trap's identifier
-  `<node UUID>/<ms>-<seq>`.
+  transition mode, the port `VerifiedPeers`, by which a link knows its peer by the identity the TLS
+  verifier gave it, and `Grants`, the role each RPC namespace requires, checked before a call. A
+  role grants only itself: the admin role does not imply the peer role. `traps.rs` holds the traps
+  of an edge node (G-10). `TrapIntake` judges each trap the receiver decoded: it takes a trap only
+  from the address of a target, an IPv4-mapped address as its IPv4 form, and only with that target's
+  credential. That is the community for SNMPv1 and SNMPv2c, compared in constant time, and for
+  SNMPv3 the user, the keys the receiver checked it with, and at least the credential's security
+  level. A target may send 100 traps at once and 20 a second after that. The queue to the state
+  store holds 2,000 traps; a full queue refuses a trap before its target's burst is spent. Each
+  refusal is counted by its reason (`TrapCounts`) and names no secret. `TrapIntake::take` says
+  whether it queued the trap, and an inform it did not queue, like one the intake refuses, stays
+  unacknowledged. `keep_traps` writes at most 500 traps per transaction with a pause of 50 ms
+  between two, so a flood takes the state store's writer at most twenty times a second and the
+  change stream waits at most one such transaction. `NodeManagement::recent_traps` is the management
+  port's listing of the recent traps of a target, newest first, at most 1,000; a node without
+  `[traps]` lists none. The port `TrapStore` keeps, lists, and trims the traps, and offers the trap
+  stream: the traps after a position in the stream's order (`traps_after`) and its horizon, the
+  highest position the age or the bound of all targets dropped (`trap_horizon`); `read_traps`
+  answers a read of the stream with the traps, or with `TrapRead::Gone` where the read lies below
+  the horizon. A trap dropped past the bound of its target leaves the horizon as it is: the hub then
+  misses that trap, as the retention rule says, and no more. `trap_forwarding.rs` is the hub's
+  forwarding of the traps of its edge nodes (ticket 13 of the hub, decision 37 of the maintainer):
+  `TrapForwarding::keep` keeps the traps of one answer of a node's trap stream through the port
+  `HubTrapStore`, once by node and position, and drops one out of the stream's order; `step` sends
+  the event of one trap to the port `TrapEvents` at a time. A trap the receiver took or refused for
+  good moves the delivery on; one it could not be asked about is tried again after a pause of one
+  second, doubled up to 30 seconds, and no trap after it is sent meanwhile. Once every trap of the
+  answer is through, `step` records the answer's last position durably, and only then does the hub
+  read the stream on: the hub holds one answer per node and asks for no position above the last trap
+  the receiver took. A trap whose target the hub knows with another tenant than the node's, or not
+  at all, is neither kept nor sent, and is counted. `skip` moves a node's position to the horizon of
+  a node that dropped traps the hub never read. `text` is the event's output, and `identifier` the
+  trap's identifier `<node UUID>/<ms>-<seq>`.
 - **`imedge-adapter-systemd`** — the first adapter: `ServiceManager` by the notification protocol
   of systemd (`NOTIFY_SOCKET`), `StopRequest` by SIGTERM and SIGINT, `EventSink` by lines to the
   journal. For the hub's switch `SystemdServices` implements `ServiceControl` by `systemctl`,
@@ -600,27 +593,26 @@ golden path and the test pattern an agent copies from are named here.
   ([API-mysql-hub-serves-local-socket §4](adr/API-mysql-hub-serves-local-socket.md)): a request
   whose target is a linked edge node, or a metric store that the node's last report of its health
   names, goes to that node as typed calls of `NodeCalls`, with the local socket as their origin
-  ([API-hub-node-protocol §9](adr/API-hub-node-protocol.md)), and its answer comes back in the PHP
-  node's form; a walk or a scenario names its target by address, which the hub finds in the
-  node's assignment. Where no report names a store, the hub asks each linked node that has not
-  reported yet for its description (`Describe`), all of them at once, and waits at most
+  ([API-hub-link-drops-deleted-nodes §9](adr/API-hub-link-drops-deleted-nodes.md)), and its answer
+  comes back in the PHP node's form; a walk or a scenario names its target by address, which the hub
+  finds in the node's assignment. Where no report names a store, the hub asks each linked node that
+  has not reported yet for its description (`Describe`), all of them at once, and waits at most
   `DESCRIBED_WITHIN` (3 s), so that a wedged node delays a call by that bound alone. A store that
-  two linked nodes hold, as of a cloned machine, is refused with both named and logged, and no
-  call goes to either. Where a node that reported holds the store, the hub asks no node that has
-  not reported yet, so a clone among those is refused only once it reports. A target
-  that gave no answer comes back as the PHP node's timeout, and an address outside the allowed
-  networks with the node's code -32006, which `answer_over` logs as a refusal; both by the kind
-  of the failure (`CallError::NoAnswer`, `CallError::NotAllowed`), not by its text
-  ([API-hub-calls-edge-nodes §1](adr/API-hub-calls-edge-nodes.md)). No JSON-RPC travels over the
-  hub link. The calls `inventory.shipConfig*`
-  start the distribution at once and answer `true`, also where they name a linked node.
-  `node.getDbStream` of an edge node reads the node's change stream backwards over the link
-  (`RemoteChanges`, the call `ChangesBefore`), the changes of the targets the hub named alone,
-  and shows them in the PHP hub's tables through the `NodeView` the composition hands in; every
-  other read of that stream, `node.streamDbChanges` among them, is not answered
+  two linked nodes hold, as of a cloned machine, is refused with both named and logged, and no call
+  goes to either. Where a node that reported holds the store, the hub asks no node that has not
+  reported yet, so a clone among those is refused only once it reports. A target that gave no answer
+  comes back as the PHP node's timeout, and an address outside the allowed networks with the node's
+  code -32006, which `answer_over` logs as a refusal; both by the kind of the failure
+  (`CallError::NoAnswer`, `CallError::NotAllowed`), not by its text
+  ([API-hub-calls-edge-nodes §1](adr/API-hub-calls-edge-nodes.md)). No JSON-RPC travels over the hub
+  link. The calls `inventory.shipConfig*` start the distribution at once and answer `true`, also
+  where they name a linked node. `node.getDbStream` of an edge node reads the node's change stream
+  backwards over the link (`RemoteChanges`, the call `ChangesBefore`), the changes of the targets
+  the hub named alone, and shows them in the PHP hub's tables through the `NodeView` the composition
+  hands in; every other read of that stream, `node.streamDbChanges` among them, is not answered
   ([ARC-php-schema-in-shared-crate §9](adr/ARC-php-schema-in-shared-crate.md)). A target the hub
-  reaches neither way gets `-32004 I am not <target>`, as from the PHP node. `serve_passed`
-  serves a listener that systemd passed and leaves its file in place.
+  reaches neither way gets `-32004 I am not <target>`, as from the PHP node. `serve_passed` serves a
+  listener that systemd passed and leaves its file in place.
 - **`imedge-wire`** — the wire form the peer link and the local socket share: netstring framing
   (`netstring.rs`) and the JSON-RPC 2.0 messages of the PHP nodes with their extra properties,
   `target` among them, and the error codes and error texts both adapters send, each defined
@@ -700,7 +692,7 @@ golden path and the test pattern an agent copies from are named here.
   and `ca::requested` reads the node UUID and the key digest of a request whose signature it
   verifies.
 - **`imedge-link`** — the protocol of the hub link
-  ([API-hub-node-protocol §11](adr/API-hub-node-protocol.md),
+  ([API-hub-link-drops-deleted-nodes §11](adr/API-hub-link-drops-deleted-nodes.md),
   [OPS-hub-link-crates-chosen](adr/OPS-hub-link-crates-chosen.md)): the schema of the package
   `imedge.link.v1` under `proto/`, which `build.rs` compiles with `protox` and hands to
   `prost-build`, so that no build calls `protoc`; the messages of a frame so far, `Hello`,
@@ -968,140 +960,131 @@ golden path and the test pattern an agent copies from are named here.
   health. `[node] followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
   `[mesh.peers]`; without it the node follows the PHP hub while `[mesh.peers]` names one, else the
   Rust hub. `[node] accepted-hub` records the operator's acceptance of the Rust hub the node
-  follows (API-hub-node-protocol §13): `Config::peer_mesh` and `Config::php_hubs` are then empty,
-  so the node opens no peer link and keeps no floor of the PHP hub. `Config::retention` gives the
-  retention of `hub_stream.rs`, which `Following` holds and a thread applies every 10 minutes;
-  the hub link, the PHP-hub adapter's methods, and that thread read it at each use, so that the
-  followed hub changes while the node runs. `hub_command.rs` serves the commands `hub follow` and
-  `hub accept`: each changes one line of `[node]`, checks that the new file loads to the old
+  follows (API-hub-link-drops-deleted-nodes §13): `Config::peer_mesh` and `Config::php_hubs` are
+  then empty, so the node opens no peer link and keeps no floor of the PHP hub. `Config::retention`
+  gives the retention of `hub_stream.rs`, which `Following` holds and a thread applies every 10
+  minutes; the hub link, the PHP-hub adapter's methods, and that thread read it at each use, so that
+  the followed hub changes while the node runs. `hub_command.rs` serves the commands `hub follow`
+  and `hub accept`: each changes one line of `[node]`, checks that the new file loads to the old
   configuration with that setting alone changed, and replaces the file atomically with its owner,
-  group, and mode. Before it names the PHP hub, it compares the node's oldest kept position with
-  the PHP hub's floor, read from the running node or, read-only, from the state store of a
-  stopped one (`imedge_adapter_store::kept_positions`). A running node takes the change through
-  the local methods `node.getHubSettings` and `node.reloadHubSettings` (`HubControl`), which
-  `hubs.rs` serves: it takes the two settings from the file into the configuration it started
-  with, refuses a hub that configuration does not link to, checks the positions once more, ends
-  the link to the PHP hub it starts following, which then sends its targets again, and at the
-  acceptance has the peer links end every link and open none again. The compat RPC answers
-  `node.reloadHubSettings` to root and the node's own user alone, by the peer credentials of the
-  connection, and `node.getHubSettings` to the socket's group; both are recorded as Rust-only
-  additions under `rustOnly` of the contract's `cases/methods.json`. A node whose file names the
-  PHP hub as followed, where an entry above the PHP hub's position is gone, starts anyway and logs
-  an error naming both positions; `node.getHubSettings` shows the gap as `phpHubMisses`.
-  It opens the metric stores under `[metric-stores."<dir>"]`, each
-  named and identified by the settings the import of the PHP store carried; the measurements go
-  to the store the setting `metricStore` of the snmp feature names, or to the only one. `[rrd]`
-  names rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo feature `bench`, which no
-  package carries, lets a configuration hold `[bench]`: SNMP targets with a community in plain text,
-  polled through `SnmpPollCollector` and the SNMP adapter for the benchmark (Q-4 forbids that
-  credential on a node); where it names `credential`, its targets with a UUID go to the node's
-  targets as a hub would hand them, which the contract fixture `rust-node.py` uses. They do not
-  survive a hub that owns the node: its `snmp.setCredentials` and `snmp.setKnownTargets` replace
-  them with the rows its database assigns to the node, so `rust-node.py --mesh` writes those rows
-  first. `snmp_targets.rs` wires the SNMP adapter's port to the application's `SnmpTargets`, which
-  serves the targets an edge node is handed, and its sweep to discovery; when the targets change,
-  the root has the metric stores report the RRD files of a target named anew. `[snmp] php-scenarios`
-  limits the node to the scenarios of `generic`. `[snmp] allowed-networks`, a list of IPv4 and
-  IPv6 prefixes such as `["10.0.0.0/8", "2001:db8::/32"]`, names the networks the node may send a
-  stored credential to (`AllowedNetworks`); a prefix with bits set beyond its length, an
-  IPv4-mapped prefix, or more than 1,024 are refused at load with the reason. Absent, the node
-  sends a credential to any address, as the PHP node does, and an edge node warns once at start;
-  an empty list allows no address. `import-php` and `migrate-php` write no such setting. The
-  allowed networks protect only in part: a node cannot tell who asked a call that its own hub
-  passes on, so any caller the hub admits reaches every address inside them; a check of a call at
-  its origin waits for the protocol of step 2.
-  `[traps]` names the UDP address the node listens on for the traps and informs of its targets
-  (`listen`) and how many traps of each target it keeps (`per-target`, 1,000 by default). Without
-  the section the node listens for none and lists none. The module `traps` of `composition.rs`
-  starts the SNMP adapter's receiver with the engine file beside the state store, on the socket
-  `traps` that systemd passed, else on `listen`, and a writer thread that takes the queue of
-  `TrapIntake` to the state store. A thread trims the traps as the node starts and every 10
-  minutes, with the default bound per target where `[traps]` is missing, so no trap an earlier
-  configuration kept outlives 72 hours. It logs the counts of `TrapCounts` when they changed.
-  The receiver stops first at shutdown, so the writer drains what was acknowledged. Traps stay on
-  the node: no method of the compat RPC lists them, and the change stream holds none, so the PHP
-  hub reads no trap, and the hub link offers no trap stream yet. The unit
-  `packaging/imedge.service` grants no capability, since rrdcached and rrdtool would inherit it.
-  Port 162 comes from the socket unit `packaging/imedge-traps.socket`, which systemd binds and
-  passes to the service by the name `traps`; the installation leaves it disabled, and the
-  operator moves the port by a drop-in of the socket unit
+  group, and mode. Before it names the PHP hub, it compares the node's oldest kept position with the
+  PHP hub's floor, read from the running node or, read-only, from the state store of a stopped one
+  (`imedge_adapter_store::kept_positions`). A running node takes the change through the local
+  methods `node.getHubSettings` and `node.reloadHubSettings` (`HubControl`), which `hubs.rs` serves:
+  it takes the two settings from the file into the configuration it started with, refuses a hub that
+  configuration does not link to, checks the positions once more, ends the link to the PHP hub it
+  starts following, which then sends its targets again, and at the acceptance has the peer links end
+  every link and open none again. The compat RPC answers `node.reloadHubSettings` to root and the
+  node's own user alone, by the peer credentials of the connection, and `node.getHubSettings` to the
+  socket's group; both are recorded as Rust-only additions under `rustOnly` of the contract's
+  `cases/methods.json`. A node whose file names the PHP hub as followed, where an entry above the
+  PHP hub's position is gone, starts anyway and logs an error naming both positions;
+  `node.getHubSettings` shows the gap as `phpHubMisses`. It opens the metric stores under
+  `[metric-stores."<dir>"]`, each named and identified by the settings the import of the PHP store
+  carried; the measurements go to the store the setting `metricStore` of the snmp feature names, or
+  to the only one. `[rrd]` names rrdcached, rrdtool, and rrdtool's locale and time zone. The Cargo
+  feature `bench`, which no package carries, lets a configuration hold `[bench]`: SNMP targets with
+  a community in plain text, polled through `SnmpPollCollector` and the SNMP adapter for the
+  benchmark (Q-4 forbids that credential on a node); where it names `credential`, its targets with a
+  UUID go to the node's targets as a hub would hand them, which the contract fixture `rust-node.py`
+  uses. They do not survive a hub that owns the node: its `snmp.setCredentials` and
+  `snmp.setKnownTargets` replace them with the rows its database assigns to the node, so
+  `rust-node.py --mesh` writes those rows first. `snmp_targets.rs` wires the SNMP adapter's port to
+  the application's `SnmpTargets`, which serves the targets an edge node is handed, and its sweep to
+  discovery; when the targets change, the root has the metric stores report the RRD files of a
+  target named anew. `[snmp] php-scenarios` limits the node to the scenarios of `generic`. `[snmp]
+  allowed-networks`, a list of IPv4 and IPv6 prefixes such as `["10.0.0.0/8", "2001:db8::/32"]`,
+  names the networks the node may send a stored credential to (`AllowedNetworks`); a prefix with
+  bits set beyond its length, an IPv4-mapped prefix, or more than 1,024 are refused at load with the
+  reason. Absent, the node sends a credential to any address, as the PHP node does, and an edge node
+  warns once at start; an empty list allows no address. `import-php` and `migrate-php` write no such
+  setting. The allowed networks protect only in part: a node cannot tell who asked a call that its
+  own hub passes on, so any caller the hub admits reaches every address inside them; a check of a
+  call at its origin waits for the protocol of step 2. `[traps]` names the UDP address the node
+  listens on for the traps and informs of its targets (`listen`) and how many traps of each target
+  it keeps (`per-target`, 1,000 by default). Without the section the node listens for none and lists
+  none. The module `traps` of `composition.rs` starts the SNMP adapter's receiver with the engine
+  file beside the state store, on the socket `traps` that systemd passed, else on `listen`, and a
+  writer thread that takes the queue of `TrapIntake` to the state store. A thread trims the traps as
+  the node starts and every 10 minutes, with the default bound per target where `[traps]` is
+  missing, so no trap an earlier configuration kept outlives 72 hours. It logs the counts of
+  `TrapCounts` when they changed. The receiver stops first at shutdown, so the writer drains what
+  was acknowledged. Traps stay on the node: no method of the compat RPC lists them, and the change
+  stream holds none, so the PHP hub reads no trap, and the hub link offers no trap stream yet. The
+  unit `packaging/imedge.service` grants no capability, since rrdcached and rrdtool would inherit
+  it. Port 162 comes from the socket unit `packaging/imedge-traps.socket`, which systemd binds and
+  passes to the service by the name `traps`; the installation leaves it disabled, and the operator
+  moves the port by a drop-in of the socket unit
   ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). While it
   listens, a trap starts the service again, so the node stops only with the socket unit first.
   `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
-  CAs, the PHP hub's CA among them
-  (`transition-ca`, or the only trusted CA; several CAs without it, or one outside them, are refused
-  at load while the transition mode is on), the node's certificate and key under
-  `/var/lib/imedge/pki/` by default, the transition mode, on by default through step 1 and holding
-  for the hub's CA alone (`link_tls`), the PKI adapter's `server_name` for the links the node
-  opens, and in `[mesh.peers]` the node UUID each address of
-  `node.connections` must present; a connection without one is refused at load, and peers with the
-  transition mode off draw a warning there. A peer UUID under two addresses, or the node's own, is
-  refused at load, and the configured peers, the node's own hubs, are reserved from the start, as
-  `Methods` hold them. Unlike a PHP
+  CAs, the PHP hub's CA among them (`transition-ca`, or the only trusted CA; several CAs without it,
+  or one outside them, are refused at load while the transition mode is on), the node's certificate
+  and key under `/var/lib/imedge/pki/` by default, the transition mode, on by default through step 1
+  and holding for the hub's CA alone (`link_tls`), the PKI adapter's `server_name` for the links the
+  node opens, and in `[mesh.peers]` the node UUID each address of `node.connections` must present; a
+  connection without one is refused at load, and peers with the transition mode off draw a warning
+  there. A peer UUID under two addresses, or the node's own, is refused at load, and the configured
+  peers, the node's own hubs, are reserved from the start, as `Methods` hold them. Unlike a PHP
   node, the node never reaches a peer of `[mesh.peers]` through another peer: while the direct link
-  is down, its calls for that peer fail as for an unreachable target. The same module
-  serves the certificate commands the command line keeps from the PHP node: `csr`, which makes the
-  key where it has none, `certificate`, which stores a certificate of this node alone, and `trust`,
-  which refuses a second CA while the transition mode is on and `transition-ca` is not set, and
-  prints the SHA-256 fingerprint of each CA it adds. `enrollment.rs` serves the command `enroll`,
-  in any build: it reads the token from standard input and enrolls at the address `--address` or
-  `[hub-link]` names, trusting the CA of the token's fingerprint and the hub of the token's UUID
-  alone, which `[hub-link]` must name where it exists. It refuses files of `[hub-link]` that are
-  those of `[mesh]`, which stay untouched. Before it sends the request, it keeps its new key as
+  is down, its calls for that peer fail as for an unreachable target. The same module serves the
+  certificate commands the command line keeps from the PHP node: `csr`, which makes the key where it
+  has none, `certificate`, which stores a certificate of this node alone, and `trust`, which refuses
+  a second CA while the transition mode is on and `transition-ca` is not set, and prints the SHA-256
+  fingerprint of each CA it adds. `enrollment.rs` serves the command `enroll`, in any build: it
+  reads the token from standard input and enrolls at the address `--address` or `[hub-link]` names,
+  trusting the CA of the token's fingerprint and the hub of the token's UUID alone, which
+  `[hub-link]` must name where it exists. It refuses files of `[hub-link]` that are those of
+  `[mesh]`, which stay untouched. Before it sends the request, it keeps its new key as
   `<key>.pending` (0600) beside the key of `[hub-link]`, or of `--pki`, and a later run sends that
-  key again, so that a run whose answer was lost ends with the same certificate. It checks that
-  the certificate carries the node's UUID and new key and that that CA issued it, and writes the
-  CA certificate and the certificate, each synced and renamed. Where the configuration has no
-  `[hub-link]`, it then adds the section with the hub's UUID, and keeps the file as it was where
-  it does not load. It renames the pending key into the key's place last, so a rerun finishes a
-  run stopped at any point. It opens each directory from `/` with no link followed and reads,
-  writes, and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory
-  swapped for a link meanwhile leads no write elsewhere. Run as root, it gives the pending key,
-  before it sends the request, and then the certificates to the service user `imedge`, through
-  each file it opened, with the directories of the key and the certificate where it made them,
-  so that the renewal replaces them as that user; before it writes anything, it refuses a
-  directory on the way that user cannot enter, and such a directory that exists where that user
-  cannot write to it (`ServiceUser::may`, as the migration refuses a store).
-  `renewal.rs` is the composition's `Renewing` of the renewal over the hub link, over the files
-  of `[hub-link]`: it makes the new key and writes it as the pending key before its first
-  request, asks with that key until a renewal keeps a certificate of it, also after a restart,
-  keeps a renewed certificate only where the CA of `[hub-link]` issued it for
-  the node's UUID, the new key, and the current roles, valid now within the CA's `CLOCK_SKEW` and
-  outlasting the current one, and writes the certificate and the key in the enrollment's
-  order. `hub_link.rs` first takes up a pending key
-  that holds the certificate's key where the key does not (`finish_pending`), as a renewal
-  stopped between its last two writes leaves it. The
-  command `rpc`, as the PHP node's, calls a method of the running node, or through it of another
-  node, over the local socket, or over one `--socket` names without reading the configuration.
-  The composition root builds the node's `NodeInfo` once and hands it
-  to the compat RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries
-  its access class (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone;
-  `PeerRole`, over a link to every peer of the peer role; or `OwnHubs`, over a link to the peers
-  of `[mesh.peers]` alone. The compat RPC declares the classes of its methods in their tables
-  (`CompatRpc::classes`), the PHP-hub adapter those of its own (`link::classes`), and the
-  composition root keeps no list. `serve_compat` wraps the compat RPC's handlers of the methods
-  that are not `Local`, over `node`, `metrics`, `rrd`, `metricStore`, and `snmp`, as namespaces of
-  the mesh under the peer role, the role the PHP hub holds. Its methods of the class `OwnHubs`,
-  which change a metric store or the node's SNMP state, answer only the peers of `[mesh.peers]`;
-  so do the hub's `snmp.setCredentials` and `snmp.setKnownTargets`, which the PHP-hub adapter
-  serves by name beside the namespace `snmp` (`Mesh::serve_snmp_targets`). Of the hub's
-  credentials it takes each row it can use and answers `true`; it logs each other row by its
-  credential's UUID and the reason, and polls no target that names it, so that the hub goes on to
-  send the targets. Of the hub's targets it logs each outside the allowed networks once, with the
-  method and the link. The structural test `crates/imedge-node/tests/access_classes.rs` fails on a
-  method the adapters answer without a class, and on a method whose class differs from its frozen
-  table.
-  It has the mesh answer for each metric store, so that Icinga Web 2 beside the PHP hub reaches the
-  node and its graphs through the hub. It opens the state store at `[node] state` and hands its
-  change stream to the PHP-hub adapter and to the compat RPC, which shows it through
-  `stream_view::HubEntries`, the PHP-hub adapter's entries; neither adapter knows the other, and a
-  namespace another
-  adapter holds already stops the start. `tests/compat_over_links.rs` holds that with a Rust node
-  in the hub's place.
+  key again, so that a run whose answer was lost ends with the same certificate. It checks that the
+  certificate carries the node's UUID and new key and that that CA issued it, and writes the CA
+  certificate and the certificate, each synced and renamed. Where the configuration has no
+  `[hub-link]`, it then adds the section with the hub's UUID, and keeps the file as it was where it
+  does not load. It renames the pending key into the key's place last, so a rerun finishes a run
+  stopped at any point. It opens each directory from `/` with no link followed and reads, writes,
+  and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory swapped
+  for a link meanwhile leads no write elsewhere. Run as root, it gives the pending key, before it
+  sends the request, and then the certificates to the service user `imedge`, through each file it
+  opened, with the directories of the key and the certificate where it made them, so that the
+  renewal replaces them as that user; before it writes anything, it refuses a directory on the way
+  that user cannot enter, and such a directory that exists where that user cannot write to it
+  (`ServiceUser::may`, as the migration refuses a store). `renewal.rs` is the composition's
+  `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it makes the new key
+  and writes it as the pending key before its first request, asks with that key until a renewal
+  keeps a certificate of it, also after a restart, keeps a renewed certificate only where the CA of
+  `[hub-link]` issued it for the node's UUID, the new key, and the current roles, valid now within
+  the CA's `CLOCK_SKEW` and outlasting the current one, and writes the certificate and the key in
+  the enrollment's order. `hub_link.rs` first takes up a pending key that holds the certificate's
+  key where the key does not (`finish_pending`), as a renewal stopped between its last two writes
+  leaves it. The command `rpc`, as the PHP node's, calls a method of the running node, or through it
+  of another node, over the local socket, or over one `--socket` names without reading the
+  configuration. The composition root builds the node's `NodeInfo` once and hands it to the compat
+  RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries its access class
+  (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone; `PeerRole`, over a
+  link to every peer of the peer role; or `OwnHubs`, over a link to the peers of `[mesh.peers]`
+  alone. The compat RPC declares the classes of its methods in their tables (`CompatRpc::classes`),
+  the PHP-hub adapter those of its own (`link::classes`), and the composition root keeps no list.
+  `serve_compat` wraps the compat RPC's handlers of the methods that are not `Local`, over `node`,
+  `metrics`, `rrd`, `metricStore`, and `snmp`, as namespaces of the mesh under the peer role, the
+  role the PHP hub holds. Its methods of the class `OwnHubs`, which change a metric store or the
+  node's SNMP state, answer only the peers of `[mesh.peers]`; so do the hub's `snmp.setCredentials`
+  and `snmp.setKnownTargets`, which the PHP-hub adapter serves by name beside the namespace `snmp`
+  (`Mesh::serve_snmp_targets`). Of the hub's credentials it takes each row it can use and answers
+  `true`; it logs each other row by its credential's UUID and the reason, and polls no target that
+  names it, so that the hub goes on to send the targets. Of the hub's targets it logs each outside
+  the allowed networks once, with the method and the link. The structural test
+  `crates/imedge-node/tests/access_classes.rs` fails on a method the adapters answer without a
+  class, and on a method whose class differs from its frozen table. It has the mesh answer for each
+  metric store, so that Icinga Web 2 beside the PHP hub reaches the node and its graphs through the
+  hub. It opens the state store at `[node] state` and hands its change stream to the PHP-hub adapter
+  and to the compat RPC, which shows it through `stream_view::HubEntries`, the PHP-hub adapter's
+  entries; neither adapter knows the other, and a namespace another adapter holds already stops the
+  start. `tests/compat_over_links.rs` holds that with a Rust node in the hub's place.
   `tests/peer_links.rs` holds the links over TCP among Rust nodes of a CA of tests, the program's
-  own links, and the PHP hub's certificates; `tests/php_hub_peer_link.rs` puts a Rust node into
-  the mesh of the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the
-  aarch64 release build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
+  own links, and the PHP hub's certificates; `tests/php_hub_peer_link.rs` puts a Rust node into the
+  mesh of the hub and edge node of `php-mesh.py`. The program links rustls on `ring`, so the aarch64
+  release build compiles the C code of `ring` with clang (`CC_aarch64_unknown_linux_musl`).
 - **`imedge-adapter-sqlite`** — the central database of the hub in SQLite
   ([DAT-central-store-own-schema](adr/DAT-central-store-own-schema.md)), behind the port
   `InventoryRepository`. `SqliteInventory::open` takes the lock file `inventory.lock` in the state
@@ -1217,7 +1200,7 @@ golden path and the test pattern an agent copies from are named here.
   a test holds.
 - **`imedge-adapter-php-mysql`** — the central database of the hub in MySQL mode: the database of
   the PHP hub, schema `inventory-feature` at version 14 or 15
-  ([DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md),
+  ([DAT-mysql-mode-ends-with-rest](adr/DAT-mysql-mode-ends-with-rest.md),
   [ARC-php-schema-in-shared-crate §6, §7](adr/ARC-php-schema-in-shared-crate.md)), behind the
   ports `InventoryRepository` and `ConfigurationSource`, on `sqlx` with its pure-Rust MySQL client
   over the Unix socket or TCP, the latter with TLS that verifies the server but to the loopback.
@@ -1420,7 +1403,7 @@ golden path and the test pattern an agent copies from are named here.
   its store open. Built with the Cargo feature `mysql`, and with `[store] backend = "mysql"` and
   its `[store.mysql]` section, `mysql.rs` runs the hub in MySQL mode on the PHP hub's database
   through `imedge-adapter-php-mysql` instead
-  ([DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md)): with the admin
+  ([DAT-mysql-mode-ends-with-rest](adr/DAT-mysql-mode-ends-with-rest.md)): with the admin
   socket and the hub link, whose change streams the ingest writes into the PHP hub's tables
   (`tests/mysql_streams.rs` against a MariaDB server of a test), and whose assignments come from
   the database through the adapter's `ConfigurationSource`; since Icinga Web 2 writes the database
@@ -1720,7 +1703,7 @@ golden path and the test pattern an agent copies from are named here.
   `mysql`. A gate on `cargo tree` fails where `imedge-hub` without that feature reaches a MySQL
   client, `imedge-adapter-php-mysql`, or `imedge-php-schema`, and the static release builds the
   hub with the feature too, under `mysql/` of the target directory
-  ([DAT-hub-optionally-on-php-mysql §1, §2](adr/DAT-hub-optionally-on-php-mysql.md)).
+  ([DAT-mysql-mode-ends-with-rest §1, §2](adr/DAT-mysql-mode-ends-with-rest.md)).
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container
@@ -1864,7 +1847,7 @@ golden path and the test pattern an agent copies from are named here.
   of the import of step 2
   ([API-mixed-operation-compatible](adr/API-mixed-operation-compatible.md),
   [DAT-central-store-own-schema](adr/DAT-central-store-own-schema.md),
-  [DAT-hub-optionally-on-php-mysql](adr/DAT-hub-optionally-on-php-mysql.md)). What lasts from it:
+  [DAT-mysql-mode-ends-with-rest](adr/DAT-mysql-mode-ends-with-rest.md)). What lasts from it:
   - The PHP hub writes only the twelve tables and their columns that its section *Change stream
     entries* names: six from the nine scenarios the PHP scheduler runs, the target health, and
     five of RRD files. The PHP-hub adapter translates records into those rows
@@ -1936,9 +1919,9 @@ alone.
 ## Traps sent to Icinga
 
 The hub reads the trap stream of each edge node that follows it (ticket 13 of the hub,
-[API-hub-node-protocol §7](adr/API-hub-node-protocol.md)) and, where `[icinga.api]` is set, sends
-each trap to Icinga 2 as the result of a passive service, by the maintainer's decision 37 of
-2026-12-04:
+[API-hub-link-drops-deleted-nodes §7](adr/API-hub-link-drops-deleted-nodes.md)) and, where
+`[icinga.api]` is set, sends each trap to Icinga 2 as the result of a passive service, by the
+maintainer's decision 37 of 2026-12-04:
 
 - the action `process-check-result` of the API, for the service `SNMP Traps` of the host whose
   name is the trap's target UUID in lower case with hyphens, the name the performance data of

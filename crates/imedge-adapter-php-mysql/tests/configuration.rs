@@ -1,5 +1,5 @@
-//! The configuration source of the MySQL adapter (API-hub-node-protocol §8,
-//! DAT-hub-optionally-on-php-mysql §3), against a MariaDB server of the test whose central schema
+//! The configuration source of the MySQL adapter (API-hub-link-drops-deleted-nodes §8,
+//! DAT-mysql-mode-ends-with-rest §3), against a MariaDB server of the test whose central schema
 //! is built from its description, with the rows Icinga Web 2 writes: each node of two tenants and
 //! of the default tenant receives, through the selection of the application crate, only its own
 //! targets whose lifecycle enables monitoring or discovery, and only the credentials they and its

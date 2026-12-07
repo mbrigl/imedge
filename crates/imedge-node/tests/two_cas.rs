@@ -1,7 +1,7 @@
 //! An edge node in shadow operation holds two certificates: one of the PHP hub's CA for its peer
 //! link to the PHP hub, and one of the Rust hub's CA, with its UUID and roles, for its hub link
-//! (SEC-hub-ca-one-online-key §19, §21, API-hub-node-protocol §2). The edge's commands `csr`,
-//! `certificate`, and `trust` with `--hub-link` give it the second beside the first.
+//! (SEC-hub-ca-one-online-key §19, §21, API-hub-link-drops-deleted-nodes §2). The edge's commands
+//! `csr`, `certificate`, and `trust` with `--hub-link` give it the second beside the first.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 

@@ -4,7 +4,7 @@
 //! as a typed call with the local socket as its origin, and its answer comes back in the PHP
 //! node's form; one that names the hub or its own metric store is the hub's to answer; the calls
 //! that ship the configuration start the distribution; an unknown target is refused as the
-//! contract records (API-mysql-hub-serves-local-socket §4, API-hub-node-protocol §9).
+//! contract records (API-mysql-hub-serves-local-socket §4, API-hub-link-drops-deleted-nodes §9).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::{Read, Write};

@@ -38,7 +38,7 @@
 //! - The crates of the hub link, `imedge-link` and its two adapters, reach neither `imedge-wire`
 //!   nor the PHP-hub adapter, and each adapter is wired by its role's composition crate alone;
 //!   their sources and schema name no table, method, routing message, or peer type of the PHP
-//!   hub, and no position in the form of a Redis stream ID (API-hub-node-protocol §11).
+//!   hub, and no position in the form of a Redis stream ID (API-hub-link-drops-deleted-nodes §11).
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -1175,8 +1175,8 @@ fn a_use_of_the_schema_or_the_mysql_adapter_against_the_adr_is_found() {
     );
 }
 
-/// The crates of the hub link (API-hub-node-protocol §11): the shared crate and the adapter of
-/// each side, each with the composition crate that alone wires it.
+/// The crates of the hub link (API-hub-link-drops-deleted-nodes §11): the shared crate and the
+/// adapter of each side, each with the composition crate that alone wires it.
 const HUB_LINK: [(&str, Option<&str>); 3] = [
     ("imedge-link", None),
     ("imedge-adapter-hub-link", Some("imedge-node")),
@@ -1186,9 +1186,9 @@ const HUB_LINK: [(&str, Option<&str>); 3] = [
 /// The crates of the PHP mesh, which no crate of the hub link may reach.
 const PHP_MESH_CRATES: [&str; 2] = ["imedge-wire", PHP_HUB_ADAPTER];
 
-/// Every dependency of the hub link's crates against API-hub-node-protocol §11: one of them that
-/// reaches a crate of the PHP mesh, directly or through another crate, and an adapter of the hub
-/// link that a crate other than its role's composition crate depends on.
+/// Every dependency of the hub link's crates against API-hub-link-drops-deleted-nodes §11: one of
+/// them that reaches a crate of the PHP mesh, directly or through another crate, and an adapter of
+/// the hub link that a crate other than its role's composition crate depends on.
 fn hub_link_violations(graph: &Graph) -> Vec<String> {
     let mut found = Vec::new();
     for (krate, wired_by) in HUB_LINK {

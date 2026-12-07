@@ -1,9 +1,9 @@
-//! The traps of the edge nodes as the hub's program forwards them (API-hub-node-protocol §7,
-//! ticket 13 of the hub): the hub as a process with its SQLite database, its REST interface, and
-//! `[icinga.api]` naming a test double of the Icinga API, a TLS server of a CA of the test; on the
-//! other side the edge node's adapter with a state store of its own that keeps the traps. The hub
-//! reads each node's trap stream, keeps the traps once, sends each to the double as the result of
-//! the passive service "SNMP Traps" of the target's host, and lists them over REST to the
+//! The traps of the edge nodes as the hub's program forwards them (API-hub-link-drops-deleted-nodes
+//! §7, ticket 13 of the hub): the hub as a process with its SQLite database, its REST interface,
+//! and `[icinga.api]` naming a test double of the Icinga API, a TLS server of a CA of the test; on
+//! the other side the edge node's adapter with a state store of its own that keeps the traps. The
+//! hub reads each node's trap stream, keeps the traps once, sends each to the double as the result
+//! of the passive service "SNMP Traps" of the target's host, and lists them over REST to the
 //! target's tenant.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

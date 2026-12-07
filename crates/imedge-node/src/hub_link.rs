@@ -1,4 +1,4 @@
-//! The node's hub link to the Rust hub (API-hub-node-protocol): the PKI adapter's key,
+//! The node's hub link to the Rust hub (API-hub-link-drops-deleted-nodes): the PKI adapter's key,
 //! certificates, and TLS 1.3, under the strict identity policy alone, joined to the hub-link
 //! adapter, which opens the link and holds it, answers the hub's reads of the change stream of
 //! the state store, and applies the hub's assignments to the targets the node polls while the

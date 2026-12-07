@@ -1,4 +1,4 @@
-//! The configuration source of the distribution over SQLite (API-hub-node-protocol §8,
+//! The configuration source of the distribution over SQLite (API-hub-link-drops-deleted-nodes §8,
 //! DAT-central-store-own-schema): what one edge node may receive, read in one transaction, its
 //! secrets opened with the key of the credentials. The use case of the application crate selects
 //! from it, the same for every store.

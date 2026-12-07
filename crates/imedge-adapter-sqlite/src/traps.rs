@@ -1,6 +1,6 @@
-//! The traps the hub read from the trap streams of its edge nodes (API-hub-node-protocol §7):
-//! each once by its node and its position in that node's trap stream, bound through its target to
-//! the target's tenant (API-versioned-rest-management §14), and the position of each node's trap
+//! The traps the hub read from the trap streams of its edge nodes (API-hub-link-drops-deleted-nodes
+//! §7): each once by its node and its position in that node's trap stream, bound through its target
+//! to the target's tenant (API-versioned-rest-management §14), and the position of each node's trap
 //! stream up to which the hub has kept and forwarded every trap. The store keeps a trap only where
 //! the hub knows its target with the node's tenant, a node or a target without a tenant being of
 //! the default tenant, as the change streams' ingest holds a record to it. A deleted target takes

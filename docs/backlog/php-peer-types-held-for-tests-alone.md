@@ -12,6 +12,6 @@ tests called (lesser 3 of the whole-branch security review of 2026-11-27).
 adapter); ARC-php-schema-in-shared-crate §3; the glossary entry **Peer type**.
 
 **When it is due.** In step 2. The PHP-hub adapter stays whole and leaves an edge node once its hub
-is accepted ([API-hub-node-protocol §13](../adr/API-hub-node-protocol.md)). The removal comes with
-an ADR that supersedes ARC-php-schema-in-shared-crate §3 and with a new wording of the glossary
-entry **Peer type**.
+is accepted ([API-hub-link-drops-deleted-nodes §13](../adr/API-hub-link-drops-deleted-nodes.md)).
+The removal comes with an ADR that supersedes ARC-php-schema-in-shared-crate §3 and with a new
+wording of the glossary entry **Peer type**.

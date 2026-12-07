@@ -1,9 +1,9 @@
 //! The distribution of configuration over the hub link as the hub's program runs it
-//! (API-hub-node-protocol §8, ticket 08 of the hub): the hub as a process with its SQLite database
-//! and REST interface, and on the other side edge nodes of the test, as peers that read the frames
-//! themselves or as the edge node's adapter with the use case of the targets. Each node receives
-//! the targets of its assignment and tenant and the credentials they use, each secret sealed to
-//! it, and receives the assignment again when a write over REST changes it.
+//! (API-hub-link-drops-deleted-nodes §8, ticket 08 of the hub): the hub as a process with its
+//! SQLite database and REST interface, and on the other side edge nodes of the test, as peers that
+//! read the frames themselves or as the edge node's adapter with the use case of the targets. Each
+//! node receives the targets of its assignment and tenant and the credentials they use, each secret
+//! sealed to it, and receives the assignment again when a write over REST changes it.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;

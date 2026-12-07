@@ -1,8 +1,8 @@
-//! The hub's calls to its edge nodes and the health of the nodes (API-hub-node-protocol §9, §10):
-//! [`Links`] holds the links that are up by node, hands each call to the link of its node, and
-//! keeps what the hub knows of each node's health. The link sends the call with its origin and a
-//! deadline, matches the node's answer by its id, and hands it back; a call without an answer by
-//! its deadline fails.
+//! The hub's calls to its edge nodes and the health of the nodes (API-hub-link-drops-deleted-nodes
+//! §9, §10): [`Links`] holds the links that are up by node, hands each call to the link of its
+//! node, and keeps what the hub knows of each node's health. The link sends the call with its
+//! origin and a deadline, matches the node's answer by its id, and hands it back; a call without an
+//! answer by its deadline fails.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

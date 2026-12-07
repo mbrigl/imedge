@@ -1,9 +1,9 @@
-//! The calls of the hub to its edge nodes as the hub's program runs them (API-hub-node-protocol
-//! §9, §10, ticket 09 of the hub): the hub as a process with its SQLite database and REST
-//! interface, and on the other side the edge node's adapter with the use case of its answers over
-//! a metric store on rrdcached and rrdtool and a discovery of the test. A token reads the
-//! measurements and graphs of its tenant's target and the discovery jobs of its node, which stay
-//! on the node, and REST shows the health of the node from the hub link.
+//! The calls of the hub to its edge nodes as the hub's program runs them
+//! (API-hub-link-drops-deleted-nodes §9, §10, ticket 09 of the hub): the hub as a process with its
+//! SQLite database and REST interface, and on the other side the edge node's adapter with the use
+//! case of its answers over a metric store on rrdcached and rrdtool and a discovery of the test. A
+//! token reads the measurements and graphs of its tenant's target and the discovery jobs of its
+//! node, which stay on the node, and REST shows the health of the node from the hub link.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;

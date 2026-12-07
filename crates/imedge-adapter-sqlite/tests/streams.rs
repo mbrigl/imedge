@@ -1,8 +1,8 @@
 //! The change streams of the nodes in the SQLite store (DAT-central-store-own-schema §5, §18,
-//! API-hub-node-protocol §7): each batch writes the entries of several nodes with the position and
-//! error of each, as the PHP hub writes them. A create of a record that exists keeps it, an entry
-//! the store cannot write stops its node's stream alone, the records of RRD files are written only
-//! after the definitions they name, and each record carries the tenant of its target.
+//! API-hub-link-drops-deleted-nodes §7): each batch writes the entries of several nodes with the
+//! position and error of each, as the PHP hub writes them. A create of a record that exists keeps
+//! it, an entry the store cannot write stops its node's stream alone, the records of RRD files are
+//! written only after the definitions they name, and each record carries the tenant of its target.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::{Path, PathBuf};

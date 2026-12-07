@@ -1,5 +1,5 @@
 //! The central inventory of the hub on the MySQL or MariaDB database of the PHP hub
-//! (DAT-hub-optionally-on-php-mysql, ARC-php-schema-in-shared-crate §7): the second
+//! (DAT-mysql-mode-ends-with-rest, ARC-php-schema-in-shared-crate §7): the second
 //! implementation of the inventory repository and the configuration source, which the hub's
 //! composition crate wires under its Cargo feature `mysql` alone.
 //!
@@ -12,7 +12,7 @@
 //! stream position `0-0`. It writes the change streams of the nodes as the PHP hub does
 //! (`streams`), through the translation of `imedge-php-schema`, and refuses to open a server
 //! that does not keep a commit durable, since the hub acknowledges a position to an edge node
-//! once its batch commits (API-hub-node-protocol §7).
+//! once its batch commits (API-hub-link-drops-deleted-nodes §7).
 //!
 //! It translates the records of both hubs into the rows of the central schema for the comparison
 //! of the shadow operation (`SchemaRows`, the port `CentralSchema`).
@@ -162,19 +162,19 @@ pub enum OpenError {
     Connect { at: String, reason: String },
     #[error(
         "the central database {at} holds no central schema of the PHP hub ({reason}); the MySQL \
-         mode creates none and runs no migration (DAT-hub-optionally-on-php-mysql §4)"
+         mode creates none and runs no migration (DAT-mysql-mode-ends-with-rest §4)"
     )]
     NoSchema { at: String, reason: String },
     #[error(
         "the central schema of {at} is at version {version}; the MySQL mode runs on version 14 \
-         or 15 of inventory-feature alone and runs no migration (DAT-hub-optionally-on-php-mysql \
+         or 15 of inventory-feature alone and runs no migration (DAT-mysql-mode-ends-with-rest \
          §4)"
     )]
     Version { at: String, version: i64 },
     #[error(
         "another hub runs on the central database {at}: the process {pid} ({path}) of the user \
          {user} on {host}, whose record was refreshed {age_ms} ms ago; stop it before this hub \
-         starts (DAT-hub-optionally-on-php-mysql §6); a record not refreshed for 60 seconds \
+         starts (DAT-mysql-mode-ends-with-rest §6); a record not refreshed for 60 seconds \
          counts as stopped"
     )]
     Locked {
@@ -187,7 +187,7 @@ pub enum OpenError {
     },
     #[error(
         "the central database {at} does not keep a commit durable, and the hub acknowledges a \
-         position to an edge node once it commits (API-hub-node-protocol §7): {settings}; set \
+         position to an edge node once it commits (API-hub-link-drops-deleted-nodes §7): {settings}; set \
          them with SET GLOBAL, or in the server's configuration, before this hub starts"
     )]
     Durability { at: String, settings: String },

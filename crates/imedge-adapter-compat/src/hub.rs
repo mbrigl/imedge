@@ -1,12 +1,12 @@
 //! The compat RPC of the hub's local socket in MySQL mode (API-mysql-hub-serves-local-socket §4,
 //! ARC-roles-by-composition §2): a request that names an edge node, or a metric store of one, as
 //! its target goes to that node over the hub link as typed calls of the node's management port,
-//! with the local socket as their origin (API-hub-node-protocol §9), and its answer comes back in
-//! the PHP node's form, as the node's own local socket gives it. No JSON-RPC travels over the hub
-//! link. The calls `inventory.shipConfigForConnectedPeers` and
-//! `inventory.shipConfigForLocalFeatures`, which Icinga Web 2 makes after it stores a target,
-//! start the distribution of configuration at once. A target the hub reaches neither way is
-//! refused as the PHP node refuses an unknown target.
+//! with the local socket as their origin (API-hub-link-drops-deleted-nodes §9), and its answer
+//! comes back in the PHP node's form, as the node's own local socket gives it. No JSON-RPC travels
+//! over the hub link. The calls `inventory.shipConfigForConnectedPeers` and
+//! `inventory.shipConfigForLocalFeatures`, which Icinga Web 2 makes after it stores a target, start
+//! the distribution of configuration at once. A target the hub reaches neither way is refused as
+//! the PHP node refuses an unknown target.
 //!
 //! The hub finds the node of a metric store in the last report of each linked node's health, and
 //! the target of an SNMP address in the node's assignment, since the module names a target of
@@ -84,8 +84,8 @@ impl HubRouting {
     }
 
     /// Ships the configuration to every linked edge node at once: each link makes its node's
-    /// assignment again from the database and sends it where it changed (API-hub-node-protocol
-    /// §8). It answers `true`, as the PHP hub does.
+    /// assignment again from the database and sends it where it changed
+    /// (API-hub-link-drops-deleted-nodes §8). It answers `true`, as the PHP hub does.
     pub(crate) fn ship(&self) -> Value {
         self.distribution.compare();
         json!(true)

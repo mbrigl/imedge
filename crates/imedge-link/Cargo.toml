@@ -15,7 +15,7 @@ hpke = { version = "0.15", default-features = false, features = ["alloc", "nistp
 prost = "0.14"
 # OPS-hub-link-crates-chosen §4: the 4-byte length of a frame.
 tokio-util.workspace = true
-# The opened secret of an assignment, cleared when dropped (API-hub-node-protocol §8).
+# The opened secret of an assignment, cleared when dropped (API-hub-link-drops-deleted-nodes §8).
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [build-dependencies]

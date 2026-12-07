@@ -264,8 +264,8 @@ fn described(method: &str) -> Value {
 ///
 /// Where they know the hub the node follows, they admit a method of the class [`Access::OwnHubs`]
 /// of an own hub only while the node follows the PHP hub: such a method changes a metric store or
-/// the node's state, or hands it the PHP hub's targets and credentials (API-hub-node-protocol
-/// §12).
+/// the node's state, or hands it the PHP hub's targets and credentials
+/// (API-hub-link-drops-deleted-nodes §12).
 #[derive(Default)]
 pub struct Methods {
     grants: Grants,

@@ -6,7 +6,7 @@ next: [Constellation C](04-constellation-c.md)
 Step 2 of the migration for an installation that keeps today's Icinga Web 2 module. Every edge
 node runs Rust. The Rust hub runs in **MySQL mode** on the PHP hub's database, with the central
 schema of the inventory feature unchanged
-([DAT-hub-optionally-on-php-mysql](../adr/DAT-hub-optionally-on-php-mysql.md)), so the module
+([DAT-mysql-mode-ends-with-rest](../adr/DAT-mysql-mode-ends-with-rest.md)), so the module
 keeps reading and writing it. The hub serves the local socket `/run/imedge/node.sock` that the
 module calls, and routes each call to the edge node it names
 ([API-mysql-hub-serves-local-socket](../adr/API-mysql-hub-serves-local-socket.md)).

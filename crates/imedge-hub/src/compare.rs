@@ -3,7 +3,7 @@
 //! runs the use case `imedge_app::compare`, and writes its report as Markdown and as JSON
 //! (ARC-composition-roots-only-wire §7, §8). It reads the PHP hub's database through the MySQL
 //! adapter, so only the build with the Cargo feature `mysql` carries it
-//! (DAT-hub-optionally-on-php-mysql §1); it lives in the hub's program, apart from the edge's
+//! (DAT-mysql-mode-ends-with-rest §1); it lives in the hub's program, apart from the edge's
 //! `imedge-shadow-compare`, so that the edge's build holds no code of it
 //! (ARC-roles-by-composition §5).
 //!

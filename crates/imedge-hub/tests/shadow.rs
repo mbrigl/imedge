@@ -1,9 +1,9 @@
-//! A hub in shadow operation beside the PHP hub (ticket 21 of the hub, API-hub-node-protocol §12,
-//! API-mysql-hub-serves-local-socket §4, §7): the hub's program as a process. In SQLite mode it
-//! reads a copy of the performance data spool and writes RRD files of its own in its own state
-//! directory, and leaves the PHP hub's spool and RRD files as they are. In MySQL mode it binds no
-//! local socket where its configuration names none and systemd passes none, so the PHP node keeps
-//! answering on its socket.
+//! A hub in shadow operation beside the PHP hub (ticket 21 of the hub,
+//! API-hub-link-drops-deleted-nodes §12, API-mysql-hub-serves-local-socket §4, §7): the hub's
+//! program as a process. In SQLite mode it reads a copy of the performance data spool and writes
+//! RRD files of its own in its own state directory, and leaves the PHP hub's spool and RRD files as
+//! they are. In MySQL mode it binds no local socket where its configuration names none and systemd
+//! passes none, so the PHP node keeps answering on its socket.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;

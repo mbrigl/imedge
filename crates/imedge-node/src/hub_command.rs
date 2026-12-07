@@ -1,5 +1,5 @@
-//! The edge's commands of its hubs (API-hub-node-protocol §12, §13), which the runbook of the
-//! switch runs on every edge host, since the hub's commands do not reach one:
+//! The edge's commands of its hubs (API-hub-link-drops-deleted-nodes §12, §13), which the runbook
+//! of the switch runs on every edge host, since the hub's commands do not reach one:
 //!
 //! - `imedge hub follow <hub-uuid>` names the hub the node follows, the Rust hub of `[hub-link]`
 //!   or the PHP hub of `[mesh.peers]`, as `followed-hub` in the table `[node]`. Before it names

@@ -1,6 +1,6 @@
 //! The hub's half of the traps (G-10): the hub reads the trap stream of each edge node that
 //! follows it, keeps each trap once in its own store, where REST lists it for the tenant of its
-//! target, and forwards it as an event to the Icinga API (API-hub-node-protocol §7).
+//! target, and forwards it as an event to the Icinga API (API-hub-link-drops-deleted-nodes §7).
 //!
 //! The hub delivers each trap at least once and holds in memory at most one answer of a node's
 //! trap stream ([`Delivery`]):

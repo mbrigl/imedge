@@ -1,5 +1,5 @@
 //! The change streams of edge nodes written by the MySQL adapter into the central schema, as the
-//! PHP hub writes them (DAT-hub-optionally-on-php-mysql §3, ARC-php-schema-in-shared-crate §2,
+//! PHP hub writes them (DAT-mysql-mode-ends-with-rest §3, ARC-php-schema-in-shared-crate §2,
 //! §7), against a MariaDB server of the test whose central schema, with its foreign keys, is built
 //! from its description: the rows of the golden walks equal the rows the PHP hub writes from the
 //! PHP node's entries, a create of a row that exists keeps its values, an entry the database

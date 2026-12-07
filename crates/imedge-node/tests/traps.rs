@@ -4,7 +4,7 @@
 //! the PHP hub does; `snmptrap` of net-snmp sends a trap and an inform from the target's address.
 //! The node acknowledges the inform and keeps both in its state store, where they stay after it
 //! stopped, and the PHP hub, which has no call for traps, reads none over the peer link: neither in
-//! the change stream nor by a method (API-hub-node-protocol §7).
+//! the change stream nor by a method (API-hub-link-drops-deleted-nodes §7).
 //!
 //! Under systemd the node takes the trap socket that `packaging/imedge-traps.socket` passes it; a
 //! Python wrapper passes one as systemd does. A node without `[traps]` still trims the traps an

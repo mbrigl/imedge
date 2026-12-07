@@ -440,7 +440,7 @@ struct CompareArgs {
 fn compare(_: &CompareArgs) -> Result<(), String> {
     Err(
         "the comparison of the shadow operation reads the PHP hub's database, so it needs \
-         imedge-hub built with the Cargo feature mysql (DAT-hub-optionally-on-php-mysql §1)"
+         imedge-hub built with the Cargo feature mysql (DAT-mysql-mode-ends-with-rest §1)"
             .to_owned(),
     )
 }
@@ -798,7 +798,7 @@ fn migrate_php(args: &MigratePhpArgs) -> Result<(), String> {
 fn migrate_php(_args: &MigratePhpArgs) -> Result<(), String> {
     Err(
         "the import of a PHP node of the role all-in-one needs imedge-hub built with the Cargo \
-         feature mysql (DAT-hub-optionally-on-php-mysql §1), since the hub runs on its database"
+         feature mysql (DAT-mysql-mode-ends-with-rest §1), since the hub runs on its database"
             .to_owned(),
     )
 }
@@ -914,7 +914,7 @@ fn switch(args: &SwitchArgs) -> Result<(), String> {
 fn switch(_args: &SwitchArgs) -> Result<(), String> {
     Err(
         "the switch of the PHP hub needs imedge-hub built with the Cargo feature mysql \
-         (DAT-hub-optionally-on-php-mysql §1); this build holds the hub's own store alone"
+         (DAT-mysql-mode-ends-with-rest §1); this build holds the hub's own store alone"
             .to_owned(),
     )
 }

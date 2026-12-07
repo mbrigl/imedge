@@ -131,7 +131,7 @@ pub const METHODS: &[Method] = &[
 ];
 
 /// The settings of the hubs the edge node follows, which the edge's commands `hub follow` and
-/// `hub accept` read on the local socket alone (API-hub-node-protocol §12, §13).
+/// `hub accept` read on the local socket alone (API-hub-link-drops-deleted-nodes §12, §13).
 pub const HUB_SETTINGS: &str = "node.getHubSettings";
 
 /// The reload of those settings from the configuration file, which those commands call after they

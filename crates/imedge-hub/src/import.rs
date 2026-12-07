@@ -3,7 +3,7 @@
 //! `[store.mysql]` of a file names on one consistent snapshot, and the SQLite adapter writes it
 //! whole into the hub's state directory, each secret sealed with the key of the credentials, or
 //! nothing. The import needs the MySQL adapter, so only the build with the Cargo feature `mysql`
-//! carries it (DAT-hub-optionally-on-php-mysql §1); the database it writes is the same for either
+//! carries it (DAT-mysql-mode-ends-with-rest §1); the database it writes is the same for either
 //! build.
 //!
 //! It writes into a database without inventory alone, which it checks before it reads the source
@@ -36,7 +36,7 @@ pub fn import(_config: &HubConfig, _source: &Path) -> Result<Done, String> {
 
 /// The refusal of a build without the MySQL mode.
 pub const NOT_BUILT: &str = "the import of a PHP hub's database needs imedge-hub built with the \
-     Cargo feature mysql (DAT-hub-optionally-on-php-mysql §1); this build holds the hub's own \
+     Cargo feature mysql (DAT-mysql-mode-ends-with-rest §1); this build holds the hub's own \
      store alone";
 
 /// Imports the database of a PHP hub that `[store.mysql]` of the file `source` names into the

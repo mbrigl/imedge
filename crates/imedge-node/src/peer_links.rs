@@ -295,7 +295,8 @@ impl PeerLinks {
 
     /// Accepts links on each listener and holds a link to each peer, until `stopping` is set.
     /// Once `left_out` is set, as when the operator accepts the Rust hub while the node runs, it
-    /// closes the listeners, ends every link, and opens none again (API-hub-node-protocol §13).
+    /// closes the listeners, ends every link, and opens none again
+    /// (API-hub-link-drops-deleted-nodes §13).
     pub fn run(self, stopping: &AtomicBool, left_out: &AtomicBool) {
         self.runtime.block_on(async {
             let mut tasks = Some(tokio::task::JoinSet::new());

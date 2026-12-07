@@ -1,12 +1,13 @@
 //! The hub's local socket in MySQL mode as the hub's program serves it
-//! (API-mysql-hub-serves-local-socket §2 to §6, API-hub-node-protocol §9): the program built with
-//! the Cargo feature `mysql`, on a MariaDB server of the test with the rows Icinga Web 2 writes,
-//! with an edge node as a process of the edge's program linked to it, which polls an SNMP agent of
-//! the test, and an RRD file in the metric stores of both. The compatibility contract suite runs
-//! against the hub's socket for the edge node, its metric store, the hub, and the hub's own metric
-//! store; a target written into the database reaches the edge node at the module's call that ships
-//! the configuration; the hub takes the socket systemd passes, refuses a path a live process
-//! serves or one inside `/run/imedge`, and its socket serves the members of its group alone.
+//! (API-mysql-hub-serves-local-socket §2 to §6, API-hub-link-drops-deleted-nodes §9): the program
+//! built with the Cargo feature `mysql`, on a MariaDB server of the test with the rows Icinga Web 2
+//! writes, with an edge node as a process of the edge's program linked to it, which polls an SNMP
+//! agent of the test, and an RRD file in the metric stores of both. The compatibility contract
+//! suite runs against the hub's socket for the edge node, its metric store, the hub, and the hub's
+//! own metric store; a target written into the database reaches the edge node at the module's call
+//! that ships the configuration; the hub takes the socket systemd passes, refuses a path a live
+//! process serves or one inside `/run/imedge`, and its socket serves the members of its group
+//! alone.
 #![cfg(feature = "mysql")]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

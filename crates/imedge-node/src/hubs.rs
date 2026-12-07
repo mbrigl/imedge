@@ -1,9 +1,9 @@
 //! The settings of the hubs the edge node follows, read again from its configuration file while
-//! the node runs (API-hub-node-protocol §12, §13): the followed hub, and the acceptance of the
-//! Rust hub. The edge's commands `hub follow` and `hub accept` write the file and have the running
-//! node reload it on its local socket, so that the node takes the change into effect without a
-//! restart and without losing a stream entry: the change stream stays in the state store, and
-//! each hub reads on from its own position.
+//! the node runs (API-hub-link-drops-deleted-nodes §12, §13): the followed hub, and the acceptance
+//! of the Rust hub. The edge's commands `hub follow` and `hub accept` write the file and have the
+//! running node reload it on its local socket, so that the node takes the change into effect
+//! without a restart and without losing a stream entry: the change stream stays in the state store,
+//! and each hub reads on from its own position.
 //!
 //! A reload takes the followed hub into effect at once: the hub link and the peer links read it at
 //! each message. Before it follows the PHP hub again, the node checks that it keeps every entry

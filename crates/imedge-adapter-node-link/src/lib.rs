@@ -1,8 +1,8 @@
-//! The hub's side of the hub link (API-hub-node-protocol §11): the hub accepts the links its edge
-//! nodes open, over TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates on both
-//! sides (§2), reads each node's hello, and registers the node in its central inventory through
-//! the registration of the application crate (§6). It then keeps the link alive with pings and
-//! ends it when it falls silent (§10). The hub opens no link and passes no message on (§1).
+//! The hub's side of the hub link (API-hub-link-drops-deleted-nodes §11): the hub accepts the links
+//! its edge nodes open, over TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates
+//! on both sides (§2), reads each node's hello, and registers the node in its central inventory
+//! through the registration of the application crate (§6). It then keeps the link alive with pings
+//! and ends it when it falls silent (§10). The hub opens no link and passes no message on (§1).
 //!
 //! Over each link the hub reads the node's change stream (§7): it asks from the position the
 //! ingest of the application crate committed for the node, hands what the node answers to that
@@ -138,8 +138,8 @@ pub const ENTRIES_PER_READ: u32 = 10_000;
 pub const TRAPS_PER_READ: u32 = 10_000;
 
 /// The most bytes of traps the hub asks for in one read of a trap stream: well within the 16 MiB
-/// of an answer (API-hub-node-protocol §7), so that an answer of traps keeps the answer to a read
-/// of the change stream behind it within its deadline on a slow uplink of the node
+/// of an answer (API-hub-link-drops-deleted-nodes §7), so that an answer of traps keeps the answer
+/// to a read of the change stream behind it within its deadline on a slow uplink of the node
 /// (API-hub-calls-edge-nodes §4). The hub holds at most one answer of traps per node. A node may
 /// send more bytes than asked, since an answer holds at least one trap, but the hub ends the link
 /// of a node whose answer is larger than [`ANSWER_AT_MOST`] or holds more traps than it asked for;
@@ -148,9 +148,9 @@ pub const TRAP_BYTES_PER_READ: u32 = 1024 * 1024;
 
 /// Why the hub refuses an answer to a read of a stream that asked for at most `asked` entries,
 /// where its frame of `bytes` holds `count` entries: more entries than asked, or more than
-/// [`ANSWER_AT_MOST`] bytes of entries (API-hub-node-protocol §7). The frame may take besides the
-/// entries a key and a length of at most eight bytes for each, and 64 bytes for the rest of the
-/// answer. None where the answer keeps within both.
+/// [`ANSWER_AT_MOST`] bytes of entries (API-hub-link-drops-deleted-nodes §7). The frame may take
+/// besides the entries a key and a length of at most eight bytes for each, and 64 bytes for the
+/// rest of the answer. None where the answer keeps within both.
 fn refused_answer(what: &str, count: usize, asked: u32, bytes: usize) -> Option<String> {
     let entries = usize::try_from(asked).unwrap_or(usize::MAX);
     let at_most = count
@@ -193,7 +193,8 @@ fn refused_gone(answer: &Traps, after: StreamPosition) -> Option<String> {
 }
 
 /// The deadline of a read: twice the longest wait of the node, so that its answer arrives in time
-/// (API-hub-node-protocol §4, §7). The hub ends a link whose answer does not arrive by then.
+/// (API-hub-link-drops-deleted-nodes §4, §7). The hub ends a link whose answer does not arrive by
+/// then.
 pub const READ_DEADLINE: Duration = Duration::from_secs(2 * WAIT_AT_MOST.as_secs());
 
 /// What the hub's side of the hub link needs.
@@ -599,7 +600,7 @@ async fn open(
     match accept_hello(&peer.identity, hello, (inventory, dropped.clone())).await {
         Ok((version, node)) => {
             // The hub names the kinds it takes beyond the first release
-            // (API-hub-node-protocol §5).
+            // (API-hub-link-drops-deleted-nodes §5).
             let taken = settings.renewal.iter().map(|_| RENEWAL_KIND).collect();
             framed
                 .send(encode(Message::Welcome(Welcome {
@@ -745,10 +746,10 @@ enum Made {
 /// call, and a health report to [`Links`]. Any other message from a node ends it, since the hub
 /// accepts from a node only the hello, stream answers, acknowledgements, answers, and health
 /// reports, and so does a message whose role the node's certificate lacks
-/// (API-hub-node-protocol §9). Where the node takes assignments, the link sends its assignment
-/// after the welcome and after each change that passed the point of the distribution. It sends
-/// none while the node has not acknowledged the one it sent last: the changes meanwhile make one
-/// assignment, the newest, sent once the acknowledgement arrives (API-hub-calls-edge-nodes §4).
+/// (API-hub-link-drops-deleted-nodes §9). Where the node takes assignments, the link sends its
+/// assignment after the welcome and after each change that passed the point of the distribution. It
+/// sends none while the node has not acknowledged the one it sent last: the changes meanwhile make
+/// one assignment, the newest, sent once the acknowledgement arrives (API-hub-calls-edge-nodes §4).
 /// Where it takes calls, each call of `link`; where it reports its health, a question for it at
 /// once and every `settings.health_every`. Where it offers its trap stream, it reads it, one read
 /// at a time, into the forwarding of traps.
@@ -1033,9 +1034,9 @@ impl Pace {
 }
 
 /// Whether the hub accepts `message` from a node after its hello: pings, stream answers,
-/// acknowledgements, answers, health reports (API-hub-node-protocol §9), and the request to renew
-/// the node's certificate (API-node-renews-over-hub-link). Each requires the peer role, which the
-/// hello's check covers, and which the renewal checks again; a test holds them to
+/// acknowledgements, answers, health reports (API-hub-link-drops-deleted-nodes §9), and the request
+/// to renew the node's certificate (API-node-renews-over-hub-link). Each requires the peer role,
+/// which the hello's check covers, and which the renewal checks again; a test holds them to
 /// `required_role`.
 fn from_node(message: &Message) -> bool {
     match message {
@@ -1079,7 +1080,7 @@ impl LinkRenewal {
     /// Takes the node's request `request`, which arrived at `arrived`: starts its renewal, one
     /// that issues nothing where the hub renewed the link's certificate already, or returns the
     /// refusal to send where a renewal of the link runs; drops a request whose deadline passed,
-    /// which the CA does not issue (API-hub-node-protocol §4).
+    /// which the CA does not issue (API-hub-link-drops-deleted-nodes §4).
     ///
     /// # Errors
     /// Where the hub or the node renews no certificate over the link, which ends it.

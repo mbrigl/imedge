@@ -3,9 +3,10 @@
 //! path of `[hub] socket` where systemd passes none. A call that names the hub or its own metric
 //! store is answered by the hub itself; one that names an edge node, or a metric store of one,
 //! goes over the hub link as typed operations, with the local socket as its origin
-//! (API-hub-node-protocol §9); the calls that ship the configuration start the distribution at
-//! once. `node.getDbStream` of an edge node shows the changes the node answers in the PHP hub's
-//! tables, through the translation of `imedge-php-schema` (ARC-php-schema-in-shared-crate §9).
+//! (API-hub-link-drops-deleted-nodes §9); the calls that ship the configuration start the
+//! distribution at once. `node.getDbStream` of an edge node shows the changes the node answers in
+//! the PHP hub's tables, through the translation of `imedge-php-schema`
+//! (ARC-php-schema-in-shared-crate §9).
 
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;

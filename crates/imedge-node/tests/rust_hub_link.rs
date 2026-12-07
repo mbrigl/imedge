@@ -1,8 +1,8 @@
-//! The edge node's hub link to the Rust hub (API-hub-node-protocol): the program links to the hub
-//! its configuration names and says who it is, refuses a hub whose certificate carries another
-//! UUID, and keeps the link alive with pings, ends it when it falls silent, and links again. A
-//! hub of the test plays the Rust hub over TCP on the loopback, with certificates of a CA of
-//! tests.
+//! The edge node's hub link to the Rust hub (API-hub-link-drops-deleted-nodes): the program links
+//! to the hub its configuration names and says who it is, refuses a hub whose certificate carries
+//! another UUID, and keeps the link alive with pings, ends it when it falls silent, and links
+//! again. A hub of the test plays the Rust hub over TCP on the loopback, with certificates of a CA
+//! of tests.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;

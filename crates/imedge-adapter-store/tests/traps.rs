@@ -1,6 +1,6 @@
-//! The traps of the state store against their port (API-hub-node-protocol §7): kept per target,
-//! listed newest first, bounded per target, in age, and over all targets, kept across a restart,
-//! and apart from the change stream, which the hubs read.
+//! The traps of the state store against their port (API-hub-link-drops-deleted-nodes §7): kept per
+//! target, listed newest first, bounded per target, in age, and over all targets, kept across a
+//! restart, and apart from the change stream, which the hubs read.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::{Path, PathBuf};
@@ -221,7 +221,7 @@ fn the_trap_stream_holds_the_traps_of_every_target_after_a_position_in_order() {
 
 // A read below the traps dropped by age or by the bound of all targets gets the defined answer that
 // names the position at and below which the node keeps none; a trap dropped past the bound of its
-// target leaves the horizon as it is (API-hub-node-protocol §7).
+// target leaves the horizon as it is (API-hub-link-drops-deleted-nodes §7).
 // Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_read_below_the_traps_dropped_by_age_is_gone_and_one_past_its_targets_bound_is_not() {

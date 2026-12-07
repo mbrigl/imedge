@@ -254,9 +254,9 @@ pub fn run(config: &Config, path: &Path) -> Result<(), NodeError> {
 }
 
 /// The hub link of the configuration, with the answers of the node to its hub's calls and
-/// questions for its health (API-hub-node-protocol §9, §10): the description of the node `node`,
-/// the operations of its metric stores `stores`, its discovery jobs and SNMP targets of `snmp`,
-/// and the fill of the queue of measurements `queue` to the metric store as its buffer.
+/// questions for its health (API-hub-link-drops-deleted-nodes §9, §10): the description of the node
+/// `node`, the operations of its metric stores `stores`, its discovery jobs and SNMP targets of
+/// `snmp`, and the fill of the queue of measurements `queue` to the metric store as its buffer.
 fn open_hub_link(
     config: &Config,
     (state, traps): (&Arc<dyn StateStore>, &Arc<dyn TrapStore>),
@@ -291,10 +291,10 @@ fn open_hub_link(
 }
 
 /// Logs an error where the file names the PHP hub as the followed hub and an entry above the
-/// position the PHP hub stored is gone (API-hub-node-protocol §12), as `imedge hub follow`
-/// refuses to name it. The node starts anyway: the gap is there already, such as from a trim at
-/// the limit of the state store, and a refusal to poll would not undo it. `node.getHubSettings`
-/// shows the gap as `phpHubMisses`.
+/// position the PHP hub stored is gone (API-hub-link-drops-deleted-nodes §12), as `imedge hub
+/// follow` refuses to name it. The node starts anyway: the gap is there already, such as from a
+/// trim at the limit of the state store, and a refusal to poll would not undo it.
+/// `node.getHubSettings` shows the gap as `phpHubMisses`.
 fn php_hub_may_follow(config: &Config, state: &dyn StateStore) -> Result<(), NodeError> {
     if config.node.followed_hub.is_none() || config.followed() != Some(Reader::PhpHub) {
         return Ok(());
@@ -398,8 +398,8 @@ mod traps {
     }
 
     /// Starts, in the scope `s`, the trim of the traps of `store`, whether or not the node listens
-    /// for them, since an earlier configuration may have kept some (API-hub-node-protocol §7),
-    /// and the writer of `traps` where it listens.
+    /// for them, since an earlier configuration may have kept some
+    /// (API-hub-link-drops-deleted-nodes §7), and the writer of `traps` where it listens.
     pub fn spawn<'scope>(
         s: &'scope thread::Scope<'scope, '_>,
         traps: Option<&'scope Traps>,
@@ -823,8 +823,8 @@ fn report_files(stores: &RrdMetricStores, files: &Arc<MetricFileRecords>, stoppi
 }
 
 /// Trims the change stream every [`RETENTION_EVERY`] by what `following` keeps of it then, until
-/// the node stops (API-hub-node-protocol §7), and logs what it trimmed; trims nothing while no hub
-/// reads the stream.
+/// the node stops (API-hub-link-drops-deleted-nodes §7), and logs what it trimmed; trims nothing
+/// while no hub reads the stream.
 fn keep_by(following: &Following, state: &dyn StateStore, stopping: &AtomicBool) {
     every(RETENTION_EVERY, stopping, || {
         let Some(retention) = following.retention() else {

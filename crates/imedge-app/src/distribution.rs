@@ -1,5 +1,5 @@
-//! The distribution of configuration to the edge nodes (API-hub-node-protocol §8, the hub plan's
-//! *Distribution*), in the words of the domain, the same for every store of the hub.
+//! The distribution of configuration to the edge nodes (API-hub-link-drops-deleted-nodes §8, the
+//! hub plan's *Distribution*), in the words of the domain, the same for every store of the hub.
 //!
 //! On the hub, the configuration source reads what one node may receive, and [`select`] chooses
 //! its assignment as the PHP hub does: the targets whose node is the edge node and whose lifecycle
@@ -441,9 +441,9 @@ pub fn apply(known: &KnownTargets, assignment: &Assignment) -> io::Result<Vec<St
 
 /// The differences of the targets `other` of the assignment of a hub the node does not follow from
 /// the targets `held` the node polls, which the hub it follows handed it
-/// (API-hub-node-protocol §12): each target only one of them names, and each target both name at
-/// another address, port, or credential, as one line each, ordered by the target's UUID. The node
-/// applies none of `other`; the lines name no secret.
+/// (API-hub-link-drops-deleted-nodes §12): each target only one of them names, and each target both
+/// name at another address, port, or credential, as one line each, ordered by the target's UUID.
+/// The node applies none of `other`; the lines name no secret.
 pub fn differences(held: &[KnownTarget], other: &[AssignedTarget]) -> Vec<String> {
     use std::collections::BTreeMap;
     let shown = |address: IpAddr, port: Option<u16>, credential: Uuid| {

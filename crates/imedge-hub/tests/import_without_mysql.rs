@@ -1,5 +1,5 @@
 //! The import of a PHP hub's database in a build of the hub without the MySQL mode (ticket 20 of
-//! the hub, DAT-hub-optionally-on-php-mysql §1): the command exists, and it refuses, naming the
+//! the hub, DAT-mysql-mode-ends-with-rest §1): the command exists, and it refuses, naming the
 //! Cargo feature that carries the import.
 #![cfg(not(feature = "mysql"))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

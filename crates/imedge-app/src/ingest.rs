@@ -1,4 +1,4 @@
-//! The hub's ingest of the change streams of its edge nodes (API-hub-node-protocol §7,
+//! The hub's ingest of the change streams of its edge nodes (API-hub-link-drops-deleted-nodes §7,
 //! DAT-central-store-own-schema §5, §18, §19), the same for every store of the central inventory.
 //! The hub reads each node's stream over the hub link; one writer writes what the links received,
 //! in batched transactions through the inventory repository:

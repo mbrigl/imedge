@@ -1,4 +1,4 @@
-//! The edge's commands of its hubs at the program (API-hub-node-protocol §7, §12, §13):
+//! The edge's commands of its hubs at the program (API-hub-link-drops-deleted-nodes §7, §12, §13):
 //! `imedge hub follow` changes the hub a running or stopped node follows without losing an entry
 //! of its change stream, and refuses the PHP hub where an entry above the position it stored is
 //! gone; `imedge hub accept` records the acceptance of the Rust hub, after which the node leaves

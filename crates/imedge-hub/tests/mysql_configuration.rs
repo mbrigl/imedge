@@ -1,11 +1,11 @@
 //! The distribution of configuration over the hub link as the hub's program in MySQL mode runs it
-//! (API-hub-node-protocol §8, DAT-hub-optionally-on-php-mysql §3): the program built with the
-//! Cargo feature `mysql`, on a MariaDB server of the test with the rows Icinga Web 2 writes. On
+//! (API-hub-link-drops-deleted-nodes §8, DAT-mysql-mode-ends-with-rest §3): the program built with
+//! the Cargo feature `mysql`, on a MariaDB server of the test with the rows Icinga Web 2 writes. On
 //! the other side are nodes of the test that read the frames themselves, and edge nodes as
 //! processes of the edge's program that poll an SNMP agent of the test. Each node receives the
-//! targets of its assignment and tenant and the credentials they use, each secret sealed to it,
-//! and a change written into the database reaches it through the periodic comparison. No secret
-//! reaches a log, a frame on the wire, or a node's state store file.
+//! targets of its assignment and tenant and the credentials they use, each secret sealed to it, and
+//! a change written into the database reaches it through the periodic comparison. No secret reaches
+//! a log, a frame on the wire, or a node's state store file.
 #![cfg(feature = "mysql")]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

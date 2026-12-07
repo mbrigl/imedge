@@ -9,8 +9,8 @@
 //! (API-versioned-rest-management §22).
 //!
 //! Its further requests show and clear the error that stopped a node's change stream
-//! (API-hub-node-protocol §7): the hub's link to the node looks every 12 seconds whether the error
-//! is gone, and reads the stream on.
+//! (API-hub-link-drops-deleted-nodes §7): the hub's link to the node looks every 12 seconds whether
+//! the error is gone, and reads the stream on.
 //!
 //! The protocol is a line of request and a line of answer:
 //!

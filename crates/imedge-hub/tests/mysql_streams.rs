@@ -1,10 +1,10 @@
 //! The change streams of edge nodes over the hub link, as the hub's program in MySQL mode writes
-//! them into the PHP hub's central schema (DAT-hub-optionally-on-php-mysql §3,
-//! API-hub-node-protocol §7): the program built with the Cargo feature `mysql`, on a MariaDB
-//! server of the test, and on the other side the edge node's adapter over the node's state store,
-//! filled by the polls of a recorded walk. The hub holds the records of the node as the hub in
-//! SQLite mode does, continues each stream at its stored position after a kill, stops a stream on
-//! an entry it cannot write until the operator clears the error, and refuses a server that may
+//! them into the PHP hub's central schema (DAT-mysql-mode-ends-with-rest §3,
+//! API-hub-link-drops-deleted-nodes §7): the program built with the Cargo feature `mysql`, on a
+//! MariaDB server of the test, and on the other side the edge node's adapter over the node's state
+//! store, filled by the polls of a recorded walk. The hub holds the records of the node as the hub
+//! in SQLite mode does, continues each stream at its stored position after a kill, stops a stream
+//! on an entry it cannot write until the operator clears the error, and refuses a server that may
 //! lose a commit.
 #![cfg(feature = "mysql")]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

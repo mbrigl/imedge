@@ -1,5 +1,5 @@
 //! The change streams of the edge nodes in the central schema, written as the PHP hub writes
-//! them (DAT-hub-optionally-on-php-mysql §3, ARC-php-schema-in-shared-crate §7): the position
+//! them (DAT-mysql-mode-ends-with-rest §3, ARC-php-schema-in-shared-crate §7): the position
 //! and error of each node's stream in `datanode`, and each entry as the row of its table, which
 //! the translation of `imedge-php-schema` gives with the PHP hub's value conversions.
 //!

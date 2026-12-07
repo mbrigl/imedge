@@ -164,7 +164,7 @@ async fn a_hub_that_creates_its_ca_holds_its_own_certificate_which_an_edge_node_
     assert_eq!(names.roles, Roles::of(&OWN_ROLES));
     assert!(
         names.roles.contains(Role::Control),
-        "API-hub-node-protocol §9"
+        "API-hub-link-drops-deleted-nodes §9"
     );
     assert!(ca.signed(&own), "it chains to the hub's CA");
 

@@ -1,4 +1,4 @@
-//! The hub in MySQL mode as a process (DAT-hub-optionally-on-php-mysql): the program built with
+//! The hub in MySQL mode as a process (DAT-mysql-mode-ends-with-rest): the program built with
 //! the Cargo feature `mysql`, on a MariaDB server of the test whose central schema is built from
 //! its description. It accepts the schema at version 14 or 15 and runs no migration, starts no
 //! REST interface, registers its edge nodes over the hub link as the PHP hub does, and keeps the

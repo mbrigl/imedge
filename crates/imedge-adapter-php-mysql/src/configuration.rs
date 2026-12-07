@@ -1,5 +1,5 @@
 //! The configuration source of the distribution on the central schema of the PHP hub
-//! (API-hub-node-protocol §8, DAT-hub-optionally-on-php-mysql §3): what one edge node may
+//! (API-hub-link-drops-deleted-nodes §8, DAT-mysql-mode-ends-with-rest §3): what one edge node may
 //! receive, read in one transaction from the tables Icinga Web 2 writes. The use case of the
 //! application crate selects from it, the same for every store, as for the SQLite mode.
 //!
@@ -10,7 +10,7 @@
 //! - Its credentials are the rows of `snmp_credential` that one of them names. The community of
 //!   SNMPv1 and v2c and the user of SNMPv3 share the column `security_name`.
 //!
-//! The secrets lie in plain text in the database (DAT-hub-optionally-on-php-mysql, *Out of
+//! The secrets lie in plain text in the database (DAT-mysql-mode-ends-with-rest, *Out of
 //! scope*). The source reads them only of a credential of the node's tenant, which the selection
 //! may hand the node, so that no plain text of another tenant passes through the hub's memory. It
 //! reads `snmp_credential.tenant_uuid` by name, which the PHP hub of the analysed commits fails

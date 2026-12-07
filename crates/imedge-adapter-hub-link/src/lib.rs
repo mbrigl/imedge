@@ -1,7 +1,7 @@
-//! The edge node's side of the hub link (API-hub-node-protocol §11): the node opens the link to
-//! the Rust hub its configuration names and holds it, reconnecting after it ends (§1). The link
-//! runs TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates on both sides, and
-//! refuses a hub whose certificate does not carry the UUID the configuration names (§2). The
+//! The edge node's side of the hub link (API-hub-link-drops-deleted-nodes §11): the node opens the
+//! link to the Rust hub its configuration names and holds it, reconnecting after it ends (§1). The
+//! link runs TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates on both sides,
+//! and refuses a hub whose certificate does not carry the UUID the configuration names (§2). The
 //! node says who it is in its hello, with a new sealing key for each hello (§6, §8), and keeps the
 //! link alive with pings until it falls silent (§10).
 //!
@@ -113,7 +113,7 @@ pub const ENTRIES_AT_MOST: usize = 10_000;
 pub const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// The refusal of a read of the trap stream by a hub the node does not follow
-/// (API-hub-node-protocol §7).
+/// (API-hub-link-drops-deleted-nodes §7).
 pub const NOT_FOLLOWED: &str = "the node offers its trap stream only to the hub it follows";
 
 /// The most calls and questions for the health the node answers at once; it refuses a call
@@ -808,9 +808,9 @@ const DIFFERENCES_NAMED: usize = 10;
 
 /// Compares the targets `targets` of the assignment of generation `generation` of the hub `hub`,
 /// which the node does not follow, with the targets the followed hub handed it in `known`, and
-/// applies none of it (API-hub-node-protocol §12): logs each difference, and returns the reason of
-/// the acknowledgement, which names the first [`DIFFERENCES_NAMED`] of them for the hub's log,
-/// with the differences.
+/// applies none of it (API-hub-link-drops-deleted-nodes §12): logs each difference, and returns the
+/// reason of the acknowledgement, which names the first [`DIFFERENCES_NAMED`] of them for the hub's
+/// log, with the differences.
 fn compared(
     known: &KnownTargets,
     targets: &[AssignedTarget],
@@ -1599,7 +1599,7 @@ enum Answer {
 /// entries after its position once one follows, or none after the wait, or the defined answer for
 /// a position below what the node keeps. The wait ends at [`WAIT_AT_MOST`], and at half the
 /// read's deadline, so that the answer reaches the hub in time; a read whose deadline passes is
-/// dropped (API-hub-node-protocol §4).
+/// dropped (API-hub-link-drops-deleted-nodes §4).
 async fn answer(settings: HubLinkSettings, read: ReadChanges, arrived: Instant) -> Answer {
     let deadline = arrived + Duration::from_millis(u64::from(read.deadline_ms));
     let wait_until =

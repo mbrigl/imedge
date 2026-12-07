@@ -1,6 +1,6 @@
-//! The hub's side of a hub link in the words of the domain (API-hub-node-protocol §6, §11): an
-//! edge node says who it is in its hello, and the hub registers it in its central inventory by
-//! UUID and name, by the rules the PHP hub registers its nodes by.
+//! The hub's side of a hub link in the words of the domain (API-hub-link-drops-deleted-nodes §6,
+//! §11): an edge node says who it is in its hello, and the hub registers it in its central
+//! inventory by UUID and name, by the rules the PHP hub registers its nodes by.
 
 use std::collections::HashSet;
 use std::io;
@@ -68,7 +68,7 @@ pub enum RegistrationRefused {
 pub const NAME_AT_MOST: usize = 255;
 
 /// Registers the node of `hello`, which arrived over a link whose certificate names the node
-/// `certified` (API-hub-node-protocol §6):
+/// `certified` (API-hub-link-drops-deleted-nodes §6):
 ///
 /// - the hub refuses a hello whose node UUID differs from the certificate's;
 /// - it skips a node whose name holds `/`, as the PHP hub skips a process of a node;

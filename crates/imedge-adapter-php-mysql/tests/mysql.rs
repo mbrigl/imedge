@@ -1,5 +1,5 @@
 //! The MySQL adapter against a MariaDB server of the test with the central schema built from its
-//! description (DAT-hub-optionally-on-php-mysql): the versions it accepts and refuses, the
+//! description (DAT-mysql-mode-ends-with-rest): the versions it accepts and refuses, the
 //! registration of nodes as the PHP hub registers them, and the single instance lock in the
 //! table of instances.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

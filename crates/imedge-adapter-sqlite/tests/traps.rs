@@ -1,4 +1,4 @@
-//! The traps of the hub's SQLite store (ticket 13 of the hub, API-hub-node-protocol §7,
+//! The traps of the hub's SQLite store (ticket 13 of the hub, API-hub-link-drops-deleted-nodes §7,
 //! API-versioned-rest-management §14): each trap of a node's trap stream once by node and
 //! position, only where the hub knows its target with the node's tenant, listed newest first and
 //! bound through its target; the position of each node's trap stream only ever rises; a deleted

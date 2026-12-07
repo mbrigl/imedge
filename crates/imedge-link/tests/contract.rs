@@ -1,7 +1,7 @@
-//! The contract of the hub link (API-hub-node-protocol, *Enforcement*): the compiled schema keeps
-//! every field and message kind of each released version with its number and type, the golden
-//! frames of each released version decode and encode back unchanged, and a frame over 64 MiB is
-//! refused once its length arrives.
+//! The contract of the hub link (API-hub-link-drops-deleted-nodes, *Enforcement*): the compiled
+//! schema keeps every field and message kind of each released version with its number and type, the
+//! golden frames of each released version decode and encode back unchanged, and a frame over 64 MiB
+//! is refused once its length arrives.
 //!
 //! A release records its version under `contract/v<major>/`: the descriptor set of the schema and
 //! one golden frame per message kind. `IMEDGE_LINK_RECORD=1` writes the files of the current
@@ -1088,7 +1088,7 @@ fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
 }
 
 // A message kind a later minor version adds arrives at this build as a frame without a message,
-// which the receiver ignores (API-hub-node-protocol §5).
+// which the receiver ignores (API-hub-link-drops-deleted-nodes §5).
 // Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_message_kind_this_build_does_not_know_is_none() {
@@ -1198,7 +1198,7 @@ impl Schema {
 
 /// Every change from the released schema `released` to `compiled` that breaks a reader within a
 /// major version: a message kind, field, or enum value removed, a field renumbered or retyped, and
-/// a reserved number reused (API-hub-node-protocol §5).
+/// a reserved number reused (API-hub-link-drops-deleted-nodes §5).
 fn breaks(released: &FileDescriptorSet, compiled: &FileDescriptorSet) -> Vec<String> {
     let (old, new) = (Schema::of(released), Schema::of(compiled));
     let mut found = Vec::new();

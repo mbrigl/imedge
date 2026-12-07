@@ -186,7 +186,7 @@ expect "the hub's composition crate on an adapter of the edge fails" "$dir" \
   "imedge-hub depends on imedge-adapter-snmp, which belongs to the role edge alone" \
   "Composition crates apart failed"
 
-# The hub without its feature mysql holds no MySQL client (DAT-hub-optionally-on-php-mysql §1): a
+# The hub without its feature mysql holds no MySQL client (DAT-mysql-mode-ends-with-rest §1): a
 # hub that depends on the MySQL adapter always, not under its feature, fails at the gate, before
 # anything compiles.
 dir="$(workspace hub-mysql-always)"

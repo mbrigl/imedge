@@ -1,7 +1,7 @@
-//! The hub link as the hub runs it (API-hub-node-protocol, OPS-hub-link-crates-chosen): the hub
-//! as a process over TCP on the loopback, with certificates of a CA of tests, and on the other
-//! side the edge node's adapter, or a peer of the test that speaks the protocol itself where it
-//! plays an attacker. The hub registers an edge node in its central inventory by UUID and name,
+//! The hub link as the hub runs it (API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen):
+//! the hub as a process over TCP on the loopback, with certificates of a CA of tests, and on the
+//! other side the edge node's adapter, or a peer of the test that speaks the protocol itself where
+//! it plays an attacker. The hub registers an edge node in its central inventory by UUID and name,
 //! and registers nothing for a peer it refuses.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

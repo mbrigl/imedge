@@ -1,10 +1,10 @@
 //! The change streams of edge nodes over the hub link, as the hub's program writes them into its
-//! central inventory (API-hub-node-protocol §7, DAT-central-store-own-schema §5, §18, §19): the
-//! hub as a process over TCP on the loopback, and on the other side the edge node's adapter over
-//! the node's state store, filled by the polls of a recorded walk. The hub reads each stream from
-//! its committed position, stops a stream on an entry it cannot write until the operator clears
-//! the error with the hub's command, and stores the node's answer that it no longer keeps the
-//! entries asked for.
+//! central inventory (API-hub-link-drops-deleted-nodes §7, DAT-central-store-own-schema §5, §18,
+//! §19): the hub as a process over TCP on the loopback, and on the other side the edge node's
+//! adapter over the node's state store, filled by the polls of a recorded walk. The hub reads each
+//! stream from its committed position, stops a stream on an entry it cannot write until the
+//! operator clears the error with the hub's command, and stores the node's answer that it no longer
+//! keeps the entries asked for.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;

@@ -1,6 +1,6 @@
-//! The edge node's change stream as its hubs read it over the hub link (API-hub-node-protocol §7,
-//! §12): a read from a position, which acknowledges every entry up to it, and the retention of the
-//! stream by the followed hub.
+//! The edge node's change stream as its hubs read it over the hub link
+//! (API-hub-link-drops-deleted-nodes §7, §12): a read from a position, which acknowledges every
+//! entry up to it, and the retention of the stream by the followed hub.
 //!
 //! The node keeps every entry above the position its followed hub acknowledged, and, until the
 //! operator accepts the Rust hub, every entry above the position the PHP hub stored. An entry that
@@ -18,7 +18,7 @@ use crate::ports::StateStore;
 use crate::sync::lock;
 
 /// How long the node keeps an entry that only a hub it does not follow still needs
-/// (API-hub-node-protocol §7, Q-6).
+/// (API-hub-link-drops-deleted-nodes §7, Q-6).
 pub const OTHERS_KEPT_FOR: Duration = Duration::from_secs(72 * 3600);
 
 /// The node's answer to a read of its change stream.
@@ -27,7 +27,7 @@ pub enum Read {
     /// The entries after the position, in the order of the stream; none where none follows yet.
     Entries(Vec<Change>),
     /// The stream no longer holds every entry after the position: it keeps every entry above
-    /// `kept_above` alone (API-hub-node-protocol §7).
+    /// `kept_above` alone (API-hub-link-drops-deleted-nodes §7).
     Gone { kept_above: StreamPosition },
 }
 
@@ -69,8 +69,8 @@ pub enum Reader {
     Hub(Uuid),
 }
 
-/// What the node keeps of its change stream, by the hubs that read it (API-hub-node-protocol §7,
-/// §13).
+/// What the node keeps of its change stream, by the hubs that read it
+/// (API-hub-link-drops-deleted-nodes §7, §13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Retention {
     /// The hub the node follows.
@@ -131,7 +131,7 @@ impl Retention {
 }
 
 /// The node's oldest kept position and the position the PHP hub stored, which decide whether the
-/// node may follow the PHP hub again (API-hub-node-protocol §12).
+/// node may follow the PHP hub again (API-hub-link-drops-deleted-nodes §12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptPositions {
     /// The horizon: the node keeps every entry above it, and lacks some at or below it.
@@ -141,7 +141,7 @@ pub struct KeptPositions {
 }
 
 /// Why the node does not take the PHP hub as the hub it follows: an entry above the position the
-/// PHP hub stored is gone, so that hub would miss it (API-hub-node-protocol §12).
+/// PHP hub stored is gone, so that hub would miss it (API-hub-link-drops-deleted-nodes §12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(
     "an entry above the position the PHP hub stored is gone: the node keeps the entries above its \
@@ -180,9 +180,9 @@ impl KeptPositions {
 }
 
 /// The hub the node follows and what it keeps of its change stream, which a reload of the node's
-/// configuration changes while the node runs (API-hub-node-protocol §12, §13). The adapters of
-/// the links read it at each message, so that the node applies the assignment of the followed
-/// hub alone and refuses the other hub's calls that change it from then on.
+/// configuration changes while the node runs (API-hub-link-drops-deleted-nodes §12, §13). The
+/// adapters of the links read it at each message, so that the node applies the assignment of the
+/// followed hub alone and refuses the other hub's calls that change it from then on.
 #[derive(Debug)]
 pub struct Following(Mutex<Option<Retention>>);
 

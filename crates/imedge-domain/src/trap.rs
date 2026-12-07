@@ -1,6 +1,6 @@
 //! A trap: an SNMP trap or inform a target sent to an edge node, as the node keeps it in its state
-//! store and offers it in its trap stream (API-hub-node-protocol §7). A trap comes from the
-//! network, so its texts are cut to [`TRAP_TEXT_AT_MOST`] before the node keeps it.
+//! store and offers it in its trap stream (API-hub-link-drops-deleted-nodes §7). A trap comes from
+//! the network, so its texts are cut to [`TRAP_TEXT_AT_MOST`] before the node keeps it.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::net::IpAddr;
@@ -9,10 +9,10 @@ use uuid::Uuid;
 
 use crate::StreamPosition;
 
-/// How many traps of one target the node keeps by default (API-hub-node-protocol §7).
+/// How many traps of one target the node keeps by default (API-hub-link-drops-deleted-nodes §7).
 pub const TRAPS_PER_TARGET: u32 = 1_000;
 
-/// How long the node keeps a trap: 72 hours (API-hub-node-protocol §7).
+/// How long the node keeps a trap: 72 hours (API-hub-link-drops-deleted-nodes §7).
 pub const TRAPS_KEPT_FOR_MS: u64 = 72 * 3_600 * 1_000;
 
 /// The most traps the node keeps of all its targets together, the oldest going first past it, so
@@ -166,7 +166,7 @@ fn cut_text(text: &mut String, at_most: usize, cut: &mut bool) {
 }
 
 /// A trap the node keeps: its position in the trap stream, the target it came from, and the trap.
-/// The node UUID and the position identify it stably (API-hub-node-protocol §7).
+/// The node UUID and the position identify it stably (API-hub-link-drops-deleted-nodes §7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptTrap {
     pub position: StreamPosition,
