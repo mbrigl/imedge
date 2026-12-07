@@ -1,6 +1,6 @@
 # API-hub-calls-edge-nodes: The hub calls its edge nodes with typed calls, bounded in size and time, held to the node's tenant at each hub
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-02
 - **Deciders:** Project maintainer
 - **Applies to:** the calls and the questions for the health over the hub link, the message kinds Call, Answer, ReadHealth, and HealthReport of `imedge-link`, `calls.rs`, the request bounds of `management.rs`, and the walks, runs, and polls of `snmp_management.rs` in `imedge-app`, the calls in `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the hub's pace of assignments in `imedge-adapter-node-link`, the special operations of the REST adapter that call edge nodes, and the calls of the hub's local socket in `hub.rs` of `imedge-adapter-compat`
