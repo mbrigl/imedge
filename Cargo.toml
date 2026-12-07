@@ -1,8 +1,12 @@
-# The workspace of the node (ARC-hexagonal-ports-adapters): the domain crate, the application crate
-# with the port traits, one crate per adapter, and the composition root imedge-node.
+# The workspace of the node (ARC-composition-roots-only-wire): the domain crate, the application
+# crate with the port traits, one crate per adapter, and the composition crates of the roles:
+# imedge-node of the edge and imedge-hub of the hub (ARC-roles-by-composition §5).
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The vendored crates patch a dependency and are no members, so the workspace's lints and tests
+# do not reach them.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,11 +25,22 @@ imedge-adapter-icmp = { path = "crates/imedge-adapter-icmp" }
 imedge-wire = { path = "crates/imedge-wire" }
 imedge-adapter-pki = { path = "crates/imedge-adapter-pki" }
 imedge-adapter-php-hub = { path = "crates/imedge-adapter-php-hub" }
+imedge-php-schema = { path = "crates/imedge-php-schema" }
 imedge-adapter-snmp = { path = "crates/imedge-adapter-snmp" }
 imedge-adapter-rrd = { path = "crates/imedge-adapter-rrd" }
+imedge-adapter-icinga = { path = "crates/imedge-adapter-icinga" }
+imedge-adapter-clickhouse = { path = "crates/imedge-adapter-clickhouse" }
 imedge-adapter-compat = { path = "crates/imedge-adapter-compat" }
 imedge-adapter-store = { path = "crates/imedge-adapter-store" }
+imedge-adapter-sqlite = { path = "crates/imedge-adapter-sqlite" }
+imedge-adapter-admin = { path = "crates/imedge-adapter-admin" }
 imedge-contract-tests = { path = "crates/imedge-contract-tests" }
+imedge-link = { path = "crates/imedge-link" }
+imedge-adapter-hub-link = { path = "crates/imedge-adapter-hub-link" }
+imedge-adapter-node-link = { path = "crates/imedge-adapter-node-link" }
+imedge-hub-load = { path = "crates/imedge-hub-load" }
+imedge-adapter-rest = { path = "crates/imedge-adapter-rest" }
+imedge-adapter-php-mysql = { path = "crates/imedge-adapter-php-mysql" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",
@@ -39,6 +54,9 @@ serde_json = "1"
 # SHA-1 in pure Rust, RustCrypto (OPS-crates-chosen-per-port §1).
 sha1 = "0.11"
 socket2 = { version = "0.6", features = ["all"] }
+# The sockets systemd passes by socket activation, taken without unsafe code of this project
+# (OPS-trap-port-by-socket-activation).
+listenfd = "1.0.2"
 signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 thiserror = "2"
 tokio = { version = "1", default-features = false }
@@ -50,6 +68,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false }
 uuid = { version = "1", features = ["serde"] }
+
+# async-snmp 0.18.1 with one change: it accepts a whole block of DES and 3DES padding
+# (OPS-async-snmp-patched-locally). The patch goes once a release of async-snmp fixes it.
+[patch.crates-io]
+async-snmp = { path = "vendor/async-snmp" }
 
 [workspace.lints.rust]
 dead_code = "warn"

@@ -26,7 +26,9 @@ follows.
   [`imedge-domain`](crates/imedge-domain/tests/golden/NOTICE.md) (and its
   [walk of Icom](crates/imedge-domain/tests/icom/NOTICE.md)),
   [`imedge-adapter-php-hub`](crates/imedge-adapter-php-hub/tests/golden/NOTICE.md),
+  [`imedge-php-schema`](crates/imedge-php-schema/tests/golden/NOTICE.md),
   [`imedge-adapter-rrd`](crates/imedge-adapter-rrd/tests/golden/NOTICE.md),
+  [`imedge-adapter-icinga`](crates/imedge-adapter-icinga/tests/golden/NOTICE.md),
   [`imedge-adapter-tcp`](crates/imedge-adapter-tcp/tests/golden/NOTICE.md), and
   [`imedge-contract-tests`](crates/imedge-contract-tests/cases/NOTICE.md).
 
@@ -58,6 +60,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Vendored crates
+
+A crate this repository builds from a copy of its own stands under [`vendor/`](vendor/NOTICE.md)
+beside its licence files and a notice that says what differs from its release.
 
 ## Other third-party data
 

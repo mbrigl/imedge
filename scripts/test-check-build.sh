@@ -5,13 +5,24 @@
 # Each case copies the repository's workspace into a throwaway directory, adds one crate to the
 # domain crate on purpose, and runs the build script against the copy. A crate named openssl-sys,
 # as the crate that links the system OpenSSL is named, fails at cargo deny; a crate that depends
-# on cc, the crate that compiles C code, fails at the gate that only ring compiles C. The added
-# crates are local path crates, so the cases run without the network and stop before anything
-# compiles; only cargo deny reads its advisory database over the network. Two cases put a cargo
-# of their own first on the PATH: its cargo tree writes a notice on stderr, which is no crate,
-# and fails when asked to, which fails the gate. A third cargo passes every step up to the static
-# release and builds the comparison of the shadow operation as a dynamically linked program, which
-# fails that step. The workspace as it stands passes in the run of check-build.sh itself.
+# on cc, the crate that compiles C code, fails at the gate that only ring and libsqlite3-sys
+# compile C. The added crates are local path crates, so the cases run without the network and
+# stop before anything compiles; only cargo deny reads its advisory database over the network. A
+# libsqlite3-sys on cc passes that gate, and a crate of that name fails the next one when it
+# lacks its feature bundled, as a crate named sqlx-sqlite does with its feature load-extension,
+# and any build does with LIBSQLITE3_SYS_USE_PKG_CONFIG in the environment or in
+# .cargo/config.toml. A directory without the C headers of musl for aarch64 fails the first step,
+# before cargo runs. Four cases put a cargo of their own first on the PATH: its cargo tree writes
+# a notice on stderr, which is no crate, and fails when asked to, at the gate of cc or past it
+# at the gate of SQLite, which fails that gate; its clippy stops a case that a gate let through.
+# Two cases make one composition crate depend on the other role's, or on an adapter only the other
+# role wires, which fails the gate that keeps them apart. One makes the hub depend on the MySQL
+# adapter outside its feature mysql, which fails the gate that keeps the MySQL client out of the
+# default hub. A third cargo passes every step up to the static release and builds the comparison of
+# the shadow operation as a dynamically linked program, which fails that step. The same cargo,
+# on a copy that is a git repository, holds that a run without --static-release builds the release
+# binaries only after a change to a file they depend on, and names the step it skipped. The
+# workspace as it stands passes in the run of check-build.sh itself.
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
 # and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
@@ -25,7 +36,9 @@
 # it ends, with the whole seconds it ran.
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
-# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
+# Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
+# Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-hub-optionally-on-php-mysql
+# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -45,12 +58,13 @@ trap 'rm -rf "$work" "$own_target"' EXIT
 export CARGO_TARGET_DIR="$own_target"
 
 # workspace <name> — a copy of the files of the workspace that git tracks or would track, printed
-# as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds.
+# as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds,
+# and vendor/, which [patch.crates-io] builds (OPS-async-snmp-patched-locally).
 workspace() {
   local dir="$work/$1"
   mkdir -p "$dir"
   (cd "$ROOT" && git ls-files -z -co --exclude-standard -- Cargo.toml Cargo.lock \
-    rust-toolchain.toml deny.toml clippy.toml .cargo crates scenarios profiles scripts) \
+    rust-toolchain.toml deny.toml clippy.toml .cargo crates scenarios profiles scripts vendor) \
     | (cd "$ROOT" && xargs -0 tar -cf -) | tar -xf - -C "$dir"
   echo "$dir"
 }
@@ -68,13 +82,14 @@ fake_crate() {
   echo "//! A crate of the self-test." > "$dir/src/lib.rs"
 }
 
-# depend <dir> <name> — the domain crate depends on the fixture crate, and the lock file follows.
-# The crates of the lock file are fetched first, a no-op once they are in the cache of cargo, so
-# the update needs no network.
+# depend <dir> <name> [features] — the domain crate depends on the fixture crate, with the
+# features, a TOML list, where given, and the lock file follows. The crates of the lock file are
+# fetched first, a no-op once they are in the cache of cargo, so the update needs no network.
 depend() {
   (cd "$1" && cargo fetch --locked --quiet)
-  local manifest="$1/crates/imedge-domain/Cargo.toml"
-  sed "s|^\[dependencies\]|[dependencies]\n$2 = { path = \"../../fixture/$2\" }|" \
+  local manifest="$1/crates/imedge-domain/Cargo.toml" features=""
+  [[ -z "${3:-}" ]] || features=", features = $3"
+  sed "s|^\[dependencies\]|[dependencies]\n$2 = { path = \"../../fixture/$2\"$features }|" \
     "$manifest" > "$manifest.tmp" && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
   (cd "$1" && cargo update --workspace --offline --quiet)
 }
@@ -109,11 +124,86 @@ dir="$(workspace cc)"
 fake_crate "$dir" cc
 fake_crate "$dir" sneaky "[build-dependencies]" "cc = { path = \"../cc\" }"
 depend "$dir" sneaky
-expect "a crate other than ring that compiles C fails" "$dir" "sneaky" \
-  "Only ring compiles C code failed"
+expect "a crate other than ring and libsqlite3-sys that compiles C fails" "$dir" "sneaky" \
+  "Only ring and libsqlite3-sys compile C code failed"
+
+# SQLite only from the bundled source, and without the loading of extensions
+# (SEC-no-system-libraries §3, DAT-central-store-own-schema §14, §15). The libsqlite3-sys of the
+# workspace compiles C and passes that gate; one of the fixture without a feature bundled fails the
+# next one. The fixture lies inside the copy, so it is a member of the workspace whose features the
+# gate turns on, and it offers no feature bundled to turn on.
+dir="$(workspace unbundled)"
+fake_crate "$dir" libsqlite3-sys
+depend "$dir" libsqlite3-sys
+expect "a libsqlite3-sys without its bundled source fails" "$dir" \
+  "only ring and libsqlite3-sys compile C code" "[build/sqlite:unbundled]" \
+  "SQLite bundled, without extensions failed"
+
+dir="$(workspace extensions)"
+fake_crate "$dir" sqlx-sqlite "[features]" "load-extension = []"
+depend "$dir" sqlx-sqlite '["load-extension"]'
+expect "a feature that loads SQLite extensions fails" "$dir" \
+  "sqlx-sqlite has the feature load-extension" "[build/sqlite:extensions]" \
+  "SQLite bundled, without extensions failed"
+
+dir="$(workspace pkg-config)"
+LIBSQLITE3_SYS_USE_PKG_CONFIG=1 expect "a system SQLite through pkg-config fails" "$dir" \
+  "[build/sqlite:system]" "SQLite bundled, without extensions failed"
+
+# The C headers of musl for aarch64 (OPS-devcontainer-carries-arm64-musl-headers §9): without
+# them the build script fails first, naming the package, before cargo builds anything.
+dir="$(workspace musl)"
+AARCH64_MUSL_INCLUDE="$work/no-headers" expect "missing musl headers for aarch64 fail first" \
+  "$dir" "musl-dev:arm64" "[build/musl:headers]" "C headers of musl for aarch64 failed"
+
+# wire <dir> <crate> <dep> — the workspace crate <crate> depends on the workspace crate <dep>,
+# and the lock file follows; no network, as in depend.
+wire() {
+  (cd "$1" && cargo fetch --locked --quiet)
+  local manifest="$1/crates/$2/Cargo.toml"
+  sed "s|^\[dependencies\]|[dependencies]\n$3 = { path = \"../$3\" }|" \
+    "$manifest" > "$manifest.tmp" && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
+  (cd "$1" && cargo update --workspace --offline --quiet)
+}
+
+# The composition crates stand apart (ARC-roles-by-composition §5): the edge's on the hub's, and
+# the hub's on an adapter only the edge wires, each fail at the gate, before anything compiles.
+dir="$(workspace edge-on-hub)"
+wire "$dir" imedge-node imedge-hub
+expect "the edge's composition crate on the hub's fails" "$dir" \
+  "imedge-node depends on imedge-hub, which belongs to the role hub alone [build/roles:apart]" \
+  "Composition crates apart failed"
+
+dir="$(workspace hub-on-snmp)"
+wire "$dir" imedge-hub imedge-adapter-snmp
+expect "the hub's composition crate on an adapter of the edge fails" "$dir" \
+  "imedge-hub depends on imedge-adapter-snmp, which belongs to the role edge alone" \
+  "Composition crates apart failed"
+
+# The hub without its feature mysql holds no MySQL client (DAT-hub-optionally-on-php-mysql §1): a
+# hub that depends on the MySQL adapter always, not under its feature, fails at the gate, before
+# anything compiles.
+dir="$(workspace hub-mysql-always)"
+(cd "$dir" && cargo fetch --locked --quiet)
+manifest="$dir/crates/imedge-hub/Cargo.toml"
+always='imedge-adapter-php-mysql.workspace = true'
+optional='imedge-adapter-php-mysql = { workspace = true, optional = true }'
+sed -e "s|^$optional\$|$always|" \
+  -e 's|^mysql = \["dep:imedge-adapter-php-mysql", |mysql = [|' \
+  -e '/^  "dep:imedge-adapter-php-mysql",$/d' "$manifest" > "$manifest.tmp" \
+  && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
+grep -qx "$always" "$manifest" \
+  || { echo "self-test: no optional MySQL adapter in the hub's manifest to make always" >&2; exit 2; }
+(cd "$dir" && cargo update --workspace --offline --quiet)
+expect "the hub that holds the MySQL adapter without its feature fails" "$dir" \
+  "imedge-hub without its feature mysql depends on imedge-adapter-php-mysql" \
+  "imedge-hub without its feature mysql depends on sqlx-mysql" "[build/mysql:default]" \
+  "The hub without its feature mysql holds no MySQL client failed"
 
 # A cargo that writes a notice on stderr for cargo tree, as a wait for the lock of the package
-# cache does, fails cargo tree on FAKE_TREE_ERROR, and stops at clippy, the step after the gate.
+# cache does, fails cargo tree on FAKE_TREE_ERROR, past the tree of cc too with
+# FAKE_TREE_ERROR_PAST_CC, and stops at clippy. Between the gate of cc and clippy, the gate of
+# SQLite and the step that keeps the composition crates apart run cargo tree too, past the notice.
 real_cargo="$(command -v cargo)"
 mkdir -p "$work/bin"
 cat > "$work/bin/cargo" << FAKE
@@ -121,7 +211,11 @@ cat > "$work/bin/cargo" << FAKE
 case "\$1" in
   tree)
     echo "    Blocking waiting for file lock on package cache" >&2
-    if [[ -n "\${FAKE_TREE_ERROR:-}" ]]; then echo "error: \$FAKE_TREE_ERROR" >&2; exit 101; fi
+    if [[ -n "\${FAKE_TREE_ERROR:-}" \
+      && ( -z "\${FAKE_TREE_ERROR_PAST_CC:-}" || " \$* " != *" -i cc "* ) ]]; then
+      echo "error: \$FAKE_TREE_ERROR" >&2
+      exit 101
+    fi
     exec "$real_cargo" "\$@" ;;
   clippy) echo "clippy stopped by the self-test" >&2; exit 1 ;;
   *) exec "$real_cargo" "\$@" ;;
@@ -133,17 +227,31 @@ export PATH="$work/bin:$path"
 
 dir="$(workspace notice)"
 expect "a notice of cargo tree on stderr is no crate that compiles C" "$dir" \
-  "only ring compiles C code" "Lints (clippy) failed"
+  "only ring and libsqlite3-sys compile C code" "Lints (clippy) failed"
 
 export FAKE_TREE_ERROR="the self-test breaks cargo tree"
 expect "a failing cargo tree fails the gate" "$dir" "the self-test breaks cargo tree" \
-  "Only ring compiles C code failed"
+  "Only ring and libsqlite3-sys compile C code failed"
+# The gate of SQLite reads a tree of its own, and fails where cargo fails it.
+FAKE_TREE_ERROR_PAST_CC=1 expect "a failing cargo tree fails the gate of SQLite" "$dir" \
+  "only ring and libsqlite3-sys compile C code" "the self-test breaks cargo tree" \
+  "SQLite bundled, without extensions failed"
 unset FAKE_TREE_ERROR
+
+# LIBSQLITE3_SYS_USE_PKG_CONFIG in the [env] of .cargo/config.toml reaches every build as the
+# environment does; without the gate, the case runs on to the clippy of this cargo.
+dir="$(workspace pkg-config-file)"
+sed 's|^\[env\]$|[env]\nLIBSQLITE3_SYS_USE_PKG_CONFIG = "1"|' "$ROOT/.cargo/config.toml" \
+  > "$dir/.cargo/config.toml"
+grep -q '^LIBSQLITE3_SYS_USE_PKG_CONFIG' "$dir/.cargo/config.toml" \
+  || { echo "self-test: no [env] in .cargo/config.toml to add to" >&2; exit 2; }
+expect "a system SQLite through .cargo/config.toml fails" "$dir" \
+  "[build/sqlite:system]" "SQLite bundled, without extensions failed"
 export PATH="$path"
 
 # A cargo that passes every step but the static release, and builds each release binary as a
-# file of its own: a text file, which ldd and readelf read as no dynamic executable, or, for the
-# comparison of the shadow operation, a copy of a dynamically linked program of this host.
+# file of its own, naming it: a text file, which ldd and readelf read as no dynamic executable, or,
+# for the binary FAKE_DYNAMIC names, a copy of a dynamically linked program of this host.
 dynamic_program="$(type -P true)"
 mkdir -p "$work/static-bin"
 cat > "$work/static-bin/cargo" << FAKE
@@ -159,7 +267,8 @@ while (( \$# > 1 )); do
 done
 out="\${CARGO_TARGET_DIR:-target}/\$target/release/\$binary"
 mkdir -p "\$(dirname "\$out")"
-if [[ "\$binary" == imedge-shadow-compare ]]; then
+echo "the self-test's cargo builds \$binary for \$target"
+if [[ "\$binary" == "\${FAKE_DYNAMIC:-}" ]]; then
   cp "$dynamic_program" "\$out"
 else
   echo "a static binary of the self-test" > "\$out"
@@ -167,8 +276,73 @@ fi
 FAKE
 chmod +x "$work/static-bin/cargo"
 dir="$(workspace static)"
-PATH="$work/static-bin:$path" expect "a shipped binary besides the node that links a shared library fails" \
+FAKE_DYNAMIC=imedge-shadow-compare PATH="$work/static-bin:$path" \
+  expect "a shipped binary besides the node that links a shared library fails" \
   "$dir" "ldd finds shared libraries in" "imedge-shadow-compare" "Static release binaries failed"
+
+# The static release step runs where it decides something (revision 2026-12-07, ticket 06):
+# without --static-release, only when a file the release build depends on changed since the step
+# last passed in the same target directory, and a run that skips it says so; with the option, as
+# CI runs it, always. The copy is a git repository, whose files git would track; a target
+# directory of its own keeps the stamp of each pass apart from the other cases.
+release_key="[build/release:skipped]"
+built="the self-test's cargo builds imedge-hub for aarch64-unknown-linux-musl"
+dir="$(workspace release)"
+git -C "$dir" init -q
+fixture "$dir"
+
+# release_case <name> <built|skipped|failed> [args...] — the build script, run on the copy with
+# the self-test's cargo and the arguments, builds the release binaries and passes, skips them and
+# says so, or fails at the step.
+release_case() {
+  local name="$1" want="$2" out rc got
+  shift 2
+  out="$(PATH="$work/static-bin:$path" CARGO_TARGET_DIR="$own_target/release" \
+    bash "$CHECK" --root "$dir" "$@" 2>&1)"; rc=$?
+  got="rc $rc"
+  if ((rc == 0)) && [[ "$out" == *"$built"* && "$out" != *"$release_key"* ]]; then
+    got=built
+  elif ((rc == 0)) && [[ "$out" != *"the self-test's cargo builds"* ]] \
+    && grep -q "^check-build: skipped the static release binaries .* \[build/release:skipped\]$" \
+      <<< "$out"; then
+    got=skipped
+  elif ((rc == 1)) && [[ "$out" == *"Static release binaries failed"* ]]; then
+    got=failed
+  fi
+  if [[ "$got" == "$want" ]]; then
+    passed=$((passed + 1))
+    return
+  fi
+  failed=$((failed + 1))
+  echo "FAIL: $name (expected the release binaries $want; got $got)" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
+}
+
+release_case "the first run builds the release binaries" built
+release_case "a run with nothing changed skips them and names what it skipped" skipped
+echo "// A change of the self-test, to no dependency." >> "$dir/crates/imedge-domain/src/lib.rs"
+release_case "a change that touches no dependency skips them" skipped
+release_case "with --static-release, as CI runs it, a run builds them" built --static-release
+echo "# A change of the self-test." >> "$dir/Cargo.lock"
+release_case "a change to Cargo.lock builds them" built
+release_case "the run after that pass skips them again" skipped
+echo "# A change of the self-test." >> "$dir/.cargo/config.toml"
+release_case "a change under .cargo/ builds them" built
+echo "// A build script of the self-test." > "$dir/crates/imedge-wire/build.rs"
+release_case "a new build script builds them" built
+echo "# A change of the self-test." >> "$dir/rust-toolchain.toml"
+release_case "a change to the toolchain builds them" built
+echo "# A change of the self-test." >> "$dir/scripts/check-build.sh"
+release_case "a change to the build script builds them" built
+echo "# A change of the self-test." >> "$dir/crates/imedge-hub/Cargo.toml"
+FAKE_DYNAMIC=imedge-hub release_case "a change to a Cargo.toml builds them, and fails" failed
+release_case "the run after a failed one builds them again" built
+
+# A root that is no git repository has no list of the files the build depends on: each run
+# builds the release binaries, the one after a pass too.
+dir="$(workspace release-no-git)"
+release_case "a root without git builds them" built
+release_case "a root without git builds them again after a pass" built
 
 # bounds_call <call> — the Rust statement of a call of the table, or exit 2 for an unknown one.
 bounds_call() {

@@ -2,7 +2,7 @@
   "name": "IMEdge Rust DevContainer",
 
   // The Rust image of Dev Containers on Debian trixie carries rustup, cargo, and the stable
-  // toolchain (OPS-rust-devcontainer-image §1).
+  // toolchain (OPS-devcontainer-carries-arm64-musl-headers §1).
   "image": "mcr.microsoft.com/devcontainers/rust:1-trixie",
   // No workspaceFolder or workspaceMount: the default, /workspaces/<directory name>, keeps each
   // project under a path of its own, and an agent keys its memory by the path
@@ -48,11 +48,13 @@
   // Runs inside the container once it is created. ShellCheck comes from the base image's signed
   // Debian archive, so the pre-push hook runs the shell lint CI runs; without it the lint skips
   // itself locally.
-  // The other packages are the toolchain and the test services of OPS-rust-devcontainer-image §2
-  // and §3: the musl linker, clang, rrdtool and rrdcached, the net-snmp tools, MariaDB, and the
-  // SNMP simulator. clang compiles the C code of ring for the aarch64 musl release build
-  // (CC_aarch64_unknown_linux_musl in scripts/check-build.sh); rust-lld links it, and the
-  // binutils ar archives its objects. The
+  // The other packages are the toolchain and the test services of
+  // OPS-devcontainer-carries-arm64-musl-headers §2 to §4: the musl linker, clang, the C headers of
+  // musl for arm64, rrdtool and rrdcached, the net-snmp tools, MariaDB, and the SNMP simulator.
+  // clang compiles the C code of ring and SQLite for the aarch64 musl release build
+  // (CC_aarch64_unknown_linux_musl in scripts/check-build.sh) against the headers of
+  // musl-dev:arm64, which dpkg installs once it knows the architecture arm64; rust-lld links it,
+  // and the binutils ar archives its objects. The
   // simulator gets the Python package cryptography, without which its pysnmp decrypts no SNMPv3
   // privacy protocol and the simulator tests of crates/imedge-adapter-snmp fail.
   // bench/setup.sh then adds what the PHP node of the baseline needs (§3): PHP, Composer, Redis,
@@ -61,7 +63,7 @@
   // lists the entry just fetched. Its failure, such as a network hiccup at PECL, leaves the entry
   // and the checks intact: only the benchmark needs it, and it can run again by hand.
   "postCreateCommand": {
-    "apt": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck musl-tools clang rrdtool rrdcached snmp mariadb-server pipx && pipx install snmpsim && pipx inject snmpsim cryptography && { bash bench/setup.sh || echo 'bench/setup.sh failed; the benchmark needs it: run it again by hand' >&2; }",
+    "apt": "sudo dpkg --add-architecture arm64 && sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck musl-tools clang musl-dev:arm64 rrdtool rrdcached snmp mariadb-server pipx && pipx install snmpsim && pipx inject snmpsim cryptography && { bash bench/setup.sh || echo 'bench/setup.sh failed; the benchmark needs it: run it again by hand' >&2; }",
     "rust": "rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl && cargo install --locked cargo-deny"
   },
 

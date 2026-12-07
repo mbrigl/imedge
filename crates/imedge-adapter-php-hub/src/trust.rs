@@ -1,6 +1,6 @@
-//! What a node trusts in the PHP mesh (ARC-php-hub-rows-in-adapter §4): the RSA CA of the PHP hub,
-//! and the transition mode for the certificates that CA issues (SEC-mtls-node-identity-roles §5,
-//! §6).
+//! What a node trusts in the PHP mesh (ARC-php-schema-in-shared-crate §4): the RSA CA of the PHP
+//! hub, and the transition mode for the certificates that CA issues (SEC-mtls-node-identity-roles
+//! §5, §6).
 //!
 //! The CA of the PHP hub writes the node UUID as common name and DNS name, and drops the URI and
 //! any roles a request asks for (`schema/php-hub/mesh-protocol.md`). Every certificate it issues,

@@ -57,6 +57,35 @@ fn the_service_holds_no_capability_and_is_hardened() {
     assert_eq!(unit_value(&unit, "PrivateTmp"), Some("yes"));
 }
 
+// OPS-trap-port-by-socket-activation: the port of traps comes from the socket unit, which systemd
+// binds and passes to the service by the name the node takes; the service itself still holds no
+// capability, CAP_NET_BIND_SERVICE neither, which rrdcached and rrdtool would inherit.
+// Verifies: OPS-trap-port-by-socket-activation
+#[test]
+fn the_trap_port_comes_from_a_socket_unit_and_the_service_binds_no_privileged_port() {
+    let socket = packaging("imedge-traps.socket");
+    assert_eq!(unit_value(&socket, "ListenDatagram"), Some("162"));
+    assert_eq!(
+        unit_value(&socket, "FileDescriptorName"),
+        Some(imedge_node::config::TRAP_SOCKET)
+    );
+    assert_eq!(unit_value(&socket, "Service"), Some("imedge.service"));
+    assert_eq!(unit_value(&socket, "WantedBy"), Some("sockets.target"));
+    let service = packaging("imedge.service");
+    assert!(!service.contains("CAP_NET_BIND_SERVICE"), "{service}");
+    for key in ["AmbientCapabilities", "CapabilityBoundingSet", "Sockets"] {
+        assert_eq!(unit_value(&service, key), None, "{key}");
+    }
+    let install = packaging("install.sh");
+    assert!(
+        install.contains(
+            "install -D -m 0644 \"$here/imedge-traps.socket\" \
+             \"$dest/usr/lib/systemd/system/imedge-traps.socket\""
+        ),
+        "install.sh installs no imedge-traps.socket"
+    );
+}
+
 // Ticket 21: the rollback stops the Rust node, moves its own files aside, and puts back and
 // starts the PHP node, whose files it leaves as they are; the switch against a live PHP hub is
 // crates/imedge-contract-tests/switch-edge.py.
@@ -98,6 +127,8 @@ fn the_rollback_moves_the_rust_nodes_files_aside_and_starts_the_php_node() {
         .arg(&home)
         .arg("--aside")
         .arg(&aside)
+        .arg("--socket-unit")
+        .arg(dir.join("imedge-traps.socket"))
         .args(owned_by_this_user(&state))
         .args(["--fetch", &step("fetch"), "--stop", &step("stop")])
         .args(["--swap", &step("swap"), "--start", &step("start")])
@@ -138,6 +169,8 @@ fn the_rollback_moves_the_rust_nodes_files_aside_and_starts_the_php_node() {
         .arg(&home)
         .arg("--config")
         .arg(dir.join("node.toml"))
+        .arg("--socket-unit")
+        .arg(dir.join("imedge-traps.socket"))
         .args(owned_by_this_user(&state))
         .args(["--fetch", "true", "--stop", "false"])
         .args(["--swap", &step("swap"), "--start", &step("start")])
@@ -194,6 +227,8 @@ fn rollback(dir: &Path, home: &Path, aside: &Path) -> std::process::Output {
         .arg(home)
         .arg("--aside")
         .arg(aside)
+        .arg("--socket-unit")
+        .arg(dir.join("imedge-traps.socket"))
         .args(["--fetch", "true", "--stop", "true", "--swap", "true"])
         .args(["--start", "true"])
         .output()
@@ -269,7 +304,8 @@ fn default_rollback(dir: &Path, fails: &str) -> std::process::Output {
 }
 
 /// [`default_rollback`] with the arguments `args` in place of `--state`, `--owner`, and
-/// `--aside`; the stand-in `dnf` also logs the directory it runs in to `<dir>/dnf-dirs`.
+/// `--aside`; the stand-in `dnf` also logs the directory it runs in to `<dir>/dnf-dirs`. The
+/// socket unit of traps is `<dir>/imedge-traps.socket`, where a test may put one.
 fn default_rollback_with(
     dir: &Path,
     fails: &str,
@@ -302,9 +338,63 @@ fn default_rollback_with(
         .arg(dir.join("node.toml"))
         .arg("--home")
         .arg(dir.join("home"))
+        .arg("--socket-unit")
+        .arg(dir.join("imedge-traps.socket"))
         .args(args)
         .output()
         .unwrap()
+}
+
+// The second review of ticket 12 of the hub, must-fix 1: while the socket unit of traps listens,
+// a trap starts imedge.service again, the PHP node's service of that name too. So the rollback
+// disables and stops the socket unit before the service, moves it aside with the Rust node's
+// files, and has systemd forget it before the PHP node starts; without the unit, it stops the
+// service alone.
+// Verifies: OPS-edges-switch-one-by-one, OPS-trap-port-by-socket-activation
+#[test]
+fn the_rollback_stops_the_socket_unit_of_traps_before_the_node_and_moves_it_aside() {
+    for installed in [true, false] {
+        let dir = std::env::temp_dir().join(format!(
+            "imedge-socket-unit-{installed}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        write_list(&state_dir(&dir), "imedge-node\n");
+        let unit = dir.join("imedge-traps.socket");
+        if installed {
+            std::fs::write(&unit, "[Socket]\n").unwrap();
+        }
+        let done = default_rollback(&dir, "never");
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        let stop = if installed {
+            "systemctl disable --now imedge-traps.socket\nsystemctl disable --now imedge\n"
+        } else {
+            "systemctl disable --now imedge\n"
+        };
+        assert_eq!(
+            std::fs::read_to_string(dir.join("commands")).unwrap(),
+            format!(
+                "dnf -y install --downloadonly imedge-node\n\
+                 {stop}\
+                 dnf -y install imedge-node\n\
+                 systemctl daemon-reload\n\
+                 systemctl daemon-reload\n\
+                 systemctl enable --now imedge\n"
+            )
+        );
+        assert!(!unit.exists(), "no socket unit of traps is left behind");
+        assert_eq!(
+            dir.join("aside/imedge-traps.socket").is_file(),
+            installed,
+            "the socket unit goes aside with the Rust node's files"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 // The review of the removed RPM packaging: by default the rollback fetches the PHP packages the
@@ -381,6 +471,7 @@ fn the_default_rollback_installs_again_the_php_packages_the_switch_recorded() {
             "dnf -y install --downloadonly {packages}\n\
              systemctl disable --now imedge\n\
              dnf -y install {packages}\n\
+             systemctl daemon-reload\n\
              systemctl daemon-reload\n\
              systemctl enable --now imedge\n"
         )

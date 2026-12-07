@@ -1,14 +1,18 @@
 //! Paths opened from `/` one directory at a time, none through a link or a `..`. The import and
-//! the migration of a PHP node run as root in directories the service user owns, which could
-//! swap a directory or a file for a link to one of root's while they run; opening each directory
-//! by itself with `O_NOFOLLOW`, and the file below the last one, leads such a link nowhere.
+//! the migration of a PHP node, and the enrollment at the Rust hub, run as root in directories the
+//! service user owns, which could swap a directory or a file for a link to one of root's while
+//! they run; opening each directory by itself with `O_NOFOLLOW`, and the file below the last one,
+//! leads such a link nowhere. The enrollment also writes and renames its files through the
+//! directory it opened ([`replace_at`], [`rename_at`]), so that a directory swapped for a link
+//! after it was opened leads no write elsewhere. The migration and the import still open a few
+//! paths by name, as `migrate_php` lists.
 //!
 //! The Redis dumps read here are loaded by a `redis-server` that the migration runs as the
 //! service user (`migrate_php`), not by root.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -16,8 +20,9 @@ use std::path::{Component, Path, PathBuf};
 
 use nix::dir::Dir;
 use nix::errno::Errno;
-use nix::fcntl::{AtFlags, OFlag, openat};
+use nix::fcntl::{AtFlags, OFlag, openat, renameat};
 use nix::sys::stat::{Mode, SFlag, fchmod, fstatat, mkdirat};
+use nix::unistd::{UnlinkatFlags, fsync, unlinkat};
 
 /// The names of `path`, made absolute, below `/`. A `..` would lead from a directory opened
 /// without following a link to its real parent, wherever that lies, so it is refused.
@@ -30,7 +35,7 @@ pub(crate) fn names(path: &Path) -> Result<Vec<OsString>, String> {
             Component::Normal(name) => names.push(name.to_owned()),
             _ => {
                 return Err(format!(
-                    "{} holds '..'; the migration follows no such path",
+                    "{} holds '..'; the command follows no such path",
                     path.display()
                 ));
             }
@@ -111,9 +116,9 @@ pub(crate) fn open(dir: &OwnedFd, name: &OsStr, flags: OFlag) -> Result<OwnedFd,
 /// Why `openat` failed, as the end of a sentence that names the path.
 pub(crate) fn why(e: Errno) -> String {
     match e {
-        Errno::ELOOP | Errno::ENOTDIR => "is a symbolic link or no directory; the import and the \
-                                          migration follow no link on the way to what they read, \
-                                          write, or give to the service user"
+        Errno::ELOOP | Errno::ENOTDIR => "is a symbolic link or no directory; the command \
+                                          follows no link on the way to what it reads, writes, \
+                                          or gives to the service user"
             .to_owned(),
         e => format!("cannot be opened: {e}"),
     }
@@ -160,6 +165,96 @@ pub(crate) fn read_file(path: &Path) -> io::Result<Option<File>> {
         ));
     }
     Ok(Some(file))
+}
+
+/// Opens the regular file `name` of the directory `dir`, which is `path`, for reading; `None`
+/// where it does not exist. It refuses a link in place of the file, an entry that is no regular
+/// file, and a file with a second hard link, which may name a file of root's elsewhere.
+pub(crate) fn open_file_at(
+    dir: &OwnedFd,
+    name: &OsStr,
+    path: &Path,
+) -> Result<Option<File>, String> {
+    let refuse = |why: &str| format!("{} {why}", path.display());
+    // A first look without opening it: a link, a device, or a pipe is never opened.
+    match kind_at(dir, name) {
+        Ok(kind) if kind == SFlag::S_IFREG => {}
+        Ok(_) => {
+            return Err(refuse(
+                "is a symbolic link or no regular file; the command follows no link",
+            ));
+        }
+        Err(Errno::ENOENT) => return Ok(None),
+        Err(e) => return Err(refuse(&format!("cannot be read: {e}"))),
+    }
+    let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_NOCTTY;
+    let file = File::from(open(dir, name, flags).map_err(|e| refuse(&e))?);
+    let meta = file
+        .metadata()
+        .map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+    if !meta.is_file() {
+        return Err(refuse("was replaced while the command opened it"));
+    }
+    if meta.nlink() != 1 {
+        return Err(refuse(
+            "has a second hard link, which may name a file of root's elsewhere",
+        ));
+    }
+    Ok(Some(file))
+}
+
+/// Replaces the entry `name` of the directory `dir`, which is `path`, by a new file of `content`
+/// and mode `mode`, of the user and group `owner` where one is named: a new file beside it,
+/// `<name>.new`, made with no link followed and synced, renamed into place, and the directory
+/// synced. A link in place of the file is replaced, never followed.
+pub(crate) fn replace_at(
+    dir: &OwnedFd,
+    name: &OsStr,
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+    owner: Option<(u32, u32)>,
+) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
+    let mut staged = name.to_owned();
+    staged.push(".new");
+    let staged = staged.as_os_str();
+    match unlinkat(dir, staged, UnlinkatFlags::NoRemoveDir) {
+        Ok(()) | Err(Errno::ENOENT) => {}
+        Err(e) => return Err(failed(&e)),
+    }
+    let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW;
+    let mut file = File::from(
+        openat(
+            dir,
+            staged,
+            flags | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(mode),
+        )
+        .map_err(|e| failed(&e))?,
+    );
+    let written = owner
+        .map_or(Ok(()), |(uid, gid)| {
+            std::os::unix::fs::fchown(&file, Some(uid), Some(gid))
+                .map_err(|e| format!("cannot give {} to the service user: {e}", path.display()))
+        })
+        .and_then(|()| {
+            file.write_all(content)
+                .and_then(|()| file.sync_all())
+                .map_err(|e| failed(&e))
+        })
+        .and_then(|()| renameat(dir, staged, dir, name).map_err(|e| failed(&e)))
+        .and_then(|()| fsync(dir).map_err(|e| failed(&e)));
+    if written.is_err() {
+        let _ = unlinkat(dir, staged, UnlinkatFlags::NoRemoveDir);
+    }
+    written
+}
+
+/// Renames the entry `from` of the directory `dir` to `to` there, which replaces a link at `to`
+/// and follows none, and syncs the directory.
+pub(crate) fn rename_at(dir: &OwnedFd, from: &OsStr, to: &OsStr) -> Result<(), Errno> {
+    renameat(dir, from, dir, to).and_then(|()| fsync(dir))
 }
 
 /// The names of the entries of the directory `path`, each with its kind, a link not followed,
@@ -247,6 +342,46 @@ mod tests {
                 (OsString::from("key.pem"), SFlag::S_IFLNK),
             ]
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Review round 2 of the fix of decision 43, finding 1: the enrollment, run as root, reads and
+    // writes the files of the hub link through the directory it opened. A link the service user
+    // puts in place of the pending key is not read, nor a second hard link; a link in place of a
+    // file written, or of its staged `.new`, is replaced and its target stays as it was.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn a_write_or_read_through_an_opened_directory_follows_no_link() {
+        let dir = scratch("at");
+        std::fs::create_dir_all(dir.join("pki")).unwrap();
+        std::fs::write(dir.join("shadow"), "secret").unwrap();
+        let opened = walk(&names(&dir.join("pki")).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        let at = |name: &str| (OsString::from(name), dir.join("pki").join(name));
+
+        symlink(dir.join("shadow"), dir.join("pki/key.pending")).unwrap();
+        let (name, path) = at("key.pending");
+        let why = open_file_at(&opened, &name, &path).unwrap_err();
+        assert!(why.contains("is a symbolic link"), "{why}");
+        std::fs::hard_link(dir.join("shadow"), dir.join("pki/hard.pending")).unwrap();
+        let (name, path) = at("hard.pending");
+        let why = open_file_at(&opened, &name, &path).unwrap_err();
+        assert!(why.contains("second hard link"), "{why}");
+        let (name, path) = at("missing");
+        assert!(open_file_at(&opened, &name, &path).unwrap().is_none());
+
+        symlink(dir.join("shadow"), dir.join("pki/node.pem")).unwrap();
+        symlink(dir.join("shadow"), dir.join("pki/ca.pem.new")).unwrap();
+        for file in ["node.pem", "ca.pem"] {
+            let (name, path) = at(file);
+            replace_at(&opened, &name, &path, b"written", 0o644, None).unwrap();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            assert!(meta.is_file(), "{file}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"written");
+        }
+        assert!(!dir.join("pki/ca.pem.new").exists());
+        assert_eq!(std::fs::read(dir.join("shadow")).unwrap(), b"secret");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

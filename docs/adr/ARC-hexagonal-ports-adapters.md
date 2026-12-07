@@ -1,6 +1,6 @@
 # ARC-hexagonal-ports-adapters: The code is shaped as ports and adapters
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [ARC-composition-roots-only-wire](ARC-composition-roots-only-wire.md)
 - **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** all crates under crates/

@@ -1,5 +1,5 @@
-//! The node's peer links in the PHP mesh (ARC-php-hub-rows-in-adapter §3, §4): links it opens and
-//! links it accepts, each TLS with the configurations of the PKI adapter, the netstring framing
+//! The node's peer links in the PHP mesh (ARC-php-schema-in-shared-crate §3, §4): links it opens
+//! and links it accepts, each TLS with the configurations of the PKI adapter, the netstring framing
 //! and JSON-RPC forms of `imedge-wire` on top, and the routing of the PHP mesh over them.
 //!
 //! - Each side of a new link asks the other for its directly connected nodes, and learns a route
@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use imedge_app::hub_stream::{Following, Reader};
 use imedge_app::node::{NodeInfo, PeerLinks, RemoteError};
 use imedge_app::peer::{Access, CallRefused, Grants, PeerIdentity, Role, VerifiedPeers};
 use imedge_app::sync::{lock, read, write};
@@ -61,7 +62,7 @@ use crate::mesh::{self, CONNECTED, ConnectedNode, DIRECTLY_CONNECTED_NODES, Rout
 
 /// The error code of a call the dispatcher refused for want of a role. JSON-RPC leaves the codes
 /// from -32000 to -32099 to the implementation; the PHP nodes refuse no call, and only a peer link
-/// sends it (ARC-php-hub-rows-in-adapter §3).
+/// sends it (ARC-php-schema-in-shared-crate §3).
 pub const CALL_REFUSED: i64 = -32003;
 
 /// How many calls of the node's methods run at once over all its links; the mesh refuses a call
@@ -259,18 +260,24 @@ fn described(method: &str) -> Value {
 /// a namespace that an own hub calls (see [`Namespace::call_from_own_hub`]). A method offered by
 /// its name alone goes before the namespace it belongs to, so that two adapters may serve methods
 /// of one namespace.
+///
+/// Where they know the hub the node follows, they admit a method of the class [`Access::OwnHubs`]
+/// of an own hub only while the node follows the PHP hub: such a method changes a metric store or
+/// the node's state, or hands it the PHP hub's targets and credentials (API-hub-node-protocol
+/// §12).
 #[derive(Default)]
 pub struct Methods {
     grants: Grants,
     namespaces: HashMap<String, Arc<dyn Namespace>>,
     by_name: HashMap<String, Arc<dyn Namespace>>,
     own_hubs: Vec<Uuid>,
+    following: Option<Arc<Following>>,
 }
 
 impl Methods {
     /// The methods of the node `node`: the namespace `node` with `node.getName` and
     /// `node.getAvailableMethods`, which the PHP hub calls first, under the peer role, answered
-    /// from the node's use cases (ARC-php-hub-rows-in-adapter §5, API-mixed-operation-compatible
+    /// from the node's use cases (ARC-php-schema-in-shared-crate §5, API-mixed-operation-compatible
     /// §2, §7).
     pub fn for_node(node: Arc<NodeInfo>) -> Self {
         let mut methods = Self::default();
@@ -284,6 +291,21 @@ impl Methods {
     pub fn with_own_hubs(mut self, hubs: impl IntoIterator<Item = Uuid>) -> Self {
         self.own_hubs = hubs.into_iter().collect();
         self
+    }
+
+    /// These methods, refusing a method of the class [`Access::OwnHubs`] to the own hubs while
+    /// the node does not follow the PHP hub by `following`.
+    #[must_use]
+    pub fn with_following(mut self, following: Arc<Following>) -> Self {
+        self.following = Some(following);
+        self
+    }
+
+    /// Whether the node follows another hub than the PHP hub, its own hubs, now.
+    fn follows_another_hub(&self) -> bool {
+        self.following
+            .as_ref()
+            .is_some_and(|following| !following.follows(Reader::PhpHub))
     }
 
     /// Whether `node` is one of the node's own hubs.
@@ -415,6 +437,13 @@ impl Methods {
                 let refused = format!(
                     "{} is the node's own hub's alone, which {} is not",
                     request.method, peer.node
+                );
+                request.fail(CALL_REFUSED, &refused)
+            }
+            Some(Access::OwnHubs) if self.follows_another_hub() => {
+                let refused = format!(
+                    "the node does not follow the PHP hub, and {} changes the node",
+                    request.method
                 );
                 request.fail(CALL_REFUSED, &refused)
             }
@@ -933,16 +962,16 @@ impl Mesh {
     }
 
     /// Serves the PHP hub's reading of the change stream, `node.streamDbChanges`, from `stream`
-    /// to the peers that hold the peer role (ARC-php-hub-rows-in-adapter §5); only the positions
-    /// of the node's own hubs move the stream's floor. The method goes before any namespace
-    /// `node` offered, the compat RPC's included.
+    /// to the peers that hold the peer role (ARC-php-schema-in-shared-crate §5); only the positions
+    /// of the node's own hubs move the stream's floor. The method goes before any namespace `node`
+    /// offered, the compat RPC's included.
     pub fn serve_change_stream(&self, stream: Arc<imedge_app::management::ChangeStream>) {
         let methods = crate::stream::StreamMethods::new(stream, self.shared.myself);
         write(&self.shared.methods).offer_by_name(Role::Peer, Arc::new(methods));
     }
 
     /// Serves the PHP hub's `snmp.setCredentials` and `snmp.setKnownTargets` into `known` to
-    /// the node's own hubs alone (ARC-php-hub-rows-in-adapter §5). The methods go before any
+    /// the node's own hubs alone (ARC-php-schema-in-shared-crate §5). The methods go before any
     /// namespace `snmp` offered, the compat RPC's included.
     pub fn serve_snmp_targets(&self, known: Arc<imedge_app::targets::KnownTargets>) {
         let methods = crate::targets::TargetMethods::new(known);
@@ -971,6 +1000,16 @@ impl Mesh {
             || read(&self.shared.answered)
                 .iter()
                 .any(|n| n.identifier == target)
+    }
+
+    /// Ends the link to the node `peer` where the node holds one, as the peer closing it does:
+    /// a link the node keeps to `peer` ([`Mesh::keep_connected`]) opens again.
+    pub fn end_link(&self, peer: Uuid) {
+        let link = lock(&self.shared.links).get(&peer).cloned();
+        if let Some(link) = link {
+            self.drop_link(&link);
+            link.shutdown();
+        }
     }
 
     /// The peers the node holds a link to.
@@ -1570,7 +1609,7 @@ impl Mesh {
 
 /// The node's peer links as the port of the management port: who is linked, and calls to the
 /// nodes they reach, which the compat RPC passes on for Icinga Web 2
-/// (ARC-php-hub-rows-in-adapter §3). The mesh runs on `runtime`, which another thread drives; a
+/// (ARC-php-schema-in-shared-crate §3). The mesh runs on `runtime`, which another thread drives; a
 /// call waits for its answer on the caller's thread, which must not be one of the runtime's.
 pub struct MeshPeerLinks {
     mesh: Mesh,
@@ -1634,7 +1673,7 @@ mod tests {
     // Criterion 3 of mesh-hardening ticket 03: with the memory of notifications full, each
     // notification the node passes on takes the place of the oldest, and the memory stays within
     // its bound.
-    // Verifies: ARC-php-hub-rows-in-adapter
+    // Verifies: ARC-php-schema-in-shared-crate
     #[test]
     fn a_full_memory_of_notifications_forgets_the_oldest_first() {
         let (keys, mut notified, now) = (RandomState::new(), Notified::new(), Instant::now());
@@ -1656,7 +1695,7 @@ mod tests {
 
     // Criterion 3 of mesh-hardening ticket 03: a notification older than its age is forgotten
     // when the next one arrives, and a younger one stays.
-    // Verifies: ARC-php-hub-rows-in-adapter
+    // Verifies: ARC-php-schema-in-shared-crate
     #[test]
     fn a_notification_is_forgotten_after_its_age() {
         let (keys, mut notified, start) = (RandomState::new(), Notified::new(), Instant::now());
@@ -1676,7 +1715,7 @@ mod tests {
     // Criterion 3 of mesh-hardening ticket 03, for requests: at most PASSED_ON_SAME_AT_MOST
     // passages of one content at once, another content and the reserved peers' share beside them,
     // and an ended passage makes room and leaves no entry behind.
-    // Verifies: ARC-php-hub-rows-in-adapter
+    // Verifies: ARC-php-schema-in-shared-crate
     #[test]
     fn the_passages_of_one_request_are_bounded_and_end_with_their_wait() {
         let keys = RandomState::new();
@@ -1726,7 +1765,7 @@ mod tests {
 
     // Ticket 02 of mesh-hardening: one IPv6 host filled every handshake of a listener from eight
     // addresses of its /64 each. Distinct addresses of one /64 share its bound.
-    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
     #[test]
     fn the_handshakes_of_one_ipv6_prefix_are_bounded_together() {
         let mut addresses: Vec<String> = (1..=HANDSHAKES_PER_ADDRESS_AT_MOST)
@@ -1742,7 +1781,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
     #[test]
     fn a_handshake_from_another_ipv6_prefix_is_admitted() {
         let mut addresses: Vec<String> = (1..=HANDSHAKES_PER_ADDRESS_AT_MOST)
@@ -1754,7 +1793,7 @@ mod tests {
     }
 
     // An IPv4 source counts by its address, and an IPv4-mapped IPv6 address as that IPv4 address.
-    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
     #[test]
     fn an_ipv4_source_counts_by_its_address_and_a_mapped_one_as_ipv4() {
         let mut addresses = vec!["192.0.2.1"; HANDSHAKES_PER_ADDRESS_AT_MOST - 1];
@@ -1778,7 +1817,7 @@ mod tests {
 
     // An IPv4 peer that arrives through NAT64 or SIIT, in the well-known prefix 64:ff9b::/96,
     // counts as its IPv4 address, not with every other IPv4 peer behind the translator.
-    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
     #[test]
     fn a_nat64_source_counts_as_its_embedded_ipv4_address() {
         let mut addresses = vec!["64:ff9b::c000:201"; HANDSHAKES_PER_ADDRESS_AT_MOST];
@@ -1799,7 +1838,7 @@ mod tests {
 
     // Ticket 12 of revision-2026-11-28: a mapped or NAT64 source counts as the IPv4 address the
     // allowed networks judge it as, an IPv4 source as itself, and any other IPv6 source as its /64.
-    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
     #[test]
     fn a_source_holds_the_ipv4_address_the_allowed_networks_judge() {
         let ip = |text: &str| text.parse::<IpAddr>().unwrap();
@@ -1814,7 +1853,7 @@ mod tests {
     }
 
     // A handshake that ends frees its place in the bound of its /64.
-    // Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+    // Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
     #[test]
     fn a_handshake_that_ends_frees_its_place_in_its_ipv6_prefix() {
         let all = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));

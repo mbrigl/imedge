@@ -55,7 +55,8 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// A copy of the workspace under `dir`, as a worktree holds it: the manifests, the crates, the
-/// scenario definitions, and the device profiles.
+/// scenario definitions, the device profiles, and the vendored crates that `[patch.crates-io]`
+/// builds.
 fn worktree(dir: &Path) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let _ = std::fs::remove_dir_all(dir);
@@ -63,7 +64,7 @@ fn worktree(dir: &Path) {
     for file in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
         std::fs::copy(root.join(file), dir.join(file)).unwrap();
     }
-    for tree in [".cargo", "crates", "scenarios", "profiles"] {
+    for tree in [".cargo", "crates", "scenarios", "profiles", "vendor"] {
         copy_tree(&root.join(tree), &dir.join(tree));
     }
 }

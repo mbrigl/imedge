@@ -4,3 +4,10 @@
 # CC_aarch64_unknown_linux_musl.
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
+
+# The bundled SQLite leaves out the loading of extensions, which the build script of
+# libsqlite3-sys enables whatever its features (DAT-central-store-own-schema §15). Every build of
+# the workspace compiles it so, the tests' too; force keeps a variable of the environment from
+# replacing it.
+[env]
+LIBSQLITE3_FLAGS = { value = "-DSQLITE_OMIT_LOAD_EXTENSION", force = true }

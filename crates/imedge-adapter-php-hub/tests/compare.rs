@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use imedge_adapter_php_hub::TargetTable;
 use imedge_adapter_php_hub::compare::{self, Row, Rows, Series, Tolerance};
+use imedge_php_schema::TargetTable;
 
 const TOLERANCE: Tolerance = Tolerance {
     relative: 0.01,

@@ -21,8 +21,12 @@ pub const WALK_PAGE: usize = 1_000;
 /// The most bindings a page of a walk holds.
 pub const WALK_MOST: usize = 10_000;
 
-/// Has a scenario poll a target after a delay, as the composition root wires it.
-pub type Trigger = Box<dyn Fn(Scenario, KnownTarget, Duration) + Send + Sync>;
+/// The most triggered polls a node holds before they run: a poll beyond is refused.
+pub const TRIGGERED_AT_MOST: usize = 256;
+
+/// Has a scenario poll a target after a delay, as the composition root wires it; false where it
+/// holds as many polls as it takes and takes no more.
+pub type Trigger = Box<dyn Fn(Scenario, KnownTarget, Duration) -> bool + Send + Sync>;
 
 /// Why a call of the management port failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -36,6 +40,12 @@ pub enum SnmpManagementError {
     /// The address lies outside the networks the node may send a credential to.
     #[error("{0} lies outside the networks the node may send a credential to")]
     NotAllowed(std::net::IpAddr),
+    /// A run of a scenario found more bindings than the caller takes.
+    #[error("the scenario finds more than {0} objects on the target; walk it instead")]
+    TooMany(usize),
+    /// The node holds as many triggered polls as it takes.
+    #[error("the node holds {0} triggered polls already; poll again once they ran")]
+    Busy(usize),
     #[error("{0}")]
     Snmp(SnmpError),
 }
@@ -100,8 +110,8 @@ impl SnmpManagement {
     }
 
     /// Asks `address` once for the objects of the scenario's request with the credential
-    /// `credential`: a get of its objects, or a walk of each column of its table. Returns the
-    /// variable bindings and how long it took.
+    /// `credential`: a get of its objects, or a walk of each column of its table, each of at most
+    /// [`WALK_MOST`] bindings. Returns the variable bindings and how long it took.
     ///
     /// # Errors
     /// When the credential is unknown, or the target gave no answer.
@@ -111,10 +121,39 @@ impl SnmpManagement {
         address: SocketAddr,
         scenario: &Scenario,
     ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
+        let (target, rows) = self.target(credential, address)?;
+        self.ask_scenario(&target, rows, scenario, None)
+    }
+
+    /// Asks the target `device` once for the objects of the scenario's request, as
+    /// [`Self::run`], with the target's own credential, at its own address; a run that finds
+    /// more than `at_most` bindings stops there and fails, so that no run holds the node or its
+    /// answer without bound (API-hub-calls-edge-nodes §4).
+    ///
+    /// # Errors
+    /// When the node polls no such target, it gave no answer, or it holds more objects.
+    pub fn run_on(
+        &self,
+        device: Uuid,
+        scenario: &Scenario,
+        at_most: usize,
+    ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
+        let (target, rows) = self.target_of(device)?;
+        self.ask_scenario(&target, rows, scenario, Some(at_most))
+    }
+
+    /// The bindings of the scenario's request on `target`; at most `at_most` in all, where
+    /// given, else at most [`WALK_MOST`] of each column.
+    fn ask_scenario(
+        &self,
+        target: &SnmpTarget,
+        rows: usize,
+        scenario: &Scenario,
+        at_most: Option<usize>,
+    ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
         let Request::Snmp(request) = &scenario.source.request else {
             return Ok((Vec::new(), Duration::ZERO));
         };
-        let (target, rows) = self.target(credential, address)?;
         let started = Instant::now();
         let mut bindings = Vec::new();
         let mut ask = |request: &SnmpRequest| -> Result<(), SnmpManagementError> {
@@ -122,12 +161,19 @@ impl SnmpManagement {
                 SnmpRequest::Get(oids) => {
                     let get =
                         SnmpOperation::Get(oids.iter().map(|o| Oid::new(o.clone())).collect());
-                    bindings.extend(self.ask(&get, &target)?);
+                    bindings.extend(self.ask(&get, target)?);
                 }
                 SnmpRequest::Table(columns) => {
                     for column in columns {
                         let root = Oid::new(column.clone());
-                        bindings.extend(self.page(&target, rows, &root, None, WALK_MOST)?);
+                        // One more than the bound tells a run that holds more.
+                        let limit = at_most.map_or(WALK_MOST, |most| {
+                            most.saturating_sub(bindings.len()).saturating_add(1)
+                        });
+                        bindings.extend(self.page(target, rows, &root, None, limit)?);
+                        if at_most.is_some_and(|most| bindings.len() > most) {
+                            break;
+                        }
                     }
                 }
                 SnmpRequest::InContexts(_) => {}
@@ -137,6 +183,11 @@ impl SnmpManagement {
         match request {
             SnmpRequest::InContexts(inner) => ask(inner)?,
             other => ask(other)?,
+        }
+        if let Some(most) = at_most
+            && bindings.len() > most
+        {
+            return Err(SnmpManagementError::TooMany(most));
         }
         Ok((bindings, started.elapsed()))
     }
@@ -157,9 +208,36 @@ impl SnmpManagement {
         limit: Option<usize>,
     ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
         let (target, rows) = self.target(credential, address)?;
+        self.walked(&target, rows, root, after, limit)
+    }
+
+    /// Walks the subtree below `root` on the target `device`, as [`Self::walk`], with the
+    /// target's own credential, at its own address.
+    ///
+    /// # Errors
+    /// When the node polls no such target, or it gave no answer.
+    pub fn walk_on(
+        &self,
+        device: Uuid,
+        root: Oid,
+        after: Option<Oid>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
+        let (target, rows) = self.target_of(device)?;
+        self.walked(&target, rows, root, after, limit)
+    }
+
+    fn walked(
+        &self,
+        target: &SnmpTarget,
+        rows: usize,
+        root: Oid,
+        after: Option<Oid>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<VarBind>, Duration), SnmpManagementError> {
         let limit = limit.unwrap_or(WALK_PAGE).clamp(1, WALK_MOST);
         let started = Instant::now();
-        let bindings = self.page(&target, rows, &root, after, limit)?;
+        let bindings = self.page(target, rows, &root, after, limit)?;
         Ok((bindings, started.elapsed()))
     }
 
@@ -246,8 +324,11 @@ impl SnmpManagement {
             .target(device)
             .ok_or(SnmpManagementError::NoTarget(device))?;
         self.allowed(target.target.address)?;
-        (self.trigger)(scenario, target, delay);
-        Ok(())
+        if (self.trigger)(scenario, target, delay) {
+            Ok(())
+        } else {
+            Err(SnmpManagementError::Busy(TRIGGERED_AT_MOST))
+        }
     }
 
     /// The target at `address`, asked with its own credential, as the PHP node's poller finds
@@ -261,17 +342,41 @@ impl SnmpManagement {
     ) -> Result<(SnmpTarget, usize), SnmpManagementError> {
         let _ = credential;
         self.allowed(address.ip())?;
-        let (known, own) = self
+        let found = self
             .known
             .with_credentials()
             .into_iter()
-            .find(|(t, _)| {
-                t.target
-                    .socket_addr()
-                    .unwrap_or_else(|| SocketAddr::new(t.target.address, 161))
-                    == address
-            })
+            .find(|(t, _)| Self::address_of(t) == address)
             .ok_or(SnmpManagementError::NoTargetAt(address))?;
+        Ok(self.asked(found))
+    }
+
+    /// The target `device` the node polls, asked with its own credential at its own address;
+    /// one outside the allowed networks is refused before any request, as an address is, and one
+    /// whose credential the node lacks is none.
+    fn target_of(&self, device: Uuid) -> Result<(SnmpTarget, usize), SnmpManagementError> {
+        if let Some(known) = self.known.target(device) {
+            self.allowed(known.target.address)?;
+        }
+        let found = self
+            .known
+            .with_credentials()
+            .into_iter()
+            .find(|(t, _)| t.uuid == device)
+            .ok_or(SnmpManagementError::NoTarget(device))?;
+        Ok(self.asked(found))
+    }
+
+    fn address_of(known: &KnownTarget) -> SocketAddr {
+        known
+            .target
+            .socket_addr()
+            .unwrap_or_else(|| SocketAddr::new(known.target.address, 161))
+    }
+
+    /// The target as the node asks it: its address, its credential, its timeout, and the rows
+    /// of one getBulk request its quirks allow.
+    fn asked(&self, (known, own): (KnownTarget, Arc<SnmpCredential>)) -> (SnmpTarget, usize) {
         let quirks = (self.quirks)(&known.target);
         let rows = quirks
             .max_repetitions
@@ -279,11 +384,11 @@ impl SnmpManagement {
             .map_or(ROWS_PER_REQUEST, |cap| cap.min(ROWS_PER_REQUEST))
             .max(1);
         let target = SnmpTarget {
-            address,
+            address: Self::address_of(&known),
             credential: own,
             timeout: quirks.timeout,
         };
-        Ok((target, rows))
+        (target, rows)
     }
 
     /// Refuses an address outside the networks the node may send a credential to.
@@ -299,7 +404,7 @@ impl SnmpManagement {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
@@ -367,8 +472,8 @@ mod tests {
 
     /// The management port over `device`, of the targets `targets`, each by its number and
     /// address, sending a credential only inside `allowed`; a triggered scenario is dropped.
-    fn management_allowing(
-        device: Arc<Device>,
+    pub(crate) fn management_allowing(
+        device: Arc<dyn SnmpPort>,
         allowed: imedge_domain::AllowedNetworks,
         targets: &[(u128, &str)],
     ) -> SnmpManagement {
@@ -398,7 +503,7 @@ mod tests {
             )
             .unwrap();
         let inventory = Arc::new(Inventory::new(store, identities));
-        SnmpManagement::new(known, inventory, device, Box::new(|_, _, _| {}))
+        SnmpManagement::new(known, inventory, device, Box::new(|_, _, _| true))
     }
 
     // The review of ticket 12: no caller has the node send a stored credential to an address of
@@ -431,7 +536,7 @@ mod tests {
     // Ticket 05 of mesh-hardening, criterion 4 at the use case: a walk, a scenario, or a
     // triggered scenario of a target outside the allowed networks is refused with the reason
     // before any request, an IPv4-mapped address of it too; a target inside is asked as before.
-    // Verifies: Q-4
+    // Verifies: Q-4, API-hub-calls-edge-nodes
     #[test]
     fn a_target_outside_the_allowed_networks_is_refused_before_any_request() {
         let device = Arc::new(Device::default());
@@ -466,6 +571,16 @@ mod tests {
             snmp.trigger(scenario.clone(), Uuid::from_u128(5), Duration::ZERO),
             Err(SnmpManagementError::NotAllowed(_))
         ));
+        // A walk and a run of the target by its UUID, as a call over the hub link names it, are
+        // refused alike, so that the hub answers them as the node's own socket does.
+        assert!(matches!(
+            snmp.walk_on(Uuid::from_u128(5), arcs(1), None, None),
+            Err(SnmpManagementError::NotAllowed(_))
+        ));
+        assert!(matches!(
+            snmp.run_on(Uuid::from_u128(5), &scenario, 10),
+            Err(SnmpManagementError::NotAllowed(_))
+        ));
         assert!(device.0.lock().unwrap().is_empty(), "nothing was sent");
         let inside: SocketAddr = "10.1.2.3:161".parse().unwrap();
         snmp.run(OWN, inside, &scenario).unwrap();
@@ -496,6 +611,51 @@ mod tests {
         );
         let (all, _) = snmp.walk(OWN, known, root, None, None).unwrap();
         assert_eq!(all.len(), 9);
+    }
+
+    // The review of ticket 25 of the hub: the hub names the target by its UUID; the node walks
+    // it page by page and runs a scenario on it with its own credential, and a run that finds more
+    // objects than its bound stops after one more and fails, so that it holds neither the node nor
+    // its answer without bound; a UUID the node does not poll is no target.
+    // Verifies: API-hub-calls-edge-nodes, SEC-collectors-only-read
+    #[test]
+    fn a_target_is_walked_and_run_by_its_uuid_and_a_run_is_bounded() {
+        let device = Arc::new(Device::default());
+        let snmp = management(device.clone());
+        let polled = Uuid::from_u128(7);
+        let root = Oid::new(vec![1, 3, 6, 1, 2, 1, 1]);
+        let (first, _) = snmp.walk_on(polled, root.clone(), None, Some(2)).unwrap();
+        assert_eq!(
+            first.iter().map(|b| b.oid.clone()).collect::<Vec<_>>(),
+            [arcs(1), arcs(2)]
+        );
+        let (next, _) = snmp.walk_on(polled, root, Some(arcs(2)), Some(2)).unwrap();
+        assert_eq!(
+            next.iter().map(|b| b.oid.clone()).collect::<Vec<_>>(),
+            [arcs(3), arcs(4)]
+        );
+        let mut table = Scenario::defined("system-info").unwrap();
+        table.source.request = Request::Snmp(SnmpRequest::Table(vec![vec![1, 3, 6, 1, 2, 1, 1]]));
+        let (all, _) = snmp.run_on(polled, &table, 9).unwrap();
+        assert_eq!(all.len(), 9);
+        device.1.lock().unwrap().clear();
+        assert_eq!(
+            snmp.run_on(polled, &table, 4).unwrap_err(),
+            SnmpManagementError::TooMany(4)
+        );
+        let asked: u32 = device.1.lock().unwrap().iter().map(|(rows, _)| rows).sum();
+        assert_eq!(asked, 5, "the run asked for one object more than its bound");
+        let asked = device.0.lock().unwrap().clone();
+        assert!(asked.iter().all(|(address, credential)| {
+            address.to_string() == "192.0.2.1:161"
+                && matches!(credential, SnmpCredential::V2c { community } if community.expose() == "own")
+        }));
+        let missing = Uuid::from_u128(8);
+        assert_eq!(
+            snmp.walk_on(missing, arcs(1), None, None).unwrap_err(),
+            SnmpManagementError::NoTarget(missing)
+        );
+        assert!(snmp.run_on(missing, &table, 9).is_err());
     }
 
     // The re-review of ticket 12: a walk asks a target with the quirks of its profile, its rows

@@ -1,0 +1,14 @@
+# Runs the comparison of the shadow operation, imedge-hub-compare.service, once a day; a day the
+# host was off it runs at the next boot. The runbook enables it (README, Shadow operation of the
+# hub); the installation leaves it disabled.
+[Unit]
+Description=IMEdge hub: the daily comparison with the PHP hub in shadow operation
+Documentation=https://github.com/im-edge
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=imedge-hub-compare.service
+
+[Install]
+WantedBy=timers.target

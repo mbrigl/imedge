@@ -1,0 +1,40 @@
+# Cases of scripts/sensor-mutants.sh, read by scripts/test-sensor-mutants.sh.
+#
+# One case per line, four fields separated by ' | ':
+#
+#   <exit code> | <what the output holds> | <name> | <change>
+#
+# The second field is '<key>', then ' @ <subject>' for each datum the line names, read as by
+# table_holds of scripts/lib/selftest.sh; a field that starts with '!' holds where no such line
+# holds.
+#
+# A line that starts with '#' is a comment, not a case. Each case runs on a fixture repository of
+# its own: a first commit holds a crate fx whose src/lib.rs has two functions, each with a test
+# that does not decide it, a third behind its feature extra, with a test behind it that decides
+# it, and a README.md; a second commit makes the change, and the sensor reads
+# the range from the first commit to the second. The crate, as src/lib.rs has it:
+#
+#   is_adult(age)  'let limit = 18;', then 'age >= limit'; its test holds is_adult(30) only,
+#                  so the mutant that makes it return true survives
+#   double(n)      'let factor = 2;', then 'n * factor'; its test holds double(2) == 4 only,
+#                  so the mutant that replaces '*' with '+' survives
+#   triple(n)      behind the feature extra, 'let factor = 3;', then 'n * factor'; its test,
+#                  behind the feature too, holds triple(2) == 6, which every mutant breaks
+#
+# The change is a list of steps separated by '; ', each one of:
+#
+#   limit    the line 'let limit = 18;' of is_adult rewritten, its comparison left as it is
+#   factor   the line 'let factor = 2;' of double rewritten, its product left as it is
+#   triple   the line 'let factor = 3;' of triple rewritten, its product left as it is
+#   decide   the test of is_adult holds is_adult(17) false and is_adult(18) true instead
+#   fail     the test of double holds double(2) == 5, which fails
+#   readme   a line added to README.md
+#
+0 | mutants/survivor:missed @ src/lib.rs @ * @ double | a survivor on a line the range left, in a function it changed, is reported | factor
+0 | !mutants/survivor:missed @ is_adult | a function the range left alone is not mutated | factor
+0 | mutants/survivor:missed @ src/lib.rs @ is_adult | a test that does not decide a changed function leaves its mutant reported | limit
+0 | !mutants/survivor:missed @ double | the survivor of a function the range left alone is not reported | limit
+0 | !mutants/survivor:missed @ is_adult | a test that decides the changed function leaves no survivor | limit; decide
+0 | !mutants/survivor:missed @ triple | the tests behind a feature run, so they decide the code behind it | triple
+0 | mutants/range:unchanged | a range that changes no Rust file mutates nothing | readme
+1 | mutants/run:undecided | a test that fails at the head decides nothing | limit; fail

@@ -16,11 +16,11 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use imedge_adapter_php_hub::Translation;
 use imedge_adapter_php_hub::compare::{
     self, Difference, FILE_KEY, FILES, Pair, Report, Row, Rows, Target, Tolerance,
 };
 use imedge_adapter_php_hub::hub_db::HubDatabase;
+use imedge_php_schema::Translation;
 use uuid::Uuid;
 
 const USAGE: &str = "usage: imedge-shadow-compare --php-node UUID --rust-node UUID

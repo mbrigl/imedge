@@ -1,12 +1,14 @@
-//! The metric store of the node on rrdcached and rrdtool (DAT-metrics-stay-local-sensor-excepted,
+//! The metric store of the node on rrdcached and rrdtool (DAT-metrics-local-sensor-value-travels,
 //! OPS-crates-chosen-per-port §5): it writes the measurements of the node in batches to
 //! rrdcached through a client of the rrdcached protocol written here, keeps the inventory of its
-//! RRD files, and runs rrdtool as an external program for graphs. No C library is linked
+//! RRD files, and runs rrdtool as an external program for graphs and for the RRD files the hub's
+//! comparison of the shadow operation reads (`RrdFileReader`). No C library is linked
 //! (SEC-no-system-libraries). The files keep the layout of the PHP node's metric store
 //! (API-mixed-operation-compatible §8), so a Rust node writes into them in place.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod daemon;
+mod files;
 mod info;
 mod inventory;
 mod layout;
@@ -20,13 +22,15 @@ use std::sync::Arc;
 
 use imedge_app::MetricFileRecords;
 use imedge_app::management::{
-    ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Summary,
+    GraphRequest, ManagementError, MetricStoreInfo, RrdFileEntry, RrdtoolOutput, Series,
+    SeriesRequest, Summary,
 };
 use imedge_app::ports::{MetricStoreManagement, MetricWriter};
 use imedge_domain::Measurement;
 use uuid::Uuid;
 
 pub use daemon::{Layout, RunAs};
+pub use files::RrdFileReader;
 pub use inventory::{Entry, Instance};
 pub use layout::is_filename;
 pub use rrdtool::Rrdtool;
@@ -224,5 +228,17 @@ impl MetricStoreManagement for RrdMetricStores {
 
     fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError> {
         Ok(self.store(store)?.scheduled_deletions())
+    }
+
+    fn series(&self, store: Uuid, request: &SeriesRequest) -> Result<Series, ManagementError> {
+        self.store(store)?.series(request)
+    }
+
+    fn image(&self, store: Uuid, request: &GraphRequest) -> Result<Vec<u8>, ManagementError> {
+        self.store(store)?.image(request)
+    }
+
+    fn files(&self, store: Uuid) -> Option<usize> {
+        self.store(store).ok().map(|s| s.files())
     }
 }

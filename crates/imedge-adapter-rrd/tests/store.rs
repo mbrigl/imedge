@@ -32,7 +32,7 @@ fn traffic(seconds: u64, octets: f64) -> Vec<imedge_domain::Measurement> {
     ]
 }
 
-// Verifies: DAT-metrics-stay-local-sensor-excepted, API-mixed-operation-compatible
+// Verifies: DAT-metrics-local-sensor-value-travels, API-mixed-operation-compatible
 #[test]
 fn the_store_creates_files_in_the_layout_of_today_and_writes_batches() {
     if !available() {
@@ -616,4 +616,245 @@ fn a_store_inside_a_terminal() {
     let pid = stores.stores()[0].rrdcached_pid().unwrap();
     std::fs::write(record.join("rrdcached"), pid.to_string()).unwrap();
     stores.stop();
+}
+
+// Criteria 1 and 2 of ticket 09 of the hub, at the metric store: a read of series gives the
+// values the RRD file holds for the period, as rrdtool's own fetch gives them, and a graph is the
+// PNG image rrdtool renders. A file outside the data directory, a name that is no data source or
+// no function, and an empty read are refused before rrdtool runs.
+// Verifies: API-hub-node-protocol, API-versioned-rest-management
+#[test]
+fn a_read_of_series_gives_the_values_the_file_holds_and_a_graph_its_image() {
+    use imedge_app::management::{Column, GraphRequest, SeriesRequest};
+    if !available() {
+        return;
+    }
+    let dir = directory("series");
+    let stores = open(&dir);
+    for minute in 0..30u64 {
+        stores
+            .write(&[measurement(
+                "cpu",
+                None,
+                "load",
+                MetricKind::Gauge,
+                T + 60 * minute,
+                (minute % 5) as f64,
+            )])
+            .unwrap();
+    }
+    let file = files(&dir).remove(0);
+    stores.flush(STORE, &file).unwrap();
+    let (start, end) = (T as i64 + 300, T as i64 + 1500);
+    let request = SeriesRequest {
+        file: file.clone(),
+        data_sources: vec!["load".into()],
+        functions: vec!["AVERAGE".into()],
+        start,
+        end,
+        rows: 1000,
+    };
+    let series = stores.series(STORE, &request).unwrap();
+    assert_eq!(
+        series.columns,
+        [Column {
+            data_source: "load".into(),
+            function: "AVERAGE".into()
+        }]
+    );
+    let fetched = rrdtool(
+        &dir,
+        &[
+            "fetch",
+            &file,
+            "AVERAGE",
+            "--start",
+            &start.to_string(),
+            "--end",
+            &end.to_string(),
+            "-r",
+            &series.step.to_string(),
+        ],
+    );
+    let mut held = std::collections::BTreeMap::new();
+    for line in fetched.lines().filter(|l| l.contains(": ")) {
+        let (time, value) = line.split_once(": ").unwrap();
+        let value: f64 = value.trim().parse().unwrap();
+        held.insert(time.trim().parse::<i64>().unwrap(), value);
+    }
+    let mut compared = 0;
+    for (i, row) in series.rows.iter().enumerate() {
+        let time = series.start + i as i64 * i64::from(series.step);
+        if let (Some(value), Some(expected)) = (row[0], held.get(&time)) {
+            assert!(
+                (value - expected).abs() < 1e-9,
+                "{time}: {value} {expected}"
+            );
+            compared += 1;
+        }
+    }
+    assert!(
+        compared >= 15,
+        "{compared} values of {series:?} against {fetched}"
+    );
+
+    let image = stores
+        .image(
+            STORE,
+            &GraphRequest {
+                file: file.clone(),
+                data_sources: vec!["load".into()],
+                function: "MAX".into(),
+                start,
+                end,
+                width: 400,
+                height: 100,
+            },
+        )
+        .unwrap();
+    assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"), "{:?}", &image[..8]);
+
+    refuses_what_is_no_series(&stores, &request);
+    assert_eq!(stores.files(STORE), Some(1));
+    stores.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A file outside the data directory, a name that is no data source or no function, and a read
+/// of no function are refused before rrdtool runs.
+fn refuses_what_is_no_series(
+    stores: &imedge_adapter_rrd::RrdMetricStores,
+    request: &imedge_app::management::SeriesRequest,
+) {
+    use imedge_app::management::SeriesRequest;
+    let refusals = [
+        SeriesRequest {
+            file: "../x.rrd".into(),
+            ..request.clone()
+        },
+        SeriesRequest {
+            data_sources: vec!["load:x".into()],
+            ..request.clone()
+        },
+        SeriesRequest {
+            functions: vec!["SUM".into()],
+            ..request.clone()
+        },
+        SeriesRequest {
+            functions: Vec::new(),
+            ..request.clone()
+        },
+    ];
+    for refused_request in &refusals {
+        assert!(
+            matches!(
+                stores.series(STORE, refused_request),
+                Err(ManagementError::Refused(_))
+            ),
+            "{refused_request:?}"
+        );
+    }
+}
+
+fn check(
+    host: &str,
+    seconds: u64,
+    values: &[(&str, f64)],
+) -> imedge_app::performance::PerformanceData {
+    imedge_app::performance::PerformanceData {
+        host: host.into(),
+        service: Some("ping".into()),
+        instance: None,
+        check_command: Some("ping4".into()),
+        timestamp: seconds,
+        values: values
+            .iter()
+            .map(|(label, value)| imedge_app::performance::PerformanceValue {
+                label: (*label).into(),
+                kind: MetricKind::Gauge,
+                value: *value,
+                unit: "ms".into(),
+            })
+            .collect(),
+    }
+}
+
+// The review of ticket 11 of the hub: the store reports the values it took, so that the export
+// carries no other (DAT-icinga-measurements-optionally-to-clickhouse §1). rrdcached refuses a
+// value not newer than the last of its file; the store refuses a new instance once it holds
+// `files_at_most` files, and a label its file holds no data source for.
+// Verifies: DAT-icinga-measurements-optionally-to-clickhouse
+#[test]
+fn the_store_reports_the_values_it_took_and_none_it_refused() {
+    use imedge_app::performance::PerformanceStore;
+    if !available() {
+        return;
+    }
+    let dir = directory("taken");
+    let stores = open(&dir);
+    let store = &stores.stores()[0];
+    let first =
+        PerformanceStore::write(&**store, &[check("web01", T + 1, &[("rta", 1.0)])], 1).unwrap();
+    assert_eq!(first.taken, vec![check("web01", T + 1, &[("rta", 1.0)])]);
+    let second = PerformanceStore::write(
+        &**store,
+        &[
+            check("web01", T + 1, &[("rta", 2.0)]),
+            check("web01", T + 2, &[("rta", 3.0), ("new", 5.0)]),
+            check("web02", T + 2, &[("rta", 4.0)]),
+        ],
+        1,
+    )
+    .unwrap();
+    assert_eq!(second.taken, vec![check("web01", T + 2, &[("rta", 3.0)])]);
+    assert_eq!(second.files.len(), 1);
+    assert_eq!(second.files[0].host, "web01");
+    assert_eq!(
+        store
+            .counters
+            .rejected
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+    assert_eq!(files(&dir).len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A file starts before its first measurement, also where that measurement is on the full hour:
+// rrdcached refuses an update at the start of a file as not newer, so a start on the
+// measurement's hour itself would lose it. Found by the export tests of ticket 11 of the hub,
+// which failed when run in the first minute of an hour.
+// Verifies: API-mixed-operation-compatible
+#[test]
+fn a_first_measurement_on_the_full_hour_is_written() {
+    if !available() {
+        return;
+    }
+    let hour = 1_795_291_200;
+    assert_eq!(hour % 3600, 0);
+    let dir = directory("hour");
+    let stores = open(&dir);
+    stores
+        .write(&[measurement(
+            "cpu",
+            None,
+            "load",
+            MetricKind::Gauge,
+            hour,
+            1.0,
+        )])
+        .unwrap();
+    let store = &stores.stores()[0];
+    assert_eq!(
+        store
+            .counters
+            .rejected
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    let file = files(&dir).remove(0);
+    stores.flush(STORE, &file).unwrap();
+    let info = rrdtool(&dir, &["info", &file]);
+    assert!(info.contains("last_update = 1795291200"), "{info}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

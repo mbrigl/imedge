@@ -19,8 +19,8 @@ its MySQL database, and Icinga Web 2 stay unchanged: the PHP hub registers a Rus
 it its credentials and targets, and writes its change stream into the database as it does for a
 PHP edge node. Each node can go back to PHP on its own. The RRD files stay in place.
 
-In step 2 the hub moves to Rust. [`docs/plan/hub/spec.md`](../hub/spec.md) plans it, not this
-spec.
+In step 2 the hub moves to Rust. `docs/plan/hub/spec.md` planned it, not this spec; that plan
+closed with the design revision of 2026-12-07 and stands in the history.
 
 ## Existing behaviour
 
@@ -30,12 +30,12 @@ contract suite, a protocol description, a schema description, and recorded walks
 later ticket is tested against them. Existing data moves as follows: RRD files are reused in place;
 a Rust edge node starts its change stream above the last position the PHP hub stored for it, or a
 full comparison by checksums runs; configuration is imported by a command. How the central
-database moves in step 2 is planned in [`docs/plan/hub/spec.md`](../hub/spec.md).
+database moves in step 2 was planned in `docs/plan/hub/spec.md`.
 
 ## Goals served
 
 - G-1, G-2, G-3, G-5, G-6, G-8, G-11, the goals of step 1.
-- Step 2 serves G-4, G-7, G-9, and G-10; [`docs/plan/hub/spec.md`](../hub/spec.md) plans it.
+- Step 2 serves G-4, G-7, G-9, and G-10; `docs/plan/hub/spec.md` planned it.
 - Q-1, Q-2, Q-3, Q-4, Q-5, Q-6
 
 ## User stories
@@ -56,7 +56,7 @@ database moves in step 2 is planned in [`docs/plan/hub/spec.md`](../hub/spec.md)
 8. As an operator, I want to fall back to the PHP node of one host until it is accepted, so that
    a failed migration costs little.
 9. Moved: the integrator's versioned REST interface is a story of step 2, served by
-   [`docs/plan/hub/spec.md`](../hub/spec.md).
+   `docs/plan/hub/spec.md` while it was open.
 10. As a tenant, I want to see only my own targets, inventory, and measurements, so that my data
    stays apart from other tenants.
 11. As a developer, I want every SNMP scenario to be data with golden-file tests, so that I add or
@@ -73,7 +73,7 @@ database moves in step 2 is planned in [`docs/plan/hub/spec.md`](../hub/spec.md)
 - The workspace has a domain crate, an application crate with use cases and port traits, one crate
   per adapter, and the composition root `imedge-node`.
 - This spec covers step 1: the edge node up to its shadow operation and rollout against the PHP
-  hub. Step 2, the hub, is planned in [`docs/plan/hub/spec.md`](../hub/spec.md).
+  hub. Step 2, the hub, was planned in `docs/plan/hub/spec.md`.
 - Rust edge nodes speak the protocol of the PHP hub as
   [API-mixed-operation-compatible](../../adr/API-mixed-operation-compatible.md) decides, and
   switch one at a time as
@@ -104,13 +104,13 @@ database moves in step 2 is planned in [`docs/plan/hub/spec.md`](../hub/spec.md)
 - Compatibility is tested at the local socket and at peer links, against the recorded contract and
   against running PHP nodes, a PHP hub with MariaDB among them.
 - Storage is tested at the ports, against rrdcached and MariaDB running in the Dev Container.
-  The storage tests of step 2 are planned in [`docs/plan/hub/spec.md`](../hub/spec.md).
+  The storage tests of step 2 were planned in `docs/plan/hub/spec.md`.
 - Throughput is tested by the benchmark that measured the baseline, on the same hardware.
 
 ## Out of scope
 
 - The Rust hub, step 2 of the migration, which
-  [`docs/plan/hub/spec.md`](../hub/spec.md) plans with its own scope.
+  `docs/plan/hub/spec.md` planned with its own scope.
 - Collection techniques beyond TCP, ICMP, and SNMP.
 - Storage of raw flow records, write operations to devices, and a user interface.
 
@@ -118,7 +118,7 @@ database moves in step 2 is planned in [`docs/plan/hub/spec.md`](../hub/spec.md)
 
 The accepted ADRs of [`docs/adr/`](../../adr/README.md) and the proposed
 [DAT-flows-only-aggregated](../../adr/DAT-flows-only-aggregated.md) bind this work, the `NUC-` base
-included. The proposed ADRs of the hub bind [`docs/plan/hub/spec.md`](../hub/spec.md), not this
+included. The proposed ADRs of the hub bound `docs/plan/hub/spec.md`, not this
 work.
 The open decisions were settled with the maintainer on 2026-11-18, as proposed ADRs and a draft
 change of the specification. The maintainer settled on 2026-11-29 that the PHP repositories `node`,

@@ -14,7 +14,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 
 - **Node** — One running IMEdge program on one host, identified by a UUID and a name.
   _Avoid:_ datanode, daemon.
-- **Node role** — The set of adapters a node runs: edge, hub, or all-in-one.
+- **Node role** — The set of adapters a node runs: edge or hub, each by a program of its own. An
+  all-in-one host runs both programs, each as a service of its own.
   _Avoid:_ node type.
 - **Edge node** — A node close to the devices that polls and receives data, keeps measurements
   locally, and forwards inventory changes.
@@ -26,10 +27,12 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   the domain, such as the service manager.
 - **Adapter** — A crate `imedge-adapter-<name>` that implements one or more ports for one
   technology.
-- **Composition root** — The crate `imedge-node`, which wires adapters to ports for the node role.
+- **Composition root** — The crate of a node role that wires adapters to ports and builds its
+  program: `imedge-node` with `imedge` for the edge, `imedge-hub` with `imedge-hub` for the hub.
+- **Composition crate** — The name the ADRs of the roles give the **Composition root** of a role.
 - **PHP feature** — A part of the PHP node that its configuration enables, such as snmp, metrics,
   or inventory; the import keeps the settings of each under `[features.<name>]`. Not a Cargo
-  feature, which selects the node roles a build carries.
+  feature, which selects what a build of a composition root carries.
 - **Mesh** — The network of nodes connected by peer links, with routing across several hops.
 - **Peer link** — An mTLS connection between two nodes of the PHP mesh that carries remote
   procedure calls in JSON-RPC over netstrings. Not a hub link.
@@ -38,10 +41,21 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   Protocol Buffers messages of its own. Not a peer link.
 - **Sealing key** — The key pair an edge node generates for each hello on a hub link and holds in
   memory only; the hub seals each secret of a credential to its public key with HPKE.
+- **Origin** — Whom a call of the hub to an edge node is made for: the hub itself, the local
+  socket, or a REST token, with its tenant and an identifier that holds no secret.
+- **Health report** — What an edge node tells its hub of itself when asked: its version, the fill
+  of its buffers, and the state of its metric stores.
 - **Node certificate** — The X.509 certificate of a node, carrying its UUID and its roles.
 - **Certificate role** — A permission in a node certificate: peer, control, or admin.
   _Avoid:_ permission extension.
-- **Enrollment** — The first issue of a node certificate against a one-time token.
+- **Enrollment** — The first issue of a node certificate of the hub's CA against an enrollment
+  token, over the hub link's port without a client certificate.
+- **Enrollment token** — The one-time token an operator issues at the hub for one enrollment:
+  it names the tenant, the roles, and optionally the node, expires, carries the fingerprint of
+  the hub's CA, and works once. Not an API token.
+- **Renewal** — The issue of a node certificate of the hub's CA for a new key over the node's hub
+  link, once two thirds of the current one's validity have passed; it keeps the node UUID and the
+  roles.
 - **Management port** — The one abstract interface through which anything outside a node uses
   it.
   _Avoid:_ node API.
@@ -70,11 +84,22 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   checks from that description.
 - **Tenant binding** — How a resource type ties its objects to a tenant: to their own tenant,
   through a parent object, or shared and read-only for every tenant.
+- **Placement** — Where a rack stands in a facility, or a device sits in a rack: the container,
+  the height units the object takes there, and its offsets along the container's axes. A rack and
+  a device each hold one placement at most, as fields of their own.
+- **Reference data** — The tables every tenant reads and none writes: the vendors of blocks of
+  MAC addresses, the postal codes, the autonomous systems, and the countries of ranges of IP
+  addresses. A resource type of them is shared and read-only.
 - **Distribution hook** — The extension of a resource type by which each committed write of it
   passes the point that starts the distribution of configuration to the edge nodes.
 - **Special operation** — An operation of the REST interface that does more than storing and that
   no extension of a resource type serves: measurements and the Grafana endpoints of measurements,
   and calls to edge nodes.
+- **API token** — The bearer secret a REST client presents, which the hub's command issues bound
+  to one tenant and one role, `read` or `admin`, and shows once; the hub keeps its hash alone.
+  _Avoid:_ API key.
+- **Token file** — The file `api-tokens` in the hub's state directory, apart from the central
+  database, that holds the identifier, tenant, role, and hash of each API token.
 - **Routing target** — The node or metric store a call on the local socket or a peer link is
   meant for, named by the `target` member of the request; a node passes a call for another on.
   Not a target in the sense above.
@@ -93,6 +118,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   _Avoid:_ SNMP agent.
 - **Credential** — The secret data needed to query a target, such as an SNMP community or SNMPv3
   user keys.
+- **Credential key** — The key of a hub in SQLite mode that seals the secrets of the credentials
+  at rest, a file apart from the database and its backups. Not the sealing key of a hub link.
 - **Allowed networks** — The IPv4 and IPv6 prefixes an operator names for a node, outside which it
   sends no credential. Absent, they allow every address; an empty list allows none.
 - **Tenant** — The owner of a set of targets, inventory, and measurements, kept apart from other
@@ -163,11 +190,19 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Stream position** — The place in a change stream up to which a reader has processed changes.
   On the local socket and the peer link it has the form of a Redis stream ID, `<ms>-<n>`, and
   a request may also name `+` (the last entry), `-` (the first), or `0-0` (before the first).
+- **Trap** — An SNMP trap or inform a target sent to an edge node, as the node keeps it: when it
+  arrived, from which address, in which version, the trap OID, and the variable bindings.
 - **Trap stream** — The ordered log of the SNMP traps and informs an edge node received, which it
   offers over the hub link only to its followed hub. It keeps its own bounds per target and in age.
 - **Central schema** — The MySQL schema of the PHP hub's central inventory, from
   `inventory-feature`, described in `schema/php-hub/central-schema.md`. Its tables, columns, key
   properties, and checksums are known only to the PHP-hub adapter.
+- **Central database** — The SQLite database of a hub, `inventory.db` in its state directory,
+  which holds the central inventory in a schema of this project, not the central schema. Only the
+  running hub opens it, and a lock file beside it keeps a second hub out.
+- **SQLite mode** — A hub that keeps the central inventory in its central database. The default.
+- **MySQL mode** — A hub, built with the Cargo feature `mysql`, that runs on the PHP hub's MySQL
+  or MariaDB database in the central schema, for today's Icinga Web 2 module.
 - **Discovery** — The scan of address ranges for targets that answer.
   _Avoid:_ scan job.
 - **Discovery job** — One running or finished discovery with its results.
@@ -181,3 +216,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Shadow operation** — PHP and Rust nodes querying the same targets into separate stores, for
   comparison. For the hubs: the Rust hub reads the same edge nodes' change streams beside the PHP
   hub into a store of its own, while the edge nodes follow the PHP hub.
+- **Configuration drift** — The targets, discovery candidates, and credentials that Icinga Web 2
+  writes into the PHP hub's database during shadow operation, after the Rust hub's copy or import
+  of it, and that only the PHP hub therefore holds.
+- **Known difference** — A difference between the PHP hub and the Rust hub that G-4 names as an
+  exception, with its reason.

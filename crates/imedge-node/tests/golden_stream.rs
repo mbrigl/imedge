@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 const GOLDEN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../imedge-adapter-php-hub/tests/golden"
+    "/../imedge-php-schema/tests/golden"
 );
 const WALKS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -97,7 +97,7 @@ fn walk(name: &str) -> RecordedWalk {
     RecordedWalk::parse(&std::fs::read_to_string(Path::new(WALKS).join(name)).unwrap()).unwrap()
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter, DAT-embedded-store-replaces-redis, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, DAT-embedded-store-replaces-redis, API-mixed-operation-compatible
 #[test]
 fn a_sequence_of_walks_yields_the_entries_of_the_php_node() {
     let mut files = 0;

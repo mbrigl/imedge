@@ -1,7 +1,8 @@
 //! The program `imedge`: runs the node, creates a configuration, imports one of a PHP node,
 //! switches a PHP edge node to this node, keeps the PHP node's certificate commands for the
-//! node's own key and certificates, and calls a method of a running node over its local socket,
-//! as the PHP node's `rpc` command does. The commands of the PHP mesh, `migrate-php`, `csr`,
+//! node's own key and certificates, changes the hub the node follows and accepts the Rust hub
+//! (`hub follow`, `hub accept`), and calls a method of a running node over its local socket, as
+//! the PHP node's `rpc` command does. The commands of the PHP mesh, `migrate-php`, `csr`,
 //! `certificate`, and `trust`, need the Cargo feature `php-hub`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -18,7 +19,8 @@ use imedge_app::text::printable;
 use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::{composition, import_php};
+use imedge_node::service_user::ServiceUser;
+use imedge_node::{certificates, composition, hub_command, import_php};
 #[cfg(feature = "php-hub")]
 use imedge_node::{migrate_php, peer_links};
 
@@ -42,7 +44,7 @@ enum Command {
         /// The name of the node; the host name by default.
         #[arg(long)]
         name: Option<String>,
-        /// The node role: edge, hub, or all-in-one.
+        /// The node role: edge, the one role imedge runs; the hub runs as imedge-hub.
         #[arg(long, default_value = "edge")]
         role: NodeRole,
         #[command(flatten)]
@@ -57,9 +59,15 @@ enum Command {
         /// default /etc/default/imedge and /etc/sysconfig/imedge.
         #[arg(long = "env-file")]
         env_files: Vec<PathBuf>,
-        /// The node role; derived from the features by default.
+        /// The node role: edge, the one role imedge runs. A PHP node with the duties of a hub is
+        /// refused; imedge-hub imports it, and --beside-hub the edge part of an all-in-one node.
         #[arg(long)]
         role: Option<NodeRole>,
+        /// The edge part of a PHP node of the role all-in-one, whose hub part
+        /// `imedge-hub migrate-php` imports: leave out the hub-only features, and bind
+        /// /run/imedge-edge/node.sock beside the hub's socket.
+        #[arg(long = "beside-hub")]
+        beside_hub: bool,
         #[command(flatten)]
         output: Output,
     },
@@ -76,9 +84,15 @@ enum Command {
         /// default /etc/default/imedge and /etc/sysconfig/imedge.
         #[arg(long = "env-file")]
         env_files: Vec<PathBuf>,
-        /// The node role; derived from the features by default.
+        /// The node role: edge, the one role imedge runs. A PHP node with the duties of a hub is
+        /// refused; imedge-hub imports it, and --beside-hub the edge part of an all-in-one node.
         #[arg(long)]
         role: Option<NodeRole>,
+        /// The edge part of a PHP node of the role all-in-one, whose hub part
+        /// `imedge-hub migrate-php` imports: leave out the hub-only features, and bind
+        /// /run/imedge-edge/node.sock beside the hub's socket.
+        #[arg(long = "beside-hub")]
+        beside_hub: bool,
         /// The node UUID of the hub at an address the PHP node connects to, as ADDRESS=UUID;
         /// one for each address.
         #[arg(long = "peer", value_parser = parse_peer)]
@@ -116,22 +130,54 @@ enum Command {
         #[command(flatten)]
         output: Output,
     },
-    #[cfg(feature = "php-hub")]
     /// Print the node's certificate signing request, making its key first where it has none.
     Csr {
+        /// The request of the key of [hub-link], for a certificate of the Rust hub's CA, in place
+        /// of the key of the peer links of the PHP mesh.
+        #[arg(long)]
+        hub_link: bool,
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
-    #[cfg(feature = "php-hub")]
     /// Store the node's certificate, signed by the CA, e.g. by `imedge sign` of a PHP hub.
     Certificate {
         /// The signed certificate, e.g. --cert "-----BEGIN CERTIFICATE-----...".
         #[arg(long, allow_hyphen_values = true)]
         cert: String,
+        /// Store it as the certificate of [hub-link], a certificate of the Rust hub's CA, beside
+        /// the certificate of the PHP mesh.
+        #[arg(long)]
+        hub_link: bool,
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
+    },
+    /// Enroll the node at the Rust hub's CA with a one-time token, which `imedge-hub enrollment
+    /// issue` printed, read from standard input: make a new key, receive the node's certificate
+    /// of the hub's CA, and keep it with the CA certificate as those of [hub-link]. The node
+    /// trusts the CA of the token's fingerprint and the hub of the token's UUID alone. Without
+    /// [hub-link], the command adds the section with the hub's address and UUID. The certificate
+    /// of the PHP hub's CA stays. The new key waits in <key>.pending until the certificate is
+    /// written, so that a run after a lost answer sends it again with the same token. Run as
+    /// root, the command gives the files it writes to the service user imedge, which renews them.
+    Enroll {
+        /// The hub's address, host:port, where the configuration has no [hub-link].
+        #[arg(long)]
+        address: Option<String>,
+        /// The directory of the key and the certificates where the configuration has no
+        /// [hub-link]; /var/lib/imedge/pki by default.
+        #[arg(long)]
+        pki: Option<PathBuf>,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Change the hub the node follows, or accept the Rust hub it follows, in its configuration
+    /// file; a running node takes the change into effect at once.
+    Hub {
+        #[command(subcommand)]
+        command: HubCommand,
     },
     /// Call a method of the running node, or through it of another node, over its local socket.
     Rpc {
@@ -152,12 +198,38 @@ enum Command {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
-    #[cfg(feature = "php-hub")]
-    /// Trust a CA certificate for the peer links.
+    /// Trust a CA certificate for the peer links, and print the SHA-256 fingerprint of each.
     Trust {
         /// The CA certificate, e.g. --ca-cert "-----BEGIN CERTIFICATE-----...".
         #[arg(long = "ca-cert", alias = "caCert", allow_hyphen_values = true)]
         ca_cert: String,
+        /// Make it the one CA of [hub-link], the Rust hub's, in place of a CA of the peer links of
+        /// the PHP mesh.
+        #[arg(long)]
+        hub_link: bool,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+}
+
+/// The commands of the hubs the node follows.
+#[derive(Subcommand)]
+enum HubCommand {
+    /// Follow the hub of the UUID: the Rust hub of [hub-link], or the PHP hub of [mesh.peers].
+    /// The node takes the hub's assignment and refuses the other hub's calls that change it. The
+    /// command refuses the PHP hub where an entry above the position it stored is gone.
+    Follow {
+        /// The node UUID of the hub.
+        hub: uuid::Uuid,
+        /// The configuration file.
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Accept the Rust hub the node follows: the node leaves out the PHP-hub adapter, its peer
+    /// link to the PHP hub, and the PHP hub's floor of its change stream. Refused while the node
+    /// follows the PHP hub.
+    Accept {
         /// The configuration file.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
@@ -178,9 +250,157 @@ struct Output {
 /// The group of the service user of the unit `imedge`.
 const SERVICE_GROUP: &str = "imedge";
 
-#[cfg(feature = "php-hub")]
 /// The service user of the unit `imedge`.
 const SERVICE_USER: &str = "imedge";
+
+/// The result of `$run` on the peer links of the PHP mesh, which a build without the feature
+/// `php-hub` does not have.
+macro_rules! mesh {
+    ($run:expr) => {{
+        #[cfg(feature = "php-hub")]
+        let ran = $run;
+        #[cfg(not(feature = "php-hub"))]
+        let ran = Err::<_, String>(
+            "this build has no peer links of the PHP mesh; name --hub-link".into(),
+        );
+        ran
+    }};
+}
+
+/// The commands `csr`, `certificate`, and `trust`, for the peer links of the PHP mesh or, with
+/// `--hub-link`, for the hub link.
+fn certificate_command(command: Command) -> Result<(), String> {
+    match command {
+        Command::Csr { hub_link, config } => {
+            let config = load(&config)?;
+            let request = if hub_link {
+                certificates::hub_link_csr(&config)?
+            } else {
+                mesh!(peer_links::csr(&config))?
+            };
+            print!("{request}");
+            Ok(())
+        }
+        Command::Certificate {
+            cert,
+            hub_link,
+            config,
+        } => {
+            let config = load(&config)?;
+            if hub_link {
+                certificates::store_hub_link_certificate(&config, &cert)?;
+            } else {
+                mesh!(peer_links::store_certificate(&config, &cert))?;
+            }
+            eprintln!("imedge: the certificate has been stored");
+            Ok(())
+        }
+        Command::Trust {
+            ca_cert,
+            hub_link,
+            config,
+        } => {
+            let config = load(&config)?;
+            let fingerprints = if hub_link {
+                vec![certificates::trust_hub_ca(&config, &ca_cert)?]
+            } else {
+                mesh!(peer_links::trust(&config, &ca_cert))?
+            };
+            eprintln!("imedge: the CA certificate is trusted");
+            for fingerprint in fingerprints {
+                println!("SHA-256 fingerprint of the CA: {fingerprint}");
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The command `enroll`: reads the token from standard input, never from the command line, so
+/// that no list of processes and no shell history holds it.
+fn enroll(
+    config: &std::path::Path,
+    address: Option<&str>,
+    pki: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let mut token = String::new();
+    std::io::stdin()
+        .read_line(&mut token)
+        .map_err(|e| format!("cannot read the token from standard input: {e}"))?;
+    let owner = owner_as(nix::unistd::geteuid().as_raw(), &|path| {
+        std::fs::read_to_string(path)
+    })?;
+    let destination = imedge_node::enrollment::Destination {
+        address,
+        pki,
+        owner,
+    };
+    let enrolled = imedge_node::enrollment::enroll(config, &token, &destination);
+    token.clear();
+    let enrolled = enrolled?;
+    if enrolled.repeated {
+        eprintln!("imedge: sent the pending key of an earlier run again");
+    }
+    eprintln!(
+        "imedge: enrolled at the hub {} with the roles {}; its CA has the SHA-256 fingerprint {}",
+        enrolled.hub, enrolled.roles, enrolled.fingerprint
+    );
+    if enrolled.added_section {
+        eprintln!(
+            "imedge: added the section [hub-link] to {}",
+            config.display()
+        );
+    }
+    eprintln!("imedge: the node links to the hub with its new certificate from its next start");
+    Ok(())
+}
+
+/// The service user imedge of the group imedge, which gets the files a command writes where it
+/// runs as root (`euid` 0), as `read` reads /etc/passwd and /etc/group; none otherwise, where
+/// the files stay the command's user's.
+fn owner_as(
+    euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+) -> Result<Option<ServiceUser>, String> {
+    if euid != 0 {
+        return Ok(None);
+    }
+    let table = |path: &str| read(path).map_err(|e| format!("cannot read {path}: {e}"));
+    let missing = |what: &str| {
+        format!(
+            "the {what} {SERVICE_USER} does not exist; run as root, the command gives the files \
+             it writes to the service user, which packaging/install.sh makes"
+        )
+    };
+    let uid = id_of(&table("/etc/passwd")?, SERVICE_USER).ok_or_else(|| missing("user"))?;
+    let gid = id_of(&table("/etc/group")?, SERVICE_GROUP).ok_or_else(|| missing("group"))?;
+    Ok(Some(ServiceUser { uid, gid }))
+}
+
+/// The commands `hub follow` and `hub accept`.
+fn hub_command(command: HubCommand) -> Result<(), String> {
+    let (done, what) = match command {
+        HubCommand::Follow { hub, config } => (
+            hub_command::follow(&config, hub)?,
+            format!("follows the hub {hub}"),
+        ),
+        HubCommand::Accept { config } => (
+            hub_command::accept(&config)?,
+            "has the Rust hub it follows accepted".to_owned(),
+        ),
+    };
+    let when = if done.reloaded {
+        "now"
+    } else {
+        "from its next start"
+    };
+    if done.written {
+        eprintln!("imedge: the node {what} {when}");
+    } else {
+        eprintln!("imedge: the configuration held the setting already; the node {what} {when}");
+    }
+    Ok(())
+}
 
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
@@ -196,6 +416,7 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Run { config } => run_node(&config),
         Command::Init { name, role, output } => {
+            config::runs_here(role).map_err(|e| e.to_string())?;
             let name = match name {
                 Some(name) => name,
                 None => read_trimmed("/proc/sys/kernel/hostname")?,
@@ -210,11 +431,13 @@ fn run(command: Command) -> Result<(), String> {
             home,
             env_files,
             role,
+            beside_hub,
             output,
         } => {
             let options = import_php::ImportOptions {
                 env_files: env_files_or_default(env_files),
                 role,
+                beside_hub,
             };
             let config = import_php::import(&home, &options).map_err(|e| e.to_string())?;
             write_output(&output, &config.to_toml())
@@ -224,6 +447,7 @@ fn run(command: Command) -> Result<(), String> {
             home,
             env_files,
             role,
+            beside_hub,
             peers,
             pki,
             redis_server,
@@ -239,6 +463,7 @@ fn run(command: Command) -> Result<(), String> {
                 import: import_php::ImportOptions {
                     env_files: env_files_or_default(env_files),
                     role,
+                    beside_hub,
                 },
                 peers: peers.into_iter().collect(),
                 pki: pki.unwrap_or_else(|| home.join("pki")),
@@ -251,18 +476,15 @@ fn run(command: Command) -> Result<(), String> {
             };
             migrate(&home, &options, &owner, &output)
         }
-        #[cfg(feature = "php-hub")]
-        Command::Csr { config } => {
-            let request = peer_links::csr(&load(&config)?)?;
-            print!("{request}");
-            Ok(())
+        Command::Enroll {
+            address,
+            pki,
+            config,
+        } => enroll(&config, address.as_deref(), pki.as_deref()),
+        command @ (Command::Csr { .. } | Command::Certificate { .. } | Command::Trust { .. }) => {
+            certificate_command(command)
         }
-        #[cfg(feature = "php-hub")]
-        Command::Certificate { cert, config } => {
-            peer_links::store_certificate(&load(&config)?, &cert)?;
-            eprintln!("imedge: the certificate has been stored");
-            Ok(())
-        }
+        Command::Hub { command } => hub_command(command),
         Command::Rpc {
             command,
             target,
@@ -275,12 +497,6 @@ fn run(command: Command) -> Result<(), String> {
                 None => load(&config)?.node.socket,
             };
             rpc(&socket, &command, target, params.as_deref())
-        }
-        #[cfg(feature = "php-hub")]
-        Command::Trust { ca_cert, config } => {
-            peer_links::trust(&load(&config)?, &ca_cert)?;
-            eprintln!("imedge: the CA certificate is trusted");
-            Ok(())
         }
     }
 }
@@ -354,7 +570,7 @@ fn migrate(
         return Err(format!("{} exists; it is never replaced", named.display()));
     }
     Config::parse(&text, &named).map_err(|e| e.to_string())?;
-    let service = migrate_php::ServiceUser { uid, gid };
+    let service = ServiceUser { uid, gid };
     let migrated = migrate_php::migrate(home, &config, options, service)?;
     write_output(output, &text)?;
     for warning in &migrated.warnings {
@@ -375,7 +591,7 @@ fn migrate(
             printable(&store.display().to_string())
         );
     }
-    let given = migrate_php::hand_over(&migrated.handed, uid, gid).map_err(|why| {
+    let given = imedge_node::service_user::hand_over(&migrated.handed, uid, gid).map_err(|why| {
         format!(
             "the migration is complete, but these files it wrote were not given to \
              {owner}:{group}. Before you start the node, find out who put each of these in place, and give what \
@@ -423,7 +639,7 @@ fn run_node(path: &Path) -> Result<(), String> {
         "imedge: node {} ({}) starts as {}",
         config.node.name, config.node.uuid, config.node.role
     );
-    composition::run(&config).map_err(|e| e.to_string())?;
+    composition::run(&config, path).map_err(|e| e.to_string())?;
     eprintln!("imedge: stopped");
     Ok(())
 }
@@ -507,7 +723,7 @@ fn group_id(name: &str) -> Result<u32, String> {
 mod tests {
     use clap::Parser;
 
-    use super::{Cli, id_of};
+    use super::{Cli, ServiceUser, id_of, owner_as};
 
     // The review of 2026-11-29: a user or group the files of /etc do not list, such as one of
     // LDAP alone, is named by its number, as chown takes it; a name the files list wins.
@@ -522,21 +738,71 @@ mod tests {
         assert_eq!(id_of(table, "nobody-here"), None);
     }
 
-    // A build without the PHP hub's support offers none of the commands of the PHP mesh.
+    // Decision 43 of the hub's pull request: run as root, `imedge enroll` gives its files to
+    // the service user imedge of the group imedge, and refuses where either does not exist; run
+    // as another user, it gives them to nobody and reads neither file.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn the_files_of_a_command_run_as_root_go_to_the_service_user() {
+        let tables = |passwd: &'static str, group: &'static str| {
+            move |path: &str| match path {
+                "/etc/passwd" => Ok(passwd.to_owned()),
+                "/etc/group" => Ok(group.to_owned()),
+                _ => Err(std::io::Error::other("no such table")),
+            }
+        };
+        let users = "root:x:0:0::/root:/bin/sh\nimedge:x:981:981::/var/lib/imedge:/sbin/nologin\n";
+        let groups = "root:x:0:\nwheel:x:10:\nimedge:x:975:\n";
+        assert_eq!(
+            owner_as(0, &tables(users, groups)),
+            Ok(Some(ServiceUser { uid: 981, gid: 975 }))
+        );
+        let unread = |_: &str| -> std::io::Result<String> { panic!("read as another user") };
+        assert_eq!(owner_as(1000, &unread), Ok(None));
+        let no_user = owner_as(0, &tables("root:x:0:0::/root:/bin/sh\n", groups)).unwrap_err();
+        assert_eq!(
+            no_user,
+            "the user imedge does not exist; run as root, the command gives the files it writes \
+             to the service user, which packaging/install.sh makes"
+        );
+        let no_group = owner_as(0, &tables(users, "root:x:0:\n")).unwrap_err();
+        assert_eq!(
+            no_group,
+            "the group imedge does not exist; run as root, the command gives the files it writes \
+             to the service user, which packaging/install.sh makes"
+        );
+    }
+
+    // A build without the PHP hub's support offers none of the commands of the PHP mesh: no
+    // `migrate-php`, and `csr`, `certificate`, and `trust` for the hub link alone (ticket 14 of
+    // the hub), refusing the files of the mesh.
     // Verifies: ARC-roles-by-composition
     #[cfg(not(feature = "php-hub"))]
     #[test]
     fn a_build_without_the_php_hub_offers_no_command_of_the_php_mesh() {
-        for command in ["migrate-php", "csr", "certificate", "trust"] {
-            let Err(error) = Cli::try_parse_from(["imedge", command]) else {
-                panic!("{command} is offered");
-            };
-            assert_eq!(
-                error.kind(),
-                clap::error::ErrorKind::InvalidSubcommand,
-                "{command}: {error}"
-            );
+        let Err(error) = Cli::try_parse_from(["imedge", "migrate-php"]) else {
+            panic!("migrate-php is offered");
+        };
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::InvalidSubcommand,
+            "{error}"
+        );
+        for command in [
+            &["csr"][..],
+            &["certificate", "--cert", "-"],
+            &["trust", "--ca-cert", "-"],
+        ] {
+            let mut args = vec!["imedge"];
+            args.extend_from_slice(command);
+            args.push("--hub-link");
+            assert!(Cli::try_parse_from(&args).is_ok(), "{command:?} --hub-link");
         }
+        let refused: Result<(), String> = mesh!(Ok(()));
+        assert_eq!(
+            refused,
+            Err("this build has no peer links of the PHP mesh; name --hub-link".into())
+        );
     }
 
     // The default build offers them.

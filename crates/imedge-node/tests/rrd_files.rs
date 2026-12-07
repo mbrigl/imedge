@@ -221,7 +221,7 @@ fn hub_entries(state: &Arc<dyn StateStore>) -> Vec<(String, String, String, Opti
 
 // Ticket 31, criterion 1: a file the metric store creates for an identified target reaches the
 // hub as the entries of the five tables, and its deletion as the delete of its file's entry.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[test]
 fn a_file_created_and_deleted_reaches_the_hub_as_the_entries_of_its_five_tables() {
     if !available() {
@@ -283,7 +283,7 @@ fn a_file_created_and_deleted_reaches_the_hub_as_the_entries_of_its_five_tables(
 
 // Ticket 31, criterion 4: a file of a target without a hub UUID stays in the local store; the
 // hub's stream carries no entry for it.
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn a_file_of_a_target_without_a_hub_uuid_reaches_no_hub() {
     if !available() {
@@ -369,7 +369,7 @@ fn definitions_come_first(entries: &[(String, String, String, Option<String>)]) 
 
 // The re-review of ticket 31: files of two targets with interleaved layouts reach the hub after
 // every definition they name, once per node, also after a restart and read from the start.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[test]
 fn every_definition_a_file_names_reaches_the_hub_before_the_file() {
     let dir = directory("order");
@@ -439,7 +439,7 @@ fn every_definition_a_file_names_reaches_the_hub_before_the_file() {
 // fresh database, gets every definition a file names before that file: the trim keeps the
 // definitions. The definitions of the files adopted from a PHP node take their entries too, so
 // a later file of the same layout does not come without them.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[test]
 fn a_hub_reading_a_trimmed_stream_from_its_start_gets_every_definition_before_the_files() {
     let dir = directory("trimmed");

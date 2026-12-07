@@ -3,7 +3,7 @@
 //! handlers as on its local socket, and only to a peer that holds the peer role. A Rust node
 //! stands in for the PHP hub: its own compat RPC passes the calls on over its link to the edge
 //! node, as the PHP hub passes them on (API-icinga-via-compat-adapter,
-//! ARC-php-hub-rows-in-adapter §3, SEC-mtls-node-identity-roles §4).
+//! ARC-php-schema-in-shared-crate §3, SEC-mtls-node-identity-roles §4).
 //!
 //! Mirrors im-edge/node@65f829b: the methods of the namespaces `node`,
 //! `metrics`, `rrd`, and `metricStore`, the routing of a request by its target, and the worker
@@ -302,7 +302,7 @@ const METHODS: &[&str] = &[
 // Criterion 1 of the ticket for Icinga Web 2 at the PHP hub, without the PHP hub: every case of
 // these methods that names a target, sent to the hub's local socket with the edge node as the
 // target, answers as the case records.
-// Verifies: API-icinga-via-compat-adapter, ARC-php-hub-rows-in-adapter
+// Verifies: API-icinga-via-compat-adapter, ARC-php-schema-in-shared-crate
 #[test]
 fn the_node_methods_answer_through_the_hub_as_the_contract_records() {
     let methods: Vec<String> = METHODS.iter().map(|m| (*m).to_owned()).collect();
@@ -335,7 +335,7 @@ fn the_node_methods_answer_through_the_hub_as_the_contract_records() {
 
 // Criterion 2 of the ticket for Icinga Web 2 at the PHP hub: the hub learns the edge node's
 // metric store from its routing answer, and a request for the store reaches the edge node.
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[test]
 fn the_hub_routes_a_request_for_a_metric_store_to_the_edge_node() {
     let pair = linked(&[Role::Peer]);
@@ -473,7 +473,7 @@ fn known_targets() -> Arc<imedge_app::targets::KnownTargets> {
 // Ticket 12, the dispatcher's decision: over a link, the snmp methods that change the node's
 // state are the node's own hub's alone, the hub's targets among them; the others reach any peer
 // of the peer role.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[test]
 fn only_the_nodes_own_hub_changes_the_snmp_state_over_a_link() {
     const CHANGES: [(&str, &str); 6] = [
@@ -638,7 +638,7 @@ fn switch_changes(dir: &std::path::Path) -> Arc<ChangeStream> {
 // records. The PHP node answered node.streamDbChanges on its local socket too; the Rust node
 // answers it over the peer link alone, from the PHP-hub adapter, so each case is sent to the
 // edge node.
-// Verifies: API-mixed-operation-compatible, API-icinga-via-compat-adapter, ARC-php-hub-rows-in-adapter
+// Verifies: API-mixed-operation-compatible, API-icinga-via-compat-adapter, ARC-php-schema-in-shared-crate
 #[test]
 fn the_change_stream_answers_through_the_hub_as_the_contract_records() {
     let methods = [
@@ -773,7 +773,7 @@ fn allowed_networks_edge(sent: &Arc<Sent>) -> impl FnOnce(CompatRpc) -> CompatRp
         known.clone(),
         inventory,
         sent.clone(),
-        Box::new(|_, _, _| {}),
+        Box::new(|_, _, _| true),
     );
     let discovery = imedge_app::discovery::Discovery::new(
         sent.clone(),

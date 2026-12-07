@@ -3,16 +3,19 @@
 //! tests issued. A peer is accepted only with a certificate of a trusted CA that carries the
 //! expected node identity, the transition mode decides on certificates without the node UUID, and
 //! a call needs the role of its namespace (SEC-mtls-node-identity-roles, Q-3,
-//! ARC-php-hub-rows-in-adapter §3, §4).
+//! ARC-php-schema-in-shared-crate §3, §4).
 //!
 //! Mirrors im-edge/node@65f829b: the certificates of the PHP node's CA.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use common::Running;
 use imedge_adapter_php_hub::link::{
     CALL_REFUSED, LinkError, LinkTls, Mesh, MeshSettings, Methods, Namespace,
 };
@@ -148,7 +151,7 @@ async fn name(mesh: &Mesh, target: Uuid) -> Value {
 
 // Criteria 1 and 2 of the mesh and PKI ticket, among Rust nodes: B is connected to by A and C,
 // calls go both ways over each link, and A reaches C over two hops.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn links_in_both_directions_carry_calls_and_a_line_routes_over_two_hops() {
     let ca = TestCa::new("mesh CA");
@@ -199,7 +202,7 @@ impl VerifiedPeers for Relabelled {
 
 // Criterion 1 of the ticket "a peer link carries the identity the verifier computed": a
 // certificate of the PHP hub's CA without the node URI, under the transition mode.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_link_knows_a_transitional_peer_by_the_identity_the_verifier_gave() {
     let hub_ca = TestCa::new("PHP hub CA");
@@ -242,7 +245,7 @@ async fn a_link_knows_a_transitional_peer_by_the_identity_the_verifier_gave() {
 // Criterion 2 of the ticket "a peer link carries the identity the verifier computed": a
 // certificate of another trusted CA with a UUID and roles; the link knows the peer by what the
 // verifier hands on, and reads nothing of the certificate itself.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_link_knows_a_peer_of_another_ca_by_the_identity_handed_on() {
     let hub_ca = TestCa::new("PHP hub CA");
@@ -653,6 +656,44 @@ async fn an_administrative_call_needs_the_admin_role_in_the_certificate() {
     }
 }
 
+// Criterion 7 of ticket 14 of the hub, with the certificates the hub's CA issues: a peer whose
+// certificate lacks the admin role cannot make an administrative call; one with it can.
+// Verifies: SEC-mtls-node-identity-roles, SEC-hub-ca-one-online-key
+#[tokio::test]
+async fn a_certificate_of_the_hubs_ca_without_the_admin_role_cannot_administer() {
+    use imedge_adapter_pki::ca::{CertificateAuthority, NODE_VALIDITY, Window};
+    let hub_ca = CertificateAuthority::create("IMEdge hub CA").unwrap();
+    let roots = TestCa::from_pem(&hub_ca.key_pem().unwrap(), &hub_ca.certificate_pem());
+    let issue = |node: Uuid, roles: &[Role]| {
+        let issued = hub_ca
+            .issue_with_new_key(node, Roles::of(roles), Window::from_now(NODE_VALIDITY))
+            .unwrap();
+        Issued {
+            certificate: issued.certificate,
+            key: issued.key.unwrap().to_string(),
+        }
+    };
+    let b = node(B, &issue(B, &[Role::Peer]), &[&roots], false);
+    let at_b = listen(&b).await;
+    for (id, roles, admitted) in [
+        (C, vec![Role::Peer, Role::Control], false),
+        (D, vec![Role::Peer, Role::Admin], true),
+    ] {
+        let caller = node(id, &issue(id, &roles), &[&roots], false);
+        caller.connect(&at_b, B).await.unwrap();
+        match caller.call(B, "admin.echo", json!([1])).await.unwrap() {
+            Ok(echoed) => {
+                assert!(admitted, "{roles:?}");
+                assert_eq!(echoed, json!([1]));
+            }
+            Err(refused) => {
+                assert!(!admitted, "{roles:?}: {refused:?}");
+                assert_eq!(refused.code, CALL_REFUSED);
+            }
+        }
+    }
+}
+
 const PHP_CA: &[u8] = include_bytes!("../../imedge-adapter-php-hub/tests/golden/php-ca.pem");
 const PHP_HUB: &[u8] = include_bytes!("../../imedge-adapter-php-hub/tests/golden/php-hub.pem");
 const PHP_HUB_UUID: Uuid = Uuid::from_u128(0xf1fe_e063_8fce_48bb_9490_3025_1b0f_5fdb);
@@ -686,7 +727,7 @@ fn verify_php_hub(
 
 // Criteria 3 and 6 of the mesh and PKI ticket, on the certificates a PHP hub issued: its CA (RSA
 // 4096) and its listener's certificate (RSA 2048, the UUID as common name and DNS name).
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[test]
 fn the_php_hub_certificate_passes_in_the_transition_mode_for_the_hub_alone() {
     verify_php_hub(PHP_CA, PHP_HUB_UUID, TransitionMode::new(true)).unwrap();
@@ -720,7 +761,7 @@ fn the_certificate_commands_make_the_key_and_store_the_certificates() {
     let dir = std::env::temp_dir().join(format!("imedge-pki-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let role = imedge_node::composition::built_roles()[0];
+    let role = "edge";
     let config = dir.join("node.toml");
     std::fs::write(
         &config,
@@ -784,6 +825,36 @@ fn the_certificate_commands_make_the_key_and_store_the_certificates() {
     assert!(!ok && text.contains("transition-ca"), "{text}");
     let after = std::fs::read_to_string(dir.join("pki/ca.pem")).unwrap();
     assert_eq!(after, trusted, "the trusted CAs stay as they were");
+    // The second review of ticket 14 of the hub, finding 9: with the transition mode on and no
+    // transition-ca, a document of two CAs, added where the node trusts none yet, is refused as a
+    // second document is, since the configuration would no longer load; nothing is written.
+    std::fs::remove_file(dir.join("pki/ca.pem")).unwrap();
+    let bundle = format!("{}{}", ca.certificate(), second.certificate());
+    let (ok, text) = imedge(&["trust", "--ca-cert", &bundle, "--config", config]);
+    assert!(
+        !ok && text.contains("would hold 2 CAs") && text.contains("transition-ca"),
+        "{text}"
+    );
+    assert!(!dir.join("pki/ca.pem").exists(), "nothing is trusted");
+    // The review of ticket 14 of the hub, finding 7: with the transition mode off, the document
+    // of two CAs is trusted, and the SHA-256 fingerprint of each is printed
+    // (SEC-hub-ca-one-online-key §21).
+    let text = std::fs::read_to_string(config).unwrap();
+    std::fs::write(
+        config,
+        text.replacen("[mesh]\n", "[mesh]\ntransition-mode = false\n", 1),
+    )
+    .unwrap();
+    let (ok, text) = imedge(&["trust", "--ca-cert", &bundle, "--config", config]);
+    assert!(ok, "{text}");
+    for each in [&ca, &second] {
+        let der = &imedge_adapter_pki::certificates(each.certificate().as_bytes(), "").unwrap()[0];
+        let line = format!(
+            "SHA-256 fingerprint of the CA: {}",
+            imedge_adapter_pki::ca::fingerprint(der)
+        );
+        assert!(text.contains(&line), "{line}: {text}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -831,7 +902,7 @@ async fn command_line(config: &std::path::Path, dir: &std::path::Path) -> [(bool
 // [mesh] connects out to its peer and is connected to on its listener, and answers calls on both
 // links. The node methods ticket adds the command line, which calls the node over its local
 // socket and another node through it.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter, API-icinga-via-compat-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate, API-icinga-via-compat-adapter
 #[tokio::test]
 async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let dir = std::env::temp_dir().join(format!("imedge-run-mesh-{}", std::process::id()));
@@ -858,7 +929,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at_node = free.local_addr().unwrap().to_string();
     drop(free);
-    let role = imedge_node::composition::built_roles()[0];
+    let role = "edge";
     let config = dir.join("node.toml");
     std::fs::write(
         &config,
@@ -872,13 +943,13 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
         ),
     )
     .unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(&config)
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = Running::start(
+        std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(&config)
+            .stderr(std::process::Stdio::null()),
+    );
 
     let mut connected_out = false;
     for _ in 0..3 {
@@ -938,7 +1009,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
 // held its descriptor for the whole handshake timeout, without a bound on how many at once. A
 // connection beyond HANDSHAKES_AT_MOST is dropped at once, while those before it still wait for
 // their handshake, and a peer links again once they are gone.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_connection_beyond_the_bound_of_handshakes_is_dropped_at_once() {
     use imedge_adapter_php_hub::link::{HANDSHAKES_AT_MOST, HANDSHAKES_PER_ADDRESS_AT_MOST};
@@ -998,7 +1069,7 @@ async fn connect_from(source: &str, address: &str) -> tokio::net::TcpStream {
 // every ten seconds, kept every incoming link out. A source address holds at most
 // HANDSHAKES_PER_ADDRESS_AT_MOST handshakes; a connection beyond them is dropped at once, while a
 // peer from another address links meanwhile.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-hub-rows-in-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn a_connection_beyond_the_bound_of_its_address_is_dropped_and_another_address_links() {
     use imedge_adapter_php_hub::link::HANDSHAKES_PER_ADDRESS_AT_MOST;

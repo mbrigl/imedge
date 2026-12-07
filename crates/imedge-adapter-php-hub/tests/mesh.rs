@@ -1,7 +1,7 @@
 //! The peer link to the PHP hub on the wire: the recorded messages of a link between a PHP hub and
 //! a PHP edge node pass through the shared framing and JSON-RPC forms and the routing messages of
 //! this adapter, and a test client built from `schema/php-hub/mesh-protocol.md` alone exchanges
-//! calls with a PHP node (ARC-php-hub-rows-in-adapter §3, API-mixed-operation-compatible §1).
+//! calls with a PHP node (ARC-php-schema-in-shared-crate §3, API-mixed-operation-compatible §1).
 //!
 //! Mirrors im-edge/node@65f829b: the messages of a peer link of the PHP mesh.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -41,7 +41,7 @@ fn recorded() -> Vec<(String, Value)> {
         .collect()
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+// Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
 #[test]
 fn the_recorded_messages_pass_the_framing_and_the_forms() {
     let messages = recorded();
@@ -87,7 +87,7 @@ fn the_recorded_messages_pass_the_framing_and_the_forms() {
     assert!(asked.is_empty(), "requests without an answer: {asked:?}");
 }
 
-// Verifies: ARC-php-hub-rows-in-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn each_side_learns_routes_through_the_other() {
     let hub = Uuid::parse_str("0a4e255a-3b49-4f9c-9458-1bda73ade4cf").unwrap();
@@ -160,7 +160,7 @@ impl Link {
 /// tunnel of `crates/imedge-contract-tests/php-mesh.py`, which prints both: it answers the
 /// node's calls and asks the node for its name and its directly connected nodes.
 // Criterion 1 of the mesh protocol ticket; checked again in the mesh ticket.
-// Verifies: API-mixed-operation-compatible, ARC-php-hub-rows-in-adapter
+// Verifies: API-mixed-operation-compatible, ARC-php-schema-in-shared-crate
 #[test]
 #[ignore = "needs a PHP node: set IMEDGE_MESH_PEER, IMEDGE_MESH_SELF, and IMEDGE_MESH_HUB_NAME"]
 fn a_client_built_from_the_description_exchanges_calls_with_a_php_node() {

@@ -1,0 +1,44 @@
+[package]
+name = "imedge-adapter-php-mysql"
+description = "The central inventory of the IMEdge hub on the MySQL database of the PHP hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-domain.workspace = true
+imedge-app.workspace = true
+# The translation of records into the PHP hub's rows (ARC-php-schema-in-shared-crate §7).
+imedge-php-schema.workspace = true
+# MySQL and MariaDB through sqlx with rustls on ring (OPS-crates-chosen-per-port §4,
+# DAT-hub-optionally-on-php-mysql §8), without the default features of sqlx: no macros, no
+# migrator, since the MySQL mode runs no migration (§4), and no RSA, so a server that asks for
+# the full authentication of caching_sha2_password gets the password over TLS or a Unix socket
+# alone. The roots of TLS are the configured CA or the system's trust store, read from files.
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "mysql",
+  "runtime-tokio",
+  "tls-rustls-ring-native-roots",
+] }
+serde_json.workspace = true
+thiserror.workspace = true
+# The runtime the pool of sqlx runs on, behind the blocking port; the pool needs its timers.
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+# The SHA-1 of a drawing, which the import verifies against the checksum the PHP hub keeps.
+sha1 = { version = "0.11", default-features = false }
+uuid.workspace = true
+# The random instance UUID of the hub's record in the table of instances.
+getrandom = { version = "0.4", default-features = false }
+
+[features]
+# A MariaDB server of tests with the central schema built from its description, for the tests of
+# the crates that run the MySQL mode.
+testing = []
+
+[dev-dependencies]
+imedge-adapter-php-mysql = { path = ".", features = ["testing"] }
+
+[lints]
+workspace = true

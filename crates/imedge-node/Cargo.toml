@@ -1,6 +1,6 @@
 [package]
 name = "imedge-node"
-description = "The composition root of the IMEdge node: wires the adapters of each node role"
+description = "The composition crate of the IMEdge edge node: wires the adapters of the role edge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,46 +11,49 @@ publish.workspace = true
 name = "imedge"
 path = "src/main.rs"
 
-# The node roles (ARC-roles-by-composition §6): each feature builds the adapters of its role.
+# The program runs the role edge alone; the hub is a composition crate of its own, imedge-hub
+# (ARC-roles-by-composition §5), and an all-in-one host runs both programs (§3).
 [features]
-default = ["all-in-one", "php-hub"]
-edge = ["dep:imedge-adapter-tcp", "dep:imedge-adapter-icmp", "dep:imedge-adapter-snmp"]
-hub = []
-all-in-one = ["edge", "hub"]
+default = ["php-hub"]
 # Takes the section [bench] of SNMP targets with a community in plain text, for the benchmark of
 # Q-1 only; no package carries it (Q-4).
-bench = ["edge"]
-# The support of the PHP hub in step 1 (ARC-php-hub-rows-in-adapter): the peer links of the PHP
+bench = []
+# The support of the PHP hub in step 1 (ARC-php-schema-in-shared-crate): the peer links of the PHP
 # mesh and the trust in its CA, the change stream as the PHP hub's rows, and `imedge migrate-php`.
-# Kept apart from the roles, so that a build without it shows the node needs none of it; in step
-# 1 such a node polls and stores locally but has no peer link, so the crates of the peer links
-# come with the feature.
+# Kept apart from the roles, so that a build without it shows the node needs none of it; such a
+# node has no peer link of the PHP mesh, and links to the Rust hub over the hub link alone.
 php-hub = [
   "dep:imedge-adapter-php-hub",
-  "dep:imedge-adapter-pki",
+  "dep:imedge-php-schema",
   "dep:imedge-wire",
   "dep:rustls",
-  "dep:tokio",
 ]
 
 [dependencies]
 imedge-domain.workspace = true
 imedge-app.workspace = true
 imedge-adapter-systemd.workspace = true
-imedge-adapter-tcp = { workspace = true, optional = true }
-imedge-adapter-icmp = { workspace = true, optional = true }
-imedge-adapter-snmp = { workspace = true, optional = true }
+imedge-adapter-tcp.workspace = true
+imedge-adapter-icmp.workspace = true
+imedge-adapter-snmp.workspace = true
 imedge-adapter-rrd.workspace = true
 imedge-adapter-store.workspace = true
 imedge-adapter-compat.workspace = true
 imedge-adapter-php-hub = { workspace = true, optional = true }
-imedge-adapter-pki = { workspace = true, optional = true }
+# The translation into the PHP hub's rows (ARC-php-schema-in-shared-crate §8).
+imedge-php-schema = { workspace = true, optional = true }
+# The link to the Rust hub (API-hub-node-protocol §11), which the edge alone wires.
+imedge-adapter-hub-link.workspace = true
+imedge-adapter-pki.workspace = true
+imedge-link.workspace = true
 # The JSON-RPC forms the compat RPC's handlers answer the peer links in.
 imedge-wire = { workspace = true, optional = true }
 clap.workspace = true
-# Opens each directory of a path the import and the migration read, write, or hand to the service
-# user without following a link (openat with O_NOFOLLOW), lists a directory it opened so, and tells
-# whether the migration runs as root (geteuid); the RRD adapter brings nix already.
+# Opens each directory of a path the import, the migration, and the enrollment read, write, or
+# hand to the service user without following a link (openat with O_NOFOLLOW), lists a directory it
+# opened so, writes and renames the enrollment's files through it (openat, renameat, fsync), and
+# tells whether the migration or the enrollment runs as root (geteuid); the RRD adapter brings nix
+# already.
 nix = { version = "0.31", default-features = false, features = ["dir", "user"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -58,16 +61,22 @@ thiserror.workspace = true
 toml.workspace = true
 # The certificate types the composition root hands from the PKI adapter to the mesh.
 rustls = { workspace = true, optional = true }
-# The runtime of the peer links (OPS-crates-chosen-per-port §8).
-tokio = { workspace = true, optional = true, features = ["net", "rt", "time"] }
+# The runtime of the peer links and of the hub link (OPS-crates-chosen-per-port §8,
+# OPS-hub-link-crates-chosen §5).
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 uuid.workspace = true
 
 [dev-dependencies]
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
 imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-contract-tests.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# The messages of the enrollment, which the hub of a test reads and answers itself.
+prost = "0.14"
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-util.workspace = true
 
 [lints]
 workspace = true

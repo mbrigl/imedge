@@ -167,8 +167,11 @@ pub struct Simulator {
 }
 
 impl Simulator {
-    /// Starts snmpsim on one endpoint, or None with a notice when it is not installed; the Dev
-    /// Container installs it (.devcontainer/devcontainer.json).
+    /// Starts snmpsim on one endpoint, or None with a notice when it is not installed outside CI;
+    /// the Dev Container installs it (.devcontainer/devcontainer.json), and so does the build job
+    /// of CI (.github/workflows/checks.yml). In CI it panics without snmpsim, since the test of
+    /// the patch of OPS-async-snmp-patched-locally and the simulator cases of G-2 would then pass
+    /// without querying anything.
     ///
     /// It panics when the pysnmp of snmpsim cannot decrypt, since G-2 is then not shown for any
     /// privacy protocol, unless `IMEDGE_SNMP_SIMULATOR_WITHOUT_PRIVACY=1` asks to leave those
@@ -179,6 +182,16 @@ impl Simulator {
 
     /// Starts one snmpsim that listens on each of `addresses`, as `start` does.
     pub fn start_on(name: &str, addresses: &[SocketAddr]) -> Option<Self> {
+        Self::launch(name, addresses, "auto")
+    }
+
+    /// Starts snmpsim on one endpoint with a fixed engine ID in hex, as `start` does. snmpsim's
+    /// own engine ID holds the host name, so only a fixed one fixes the length of its answers.
+    pub fn start_with_engine_id(name: &str, engine_id: &str) -> Option<Self> {
+        Self::launch(name, &free_endpoints(1), engine_id)
+    }
+
+    fn launch(name: &str, addresses: &[SocketAddr], engine_id: &str) -> Option<Self> {
         if Command::new(RESPONDER)
             .arg("--version")
             .stdout(Stdio::null())
@@ -186,18 +199,23 @@ impl Simulator {
             .status()
             .is_err()
         {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "{RESPONDER} is not installed, and CI must run the simulator test {name}"
+            );
             eprintln!("{RESPONDER} is not installed; the simulator test {name} queries nothing");
             return None;
         }
-        let privacy = pysnmp_decrypts();
-        if !privacy {
+        let decrypts = pysnmp_decrypts();
+        let privacy = decrypts.is_ok();
+        if let Err(why) = decrypts {
             let opted_out = std::env::var(WITHOUT_PRIVACY).is_ok_and(|v| v == "1");
             assert!(
                 opted_out,
                 "the pysnmp of {RESPONDER} lacks the Python package cryptography, so the \
-                 simulator test {name} cannot check any SNMPv3 privacy protocol. Install it with \
-                 `pipx inject snmpsim cryptography`, or set {WITHOUT_PRIVACY}=1 to leave the \
-                 privacy cases out."
+                 simulator test {name} cannot check any SNMPv3 privacy protocol ({why}). Install \
+                 it with `pipx inject snmpsim cryptography`, or set {WITHOUT_PRIVACY}=1 to leave \
+                 the privacy cases out."
             );
             // Straight to stderr, past the capture of the test harness, so that a passing run
             // shows it too.
@@ -213,9 +231,9 @@ impl Simulator {
         let dir = scratch(&format!("sim-{name}"));
         write_data(&dir.join("data"));
         let child = Command::new(RESPONDER)
-            .args(arguments(&dir, addresses))
+            .args(arguments(&dir, addresses, engine_id))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(fs::File::create(dir.join("stderr")).unwrap())
             .spawn()
             .unwrap();
         let simulator = Simulator {
@@ -262,30 +280,81 @@ impl Simulator {
     }
 }
 
-/// Asks the interpreter of the responder script whether it has `cryptography`.
-fn pysnmp_decrypts() -> bool {
-    let Ok(output) = Command::new("sh")
-        .args(["-c", &format!("head -n 1 \"$(command -v {RESPONDER})\"")])
+/// Asks the interpreter of the responder script whether it has `cryptography`; the error says
+/// which interpreters it asked and what each answered.
+///
+/// The interpreter is the `python` beside the script in its virtual environment, the script
+/// found through the link pipx puts on `PATH`, or else the one its first line names. pip writes a
+/// first line of `#!/bin/sh` and starts the interpreter from the second where the path of the
+/// interpreter is too long or holds a space; that form names it on the second line.
+fn pysnmp_decrypts() -> Result<(), String> {
+    let output = Command::new("sh")
+        .args(["-c", &format!("command -v {RESPONDER}")])
         .output()
-    else {
-        return false;
-    };
-    let shebang = String::from_utf8_lossy(&output.stdout);
-    let Some(python) = shebang.trim().strip_prefix("#!") else {
-        return false;
-    };
-    Command::new(python.trim())
-        .args(["-I", "-c", "import cryptography"])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .map_err(|e| format!("sh: {e}"))?;
+    let script = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    let mut interpreters = Vec::new();
+    if let Ok(real) = fs::canonicalize(&script)
+        && let Some(dir) = real.parent()
+    {
+        interpreters.push(dir.join("python"));
+    }
+    let text = fs::read(&script).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let mut lines = text.lines();
+    if let Some(first) = lines.next().and_then(|l| l.strip_prefix("#!")) {
+        let first = first.trim();
+        if first == "/bin/sh" {
+            if let Some(path) = lines.next().and_then(|l| l.split('"').nth(1)) {
+                interpreters.push(PathBuf::from(path));
+            }
+        } else if let Some(path) = first.split_whitespace().next() {
+            interpreters.push(PathBuf::from(path));
+        }
+    }
+    let mut answers = Vec::new();
+    for python in interpreters.iter().filter(|p| p.is_file()) {
+        match Command::new(python)
+            .args(["-I", "-c", "import cryptography"])
+            .output()
+        {
+            Ok(o) if o.status.success() => return Ok(()),
+            Ok(o) => answers.push(format!(
+                "{}: {}",
+                python.display(),
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => answers.push(format!("{}: {e}", python.display())),
+        }
+    }
+    if answers.is_empty() {
+        return Err(format!(
+            "no interpreter found for {} among {interpreters:?}",
+            script.display()
+        ));
+    }
+    Err(answers.join("; "))
 }
 
 impl Drop for Simulator {
+    /// Stops snmpsim and removes its directory; when the test fails, it keeps the directory and
+    /// prints snmpsim's log and standard error, so that the failure shows what snmpsim did.
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.dir);
+        if std::thread::panicking() {
+            for file in ["log", "stderr"] {
+                let path = self.dir.join(file);
+                let text = fs::read(&path).unwrap_or_default();
+                eprintln!(
+                    "--- the {file} of snmpsim, {} ---\n{}",
+                    path.display(),
+                    String::from_utf8_lossy(&text)
+                );
+            }
+        } else {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -316,7 +385,7 @@ pub fn free_endpoints(n: usize) -> Vec<SocketAddr> {
     sockets.iter().map(|s| s.local_addr().unwrap()).collect()
 }
 
-fn arguments(dir: &Path, addresses: &[SocketAddr]) -> Vec<String> {
+fn arguments(dir: &Path, addresses: &[SocketAddr], engine_id: &str) -> Vec<String> {
     let mut args = vec![
         format!("--cache-dir={}", dir.join("cache").display()),
         format!("--logging-method=file:{}", dir.join("log").display()),
@@ -325,7 +394,7 @@ fn arguments(dir: &Path, addresses: &[SocketAddr]) -> Vec<String> {
             "--variation-modules-dir={}",
             dir.join("variation").display()
         ),
-        "--v3-engine-id=auto".to_owned(),
+        format!("--v3-engine-id={engine_id}"),
         "--v3-user=noauth".to_owned(),
     ];
     for (_, a) in AUTH {

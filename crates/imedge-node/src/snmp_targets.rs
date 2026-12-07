@@ -46,7 +46,7 @@ mod tests {
     // Revision 2026-11-26, ticket 07, criterion 3: this module wires alone; it implements no
     // trait, so no port of imedge-app, and holds no loop of the schedule. The words searched for
     // are built from parts, so that this test does not find itself.
-    // Verifies: ARC-hexagonal-ports-adapters
+    // Verifies: ARC-composition-roots-only-wire
     #[test]
     fn the_module_wires_and_holds_no_port_and_no_schedule() {
         let source = include_str!("snmp_targets.rs");

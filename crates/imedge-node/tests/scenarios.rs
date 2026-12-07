@@ -2,6 +2,8 @@
 //! polls the target on the scheduler and reports to the journal when the target starts answering.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
@@ -9,16 +11,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use imedge_domain::NodeRole;
+use common::Running;
 
 // Verifies: ARC-protocol-neutral-scenarios, ARC-roles-by-composition
 #[test]
 fn an_edge_node_reports_a_target_that_starts_answering() {
-    let built = imedge_node::composition::built_roles();
-    let Some(role) = built.iter().find(|r| r.includes_edge()) else {
-        assert_eq!(built, [NodeRole::Hub], "only a hub build runs no scenario");
-        return;
-    };
+    let role = "edge";
     let dir = std::env::temp_dir().join(format!("imedge-scenarios-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // A port nobody listens on yet.
@@ -39,14 +37,14 @@ fn an_edge_node_reports_a_target_that_starts_answering() {
     )
     .unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(&config)
-        .env_remove("NOTIFY_SOCKET")
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(&config)
+            .env_remove("NOTIFY_SOCKET")
+            .stderr(Stdio::piped()),
+    );
     let (lines, received) = mpsc::channel();
     let stderr = child.stderr.take().unwrap();
     thread::spawn(move || {

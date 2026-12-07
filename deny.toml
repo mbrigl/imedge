@@ -20,9 +20,22 @@ unused-allowed-license = "allow"
 confidence-threshold = 0.9
 
 # BSD-3-Clause, compatible with MIT, for subtle alone, which async-snmp needs
-# (OPS-crates-chosen-per-port §1).
+# (OPS-crates-chosen-per-port §1), and the admin adapter compares the digest of an enrollment
+# token's secret with (SEC-enrollment-tokens-by-hub-command §4).
 [[licenses.exceptions]]
 name = "subtle"
+allow = ["BSD-3-Clause"]
+
+# Zlib, compatible with MIT, for foldhash alone, the hasher of hashbrown, which sqlx-core needs
+# (OPS-crates-chosen-per-port §3), and prost-build at build time (OPS-hub-link-crates-chosen §7).
+[[licenses.exceptions]]
+name = "foldhash"
+allow = ["Zlib"]
+
+# BSD-3-Clause, compatible with MIT, for matchit alone, the router of axum, which the REST adapter
+# needs (OPS-crates-chosen-per-port §7).
+[[licenses.exceptions]]
+name = "matchit"
 allow = ["BSD-3-Clause"]
 
 [licenses.private]
@@ -41,13 +54,15 @@ deny = [
   { name = "aws-lc-rs", reason = "a second C crypto library besides ring (SEC-no-system-libraries)" },
   { name = "aws-lc-sys", reason = "a second C crypto library besides ring (SEC-no-system-libraries)" },
   { name = "zstd-sys", reason = "compiles or links C besides ring (SEC-no-system-libraries)" },
-  # SEC-no-system-libraries §2 allows libsqlite3-sys with its bundled SQLite; the ban narrows it
-  # until the hub needs SQLite (docs/plan/hub/02-hub-store-in-sqlite.md).
-  { name = "libsqlite3-sys", reason = "compiles C besides ring, refused until the hub needs SQLite (SEC-no-system-libraries)" },
   { name = "snmptools", reason = "links net-snmp (SEC-no-system-libraries)" },
   { name = "rrd", reason = "links librrd (SEC-no-system-libraries)" },
+  { name = "mysqlclient-sys", reason = "links libmysqlclient (SEC-no-system-libraries)" },
 ]
 
+# vendor/async-snmp, the patched copy of async-snmp that [patch.crates-io] builds, is a path and
+# no source; its manifest's licence is checked as any other (OPS-async-snmp-patched-locally).
+# A path dependency has no source in Cargo.lock, so cargo deny skips the advisories and yanked
+# checks for async-snmp itself; only its dependencies get them.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

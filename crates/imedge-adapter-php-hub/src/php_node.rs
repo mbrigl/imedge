@@ -271,15 +271,7 @@ pub fn last_stream_position(
         .map_err(|_| io::Error::other(format!("{stream}: the position '{last}' is no stream ID")))
 }
 
-/// A row the PHP node wrote to the hub, as its Redis keeps it beside the change stream: the
-/// table, the row's key, its values joined by `/`, and the row as JSON text, whose SHA-1 is the
-/// row's checksum.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HubRow {
-    pub table: String,
-    pub key: String,
-    pub row: String,
-}
+pub use imedge_php_schema::rows::HubRow;
 
 /// The rows of `tables` that the PHP node with the home directory `home` wrote to the hub, as
 /// its Redis dumped them: each table a hash of the same name from key to row, as the MIT-licensed

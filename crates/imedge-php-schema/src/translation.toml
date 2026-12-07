@@ -1,0 +1,216 @@
+# The translation of inventory records into the rows of the PHP hub's central schema
+# (ARC-php-schema-in-shared-crate §2), as schema/php-hub/central-schema.md describes them. Each
+# table names the record type it takes, its key properties, and its columns in the order the PHP
+# node writes them. A column takes the target, the node, or a field of the record; a record lacking
+# the field writes null. A record type without a table here is withheld from the PHP hub, whose
+# schema has no place for it; `WITHHELD` of tests/withheld.rs names each such type a scenario
+# yields, and a test fails on a type that neither names.
+#
+# Encodings: none writes the value as it is; `decimal-text` writes a number as a string;
+# `position` and `position-text` write a label as its position in `labels`, the enumeration of
+# the column, as the hub's database reads a number for an enumeration; `uuid-v5` writes a text as
+# the UUIDv5 of its bytes in the namespace that the column's `namespace` names under
+# `[namespaces]`; `from-one` writes a position counted from 0 as one counted from 1.
+#
+# `default` is the value a column the central schema declares NOT NULL takes where the record
+# lacks the field, in the column's encoding: the default the schema gives it. The PHP node writes
+# null there, which the hub's database refuses, and a refused entry stops the node's whole change
+# stream (a deviation from the PHP node, decided by the maintainer on 2026-11-22).
+#
+# Mirrors im-edge/inventory-feature@5701d2b: the tables, key properties, and
+# columns of the central schema the change stream entries write
+# Mirrors im-edge/snmp-feature@e264775: the order and the JSON types of the
+# columns the PHP node's entries carry, taken from its entries on the recorded walks
+
+# The namespaces of the encoding `uuid-v5`, by the name a column gives: `rrd-definition` is the
+# PHP node's namespace of the UUIDs of archive sets and data source lists
+# (DeferredRedisTables::NS_RRD_DEFINITION of the metrics feature).
+[namespaces]
+rrd-definition = "2e012390-58f9-4e84-8d15-ac61fec61ff1"
+
+[[tables]]
+record = "target_health"
+table = "snmp_target_health"
+key = ["uuid"]
+columns = [
+  { column = "uuid", from = "target" },
+  { column = "state", field = "state" },
+]
+
+[[tables]]
+record = "system"
+table = "snmp_system_info"
+key = ["uuid"]
+columns = [
+  { column = "uuid", from = "target" },
+  { column = "datanode_uuid", from = "node" },
+  { column = "system_name", field = "name" },
+  { column = "system_description", field = "description" },
+  { column = "system_location", field = "location" },
+  { column = "system_contact", field = "contact" },
+  { column = "system_services", field = "services" },
+  { column = "system_oid", field = "object_id" },
+  { column = "system_engine_id", field = "engine_id" },
+  { column = "system_engine_boot_count", field = "engine_boots" },
+  { column = "system_engine_max_message_size", field = "engine_max_message_size" },
+  { column = "dot1d_base_bridge_address", field = "bridge_address" },
+]
+
+[[tables]]
+record = "interface_config"
+table = "snmp_interface_config"
+key = ["system_uuid", "if_index"]
+columns = [
+  { column = "system_uuid", from = "target" },
+  { column = "datanode_uuid", from = "node" },
+  { column = "if_index", field = "if_index" },
+  { column = "status_admin", field = "admin_status" },
+  { column = "if_type", field = "type", encoding = "decimal-text" },
+  { column = "if_name", field = "name" },
+  { column = "if_alias", field = "alias" },
+  { column = "if_description", field = "description" },
+  { column = "mtu", field = "mtu" },
+  { column = "speed_kbit", field = "speed_kbit" },
+  { column = "physical_address", field = "physical_address" },
+  { column = "promiscuous_mode", field = "promiscuous" },
+]
+
+[[tables]]
+record = "interface_status"
+table = "snmp_interface_status"
+key = ["system_uuid", "if_index"]
+columns = [
+  { column = "system_uuid", from = "target" },
+  { column = "if_index", field = "if_index" },
+  { column = "status_operational", field = "oper_status" },
+  { column = "status_stp", field = "stp_state" },
+  { column = "stp_designated_bridge", field = "stp_designated_bridge" },
+  { column = "stp_designated_port", field = "stp_designated_port" },
+  { column = "promiscuous_mode", field = "promiscuous" },
+  { column = "connector_present", field = "connector_present" },
+]
+
+[[tables]]
+record = "physical_entity"
+table = "inventory_physical_entity"
+key = ["device_uuid", "entity_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "entity_index", field = "entity_index" },
+  { column = "description", field = "description" },
+  { column = "parent_index", field = "parent_index", encoding = "decimal-text" },
+  { column = "class", field = "class" },
+  { column = "relative_position", field = "relative_position", encoding = "decimal-text" },
+  { column = "name", field = "name" },
+  { column = "field_replaceable_unit", field = "field_replaceable" },
+  { column = "revision_hardware", field = "hardware_revision" },
+  { column = "revision_firmware", field = "firmware_revision" },
+  { column = "revision_software", field = "software_revision" },
+  { column = "serial_number", field = "serial_number" },
+  { column = "manufacturer_name", field = "manufacturer" },
+  { column = "model_name", field = "model_name" },
+  { column = "alias", field = "alias" },
+  { column = "asset_id", field = "asset_id" },
+]
+
+[[tables]]
+record = "entity_interface"
+table = "inventory_entity_ifmap"
+key = ["device_uuid", "entity_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "entity_index", field = "entity_index" },
+  { column = "if_index", field = "if_index", encoding = "decimal-text" },
+]
+
+[[tables]]
+record = "entity_sensor"
+table = "inventory_physical_entity_sensor"
+key = ["device_uuid", "entity_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "entity_index", field = "entity_index" },
+  { column = "sensor_type", field = "type", encoding = "position-text", labels = [
+    "other", "unknown", "voltsAC", "voltsDC", "amperes", "watts", "hertz", "celsius",
+    "percentRH", "rpm", "cmm", "truthvalue",
+  ], default = "2" },
+  { column = "sensor_scale", field = "scale", default = "units" },
+  { column = "sensor_precision", field = "precision", default = 0 },
+  { column = "sensor_value", field = "value" },
+  { column = "sensor_status", field = "status", encoding = "position", labels = [
+    "ok", "unavailable", "nonoperational",
+  ] },
+  { column = "sensor_units_display", field = "units_display" },
+]
+
+# The RRD files of a metric store, as the PHP node's metric store writes them for each file it
+# creates: the archive set and each archive, the data source list and each data source, then the
+# file. The UUIDs of the set and the list are UUIDv5 over their definitions' text in the PHP
+# node's namespace, so that they equal a PHP node's for the same definitions and nodes share
+# these rows. The PHP node counts the data sources from 1.
+#
+# Mirrors im-edge/metrics-feature@46e7280: the five tables of RRD files, the
+# order of their columns, the namespace of the UUIDs, and the counting of data sources, as the
+# metrics feature's DeferredRedisTables writes them
+
+[[tables]]
+record = "archive_set"
+table = "rrd_archive_set"
+key = ["uuid"]
+columns = [
+  { column = "uuid", field = "archives", encoding = "uuid-v5", namespace = "rrd-definition" },
+]
+
+[[tables]]
+record = "archive"
+table = "rrd_archive"
+key = ["rrd_archive_set_uuid", "rra_index"]
+columns = [
+  { column = "rrd_archive_set_uuid", field = "archives", encoding = "uuid-v5", namespace = "rrd-definition" },
+  { column = "rra_index", field = "index" },
+  { column = "consolidation_function", field = "function" },
+  { column = "row_count", field = "rows" },
+  { column = "definition", field = "syntax" },
+]
+
+[[tables]]
+record = "data_source_list"
+table = "rrd_datasource_list"
+key = ["uuid"]
+columns = [
+  { column = "uuid", field = "data_sources", encoding = "uuid-v5", namespace = "rrd-definition" },
+]
+
+[[tables]]
+record = "data_source"
+table = "rrd_datasource"
+key = ["datasource_list_uuid", "datasource_index"]
+columns = [
+  { column = "datasource_list_uuid", field = "data_sources", encoding = "uuid-v5", namespace = "rrd-definition" },
+  { column = "datasource_index", field = "index", encoding = "from-one" },
+  { column = "datasource_name", field = "alias" },
+  { column = "datasource_name_rrd", field = "name" },
+  { column = "datasource_type", field = "type" },
+  { column = "minimal_heartbeat", field = "heartbeat" },
+  { column = "min_value", field = "min" },
+  { column = "max_value", field = "max" },
+]
+
+[[tables]]
+record = "metric_file"
+table = "rrd_file"
+key = ["uuid"]
+columns = [
+  { column = "uuid", field = "file" },
+  { column = "metric_store_uuid", field = "store" },
+  { column = "device_uuid", from = "target" },
+  { column = "measurement_name", field = "metric" },
+  { column = "instance", field = "instance" },
+  { column = "tags", field = "tags" },
+  { column = "filename", field = "filename" },
+  { column = "rrd_step", field = "step" },
+  { column = "rrd_version", field = "format_version" },
+  { column = "rrd_header_size", field = "header_size" },
+  { column = "rrd_datasource_list_checksum", field = "data_sources", encoding = "uuid-v5", namespace = "rrd-definition" },
+  { column = "rrd_archive_set_checksum", field = "archives", encoding = "uuid-v5", namespace = "rrd-definition" },
+]

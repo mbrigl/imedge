@@ -19,6 +19,7 @@ mod convert;
 mod des;
 pub mod discovery;
 mod keys;
+pub mod traps;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -45,6 +46,7 @@ use crate::des::DesEpoch;
 use crate::keys::KeyCache;
 
 pub use crate::discovery::SnmpDiscovery;
+pub use crate::traps::{TrapReceiver, TrapSettings};
 
 /// How the adapter queries.
 #[derive(Debug, Clone)]

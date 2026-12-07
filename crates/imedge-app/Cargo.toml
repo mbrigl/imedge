@@ -9,8 +9,14 @@ publish.workspace = true
 
 [dependencies]
 imedge-domain.workspace = true
+# The report of the comparison of the shadow operation, which the hub writes as JSON.
+serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+# The report's JSON as the hub writes it, which a test holds free of secrets.
+serde_json.workspace = true
 
 [features]
 # The hooks for tests, `MetricQueue::measurements`, for the tests of the crates that build on this

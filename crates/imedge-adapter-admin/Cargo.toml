@@ -1,0 +1,26 @@
+[package]
+name = "imedge-adapter-admin"
+description = "The admin socket of the IMEdge hub, over which the hub's command line reaches the running hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-app.workspace = true
+# The text of an enrollment token, which the node reads (SEC-enrollment-tokens-by-hub-command §3).
+imedge-link.workspace = true
+# The random bytes of a new API token and its hash (SEC-rest-tokens-per-tenant §3), RustCrypto.
+getrandom = { version = "0.4", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+# The comparison in constant time of the digest of an enrollment token's secret
+# (SEC-enrollment-tokens-by-hub-command §4); in the tree already, of async-snmp.
+subtle = { version = "2.6", default-features = false }
+uuid.workspace = true
+
+[dev-dependencies]
+imedge-domain.workspace = true
+
+[lints]
+workspace = true

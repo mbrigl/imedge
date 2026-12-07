@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -895,6 +896,249 @@ class RustNode(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(written["steps"], [step])
         self.assertEqual(written["aborted"], "TimeoutError: timed out")
+
+
+# The recorded window of 2026-12-01 (boot 52c51372), trimmed from its reports: the PHP node's
+# ingest alone (`--only ingest`, 23:14:34) and the Rust hub at 4ca4748 (23:14:50), back to back.
+# RECORDED_LOAD is the `load` of the hub's report: its `lag_by_second` (600 samples), its `usage`,
+# and 99 of its 100 positions are left out; every value kept is as the run wrote it.
+RECORDED_BOOT = {"boot_id": "52c51372-dd46-4c93-bfa6-b5eef5358815",
+                 "kernel": "6.1.0-recorded.x86_64"}
+RECORDED_LOAD = {
+    "nodes": 100, "rate": 1000.0, "pushed": 600000, "seconds": 600.001946704, "lag_max_s": 0.107,
+    "lag_max_node": "fdf3f8ba-d181-54f0-9e3a-318c37771aa8", "drained_below_s": 2.0,
+    "drain_s": 5.805e-06, "unconfirmed": [],
+    "positions": [{"newest": "1796167499258-0", "node": "074871b5-0738-5fbd-8c50-0e1a2e8d0a39",
+                   "stored": "1796167499258-0"}],
+}
+RECORDED_HUB = {
+    "started": "2026-12-01T23:14:50+00:00", "node": "hub", "hardware": RECORDED_BOOT,
+    "settings": {"writer": {"journal_mode": "wal", "synchronous": "FULL"}},
+    "figures": {"central_db_changes_per_s": {
+        "value": 37595.31159636379, "limited_by": "cpu",
+        "evidence": "200000 of a backlog of 200000 changes of one node over the hub link stored "
+                    "in 5.3 s from the hub's first read to its read from the last change, "
+                    "position 1796166893600-200000 confirmed by the hub; imedge-hub-4ca4748 "
+                    "used 90% of a core"}},
+    "measured": ["central_db_changes_per_s"], "other_load_max_cores": 0.09726724107086057,
+}
+RECORDED_PHP = {
+    "started": "2026-12-01T23:14:34+00:00", "hardware": RECORDED_BOOT,
+    "figures": {"central_db_changes_per_s": {
+        "value": 21520.272684692405, "limited_by": "not saturated",
+        "evidence": "188867 of a backlog of 200000 changes in the ingest stream applied in 8.8 s "
+                    "after the push; no resource reached its threshold; the inventory streamer "
+                    "applies one statement per change in a single process"}},
+    "measured": ["central_db_changes_per_s"], "other_load_max_cores": 0.15249999689197377,
+}
+
+
+class RustHub(unittest.TestCase):
+    """Ticket 05 of the hub: the Rust hub's changes per second against the PHP node's (Q-1), and
+    its scale of 100 nodes at 1,000 changes per second (Q-6), decided from recorded runs.
+
+    Verifies: Q-1, Q-6
+    """
+
+    def hub_report(self, changes, boot="b", load=0.1, scale=None):
+        return {"node": "hub", "hardware": {"boot_id": boot, "kernel": "k"},
+                "other_load_max_cores": load, "measured": ["central_db_changes_per_s"],
+                "settings": {"writer": {"journal_mode": "wal", "synchronous": "FULL"}},
+                "scale": scale or analysis.hub_scale(RECORDED_LOAD),
+                "figures": {"central_db_changes_per_s": {
+                    "value": changes, "limited_by": "not saturated", "evidence": "e"}}}
+
+    def php_report(self, changes):
+        report = full_report(100.0)
+        report["figures"]["central_db_changes_per_s"]["value"] = changes
+        report["hardware"] = {"boot_id": "b", "kernel": "k"}
+        report["other_load_max_cores"] = 0.1
+        return report
+
+    def test_the_hub_meets_the_baseline_when_it_stores_at_least_as_many_changes(self):
+        status, text = RustNode.versus(self, self.php_report(19169.1), self.hub_report(25000.0))
+        self.assertEqual(status, 0, text)
+        self.assertIn("# PHP node versus Rust hub", text)
+        self.assertIn("| central_db_changes_per_s | 19,169.1 | 25,000.0 | 1.30 |", text)
+        self.assertIn("| stored_measurements_per_s | 100.0 | n/a | n/a | cpu / None | not judged "
+                      "by ticket 05 of the hub |", text)
+        self.assertIn("synchronous': 'FULL'", text)
+        self.assertIn("scale of Q-6: held", text)
+        status, text = RustNode.versus(self, self.php_report(19169.1), self.hub_report(19000.0))
+        self.assertEqual(status, 1)
+        self.assertIn("| central_db_changes_per_s | 19,169.1 | 19,000.0 | 0.99 | cpu "
+                      "/ not saturated | NOT met |", text)
+
+    def test_the_rust_node_is_still_held_to_its_stored_measurements(self):
+        status, text = RustNode.versus(self, self.php_report(19169.1),
+                                       RustNode.report(self, 3100.0))
+        self.assertEqual(status, 0, text)
+        self.assertIn("| central_db_changes_per_s | 19,169.1 | 100.0 | 0.01 | cpu / cpu | not "
+                      "judged by ticket 13 |", text)
+
+    def test_a_hub_run_of_another_boot_or_a_loud_window_decides_nothing(self):
+        php = self.php_report(1.0)
+        self.assertEqual(RustNode.versus(self, php, self.hub_report(2.0, boot="c"))[0], 1)
+        self.assertEqual(RustNode.versus(self, php, self.hub_report(2.0, load=3.0))[0], 1)
+
+    def test_an_aborted_hub_run_decides_nothing(self):
+        # The run of 2026-12-01 aborted in its load after measuring the backlog; versus met it.
+        aborted = dict(self.hub_report(44798.3), aborted="RuntimeError: the sources failed")
+        status, text = RustNode.versus(self, self.php_report(21894.2), aborted)
+        self.assertEqual(status, 1)
+        self.assertIn("Rust run aborted: RuntimeError: the sources failed; the comparison "
+                      "decides nothing.", text)
+
+    def test_the_recorded_window_meets_the_baseline(self):
+        hub = dict(RECORDED_HUB, scale=analysis.hub_scale(RECORDED_LOAD))
+        status, text = RustNode.versus(self, RECORDED_PHP, hub)
+        self.assertEqual(status, 0, text)
+        self.assertIn("| central_db_changes_per_s | 21,520.3 | 37,595.3 | 1.75 | not saturated "
+                      "/ cpu | met |", text)
+        self.assertIn("same boot: True", text)
+        self.assertIn("scale of Q-6: held; 100 nodes pushed 600000 changes in 600.0 s", text)
+
+    def test_a_hub_not_as_it_ships_or_short_of_the_scale_decides_nothing(self):
+        php = self.php_report(1.0)
+        for writer in (None, {"journal_mode": "wal", "synchronous": "NORMAL"}):
+            report = self.hub_report(2.0)
+            report["settings"]["writer"] = writer
+            status, text = RustNode.versus(self, php, report)
+            self.assertEqual(status, 1, writer)
+            self.assertIn("not synchronous=FULL as it ships", text)
+        report = self.hub_report(2.0)
+        del report["settings"]
+        self.assertEqual(RustNode.versus(self, php, report)[0], 1)
+        for scale in ({"held": False, "evidence": "e"}, None):
+            report = self.hub_report(2.0)
+            report["scale"] = scale
+            status, text = RustNode.versus(self, php, report)
+            self.assertEqual(status, 1, scale)
+            self.assertIn("scale of Q-6: NOT held", text)
+
+    def test_a_second_report_of_the_php_node_decides_nothing(self):
+        status, text = RustNode.versus(self, self.php_report(1.0),
+                                       dict(self.php_report(2.0), node="php"))
+        self.assertEqual(status, 1)
+        self.assertIn("not of a Rust run", text)
+
+    def test_a_load_smaller_than_that_of_q6_holds_nothing(self):
+        for change, why in ((dict(nodes=3), "3 nodes, fewer than 100"),
+                            (dict(nodes=None), "fewer than 100"),
+                            (dict(seconds=10.0), "less than 600 s"),
+                            (dict(seconds=None), "less than 600 s"),
+                            (dict(pushed=300000), "fewer than 1,000 changes/s over 600 s"),
+                            (dict(pushed=None), "fewer than 1,000 changes/s")):
+            scale = analysis.hub_scale(dict(RECORDED_LOAD, **change))
+            self.assertFalse(scale["held"], change)
+            self.assertIn(why, scale["evidence"])
+        self.assertTrue(analysis.hub_scale(dict(RECORDED_LOAD, nodes=100, seconds=600.0,
+                                                pushed=600000))["held"], "the bounds hold")
+
+    def test_the_report_names_how_the_hub_binary_is_linked(self):
+        def elf(segments):
+            # A little-endian ELF64 header, its program headers at 64, then the interpreter.
+            header = bytearray(64)
+            header[:6] = b"\x7fELF\x02\x01"
+            struct.pack_into("<Q", header, 0x20, 64)
+            struct.pack_into("<HH", header, 0x36, 56, len(segments))
+            table = bytearray()
+            loader = b"/lib/ld-musl-x86_64.so.1\0"
+            for kind in segments:
+                entry = bytearray(56)
+                struct.pack_into("<IIQ", entry, 0, kind, 4, 64 + 56 * len(segments))
+                struct.pack_into("<Q", entry, 32, len(loader))
+                table += entry
+            return bytes(header + table + loader)
+
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, "imedge-hub")
+            for segments, build in (([6, 1], "static"),
+                                    ([6, 3, 1], "dynamic, /lib/ld-musl-x86_64.so.1")):
+                with open(path, "wb") as handle:
+                    handle.write(elf(segments))
+                self.assertEqual(baseline.binary_build(path), build)
+            with open(path, "wb") as handle:
+                handle.write(b"#!/bin/sh\n")
+            self.assertIsNone(baseline.binary_build(path))
+            self.assertIsNone(baseline.binary_build(os.path.join(work, "missing")))
+
+    def test_the_recorded_load_holds_the_scale(self):
+        scale = analysis.hub_scale(RECORDED_LOAD)
+        self.assertTrue(scale["held"], scale)
+        self.assertIn("100 nodes pushed 600000 changes", scale["evidence"])
+
+    def test_a_lag_beyond_10_s_a_slow_drain_or_an_unconfirmed_position_fails_the_scale(self):
+        for change, why in ((dict(lag_max_s=10.5), "more than 10 s"),
+                            (dict(lag_max_s=None), "more than 10 s"),
+                            (dict(drain_s=61.0), "not within 60 s"),
+                            (dict(drain_s=None), "not within 60 s"),
+                            (dict(unconfirmed=[{"node": "n"}]), "does not confirm"),
+                            (dict(unconfirmed=None), "does not confirm")):
+            scale = analysis.hub_scale(dict(RECORDED_LOAD, **change))
+            self.assertFalse(scale["held"], change)
+            self.assertIn(why, scale["evidence"])
+        self.assertTrue(analysis.hub_scale(dict(RECORDED_LOAD, lag_max_s=10.0,
+                                                drain_s=60.0))["held"], "the bounds hold")
+
+    def test_a_report_of_the_ingest_alone_misses_only_what_it_measured(self):
+        report = self.hub_report(25000.0)
+        self.assertEqual(analysis.missing_figures(report), [])
+        report["figures"]["central_db_changes_per_s"]["value"] = None
+        self.assertEqual(analysis.missing_figures(report), ["central_db_changes_per_s"])
+        self.assertIn("central_db_changes_per_s", analysis.missing_figures(full_report() | {
+            "figures": {}}))
+
+    def test_the_markdown_names_the_writer_and_the_scale(self):
+        text = analysis.render_markdown(self.hub_report(25000.0))
+        self.assertIn("# The Rust hub under the backlog of the baseline", text)
+        self.assertIn("journal_mode=wal synchronous=FULL", text)
+        self.assertIn("Scale of Q-6: held", text)
+        self.assertNotIn("Steps of the ramp", text)
+
+    def test_the_markdown_names_the_servers_settings_of_the_mysql_mode(self):
+        report = self.hub_report(25000.0)
+        report["settings"]["writer"] = {"store": "mysql", "innodb_flush_log_at_trx_commit": "1",
+                                        "sync_binlog": "1", "log_bin": "ON"}
+        text = analysis.render_markdown(report)
+        self.assertIn("MySQL mode, innodb_flush_log_at_trx_commit=1 sync_binlog=1 log_bin=ON",
+                      text)
+        self.assertNotIn("journal_mode", text)
+
+    def test_a_hub_in_mysql_mode_decides_only_on_a_server_that_keeps_each_commit(self):
+        php = self.php_report(1.0)
+        for flush, sync, log_bin, durable in (("1", "0", "OFF", True), ("1", "1", "ON", True),
+                                              ("2", "0", "OFF", False), ("1", "0", "ON", False),
+                                              (None, None, None, False)):
+            writer = {"store": "mysql", "innodb_flush_log_at_trx_commit": flush,
+                      "sync_binlog": sync, "log_bin": log_bin}
+            self.assertEqual(baseline.hub_durable(writer), durable, writer)
+            report = self.hub_report(2.0)
+            report["settings"]["writer"] = writer
+            status, text = RustNode.versus(self, php, report)
+            self.assertEqual(status, 0 if durable else 1, writer)
+            self.assertEqual("nor a MySQL server that keeps each commit" in text, not durable)
+
+    def test_the_figure_of_the_hub_says_how_it_was_measured(self):
+        ingest = {"changes": 200000, "drained": 200000, "seconds": 8.0, "changes_per_s": 25000.0,
+                  "hub_position": "1-200000", "limited_by": "not saturated", "evidence": "x"}
+        figure = baseline.ingest_figure(ingest, "hub")
+        self.assertEqual(figure["value"], 25000.0)
+        self.assertIn("over the hub link stored in 8.0 s from the hub's first read",
+                      figure["evidence"])
+        self.assertIn("after the push", baseline.ingest_figure(ingest)["evidence"])
+
+    def test_the_options_of_the_hub_and_of_the_ingest_alone(self):
+        args = baseline.build_parser().parse_args(["run", "--node", "hub", "--hub-nodes", "3"])
+        self.assertEqual((args.node, args.hub_nodes, args.hub_rate, args.hub_seconds),
+                         ("hub", 3, 1000.0, 600))
+        self.assertTrue(args.load_binary.endswith("imedge-hub-load"))
+        self.assertEqual((args.hub_store, args.hub_log_bin), ("sqlite", False))
+        args = baseline.build_parser().parse_args(["run", "--node", "hub", "--hub-store", "mysql",
+                                                   "--hub-log-bin"])
+        self.assertEqual((args.hub_store, args.hub_log_bin), ("mysql", True))
+        self.assertEqual(baseline.build_parser().parse_args(["run", "--only", "ingest"]).only,
+                         "ingest")
 
 
 if __name__ == "__main__":

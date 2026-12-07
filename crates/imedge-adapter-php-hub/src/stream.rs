@@ -1,7 +1,7 @@
 //! `node.streamDbChanges`, by which the PHP hub reads a node's change stream
-//! (ARC-php-hub-rows-in-adapter §5, API-mixed-operation-compatible §4–§6), answered from the
-//! node's change stream through the translation, as `schema/php-hub/mesh-protocol.md` describes
-//! it under *The change stream answer*.
+//! (ARC-php-schema-in-shared-crate §5, API-mixed-operation-compatible §4–§6), answered from the
+//! node's change stream through the translation, as `schema/php-hub/mesh-protocol.md` describes it
+//! under *The change stream answer*.
 //!
 //! Mirrors im-edge/node@65f829b: `NodeApi::streamDbChanges`, its answer of
 //! Redis's `XREAD COUNT 10000`, and its errors.
@@ -17,13 +17,13 @@ use imedge_app::management::ChangeStream;
 use imedge_app::peer::{Access, PeerIdentity};
 use imedge_app::sync::lock;
 use imedge_domain::{Change, StreamPosition};
+use imedge_php_schema::Translation;
 use imedge_wire::answer::{json_size, within};
 use imedge_wire::jsonrpc::{INVALID_POSITION, METHOD_FAILED, Request, Response};
 use imedge_wire::stream_id::StreamId;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::Translation;
 use crate::link::{Namespace, listed};
 #[cfg(test)]
 use imedge_wire::answer::BYTES_AT_MOST;
@@ -483,7 +483,7 @@ mod tests {
     const HEALTH: &str =
         "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"state\":\"reachable\"}";
 
-    // Verifies: ARC-php-hub-rows-in-adapter, API-mixed-operation-compatible
+    // Verifies: ARC-php-schema-in-shared-crate, API-mixed-operation-compatible
     #[test]
     fn the_entries_after_a_position_are_those_of_the_php_node() {
         let (methods, _) = methods(vec![
@@ -500,7 +500,7 @@ mod tests {
         let answer = call(&methods, json!(["0-0"]));
         let stream = format!("db-stream-{NODE}");
         let failing = "{\"uuid\":\"ea739197-9cd9-540d-a057-4c3417f10906\",\"state\":\"failing\"}";
-        let sha1 = |text: &str| super::super::checksum(text);
+        let sha1 = |text: &str| imedge_php_schema::checksum(text);
         assert_eq!(
             answer["result"],
             json!([

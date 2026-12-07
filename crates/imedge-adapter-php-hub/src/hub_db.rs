@@ -120,7 +120,6 @@ fn unescape(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     use super::*;
@@ -132,15 +131,23 @@ mod tests {
     fn client(dir: &Path, output: &str, status: u8) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let program = dir.join("mysql");
-        std::fs::write(
-            &program,
-            format!(
+        // A child of its own writes the client: a file this process held open for writing
+        // could pass to a child another test forks meanwhile, and running it would then fail
+        // with ETXTBSY (Text file busy).
+        let wrote = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "printf '%s' \"$1\" > \"$2\" && chmod 0755 \"$2\"",
+                "sh",
+            ])
+            .arg(format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nprintf '{output}'\n\
                  echo 'access denied' >&2\nexit {status}\n"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ))
+            .arg(&program)
+            .status()
+            .unwrap();
+        assert!(wrote.success());
         program
     }
 

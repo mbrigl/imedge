@@ -23,11 +23,12 @@ skimmed. The design revision drops what prevented nothing
   checks is held to the same cases. A case expects a key, a rule identifier and a reason word that
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
-- **PHP-hub work in commits of its own** — a change to `crates/imedge-adapter-php-hub/` or its
-  test data stands in commits apart from generic changes, with the scope `adapter-php-hub`, so
-  that the history shows what serves only the PHP hub and step 2 can replace it
-  ([ARC-php-hub-rows-in-adapter](adr/ARC-php-hub-rows-in-adapter.md)). A ticket that needs both
-  commits the generic part first. Decided by the maintainer on 2026-11-21.
+- **PHP-hub work in commits of its own** — a change to `crates/imedge-adapter-php-hub/`,
+  `crates/imedge-php-schema/`, or `crates/imedge-adapter-php-mysql/`, or to their test data, stands
+  in commits apart from generic changes, with the crate's scope, such as `adapter-php-hub`, so that
+  the history shows what serves only the PHP hub and can be replaced
+  ([ARC-php-schema-in-shared-crate](adr/ARC-php-schema-in-shared-crate.md), its follow-up). A
+  ticket that needs both commits the generic part first. Decided by the maintainer on 2026-11-21.
 - **Pure utility crates** — `serde`, `sha1`, `thiserror`, `toml`, `uuid`: the only crates the
   domain crate and the application crate depend on besides each other. They compute and perform
   no I/O, so domain tests stay exact and fast. `toml` joined to read the scenario definitions the
@@ -35,13 +36,7 @@ skimmed. The design revision drops what prevented nothing
   feature `v5` of `uuid` brings `sha1_smol`, whose licence `deny.toml` does not allow. The
   structural test `crates/imedge-node/tests/architecture.rs` reads the crates named before the
   colon of this entry, so a crate joins by its name there
-  ([ARC-hexagonal-ports-adapters](adr/ARC-hexagonal-ports-adapters.md), *Latitude*).
-- **A test that depends on the role checks what the build carries** — *paused since 2026-11-27,
-  with the test run of the `hub` feature alone: no adapter sits behind that feature yet, so the
-  run only tested the default build minus the edge
-  (`docs/backlog/hub-alone-test-run-paused.md` brings both back).* A test of the composition root
-  asks `composition::built_roles()` instead of assuming the default `all-in-one`, since the build
-  script also runs the tests with the `edge` feature alone.
+  ([ARC-composition-roots-only-wire](adr/ARC-composition-roots-only-wire.md), *Latitude*).
 - **What rests on upstream code names its source** — an item that rests on reading a repository
   of im-edge names it once per repository, with the analysed commit of `docs/reference/README.md`:
   `Mirrors im-edge/<repo>@<commit>: <what>` for a format, protocol, or schema rebuilt in own words,
@@ -51,7 +46,9 @@ skimmed. The design revision drops what prevented nothing
   MIT-licensed (the maintainer, 2026-11-29), so what rests on them keeps their copyright notice and
   licence text through [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md), to which each such
   `NOTICE.md` points. Nothing may rest on a repository whose licence `docs/reference/README.md`
-  does not record.
+  does not record. A claim of how the PHP hub or node behaves, on which a test, a
+  comparison, or a runbook rests, cites the file and line at the analysed commit it was read
+  from. Reviews of tickets 20, 21, 22, and 24 of the hub found such a claim false.
 - **Third-party data keeps its licence beside it** — a file copied under another licence that
   permits it, such as Datadog's BSD-licensed walks, stands in its own directory beside that
   licence's text and a notice of its origin, commit, and changes, while a GPL-licensed walk, such
@@ -65,7 +62,28 @@ skimmed. The design revision drops what prevented nothing
   unbounded queues and reads that `clippy.toml` names outside a test; a use bounded by other
   means carries an `#[allow]` whose reason names the bound. A module whose sum or count decides
   such a bound denies clippy's `arithmetic_side_effects` outside a test, so its arithmetic is
-  checked or saturating, or carries an `#[allow]` whose reason says why it cannot overflow.
+  checked or saturating, or carries an `#[allow]` whose reason says why it cannot overflow. The
+  bound covers cost too: the work per input grows at most linearly with it, and a test at the
+  bound measures that. A bound on what a link sends holds against the link's timeouts at the
+  slowest peer it serves. Reviews of the hub plan sent back a quadratic cost three times (tickets
+  10 and 20) and a bound that broke a link's timer four times (ticket 09).
+- **A tenant's rows are filtered inside the store** — a read or a write bound to a tenant is
+  filtered and checked inside the store's read or transaction, never after it. Reviews of tickets
+  13 and 24 of the hub found lists that read the rows of every tenant and filtered or paged them
+  afterwards.
+- **A tenant test holds the default tenant and a gone owner** — a test of a read or a write bound
+  to a tenant holds a row of another tenant, a row of the default tenant (none), and a row whose
+  owner was deleted meanwhile. Reviews of tickets 04, 06, 07, 08, 10, 13, 15, and 17 of the hub
+  each found a tenant case missed, mostly at those edges.
+- **A command of several steps says what each failure leaves** — a command or an exchange whose
+  steps have side effects, such as a switch, a migration, or a renewal, lists each step's failure
+  and what the operator or the peer does next, before its code. A refusal after a side effect
+  undoes it or names it. Reviews found these one round at a time in tickets 22 and 27 of the hub,
+  and ticket 02 left a lock file that only root owned.
+- **A fake keeps the rules the criterion rests on** — a fake peer or store in a test of a
+  criterion enforces the rules of the real one that the criterion rests on, and a fixture holds
+  the real case. In the hub plan the fake hub of ticket 27 renewed any certificate, and the fake
+  store and static RRD files of ticket 21 never reached the real path.
 - **Absence is no answer** — a timeout or a failed report counts as no answer, and a cut walk
   or a failed SNMP context as a partial one; neither counts as an empty answer. A partial answer
   is no whole answer: a target's answer is whole only where every part of it is (`Answer` of

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
+use imedge_app::hub_stream::{Reader, Retention};
 use imedge_domain::{
     AllowedNetworks, NodeIdentity, NodeRole, Protocol, Scenario, ScenarioError, Target,
 };
@@ -13,8 +14,6 @@ use uuid::Uuid;
 
 #[cfg(feature = "php-hub")]
 use imedge_adapter_php_hub::trust::HubTrust;
-
-use crate::composition;
 
 /// Where the package keeps the configuration.
 pub const DEFAULT_PATH: &str = "/etc/imedge/node.toml";
@@ -58,9 +57,17 @@ pub struct Config {
     /// section, since the peer links are those of the PHP mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshSection>,
+    /// The hub link to the Rust hub (API-hub-node-protocol); without the section, the node opens
+    /// none. It stands beside the peer links of `[mesh]`, which a node in shadow operation keeps.
+    #[serde(default, rename = "hub-link", skip_serializing_if = "Option::is_none")]
+    pub hub_link: Option<HubLinkSection>,
     /// How an edge node polls the SNMP targets its hub hands it.
     #[serde(default, skip_serializing_if = "SnmpSection::is_default")]
     pub snmp: SnmpSection,
+    /// Where an edge node listens for the SNMP traps and informs of its targets (G-10); without
+    /// the section, it listens for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traps: Option<TrapsSection>,
     /// SNMP targets for the benchmark; only a build with the Cargo feature `bench` has the
     /// section, any other refuses it as an unknown key.
     #[cfg(feature = "bench")]
@@ -86,10 +93,14 @@ pub struct MeshSection {
     #[serde(default = "default_key")]
     pub key: PathBuf,
     /// Whether a certificate without the node UUID as a URI is accepted as the peer role alone
-    /// (SEC-mtls-node-identity-roles §5, §6): on through step 1, while the CA of the PHP hub
-    /// issues every certificate.
-    #[serde(default = "default_transition_mode", rename = "transition-mode")]
-    pub transition_mode: bool,
+    /// (SEC-mtls-node-identity-roles §5, §6). Where the file does not name it, it is on until the
+    /// operator accepts the Rust hub, and off from then on ([`Config::transition_mode`]).
+    #[serde(
+        default,
+        rename = "transition-mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transition_mode: Option<bool>,
     /// The certificate of the PHP hub's CA, the one CA whose certificates may pass by the
     /// transition mode; it must be one of `ca`. Where it is absent, the only CA of `ca` is the
     /// PHP hub's.
@@ -104,6 +115,39 @@ pub struct MeshSection {
     pub peers: BTreeMap<String, Uuid>,
 }
 
+/// The Rust hub the node links to, and the node's key and certificates for that link: those of
+/// the hub's CA, apart from the certificates of the PHP hub's CA that `[mesh]` names
+/// (API-hub-node-protocol §2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HubLinkSection {
+    /// The hub's address, `host:port`.
+    pub address: String,
+    /// The hub's node UUID; the node refuses a hub whose certificate carries another.
+    pub uuid: Uuid,
+    /// The certificates of the CAs the node trusts on the hub link, a PEM document.
+    #[serde(default = "default_hub_ca")]
+    pub ca: PathBuf,
+    /// The node's certificate of the hub's CA, with the certificates between it and the CA.
+    #[serde(default = "default_hub_certificate")]
+    pub certificate: PathBuf,
+    /// The node's key of that certificate, readable by the node alone.
+    #[serde(default = "default_hub_key")]
+    pub key: PathBuf,
+}
+
+fn default_hub_ca() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("hub-ca.pem")
+}
+
+fn default_hub_certificate() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("hub-node.pem")
+}
+
+fn default_hub_key() -> PathBuf {
+    Path::new(DEFAULT_PKI_DIR).join("hub-node.key")
+}
+
 #[cfg(feature = "php-hub")]
 impl MeshSection {
     /// The trust in the CAs of `ca`, with the PHP hub's CA that `transition-ca` names or, where
@@ -111,8 +155,9 @@ impl MeshSection {
     ///
     /// # Errors
     /// When a file cannot be read or holds no certificate, the transition CA is none of the
-    /// trusted CAs, or the transition mode is on and several CAs leave the PHP hub's unnamed.
-    pub fn trust(&self) -> Result<Option<HubTrust>, String> {
+    /// trusted CAs, or the transition mode `transition` is on and several CAs leave the PHP hub's
+    /// unnamed.
+    pub fn trust(&self, transition: bool) -> Result<Option<HubTrust>, String> {
         let ca = match std::fs::read(&self.ca) {
             Ok(ca) => ca,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -127,7 +172,7 @@ impl MeshSection {
             }
             None => HubTrust::new(&ca).map_err(|e| format!("{}: {e}", self.ca.display()))?,
         };
-        if self.transition_mode && trust.hub_ca().is_empty() {
+        if transition && trust.hub_ca().is_empty() {
             return Err(format!(
                 "{} holds {} CAs; name the PHP hub's CA, to which the transition mode applies, \
                  with transition-ca in [mesh]",
@@ -160,7 +205,7 @@ impl Default for MeshSection {
             ca: default_ca(),
             certificate: default_certificate(),
             key: default_key(),
-            transition_mode: default_transition_mode(),
+            transition_mode: None,
             transition_ca: None,
             peers: BTreeMap::new(),
         }
@@ -177,10 +222,6 @@ fn default_certificate() -> PathBuf {
 
 fn default_key() -> PathBuf {
     Path::new(DEFAULT_PKI_DIR).join("node.key")
-}
-
-fn default_transition_mode() -> bool {
-    true
 }
 
 /// How an edge node polls the SNMP targets its hub hands it.
@@ -220,6 +261,28 @@ impl SnmpSection {
              any address its hub names, through a discovery job, a walk, or a target",
         )
     }
+}
+
+/// The name of the socket of traps that systemd passes the node, `FileDescriptorName=` of
+/// `packaging/imedge-traps.socket`.
+pub const TRAP_SOCKET: &str = "traps";
+
+/// Where an edge node listens for traps, and how many of each target it keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrapsSection {
+    /// The UDP address the node binds where systemd passes it no socket named `traps`, such as
+    /// `[::]:1162` in a test. Under systemd, `packaging/imedge-traps.socket` binds port 162 and
+    /// passes it, so that the service needs no capability (README, Traps); the node then binds
+    /// nothing itself.
+    pub listen: std::net::SocketAddr,
+    /// How many traps of each target the node keeps, the most recent (API-hub-node-protocol §7).
+    #[serde(default = "default_traps_per_target", rename = "per-target")]
+    pub per_target: u32,
+}
+
+fn default_traps_per_target() -> u32 {
+    imedge_domain::trap::TRAPS_PER_TARGET
 }
 
 /// Where the programs of rrdtool are, and the locale and time zone rrdtool runs in.
@@ -398,6 +461,25 @@ pub struct NodeSection {
     /// The addresses of the peers the node connects to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<String>,
+    /// The hub the node follows, by its node UUID: the Rust hub of `[hub-link]`, or the PHP hub,
+    /// one of `[mesh.peers]` (API-hub-node-protocol §12). Without it, the node follows the PHP
+    /// hub while `[mesh.peers]` names a peer link to it, and else the hub of `[hub-link]`.
+    #[serde(
+        default,
+        rename = "followed-hub",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub followed_hub: Option<Uuid>,
+    /// The Rust hub the operator accepted, by its node UUID: the hub of `[hub-link]`, which the
+    /// node must follow. From then on the node leaves out the PHP-hub adapter, its peer links to
+    /// the PHP hub of `[mesh]`, and the PHP hub's floor of its change stream
+    /// (API-hub-node-protocol §13).
+    #[serde(
+        default,
+        rename = "accepted-hub",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accepted_hub: Option<Uuid>,
 }
 
 /// A feature: whether it is enabled, and its settings.
@@ -434,12 +516,8 @@ pub enum ConfigError {
         path: PathBuf,
         source: Box<toml::de::Error>,
     },
-    #[error("{path}: the role {role} is not built into this binary, which carries {built}")]
-    RoleNotBuilt {
-        path: PathBuf,
-        role: NodeRole,
-        built: String,
-    },
+    #[error("{path}: {source}")]
+    OtherProgram { path: PathBuf, source: OtherProgram },
     #[error("{path}: {source}")]
     Duties { path: PathBuf, source: DutyError },
     #[error("{path}: two scenarios are named {name}; a name identifies one scenario")]
@@ -451,6 +529,8 @@ pub enum ConfigError {
     },
     #[error("{path}: {why}")]
     MetricStore { path: PathBuf, why: String },
+    #[error("{path}: [traps] per-target must keep at least one trap of each target")]
+    NoTrapsKept { path: PathBuf },
     #[error(
         "{path}: the connection {address} names no node UUID; add it to [mesh.peers], since a \
          peer link checks the node it reaches (SEC-mtls-node-identity-roles)"
@@ -470,21 +550,59 @@ pub enum ConfigError {
          address"
     )]
     Peers { path: PathBuf, why: String },
+    #[error("{path}: [hub-link] names {uuid}, the node itself; name the UUID of the Rust hub")]
+    HubIsTheNode { path: PathBuf, uuid: Uuid },
+    #[error(
+        "{path}: followed-hub names {uuid}, which is neither the hub of [hub-link] nor a peer of \
+         [mesh.peers]; name the hub the node follows"
+    )]
+    FollowedHubUnknown { path: PathBuf, uuid: Uuid },
+    #[error(
+        "{path}: accepted-hub names {uuid}, which is not the hub of [hub-link]; the operator \
+         accepts the Rust hub the node links to"
+    )]
+    AcceptedHubUnknown { path: PathBuf, uuid: Uuid },
+    #[error(
+        "{path}: accepted-hub names {uuid}, but the node follows another hub; the node follows \
+         the Rust hub it accepted, since it leaves out the PHP hub"
+    )]
+    AcceptedHubNotFollowed { path: PathBuf, uuid: Uuid },
 }
 
-/// A configuration that gives a role settings of another role.
+/// A role this program does not run: it runs the role edge alone, and the hub runs as the program
+/// `imedge-hub` (ARC-roles-by-composition §3, §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OtherProgram {
+    #[error(
+        "the role hub runs as the program imedge-hub, not imedge (ARC-roles-by-composition §5); \
+         give imedge-hub a configuration of the role hub"
+    )]
+    Hub,
+    #[error(
+        "the role all-in-one runs as two services on one host, imedge for the edge and \
+         imedge-hub for the hub (ARC-roles-by-composition §3); give imedge a configuration of \
+         the role edge, and imedge-hub one of the role hub"
+    )]
+    AllInOne,
+}
+
+/// Refuses a role this program does not run: the roles hub and all-in-one.
+pub fn runs_here(role: NodeRole) -> Result<(), OtherProgram> {
+    match role {
+        NodeRole::Edge => Ok(()),
+        NodeRole::Hub => Err(OtherProgram::Hub),
+        NodeRole::AllInOne => Err(OtherProgram::AllInOne),
+    }
+}
+
+/// A configuration that gives an edge node settings of a hub.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DutyError {
     #[error(
         "an edge node must not hold the settings of the {0} feature, which belong to a hub \
-         (ARC-roles-by-composition §4); choose the role hub or all-in-one"
+         (ARC-roles-by-composition §4); a hub runs as the program imedge-hub"
     )]
     HubSettingsOnEdge(String),
-    #[error(
-        "a hub runs no scenario; the scenario {0} belongs to an edge node \
-         (ARC-roles-by-composition §1); choose the role edge or all-in-one"
-    )]
-    ScenarioOnHub(String),
 }
 
 impl Config {
@@ -499,13 +617,17 @@ impl Config {
                 state: default_state(),
                 listeners: Vec::new(),
                 connections: Vec::new(),
+                followed_hub: None,
+                accepted_hub: None,
             },
             features: BTreeMap::new(),
             metric_stores: BTreeMap::new(),
             scenarios: Vec::new(),
             rrd: RrdSection::default(),
             snmp: SnmpSection::default(),
+            traps: None,
             mesh: None,
+            hub_link: None,
             #[cfg(feature = "bench")]
             bench: None,
         }
@@ -546,7 +668,7 @@ impl Config {
         }
     }
 
-    /// Reads the file and refuses a role this build does not carry.
+    /// Reads the file and refuses the roles hub and all-in-one ([`runs_here`]).
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
             path: path.to_owned(),
@@ -560,6 +682,10 @@ impl Config {
         let config: Config = toml::from_str(text).map_err(|source| ConfigError::Parse {
             path: path.to_owned(),
             source: Box::new(source),
+        })?;
+        runs_here(config.node.role).map_err(|source| ConfigError::OtherProgram {
+            path: path.to_owned(),
+            source,
         })?;
         for (i, section) in config.scenarios.iter().enumerate() {
             if config.scenarios[..i].iter().any(|s| s.name == section.name) {
@@ -598,6 +724,11 @@ impl Config {
                 ),
             });
         }
+        if config.traps.as_ref().is_some_and(|t| t.per_target == 0) {
+            return Err(ConfigError::NoTrapsKept {
+                path: path.to_owned(),
+            });
+        }
         #[cfg(not(feature = "php-hub"))]
         if config.mesh.is_some() {
             return Err(ConfigError::MeshNotBuilt {
@@ -622,11 +753,21 @@ impl Config {
                 why,
             })?;
             #[cfg(feature = "php-hub")]
-            mesh.trust().map_err(|why| ConfigError::Trust {
-                path: path.to_owned(),
-                why,
-            })?;
+            mesh.trust(config.transition_mode())
+                .map_err(|why| ConfigError::Trust {
+                    path: path.to_owned(),
+                    why,
+                })?;
         }
+        if let Some(hub) = &config.hub_link
+            && hub.uuid == config.node.uuid
+        {
+            return Err(ConfigError::HubIsTheNode {
+                path: path.to_owned(),
+                uuid: hub.uuid,
+            });
+        }
+        config.check_hubs(path)?;
         for warning in config.warnings() {
             eprintln!("<4>imedge: {}: {warning}", path.display());
         }
@@ -636,36 +777,12 @@ impl Config {
                 path: path.to_owned(),
                 source,
             })?;
-        let built = composition::built_roles();
-        if !built.contains(&config.node.role) {
-            let built = built.iter().map(ToString::to_string).collect::<Vec<_>>();
-            return Err(ConfigError::RoleNotBuilt {
-                path: path.to_owned(),
-                role: config.node.role,
-                built: if built.is_empty() {
-                    "no role".into()
-                } else {
-                    built.join(", ")
-                },
-            });
-        }
         Ok(config)
     }
 
-    /// Refuses settings the role must not hold: an edge node holds no setting of a hub-only
-    /// feature, enabled or not, and a hub runs no scenario.
+    /// Refuses settings an edge node must not hold: a setting of a hub-only feature, enabled or
+    /// not. The program runs the role edge alone ([`runs_here`]).
     pub fn check_duties(&self) -> Result<(), DutyError> {
-        if let Some(section) = self.scenarios.first()
-            && !self.node.role.includes_edge()
-        {
-            return Err(DutyError::ScenarioOnHub(section.name.clone()));
-        }
-        if self.has_bench() && !self.node.role.includes_edge() {
-            return Err(DutyError::ScenarioOnHub("of the section [bench]".into()));
-        }
-        if self.node.role.includes_hub() {
-            return Ok(());
-        }
         match HUB_ONLY_FEATURES.iter().find(|name| {
             self.features
                 .get(**name)
@@ -689,8 +806,8 @@ impl Config {
     /// configured, since the node then refuses a PHP peer in its handshake, which ends the PHP
     /// hub's listener until it listens again.
     pub fn warnings(&self) -> Vec<String> {
-        match &self.mesh {
-            Some(mesh) if !mesh.transition_mode && !mesh.peers.is_empty() => vec![
+        match self.peer_mesh() {
+            Some(mesh) if !self.transition_mode() && !mesh.peers.is_empty() => vec![
                 "the transition mode is off, so the node refuses the certificate of a PHP peer in \
                  its handshake, which ends the PHP hub's listener until it listens again"
                     .into(),
@@ -720,6 +837,129 @@ impl Config {
         return self.bench.is_some();
         #[cfg(not(feature = "bench"))]
         false
+    }
+
+    /// Refuses a followed hub or an accepted one the configuration does not link to, as its load
+    /// does.
+    ///
+    /// # Errors
+    /// [`ConfigError::AcceptedHubUnknown`], [`ConfigError::AcceptedHubNotFollowed`], or
+    /// [`ConfigError::FollowedHubUnknown`].
+    pub fn check_hubs(&self, path: &Path) -> Result<(), ConfigError> {
+        self.check_accepted_hub(path)?;
+        self.check_followed_hub(path)
+    }
+
+    /// Refuses a followed hub that is neither the hub of `[hub-link]` nor a PHP hub of
+    /// `[mesh.peers]`.
+    fn check_followed_hub(&self, path: &Path) -> Result<(), ConfigError> {
+        match self.node.followed_hub {
+            Some(uuid)
+                if self.hub_link.as_ref().is_none_or(|hub| hub.uuid != uuid)
+                    && !self.php_hubs().contains(&uuid) =>
+            {
+                Err(ConfigError::FollowedHubUnknown {
+                    path: path.to_owned(),
+                    uuid,
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuses an accepted hub that is not the hub of `[hub-link]`, or that the node would not
+    /// follow without the acceptance, which leaves out the PHP hub it would follow by default.
+    fn check_accepted_hub(&self, path: &Path) -> Result<(), ConfigError> {
+        let Some(uuid) = self.node.accepted_hub else {
+            return Ok(());
+        };
+        if self.hub_link.as_ref().is_none_or(|hub| hub.uuid != uuid) {
+            return Err(ConfigError::AcceptedHubUnknown {
+                path: path.to_owned(),
+                uuid,
+            });
+        }
+        let mut unaccepted = self.clone();
+        unaccepted.node.accepted_hub = None;
+        if unaccepted.followed() != Some(Reader::Hub(uuid)) {
+            return Err(ConfigError::AcceptedHubNotFollowed {
+                path: path.to_owned(),
+                uuid,
+            });
+        }
+        Ok(())
+    }
+
+    /// The section `[mesh]` the node links to the PHP mesh by: none once the operator accepted
+    /// the Rust hub, after which the node leaves out the peer links and their transition mode
+    /// (API-hub-node-protocol §13).
+    pub fn peer_mesh(&self) -> Option<&MeshSection> {
+        self.mesh
+            .as_ref()
+            .filter(|_| self.node.accepted_hub.is_none())
+    }
+
+    /// Whether the peer links take a certificate without the node UUID as the peer role alone
+    /// (SEC-mtls-node-identity-roles §5, §6): as `transition-mode` of `[mesh]` names it; where
+    /// it names nothing, on until the operator accepts the Rust hub and off from then on. The
+    /// hub's overview of the certificates (`imedge-hub certificates`) must list no certificate
+    /// without UUID and roles before the runbook accepts the hub, so the acceptance stands for
+    /// both conditions of §6 (the README's runbook *Switching the hub*).
+    pub fn transition_mode(&self) -> bool {
+        self.mesh
+            .as_ref()
+            .and_then(|mesh| mesh.transition_mode)
+            .unwrap_or(self.node.accepted_hub.is_none())
+    }
+
+    /// The PHP hubs the node links to: the peers of `[mesh.peers]`, the node's own hubs; none
+    /// once the operator accepted the Rust hub.
+    pub fn php_hubs(&self) -> Vec<Uuid> {
+        self.peer_mesh()
+            .map(|mesh| mesh.peers.values().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// The hub the node follows (API-hub-node-protocol §12): the one `followed-hub` names, else
+    /// the PHP hub while `[mesh.peers]` names a peer link to it, else the hub of `[hub-link]`;
+    /// none where no hub reads the stream, or `followed-hub` names a hub the configuration does
+    /// not link to.
+    pub fn followed(&self) -> Option<Reader> {
+        self.retention().map(|retention| retention.followed)
+    }
+
+    /// What the node keeps of its change stream, by the hubs that read it
+    /// (API-hub-node-protocol §7, §12, §13): the followed hub, the PHP hub's floor while
+    /// `[mesh.peers]` names a peer link to the PHP hub, and the Rust hub of `[hub-link]` where the
+    /// node does not follow it. None where no hub reads the stream, or `followed-hub` names a hub
+    /// the configuration does not link to.
+    pub fn retention(&self) -> Option<Retention> {
+        let php = !self.php_hubs().is_empty();
+        let rust = self.hub_link.as_ref().map(|hub| hub.uuid);
+        let followed = match self.node.followed_hub {
+            Some(uuid) if Some(uuid) == rust => Reader::Hub(uuid),
+            Some(uuid) if self.php_hubs().contains(&uuid) => Reader::PhpHub,
+            Some(_) => return None,
+            None if php => Reader::PhpHub,
+            None => Reader::Hub(rust?),
+        };
+        Some(Retention {
+            followed,
+            php_floor: php,
+            others: rust
+                .filter(|hub| followed != Reader::Hub(*hub))
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    /// How many traps of each target the state store keeps: the bound of `[traps]`, or the
+    /// default without the section, by which the node still trims the traps an earlier
+    /// configuration kept (API-hub-node-protocol §7).
+    pub fn traps_per_target(&self) -> u32 {
+        self.traps
+            .as_ref()
+            .map_or_else(default_traps_per_target, |traps| traps.per_target)
     }
 
     /// The identity of the node.
@@ -757,7 +997,7 @@ role = "ROLE"
 
     #[test]
     fn a_minimal_file_takes_the_socket_of_today() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let path = write("minimal", &MINIMAL.replace("ROLE", &role.to_string()));
         let config = Config::load(&path).unwrap();
         assert_eq!(config.node.socket, Path::new("/run/imedge/node.sock"));
@@ -765,18 +1005,265 @@ role = "ROLE"
         assert!(config.features.is_empty());
     }
 
+    // The operator names the Rust hub by its address and UUID; the certificates of the hub link
+    // lie apart from those of the PHP hub's CA (API-hub-node-protocol §2).
+    // Verifies: API-hub-node-protocol
+    #[test]
+    fn the_hub_link_names_the_hub_by_address_and_uuid() {
+        let node = MINIMAL.replace("ROLE", "edge");
+        let hub = "\n[hub-link]\naddress = \"192.0.2.30:5670\"\n\
+                   uuid = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\n";
+        let config = Config::load(&write("hub-link", &format!("{node}{hub}"))).unwrap();
+        let link = config.hub_link.unwrap();
+        assert_eq!(link.address, "192.0.2.30:5670");
+        assert_eq!(
+            link.uuid.to_string(),
+            "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"
+        );
+        assert_eq!(
+            link.certificate,
+            Path::new("/var/lib/imedge/pki/hub-node.pem")
+        );
+        assert_eq!(link.key, Path::new("/var/lib/imedge/pki/hub-node.key"));
+        assert_eq!(link.ca, Path::new("/var/lib/imedge/pki/hub-ca.pem"));
+        let without = Config::load(&write("hub-link-none", &node)).unwrap();
+        assert!(without.hub_link.is_none(), "no section, no hub link");
+
+        let itself = hub.replace("0a4e255a-3b49-4f9c-9458-1bda73ade4cf", &uuid_of(&node));
+        let refused = Config::load(&write("hub-link-self", &format!("{node}{itself}")));
+        assert!(
+            matches!(refused, Err(ConfigError::HubIsTheNode { .. })),
+            "{refused:?}"
+        );
+    }
+
+    // The section [traps] names the address the node listens on, and the bound per target, 1,000
+    // by default (API-hub-node-protocol §7); without it the node listens for no trap.
+    // Verifies: G-10
+    #[test]
+    fn the_traps_section_names_the_listener_and_the_bound_per_target() {
+        let node = MINIMAL.replace("ROLE", "edge");
+        let traps = "\n[traps]\nlisten = \"0.0.0.0:162\"\n";
+        let config = Config::load(&write("traps", &format!("{node}{traps}"))).unwrap();
+        let section = config.traps.unwrap();
+        assert_eq!(section.listen, "0.0.0.0:162".parse().unwrap());
+        assert_eq!(section.per_target, 1_000);
+        let bounded = format!("{node}{traps}per-target = 50\n");
+        let config = Config::load(&write("traps-bounded", &bounded)).unwrap();
+        assert_eq!(config.traps.unwrap().per_target, 50);
+        assert!(
+            Config::load(&write("traps-none", &node))
+                .unwrap()
+                .traps
+                .is_none()
+        );
+        let none = format!("{node}{traps}per-target = 0\n");
+        assert!(matches!(
+            Config::load(&write("traps-zero", &none)),
+            Err(ConfigError::NoTrapsKept { .. })
+        ));
+        let unknown = format!("{node}{traps}community = \"public\"\n");
+        assert!(Config::load(&write("traps-unknown", &unknown)).is_err());
+    }
+
+    // Criterion 15 of ticket 04 of the hub: without the setting of the followed hub, a node with
+    // a peer link to the PHP hub follows the PHP hub, and keeps the Rust hub's entries for at most
+    // 72 hours; a node with the hub link alone follows its hub. The setting names either hub, and
+    // no other.
+    // Verifies: API-hub-node-protocol
+    #[cfg(feature = "php-hub")]
+    #[test]
+    fn the_followed_hub_is_the_php_hub_of_a_peer_link_and_else_the_hub_of_the_hub_link() {
+        let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();
+        let php: Uuid = "6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b".parse().unwrap();
+        let hub = format!("\n[hub-link]\naddress = \"192.0.2.30:5670\"\nuuid = \"{rust}\"\n");
+        let mesh = format!(
+            "\n[mesh]\nca = \"/nonexistent/ca.pem\"\n\
+             [mesh.peers]\n\"192.0.2.10:5661\" = \"{php}\"\n"
+        );
+        let node = MINIMAL.replace("ROLE", "edge");
+        let load = |name: &str, text: String| Config::load(&write(name, &text));
+        let shadow = load("followed-php", format!("{node}{hub}{mesh}")).unwrap();
+        assert_eq!(
+            shadow.retention(),
+            Some(Retention {
+                followed: Reader::PhpHub,
+                php_floor: true,
+                others: vec![rust],
+            })
+        );
+        let alone = load("followed-rust", format!("{node}{hub}")).unwrap();
+        assert_eq!(
+            alone.retention(),
+            Some(Retention {
+                followed: Reader::Hub(rust),
+                php_floor: false,
+                others: Vec::new(),
+            })
+        );
+        let named = node.replace(
+            "role = \"edge\"",
+            &format!("role = \"edge\"\nfollowed-hub = \"{rust}\""),
+        );
+        let switched = load("followed-named", format!("{named}{hub}{mesh}")).unwrap();
+        assert_eq!(
+            switched.retention(),
+            Some(Retention {
+                followed: Reader::Hub(rust),
+                php_floor: true,
+                others: Vec::new(),
+            })
+        );
+        assert_eq!(
+            Config::load(&write("followed-none", &node))
+                .unwrap()
+                .retention(),
+            None
+        );
+        let stranger = named.replace(&rust.to_string(), "11111111-2222-4333-8444-555555555555");
+        let refused = load("followed-stranger", format!("{stranger}{hub}{mesh}"));
+        assert!(
+            matches!(refused, Err(ConfigError::FollowedHubUnknown { .. })),
+            "{refused:?}"
+        );
+    }
+
+    // Ticket 26 of the hub: the acceptance names the Rust hub the node follows, and no other; with
+    // it, the node has no peer links to the PHP mesh, no PHP hub, and no floor of the PHP hub.
+    // Verifies: API-hub-node-protocol
+    #[cfg(feature = "php-hub")]
+    #[test]
+    fn the_acceptance_names_the_followed_rust_hub_and_leaves_out_the_php_hub() {
+        let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();
+        let php: Uuid = "6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b".parse().unwrap();
+        let tail = format!(
+            "\n[hub-link]\naddress = \"192.0.2.30:5670\"\nuuid = \"{rust}\"\n\
+             \n[mesh]\nca = \"/nonexistent/ca.pem\"\n\
+             [mesh.peers]\n\"192.0.2.10:5661\" = \"{php}\"\n"
+        );
+        let node = |settings: &str| {
+            let node = MINIMAL.replace("ROLE", "edge");
+            let named = node.replace("role = \"edge\"", &format!("role = \"edge\"\n{settings}"));
+            format!("{named}{tail}")
+        };
+        let load = |name: &str, text: String| Config::load(&write(name, &text));
+        let accepted = load(
+            "accepted",
+            node(&format!(
+                "followed-hub = \"{rust}\"\naccepted-hub = \"{rust}\""
+            )),
+        )
+        .unwrap();
+        assert!(accepted.peer_mesh().is_none());
+        assert!(accepted.php_hubs().is_empty());
+        assert_eq!(
+            accepted.retention(),
+            Some(Retention {
+                followed: Reader::Hub(rust),
+                php_floor: false,
+                others: Vec::new(),
+            })
+        );
+        let shadow = load("accepted-php", node(&format!("accepted-hub = \"{rust}\"")));
+        assert!(
+            matches!(shadow, Err(ConfigError::AcceptedHubNotFollowed { .. })),
+            "{shadow:?}"
+        );
+        let php_named = node(&format!(
+            "followed-hub = \"{php}\"\naccepted-hub = \"{rust}\""
+        ));
+        let refused = load("accepted-php-named", php_named);
+        assert!(
+            matches!(refused, Err(ConfigError::AcceptedHubNotFollowed { .. })),
+            "{refused:?}"
+        );
+        let stranger = load(
+            "accepted-stranger",
+            node(&format!("accepted-hub = \"{php}\"")),
+        );
+        assert!(
+            matches!(stranger, Err(ConfigError::AcceptedHubUnknown { .. })),
+            "{stranger:?}"
+        );
+    }
+
+    #[cfg(feature = "php-hub")]
+    // Criteria 16 and 17 of ticket 22 of the hub: where the file names no transition mode, it
+    // stays on while the node follows the switched Rust hub without the acceptance, and is off
+    // once the operator accepted it, after which the node opens and accepts no peer link, so a
+    // peer with a certificate without UUID and roles finds no link that takes it. A transition
+    // mode the file names wins.
+    // Verifies: SEC-mtls-node-identity-roles, API-hub-node-protocol
+    #[test]
+    fn the_transition_mode_is_on_until_the_acceptance_where_the_file_names_none() {
+        let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();
+        let php: Uuid = "6d2b0f8e-3c1a-4e5f-9a7b-8c9d0e1f2a3b".parse().unwrap();
+        let node = |settings: &str, mesh: &str| {
+            let node = MINIMAL.replace("ROLE", "edge");
+            let named = node.replace(
+                "role = \"edge\"",
+                &format!(
+                    "role = \"edge\"\nlisteners = [\"127.0.0.1:0\"]\nfollowed-hub = \"{rust}\"\n\
+                     {settings}"
+                ),
+            );
+            format!(
+                "{named}\n[hub-link]\naddress = \"192.0.2.30:5670\"\nuuid = \"{rust}\"\n\
+                 \n[mesh]\nca = \"/nonexistent/ca.pem\"\n{mesh}\
+                 [mesh.peers]\n\"192.0.2.10:5661\" = \"{php}\"\n"
+            )
+        };
+        let load = |name: &str, text: String| Config::load(&write(name, &text)).unwrap();
+        let switched = load("switched", node("", ""));
+        assert!(switched.transition_mode(), "on until the acceptance");
+        assert!(switched.peer_mesh().is_some(), "the peer link stays");
+        assert_eq!(
+            crate::peer_links::listening(&switched),
+            ["127.0.0.1:0"],
+            "the node accepts peer links"
+        );
+        let accepted = load(
+            "accepted-mode",
+            node(&format!("accepted-hub = \"{rust}\""), ""),
+        );
+        assert!(!accepted.transition_mode(), "off once accepted");
+        assert!(
+            crate::peer_links::listening(&accepted).is_empty(),
+            "no peer link takes a certificate without UUID and roles"
+        );
+        let named = load(
+            "accepted-named",
+            node(
+                &format!("accepted-hub = \"{rust}\""),
+                "transition-mode = true\n",
+            ),
+        );
+        assert!(named.transition_mode(), "the file's setting wins");
+        let off = load("switched-off", node("", "transition-mode = false\n"));
+        assert!(!off.transition_mode());
+    }
+
+    fn uuid_of(text: &str) -> String {
+        toml::from_str::<Config>(text)
+            .unwrap()
+            .node
+            .uuid
+            .to_string()
+    }
+
     #[cfg(feature = "php-hub")]
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn the_mesh_section_names_the_node_of_each_connection() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let node = MINIMAL.replace("ROLE", &role.to_string())
             + "connections = [\"192.0.2.20:5661\"]\nlisteners = [\"0.0.0.0:5661\"]\n";
         let peer =
             "\n[mesh.peers]\n\"192.0.2.20:5661\" = \"0a4e255a-3b49-4f9c-9458-1bda73ade4cf\"\n";
         let config = Config::load(&write("mesh", &format!("{node}{peer}"))).unwrap();
-        let mesh = config.mesh.unwrap();
-        assert!(mesh.transition_mode, "on through step 1");
+        let mesh = config.mesh.clone().unwrap();
+        assert_eq!(mesh.transition_mode, None, "the file names none");
+        assert!(config.transition_mode(), "on through step 1");
         assert_eq!(mesh.key, Path::new("/var/lib/imedge/pki/node.key"));
         assert_eq!(mesh.peers.len(), 1);
 
@@ -788,7 +1275,7 @@ role = "ROLE"
         );
         let off = format!("{node}\n[mesh]\ntransition-mode = false\n{peer}");
         let config = Config::load(&write("mesh-off", &off)).unwrap();
-        assert!(!config.mesh.unwrap().transition_mode);
+        assert!(!config.transition_mode());
         let without = Config::load(&write("mesh-none", &node)).unwrap();
         assert!(without.mesh.is_none(), "no section, no peer link");
     }
@@ -802,7 +1289,7 @@ role = "ROLE"
         transition: bool,
         transition_ca: Option<&imedge_adapter_pki::testing::TestCa>,
     ) -> PathBuf {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let config = write(dir, "");
         let base = config.parent().unwrap().to_owned();
         let ca = base.join("ca.pem");
@@ -836,7 +1323,7 @@ role = "ROLE"
         let other = TestCa::new("other CA");
         // One CA and no transition-ca: that CA is the PHP hub's, as in step 1.
         let config = Config::load(&mesh_config("ca-one", &[&hub], true, None)).unwrap();
-        let trust = config.mesh.unwrap().trust().unwrap().unwrap();
+        let trust = config.mesh.unwrap().trust(true).unwrap().unwrap();
         assert_eq!(trust.hub_ca(), trust.roots());
 
         // Several CAs and no transition-ca, with the transition mode on: refused, naming the key.
@@ -851,7 +1338,7 @@ role = "ROLE"
         // Several CAs and a transition-ca among them: that one is the PHP hub's.
         let config =
             Config::load(&mesh_config("ca-named", &[&other, &hub], true, Some(&hub))).unwrap();
-        let trust = config.mesh.unwrap().trust().unwrap().unwrap();
+        let trust = config.mesh.unwrap().trust(true).unwrap().unwrap();
         assert_eq!(trust.hub_ca(), &trust.roots()[1..]);
 
         // A transition-ca that is none of the trusted CAs: refused.
@@ -875,7 +1362,7 @@ role = "ROLE"
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn a_peer_uuid_twice_or_the_node_itself_is_refused() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let node = MINIMAL.replace("ROLE", &role.to_string())
             + "connections = [\"192.0.2.20:5661\", \"192.0.2.21:5661\"]\n\n[mesh.peers]\n";
         let peer = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf";
@@ -928,7 +1415,7 @@ role = "ROLE"
     #[cfg(not(feature = "php-hub"))]
     #[test]
     fn a_build_without_the_php_hub_refuses_the_mesh_section() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let text =
             MINIMAL.replace("ROLE", &role.to_string()) + "\n[mesh]\ntransition-mode = true\n";
         let refused = Config::load(&write("mesh-not-built", &text));
@@ -947,21 +1434,54 @@ role = "ROLE"
 
     // Verifies: ARC-roles-by-composition
     #[test]
-    fn a_role_outside_the_build_is_refused() {
-        for role in NodeRole::ALL {
-            let path = write(
-                &format!("role-{role}"),
-                &MINIMAL.replace("ROLE", &role.to_string()),
+    fn the_role_edge_is_read() {
+        let path = write("role-edge", &MINIMAL.replace("ROLE", "edge"));
+        let result = Config::load(&path);
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    // The hub is a program of its own, and an all-in-one host runs both programs
+    // (ARC-roles-by-composition §3, §5); a hub's scenario or credentials change nothing.
+    // Verifies: ARC-roles-by-composition
+    #[test]
+    fn the_roles_hub_and_all_in_one_are_refused_naming_the_programs() {
+        let inventory = "\n[features.inventory]\nenabled = true\n\n[features.inventory.settings]\n\
+                         password = \"secret\"\n";
+        for extra in ["", SCENARIOS, inventory] {
+            let hub = format!("{}{extra}", MINIMAL.replace("ROLE", "hub"));
+            let refused = Config::load(&write("role-hub", &hub)).unwrap_err();
+            assert!(
+                matches!(
+                    refused,
+                    ConfigError::OtherProgram {
+                        source: OtherProgram::Hub,
+                        ..
+                    }
+                ),
+                "{refused:?}"
             );
-            let result = Config::load(&path);
-            if composition::built_roles().contains(&role) {
-                assert!(result.is_ok(), "{role}: {result:?}");
-            } else {
-                assert!(
-                    matches!(result, Err(ConfigError::RoleNotBuilt { .. })),
-                    "{role}"
-                );
-            }
+            assert!(
+                refused.to_string().contains("program imedge-hub"),
+                "{refused}"
+            );
+            let both = format!("{}{extra}", MINIMAL.replace("ROLE", "all-in-one"));
+            let refused = Config::load(&write("role-all-in-one", &both)).unwrap_err();
+            assert!(
+                matches!(
+                    refused,
+                    ConfigError::OtherProgram {
+                        source: OtherProgram::AllInOne,
+                        ..
+                    }
+                ),
+                "{refused:?}"
+            );
+            let message = refused.to_string();
+            assert!(
+                message.contains("imedge for the edge")
+                    && message.contains("imedge-hub for the hub"),
+                "{message}"
+            );
         }
     }
 
@@ -970,21 +1490,16 @@ role = "ROLE"
     fn an_edge_node_with_database_credentials_is_refused() {
         let inventory = "\n[features.inventory]\nenabled = false\n\n[features.inventory.settings]\n\
                          password = \"secret\"\n";
-        for role in NodeRole::ALL {
-            let path = write(
-                &format!("duties-{role}"),
-                &format!("{}{inventory}", MINIMAL.replace("ROLE", role.as_str())),
-            );
-            let result = Config::load(&path);
-            if role == NodeRole::Edge {
-                assert!(
-                    matches!(result, Err(ConfigError::Duties { .. })),
-                    "{result:?}"
-                );
-            } else if composition::built_roles().contains(&role) {
-                assert!(result.is_ok(), "{role}: {result:?}");
-            }
-        }
+        let path = write(
+            "duties-edge",
+            &format!("{}{inventory}", MINIMAL.replace("ROLE", "edge")),
+        );
+        let result = Config::load(&path);
+        assert!(
+            matches!(&result, Err(ConfigError::Duties { source, .. })
+                if source.to_string().contains("imedge-hub")),
+            "{result:?}"
+        );
     }
 
     const SCENARIOS: &str = r#"
@@ -1003,45 +1518,26 @@ targets = ["192.0.2.1"]
 
     // Verifies: ARC-protocol-neutral-scenarios, ARC-roles-by-composition
     #[test]
-    fn an_edge_node_reads_its_scenarios_and_a_hub_refuses_them() {
-        for role in NodeRole::ALL {
-            let path = write(
-                &format!("scenarios-{role}"),
-                &format!("{}{SCENARIOS}", MINIMAL.replace("ROLE", role.as_str())),
-            );
-            let result = Config::load(&path);
-            if !composition::built_roles().contains(&role) {
-                continue;
-            }
-            if role == NodeRole::Hub {
-                assert!(
-                    matches!(
-                        result,
-                        Err(ConfigError::Duties {
-                            source: DutyError::ScenarioOnHub(_),
-                            ..
-                        })
-                    ),
-                    "{result:?}"
-                );
-            } else {
-                let config = result.unwrap();
-                let scenarios: Vec<Scenario> = config
-                    .scenarios
-                    .iter()
-                    .map(|s| s.scenario().unwrap())
-                    .collect();
-                assert_eq!(scenarios[0].source.targets.len(), 2);
-                assert_eq!(scenarios[1].source.interval, Duration::from_secs(10));
-            }
-        }
+    fn an_edge_node_reads_its_scenarios() {
+        let path = write(
+            "scenarios-edge",
+            &format!("{}{SCENARIOS}", MINIMAL.replace("ROLE", "edge")),
+        );
+        let config = Config::load(&path).unwrap();
+        let scenarios: Vec<Scenario> = config
+            .scenarios
+            .iter()
+            .map(|s| s.scenario().unwrap())
+            .collect();
+        assert_eq!(scenarios[0].source.targets.len(), 2);
+        assert_eq!(scenarios[1].source.interval, Duration::from_secs(10));
     }
 
     #[test]
     fn a_scenario_with_a_bad_target_is_refused() {
         let text = format!(
             "{}{}",
-            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            MINIMAL.replace("ROLE", NodeRole::Edge.as_str()),
             SCENARIOS.replace("192.0.2.1\"]", "192.0.2.1:7\"]")
         );
         let result = Config::load(&write("bad-scenario", &text));
@@ -1061,7 +1557,7 @@ targets = ["192.0.2.1"]
     fn an_snmp_scenario_section_is_refused_with_a_reason() {
         let text = format!(
             "{}{}",
-            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            MINIMAL.replace("ROLE", NodeRole::Edge.as_str()),
             SCENARIOS.replacen("protocol = \"icmp\"", "protocol = \"snmp\"", 1)
         );
         let error = Config::load(&write("snmp-scenario", &text)).unwrap_err();
@@ -1075,7 +1571,7 @@ targets = ["192.0.2.1"]
     fn two_scenarios_of_one_name_are_refused() {
         let text = format!(
             "{}{}",
-            MINIMAL.replace("ROLE", composition::built_roles()[0].as_str()),
+            MINIMAL.replace("ROLE", NodeRole::Edge.as_str()),
             SCENARIOS.replace("name = \"ping\"", "name = \"ssh\"")
         );
         let result = Config::load(&write("duplicate-scenario", &text));
@@ -1103,7 +1599,7 @@ targets = ["192.0.2.1"]
     // Verifies: Q-4
     #[test]
     fn the_allowed_networks_are_read_and_a_bad_one_is_refused_with_its_reason() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let minimal = MINIMAL.replace("ROLE", role.as_str());
         let absent = Config::load(&write("networks-absent", &minimal)).unwrap();
         assert!(absent.snmp.allowed_networks.is_every());
@@ -1169,10 +1665,10 @@ targets = ["192.0.2.1"]
         assert_eq!(back, config);
     }
 
-    // Verifies: DAT-metrics-stay-local-sensor-excepted
+    // Verifies: DAT-metrics-local-sensor-value-travels
     #[test]
     fn the_measurements_go_to_the_store_the_snmp_feature_names() {
-        let role = composition::built_roles()[0];
+        let role = NodeRole::Edge;
         let stores = "\n[metric-stores.\"/srv/a\"]\nname = \"a\"\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0a\"\n\
                       \n[metric-stores.\"/srv/b\"]\nname = \"snmp\"\nuuid = \"5b1c3f4e-8d2a-4c1b-9e7f-0a1b2c3d4e0b\"\n";
         let path = write(
@@ -1225,12 +1721,7 @@ targets = ["192.0.2.1"]
 
     #[test]
     fn the_bench_section_needs_the_feature_bench() {
-        let Some(role) = composition::built_roles()
-            .into_iter()
-            .find(|r| r.includes_edge())
-        else {
-            return;
-        };
+        let role = NodeRole::Edge;
         let bench = "\n[bench]\ncommunity = \"public\"\ntargets = [\"127.0.0.1:20000\"]\n";
         let path = write(
             "bench",

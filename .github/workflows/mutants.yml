@@ -1,0 +1,296 @@
+name: Mutants
+
+# Mutation testing with cargo-mutants (OPS-rust-stable-cargo §12). It reports and gates nothing:
+# scripts/check-all.sh names it on a '# Not a gate:' line, and no required check of
+# CONTRIBUTING.md waits for it. A mutant the tests do not catch, or whose tests run past their time
+# limit, does not fail the run; the report names it (decision 45 of 2026-12-01).
+#
+# Two scopes, by the maintainer's decision 67 of 2026-12-07:
+#
+#   changed  the weekly schedule, and the default when started by hand: scripts/sensor-mutants.sh
+#            mutates the functions that the commits of the past week on the branch changed.
+#   full     only when started by hand: every mutant of the workspace, about 9,400.
+#
+# OPS-rust-stable-cargo §12 decides a weekly run of mutation testing; the schedule mutates the
+# week's changes, not the whole workspace, since the repository is private and a full run costs
+# about 15,000 to 21,500 runner minutes. The full run stays, started by hand.
+#
+# The plan job takes the scope's mutants and deals them out to shards of at most 117 each, at most
+# 80: the mutants job runs one shard of cargo-mutants each (--shard k/n), round robin, so that the
+# mutants of a package with slow tests do not all fall to one job. Each mutant runs the tests of its
+# own package, with every feature on, and has a time limit of its own. The report job gathers the
+# shards into one report, kept as an artifact and shown on the run's summary. The self-test of the
+# sensor runs here, on every pull request that changes the sensor, its self-test, its cases, its
+# libraries, or this workflow (decision 68).
+#
+# The mutants job installs what the tests of the workspace need, as the build job of checks.yml
+# does: rrdtool, rrdcached, redis-server, snmp, mariadb-server, and snmpsim with the package
+# cryptography, and the ICMP sockets for the runner's user. It leaves out what only the release
+# builds need there: clang, musl-tools, musl-dev:arm64, cargo-deny, and nuc. The comments of the
+# build job say which test needs which tool.
+#
+# Every job is bounded by a timeout, and every checkout runs with 'persist-credentials: false', as
+# in checks.yml.
+
+on:
+  # Saturday night, so that the run ends before the week's work starts, and apart from the weekly
+  # run of checks.yml. GitHub runs a schedule on the default branch only, and disables it after
+  # 60 days without activity in a public repository.
+  schedule:
+    - cron: "23 1 * * 6"
+  # gh workflow run mutants.yml --ref <branch> [-f scope=full]
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "changed: the functions the past week changed; full: the whole workspace"
+        type: choice
+        options: [changed, full]
+        default: changed
+  pull_request:
+    paths:
+      - scripts/sensor-mutants.sh
+      - scripts/test-sensor-mutants.sh
+      - scripts/fixtures/sensor-mutants.txt
+      - scripts/lib/**
+      - .github/workflows/mutants.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The fixture crate builds with the Rust of the runner image; cargo-mutants needs a cargo.
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27
+      - name: Self-test the mutants sensor
+        run: bash scripts/test-sensor-mutants.sh
+
+  plan:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      base: ${{ steps.plan.outputs.base }}
+      count: ${{ steps.plan.outputs.count }}
+      shards: ${{ steps.plan.outputs.shards }}
+      run: ${{ steps.plan.outputs.run }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      # The whole history, since the base of the week lies in it.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # cargo-mutants lists the mutants from cargo's metadata, with the pinned toolchain.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27
+      # The base of the week is the newest commit of the branch's first-parent line, the merges of
+      # its pull requests on main, committed more than 169 hours before the run: a week and an
+      # hour, so that a scheduled run that starts late overlaps the last week's rather than leaving
+      # a gap. A base kept from the last run would need a record that outlives it, which a failed
+      # or a hand-started run would move. A history younger than that starts at its first commit.
+      # A shard takes at most 117 mutants, about 3 to 4 hours on a hosted runner; at most 80. The
+      # schedule runs the first 10 shards alone, about 1,170 mutants and 2,000 runner minutes, so
+      # that a week of many changes, as the one that lands a feat/ branch, costs no more; the
+      # mutants are dealt round robin, so the 10 take a sample of every package, and the summary
+      # names what was left. A run started by hand runs every shard (decision 69 of 2026-12-07).
+      - name: Choose the mutants and their shards
+        id: plan
+        run: |
+          set -o pipefail
+          scope="${SCOPE:-changed}" base=""
+          if [[ "$scope" == full ]]; then
+            count="$(cargo mutants --workspace --list | grep -c .)"
+            echo "Every mutant of the workspace: $count." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            base="$(git rev-list -1 --first-parent --before='169 hours ago' HEAD)"
+            [[ -n "$base" ]] || base="$(git rev-list --max-parents=0 HEAD | tail -n 1)"
+            if [[ "$(git rev-list --count "$base..HEAD")" == 0 ]]; then
+              count=0
+              echo "No commit on $GITHUB_REF_NAME in the past week; nothing to mutate." \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              bash scripts/sensor-mutants.sh --list "$base" HEAD | tee list.txt
+              count="$(grep -c '\[mutants/mutant:listed\]' list.txt || true)"
+              head -n 1 list.txt >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          shards=$(( (count + 116) / 117 ))
+          (( shards <= 80 )) || shards=80
+          run=$shards
+          if [[ "$EVENT" == schedule ]] && (( run > 10 )); then
+            run=10
+            echo "The schedule runs 10 of the $shards shards, about $(( count * 10 / shards )) of the $count mutants; start the rest by hand." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          matrix="[$(seq -s , 0 $((run - 1)))]"
+          printf '%s\n' "scope=$scope" "base=$base" "count=$count" "shards=$shards" \
+            "run=$run" "matrix=$matrix" >> "$GITHUB_OUTPUT"
+        env:
+          SCOPE: ${{ inputs.scope }}
+          EVENT: ${{ github.event_name }}
+
+  mutants:
+    needs: plan
+    if: ${{ needs.plan.outputs.count != '0' }}
+    runs-on: ubuntu-latest
+    # A sample of 24 of the workspace's mutants took 32 seconds a mutant on 16 cores, its tests
+    # included; a hosted runner of 4 is slower, about 80 to 120 seconds. A shard of 117 mutants
+    # takes about 3 to 4 hours, the build and the tests of the unmutated tree, about 30 minutes,
+    # included: below the six hours GitHub allows a job. 16 run at once, which leaves jobs of the
+    # account's limit to checks.yml.
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      SCOPE: ${{ needs.plan.outputs.scope }}
+      BASE: ${{ needs.plan.outputs.base }}
+      SHARDS: ${{ needs.plan.outputs.shards }}
+      # The tests of one mutant may run this many seconds; a mutant whose tests run longer is
+      # reported as timed out. The slowest tests of a package took about 2 minutes in the sample.
+      MUTANT_TIMEOUT: 600
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # As in the build job of checks.yml: without it, the linker can die of a full disk.
+      - name: Free the runner's disk of toolsets the job does not use
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Install rrdtool, rrdcached, redis-server, snmp, mariadb-server, and pipx
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --allow-downgrades --no-install-recommends \
+            rrdtool rrdcached redis-server snmp mariadb-server pipx
+      - name: Install snmpsim with the package cryptography
+        run: |
+          pipx install snmpsim
+          pipx inject snmpsim cryptography
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27
+      - name: Admit the runner's user to unprivileged ICMP sockets
+        run: sudo sysctl -w net.ipv4.ping_group_range="$(id -g) $(id -g)"
+      # In the scope full, cargo-mutants exits 2 when a mutant was missed and 3 when one timed out:
+      # a result, which the report names. In the scope changed, the sensor exits 0 on any result.
+      # Any other exit, such as a failing test of the unmutated tree, decided nothing and fails the
+      # job. Every feature is on, since cargo-mutants mutates the code behind a feature too. The
+      # shard stops itself after 320 minutes, which leaves 25 of the job's for the steps before it:
+      # the job's own timeout would cancel the job, and with it the upload of what the shard found.
+      # cargo-mutants writes its lists as it goes, the sensor keeps them on a TERM, and the job
+      # fails. The output names the same lists in both scopes.
+      - name: Mutate shard ${{ matrix.shard }} (OPS-rust-stable-cargo §12)
+        run: |
+          rc=0
+          if [[ "$SCOPE" == full ]]; then
+            timeout 320m cargo mutants --workspace --all-features --in-place --no-shuffle \
+              --colors never --shard "$SHARD/$SHARDS" --sharding round-robin \
+              --timeout "$MUTANT_TIMEOUT" --output "$RUNNER_TEMP" || rc=$?
+            echo "cargo-mutants exited $rc"
+            [[ "$rc" != 2 && "$rc" != 3 ]] || rc=0
+          else
+            timeout 320m bash scripts/sensor-mutants.sh --shard "$SHARD/$SHARDS" \
+              --timeout "$MUTANT_TIMEOUT" --output "$RUNNER_TEMP/mutants.out" "$BASE" HEAD || rc=$?
+            echo "The mutants sensor exited $rc"
+          fi
+          [[ "$rc" != 124 ]] || echo "The shard ran out of its time; its report is partial."
+          [[ "$rc" == 0 ]]
+        env:
+          SHARD: ${{ matrix.shard }}
+      # The lists of the outcomes and their details; the logs of the mutants stay behind, about
+      # 0.3 MB a mutant, 3 GB a run.
+      - name: Keep the report of the shard
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-shard-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/mutants.out/*.txt
+            ${{ runner.temp }}/mutants.out/outcomes.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  report:
+    needs: [plan, mutants]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch the reports of the shards
+        if: ${{ needs.plan.outputs.count != '0' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mutants-shard-*
+          path: shards
+      # One file per outcome over all shards, sorted, and the counts and the survivors on the
+      # run's summary.
+      - name: Gather the shards into one report
+        run: |
+          mkdir -p report shards
+          {
+            echo "## Mutants (OPS-rust-stable-cargo §12), scope $SCOPE"
+            echo
+            [[ -z "$BASE" ]] || echo "The functions changed since $BASE: $COUNT mutants."
+            [[ -n "$BASE" ]] || echo "Mutants: $COUNT."
+            echo
+            for outcome in caught missed timeout unviable; do
+              { cat shards/*/"$outcome.txt" 2>/dev/null || true; } | sort > "report/$outcome.txt"
+              echo "- $outcome: $(grep -c . "report/$outcome.txt")"
+            done
+            echo "- shards reported: $(find shards -mindepth 1 -maxdepth 1 -type d | wc -l) of $RUN run, of $SHARDS"
+            echo
+            echo "### Missed"
+            echo
+            echo '```'
+            cat report/missed.txt
+            echo '```'
+            echo
+            echo "### Timed out"
+            echo
+            echo '```'
+            cat report/timeout.txt
+            echo '```'
+          } > report/summary.md
+          cat report/summary.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SCOPE: ${{ needs.plan.outputs.scope }}
+          BASE: ${{ needs.plan.outputs.base }}
+          COUNT: ${{ needs.plan.outputs.count }}
+          RUN: ${{ needs.plan.outputs.run }}
+          SHARDS: ${{ needs.plan.outputs.shards }}
+      - name: Keep the report
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-report
+          path: report
+          if-no-files-found: error
+          retention-days: 90

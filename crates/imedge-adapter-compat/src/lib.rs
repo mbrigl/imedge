@@ -14,7 +14,7 @@
 //! codes are negative: the PHP jsonrpc library, which Icinga Web 2 and the PHP hub read answers
 //! with, rewrites -32602 and -32603 into "Got invalid error code …". The node sends the codes of
 //! JSON-RPC 2.0 once no PHP code reads its answers, with step 2 or REST (the maintainer,
-//! 2026-11-24; `docs/backlog/php-error-codes-on-the-wire.md`).
+//! 2026-11-24).
 //!
 //! Mirrors im-edge/node@65f829b: the routing of a request by its target and
 //! the answer to an unknown target.
@@ -22,6 +22,7 @@
 
 pub mod client;
 mod graph;
+mod hub;
 mod metrics;
 mod node;
 mod refusals;
@@ -47,6 +48,9 @@ use imedge_wire::netstring;
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use hub::{DESCRIBED_WITHIN, HubRouting, NodeView, SHIP};
+pub use node::{HUB_SETTINGS, RELOAD_HUB_SETTINGS};
+
 /// The most bytes the payload of a request on the local socket may take; a longer one closes the
 /// connection as soon as its length arrives, before the node buffers its payload. Icinga Web 2's
 /// requests take a few hundred bytes, an rrdtool command a few kilobytes. The largest request
@@ -60,11 +64,17 @@ pub struct CompatRpc {
     stream: Option<(Arc<ChangeStream>, Arc<dyn stream::StreamView>)>,
     snmp: Option<Arc<SnmpManagement>>,
     discovery: Option<Arc<Discovery>>,
+    /// The way to the edge nodes of a hub, whose local socket passes a request for an edge node
+    /// on over the hub link; none on an edge node, which passes it on over its peer links.
+    hub: Option<HubRouting>,
     refusals: refusals::Refusals,
     /// Where a line of the log goes, a refusal or a cut answer of a discovery job: the log on
     /// stderr, with the priority `<4>` journald reads; a test hands in its own
     /// (`CompatRpc::logging_to`).
     log: Box<dyn Fn(&str) + Send + Sync>,
+    /// The user besides root whose connections may call [`RELOAD_HUB_SETTINGS`]: the node's
+    /// own, by default; a test hands in another (`CompatRpc::reloading_for`).
+    reloader: u32,
 }
 
 /// Why a method failed: the code and the message of the error response.
@@ -91,9 +101,21 @@ impl CompatRpc {
             stream: None,
             snmp: None,
             discovery: None,
+            hub: None,
             refusals: refusals::Refusals::new(),
             log: Box::new(|line| eprintln!("<4>imedge: {line}")),
+            reloader: nix::unistd::geteuid().as_raw(),
         }
+    }
+
+    /// The compat RPC letting the user `uid`, besides root, have the node reload the settings of
+    /// its hubs, in place of the node's own user: a hook of the tests, which a build without the
+    /// feature `testing` does not offer.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn reloading_for(mut self, uid: u32) -> Self {
+        self.reloader = uid;
+        self
     }
 
     /// The compat RPC handing each line of the log, a refusal or a cut answer of a discovery job,
@@ -111,6 +133,15 @@ impl CompatRpc {
     #[must_use]
     pub fn with_discovery(mut self, discovery: Arc<Discovery>) -> Self {
         self.discovery = Some(discovery);
+        self
+    }
+
+    /// The compat RPC of the hub's local socket: it passes a request for an edge node, or for
+    /// one of its metric stores, on to that node over the hub link through `hub`, and ships the
+    /// configuration on the calls of [`SHIP`] (API-mysql-hub-serves-local-socket §4).
+    #[must_use]
+    pub fn with_hub(mut self, hub: HubRouting) -> Self {
+        self.hub = Some(hub);
         self
     }
 
@@ -206,11 +237,30 @@ impl CompatRpc {
         let method = request.method.as_str();
         let myself = self.node.info().uuid();
         let stores = self.node.metric_stores();
+        let mine = match parsed {
+            None => true,
+            Some(Ok(uuid)) => uuid == myself,
+            Some(Err(_)) => false,
+        };
+        if let Some(hub) = &self.hub {
+            if mine && SHIP.contains(&method) {
+                return (Ok(node::Reply::Value(hub.ship())), None);
+            }
+            if let Some(Ok(uuid)) = parsed
+                && !mine
+                && !stores.stores().iter().any(|s| s.uuid == uuid)
+            {
+                let routed = hub
+                    .route(uuid, method, &request.params)
+                    .unwrap_or_else(|| Err(not_me(&uuid.to_string())));
+                return (routed, Some(uuid));
+            }
+        }
         let answered = match parsed {
             None => node::method(self, method, &request.params),
             Some(Ok(uuid)) if uuid == myself => node::method(self, method, &request.params),
             Some(Ok(uuid)) if stores.stores().iter().any(|s| s.uuid == uuid) => {
-                metrics::store_method(self, uuid, method, &request.params).map(node::Reply::Value)
+                metrics::store_method(stores, uuid, method, &request.params).map(node::Reply::Value)
             }
             Some(Ok(uuid)) => {
                 let forwarded = self.forward(uuid, method, &request.params);
@@ -242,11 +292,25 @@ impl CompatRpc {
         self.serve_on(bind(path)?, path, stop)
     }
 
-    /// Serves a socket bound by [`bind`] as [`CompatRpc::serve`] does.
+    /// Serves a socket bound by [`bind`] as [`CompatRpc::serve`] does, and removes its file at
+    /// the stop.
     pub fn serve_on(
         self: Arc<Self>,
         listener: UnixListener,
         path: &Path,
+        stop: &AtomicBool,
+    ) -> io::Result<()> {
+        self.serve_passed(listener, stop)?;
+        let _ = std::fs::remove_file(path);
+        Ok(())
+    }
+
+    /// Serves a listener that systemd passed until `stop` is set, as [`CompatRpc::serve_on`]
+    /// does, but leaves its file, which belongs to the socket unit
+    /// (API-mysql-hub-serves-local-socket §4).
+    pub fn serve_passed(
+        self: Arc<Self>,
+        listener: UnixListener,
         stop: &AtomicBool,
     ) -> io::Result<()> {
         listener.set_nonblocking(true)?;
@@ -264,17 +328,30 @@ impl CompatRpc {
                 Err(e) => return Err(e),
             }
         }
-        let _ = std::fs::remove_file(path);
         Ok(())
     }
 
     fn converse(&self, mut stream: UnixStream) -> io::Result<()> {
         stream.set_nonblocking(false)?;
+        // Of the group that may open the socket, Icinga Web 2's user among them, only root and
+        // the node's own user, as the edge's commands run, have the node reload its hubs.
+        let reloads =
+            nix::sys::socket::getsockopt(&stream, nix::sys::socket::sockopt::PeerCredentials)
+                .is_ok_and(|peer| peer.uid() == 0 || peer.uid() == self.reloader);
         let mut buffer = Vec::new();
         let mut chunk = [0u8; 64 * 1024];
         loop {
             while let Some(payload) = netstring::unframe_at_most(&mut buffer, REQUEST_AT_MOST)? {
                 let response = match Message::parse(&payload) {
+                    Ok(Message::Request(request))
+                        if request.method == RELOAD_HUB_SETTINGS && !reloads =>
+                    {
+                        Some(request.fail(
+                            METHOD_FAILED,
+                            "node.reloadHubSettings answers root and the node's own user alone, \
+                             as the edge's commands imedge hub follow and imedge hub accept run",
+                        ))
+                    }
                     Ok(Message::Request(request)) => {
                         Some(self.answer_over(&request, "the local socket"))
                     }

@@ -14,7 +14,8 @@ User=imedge
 Group=imedge
 # ICMP: the node opens an unprivileged ICMP socket, which net.ipv4.ping_group_range admits for the
 # group imedge; packaging/install.sh widens the range where it leaves the group out, so the unit
-# grants no capability (README, Installing the node).
+# grants no capability (README, Installing the node). Traps: imedge-traps.socket binds port 162 and
+# passes it to this service by Service=, so the unit grants no capability for the port either.
 # Hardening: the node and the rrdcached and rrdtool it starts gain no privilege by exec, see /usr,
 # /boot, and /etc read-only, and get a /tmp of their own. The node writes its state store, pki,
 # socket, and metric stores as it runs, by default below /var/lib/imedge and /run/imedge, and

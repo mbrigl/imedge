@@ -1,5 +1,5 @@
 //! The node's keys and certificates, and the mutual TLS of its peer links, without the specifics
-//! of any CA (ARC-php-hub-rows-in-adapter §4, SEC-mtls-node-identity-roles).
+//! of any CA (ARC-php-schema-in-shared-crate §4, SEC-mtls-node-identity-roles).
 //!
 //! A node makes its own key, asks a CA for a certificate with a certificate signing request, and
 //! loads the key and the signed certificate to open a peer link. It reads the names of a node
@@ -9,6 +9,9 @@
 //! the composition root.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod ca;
+pub mod custody;
+pub mod enroll;
 pub mod names;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -44,6 +47,8 @@ pub enum PkiError {
     Read { what: String, reason: String },
     #[error("cannot configure TLS: {0}")]
     Tls(String),
+    #[error("cannot issue a certificate: {0}")]
+    Issue(String),
 }
 
 /// A new key of the node, ECDSA on P-256 (SEC-mtls-node-identity-roles §7), as a PKCS#8 PEM
@@ -114,17 +119,22 @@ impl NodeCredentials {
     /// # Errors
     /// When either holds nothing usable.
     pub fn from_pem(chain: &[u8], key: &[u8]) -> Result<Self, PkiError> {
+        Self::named(chain, "the node's certificate", key, "the node's key")
+    }
+
+    fn named(chain: &[u8], chain_is: &str, key: &[u8], key_is: &str) -> Result<Self, PkiError> {
         let key = PrivateKeyDer::from_pem_slice(key).map_err(|e| PkiError::Read {
-            what: "the node's key".into(),
+            what: key_is.to_owned(),
             reason: e.to_string(),
         })?;
         Ok(Self {
-            chain: certificates(chain, "the node's certificate")?,
+            chain: certificates(chain, chain_is)?,
             key,
         })
     }
 
-    /// The credentials of the files of the certificate chain and of the key.
+    /// The credentials of the files of the certificate chain and of the key. An error names the
+    /// file it concerns, whatever the credentials serve.
     ///
     /// # Errors
     /// When a file cannot be read or holds nothing usable.
@@ -135,7 +145,12 @@ impl NodeCredentials {
                 reason: e.to_string(),
             })
         };
-        Self::from_pem(&read(chain)?, &read(key)?)
+        Self::named(
+            &read(chain)?,
+            &chain.display().to_string(),
+            &read(key)?,
+            &key.display().to_string(),
+        )
     }
 
     /// The certificate chain and the key, for the TLS configuration of a link.

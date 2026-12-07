@@ -15,8 +15,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use imedge_adapter_php_hub::Translation;
-use imedge_adapter_php_hub::php_node::HubRow;
 use imedge_adapter_php_hub::stream::StreamMethods;
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::management::ChangeStream;
@@ -24,12 +22,14 @@ use imedge_app::ports::StateStore;
 use imedge_app::{Answer, Inventory};
 use imedge_domain::recorded_walk::RecordedWalk;
 use imedge_domain::{Request, Scenario, Target, scenario};
+use imedge_php_schema::Translation;
+use imedge_php_schema::rows::HubRow;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 const GOLDEN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../imedge-adapter-php-hub/tests/golden/switch.entries.json"
+    "/../imedge-php-schema/tests/golden/switch.entries.json"
 );
 const WALKS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -194,7 +194,7 @@ fn rows_of_a_poll(
 }
 
 // Ticket 37, criteria 1 and 2.
-// Verifies: ARC-php-hub-rows-in-adapter, OPS-edges-switch-one-by-one, DAT-embedded-store-replaces-redis
+// Verifies: ARC-php-schema-in-shared-crate, OPS-edges-switch-one-by-one, DAT-embedded-store-replaces-redis
 #[test]
 fn a_switched_node_brings_the_hub_to_the_device_and_a_silent_target_keeps_its_rows() {
     let translation = Translation::php_hub();

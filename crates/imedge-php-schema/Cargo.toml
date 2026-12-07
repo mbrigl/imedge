@@ -1,0 +1,21 @@
+[package]
+name = "imedge-php-schema"
+description = "The translation of inventory records into the rows of the PHP hub's central schema, shared by the PHP-hub adapter of the edge and the MySQL adapter of the hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# ARC-php-schema-in-shared-crate §2: no I/O, the domain crate and crates without I/O alone.
+[dependencies]
+imedge-domain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# OPS-crates-chosen-per-port §1: the PHP hub's checksum is SHA-1; RustCrypto, as the SNMP adapter.
+sha1 = "0.11"
+toml.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

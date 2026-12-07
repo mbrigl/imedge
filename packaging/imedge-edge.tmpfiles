@@ -1,0 +1,5 @@
+# The socket directory of the edge node on a host that runs the hub as well, whose local socket
+# /run/imedge/node.sock the hub serves in MySQL mode (API-mysql-hub-serves-local-socket §6); the
+# node's configuration names /run/imedge-edge/node.sock there. It lies in a file of its own, so
+# that the hub's override /etc/tmpfiles.d/imedge.conf cannot mask it.
+d /run/imedge-edge 0750 imedge imedge -

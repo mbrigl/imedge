@@ -74,13 +74,15 @@ scripts/check-host-values.sh # no path of the Dev Container and no value of the 
                       # tracked test data; its table names where it searches and what it lets stand
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
-Cargo.toml            # the Rust workspace (ARC-hexagonal-ports-adapters); Cargo.lock pins it
+Cargo.toml            # the Rust workspace (ARC-composition-roots-only-wire); Cargo.lock pins it
 Cargo.lock            # the resolved versions of every crate, built with --locked
 rust-toolchain.toml   # the pinned Rust toolchain and its musl targets (OPS-rust-stable-cargo)
 deny.toml             # the dependency gates of cargo deny (SEC-no-system-libraries)
 clippy.toml           # the calls clippy refuses: queues and reads without a bound (OPS-rust-stable-cargo)
 .cargo/               # cargo settings: the linker of the aarch64 release binary
 crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
+vendor/               # crates built from a patched copy through [patch.crates-io], each beside
+                      # its licences; NOTICE.md says what differs (OPS-async-snmp-patched-locally)
 scenarios/            # the scenario definitions, checked when the domain crate builds
 profiles/             # the device profiles, checked against the scenarios when the domain crate
                       # builds
@@ -96,6 +98,7 @@ scripts/check-build.sh # the build script: build, test, lint, and the dependency
                       # before a commit, a merge, and a push; their blob list nuc.blobs
 nuc.toml              # the minimum nuc the hooks need and the hook/ rules they run
 .github/workflows/    # checks.yml runs the checks; review-binding.yml reads each pull request's hand-off
+                      # mutants.yml runs cargo-mutants on the past week's changes and reports
 .github/              # Dependabot, issue & pull request templates, code owners
 .devcontainer/        # Dev Container definition (base image + Features)
 .vscode/              # shared editor settings

@@ -3,7 +3,8 @@
 //!
 //! - a file `<two hex digits>/<32 hex digits>.rrd` below the data directory of the store, named
 //!   by a UUID in hex whose first two digits name the directory;
-//! - a step of one second, and a start at the full hour before the first measurement;
+//! - a step of one second, and a start at the full hour before the first measurement, strictly
+//!   before it (see [`start`], where the metrics feature differs);
 //! - a data source per value of the measured instance, named by the value's name with every
 //!   character but a letter, a digit, or `_` replaced by `_`, runs of `_` joined, and cut to 19
 //!   characters; a name taken already gets `_2`, or the next number;
@@ -67,9 +68,12 @@ pub fn is_filename(name: &str) -> bool {
     hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()) && hex.get(..2) == Some(dir)
 }
 
-/// The start of a file whose first measurement is at `timestamp`.
+/// The start of a file whose first measurement is at `timestamp`: the full hour before it, and
+/// the hour before that where the measurement is on the full hour, since rrdtool refuses an
+/// update at the start of a file as not newer. The metrics feature starts such a file on the
+/// measurement's hour and loses that measurement.
 pub fn start(timestamp: u64) -> u64 {
-    timestamp / START_ALIGNMENT * START_ALIGNMENT
+    timestamp.saturating_sub(1) / START_ALIGNMENT * START_ALIGNMENT
 }
 
 /// The data source of a value of the given name, among the names `taken` already.
@@ -163,6 +167,8 @@ mod tests {
         let uuid = Uuid::parse_str("099f7141-08a0-4bd9-b3d4-55afa10d05b2").unwrap();
         assert_eq!(filename(uuid), "09/099f714108a04bd9b3d455afa10d05b2.rrd");
         assert_eq!(start(1_795_293_479), 1_795_291_200);
+        assert_eq!(start(1_795_291_201), 1_795_291_200);
+        assert_eq!(start(1_795_291_200), 1_795_287_600);
     }
 
     // The review of 2026-11-29 (review 3), finding 2: a name of the layout is a relative path of

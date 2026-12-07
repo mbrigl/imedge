@@ -1,0 +1,2 @@
+# The directory of the hub's admin socket (API-mysql-hub-serves-local-socket §1).
+d /run/imedge-hub 0700 imedge-hub imedge-hub -

@@ -4,9 +4,10 @@
 # that limited each one, in one command.
 #
 # It runs bench/baseline.py inside the Dev Container: MariaDB, snmpsim, and the PHP node with its
-# Redis instances and rrdcached run as processes there (OPS-rust-devcontainer-image §3, §5). The
-# container needs bench/setup.sh once; the postCreateCommand runs it. The first run clones the PHP
-# node at the commits of bench/php-node.json into .scratch/bench/php, which git ignores.
+# Redis instances and rrdcached run as processes there
+# (OPS-devcontainer-carries-arm64-musl-headers §4, §6). The container needs bench/setup.sh once;
+# the postCreateCommand runs it. The first run clones the PHP node at the commits of
+# bench/php-node.json into .scratch/bench/php, which git ignores.
 #
 # One command makes two measurement runs back to back, on one boot of the host, and compares
 # them (criterion 2 of the baseline). Each run measures a discovery of a /16, a backlog of
@@ -35,8 +36,10 @@
 #                               [--warmup-chunk <targets>] [--warmup <seconds>]
 #                               [--max-warmup <seconds>] [--reference <targets>]
 #                               [--window <seconds>] [--out <file>] [--compare <report>]
-#                               [--across-boots] [--walk <snmprec>] [--node <php|rust>]
-#                               [--rust-binary <path>]
+#                               [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>]
+#                               [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>]
+#                               [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>]
+#                               [--hub-seconds <s>]
 # --runs          measurement runs back to back, each compared with the first (default 2)
 # --steps         the fixed steps of the ramp, comma-separated (default 250,500,1000,2000)
 # --factor        the growth of each step above the fixed ones (default 1.25)
@@ -55,13 +58,24 @@
 # --compare       an earlier JSON report to hold the last run against
 # --across-boots  compare with a report of another boot instead of refusing it, not deciding
 # --walk          a recorded walk to replay instead of the sample data
-# --node          the node measured: php (default), or rust, the Rust node of --rust-binary under
-#                 the same load and figures; it has no discovery and no central database yet
+# --node          the node measured: php (default); rust, the Rust node of --rust-binary under
+#                 the same load and figures, which has no discovery and no central database yet;
+#                 or hub, the Rust hub of --hub-binary in SQLite mode: the backlog of --changes
+#                 over the hub link from one node of --load-binary (Q-1), then --hub-nodes nodes
+#                 at --hub-rate changes per second in total for --hub-seconds (Q-6)
 # --rust-binary   an imedge built with the Cargo feature bench (default target/release/imedge)
-# The PHP node and the Rust node are compared from one run of each in one quiet window with
-# `python3 bench/baseline.py versus <php.json> <rust.json>`.
-# Exit code 0 when every figure was measured and every comparison decides criterion 2 as met,
-# 1 otherwise (also when a check refuses the run), 2 on an unknown argument.
+# --only          ingest: the PHP node measures its ingest alone, for the comparison with the hub
+# --hub-binary    the hub's program (default target/release/imedge-hub)
+# --load-binary   the change sources of the hub (default target/release/imedge-hub-load)
+# --hub-nodes     the edge nodes of the hub's load (default 100)
+# --hub-rate      changes per second over all of them (default 1000)
+# --hub-seconds   how long the hub's load runs (default 600)
+# The PHP node and the Rust node or hub are compared from one run of each in one quiet window
+# with `python3 bench/baseline.py versus <php.json> <rust.json>`. The hub needs openssl for the
+# certificates of its run.
+# Exit code 0 when every figure was measured and every comparison decides criterion 2 as met, and
+# for the hub when it held the scale of Q-6; 1 otherwise (also when a check refuses the run), 2
+# on an unknown argument.
 
 set -uo pipefail
 
@@ -69,7 +83,7 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust>] [--rust-binary <path>]"
+usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>] [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>] [--hub-seconds <s>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 
@@ -78,7 +92,8 @@ while (($#)); do
   case "$1" in
     --runs | --steps | --factor | --resolution | --max-targets | --warmup-chunk | --warmup \
       | --max-warmup | --reference | --window | --out | --compare | --walk | --node \
-      | --rust-binary)
+      | --rust-binary | --only | --hub-binary | --load-binary | --hub-nodes | --hub-rate \
+      | --hub-seconds)
       (($# >= 2)) || { echo "bench-baseline.sh: '$1' needs a value — usage: $usage" >&2; exit 2; }
       pass+=("$1" "$2")
       shift 2

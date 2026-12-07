@@ -1,0 +1,635 @@
+//! What the tests of the hub's program share: a hub of the test as a process, the TLS of a node
+//! with a certificate of a CA of tests, the settings of the edge node's adapter, and a change
+//! stream that holds no entry.
+#![allow(dead_code, reason = "each test uses a part")]
+
+pub mod assigned;
+pub mod processes;
+pub mod streams;
+
+use std::ops::{Deref, DerefMut};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixDatagram;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use imedge_adapter_hub_link::HubLinkSettings;
+use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
+use imedge_adapter_pki::tls::{PeerTls, TrustDomain, tls13_with};
+use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_adapter_sqlite::SqliteInventory;
+use imedge_app::hub_stream::Following;
+use imedge_app::peer::{Role, Strict};
+use imedge_app::ports::{InventoryRepository, StateStore};
+use imedge_domain::{Change, Fields, InventoryRecord, NodeIdentity, RecordUpdate, StreamPosition};
+use imedge_link::Liveness;
+use uuid::Uuid;
+
+pub const HUB: Uuid = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
+
+/// Held while the test process starts a process, and while it holds the central inventory open.
+///
+/// The lock of the central inventory is a `flock` on a descriptor that closes on exec. A child
+/// that another thread forks holds a copy of every descriptor until it runs its program. So a
+/// store that a test drops in that window stays locked until the child execs, and a hub that
+/// starts then finds "another hub holds the database". With this lock held, no fork happens while
+/// the store is open, and `spawn` returns only once the child ran its program.
+static FORKS: Mutex<()> = Mutex::new(());
+
+fn forks() -> MutexGuard<'static, ()> {
+    FORKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Starts `command` while no central inventory of the test process is open.
+pub fn spawn(command: &mut Command) -> Child {
+    let _forks = forks();
+    command.spawn().unwrap()
+}
+
+/// A process the test started, killed and reaped when it is dropped while it runs, as on a panic
+/// of the test, so that no process outlives its test. A run killed from outside, such as by a
+/// timeout's SIGKILL, skips the drop and leaves the process running.
+pub struct Running(Option<Child>);
+
+impl Running {
+    /// Starts `command` as [`spawn`] starts it.
+    pub fn start(command: &mut Command) -> Self {
+        Running(Some(spawn(command)))
+    }
+
+    /// The process, which the test ends itself from here on.
+    pub fn into_child(mut self) -> Child {
+        self.0.take().expect("a process not yet handed out")
+    }
+}
+
+impl Deref for Running {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        self.0.as_ref().expect("a process not yet handed out")
+    }
+}
+
+impl DerefMut for Running {
+    fn deref_mut(&mut self) -> &mut Child {
+        self.0.as_mut().expect("a process not yet handed out")
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Runs `command` to its end, started as [`spawn`] starts it, and returns what it printed.
+pub fn output(command: &mut Command) -> Output {
+    spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .wait_with_output()
+        .unwrap()
+}
+
+/// Waits for `what`, at most 30 seconds: a guard against a hang, not an order of events.
+pub async fn within<T>(what: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(30), what)
+        .await
+        .expect("within 30 seconds")
+}
+
+/// A hub of the test: its directory, configuration, and CA, the CA of the PHP hub it trusts as
+/// well, and the address of its hub link.
+pub struct Hub {
+    pub dir: PathBuf,
+    pub config: PathBuf,
+    pub notify: UnixDatagram,
+    pub ca: TestCa,
+    pub php_ca: TestCa,
+    pub address: String,
+    /// The ports the hub binds, which [`reserve`] holds.
+    ports: Vec<socket2::Socket>,
+}
+
+/// Reserves a port of the loopback for a hub of the test, which `held` keeps, and returns its
+/// address.
+///
+/// A port the test bound and released is free for anyone until the hub binds it: another test's
+/// bind of port 0, or a connection's local port, may take it, and the hub then fails to start on
+/// "Address already in use". So the test keeps the port bound, with `SO_REUSEADDR` and without
+/// listening. The kernel then gives the port to no bind of port 0 and to no connection, and it
+/// lets the hub, whose listeners set `SO_REUSEADDR` too, bind and listen on it, again after each
+/// restart.
+///
+/// The hub sets no `SO_REUSEADDR` itself: `std::net::TcpListener::bind` of the hub link and mio's
+/// `TcpListener::bind` under tokio's of the REST interface set it on every platform but Windows.
+/// A listener built another way, with socket2 for one, must set it too, or the hub fails to start
+/// in these tests on "Address already in use".
+pub fn reserve(held: &mut Vec<socket2::Socket>) -> String {
+    use socket2::{Domain, Socket, Type};
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket.set_reuse_address(true).unwrap();
+    socket
+        .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let address = socket
+        .local_addr()
+        .unwrap()
+        .as_socket()
+        .unwrap()
+        .to_string();
+    held.push(socket);
+    address
+}
+
+impl Hub {
+    /// A hub whose CA is `ca`, put in its state directory as the hub's own before its first
+    /// start, so that the hub records it and issues its own node certificate from it
+    /// (SEC-hub-ca-one-online-key §7, §22); the tests issue the certificates of edge nodes from
+    /// it. `php_ca` stands for the PHP hub's CA, which the hub link does not trust.
+    pub fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("imedge-hub-link-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (ca, php_ca) = (TestCa::new("hub CA"), TestCa::new("PHP hub CA"));
+        give_ca(&dir.join("state"), &ca);
+        let mut ports = Vec::new();
+        let address = reserve(&mut ports);
+        let config = dir.join("hub.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "[node]\nuuid = \"{HUB}\"\nname = \"hub-01\"\nrole = \"hub\"\n\
+                 [hub]\nstate_directory = \"{0}/state\"\nadmin_socket = \"{0}/admin.sock\"\n\
+                 [hub-link]\nlisten = \"{address}\"\n",
+                dir.display(),
+            ),
+        )
+        .unwrap();
+        let notify = UnixDatagram::bind(dir.join("notify.sock")).unwrap();
+        notify
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        Hub {
+            dir,
+            config,
+            notify,
+            ca,
+            php_ca,
+            address,
+            ports,
+        }
+    }
+
+    /// A port of the loopback that this hub alone may bind, as its REST interface does, held
+    /// while the hub lives.
+    pub fn reserve(&mut self) -> String {
+        reserve(&mut self.ports)
+    }
+
+    /// Starts the hub and waits for its readiness, which follows the bind of its hub link.
+    ///
+    /// When the hub exits before it reports ready, or reports nothing within 30 seconds, the
+    /// panic carries its exit status and its log, so that the failure names its cause.
+    pub fn start(&self) -> Running {
+        let mut child = Running::start(
+            Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+                .arg("run")
+                .arg("--config")
+                .arg(&self.config)
+                .env("NOTIFY_SOCKET", self.dir.join("notify.sock"))
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped()),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut buf = [0u8; 512];
+        self.notify
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let received = loop {
+            match self.notify.recv(&mut buf) {
+                Ok(n) => break String::from_utf8_lossy(&buf[..n]).into_owned(),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => panic!("a notification: {e}"),
+            }
+            let exited = child.try_wait().unwrap();
+            if exited.is_some() || std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let output = child.into_child().wait_with_output().unwrap();
+                panic!(
+                    "the hub reported no readiness ({}); its log:\n{}",
+                    exited.map_or_else(
+                        || "none within 30 seconds".to_owned(),
+                        |status| format!("it exited with {status}")
+                    ),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        };
+        self.notify
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        assert!(received.starts_with("READY=1\n"), "{received}");
+        child
+    }
+
+    pub fn receive(&self) -> String {
+        let mut buf = [0u8; 512];
+        let n = self.notify.recv(&mut buf).expect("a notification");
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+
+    /// Stops the hub, and returns its log and the nodes its central inventory holds then.
+    pub fn stop(&self, child: Running) -> (String, Vec<NodeIdentity>) {
+        let log = self.terminate(child);
+        (log, self.inventory(|inventory| inventory.nodes().unwrap()))
+    }
+
+    /// Stops the hub as its service manager does, checks that it stopped cleanly, and returns
+    /// its log.
+    pub fn terminate(&self, child: Running) -> String {
+        let kill = output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
+        assert!(kill.status.success());
+        let output = child.into_child().wait_with_output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{log}");
+        log
+    }
+
+    /// The node the hub records of itself.
+    pub fn itself() -> NodeIdentity {
+        NodeIdentity {
+            uuid: HUB,
+            name: "hub-01".into(),
+        }
+    }
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        stop_rrdcached_below(&self.dir);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Stops each rrdcached whose pid file lies below `dir`: a hub killed by SIGKILL, as the drop of
+/// [`Running`] kills one on a panic, leaves the rrdcached of its metric store running in a session
+/// of its own, which systemd ends with the hub's control group and a test must end itself.
+pub fn stop_rrdcached_below(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            stop_rrdcached_below(&path);
+            continue;
+        }
+        if path.file_name().and_then(|n| n.to_str()) != Some("rrdcached.pid") {
+            continue;
+        }
+        let Some(pid) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|p| p.trim().parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let alive = || {
+            std::fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|c| String::from_utf8_lossy(&c).contains("rrdcached"))
+        };
+        for signal in ["-TERM", "-KILL"] {
+            if !alive() {
+                break;
+            }
+            let _ = Command::new("kill")
+                .args([signal, &pid.to_string()])
+                .status();
+            let began = std::time::Instant::now();
+            while alive() && began.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// Puts the key and the certificate of `ca` into `keys/` of the new state directory `state`, as
+/// a restore of the hub's CA does, with the modes the hub requires.
+pub fn give_ca(state: &Path, ca: &TestCa) {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(state.join("keys"))
+        .unwrap();
+    for (file, content) in [
+        ("ca.key", ca.key()),
+        ("ca.pem", ca.certificate().to_owned()),
+    ] {
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(state.join("keys").join(file))
+            .unwrap();
+        std::io::Write::write_all(&mut out, content.as_bytes()).unwrap();
+    }
+}
+
+/// The TLS 1.3 of a node with the certificate `issued`, trusting `roots` strictly.
+pub fn tls(issued: &Issued, roots: &[&TestCa]) -> PeerTls {
+    let pem: String = roots.iter().map(|ca| ca.certificate()).collect();
+    let domains = [TrustDomain {
+        roots: certificates(pem.as_bytes(), "the CAs").unwrap(),
+        policy: Arc::new(Strict),
+    }];
+    let (chain, key) =
+        NodeCredentials::from_pem(issued.certificate.as_bytes(), issued.key.as_bytes())
+            .unwrap()
+            .into_parts();
+    tls13_with(crypto_provider(), &domains, chain, key).unwrap()
+}
+
+/// The settings of the edge node's adapter for the node `node` named `name`, with the
+/// certificate `issued`, linking to the hub of `hub`, with a change stream that holds no entry.
+pub fn edge(hub: &Hub, node: Uuid, name: &str, issued: &Issued) -> HubLinkSettings {
+    streaming(hub, node, name, issued, Arc::new(NoEntries))
+}
+
+/// The settings of the edge node's adapter as [`edge`] makes them, with the change stream of
+/// `stream`.
+pub fn streaming(
+    hub: &Hub,
+    node: Uuid,
+    name: &str,
+    issued: &Issued,
+    stream: Arc<dyn StateStore>,
+) -> HubLinkSettings {
+    let tls = tls(issued, &[&hub.ca]);
+    HubLinkSettings {
+        node: NodeIdentity {
+            uuid: node,
+            name: name.into(),
+        },
+        program_version: "0.1.0".into(),
+        address: hub.address.clone(),
+        hub: HUB,
+        client: tls.client,
+        verified: tls.verified,
+        liveness: Liveness::default(),
+        reconnect_after: Duration::from_millis(100),
+        stream,
+        assignments: None,
+        following: Arc::new(Following::new(None)),
+        answering: None,
+        traps: None,
+        renewal: None,
+    }
+}
+
+impl Hub {
+    /// Kills the hub at once, as a crash does, and returns its log.
+    pub fn kill(&self, child: Running) -> String {
+        let kill = output(Command::new("kill").args(["-KILL", &child.id().to_string()]));
+        assert!(kill.status.success());
+        let output = child.into_child().wait_with_output().unwrap();
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    /// The central inventory of the hub, opened while no hub runs, on a thread of its own, since
+    /// the store blocks on a runtime of its own. It is open only while [`FORKS`] is held, so that
+    /// no process the other tests start keeps its lock past the drop.
+    pub fn inventory<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&SqliteInventory) -> T + Send + 'static,
+    ) -> T {
+        let state = self.dir.join("state");
+        let _forks = forks();
+        std::thread::spawn(move || f(&SqliteInventory::open(&state).unwrap()))
+            .join()
+            .unwrap()
+    }
+
+    /// Runs the hub's command with `args` and its configuration, and returns whether it
+    /// succeeded, with what it printed.
+    pub fn command(&self, args: &[&str]) -> (bool, String) {
+        let output = output(
+            Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+                .args(args)
+                .arg("--config")
+                .arg(&self.config),
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.success(), text)
+    }
+}
+
+/// The configuration of `hub` with the store set to the database `database` of the server's
+/// Unix socket `socket`, and the user's password in a file of the hub's user of mode 0600.
+pub fn on_mysql(hub: &Hub, socket: &std::path::Path, database: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let password = hub.dir.join("mysql.password");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&password)
+        .unwrap();
+    std::io::Write::write_all(&mut file, b"imedge\n").unwrap();
+    let mut config = std::fs::read_to_string(&hub.config).unwrap();
+    config.push_str(&format!(
+        "[store]\nbackend = \"mysql\"\n[store.mysql]\nsocket = \"{}\"\ndatabase = \"{database}\"\n\
+         user = \"imedge\"\npassword_file = \"{}\"\n",
+        socket.display(),
+        password.display()
+    ));
+    std::fs::write(&hub.config, config).unwrap();
+}
+
+/// Runs the hub of `hub` to its end, as a start it refuses ends, and returns its log; fails the
+/// test where the hub still runs after 30 seconds, as one that started does.
+pub fn refused(hub: &Hub) -> String {
+    let mut child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+            .arg("run")
+            .arg("--config")
+            .arg(&hub.config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let ran = child.into_child().wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&ran.stderr).into_owned();
+    assert!(
+        status.is_some_and(|status| !status.success()),
+        "the hub started: {log}"
+    );
+    log
+}
+
+/// A change stream that holds no entry, for an edge node whose stream the test does not read.
+pub struct NoEntries;
+
+impl StateStore for NoEntries {
+    fn apply(&self, _: &RecordUpdate) -> std::io::Result<Vec<Change>> {
+        Ok(Vec::new())
+    }
+    fn after(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+        Ok(Vec::new())
+    }
+    fn before(&self, _: StreamPosition, _: usize) -> std::io::Result<Vec<Change>> {
+        Ok(Vec::new())
+    }
+    fn record(
+        &self,
+        _: Uuid,
+        _: &str,
+        _: Uuid,
+        _: &Fields,
+    ) -> std::io::Result<Option<InventoryRecord>> {
+        Ok(None)
+    }
+    fn start_above(&self, _: StreamPosition) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn horizon(&self) -> std::io::Result<StreamPosition> {
+        Ok(StreamPosition::ZERO)
+    }
+    fn acknowledge(&self, _: Uuid, _: StreamPosition) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Issues a node certificate of `ca` with the peer role for the node `node`.
+pub fn peer(ca: &TestCa, node: Uuid) -> Issued {
+    ca.issue(&Holder::node(node, &[Role::Peer]))
+}
+
+/// Puts the key of the credentials of the state directory `from` into the state directory `to`,
+/// as a restore of a backup does (SEC-hub-credential-key-in-file §12): a backup holds no key.
+pub fn restore_key(from: &Path, to: &Path) {
+    let keys = to.join(imedge_adapter_sqlite::KEY_DIRECTORY);
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::copy(
+        from.join(imedge_adapter_sqlite::KEY_DIRECTORY)
+            .join(imedge_adapter_sqlite::KEY_FILE),
+        keys.join(imedge_adapter_sqlite::KEY_FILE),
+    )
+    .unwrap();
+}
+
+/// The edge's program `imedge`, which the workspace builds beside `imedge-hub`. The hub's crate
+/// does not depend on the edge's, so cargo neither builds nor rebuilds it for a test; the test
+/// finds it by its place, and refuses it where it is missing or older than a file it is built
+/// from: the workspace's `Cargo.toml` and `Cargo.lock`, and the sources, manifest, and build
+/// script of `imedge-node` and of each crate of the workspace it depends on
+/// ([`edge_crates`]), naming `cargo build -p imedge-node`, which builds it.
+pub fn edge_program() -> std::path::PathBuf {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_imedge-hub")).with_file_name("imedge");
+    let built = std::fs::metadata(&program)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|e| {
+            panic!(
+                "{}: {e}; build it first with `cargo build -p imedge-node`",
+                program.display()
+            )
+        });
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let workspace = crates.join("..");
+    let mut sources = vec![workspace.join("Cargo.toml"), workspace.join("Cargo.lock")];
+    for name in edge_crates(&crates) {
+        let dir = crates.join(&name);
+        sources.extend([
+            dir.join("src"),
+            dir.join("Cargo.toml"),
+            dir.join("build.rs"),
+        ]);
+    }
+    for source in sources {
+        if let Some(newer) = newer_than(&source, built) {
+            panic!(
+                "{} is older than {}; build it first with `cargo build -p imedge-node`",
+                program.display(),
+                newer.display()
+            );
+        }
+    }
+    program
+}
+
+/// `imedge-node` and every crate of the workspace under `crates` it depends on, directly or not,
+/// by its manifests: each line of a section of dependencies, but not of dev-dependencies, that
+/// names a crate whose directory lies under `crates`.
+pub fn edge_crates(crates: &Path) -> Vec<String> {
+    let mut found = vec!["imedge-node".to_owned()];
+    let mut next = 0;
+    while let Some(name) = found.get(next).cloned() {
+        next += 1;
+        let manifest = std::fs::read_to_string(crates.join(&name).join("Cargo.toml")).unwrap();
+        let mut in_dependencies = false;
+        for line in manifest.lines().map(str::trim) {
+            if line.starts_with('[') {
+                in_dependencies = line.ends_with("dependencies]") && !line.contains("dev-");
+                continue;
+            }
+            let dependency = line
+                .split(|c: char| c == '.' || c == '=' || c.is_whitespace())
+                .next()
+                .unwrap_or_default();
+            if in_dependencies
+                && !dependency.is_empty()
+                && crates.join(dependency).join("Cargo.toml").is_file()
+                && !found.iter().any(|f| f == dependency)
+            {
+                found.push(dependency.to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// The file `path`, or a file under the directory `path`, changed after `time`, if any; none
+/// where nothing is at `path`.
+fn newer_than(path: &std::path::Path, time: std::time::SystemTime) -> Option<std::path::PathBuf> {
+    if path.is_file() {
+        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+        return (modified > time).then(|| path.to_owned());
+    }
+    for entry in std::fs::read_dir(path).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(newer) = newer_than(&path, time) {
+                return Some(newer);
+            }
+        } else if entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|modified| modified > time)
+        {
+            return Some(path);
+        }
+    }
+    None
+}

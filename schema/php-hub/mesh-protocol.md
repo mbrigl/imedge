@@ -7,7 +7,7 @@ speaks this protocol to the unchanged PHP hub
 and the JSON-RPC forms hold on both the peer link and the local socket and are shared code of the
 node (`crates/imedge-wire`); the routing messages and the peer types hold only on a peer link and
 belong to the PHP-hub adapter
-([ARC-php-hub-rows-in-adapter §3](../../docs/adr/ARC-php-hub-rows-in-adapter.md)).
+([ARC-php-schema-in-shared-crate §3](../../docs/adr/ARC-php-schema-in-shared-crate.md)).
 
 Analysed commits:
 

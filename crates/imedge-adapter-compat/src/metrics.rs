@@ -5,7 +5,7 @@
 //! `rrd.*`, and `metricStore.*`, their parameters, their answers, and the messages of their
 //! errors, as the compatibility contract recorded them.
 
-use imedge_app::management::{ManagementError, RrdFileEntry};
+use imedge_app::management::{ManagementError, MetricStoreManagement, RrdFileEntry};
 use imedge_app::peer::Access;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -53,14 +53,14 @@ pub fn node_method(rpc: &CompatRpc, method: &str, _params: &Value) -> Result<Val
     }
 }
 
-/// A method of a metric store.
+/// A method of the metric store `store` of the stores `m`: the node's own, or those of an edge
+/// node the hub reaches over the hub link.
 pub fn store_method(
-    rpc: &CompatRpc,
+    m: &dyn MetricStoreManagement,
     store: Uuid,
     method: &str,
     params: &Value,
 ) -> Result<Value, Failure> {
-    let m = rpc.node.metric_stores();
     let p = Params { method, params };
     match method {
         "rrd.flush" => {
@@ -120,7 +120,7 @@ pub fn store_method(
             }
             Ok(export)
         }
-        "rrd.calculate" => calculate(rpc, store, &p),
+        "rrd.calculate" => calculate(m, store, &p),
         "metricStore.scheduleForDeletion" => {
             let files = p
                 .get(0, "rrdFiles")
@@ -154,7 +154,7 @@ pub fn store_method(
     }
 }
 
-fn calculate(rpc: &CompatRpc, store: Uuid, p: &Params<'_>) -> Result<Value, Failure> {
+fn calculate(m: &dyn MetricStoreManagement, store: Uuid, p: &Params<'_>) -> Result<Value, Failure> {
     let strings = |index, name| -> Result<Vec<String>, Failure> {
         p.get(index, name)
             .ok_or_else(|| p.too_few(RRD_API, 4))?
@@ -178,9 +178,7 @@ fn calculate(rpc: &CompatRpc, store: Uuid, p: &Params<'_>) -> Result<Value, Fail
     let files = strings(0, "files")?;
     let data_sources = strings(1, "dsNames")?;
     let (start, end) = (integer(2, "start")?, integer(3, "end")?);
-    let summaries = rpc
-        .node
-        .metric_stores()
+    let summaries = m
         .summarize(store, &files, &data_sources, start, end)
         .map_err(refused)?;
     let mut result = Map::new();

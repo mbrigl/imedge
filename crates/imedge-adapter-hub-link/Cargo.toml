@@ -1,0 +1,33 @@
+[package]
+name = "imedge-adapter-hub-link"
+description = "The edge node's side of the hub link: it links the node to its Rust hub and says who it is"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-domain.workspace = true
+# Every adapter builds on the application crate (ARC-composition-roots-only-wire §4); this one
+# reads the identities the TLS verifier gave through the port VerifiedPeers.
+imedge-app.workspace = true
+imedge-link.workspace = true
+# OPS-hub-link-crates-chosen §1: the size of an encoded entry, which bounds an answer.
+prost = "0.14"
+# `alloc` for the split of a link into the reader and the writer of its frames.
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
+rustls.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+# OPS-hub-link-crates-chosen §5, on ring alone (SEC-no-system-libraries §4).
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-util.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# An in-memory pipe in place of the socket of a link.
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true

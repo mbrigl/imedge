@@ -1,0 +1,42 @@
+[package]
+name = "imedge-adapter-sqlite"
+description = "The central inventory of the IMEdge hub in SQLite, with a schema of its own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+imedge-domain.workspace = true
+imedge-app.workspace = true
+# SQLite from the source libsqlite3-sys bundles (OPS-crates-chosen-per-port §3,
+# SEC-no-system-libraries §3), without the default features of sqlx: its feature sqlite would
+# bring sqlite-load-extension (DAT-central-store-own-schema §15), and its macros a second SQLite
+# for the host. The project's migrations run through the migrator of sqlx.
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "sqlite-bundled",
+  "runtime-tokio",
+  "migrate",
+] }
+# The keys and fields of the inventory records as JSON objects.
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The runtime the pools of sqlx run on, behind the blocking port; the pools need its timers.
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+uuid.workspace = true
+# The secrets of the credentials sealed at rest with AES-256-GCM of RustCrypto
+# (SEC-hub-credential-key-in-file §1, OPS-crates-chosen-per-port §10), already in the build through
+# hpke; its key zeroed when dropped (§15), a key id of SHA-256 (§4), and keys and nonces from the
+# random generator of the operating system (§2).
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.11", default-features = false }
+# The checksum of a facility's map drawing, the SHA-1 of its text, as the central schema of the
+# PHP hub keys its drawings; already in the hub's build through imedge-adapter-rrd.
+sha1 = { version = "0.11", default-features = false }
+getrandom = { version = "0.4", default-features = false }
+
+[lints]
+workspace = true

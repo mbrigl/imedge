@@ -28,7 +28,7 @@ and types of its fields and metrics, its interval, and its conversions. Taken ov
 reading, in own words: the intervals of `cdp-config`, `filesystems`, `ip-addresses`, `lm-fans`,
 `lm-temperatures`, `lm-voltages`, `logical-entities`, and `storage`, and cdpGlobalLastChange in
 `cdp-config`. Of these, the thirteen the PHP node offers by `snmp.scenario` also rest on running
-it: `crates/imedge-domain/tests/golden/` and `crates/imedge-adapter-php-hub/tests/golden/` hold
+it: `crates/imedge-domain/tests/golden/` and `crates/imedge-php-schema/tests/golden/` hold
 what it wrote.
 
 Derived from im-edge/snmp-feature@e264775: `icom-bs-ts-config`, `icom-bs-ts-status`, and

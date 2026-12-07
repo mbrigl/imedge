@@ -639,3 +639,116 @@ fn the_pinned_variants_of_a_target_stay_until_they_are_cleared() {
     store.pin_variants(target, &[]).unwrap();
     assert!(store.pinned_variants(target).unwrap().is_empty());
 }
+
+// Ticket 04 of the hub: the position each Rust hub acknowledged stays across a restart and never
+// goes back, apart from the floor of the PHP hub; a trim up to a position removes every older
+// entry but the definitions of RRD files, and raises the horizon, so that a read below it is
+// answered as gone.
+// Verifies: API-hub-node-protocol, DAT-embedded-store-replaces-redis
+#[test]
+fn acknowledgements_stay_and_a_trim_up_to_a_position_keeps_the_definitions() {
+    let dir = dir("acknowledged");
+    let path = dir.join("state.redb");
+    let (hub, other) = (Uuid::from_u128(0xa1), Uuid::from_u128(0xa2));
+    let target = Uuid::from_u128(1);
+    let definitions = RecordUpdate {
+        target: imedge_domain::metric_file::DEFINITIONS,
+        scenario: imedge_domain::metric_file::DEFINITIONS,
+        records: vec![InventoryRecord {
+            kind: "data_source_list".into(),
+            key: vec![("data_sources".into(), FieldValue::Text("ds".into()))],
+            fields: vec![],
+        }],
+        complete: Vec::new(),
+        removed: Vec::new(),
+    };
+    let positions = {
+        let store = RedbStateStore::open(&path).unwrap();
+        let mut positions = vec![store.apply(&definitions).unwrap()[0].position];
+        for i in 0..4 {
+            let state = if i % 2 == 0 { "up" } else { "down" };
+            positions.push(
+                store
+                    .apply(&walk(target, vec![interface(1, state)]))
+                    .unwrap()[0]
+                    .position,
+            );
+        }
+        store.acknowledge(hub, positions[3]).unwrap();
+        store.acknowledge(hub, positions[1]).unwrap();
+        store.start_above(positions[2]).unwrap();
+        positions
+    };
+    let store = RedbStateStore::open(&path).unwrap();
+    assert_eq!(store.acknowledged(hub).unwrap(), positions[3], "never back");
+    assert_eq!(store.acknowledged(other).unwrap(), StreamPosition::ZERO);
+    assert_eq!(
+        store.floor().unwrap(),
+        positions[2],
+        "the PHP hub's position"
+    );
+    assert_eq!(store.trim_up_to(positions[2]).unwrap(), 2);
+    assert_eq!(store.horizon().unwrap(), positions[2]);
+    let kept: Vec<StreamPosition> = store
+        .after(StreamPosition::ZERO, 10)
+        .unwrap()
+        .iter()
+        .map(|c| c.position)
+        .collect();
+    assert_eq!(kept, [positions[0], positions[3], positions[4]]);
+    assert_eq!(
+        store.trim_up_to(positions[2]).unwrap(),
+        0,
+        "nothing left there"
+    );
+    let read = imedge_app::hub_stream::read_changes(&store, hub, positions[1], 10).unwrap();
+    assert_eq!(
+        read,
+        imedge_app::hub_stream::Read::Gone {
+            kept_above: positions[2]
+        }
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Ticket 26 of the hub: a command beside a stopped node reads the node's oldest kept position and
+// the position the PHP hub stored without writing to the store; it gets no answer while the
+// node holds the store, and zero for a node that has none yet.
+// Verifies: API-hub-node-protocol
+#[test]
+fn the_kept_positions_are_read_beside_a_stopped_node_alone() {
+    let dir = dir("kept-positions");
+    let path = dir.join("state.redb");
+    let none = imedge_adapter_store::kept_positions(&path).unwrap();
+    assert_eq!(
+        (none.kept_above, none.php_hub),
+        (StreamPosition::ZERO, StreamPosition::ZERO)
+    );
+    assert!(!path.exists(), "the read creates no store");
+
+    let store = RedbStateStore::open(&path).unwrap();
+    let target = Uuid::from_u128(1);
+    let written: Vec<StreamPosition> = (1..=3)
+        .map(|i| {
+            store
+                .apply(&walk(target, vec![interface(i, "up")]))
+                .unwrap()[0]
+                .position
+        })
+        .collect();
+    store.start_above(written[0]).unwrap();
+    store.trim_up_to(written[1]).unwrap();
+    let busy = imedge_adapter_store::kept_positions(&path).unwrap_err();
+    assert_eq!(busy.kind(), std::io::ErrorKind::ResourceBusy, "{busy}");
+    drop(store);
+
+    let before = std::fs::read(&path).unwrap();
+    let kept = imedge_adapter_store::kept_positions(&path).unwrap();
+    assert_eq!((kept.kept_above, kept.php_hub), (written[1], written[0]));
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "the read writes nothing"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

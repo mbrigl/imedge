@@ -332,9 +332,6 @@ fn the_migration_gives_what_it_wrote_to_the_service_user() {
     if !available() {
         return;
     }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
-        return;
-    }
     let node = php_node(
         "owners",
         StreamPosition {
@@ -381,9 +378,6 @@ fn a_link_in_place_of_a_directory_of_rrdcached_is_refused_before_anything_is_wri
     if !available() {
         return;
     }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
-        return;
-    }
     let node = php_node(
         "owners-link",
         StreamPosition {
@@ -427,9 +421,6 @@ fn a_link_in_place_of_a_directory_of_rrdcached_is_refused_before_anything_is_wri
 #[test]
 fn a_link_in_place_of_a_file_of_the_php_node_is_refused_and_nothing_is_copied() {
     if !available() {
-        return;
-    }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
         return;
     }
     let peer = format!("{HUB_ADDRESS}={HUB}");
@@ -497,9 +488,6 @@ fn a_map_that_names_a_file_out_of_the_store_is_refused_before_anything_is_writte
     if !available() {
         return;
     }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
-        return;
-    }
     let peer = format!("{HUB_ADDRESS}={HUB}");
     for (case, name) in [("absolute", "/etc/shadow"), ("parent", "../x.rrd")] {
         let node = php_node(
@@ -536,9 +524,6 @@ fn a_map_that_names_a_file_out_of_the_store_is_refused_before_anything_is_writte
 #[test]
 fn a_refused_name_reaches_the_terminal_without_its_control_characters() {
     if !available() {
-        return;
-    }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
         return;
     }
     let peer = format!("{HUB_ADDRESS}={HUB}");
@@ -581,9 +566,6 @@ fn a_refused_name_reaches_the_terminal_without_its_control_characters() {
 #[test]
 fn a_link_where_the_migration_writes_is_refused_before_anything_is_written() {
     if !available() {
-        return;
-    }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
         return;
     }
     let peer = format!("{HUB_ADDRESS}={HUB}");
@@ -646,14 +628,6 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
         .collect();
     let peer = format!("{HUB_ADDRESS}={HUB}");
     let output = migrate(&node, &["--peer", &peer]);
-    // A build without the edge role refuses the edge node's configuration before it writes.
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("not built"));
-        assert!(!node.home.join("pki").exists());
-        std::fs::remove_dir_all(&node.dir).unwrap();
-        return;
-    }
     assert!(
         output.status.success(),
         "{}",
@@ -669,8 +643,11 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
     let config = Config::load(&node.dir.join("node.toml")).unwrap();
     let mesh = config.mesh.as_ref().unwrap();
     assert_eq!(mesh.peers.get(HUB_ADDRESS), Some(&HUB));
-    assert!(mesh.transition_mode);
-    assert!(mesh.trust().unwrap().is_some());
+    assert_eq!(
+        mesh.transition_mode, None,
+        "the migration names no transition mode"
+    );
+    assert!(mesh.trust(true).unwrap().is_some());
     let config_dir = node.home.join(".imedge");
     for (copied, original) in [
         (&mesh.certificate, format!("ssl/certs/{NODE}.pem")),
@@ -794,15 +771,67 @@ fn a_connection_without_its_hub_is_refused_and_nothing_is_written() {
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
+// The hub is a program of its own (ARC-roles-by-composition §5): until the switch of the hub
+// imports a PHP node's hub, the migration refuses a PHP node with a hub-only feature, enabled or
+// only configured, and the roles hub and all-in-one, naming imedge-hub, and writes nothing.
+// Verifies: ARC-roles-by-composition, OPS-edges-switch-one-by-one
+#[test]
+fn a_php_node_with_the_duties_of_a_hub_is_refused_naming_imedge_hub_and_nothing_is_written() {
+    if !available() {
+        return;
+    }
+    let node = php_node(
+        "hub-duties",
+        StreamPosition {
+            ms: now_ms(),
+            seq: 0,
+        },
+    );
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let refused = |extra: &[&str], cause: &str| {
+        let before = files(&node.dir);
+        let mut args = vec!["--peer", peer.as_str()];
+        args.extend(extra);
+        let output = migrate(&node, &args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains(&format!("{cause}: imedge imports only an edge node"))
+                && stderr.contains("the program imedge-hub")
+                && stderr.contains("the switch of the hub (imedge-hub switch) imports")
+                && stderr
+                    .contains("imedge-hub migrate-php splits a PHP node of the role all-in-one"),
+            "{stderr}"
+        );
+        assert_eq!(files(&node.dir), before, "{cause}");
+    };
+    for role in ["hub", "all-in-one"] {
+        refused(&["--role", role], &format!("--role {role}"));
+    }
+    let config = node.home.join(".imedge");
+    write_json(
+        &config.join("feature/inventory.json"),
+        &json!({"dsn": "mysql:host=db.example.net;dbname=imedge", "password": "not-a-real-secret"}),
+    );
+    refused(
+        &[],
+        "the PHP node configures the hub-only feature inventory",
+    );
+    std::os::unix::fs::symlink(
+        "/usr/share/imedge-inventory-feature",
+        config.join("features-enabled/inventory"),
+    )
+    .unwrap();
+    refused(&[], "the PHP node enables the hub-only feature inventory");
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
 // The review of ticket 21, S1: the migration reads everything before it writes anything, so a
 // failure leaves nothing a rerun would trip over, and a rerun after the fix migrates the node.
 // Verifies: OPS-edges-switch-one-by-one
 #[test]
 fn a_failed_migration_writes_nothing_and_a_rerun_migrates_the_node() {
     if !available() {
-        return;
-    }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
         return;
     }
     let node = php_node(
@@ -886,9 +915,6 @@ fn the_stream_starts_above_the_hubs_position_and_a_hub_behind_is_refused_unless_
     if !available() {
         return;
     }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
-        return;
-    }
     let last = StreamPosition {
         ms: now_ms() - 10_000,
         seq: 3,
@@ -965,9 +991,6 @@ fn the_stream_starts_above_the_hubs_position_and_a_hub_behind_is_refused_unless_
 #[test]
 fn the_hubs_position_is_read_or_named_but_never_neither_nor_both() {
     if !available() {
-        return;
-    }
-    if !imedge_node::composition::built_roles().contains(&imedge_domain::NodeRole::Edge) {
         return;
     }
     let last = StreamPosition {

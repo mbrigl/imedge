@@ -213,6 +213,14 @@ run "Release notes sensor self-test" scripts/test-sensor-release-notes.sh
 # instruction for its cost (NUC-checks-are-bash §7); its self-test runs here.
 # On instruction: scripts/sensor-red-commits.sh
 run "Red commits sensor self-test" scripts/test-sensor-red-commits.sh
+# The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
+# run of a package's tests per mutant, on a human's instruction or where a ticket asks for it
+# (NUC-checks-are-bash §7); its self-test runs here, and skips its mutating cases without
+# cargo-mutants. mutants.yml runs it on the commits of the past week, on the maintainer's
+# instruction, and reports and gates nothing.
+# On instruction: scripts/sensor-mutants.sh
+# Not a gate: .github/workflows/mutants.yml
+run "Mutants sensor self-test" scripts/test-sensor-mutants.sh
 run "Check runner self-test" scripts/test-check-all.sh
 run "Git hooks self-test" scripts/test-git-hooks.sh
 run "Hooks pin self-test" scripts/test-check-hooks.sh

@@ -25,7 +25,9 @@
 # whose role holds the permission "*"; that suits a bench alone. The first serve of a NAME writes
 # its configuration under DIR/etc-NAME and creates in the MariaDB at DB_SOCKET, as the current
 # user, the database icingaweb2_NAME and the user icingaweb that Icinga Web 2 and the module log
-# in as; the module reads the hub's database imedge. The module talks to the node at the fixed
+# in as; the module reads the hub's database imedge, or the database IMEDGE_DATABASE names in the
+# environment of that first serve, such as that of a Rust hub in MySQL mode beside the PHP hub's
+# on the same server. The module talks to the node at the fixed
 # path /run/imedge/node.sock, so serve links that path to NODE_SOCKET, and
 # /run/mysqld/mysqld.sock to DB_SOCKET, with sudo; two instances with different nodes therefore
 # run one after the other, not at once.
@@ -125,14 +127,18 @@ EOF
 }
 
 configure() {
-  local dir="$1" name="$2" db_socket="$3" etc="$1/etc-$2"
+  local dir="$1" name="$2" db_socket="$3" etc="$1/etc-$2" imedge="${IMEDGE_DATABASE:-imedge}"
+  if [[ ! "$imedge" =~ ^[a-z0-9_]+$ ]]; then
+    echo "bench/icingaweb2.sh: $imedge is no database name" >&2
+    exit 2
+  fi
   local -a sql=(mariadb --no-defaults -S "$db_socket" -u "$(id -un)")
   mkdir -p "$etc/enabledModules" "$etc/modules/imedge" "$dir/storage-$name" "$dir/log"
   ln -sfn "$dir/modules/imedge" "$etc/enabledModules/imedge"
   ln -sfn "$dir/modules/incubator" "$etc/enabledModules/incubator"
   "${sql[@]}" -e "CREATE DATABASE IF NOT EXISTS icingaweb2_$name CHARACTER SET utf8mb4;
     CREATE USER IF NOT EXISTS 'icingaweb'@'localhost' IDENTIFIED BY 'icingaweb';
-    GRANT ALL ON imedge.* TO 'icingaweb'@'localhost';
+    GRANT ALL ON $imedge.* TO 'icingaweb'@'localhost';
     GRANT ALL ON icingaweb2_$name.* TO 'icingaweb'@'localhost';"
   if [[ -z "$("${sql[@]}" -N -e "SHOW TABLES FROM icingaweb2_$name")" ]]; then
     "${sql[@]}" "icingaweb2_$name" < "$dir/icingaweb2/schema/mysql.schema.sql"
@@ -152,7 +158,7 @@ EOF
   printf '[autologin]\nbackend = "external"\n' > "$etc/authentication.ini"
   printf '[admins]\nusers = "admin"\npermissions = "*"\n' > "$etc/roles.ini"
   {
-    for resource in "imedge_db imedge" "icingaweb_db icingaweb2_$name"; do
+    for resource in "imedge_db $imedge" "icingaweb_db icingaweb2_$name"; do
       read -r section database <<< "$resource"
       printf '[%s]\ntype = "db"\ndb = "mysql"\nhost = "localhost"\ndbname = "%s"\n' \
         "$section" "$database"

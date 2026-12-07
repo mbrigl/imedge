@@ -1,5 +1,5 @@
 //! `node.getDbStream`, by which Icinga Web 2 shows a node's change stream, last entries first
-//! (API-icinga-via-compat-adapter, ARC-php-hub-rows-in-adapter *Out of scope*): read backwards
+//! (API-icinga-via-compat-adapter, ARC-php-schema-in-shared-crate *Out of scope*): read backwards
 //! from the management port, with positions in the form of today, and each change shown as the
 //! view the composition root hands the adapter shows it.
 //!

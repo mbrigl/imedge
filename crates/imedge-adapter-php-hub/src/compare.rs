@@ -3,18 +3,20 @@
 //! rows of both. The comparison pairs the targets of the two nodes by address and holds, for each
 //! pair, the rows of every table the translation writes and the series of their RRD files over a
 //! period against each other, within a tolerance. It reports each difference by target, table,
-//! and column, as Markdown and as JSON.
+//! and column, as Markdown and as JSON. The comparison of two series within a tolerance is the
+//! domain's (`imedge_domain::series`), which the hub's comparison uses as well.
 //!
 //! This module computes; the program `imedge-shadow-compare` reads the hub's database and the RRD
 //! files. It sits in this adapter because it names the hub's tables and columns
-//! (ARC-php-hub-rows-in-adapter §6), and runs as a tool beside the node, not in it.
+//! (ARC-php-schema-in-shared-crate §6), and runs as a tool beside the node, not in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::TargetTable;
+pub use imedge_domain::series::{Series, Tolerance, parse_fetch};
+use imedge_php_schema::TargetTable;
 
 /// A row of the hub's database: each column by name, a binary column in hexadecimal, NULL as
 /// none.
@@ -32,35 +34,6 @@ pub const FILE_LEFT_OUT: [&str; 3] = ["uuid", "filename", "metric_store_uuid"];
 
 /// The columns that pair the RRD files of two targets.
 pub const FILE_KEY: [&str; 2] = ["measurement_name", "instance"];
-
-/// How far two numbers may lie apart and still count as equal: by `absolute`, or by `relative`
-/// of the larger magnitude.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Tolerance {
-    pub relative: f64,
-    pub absolute: f64,
-}
-
-impl Tolerance {
-    /// Whether two values of a column count as equal: as numbers within the tolerance, where
-    /// both are numbers, else as the same text.
-    pub fn equal(&self, a: Option<&str>, b: Option<&str>) -> bool {
-        match (a, b) {
-            (Some(a), Some(b)) => match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
-                (Ok(x), Ok(y)) => self.numbers_equal(x, y),
-                _ => a == b,
-            },
-            (a, b) => a == b,
-        }
-    }
-
-    fn numbers_equal(&self, x: f64, y: f64) -> bool {
-        if x.is_nan() || y.is_nan() {
-            return x.is_nan() && y.is_nan();
-        }
-        (x - y).abs() <= self.absolute + self.relative * x.abs().max(y.abs())
-    }
-}
 
 /// A target of the hub, with its UUID and address.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -224,19 +197,12 @@ pub fn compare_rows(target: &str, rows: &Rows<'_>, tolerance: Tolerance) -> Vec<
     differences
 }
 
-/// A series of an RRD file: its data sources and, by time, a value of each, none where unknown.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Series {
-    pub data_sources: Vec<String>,
-    pub points: BTreeMap<u64, Vec<Option<f64>>>,
-}
-
 /// The table under which the differences of the RRD files' series are reported.
 pub const SERIES: &str = "rrd series";
 
 /// The differences of the series of two RRD files of a pair, paired by measurement and instance
-/// as `file`: for each data source, the points whose values differ beyond the tolerance, a value
-/// one file knows and the other does not among them. Times only one series holds are not
+/// as `file`, by [`imedge_domain::series::compare_series`]: each data source one file holds alone,
+/// and the points whose values differ beyond the tolerance. Times only one series holds are not
 /// compared, since each file has steps of its own.
 pub fn compare_series(
     target: &str,
@@ -245,87 +211,21 @@ pub fn compare_series(
     rust: &Series,
     tolerance: Tolerance,
 ) -> Vec<Difference> {
-    let mut differences = Vec::new();
-    let names: BTreeSet<&String> = php.data_sources.iter().chain(&rust.data_sources).collect();
-    for name in names {
-        let at = |s: &Series| s.data_sources.iter().position(|n| n == name);
-        let (Some(i), Some(j)) = (at(php), at(rust)) else {
-            differences.push(Difference {
-                target: target.to_owned(),
-                table: SERIES.to_owned(),
-                column: name.clone(),
-                key: file.to_owned(),
-                php: at(php).map(|_| "present".to_owned()),
-                rust: at(rust).map(|_| "present".to_owned()),
-            });
-            continue;
-        };
-        for (time, values) in &php.points {
-            let Some(other) = rust.points.get(time) else {
-                continue;
-            };
-            let (x, y) = (
-                values.get(i).copied().flatten(),
-                other.get(j).copied().flatten(),
-            );
-            let equal = match (x, y) {
-                (Some(x), Some(y)) => tolerance.numbers_equal(x, y),
-                (x, y) => x.is_none() && y.is_none(),
-            };
-            if !equal {
-                differences.push(Difference {
-                    target: target.to_owned(),
-                    table: SERIES.to_owned(),
-                    column: name.clone(),
-                    key: format!("{file} @{time}"),
-                    php: x.map(|v| v.to_string()),
-                    rust: y.map(|v| v.to_string()),
-                });
-            }
-        }
-    }
+    let (differences, _) = imedge_domain::series::compare_series(php, rust, tolerance);
     differences
-}
-
-/// Reads the output of `rrdtool fetch`: a line of data source names, then a line per time,
-/// `<time>: <value> …`, an unknown value as `nan` or `-nan`.
-///
-/// # Errors
-/// When a line has another form.
-pub fn parse_fetch(text: &str) -> Result<Series, String> {
-    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let data_sources: Vec<String> = lines
-        .next()
-        .ok_or("rrdtool fetch printed nothing")?
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    let mut points = BTreeMap::new();
-    for line in lines {
-        let (time, values) = line
-            .split_once(':')
-            .ok_or_else(|| format!("a line of rrdtool fetch: {line}"))?;
-        let time: u64 = time
-            .trim()
-            .parse()
-            .map_err(|_| format!("a time of rrdtool fetch: {line}"))?;
-        let values = values
-            .split_whitespace()
-            .map(|v| match v.parse::<f64>() {
-                Ok(x) if x.is_nan() => Ok(None),
-                Ok(x) => Ok(Some(x)),
-                Err(_) if v.eq_ignore_ascii_case("nan") || v.eq_ignore_ascii_case("-nan") => {
-                    Ok(None)
-                }
-                Err(_) => Err(format!("a value of rrdtool fetch: {line}")),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        points.insert(time, values);
-    }
-    Ok(Series {
-        data_sources,
-        points,
-    })
+        .into_iter()
+        .map(|d| Difference {
+            target: target.to_owned(),
+            table: SERIES.to_owned(),
+            column: d.data_source,
+            key: match d.time {
+                Some(time) => format!("{file} @{time}"),
+                None => file.to_owned(),
+            },
+            php: d.left,
+            rust: d.right,
+        })
+        .collect()
 }
 
 /// The report of a comparison.

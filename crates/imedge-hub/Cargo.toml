@@ -1,0 +1,110 @@
+[package]
+name = "imedge-hub"
+description = "The composition crate of the IMEdge hub: wires the adapters of the role hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "imedge-hub"
+path = "src/main.rs"
+
+[dependencies]
+imedge-domain.workspace = true
+imedge-app.workspace = true
+imedge-adapter-systemd.workspace = true
+imedge-adapter-sqlite.workspace = true
+imedge-adapter-admin.workspace = true
+# The REST interface (API-versioned-rest-management), which the hub alone wires.
+imedge-adapter-rest.workspace = true
+# The hub's side of the hub link (API-hub-node-protocol §11), which the hub alone wires, on the
+# TLS of the PKI adapter.
+imedge-adapter-node-link.workspace = true
+imedge-adapter-pki.workspace = true
+imedge-link.workspace = true
+# The Icinga ingest (ARC-roles-by-composition §2), which the hub alone wires, and the shared RRD
+# adapter of the hub's own metric store it writes into.
+imedge-adapter-icinga.workspace = true
+imedge-adapter-rrd.workspace = true
+# The export of the hub's measurements to ClickHouse
+# (DAT-icinga-measurements-optionally-to-clickhouse §4), which the hub alone wires.
+imedge-adapter-clickhouse.workspace = true
+# The MySQL mode on the PHP hub's database (DAT-hub-optionally-on-php-mysql §1,
+# ARC-php-schema-in-shared-crate §7, §8), which the feature mysql alone wires: a build without it
+# holds no MySQL adapter and no MySQL client, which scripts/check-build.sh holds.
+imedge-adapter-php-mysql = { workspace = true, optional = true }
+# The compat RPC the hub serves on its local socket in MySQL mode alone
+# (API-mysql-hub-serves-local-socket §3, §4), which the feature mysql wires.
+imedge-adapter-compat = { workspace = true, optional = true }
+# The translation into the PHP hub's tables, by which the local socket shows an edge node's change
+# stream to node.getDbStream (ARC-php-schema-in-shared-crate §9).
+imedge-php-schema = { workspace = true, optional = true }
+# The JSON of the report of the comparison of the shadow operation, and of the file that names the
+# PHP hub's metric store, which the feature mysql alone carries.
+serde_json = { workspace = true, optional = true }
+clap.workspace = true
+# The flags of the open of a password file that follows no link (O_NOFOLLOW), from nix's libc.
+nix = { version = "0.31", default-features = false, features = ["user"] }
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+# The runtime of the hub link (OPS-hub-link-crates-chosen §5).
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
+uuid.workspace = true
+
+[features]
+# The MySQL mode (DAT-hub-optionally-on-php-mysql §1), off by default; the record of the hub's
+# process in the PHP hub's table of instances names its host and its user, and a hub that loses
+# the lock stops itself by SIGTERM, through nix; and it serves the compat RPC on its local socket.
+mysql = [
+  "dep:imedge-adapter-php-mysql",
+  "dep:imedge-adapter-compat",
+  "dep:imedge-php-schema",
+  "dep:serde_json",
+  "nix/hostname",
+  "nix/signal",
+  "nix/user",
+]
+
+[dev-dependencies]
+# The edge node's side of the hub link, which the tests link to the hub as a node does; a
+# dev-dependency, which the program of the hub does not carry (ARC-roles-by-composition §5).
+imedge-adapter-hub-link.workspace = true
+# The edge node's state store, whose change stream the tests replay a recorded walk into and the
+# hub reads; a dev-dependency, as the edge's adapter above.
+imedge-adapter-store = { workspace = true, features = ["testing"] }
+imedge-adapter-pki = { workspace = true, features = ["testing"] }
+# The change sources of the benchmark, whose test links them to the hub's program.
+imedge-hub-load.workspace = true
+bytes.workspace = true
+# The response of an enrollment that the test reads itself where it plays an attacker.
+prost = "0.14"
+# A tenant and a target written into the hub's central inventory before the hub runs, which no
+# port of the hub writes yet; the same SQLite from the bundled source as the store's adapter.
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "sqlite-bundled",
+  "runtime-tokio",
+] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+rustls.workspace = true
+serde_json.workspace = true
+# The ports of the loopback that a hub of the tests binds, held bound by the test without
+# listening, so that no other socket takes one while the hub does not hold it.
+socket2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio-util.workspace = true
+
+# The MariaDB server of the tests of the MySQL mode; a dev-dependency, which the program of the
+# hub does not carry.
+imedge-adapter-php-mysql = { workspace = true, features = ["testing"] }
+# What the central schema holds of a record, which the tests of the MySQL mode compare.
+imedge-php-schema.workspace = true
+# The compatibility contract suite, which the tests run against the hub's local socket in MySQL
+# mode.
+imedge-contract-tests.workspace = true
+
+[lints]
+workspace = true

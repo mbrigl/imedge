@@ -1,0 +1,853 @@
+// The messages of the hub link, major version 1 (API-hub-node-protocol §4, §5).
+//
+// Within this package a change only adds fields and message kinds. It never renumbers, retypes,
+// or reuses a field number, and it reserves a removed one. The contract test of the crate compares
+// this schema with the descriptor set of every released version.
+syntax = "proto3";
+
+package imedge.link.v1;
+
+// One frame of the hub link: exactly one message. A frame whose message this side does not know
+// arrives with none set, and the receiver ignores it.
+message Frame {
+  oneof message {
+    Hello hello = 1;
+    Welcome welcome = 2;
+    Refusal refusal = 3;
+    Ping ping = 4;
+    ReadChanges read_changes = 5;
+    Changes changes = 6;
+    Assignment assignment = 7;
+    AssignmentTaken assignment_taken = 8;
+    Call call = 9;
+    Answer answer = 10;
+    ReadHealth read_health = 11;
+    HealthReport health_report = 12;
+    ReadTraps read_traps = 13;
+    Traps traps = 14;
+    RenewCertificate renew_certificate = 15;
+    CertificateRenewed certificate_renewed = 16;
+  }
+}
+
+// The first message of an edge node on a new link (API-hub-node-protocol §5, §6).
+message Hello {
+  // Every major version of this protocol the node speaks.
+  repeated uint32 versions = 1;
+  // The node UUID, 16 bytes in the order of RFC 9562.
+  bytes node = 2;
+  // The node's name.
+  string name = 3;
+  // The version of the node's program.
+  string program_version = 4;
+  // The public half of the node's sealing key for this link: a P-256 point in the uncompressed
+  // form of SEC 1, 65 bytes, for DHKEM(P-256, HKDF-SHA256) (API-hub-node-protocol §8).
+  bytes sealing_key = 5;
+  // The numbers of the message kinds of `Frame` beyond those of the first release that the node
+  // takes, such as 7 for an assignment; the hub sends no other kind (API-hub-node-protocol §5).
+  repeated uint32 kinds = 6;
+}
+
+// The hub's answer to a hello it accepts: the major version both sides speak from now on.
+message Welcome {
+  uint32 version = 1;
+  // The numbers of the message kinds of `Frame` beyond those of the first release that the hub
+  // takes from the node, such as 15 for the renewal of the node's certificate; the node sends no
+  // other kind of them (API-hub-node-protocol §5).
+  repeated uint32 kinds = 2;
+}
+
+// The hub's answer to a hello it refuses; the hub ends the link after it.
+message Refusal {
+  // Why the hub refused, for the node's log.
+  string reason = 1;
+}
+
+// A sign of life, sent after a while without a frame (API-hub-node-protocol §10).
+message Ping {}
+
+// A place in a node's change stream: the milliseconds since the Unix epoch at which the node
+// wrote the entry, and its sequence among the entries of that millisecond
+// (API-hub-node-protocol §7).
+message Position {
+  uint64 ms = 1;
+  uint64 seq = 2;
+}
+
+// The hub's read of a node's change stream: the entries after a position. The position is the
+// hub's acknowledgement of every entry up to it, which the hub has committed durably
+// (API-hub-node-protocol §7).
+message ReadChanges {
+  // The request's id, which the answer carries.
+  uint64 id = 1;
+  // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
+  // node drops a read past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  // The position the entries follow.
+  Position after = 3;
+  // The most entries the answer may hold.
+  uint32 entries_at_most = 4;
+  // The most bytes the encoded entries of the answer may take; the node sends at least one entry
+  // where one follows.
+  uint32 bytes_at_most = 5;
+}
+
+// The node's answer to a read: the entries after the position, in the order of the stream, or
+// that the node no longer keeps all of them.
+message Changes {
+  // The id of the read it answers.
+  uint64 id = 1;
+  repeated ChangeEntry entries = 2;
+  // Set where the node no longer keeps every entry after the position; the answer then holds
+  // no entry.
+  Gone gone = 3;
+}
+
+// The node keeps every entry above `kept_above`, and none of those at or below it that a hub may
+// still lack.
+message Gone {
+  Position kept_above = 1;
+}
+
+// What a change did to an inventory record.
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_CREATE = 1;
+  ACTION_UPDATE = 2;
+  ACTION_DELETE = 3;
+}
+
+// One change stream entry: the change of one inventory record of one target, in the words of the
+// domain (API-hub-node-protocol §7).
+message ChangeEntry {
+  Position position = 1;
+  // The target whose record changed, 16 bytes in the order of RFC 9562.
+  bytes target = 2;
+  Action action = 3;
+  // The record type, such as `interface_config`.
+  string record_type = 4;
+  // The fields that identify the record within its target, in order.
+  repeated Field key = 5;
+  // The record's further fields after the change, in order; none on delete.
+  repeated Field fields = 6;
+  // The SHA-1 of the record after the change, as the domain computes it, 20 bytes; empty on
+  // delete.
+  bytes checksum = 7;
+}
+
+// A field of an inventory record: its name and its value.
+message Field {
+  string name = 1;
+  oneof value {
+    // An integer that 64 signed bits hold.
+    sint64 integer = 2;
+    // Any other integer, in decimal.
+    string wide_integer = 3;
+    double float = 4;
+    bool boolean = 5;
+    string text = 6;
+    // Octets that are no text, such as a MAC address.
+    bytes octets = 7;
+  }
+}
+
+// The hub's whole assignment of an edge node: its targets and the credentials they and the
+// node's discovery candidates use, with a generation (API-hub-node-protocol §8). The node applies
+// it at once and in full, in place of the one before, and acknowledges its generation.
+message Assignment {
+  // The number of this assignment; a later one of a link carries a higher number. It binds each
+  // sealed secret of the assignment.
+  uint64 generation = 1;
+  // The targets the node polls, ordered by address.
+  repeated AssignedTarget targets = 2;
+  repeated AssignedCredential credentials = 3;
+  // The tenant of the node, which the node holds the origin of each call to
+  // (API-hub-node-protocol §9).
+  NodeTenant tenant = 4;
+}
+
+// The tenant of a node: its UUID, 16 bytes in the order of RFC 9562, or empty for the default
+// tenant.
+message NodeTenant {
+  bytes tenant = 1;
+}
+
+// The health of a target as the hub knows it.
+enum Health {
+  HEALTH_PENDING = 0;
+  HEALTH_REACHABLE = 1;
+  HEALTH_FAILING = 2;
+}
+
+// A target the node polls.
+message AssignedTarget {
+  // The target's UUID, 16 bytes in the order of RFC 9562.
+  bytes target = 1;
+  // The IPv4 or IPv6 address in its text form.
+  string address = 2;
+  uint32 port = 3;
+  // The UUID of the credential the node polls it with.
+  bytes credential = 4;
+  Health health = 5;
+}
+
+// An SNMP credential, its secrets each sealed to the node.
+message AssignedCredential {
+  // The credential's UUID, 16 bytes in the order of RFC 9562.
+  bytes credential = 1;
+  string name = 2;
+  // `1`, `2c`, or `3`.
+  string snmp_version = 3;
+  // `noAuthNoPriv`, `authNoPriv`, or `authPriv`.
+  string security_level = 4;
+  // The SNMPv3 user; empty for SNMPv1 and SNMPv2c.
+  string user = 5;
+  // Such as `sha256`; empty where the level authenticates nothing.
+  string auth_protocol = 6;
+  // Such as `aes128`; empty where the level keeps nothing private.
+  string priv_protocol = 7;
+  // The community of SNMPv1 and SNMPv2c.
+  Sealed community = 8;
+  // The SNMPv3 authentication passphrase.
+  Sealed auth_key = 9;
+  // The SNMPv3 privacy passphrase.
+  Sealed priv_key = 10;
+}
+
+// A secret sealed to the node with HPKE under the sealing key of its hello: DHKEM(P-256,
+// HKDF-SHA256), HKDF-SHA256, and AES-256-GCM, the node UUID in the info, and the credential UUID,
+// the generation, and the name of the field in the associated data (API-hub-node-protocol §8).
+message Sealed {
+  // The encapsulated key of the sender, an uncompressed P-256 point, 65 bytes.
+  bytes encapsulated_key = 1;
+  // The secret, encrypted and authenticated.
+  bytes ciphertext = 2;
+}
+
+// The node's acknowledgement of an assignment: whether it applied it, and why not.
+message AssignmentTaken {
+  uint64 generation = 1;
+  bool applied = 2;
+  // Why the node left it unapplied, for the hub's log; empty where it applied it.
+  string reason = 3;
+}
+
+// Who a call is made for (API-hub-node-protocol §9): the hub itself, the local socket, or a REST
+// token, with its tenant and an identifier that holds no secret.
+message Origin {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_HUB = 1;
+    KIND_LOCAL_SOCKET = 2;
+    KIND_TOKEN = 3;
+  }
+  Kind kind = 1;
+  // The tenant, 16 bytes in the order of RFC 9562, or empty for the default tenant.
+  bytes tenant = 2;
+  // Such as the token's identifier; never the token.
+  string id = 3;
+}
+
+// The hub's call of an operation of the node's management port (API-hub-node-protocol §9). The
+// node answers it with an `Answer` of the same id.
+message Call {
+  uint64 id = 1;
+  // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
+  // node drops a call past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  Origin origin = 3;
+  oneof operation {
+    ReadSeries read_series = 4;
+    RenderGraph render_graph = 5;
+    ListDiscoveryJobs list_discovery_jobs = 6;
+    ReadDiscoveryJob read_discovery_job = 7;
+    StartDiscovery start_discovery = 8;
+    StopDiscovery stop_discovery = 9;
+    FlushFile flush_file = 10;
+    ReadFileState read_file_state = 11;
+    ReadSummaries read_summaries = 12;
+    ForgetFile forget_file = 13;
+    DeleteFile delete_file = 14;
+    DropDiscoveryJob drop_discovery_job = 15;
+    Walk walk = 16;
+    RunScenario run_scenario = 17;
+    TriggerScenario trigger_scenario = 18;
+    ListScenarios list_scenarios = 19;
+    Describe describe = 20;
+    ReadPending read_pending = 21;
+    RunRrdtool run_rrdtool = 22;
+    ScheduleDeletion schedule_deletion = 23;
+    ListScheduledDeletions list_scheduled_deletions = 24;
+    ReadTargetsHealth read_targets_health = 25;
+    StreamDiscoveryJob stream_discovery_job = 26;
+    ReadChangesBefore read_changes_before = 27;
+  }
+}
+
+// A read of the values an RRD file of a metric store holds for a period.
+message ReadSeries {
+  // The metric store, 16 bytes in the order of RFC 9562.
+  bytes store = 1;
+  // The file, relative to the data directory of the store.
+  string file = 2;
+  repeated string data_sources = 3;
+  // The consolidation functions, such as `AVERAGE`, each read of every data source.
+  repeated string functions = 4;
+  // The period, in seconds since the Unix epoch.
+  sint64 start = 5;
+  sint64 end = 6;
+  // The most rows the answer holds.
+  uint32 rows = 7;
+}
+
+// The image rrdtool renders of data sources of an RRD file over a period, as PNG.
+message RenderGraph {
+  bytes store = 1;
+  string file = 2;
+  repeated string data_sources = 3;
+  string function = 4;
+  sint64 start = 5;
+  sint64 end = 6;
+  uint32 width = 7;
+  uint32 height = 8;
+}
+
+// The discovery jobs of the node.
+message ListDiscoveryJobs {}
+
+// A discovery job with its results.
+message ReadDiscoveryJob {
+  uint32 job = 1;
+}
+
+// Starts a discovery job that sweeps the addresses of a seed with a credential the node holds.
+message StartDiscovery {
+  bytes credential = 1;
+  string seed = 2;
+}
+
+// Stops a running discovery job.
+message StopDiscovery {
+  uint32 job = 1;
+}
+
+// Writes what rrdcached holds of an RRD file to the file: it changes a metric store.
+message FlushFile {
+  bytes store = 1;
+  string file = 2;
+}
+
+// The time of the first row of an archive of an RRD file, the time of its last update, and the
+// updates rrdcached holds for it and has not written yet.
+message ReadFileState {
+  bytes store = 1;
+  string file = 2;
+  // The archive by its place in the file, 0 first.
+  uint32 archive = 3;
+}
+
+// The statistics of data sources of an RRD file over a period.
+message ReadSummaries {
+  bytes store = 1;
+  string file = 2;
+  repeated string data_sources = 3;
+  // The period, in seconds since the Unix epoch.
+  sint64 start = 4;
+  sint64 end = 5;
+}
+
+// Drops what rrdcached holds of an RRD file, after it wrote it to the file where `flush`: it
+// changes a metric store.
+message ForgetFile {
+  bytes store = 1;
+  string file = 2;
+  bool flush = 3;
+}
+
+// Removes an RRD file and its record from a metric store: it changes a metric store.
+message DeleteFile {
+  bytes store = 1;
+  string file = 2;
+}
+
+// Stops a discovery job and drops it with its candidates.
+message DropDiscoveryJob {
+  uint32 job = 1;
+}
+
+// Walks the subtree below an object of a target the node polls, which the node asks with the
+// target's own credential.
+message Walk {
+  // The UUID of the target, one the node polls; the node asks it with the target's own
+  // credential, at its own address.
+  bytes target = 1;
+  // The object identifier in dotted numbers.
+  string oid = 2;
+  // The object after which the walk starts; empty for the first page.
+  string after = 3;
+  // The most bindings the answer holds.
+  uint32 limit = 4;
+}
+
+// Asks a target the node polls once for the objects of the request of a scenario.
+message RunScenario {
+  // The UUID of the target, one the node polls.
+  bytes target = 1;
+  // The name of the scenario, such as `system-info`.
+  string scenario = 2;
+}
+
+// Has a scenario poll a target soon, besides its schedule.
+message TriggerScenario {
+  // The UUID of the target.
+  bytes target = 1;
+  string scenario = 2;
+  // The delay before the poll, in seconds.
+  uint32 delay = 3;
+}
+
+// The SNMP scenarios of the node.
+message ListScenarios {}
+
+// What the node is, as the compat RPC of the hub's local socket shows a node it names.
+message Describe {}
+
+// The updates rrdcached holds for an RRD file and has not written yet.
+message ReadPending {
+  bytes store = 1;
+  string file = 2;
+}
+
+// Runs an rrdtool command on a metric store, as the compat RPC of the hub's local socket passes
+// it on; the store refuses what it refuses on the node's own local socket.
+message RunRrdtool {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // `graphv`, whose image and information the answer holds.
+    KIND_GRAPH = 1;
+    // `xport`, whose values the answer holds.
+    KIND_EXPORT = 2;
+  }
+  bytes store = 1;
+  Kind kind = 2;
+  string command = 3;
+}
+
+// Schedules RRD files of a metric store for deletion: it changes a metric store.
+message ScheduleDeletion {
+  bytes store = 1;
+  repeated RrdFile files = 2;
+}
+
+// The RRD files of a metric store scheduled for deletion and not deleted yet.
+message ListScheduledDeletions {
+  bytes store = 1;
+}
+
+// An RRD file of a metric store with the measured instance it holds.
+message RrdFile {
+  bytes uuid = 1;
+  // The path relative to the data directory of the store.
+  string filename = 2;
+  string device = 3;
+  string metric = 4;
+  // Absent where the file holds no instance.
+  optional string instance = 5;
+  // The tags as JSON text.
+  string tags = 6;
+}
+
+// The health of each SNMP target the node polls.
+message ReadTargetsHealth {}
+
+// The candidates of a discovery job from a position on, waiting a while for one.
+message StreamDiscoveryJob {
+  uint32 job = 1;
+  // The last candidate alone, where set; those after `after` otherwise.
+  bool last = 2;
+  Position after = 3;
+  // How long the node waits for a candidate, in milliseconds.
+  uint32 block_ms = 4;
+}
+
+// The changes of the node's change stream at or before a position, the last first, of the targets
+// the hub named, for `node.getDbStream` on the hub's local socket
+// (ARC-php-schema-in-shared-crate §9).
+message ReadChangesBefore {
+  Position before = 1;
+  // The most changes the node reads; it answers those of the targets the hub named.
+  uint32 changes_at_most = 2;
+}
+
+// The node's answer to a call: the result of the operation, or why the node refused it or the
+// operation failed.
+message Answer {
+  uint64 id = 1;
+  oneof result {
+    Series series = 2;
+    // A PNG image.
+    bytes image = 3;
+    DiscoveryJobs discovery_jobs = 4;
+    DiscoveryJob discovery_job = 5;
+    // The number of the job that started.
+    uint32 started = 6;
+    // Whether the job ran until the call stopped it.
+    bool stopped = 7;
+    // The file was flushed.
+    Done flushed = 8;
+    // Why the node refused the call, such as for its origin or the hub's role; nothing ran.
+    string refused = 9;
+    // Why the operation failed.
+    string failed = 10;
+    FileState file_state = 11;
+    Summaries summaries = 12;
+    // Whether rrdcached held anything of the file.
+    bool forgotten = 13;
+    Done deleted = 14;
+    // Whether the node held the job; it holds it no longer.
+    bool dropped = 15;
+    Bindings bindings = 16;
+    Done triggered = 17;
+    Scenarios scenarios = 18;
+    Description description = 19;
+    PendingUpdates pending = 20;
+    RrdtoolOutput rrdtool = 21;
+    // The files were scheduled for deletion.
+    Done scheduled = 22;
+    RrdFiles scheduled_deletions = 23;
+    TargetsHealth targets_health = 24;
+    DiscoveryStream discovery_stream = 25;
+    PastChanges past_changes = 26;
+  }
+  // What kind of refusal or failure `refused` or `failed` is, where the hub answers it otherwise
+  // than by its text; unspecified for any other result, and from a node of an earlier build.
+  FailureKind failure = 27;
+}
+
+// The kinds of a refusal or a failure that the hub tells apart.
+enum FailureKind {
+  FAILURE_KIND_UNSPECIFIED = 0;
+  // The operation ran, and the node's target gave it no answer: the timeout of SNMP.
+  FAILURE_KIND_NO_ANSWER = 1;
+  // The node refused the call, which would send a credential to an address outside the
+  // networks the node may send one to; nothing ran.
+  FAILURE_KIND_ADDRESS_NOT_ALLOWED = 2;
+}
+
+// The changes a `ReadChangesBefore` read, the last first.
+message PastChanges {
+  repeated PastChange changes = 1;
+}
+
+// A change with the record before it, which the translation of an update into the PHP hub's
+// entry compares the record after it with.
+message PastChange {
+  // The change as the change stream sends it; its fields are those after the change.
+  ChangeEntry entry = 1;
+  // Whether the record existed before the change; false on create.
+  bool had_previous = 2;
+  // The fields of the record before the change, where it existed; its key is the entry's.
+  repeated Field previous = 3;
+}
+
+// What a node is: its name, its host, its role, the addresses it listens on and connects to, the
+// nodes its peer links reach, and its metric stores.
+message Description {
+  string name = 1;
+  string host = 2;
+  // `edge`, `hub`, or `all-in-one`.
+  string role = 3;
+  repeated string listeners = 4;
+  repeated string connections = 5;
+  // Each 16 bytes in the order of RFC 9562.
+  repeated bytes linked = 6;
+  repeated MetricStore stores = 7;
+}
+
+// A metric store of a node.
+message MetricStore {
+  bytes uuid = 1;
+  string name = 2;
+  // Its directory.
+  string path = 3;
+}
+
+// The updates rrdcached holds and has not written yet.
+message PendingUpdates {
+  repeated string updates = 1;
+}
+
+// What rrdtool printed for a command, and how long it took.
+message RrdtoolOutput {
+  bytes output = 1;
+  double seconds = 2;
+}
+
+message RrdFiles {
+  repeated RrdFile files = 1;
+}
+
+message TargetsHealth {
+  repeated TargetHealth targets = 1;
+}
+
+message TargetHealth {
+  bytes target = 1;
+  Health health = 2;
+}
+
+// The candidates of a discovery job, each with its position in the job's stream.
+message DiscoveryStream {
+  // Absent where the node holds no such job.
+  DiscoveryJob job = 1;
+  repeated StreamedCandidate entries = 2;
+}
+
+message StreamedCandidate {
+  Position position = 1;
+  Candidate candidate = 2;
+}
+
+message Done {}
+
+message FileState {
+  // In seconds since the Unix epoch.
+  sint64 first = 1;
+  sint64 last = 2;
+  repeated string pending = 3;
+}
+
+message Summaries {
+  repeated Summary summaries = 1;
+}
+
+// The statistics of a data source, such as `max`, `min`, and `avg`, by name.
+message Summary {
+  string file = 1;
+  string data_source = 2;
+  repeated Statistic statistics = 3;
+}
+
+message Statistic {
+  string name = 1;
+  double value = 2;
+}
+
+message Bindings {
+  repeated Binding bindings = 1;
+  // Whether the walk goes on after the last binding: the page is full, or the node cut it short
+  // to keep the answer within its bound.
+  bool more = 2;
+}
+
+// An object identifier and its value: the name of its type, such as `integer`, `octet-string`, or
+// `counter64`, and its content in the field its type holds.
+message Binding {
+  string oid = 1;
+  string type = 2;
+  sint64 integer = 3;
+  // An unsigned number, or the BER tag of the type `other`.
+  uint64 number = 4;
+  bytes octets = 5;
+  // An object identifier in dotted numbers.
+  string text = 6;
+}
+
+message Scenarios {
+  repeated ScenarioDefinition scenarios = 1;
+}
+
+message ScenarioDefinition {
+  bytes uuid = 1;
+  string name = 2;
+  // How often it polls, in seconds.
+  uint64 interval = 3;
+  // Whether its request walks a table.
+  bool walks = 4;
+  repeated ScenarioProperty properties = 5;
+}
+
+message ScenarioProperty {
+  string name = 1;
+  string oid = 2;
+  // `boolean`, `integer`, `number`, or `text`.
+  string kind = 3;
+}
+
+// The values of a read of series: one column per data source and function, one row per step from
+// `start`; a value that is not known is absent.
+message Series {
+  sint64 start = 1;
+  uint32 step = 2;
+  repeated Column columns = 3;
+  repeated Row rows = 4;
+}
+
+message Column {
+  string data_source = 1;
+  string function = 2;
+}
+
+message Row {
+  repeated OptionalValue values = 1;
+}
+
+message OptionalValue {
+  optional double value = 1;
+}
+
+message DiscoveryJobs {
+  repeated DiscoveryJob jobs = 1;
+}
+
+// A discovery job: its state, what it sent, and what it found.
+message DiscoveryJob {
+  uint32 job = 1;
+  // `pending`, `running`, `finished`, `aborted`, or `failed`.
+  string state = 2;
+  // When it started and ended sending, in milliseconds since the Unix epoch; 0 where it did not.
+  uint64 started_ms = 3;
+  uint64 ended_ms = 4;
+  // The requests it sent.
+  uint64 sent = 5;
+  // How many candidates it found.
+  uint32 results = 6;
+  // The candidates, where the call asked for them.
+  repeated Candidate candidates = 7;
+  // How long it sent, in milliseconds.
+  uint64 duration_ms = 8;
+  // The bytes of the requests it sent.
+  uint64 bytes = 9;
+}
+
+// A device that answered a discovery job.
+message Candidate {
+  // Its address, `ip:port`.
+  string peer = 1;
+  bytes credential = 2;
+  string label = 3;
+}
+
+// The hub's question for the health of the node (API-hub-node-protocol §10).
+message ReadHealth {
+  uint64 id = 1;
+}
+
+// The node's health: its version, the fill of its buffers, and the state of its metric stores.
+message HealthReport {
+  uint64 id = 1;
+  string program_version = 2;
+  repeated Buffer buffers = 3;
+  repeated MetricStoreState metric_stores = 4;
+}
+
+// A buffer of the node, such as the queue of measurements to its metric stores.
+message Buffer {
+  string name = 1;
+  uint64 used = 2;
+  uint64 capacity = 3;
+  // What the buffer dropped since the node started, for want of room.
+  uint64 dropped = 4;
+}
+
+message MetricStoreState {
+  bytes store = 1;
+  string name = 2;
+  // The RRD files of the store.
+  uint64 files = 3;
+  // The files scheduled for deletion and not deleted yet.
+  uint64 scheduled_deletions = 4;
+}
+
+// The hub's read of a node's trap stream: the traps after a position (API-hub-node-protocol §7).
+// The position is the hub's acknowledgement of every trap up to it, which the hub has kept and
+// forwarded. The node offers its trap stream only to the hub it follows.
+message ReadTraps {
+  // The request's id, which the answer carries.
+  uint64 id = 1;
+  // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
+  // node drops a read past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  // The position the traps follow.
+  Position after = 3;
+  // The most traps the answer may hold.
+  uint32 traps_at_most = 4;
+  // The most bytes the encoded traps of the answer may take; the node sends at least one trap
+  // where one follows.
+  uint32 bytes_at_most = 5;
+}
+
+// The node's answer to a read of its trap stream: the traps after the position, in the order of
+// the stream; or that the node keeps none at or below a position above the one asked from; or the
+// defined refusal of a hub the node does not follow.
+message Traps {
+  // The id of the read it answers.
+  uint64 id = 1;
+  repeated TrapEntry traps = 2;
+  // Set where the node dropped traps after the position by age or by the bound of all targets;
+  // it keeps no trap at or below `kept_above`, and the answer holds no trap.
+  Gone gone = 3;
+  // Why the node refuses the read, such as that it follows another hub; set, the answer holds no
+  // trap and nothing is acknowledged.
+  string refused = 4;
+}
+
+// One trap of the trap stream: its position, which with the node UUID identifies it stably, the
+// target it came from, and the trap as the node received it (API-hub-node-protocol §7).
+message TrapEntry {
+  Position position = 1;
+  // The target, 16 bytes in the order of RFC 9562.
+  bytes target = 2;
+  // When the node received it, in milliseconds since the Unix epoch.
+  uint64 received_ms = 3;
+  // The address it came from, in its text form.
+  string source = 4;
+  // `v1`, `v2c`, or `v3`.
+  string snmp_version = 5;
+  // `trap` or `inform`.
+  string kind = 6;
+  // The trap OID in dotted numbers; that of SNMPv2 for an SNMPv1 trap.
+  string trap_oid = 7;
+  // The sender's uptime in hundredths of a second.
+  uint32 uptime = 8;
+  repeated TrapBinding bindings = 9;
+  // Whether the node left out or shortened some of the bindings.
+  bool cut = 10;
+}
+
+// A variable binding of a trap, as text.
+message TrapBinding {
+  // The object identifier in dotted numbers.
+  string oid = 1;
+  // The type of the value, such as `integer` or `octet-string`.
+  string type = 2;
+  string value = 3;
+}
+
+// The node's request to renew its certificate of the hub's CA over the hub link, once two thirds
+// of its validity have passed (SEC-enrollment-tokens-by-hub-command §9,
+// API-node-renews-over-hub-link). The node sends it only where the hub's welcome names its kind,
+// 15, and the hub answers it with `CertificateRenewed` only where the node's hello names it.
+message RenewCertificate {
+  // The request's id, which the answer carries.
+  uint64 id = 1;
+  // How long the node waits for the answer, in milliseconds from its arrival at the hub; the hub
+  // drops a request past it (API-hub-node-protocol §4).
+  uint32 deadline_ms = 2;
+  // A PKCS #10 request, as a PEM document, of a new P-256 key with the node UUID of the link.
+  string certificate_request = 3;
+}
+
+// The hub's answer to a renewal: the certificate its CA issued with the roles of the link's
+// certificate, or why it issued none.
+message CertificateRenewed {
+  // The id of the request it answers.
+  uint64 id = 1;
+  // The renewed certificate, a PEM document; empty where the hub refused.
+  string certificate = 2;
+  // Why the hub issued no certificate; empty where it issued one.
+  string refused = 3;
+  // Whether the hub refused for good: it renews no certificate of the link's certificate, and the
+  // node must enroll again with a new token.
+  bool enroll_again = 4;
+}

@@ -1,0 +1,165 @@
+# The rows the PHP node writes from the scenarios it runs only on request, as its entries in
+# `host.on-request.entries.json` show them, in the form of `src/translation.toml`. The PHP hub's
+# schema has none of these tables, so the translation of the adapter withholds these records; the
+# golden test holds the Rust records to the PHP node's rows through this file instead. Test data
+# only (ARC-php-schema-in-shared-crate §6).
+#
+# The record of storage holds no size, use, or allocation failures, which change on every poll;
+# they are measurements alone, so their columns stay null here.
+#
+# The PHP node keys network_cdp_config and network_cdp_cache by the positions of their key
+# properties; the keys below are the columns those positions stand for.
+#
+# Mirrors im-edge/snmp-feature@e264775: the tables, columns, and encodings of
+# the rows the PHP node wrote on the recorded walk
+
+[[tables]]
+record = "cdp_config"
+table = "network_cdp_config"
+key = ["device_uuid"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "cdp_global_run", field = "running" },
+  { column = "cdp_global_message_interval", field = "message_interval" },
+  { column = "cdp_global_hold_time", field = "hold_time" },
+  { column = "cdp_global_device_id", field = "device_id" },
+  { column = "cdp_global_last_change", field = "last_change", encoding = "decimal-text" },
+]
+
+[[tables]]
+record = "cdp_neighbour"
+table = "network_cdp_cache"
+key = ["device_uuid", "if_index", "cdp_cache_device_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "if_index", field = "if_index" },
+  { column = "cdp_cache_device_index", field = "device_index" },
+  { column = "cdp_cache_address_type", field = "address_type" },
+  { column = "cdp_cache_address", field = "address" },
+  { column = "cdp_cache_version", field = "version" },
+  { column = "cdp_cache_device_id", field = "device_id" },
+  { column = "cdp_cache_device_port", field = "device_port" },
+  { column = "cdp_cache_device_platform", field = "platform" },
+  { column = "cdp_cache_native_vlan", field = "native_vlan", encoding = "decimal-text" },
+  { column = "cdp_cache_duplex", field = "duplex", encoding = "position-text", labels = [
+    "unknown", "halfduplex", "fullduplex",
+  ] },
+]
+
+[[tables]]
+record = "logical_entity"
+table = "inventory_logical_entity"
+key = ["device_uuid", "logical_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "logical_index", field = "logical_index" },
+  { column = "description", field = "description" },
+  { column = "logical_type", field = "type" },
+  { column = "logical_community" },
+  { column = "logical_context_engine_id", field = "context_engine_id" },
+  { column = "logical_context_name", field = "context_name" },
+]
+
+[[tables]]
+record = "interface_stack"
+table = "network_interface_stack"
+key = ["device_uuid", "higher_if_index", "lower_if_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "higher_if_index", field = "higher_layer" },
+  { column = "lower_if_index", field = "lower_layer" },
+  { column = "if_stack_status", field = "status" },
+]
+
+[[tables]]
+record = "filesystem"
+table = "device_filesystem"
+key = ["device_uuid", "fs_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "fs_index", field = "filesystem_index" },
+  { column = "mount_point", field = "mount_point" },
+  { column = "fs_type", field = "type" },
+  { column = "fs_access", field = "access", encoding = "position", labels = [
+    "readWrite", "readOnly",
+  ] },
+  { column = "storage_index", field = "storage_index" },
+]
+
+[[tables]]
+record = "storage"
+table = "device_storage"
+key = ["device_uuid", "storage_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "storage_index", field = "storage_index" },
+  { column = "storage_type", field = "type" },
+  { column = "description", field = "description" },
+  { column = "storage_allocation_units", field = "allocation_units" },
+  { column = "storage_size" },
+  { column = "storage_used" },
+  { column = "storage_allocation_failures" },
+]
+
+[[tables]]
+record = "process"
+table = "device_process_list"
+key = ["device_uuid", "ps_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "ps_index", field = "process_index" },
+  { column = "name", field = "name" },
+  { column = "path", field = "path" },
+  { column = "parameters", field = "parameters" },
+  { column = "status", field = "status", encoding = "position", labels = [
+    "running", "runnable", "notRunnable", "invalid",
+  ] },
+  { column = "perf_cpu", field = "cpu_centiseconds" },
+  { column = "perf_mem", field = "memory_kbytes" },
+]
+
+[[tables]]
+record = "installed_software"
+table = "device_software_installed"
+key = ["device_uuid", "sw_index"]
+columns = [
+  { column = "device_uuid", from = "target" },
+  { column = "sw_index", field = "software_index" },
+  { column = "name", field = "name" },
+  { column = "software_type", field = "type", encoding = "position", labels = [
+    "unknown", "operatingSystem", "deviceDriver", "application",
+  ] },
+]
+
+[[tables]]
+record = "temperature_sensor"
+table = "snmp_lm_temp_sensor"
+key = ["system_uuid", "sensor_index"]
+columns = [
+  { column = "system_uuid", from = "target" },
+  { column = "sensor_index", field = "sensor_index" },
+  { column = "device", field = "device" },
+  { column = "value", field = "value", encoding = "decimal-text" },
+]
+
+[[tables]]
+record = "voltage_sensor"
+table = "snmp_lm_volt_sensor"
+key = ["system_uuid", "sensor_index"]
+columns = [
+  { column = "system_uuid", from = "target" },
+  { column = "sensor_index", field = "sensor_index" },
+  { column = "device", field = "device" },
+  { column = "value", field = "value", encoding = "decimal-text" },
+]
+
+[[tables]]
+record = "fan_sensor"
+table = "snmp_lm_fan_sensor"
+key = ["system_uuid", "sensor_index"]
+columns = [
+  { column = "system_uuid", from = "target" },
+  { column = "sensor_index", field = "sensor_index" },
+  { column = "device", field = "device" },
+  { column = "value", field = "value", encoding = "decimal-text" },
+]
