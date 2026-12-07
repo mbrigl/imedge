@@ -17,7 +17,7 @@ needed five rounds of review:
 - the edge-store refusal rested on a column no writer sets, and no test with a fake of the store
   could show it (reviews 3 and 4).
 
-The proposed [ARC-composition-roots-only-wire](../../adr/ARC-composition-roots-only-wire.md)
+The accepted [ARC-composition-roots-only-wire](../../adr/ARC-composition-roots-only-wire.md)
 decides that a composition root holds no use case and starts no process outside its tests. This
 ticket moves the comparison:
 
@@ -50,8 +50,7 @@ are the suite that pins it, and they pass unchanged.
 - Touches: `crates/imedge-hub/src/compare.rs`, `crates/imedge-hub/tests/compare.rs` (read; it must
   pass unchanged), `crates/imedge-app/src/` (a module of the comparison and its ports in
   `ports.rs`), `crates/imedge-adapter-rrd/src/`, `docs/ARCHITECTURE.md`
-- [ARC-composition-roots-only-wire](../../adr/ARC-composition-roots-only-wire.md), proposed: read
-  it whole.
+- [ARC-composition-roots-only-wire](../../adr/ARC-composition-roots-only-wire.md): read it whole.
 - `docs/CONVENTIONS.md`: "A fake keeps the rules the criterion rests on", "Absence is no answer".
 - The README's runbook *Shadow operation of the hub*.
 
@@ -61,7 +60,6 @@ are the suite that pins it, and they pass unchanged.
 
 ## Mode
 
-with the human: the ticket implements a proposed ADR, which the maintainer reviews before code is
-built on it (NUC-decisions-are-proposed-then-accepted §4). Once the maintainer has accepted the
-ADR in substance, the ticket may run unattended: the old suite decides it, a wrong result costs one
-revert, and the session hands off after two red runs of `scripts/check-all.sh` it cannot explain.
+unattended: the maintainer accepted the ADR it implements on 2026-12-07 (hub decisions, item 40).
+The old suite decides it, a wrong result costs one revert, and the session hands off after two red
+runs of `scripts/check-all.sh` it cannot explain.
