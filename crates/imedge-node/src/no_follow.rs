@@ -52,7 +52,8 @@ const DIRECTORY_MODE: Mode = Mode::from_bits_truncate(0o755);
 
 /// Opens the directories `names` from `/`, each by itself and none through a link, and returns
 /// the last. With `create`, it makes each one missing, of [`DIRECTORY_MODE`]; without, it
-/// returns `None` at the first one missing. It shows `visit` each directory it opened, `/` first, with its path.
+/// returns `None` at the first one missing. It shows `visit` each directory it opened, `/` first,
+/// with its path.
 pub(crate) fn walk_visiting(
     names: &[OsString],
     create: bool,

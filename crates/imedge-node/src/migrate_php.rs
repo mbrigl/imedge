@@ -24,7 +24,8 @@
 //!
 //! - it reads each file of the PHP node there, the configuration, the certificate, key, and CA,
 //!   and the Redis dumps, from `/` one directory at a time with `O_NOFOLLOW`, and refuses a link,
-//!   a `..`, a file that is no regular file, and a file with a second hard link (`crate::no_follow`);
+//!   a `..`, a file that is no regular file, and a file with a second hard link
+//!   (`crate::no_follow`);
 //! - it loads a copy of each Redis dump, which the service user wrote, into a `redis-server` that
 //!   runs as the service user, in a private directory given to that user;
 //! - it takes over only RRD files named as the layout names them, below the data directory;
@@ -195,10 +196,11 @@ pub fn configuration(home: &Path, options: &MigrateOptions) -> Result<Config, St
 /// then it copies the certificate, key, and CA into the paths of `[mesh]`, starts the state
 /// store's change stream above the higher of the two positions, which the stream records it lacks
 /// the entries up to, adopts the rows as unconfirmed records, and takes over the RRD files of each
-/// metric store, whose rrdcached runs as `service` where the migration runs as root. The node's first poll of a target then
-/// compares with what the hub holds: a row that changed becomes an update, and the rows that no
-/// scenario of the target yields once each polled it completely are deleted. A failure of the
-/// first phase leaves nothing behind; the caller writes the configuration file last.
+/// metric store, whose rrdcached runs as `service` where the migration runs as root. The node's
+/// first poll of a target then compares with what the hub holds: a row that changed becomes an
+/// update, and the rows that no scenario of the target yields once each polled it completely are
+/// deleted. A failure of the first phase leaves nothing behind; the caller writes the configuration
+/// file last.
 ///
 /// # Errors
 /// When a file to write exists already, `redis-server` is not found, the hub's position lies

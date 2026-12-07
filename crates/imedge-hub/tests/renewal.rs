@@ -78,7 +78,8 @@ fn recorded(hub: &Hub, node: Uuid) -> Option<String> {
 // certificate, and keeps it in the files of [hub-link]. It then ends its link once and links
 // again at once, long before its old certificate expires. Once the old certificate has expired
 // and the hub restarts, the node links again, which only the renewed certificate and key can.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link, SEC-mtls-node-identity-roles
+// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-mtls-node-identity-roles
 #[test]
 fn a_node_renews_over_its_hub_link_and_links_again_with_the_renewed_certificate() {
     let hub = Hub::new("renewal");
@@ -242,7 +243,8 @@ fn record(hub: &Hub, node: Uuid, issued: &Issued) {
 // a request whose UUID is not the UUID of the link and issues nothing; it issues a request of the
 // link's UUID with the roles of the link's certificate, whatever roles the request asks for; and
 // it renews one certificate per link.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link, SEC-mtls-node-identity-roles
+// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_hub_refuses_a_request_of_another_uuid_and_issues_the_links_roles_alone() {
     let hub = Hub::new("renewal-uuid");
@@ -307,7 +309,8 @@ async fn the_hub_refuses_a_request_of_another_uuid_and_issues_the_links_roles_al
 // the request never reaches the renewal; the use case's own check of the role is decided by its
 // test in imedge-app,
 // a_renewal_keeps_the_links_node_and_roles_and_refuses_another_node_or_no_peer.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link, SEC-mtls-node-identity-roles
+// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_hub_refuses_the_renewal_of_a_certificate_without_the_role_peer() {
     let hub = Hub::new("renewal-role");

@@ -134,11 +134,11 @@ impl<S: EventSink> EventSink for CountingSink<S> {
 /// Wires the adapters of the edge node: the service manager and the stop request of systemd, the
 /// metric stores of the configuration with the compat RPC on the local socket, the peer links of
 /// the section [mesh], over which the compat RPC calls other nodes, the state store, and the
-/// collectors of its scenarios and of the hub's SNMP targets, whose measurements go through the queue to the
-/// metric store, their inventory records to the state store, and the events to the journal; the
-/// metric stores report their RRD files to the state store. Runs the node until it is asked to
-/// stop. The configuration has passed `Config::load` from the file `path`, so its role is edge;
-/// the node reads the settings of its hubs from that file again on the call of the operator's
+/// collectors of its scenarios and of the hub's SNMP targets, whose measurements go through the
+/// queue to the metric store, their inventory records to the state store, and the events to the
+/// journal; the metric stores report their RRD files to the state store. Runs the node until it is
+/// asked to stop. The configuration has passed `Config::load` from the file `path`, so its role is
+/// edge; the node reads the settings of its hubs from that file again on the call of the operator's
 /// commands ([`HubFile`]).
 pub fn run(config: &Config, path: &Path) -> Result<(), NodeError> {
     // Before any thread starts: it takes LISTEN_FDS and LISTEN_PID from the environment.

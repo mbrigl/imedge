@@ -188,7 +188,8 @@ impl Inventory {
         self.lock().retain(|target, _| kept.contains(target));
     }
 
-    /// The UUID of a target: its own, or the UUIDv5 of its text in [`Identities::DERIVED_NAMESPACE`].
+    /// The UUID of a target: its own, or the UUIDv5 of its text in
+    /// [`Identities::DERIVED_NAMESPACE`].
     pub fn uuid(&self, target: &Target) -> Uuid {
         self.identities.uuid(target)
     }

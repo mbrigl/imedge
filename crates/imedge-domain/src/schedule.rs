@@ -96,7 +96,8 @@ impl Spread {
         let slots = Self::SLOTS as i128;
         let into = (now.as_nanos() as i128 - self.offset.as_nanos() as i128).rem_euclid(interval);
         let slot = into * slots / interval;
-        // The first nanosecond of the next slot: the least `n` with n * slots / interval = slot + 1.
+        // The first nanosecond of the next slot: the least `n` with
+        // n * slots / interval = slot + 1.
         let next = ((slot + 1) * interval + slots - 1) / slots;
         let next = now + Duration::from_nanos(u64::try_from(next - into).unwrap_or(u64::MAX));
         (usize::try_from(slot).unwrap_or(0), next)

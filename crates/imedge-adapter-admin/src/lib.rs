@@ -17,9 +17,9 @@
 //! - `backup` — the hub answers `ok <length>`, followed by the copy's `<length>` bytes; where it
 //!   keeps a token file, a line `file api-tokens <length>` and the file's bytes follow, which the
 //!   command keeps beside the copy, and so for `ca.fingerprint`, the record of the hub's CA,
-//!   never its key (SEC-hub-ca-one-online-key §14); where its store seals credentials, a line `key <key id>`
-//!   closes the answer, the id of the key the copy's credentials need, which the backup never
-//!   carries (SEC-hub-credential-key-in-file §12);
+//!   never its key (SEC-hub-ca-one-online-key §14); where its store seals credentials, a line
+//!   `key <key id>` closes the answer, the id of the key the copy's credentials need, which the
+//!   backup never carries (SEC-hub-credential-key-in-file §12);
 //! - `stream <node UUID>` — the hub answers `ok <position>` while the node's change stream
 //!   flows, and `ok <position> stopped <error>` once an error stopped it, the position that of
 //!   the last entry the hub wrote, `<milliseconds>-<sequence>`;

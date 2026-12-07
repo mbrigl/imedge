@@ -255,7 +255,8 @@ fn metric_store(dir: &std::path::Path) -> RrdMetricStores {
 // renders on the node; an admin token starts and stops discovery jobs, and a token reads a
 // finished one with its results; a token of the default tenant reaches none of it; and the node
 // shows its version, the fill of its buffer, and whether it is connected.
-// Verifies: API-hub-node-protocol, API-versioned-rest-management, DAT-metrics-local-sensor-value-travels, G-7
+// Verifies: API-hub-node-protocol, API-versioned-rest-management
+// Verifies: DAT-metrics-local-sensor-value-travels, G-7
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
     clippy::too_many_lines,

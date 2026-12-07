@@ -62,8 +62,8 @@ impl FromStr for StreamPosition {
     /// Reads `<ms>-<n>`, or `<ms>` alone as `<ms>-0`, each number a decimal of 64 bits, as Redis
     /// reads a stream ID.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        // `FromStr for StreamId` in crates/imedge-wire/src/stream_id.rs reads a number the same way:
-        // a change of the rule changes both copies.
+        // `FromStr for StreamId` in crates/imedge-wire/src/stream_id.rs reads a number the same
+        // way: a change of the rule changes both copies.
         let number = |part: &str| -> Result<u64, BadPosition> {
             let part = part.trim_start();
             if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {

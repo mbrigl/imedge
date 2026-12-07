@@ -5,10 +5,10 @@
 //!
 //! Five tables hold the records and the stream:
 //!
-//! - `records`: by target, record type, scenario's UUID, and key, the SHA-1 of the record's encoding and
-//!   the encoding. The scenario is part of the key, so that two scenarios that write records of
-//!   one type, such as the vendor variants of `bgp_peer`, keep a record each and never replace or
-//!   delete each other's;
+//! - `records`: by target, record type, scenario's UUID, and key, the SHA-1 of the record's
+//!   encoding and the encoding. The scenario is part of the key, so that two scenarios that write
+//!   records of one type, such as the vendor variants of `bgp_peer`, keep a record each and never
+//!   replace or delete each other's;
 //! - `stream`: by stream position, the change;
 //! - `meta`: the version of the format, the position every later entry must lie above, the
 //!   position each Rust hub acknowledged, and the horizon, at or below which the stream lacks

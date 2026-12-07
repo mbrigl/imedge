@@ -765,8 +765,8 @@ impl RrdStore {
 
     /// The values the file of `request` holds for its period: an `xport` of each data source by
     /// each function, in the rows [`SeriesRequest::rows_asked`] names, within the bounds of
-    /// [`SeriesRequest::bounded`]. The file must lie in the data directory, and each data source and
-    /// function must be a name rrdtool takes, so that the command holds nothing else.
+    /// [`SeriesRequest::bounded`]. The file must lie in the data directory, and each data source
+    /// and function must be a name rrdtool takes, so that the command holds nothing else.
     pub fn series(&self, request: &SeriesRequest) -> Result<Series, ManagementError> {
         request.bounded().map_err(ManagementError::Refused)?;
         let file = self.definable(&request.file, &request.data_sources)?;

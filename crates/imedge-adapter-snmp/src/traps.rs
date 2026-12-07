@@ -19,10 +19,10 @@
 //! arrive while it is built wait in the socket's buffer. The node is authoritative for an SNMPv3
 //! inform: its engine ID and boots live in `<state dir>/snmp-trap-engine`, and the boots grow with
 //! every start and every new build after a receiver was built, so that the engine's time never
-//! goes back within one boots value (RFC 3414 §2.2); a build that keeps failing raises them once. async-snmp counts the
-//! SNMPv3 messages it refuses before the policy, such as one whose digest the user's keys do not
-//! match; the receiver adds them to the intake's count of traps without the target's credential.
-//! No log line of the receiver names a community, a user, or a key (Q-4).
+//! goes back within one boots value (RFC 3414 §2.2); a build that keeps failing raises them once.
+//! async-snmp counts the SNMPv3 messages it refuses before the policy, such as one whose digest the
+//! user's keys do not match; the receiver adds them to the intake's count of traps without the
+//! target's credential. No log line of the receiver names a community, a user, or a key (Q-4).
 
 use std::collections::HashMap;
 use std::fs;

@@ -1,8 +1,9 @@
 //! The sweep of discovery: one SNMPv2c get of the objects of discovery to each address, sent from
 //! one UDP socket without waiting for answers, in bursts with a pause between them, as the PHP
 //! node's `ScanJob` sends; the socket hears every answer, which a thread of its own decodes and
-//! hands on when it answers a request of the sweep. A sweep runs on threads of its own, apart from the runtime of the polled targets, so
-//! that it crowds none of them out. It only reads (SEC-collectors-only-read).
+//! hands on when it answers a request of the sweep. A sweep runs on threads of its own, apart from
+//! the runtime of the polled targets, so that it crowds none of them out. It only reads
+//! (SEC-collectors-only-read).
 
 use imedge_app::clock::now_ms;
 use std::hash::{BuildHasher, RandomState};

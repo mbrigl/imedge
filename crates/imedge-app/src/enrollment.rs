@@ -898,7 +898,8 @@ mod tests {
     // last for the node is refused for good; where it is the one the latest replaced and the
     // request is of the latest one's key, as after a lost answer, the latest certificate comes
     // again, and the CA issues nothing.
-    // Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link, SEC-mtls-node-identity-roles
+    // Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+    // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn a_renewal_keeps_the_links_node_and_roles_and_refuses_another_node_or_no_peer() {
         let ca = Arc::new(Ca::default());

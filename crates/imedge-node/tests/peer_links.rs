@@ -902,7 +902,8 @@ async fn command_line(config: &std::path::Path, dir: &std::path::Path) -> [(bool
 // [mesh] connects out to its peer and is connected to on its listener, and answers calls on both
 // links. The node methods ticket adds the command line, which calls the node over its local
 // socket and another node through it.
-// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate, API-icinga-via-compat-adapter
+// Verifies: SEC-mtls-node-identity-roles, ARC-php-schema-in-shared-crate
+// Verifies: API-icinga-via-compat-adapter
 #[tokio::test]
 async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let dir = std::env::temp_dir().join(format!("imedge-run-mesh-{}", std::process::id()));
