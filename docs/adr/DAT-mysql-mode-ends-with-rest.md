@@ -94,6 +94,9 @@ ingest, or backup, until Icinga Web 2 uses REST.
       then runs in SQLite mode.
     - A release after the one that moves the module must drop the MySQL mode.
     - The plan of the module's move must name that release.
+    - Dropping the mode must keep the import from a PHP hub and `imedge-hub compare`, so that an
+      installation of the PHP hub can still move to the Rust hub (the maintainer's decision of
+      2026-12-07).
 
 **Out of scope:**
 
