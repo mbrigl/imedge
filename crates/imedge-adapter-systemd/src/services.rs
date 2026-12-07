@@ -269,14 +269,23 @@ mod tests {
     fn the_edge_program_writes_the_configuration_or_says_why_it_failed() {
         let dir = directory("edge");
         let program = dir.join("imedge");
-        std::fs::write(
-            &program,
-            "#!/bin/sh\nif [ \"$5\" = --env-file ]; then echo \"$@\"; else echo no >&2; exit 1; \
-             fi\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A child of its own writes the program: a file this process held open for writing
+        // could pass to a child another test forks meanwhile, and running it would then fail
+        // with ETXTBSY (Text file busy).
+        let wrote = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "printf '%s' \"$1\" > \"$2\" && chmod 0755 \"$2\"",
+                "sh",
+            ])
+            .arg(
+                "#!/bin/sh\nif [ \"$5\" = --env-file ]; then echo \"$@\"; else echo no >&2; \
+                 exit 1; fi\n",
+            )
+            .arg(&program)
+            .status()
+            .unwrap();
+        assert!(wrote.success());
         let edge = EdgeCommand {
             program: program.clone(),
         };
