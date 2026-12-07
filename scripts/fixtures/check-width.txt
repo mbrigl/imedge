@@ -47,6 +47,7 @@ fail | width/rust:wide @ crates/x/src/lib.rs:2 | an inner doc comment of 101 col
 fail | width/rust:wide @ crates/x/tests/t.rs:2 | an indented comment of 101 columns fails | crates/x/tests/t.rs fn f() {; crates/x/tests/t.rs     // A{words to 101}; crates/x/tests/t.rs }
 fail | width/rust:wide @ crates/x/src/lib.rs:1 | words separated by tabs can break and fail | crates/x/src/lib.rs //	A	{letters to 60}	{letters to 120}
 pass | - | a URL alone after a tab passes | crates/x/src/lib.rs //	https://example.com/{letters to 120}
+fail | width/rust:wide @ crates/x/src/lib.rs:1 | a comment indented by a tab counts the tab as a column | crates/x/src/lib.rs 	// A{words to 101}
 pass | - | an indented URL alone passes | crates/x/src/lib.rs         //   https://example.com/{letters to 120}
 pass | - | a line of Rust code of 120 columns is rustfmt's and passes | crates/x/src/lib.rs     let text = "a{words to 118}";
 pass | - | a trailing comment on a line of code is the code's and passes | crates/x/src/lib.rs     call(x) // A{words to 120}

@@ -83,15 +83,17 @@ while IFS= read -r rel; do
   [[ -n "$rel" && -f "$ROOT/$rel" ]] && files+=("$rel")
 done <<< "${listing:-}"
 
-# The lines the rule reads and that are longer than 100 bytes, as '<file>\t<line>\t<key>\t<text>';
-# a line of at most 100 bytes has at most 100 characters. awk reads bytes, the same on every awk.
+# The lines the rule reads and that are longer than 100 bytes, as '<file>^_<line>^_<key>^_<text>',
+# the fields separated by the unit separator (\x1f): a tab would be whitespace to read, which
+# strips it from the ends of the text, the tab of an indent included. A line of at most 100 bytes
+# has at most 100 characters. awk reads bytes, the same on every awk.
 read_lines() {
   LC_ALL=C awk '
     FNR == 1 {
       kind = FILENAME ~ /\.rs$/ ? "rust" : FILENAME ~ /\.py$/ ? "python" : "workflow"
       open = ""; doc = 0; code = 0; colon = 0
     }
-    function emit() { if (length($0) > 100) printf "%s\t%d\t%s\t%s\n", FILENAME, FNR, kind, $0 }
+    function emit() { if (length($0) > 100) printf "%s\037%d\037%s\037%s\n", FILENAME, FNR, kind, $0 }
     # scan(text) — the triple quotes of a line of Python code: sets open to the delimiter of a
     # string the line leaves open, or to "" where it closes each it opens.
     function scan(text,   d, a, b, j) {
@@ -169,7 +171,7 @@ body() {
 }
 
 if ((${#files[@]})); then
-  while IFS=$'\t' read -r rel ln key text; do
+  while IFS=$'\x1f' read -r rel ln key text; do
     columns "$text"
     ((COLUMNS_OF > 100)) || continue
     body "$key" "$text"
