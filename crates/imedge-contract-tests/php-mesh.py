@@ -28,9 +28,10 @@ The fixture of the peer link, which `cases/peer-link.json` expects:
 
 - the credential `public` (SNMP v2c, community `public`) with the UUID `CREDENTIAL`, and the
   credential `secure` (SNMPv3, authPriv) with the UUID `SECURE`;
-- the target `DEVICE` at 127.0.0.1:26301 (`--device-port`) with `public`, which snmpsim answers with the sample data
-  of `bench/sampledata.py`, and the target `SILENT` at 127.0.0.1:26399 (`--silent-port`) with `secure`, where
-  nothing answers and whose health the hub holds as `failing`.
+- the target `DEVICE` at 127.0.0.1:26301 (`--device-port`) with `public`, which snmpsim answers
+  with the sample data of `bench/sampledata.py`, and the target `SILENT` at 127.0.0.1:26399
+  (`--silent-port`) with `secure`, where nothing answers and whose health the hub holds as
+  `failing`.
 
 Both targets belong to the edge node in the central database. The snmp feature of the analysed
 commit refuses the column `snmp_credential.tenant_uuid` of migration 15, so the script drops that
@@ -42,10 +43,13 @@ may run at once; every port is an option, all on 127.0.0.1. Other device ports c
 addresses in a recording.
 """
 
-# Mirrors im-edge/node@65f829b: the peer link: TLS, the netstring framing, the JSON-RPC messages, and the control socket methods of the CA and the listener
-# Mirrors im-edge/snmp-feature@e264775: the metricStore setting and the credentials and targets of snmp.setCredentials and snmp.setKnownTargets
+# Mirrors im-edge/node@65f829b: the peer link: TLS, the netstring framing, the JSON-RPC messages,
+#   and the control socket methods of the CA and the listener
+# Mirrors im-edge/snmp-feature@e264775: the metricStore setting and the credentials and targets of
+#   snmp.setCredentials and snmp.setKnownTargets
 # Mirrors im-edge/metrics-feature@46e7280: metrics.createStore
-# Mirrors im-edge/inventory-feature@5701d2b: the dsn setting, the hub's calls over a peer link, and the rows of datanode, snmp_credential, snmp_agent, and snmp_target_health
+# Mirrors im-edge/inventory-feature@5701d2b: the dsn setting, the hub's calls over a peer link, and
+#   the rows of datanode, snmp_credential, snmp_agent, and snmp_target_health
 
 import argparse
 import json

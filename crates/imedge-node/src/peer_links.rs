@@ -235,10 +235,10 @@ impl Namespace for CompatNamespace {
 
 /// Serves the compat RPC over the peer links of `mesh`: each namespace that holds a method of the
 /// class [`Access::PeerRole`] or [`Access::OwnHubs`] under the peer role, as the PHP hub holds
-/// it, its methods of [`Access::OwnHubs`] to the mesh's own hubs alone, and the metric stores `stores` as
-/// nodes the mesh answers for, so that the hub routes their requests to this node. The mesh
-/// answers a request itself only where it is for the node or one of these stores, so the compat
-/// RPC passes nothing on for a peer.
+/// it, its methods of [`Access::OwnHubs`] to the mesh's own hubs alone, and the metric stores
+/// `stores` as nodes the mesh answers for, so that the hub routes their requests to this node. The
+/// mesh answers a request itself only where it is for the node or one of these stores, so the
+/// compat RPC passes nothing on for a peer.
 ///
 /// # Panics
 /// When a namespace other than the PHP-hub adapter's own `node` stood under one of these names

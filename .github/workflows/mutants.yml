@@ -137,7 +137,8 @@ jobs:
           run=$shards
           if [[ "$EVENT" == schedule ]] && (( run > 10 )); then
             run=10
-            echo "The schedule runs 10 of the $shards shards, about $(( count * 10 / shards )) of the $count mutants; start the rest by hand." \
+            echo "The schedule runs 10 of the $shards shards, about $(( count * 10 / shards )) of" \
+              "the $count mutants; start the rest by hand." \
               | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           matrix="[$(seq -s , 0 $((run - 1)))]"
@@ -266,7 +267,8 @@ jobs:
               { cat shards/*/"$outcome.txt" 2>/dev/null || true; } | sort > "report/$outcome.txt"
               echo "- $outcome: $(grep -c . "report/$outcome.txt")"
             done
-            echo "- shards reported: $(find shards -mindepth 1 -maxdepth 1 -type d | wc -l) of $RUN run, of $SHARDS"
+            echo "- shards reported: $(find shards -mindepth 1 -maxdepth 1 -type d | wc -l) of" \
+              "$RUN run, of $SHARDS"
             echo
             echo "### Missed"
             echo

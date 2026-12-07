@@ -77,8 +77,9 @@ pub const RESERVED_HANDLERS: usize = 8;
 /// The error code of a request the mesh does not pass on for want of room: every permit of
 /// [`PASSED_ON_AT_MOST`] is taken, the link it would leave on holds
 /// [`PASSED_ON_QUEUED_AT_MOST`] of passed-on messages, or its answer would take the link it goes
-/// back on beyond [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]. The peer may send it again later. Beside [`CALL_REFUSED`], it is
-/// the node's own code; the PHP nodes pass every request on without a bound.
+/// back on beyond [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]. The peer may send it again later. Beside
+/// [`CALL_REFUSED`], it is the node's own code; the PHP nodes pass every request on without a
+/// bound.
 pub const PASSING_ON_BUSY: i64 = -32005;
 
 /// How many requests the node passes on for its peers at once over all its links, each waiting

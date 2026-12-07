@@ -126,7 +126,8 @@ async fn within<T>(what: impl Future<Output = T>) -> T {
 
 // Criteria 1 to 3 of the mesh and PKI ticket, and 1 and 2 of the ticket of the peer link to the
 // PHP hub.
-// Verifies: API-mixed-operation-compatible, ARC-php-schema-in-shared-crate, SEC-mtls-node-identity-roles
+// Verifies: API-mixed-operation-compatible, ARC-php-schema-in-shared-crate
+// Verifies: SEC-mtls-node-identity-roles
 #[test]
 #[ignore = "needs the PHP nodes of php-mesh.py and its IMEDGE_MESH_* variables"]
 fn a_rust_node_joins_a_mesh_of_two_php_nodes() {

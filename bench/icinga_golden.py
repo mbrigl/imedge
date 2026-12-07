@@ -15,7 +15,8 @@ the data sources and RRAs of `rrdtool info`, and the rows of `rrdtool fetch` int
 spool receiver and compares (criterion 1 of the ticket).
 """
 
-# Mirrors im-edge/metrics-feature@46e7280: the store's receivers, the receiver PerfDataSpool and its spool directory, the hash ci, and the subject of a host in rrd_file.device_uuid
+# Mirrors im-edge/metrics-feature@46e7280: the store's receivers, the receiver PerfDataSpool and its
+#   spool directory, the hash ci, and the subject of a host in rrd_file.device_uuid
 
 import argparse
 import json

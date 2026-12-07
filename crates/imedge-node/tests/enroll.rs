@@ -251,7 +251,8 @@ fn mesh_files(dir: &Path) -> Vec<Vec<u8>> {
 // section [hub-link] with the hub's address and the UUID of the hub's certificate. Its key and
 // certificate of the PHP hub's CA and its [mesh] stay as they were. Neither its output nor a
 // file it wrote holds the token or its secret.
-// Verifies: SEC-enrollment-tokens-by-hub-command, SEC-hub-ca-one-online-key, SEC-mtls-node-identity-roles
+// Verifies: SEC-enrollment-tokens-by-hub-command, SEC-hub-ca-one-online-key
+// Verifies: SEC-mtls-node-identity-roles
 #[cfg(feature = "php-hub")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_edge_node_enrolls_and_keeps_its_certificate_of_the_php_hubs_ca() {

@@ -45,7 +45,9 @@
 #                                              linted too (no release build carries it), the
 #                                              hub, and the hub with its feature mysql, linted
 #                                              too; and the PKI adapter with the build variable
-#                                              IMEDGE_ROLES_OID_BASE set to another base
+#                                              IMEDGE_ROLES_OID_BASE set to another base. Each
+#                                              runs only the tests its features change, as
+#                                              role_tests says; step 7 runs every test
 #   9. cargo build --release for the musl targets of x86_64 and aarch64 of each binary of a
 #      release (RELEASE_BINARIES), and of the hub with its feature mysql, and ldd and readelf on
 #      each: no shared library, no program interpreter, and no method node.wait, which only
@@ -126,6 +128,19 @@ EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp
   imedge-adapter-store imedge-adapter-php-hub imedge-adapter-hub-link)
 HUB_ONLY_ADAPTERS=(imedge-adapter-sqlite imedge-adapter-admin imedge-adapter-node-link
   imedge-adapter-rest imedge-adapter-icinga imedge-adapter-clickhouse imedge-adapter-php-mysql)
+
+# The integration tests a build of a role runs besides its unit tests and the tests whose code
+# names the feature the build turns on or off (gated_tests), each list with its reason. Each name
+# is a test target; one that names none fails the step, since cargo refuses it.
+# - The edge without its feature php-hub: the tests that start the program over the hub link
+#   alone, which is what a build without the feature exists for.
+EDGE_LEAN_TESTS=(rust_hub_link renewal hub_link_certificates)
+# - The edge alone, with its default features: the trap path through async-snmp, which the edge
+#   alone builds without the feature agent the workspace unifies in.
+EDGE_ALONE_TESTS=(traps)
+# - The hub with its feature mysql: the hub as systemd runs it, started and stopped in the SQLite
+#   mode of the build with the feature (DAT-hub-optionally-on-php-mysql, Consequences).
+HUB_MYSQL_TESTS=(service)
 
 # The crates a hub built without its feature mysql must not hold (DAT-hub-optionally-on-php-mysql
 # §1, ARC-php-schema-in-shared-crate §8): the MySQL clients of crates.io, the MySQL adapter, and
@@ -343,26 +358,76 @@ lints() {
 # role_tests — each composition crate built and tested alone, with the features of its own build
 # rather than those the workspace unifies: the edge with the support of the PHP hub, as a node of
 # step 1 carries it, and without it, linted too, the edge with the feature bench, and the hub.
+# The step runs again only what its builds change; the step Tests runs every test once.
+# - A build that turns a feature on or off runs the unit tests, whose code names the features,
+#   the integration tests whose code names the feature (gated_tests), and those its list above
+#   names.
+# - A crate alone with its default features differs from the step Tests only by the features of
+#   its dependencies that the workspace unifies in. Such a difference shows as a test that no
+#   longer compiles, so every test target is built, and only the unit tests and the list above
+#   run.
+# A test without a gate whose result a feature changes through the code of src/ alone runs again
+# only where its list above names it.
 role_tests() {
+  local -a lean bench mysql
+  mapfile -t lean < <(gated_tests "$EDGE_CRATE" php-hub off "${EDGE_LEAN_TESTS[@]}")
+  mapfile -t bench < <(gated_tests "$EDGE_CRATE" bench on)
+  mapfile -t mysql < <(gated_tests "$HUB_CRATE" mysql on "${HUB_MYSQL_TESTS[@]}")
   echo "--- role edge"
-  cargo test -p "$EDGE_CRATE" --locked || return 1
+  role_test -p "$EDGE_CRATE" --no-run || return 1
+  role_test -p "$EDGE_CRATE" --lib --bins "${EDGE_ALONE_TESTS[@]/#/--test=}" || return 1
   echo "--- role edge without the feature php-hub"
-  cargo clippy -p imedge-node --locked --all-targets --no-default-features -- -D warnings \
+  cargo clippy -p "$EDGE_CRATE" --locked --all-targets --no-default-features -- -D warnings \
     || return 1
-  cargo test -p imedge-node --locked --no-default-features || return 1
+  role_test -p "$EDGE_CRATE" --no-default-features --lib --bins "${lean[@]}" || return 1
   echo "--- feature bench"
-  cargo clippy -p imedge-node --locked --all-targets --features bench -- -D warnings || return 1
-  cargo test -p imedge-node --locked --features bench || return 1
+  cargo clippy -p "$EDGE_CRATE" --locked --all-targets --features bench -- -D warnings \
+    || return 1
+  role_test -p "$EDGE_CRATE" --features=bench --lib --bins "${bench[@]}" || return 1
   echo "--- role hub"
-  cargo test -p "$HUB_CRATE" --locked || return 1
+  role_test -p "$HUB_CRATE" --no-run || return 1
+  role_test -p "$HUB_CRATE" --lib --bins || return 1
   echo "--- role hub with the feature mysql"
   cargo clippy -p "$HUB_CRATE" --locked --all-targets --features mysql -- -D warnings || return 1
-  cargo test -p "$HUB_CRATE" --locked --features mysql || return 1
+  role_test -p "$HUB_CRATE" --features=mysql --lib --bins "${mysql[@]}" || return 1
   echo "--- the roles extension under another base"
   # The build variable moves the OID of the roles extension; the PKI adapter's tests read it back
   # under that base. A target directory of its own keeps the default build's crates as they are.
   IMEDGE_ROLES_OID_BASE=1.2.3.4 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/roles-base" \
     cargo test -p imedge-adapter-pki --locked --features testing || return 1
+}
+
+# role_test <args...> — cargo test with the arguments, named first on a line that ends in
+# [build/roles:tests], so that a run shows what each build of a role runs.
+role_test() {
+  echo "check-build: cargo test $* [build/roles:tests]"
+  cargo test --locked "$@"
+}
+
+# gated_tests <crate> <feature> <on|off> [name...] — the integration tests of the crate whose code
+# names the feature, and then each name given, each once, as '--test=<name>'. A test is a file
+# crates/<crate>/tests/<name>.rs, as cargo finds it. Its code is its file and the directories of
+# the modules it declares on a line that starts with mod or pub mod; a module under #[path] is
+# not read. A file whose first line #![cfg(...)] is the feature or its negation alone, and which
+# the build thus leaves empty, is left out. A name in a comment or a string counts too: a test too
+# many runs, and none is missed.
+gated_tests() {
+  local crate="$1" feature="$2" state="$3" dir="crates/$1/tests" file module empty
+  local named="feature[[:space:]]*=[[:space:]]*\"$feature\""
+  local -a code names=()
+  shift 3
+  empty="#![cfg(feature = \"$feature\")]"
+  [[ "$state" == off ]] || empty="#![cfg(not(feature = \"$feature\"))]"
+  for file in "$dir"/*.rs; do
+    [[ -f "$file" ]] || continue
+    [[ "$(grep -m1 '^#!\[cfg(' "$file")" != "$empty" ]] || continue
+    code=("$file")
+    while IFS= read -r module; do
+      [[ ! -d "$dir/$module" ]] || code+=("$dir/$module")
+    done < <(sed -nE 's/^(pub(\([a-z]+\))? )?mod ([a-z0-9_]+);.*/\3/p' "$file")
+    grep -rqE "$named" "${code[@]}" && names+=("$(basename "$file" .rs)")
+  done
+  for name in "${names[@]}" "$@"; do echo "--test=$name"; done | awk '!seen[$0]++'
 }
 
 # release_digest — the digest of the files the static release step depends on, each path with

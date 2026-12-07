@@ -177,6 +177,8 @@ run "PHP hub schema" scripts/check-php-hub-schema.sh
 # Container, no host name, kernel, processor, or MAC address of the machine the check runs on.
 run "Host values self-test" scripts/test-check-host-values.sh
 run "Host values" scripts/check-host-values.sh
+run "Width self-test" scripts/test-check-width.sh
+run "Width" scripts/check-width.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh

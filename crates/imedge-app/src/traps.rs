@@ -892,9 +892,9 @@ mod tests {
         assert_eq!(intake.counts().full, 1);
     }
 
-    // The review of ticket 12 of the hub, nits 5 and 6: `take` says whether it queued the trap, which
-    // the receiver answers an inform by, and the traps a full queue refuses spend none of their
-    // target's burst.
+    // The review of ticket 12 of the hub, nits 5 and 6: `take` says whether it queued the trap,
+    // which the receiver answers an inform by, and the traps a full queue refuses spend none of
+    // their target's burst.
     // Verifies: G-10
     #[test]
     fn a_full_queue_takes_no_trap_and_spends_none_of_its_targets_burst() {

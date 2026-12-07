@@ -638,7 +638,8 @@ fn switch_changes(dir: &std::path::Path) -> Arc<ChangeStream> {
 // records. The PHP node answered node.streamDbChanges on its local socket too; the Rust node
 // answers it over the peer link alone, from the PHP-hub adapter, so each case is sent to the
 // edge node.
-// Verifies: API-mixed-operation-compatible, API-icinga-via-compat-adapter, ARC-php-schema-in-shared-crate
+// Verifies: API-mixed-operation-compatible, API-icinga-via-compat-adapter
+// Verifies: ARC-php-schema-in-shared-crate
 #[test]
 fn the_change_stream_answers_through_the_hub_as_the_contract_records() {
     let methods = [

@@ -27,8 +27,8 @@ REPO = os.path.dirname(HERE)
 
 
 def q1_parts():
-    """The decisive figures Q-1 lists after the last colon of its first sentence, and the informative ones it names in the
-    sentence "<figure> is reported as an informative figure"."""
+    """The decisive figures Q-1 lists after the last colon of its first sentence, and the
+    informative ones it names in the sentence "<figure> is reported as an informative figure"."""
     with open(os.path.join(REPO, "docs", "SPECIFICATION.md"), encoding="utf-8") as handle:
         text = handle.read()
     item = re.search(r"\*\*Q-1\*\*(.*?)(?=\n- \*\*Q-2\*\*)", text, re.S).group(1)

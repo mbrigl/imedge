@@ -16,10 +16,10 @@
 //! the message kind of the read in its hello, and answers a read as one of the change stream, with
 //! the traps after the position within the bounds of the read and [`ANSWER_AT_MOST`], or with the
 //! defined answer for a position at or below the traps it dropped by age or by the bound of all
-//! targets. It answers a read of a hub it does not follow with the defined refusal, [`NOT_FOLLOWED`],
-//! and keeps its traps. A read of the trap stream acknowledges nothing at the node: the trap stream
-//! drops a trap past its bounds whether a hub read it or not. The node holds one read of each
-//! stream at a time.
+//! targets. It answers a read of a hub it does not follow with the defined refusal,
+//! [`NOT_FOLLOWED`], and keeps its traps. A read of the trap stream acknowledges nothing at the
+//! node: the trap stream drops a trap past its bounds whether a hub read it or not. The node holds
+//! one read of each stream at a time.
 //!
 //! The node takes the hub's assignments (§8): it names their message kind in its hello, opens
 //! each sealed secret in memory with the sealing key of that hello, and applies the assignment at
@@ -446,8 +446,8 @@ where
 /// of a hub that keeps the rules. The reader waits for room in `first` only for a hub that
 /// breaks them: TCP holds such a hub back, and where it reads nothing while it sends, the two
 /// sides block each other once its frames fill the socket buffers, until a send times out (after
-/// the silence of the link, 45 seconds by default) and ends the link. The reader never waits for room in `calls`: an answer's own task waits, and a
-/// refusal is dropped.
+/// the silence of the link, 45 seconds by default) and ends the link. The reader never waits for
+/// room in `calls`: an answer's own task waits, and a refusal is dropped.
 struct Outbox {
     first: mpsc::Sender<Message>,
     calls: mpsc::Sender<Outgoing>,

@@ -47,8 +47,9 @@ impl MetricFileRecords {
 
     /// Reports files a store created or found, in one transaction for the definitions and one
     /// for each target and store: first the definitions of archives and data sources of all the
-    /// files, then the records of the files, those of one target and store together. A reader of the change stream thus finds every definition a
-    /// file names before the file. A record that the state store holds already writes nothing.
+    /// files, then the records of the files, those of one target and store together. A reader of
+    /// the change stream thus finds every definition a file names before the file. A record that
+    /// the state store holds already writes nothing.
     ///
     /// The definitions are shared: they belong to the node, under the owner
     /// [`metric_file::DEFINITIONS`] as target and producer, whatever the target and store of the
@@ -127,7 +128,8 @@ impl MetricFileRecords {
     }
 
     /// Reports that the store `store` deleted the file `uuid` of the target `device`: its record
-    /// goes, under the UUID it was reported under, while the archive set and the data source list stay for the files that share them.
+    /// goes, under the UUID it was reported under, while the archive set and the data source list
+    /// stay for the files that share them.
     ///
     /// # Errors
     /// When the state store failed.

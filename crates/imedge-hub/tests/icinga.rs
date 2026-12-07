@@ -222,7 +222,8 @@ async fn linked_peer(hub: &Hub) -> (tokio::task::JoinHandle<()>, Arc<Mutex<Vec<B
 // hub, the default tenant's token reads the second one's and none of the first one's, and once
 // the target is deleted the first one's stay tenant A's. No frame of the hub link holds a
 // measurement's value.
-// Verifies: DAT-metrics-local-sensor-value-travels, API-versioned-rest-management, ARC-roles-by-composition
+// Verifies: DAT-metrics-local-sensor-value-travels, API-versioned-rest-management
+// Verifies: ARC-roles-by-composition
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
     clippy::too_many_lines,

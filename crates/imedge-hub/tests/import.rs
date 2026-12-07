@@ -585,7 +585,8 @@ fn holds_a_secret(bytes: &[u8]) -> Option<&'static str> {
 // tenant A's objects to objects without a tenant per table, the target of tenant A that names a
 // credential of tenant B with its table, and the passphrase of more than 64 octets by its
 // credential, naming no secret. The source is unchanged.
-// Verifies: DAT-central-store-own-schema, API-versioned-rest-management, SEC-hub-credential-key-in-file
+// Verifies: DAT-central-store-own-schema, API-versioned-rest-management
+// Verifies: SEC-hub-credential-key-in-file
 #[test]
 fn the_command_imports_a_php_hubs_database_and_reports_what_it_keeps_otherwise() {
     let Some(db) = MariaDb::start("import-whole") else {

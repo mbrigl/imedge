@@ -1,8 +1,8 @@
 //! The export of the measurements to ClickHouse as the hub's program runs it (ticket 11 of the
 //! hub): the hub as a process with its Icinga ingest reading a spool, its own metric store on
 //! rrdcached and rrdtool, and a test double of the HTTP interface of ClickHouse on the loopback
-//! that records each insert. The double stands in for ClickHouse, which `tests/clickhouse_server.rs`
-//! runs as a program where it is installed.
+//! that records each insert. The double stands in for ClickHouse, which
+//! `tests/clickhouse_server.rs` runs as a program where it is installed.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;

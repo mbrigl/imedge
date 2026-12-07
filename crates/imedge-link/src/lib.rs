@@ -466,7 +466,8 @@ mod tests {
     // Each message kind declares its role: what sends a credential or changes a metric store or
     // the node's jobs requires the control role, every other kind the peer role, the renewal of a
     // node's certificate among them.
-    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles, SEC-enrollment-tokens-by-hub-command
+    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+    // Verifies: SEC-enrollment-tokens-by-hub-command
     #[test]
     fn each_message_kind_declares_the_role_it_requires() {
         use v1::call::Operation;

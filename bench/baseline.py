@@ -20,10 +20,15 @@ Container as processes (OPS-devcontainer-carries-arm64-musl-headers §4, §6):
 5. derives each figure of Q-1 with the resource that limited it (`bench/analysis.py`).
 """
 
-# Mirrors im-edge/node@65f829b: the home directory layout, IMEDGE_SOCKET, the worker binary path, and the node.* methods
-# Mirrors im-edge/snmp-feature@e264775: the snmp.* methods, the credential and target formats, the metricStore setting, the scheduled scenarios and their intervals, and the discovery seed format and pacing
-# Mirrors im-edge/metrics-feature@46e7280: metrics.createStore, the store named snmp, and the rrdcached socket of a store
-# Mirrors im-edge/inventory-feature@5701d2b: the dsn settings, the central schema and its migration record, and the entries of the db-stream ingest
+# Mirrors im-edge/node@65f829b: the home directory layout, IMEDGE_SOCKET, the worker binary path,
+#   and the node.* methods
+# Mirrors im-edge/snmp-feature@e264775: the snmp.* methods, the credential and target formats, the
+#   metricStore setting, the scheduled scenarios and their intervals, and the discovery seed format
+#   and pacing
+# Mirrors im-edge/metrics-feature@46e7280: metrics.createStore, the store named snmp, and the
+#   rrdcached socket of a store
+# Mirrors im-edge/inventory-feature@5701d2b: the dsn settings, the central schema and its migration
+#   record, and the entries of the db-stream ingest
 
 import argparse
 import bisect

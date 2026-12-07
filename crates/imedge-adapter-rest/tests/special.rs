@@ -232,7 +232,8 @@ fn graphs(target: Uuid) -> String {
 // Criterion 1 of ticket 09 of the hub, at the REST adapter: a token reads the measurements of a
 // target of its tenant; the hub calls the node that stores the file with the token as the
 // origin, and shows the node's values by time and column.
-// Verifies: API-versioned-rest-management, API-hub-node-protocol, DAT-metrics-local-sensor-value-travels
+// Verifies: API-versioned-rest-management, API-hub-node-protocol
+// Verifies: DAT-metrics-local-sensor-value-travels
 #[tokio::test]
 async fn a_token_reads_the_measurements_of_its_tenants_target_from_its_node() {
     let (world, recorded) = world();

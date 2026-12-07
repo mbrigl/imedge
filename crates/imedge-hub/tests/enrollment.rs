@@ -127,7 +127,8 @@ fn assert_no_token(log: &str, token: &Token) {
 // token's tenant; a repeat with the same key receives the same certificate; a second node with
 // the used token is refused; the enrolled node's hub link comes up with the new certificate; the
 // log of the hub names the token's id, the node, and the outcome, and holds no token.
-// Verifies: SEC-enrollment-tokens-by-hub-command, SEC-mtls-node-identity-roles, SEC-hub-ca-one-online-key
+// Verifies: SEC-enrollment-tokens-by-hub-command, SEC-mtls-node-identity-roles
+// Verifies: SEC-hub-ca-one-online-key
 #[tokio::test]
 async fn a_token_enrolls_a_new_node_once_whose_hub_link_then_comes_up() {
     let hub = Hub::new("enrolls");
@@ -558,8 +559,8 @@ fn edge_config(dir: &std::path::Path, node: Uuid, name: &str) -> std::path::Path
     config
 }
 
-/// Runs `imedge enroll` of `config` at the hub's `address` with its files in `pki` and `token` on its standard
-/// input; whether it succeeded, and what it printed.
+/// Runs `imedge enroll` of `config` at the hub's `address` with its files in `pki` and `token` on
+/// its standard input; whether it succeeded, and what it printed.
 fn enroll_program(
     address: &str,
     config: &std::path::Path,

@@ -54,7 +54,9 @@ permissions:
 # commit there keeps a result of its own, and the event name keeps a scheduled run out of the group
 # of the pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{
+    github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -98,6 +100,10 @@ jobs:
         run: bash scripts/test-check-host-values.sh
       - name: Check that the tracked test data holds no value of the host
         run: bash scripts/check-host-values.sh
+      - name: Self-test the check of the width of comments and workflows
+        run: bash scripts/test-check-width.sh
+      - name: Check that the comments of the code and the workflows end by column 100
+        run: bash scripts/check-width.sh
 
   traceability:
     runs-on: ubuntu-latest
@@ -242,7 +248,8 @@ jobs:
         run: |
           sudo dpkg --add-architecture arm64
           sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -q '^Architectures:' "$sources" || sudo sed -i '/^Types: deb$/a Architectures: amd64' "$sources"
+          grep -q '^Architectures:' "$sources" \
+            || sudo sed -i '/^Types: deb$/a Architectures: amd64' "$sources"
           . /etc/os-release
           printf '%s\n' 'Types: deb' 'URIs: http://ports.ubuntu.com/ubuntu-ports' \
             "Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security" \
@@ -252,8 +259,13 @@ jobs:
       # The runner image may carry a newer binutils, gcc, or snmp than its archive serves, and the
       # cross toolchain musl-dev:arm64 pulls in needs the archive's version: apt then downgrades
       # them, which the ephemeral runner allows. The list of what moved stays in the log.
-      - name: Install rrdtool, rrdcached, redis-server, snmp, mariadb-server, clang, musl-tools, musl-dev:arm64, and pipx
-        run: sudo apt-get update -q && sudo apt-get install -y -q --allow-downgrades --no-install-recommends rrdtool rrdcached redis-server snmp mariadb-server clang musl-tools musl-dev:arm64 pipx
+      - name: >-
+          Install rrdtool, rrdcached, redis-server, snmp, mariadb-server, clang, musl-tools,
+          musl-dev:arm64, and pipx
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -y -q --allow-downgrades
+          --no-install-recommends rrdtool rrdcached redis-server snmp mariadb-server clang
+          musl-tools musl-dev:arm64 pipx
       - name: Install snmpsim with the package cryptography
         run: |
           # The hosted image ships pipx with its bin directory on PATH; the apt package and the
@@ -266,7 +278,8 @@ jobs:
           export PATH="$PATH:$HOME/.local/bin"
           responder="$(readlink -f "$(command -v snmpsim-command-responder)")"
           head -n 2 "$responder"
-          "$(dirname "$responder")/python" -I -c 'import cryptography; print(cryptography.__version__)'
+          "$(dirname "$responder")/python" -I \
+            -c 'import cryptography; print(cryptography.__version__)'
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
@@ -296,7 +309,9 @@ jobs:
       # it in a target directory of its own. It goes beside the other binaries, over the hub built
       # without the feature, so that the artifact keeps one flat directory.
       - name: Put the hub built with its feature mysql beside the release binaries
-        run: cp target/mysql/x86_64-unknown-linux-musl/release/imedge-hub target/x86_64-unknown-linux-musl/release/imedge-hub
+        run: >-
+          cp target/mysql/x86_64-unknown-linux-musl/release/imedge-hub
+          target/x86_64-unknown-linux-musl/release/imedge-hub
       # The install job installs the x86_64 release binaries built here, built once.
       - name: Keep the x86_64 release binaries for the install job
         uses: actions/upload-artifact@v7

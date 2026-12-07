@@ -194,7 +194,8 @@ fn rows_of_a_poll(
 }
 
 // Ticket 37, criteria 1 and 2.
-// Verifies: ARC-php-schema-in-shared-crate, OPS-edges-switch-one-by-one, DAT-embedded-store-replaces-redis
+// Verifies: ARC-php-schema-in-shared-crate, OPS-edges-switch-one-by-one
+// Verifies: DAT-embedded-store-replaces-redis
 #[test]
 fn a_switched_node_brings_the_hub_to_the_device_and_a_silent_target_keeps_its_rows() {
     let translation = Translation::php_hub();

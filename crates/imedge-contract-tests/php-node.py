@@ -32,7 +32,8 @@ and its working directory differ from those of the baseline benchmark, so both m
 # Mirrors im-edge/node@65f829b: the home directory layout and the control socket
 # Mirrors im-edge/snmp-feature@e264775: the metricStore setting and the community of a credential
 # Mirrors im-edge/metrics-feature@46e7280: metrics.createStore and the data directory of a store
-# Mirrors im-edge/inventory-feature@5701d2b: the dsn setting and the rows of snmp_credential and snmp_agent
+# Mirrors im-edge/inventory-feature@5701d2b: the dsn setting and the rows of snmp_credential and
+#   snmp_agent
 
 import argparse
 import glob
