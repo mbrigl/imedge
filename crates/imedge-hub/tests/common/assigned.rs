@@ -22,6 +22,22 @@ type Raw = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
 /// A node of the test that links to `hub` as `node` and says that it takes assignments, with a
 /// sealing key of its own; the link once the hub welcomed it.
 pub async fn raw(hub: &Hub, node: Uuid, name: &str) -> (Node, SealingKey) {
+    let (link, answer, sealing) = hello(hub, node, name).await;
+    assert!(matches!(answer, Some(Message::Welcome(_))), "{answer:?}");
+    (Node { link, read: None }, sealing)
+}
+
+/// Why `hub` refuses the hello of `node`, linking as [`raw`] does.
+pub async fn refused(hub: &Hub, node: Uuid, name: &str) -> String {
+    match hello(hub, node, name).await {
+        (_, Some(Message::Refusal(refusal)), _) => refusal.reason,
+        (_, answer, _) => panic!("the hub answered the hello with {answer:?}"),
+    }
+}
+
+/// The link of a node of the test that sent `hub` its hello as `node`, the hub's answer, and the
+/// node's sealing key.
+async fn hello(hub: &Hub, node: Uuid, name: &str) -> (Raw, Option<Message>, SealingKey) {
     let mut client = (*tls(&peer(&hub.ca, node), &[&hub.ca]).client).clone();
     client.alpn_protocols = vec![ALPN.to_vec()];
     let tcp = TcpStream::connect(&hub.address).await.unwrap();
@@ -42,11 +58,7 @@ pub async fn raw(hub: &Hub, node: Uuid, name: &str) -> (Node, SealingKey) {
     .await
     .unwrap();
     let payload = within(link.next()).await.unwrap().unwrap();
-    assert!(matches!(
-        decode(&payload).unwrap(),
-        Some(Message::Welcome(_))
-    ));
-    (Node { link, read: None }, sealing)
+    (link, decode(&payload).unwrap(), sealing)
 }
 
 /// A node of the test on its link: the read of its change stream the hub holds, if one came.
@@ -66,6 +78,11 @@ impl Node {
                 _ => {}
             }
         }
+    }
+
+    /// Waits until the hub closes the link, past every frame before it.
+    pub async fn closed(&mut self) {
+        while let Some(Ok(_)) = within(self.link.next()).await {}
     }
 
     /// Sends the acknowledgement of the generation `generation` as applied, and no more.

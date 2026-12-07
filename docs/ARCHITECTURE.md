@@ -815,7 +815,10 @@ golden path and the test pattern an agent copies from are named here.
   The links read assignments at most `ASSIGNMENT_READS_AT_ONCE` (2) at once. It logs each object
   withheld with its UUID and reason, why it cannot make the assignment and that it can again, each
   once per change, and each acknowledgement. The assignment names the
-  node's tenant. `Links` (`calls.rs`) holds the links that are up by node and implements
+  node's tenant. Where the central inventory no longer knows the node, as where a row of
+  `datanode` is deleted while the node is linked, the link ends, and `hub_link::Dropped` refuses
+  the node's next hellos as unknown until the inventory knows it again, for as long as the hub
+  runs. `Links` (`calls.rs`) holds the links that are up by node and implements
   `NodeCalls`: a call goes to its node's link, which sends it with its origin and what is left of
   its deadline of 30 seconds (`CALL_DEADLINE`), counted from the caller's question, and drops a
   call that waited in the queue past it. A call counts until the link drops it, at most 64 per

@@ -319,6 +319,7 @@ PHP hub starts on the same database and keeps every row the Rust hub wrote.
 | The hub refuses the local socket | Its mode lets every user open it, `imedge` owns it or is in its group, or its directory lets `imedge` replace it. Check `imedge-hub.socket` and `/etc/tmpfiles.d/imedge.conf` as the switch wrote them, and `systemd-tmpfiles --create /etc/tmpfiles.d/imedge.conf` |
 | Icinga Web 2 cannot reach `/run/imedge/node.sock` | The web server's user is not in `imedge-web`, or the web server was not restarted since `install.sh --web-user` |
 | A target saved in Icinga Web 2 reaches its node late | The hub compares assignments every `compare_interval` seconds |
+| The hub refuses an edge node's link as unknown | Its row was deleted from `datanode` while it was linked, so the hub closed its link at its next comparison. The node links again once its row is back, or after a restart of the hub, which registers it as new |
 | `imedge-hub stream <node>` shows an error | The hub stopped writing that node's stream; fix the cause the error names, then `imedge-hub stream <node> --clear`, and the hub reads on within 12 seconds |
 | The hub stopped by itself, naming the lock | It lost the single instance lock to another hub on the database. Find the other hub before starting again |
 | An edge node logs that it must enroll again | Its certificate expired while unlinked, or the hub refuses it for good: issue a token with `--node`, run `imedge enroll`, restart the node |

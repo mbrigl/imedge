@@ -72,7 +72,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use imedge_app::calls::{Answer, CallError};
 use imedge_app::distribution::{Assignment, Distribution, Withheld};
 use imedge_app::enrollment::{Renewal, Renewed, Unrenewed};
-use imedge_app::hub_link::{NodeHello, Registration, register};
+use imedge_app::hub_link::{Dropped, NodeHello, Registration};
 use imedge_app::ingest::Ingest;
 pub use imedge_app::ingest::STOPPED_LOOK_EVERY;
 use imedge_app::peer::{PeerIdentity, Role, Roles, VerifiedPeers};
@@ -268,6 +268,7 @@ pub async fn serve(
         changed.send_modify(|n| *n = n.wrapping_add(1));
     }));
     let reads = Arc::new(Semaphore::new(ASSIGNMENT_READS_AT_ONCE));
+    let dropped = Arc::new(Dropped::default());
     let mut tls = (*settings.server).clone();
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let tls = Arc::new(tls);
@@ -320,13 +321,15 @@ pub async fn serve(
             distribution: distribution.clone(),
             changes: seen,
             reads: reads.clone(),
+            dropped: dropped.clone(),
         };
         let traps = traps.clone();
         let links = links.clone();
+        let dropped = dropped.clone();
         tokio::spawn(async move {
             let opened = timeout(HANDSHAKE_TIMEOUT, async {
                 match chosen(tcp, enrollments.as_ref()).await? {
-                    Chosen::Link(start) => open(start, tls, &settings, inventory)
+                    Chosen::Link(start) => open(start, tls, &settings, (inventory, &dropped))
                         .await
                         .map(Opening::Link),
                     Chosen::Enroll(start) => Ok(Opening::Enroll(start)),
@@ -411,6 +414,8 @@ struct Configuration {
     changes: watch::Receiver<u64>,
     /// The reads of the assignments of every link, at most [`ASSIGNMENT_READS_AT_ONCE`] at once.
     reads: Arc<Semaphore>,
+    /// The nodes the links ended because the central inventory no longer knew them.
+    dropped: Arc<Dropped>,
 }
 
 /// The most reads of an assignment from the configuration source that the links of the hub run at
@@ -561,7 +566,7 @@ async fn open(
     start: StartHandshake<TcpStream>,
     tls: Arc<ServerConfig>,
     settings: &NodeLinkSettings,
-    inventory: Arc<dyn InventoryRepository>,
+    (inventory, dropped): (Arc<dyn InventoryRepository>, &Arc<Dropped>),
 ) -> Result<Opened, Refused> {
     let stream = start.into_stream(tls).await.map_err(Refused::Tls)?;
     let connection = stream.get_ref().1;
@@ -591,7 +596,7 @@ async fn open(
     };
     let (sealing, kinds) = (hello.sealing_key.clone(), hello.kinds.clone());
     let program = hello.program_version.clone();
-    match accept_hello(&peer.identity, hello, inventory).await {
+    match accept_hello(&peer.identity, hello, (inventory, dropped.clone())).await {
         Ok((version, node)) => {
             // The hub names the kinds it takes beyond the first release
             // (API-hub-node-protocol §5).
@@ -625,11 +630,11 @@ async fn open(
 }
 
 /// The version and the node of a hello the hub accepts, once it registered the node; or why it
-/// refuses the hello.
+/// refuses the hello, a node of `dropped` that the central inventory does not know among it.
 async fn accept_hello(
     peer: &PeerIdentity,
     hello: imedge_link::v1::Hello,
-    inventory: Arc<dyn InventoryRepository>,
+    (inventory, dropped): (Arc<dyn InventoryRepository>, Arc<Dropped>),
 ) -> Result<(u32, NodeIdentity), String> {
     // The roles of the certificate hold for the whole link. Every kind the hub accepts from a
     // node requires the role a hello requires, peer, so this check covers each message after it.
@@ -661,7 +666,10 @@ async fn accept_hello(
     // The repository blocks, so the registration runs beside the tasks of the links.
     let certified = peer.node;
     let (registered, hello) = tokio::task::spawn_blocking(move || {
-        (register(inventory.as_ref(), certified, &hello), hello)
+        (
+            dropped.register(inventory.as_ref(), certified, &hello),
+            hello,
+        )
     })
     .await
     .map_err(|e| format!("the registration failed: {e}"))?;
@@ -687,6 +695,8 @@ enum Ended {
     Broken(io::Error),
     Unexpected(String),
     NoAnswer(Duration),
+    /// The central inventory no longer knows the node, as where its record was deleted.
+    Unknown,
 }
 
 impl std::fmt::Display for Ended {
@@ -701,6 +711,11 @@ impl std::fmt::Display for Ended {
                 "the node answered no read of its change stream within {} seconds",
                 after.as_secs()
             ),
+            Ended::Unknown => write!(
+                f,
+                "the central inventory no longer knows the node, so the hub closed the link and \
+                 refuses the node's links as unknown"
+            ),
         }
     }
 }
@@ -708,9 +723,19 @@ impl std::fmt::Display for Ended {
 /// What the link waits for, beside the node's frames: the position to ask the node's stream from.
 type Next = std::pin::Pin<Box<dyn Future<Output = StreamPosition> + Send>>;
 
-/// The assignment the link waits for from the distribution, sealed as its frame; none where it is
-/// the one sent last or the hub cannot make it, which the future has logged.
-type Assigning = std::pin::Pin<Box<dyn Future<Output = Option<(Assignment, Message)>> + Send>>;
+/// The assignment the link waits for from the distribution.
+type Assigning = std::pin::Pin<Box<dyn Future<Output = Made> + Send>>;
+
+/// What the link does with the assignment it made.
+enum Made {
+    /// It sends the assignment, sealed as its frame.
+    Send(Box<(Assignment, Message)>),
+    /// It sends nothing: the assignment is the one sent last, or the hub cannot make it or seal
+    /// it, which the future has logged.
+    Nothing,
+    /// It ends: the central inventory no longer knows the node.
+    Unknown,
+}
 
 /// Holds the link of `node` up and reads its change stream: sends a ping after
 /// `liveness.ping_after` without a frame sent, and ends the link after `liveness.silence_at_most`
@@ -936,12 +961,22 @@ async fn following(
             },
             made = async { assigning.as_mut().expect("guarded").await }, if assigning.is_some() => {
                 assigning = None;
-                if let Some((assignment, message)) = made {
-                    sent = send_within(&mut framed, liveness, message).await?;
-                    let sent_generation = generation.wrapping_add(1);
-                    pace.sent(sent_generation);
-                    generation = sent_generation.max(imedge_app::clock::now_ms());
-                    sent_last = Some(assignment);
+                match made {
+                    Made::Send(made) => {
+                        let (assignment, message) = *made;
+                        sent = send_within(&mut framed, liveness, message).await?;
+                        let sent_generation = generation.wrapping_add(1);
+                        pace.sent(sent_generation);
+                        generation = sent_generation.max(imedge_app::clock::now_ms());
+                        sent_last = Some(assignment);
+                    }
+                    Made::Nothing => {}
+                    Made::Unknown => {
+                        // Dropped while the link is still open, so that no hello of the node
+                        // registers it again between the end of the link and its mark.
+                        configuration.dropped.dropped(node.uuid);
+                        return Err(Ended::Unknown);
+                    }
                 }
             },
             done = async { renewal.running.as_mut().expect("guarded").await },
@@ -1228,8 +1263,9 @@ fn log_taken(node: &NodeIdentity, taken: &imedge_link::v1::AssignmentTaken) {
 
 /// The assignment of `node` from `distribution`, read while a permit of `reads` is held, with the
 /// generation `generation` and each secret sealed to the public half `public` of the sealing key
-/// of its hello, as the frame that carries it; none where it hands the node what `last`, the one
-/// the link sent last, handed it, health apart, or the hub cannot make it. Each object withheld
+/// of its hello, as the frame that carries it; nothing where it hands the node what `last`, the
+/// one the link sent last, handed it, health apart, or the hub cannot make it; and the end of the
+/// link where the central inventory no longer knows the node. Each object withheld
 /// for its tenant is logged with its UUID and the reason, where the withheld objects differ from
 /// those `told` holds, the ones the link logged last; so is why the hub cannot make the
 /// assignment, where it differs from the reason logged last, and that it can again: every write
@@ -1242,7 +1278,7 @@ async fn assignment(
     last: Option<Assignment>,
     told: Arc<Mutex<Told>>,
     generation: u64,
-) -> Option<(Assignment, Message)> {
+) -> Made {
     let uuid = node.uuid;
     let made = match reads.acquire_owned().await {
         Ok(permit) => tokio::task::spawn_blocking(move || {
@@ -1255,12 +1291,8 @@ async fn assignment(
         Err(e) => Err(io::Error::other(e.to_string())),
     };
     let trouble = match &made {
+        Ok(None) => return Made::Unknown,
         Ok(Some(_)) => None,
-        Ok(None) => Some(format!(
-            "<4>imedge-hub: the central inventory does not know the node {} ({}); it gets no \
-             assignment",
-            node.name, node.uuid
-        )),
         Err(e) => Some(format!(
             "<3>imedge-hub: the assignment of the node {} ({}): {e}",
             node.name, node.uuid
@@ -1274,7 +1306,7 @@ async fn assignment(
         eprintln!("{line}");
     }
     let Ok(Some((assignment, withheld))) = made else {
-        return None;
+        return Made::Nothing;
     };
     for w in &untold(&told, withheld) {
         eprintln!(
@@ -1283,7 +1315,7 @@ async fn assignment(
         );
     }
     if last.is_some_and(|last| last.same_but_health(&assignment)) {
-        return None;
+        return Made::Nothing;
     }
     match sealed(&assignment, uuid, &public, generation) {
         Ok(message) => {
@@ -1295,14 +1327,14 @@ async fn assignment(
                 assignment.targets.len(),
                 assignment.credentials.len()
             );
-            Some((assignment, message))
+            Made::Send(Box::new((assignment, message)))
         }
         Err(e) => {
             eprintln!(
                 "<3>imedge-hub: cannot seal the assignment of the node {} ({}): {e}",
                 node.name, node.uuid
             );
-            None
+            Made::Nothing
         }
     }
 }
@@ -1317,8 +1349,8 @@ struct Told {
 
 /// The line to log of `trouble`, why the hub cannot make the assignment now, none where it can:
 /// the line itself where it differs from the one `told` holds, `again` where the hub could not
-/// make it before, and none where nothing changed, so that a failing store or a node the store
-/// does not know is logged once, not on every comparison.
+/// make it before, and none where nothing changed, so that a failing store is logged once, not on
+/// every comparison.
 fn troubled(told: &Mutex<Told>, trouble: Option<String>, again: String) -> Option<String> {
     let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
     if told.trouble == trouble {
@@ -1939,8 +1971,8 @@ mod tests {
     }
 
     // The review of ticket 18 of the hub: why the hub cannot make a node's assignment, such as a
-    // store that fails or does not know the node, is logged when it changes, not on every
-    // comparison, and once that the hub can make it again.
+    // store that fails, is logged when it changes, not on every comparison, and once that the hub
+    // can make it again. A node the store does not know ends its link instead (decision 57).
     // Verifies: API-hub-node-protocol
     #[test]
     fn a_trouble_of_the_assignment_is_logged_once_per_change() {
@@ -1950,8 +1982,8 @@ mod tests {
         let down = || Some("the store is down".to_owned());
         assert_eq!(troubled(&told, down(), again()), down());
         assert_eq!(troubled(&told, down(), again()), None);
-        let unknown = || Some("the store does not know the node".to_owned());
-        assert_eq!(troubled(&told, unknown(), again()), unknown());
+        let refused = || Some("the store refused the read".to_owned());
+        assert_eq!(troubled(&told, refused(), again()), refused());
         assert!(troubled(&told, None, again()).unwrap().contains("again"));
         assert_eq!(troubled(&told, None, again()), None);
     }

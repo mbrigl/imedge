@@ -2,7 +2,9 @@
 //! edge node says who it is in its hello, and the hub registers it in its central inventory by
 //! UUID and name, by the rules the PHP hub registers its nodes by.
 
+use std::collections::HashSet;
 use std::io;
+use std::sync::{Mutex, PoisonError};
 
 use imedge_domain::NodeIdentity;
 use uuid::Uuid;
@@ -50,6 +52,10 @@ pub enum RegistrationRefused {
         name: String,
         holder: Uuid,
     },
+    #[error(
+        "the node {node} is unknown: its record left the central inventory while it was linked"
+    )]
+    Unknown { node: Uuid },
     #[error("the central inventory cannot register the node {node}: {source}")]
     Store {
         node: Uuid,
@@ -100,6 +106,49 @@ pub fn register(
             node: node.uuid,
             source,
         }),
+    }
+}
+
+/// The nodes whose hub link the hub closed because the central inventory no longer knew them, as
+/// where a row of the PHP hub's table `datanode` is deleted while the node is linked (the
+/// maintainer's decision of 2026-12-07, taken for MySQL mode; it acts in both modes). The hub
+/// keeps them for as long as it runs.
+#[derive(Debug, Default)]
+pub struct Dropped(Mutex<HashSet<Uuid>>);
+
+impl Dropped {
+    /// The hub closed the link of `node`, since the central inventory no longer knows it.
+    pub fn dropped(&self, node: Uuid) {
+        self.nodes().insert(node);
+    }
+
+    /// Registers the node of `hello` as [`register`] does, unless the hub dropped it: such a node
+    /// is refused as unknown while the central inventory does not know it, and registered as
+    /// [`register`] does once the inventory knows it again.
+    ///
+    /// # Errors
+    /// When the hub registers nothing for the hello, saying why.
+    pub fn register(
+        &self,
+        inventory: &dyn InventoryRepository,
+        certified: Uuid,
+        hello: &NodeHello,
+    ) -> Result<Registration, RegistrationRefused> {
+        let node = hello.node.uuid;
+        if node == certified && self.nodes().contains(&node) {
+            match inventory.node_tenant(node) {
+                Ok(None) => return Err(RegistrationRefused::Unknown { node }),
+                Ok(Some(_)) => {
+                    self.nodes().remove(&node);
+                }
+                Err(source) => return Err(RegistrationRefused::Store { node, source }),
+            }
+        }
+        register(inventory, certified, hello)
+    }
+
+    fn nodes(&self) -> std::sync::MutexGuard<'_, HashSet<Uuid>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -163,6 +212,11 @@ mod tests {
             }
             nodes.push(node.clone());
             Ok(NodeRegistered::New)
+        }
+
+        fn node_tenant(&self, node: Uuid) -> io::Result<Option<Option<Uuid>>> {
+            let nodes = self.0.lock().unwrap();
+            Ok(nodes.iter().any(|n| n.uuid == node).then_some(None))
         }
     }
 
@@ -241,5 +295,36 @@ mod tests {
             "{message}"
         );
         assert_eq!(nodes.nodes().unwrap().len(), 1);
+    }
+
+    // The maintainer's decision of 2026-12-07 on MySQL mode: a node whose link the hub closed,
+    // since its record left the central inventory, is refused as unknown; a node never dropped
+    // registers as before, and a dropped one registers again once the inventory knows it again.
+    // Verifies: API-hub-link-drops-deleted-nodes, DAT-hub-optionally-on-php-mysql
+    #[test]
+    fn a_dropped_node_is_refused_as_unknown_until_the_inventory_knows_it_again() {
+        let (nodes, dropped) = (Nodes::default(), Dropped::default());
+        dropped.dropped(EDGE);
+        let refused = dropped
+            .register(&nodes, EDGE, &hello(EDGE, "edge-01"))
+            .unwrap_err();
+        assert!(
+            matches!(refused, RegistrationRefused::Unknown { node } if node == EDGE),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("unknown"), "{refused}");
+        assert!(nodes.nodes().unwrap().is_empty());
+        let other = dropped.register(&nodes, OTHER, &hello(OTHER, "edge-02"));
+        assert_eq!(other.unwrap(), Registration::New);
+        nodes.put_node(&hello(EDGE, "edge-01").node).unwrap();
+        let again = dropped.register(&nodes, EDGE, &hello(EDGE, "edge-01"));
+        assert_eq!(again.unwrap(), Registration::Known);
+        nodes.0.lock().unwrap().retain(|n| n.uuid != EDGE);
+        let anew = dropped.register(&nodes, EDGE, &hello(EDGE, "edge-01"));
+        assert_eq!(
+            anew.unwrap(),
+            Registration::New,
+            "forgotten once known again"
+        );
     }
 }

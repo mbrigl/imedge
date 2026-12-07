@@ -14,7 +14,7 @@ mod common;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use common::assigned::{opened, raw, uuids};
+use common::assigned::{opened, raw, refused, uuids};
 use common::processes::{Agent, EdgeNode};
 use common::{Hub, on_mysql};
 use imedge_adapter_php_mysql::testing::{
@@ -285,6 +285,68 @@ async fn each_node_of_the_database_receives_its_own_and_a_change_within_the_peri
     let log = hub.terminate(child);
     assert_eq!(holds_a_secret(log.as_bytes()), None, "{log}");
     withheld_once(&log);
+}
+
+// The maintainer's decision of 2026-12-07 on MySQL mode (ticket 18 of the hub): a node whose row
+// of datanode is deleted while it is linked has its hub link closed by the hub at its next
+// comparison; a new link of the node is refused as an unknown node, while another node links on.
+// Once its row is back, it links again.
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-hub-optionally-on-php-mysql
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_deleted_while_linked_is_dropped_and_refused_as_unknown() {
+    let rows = insert(
+        1,
+        (Some(ACME), EDGE_A),
+        CRED_A3,
+        business(),
+        address("192.0.2.11:161"),
+    );
+    let Some((db, hub)) = on_the_database("mysql-deleted", &rows) else {
+        return;
+    };
+    let child = hub.start();
+    let (mut node_a, _) = raw(&hub, EDGE_A, "edge-a").await;
+    let (_, assigned) = node_a.assignment().await;
+    assert_eq!(targets(&assigned), [target(1)]);
+    node_a.acknowledge(assigned.generation).await;
+
+    db.sql(
+        Some("imedge"),
+        &format!("DELETE FROM datanode WHERE uuid = {}", hex(Some(EDGE_A))),
+    );
+    node_a.closed().await;
+    let reason = refused(&hub, EDGE_A, "edge-a").await;
+    assert!(
+        reason.contains(&format!("the node {EDGE_A} is unknown")),
+        "{reason}"
+    );
+    let rows = || {
+        db.sql(
+            Some("imedge"),
+            &format!(
+                "SELECT label FROM datanode WHERE uuid = {}",
+                hex(Some(EDGE_A))
+            ),
+        )
+    };
+    assert!(rows().is_empty(), "not registered again");
+    let (node_d, _) = raw(&hub, EDGE_D, "edge-d").await;
+    drop(node_d);
+
+    db.sql(Some("imedge"), &node(EDGE_A, Some(ACME), "edge-a"));
+    let (mut again, _) = raw(&hub, EDGE_A, "edge-a").await;
+    let (_, assigned) = again.assignment().await;
+    assert_eq!(targets(&assigned), [target(1)]);
+    drop(again);
+
+    let log = hub.terminate(child);
+    assert!(
+        log.lines().any(
+            |l| l.contains(&format!("the hub link of edge-a ({EDGE_A})"))
+                && l.contains("the central inventory no longer knows the node")
+        ),
+        "{log}"
+    );
 }
 
 /// The health the central database `imedge` of `db` holds of the target `uuid`, if any.
