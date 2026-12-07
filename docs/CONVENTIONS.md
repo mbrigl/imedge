@@ -25,12 +25,9 @@ skimmed. The design revision drops what prevented nothing
   wording, so that rewording a message breaks no port.
 - **Comments and workflows wrap at 100 columns** — a comment or doc comment of a `.rs` file, a
   comment or docstring of a `.py` file, and every line of a workflow under `.github/workflows/`
-  end by column 100, as Markdown prose does, so that a diff shows the sentence that changed and no
-  reviewer measures a line by hand. A line that cannot break, such as a URL alone or a string a
-  test compares, may pass. `scripts/check-width.sh` holds the rule on the whole tree but the
-  paths that are not the project's own, which its table `scripts/fixtures/check-width.txt` names
-  with their reasons (the maintainer, 2026-12-07). Reviews of tickets 02, 07, 09, 13, 16, 20, and
-  21 of the hub sent such lines back.
+  end by column 100, but a line that cannot break, such as a URL alone or a string a test
+  compares, so that a diff shows the sentence that changed. `scripts/check-width.sh` holds it on
+  every path but those its table names as not the project's own (the maintainer, 2026-12-07).
 - **PHP-hub work in commits of its own** — a change to `crates/imedge-adapter-php-hub/`,
   `crates/imedge-php-schema/`, or `crates/imedge-adapter-php-mysql/`, or to their test data, stands
   in commits apart from generic changes, with the crate's scope, such as `adapter-php-hub`, so that

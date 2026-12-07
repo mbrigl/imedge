@@ -17,12 +17,14 @@
 #
 # A line passes up to 100 columns, counted in characters, not bytes, so an em dash is one. A longer
 # line passes only where it cannot break: after its indent and its comment marker, or a list dash
-# and a key of YAML, it holds no space outside the links of Markdown, which count as one word, as
-# docs/prose-width reads them. Such a line is a URL alone,
-# or a string a test compares that has no space.
+# and a key of YAML, it holds no space or tab outside the links of Markdown, which count as one
+# word, as docs/prose-width reads them. Such a line is a URL alone, or a string a test compares
+# that has no space.
 #
 # A comment after code on the same line is not read: it is the code's line, which rustfmt and the
-# review hold. Nor are the lines of a raw string of Rust that start with '//'. The check reads the
+# review hold. A line of a raw string of Rust that starts with '//' is read as a comment. The
+# Python scanner follows triple quotes alone: a triple quote inside another string, as in
+# X = '"""', leaves it in a string, and it misses the comments after it. The check reads the
 # whole tree, not the lines a change adds, so that no line past column 100 stays to be copied.
 # It reads the files git tracks and the new ones it does not ignore, so that a file is read before
 # it is added. The table scripts/fixtures/check-width.txt names the paths it leaves out, as they
@@ -110,7 +112,7 @@ read_lines() {
     open != "" {
       if (doc) emit()
       j = index($0, open)
-      if (j) { d = open; scan(substr($0, j + 3)); doc = 0; code = 1; colon = $0 ~ /:[ \t]*$/ && open == "" }
+      if (j) { scan(substr($0, j + 3)); doc = 0; code = 1; colon = $0 ~ /:[ \t]*$/ && open == "" }
       next
     }
     /^[ \t]*#/ { emit(); next }
@@ -131,6 +133,8 @@ read_lines() {
   ' "$@"
 }
 
+# LINK_SPACE_RE and columns are those of docs/prose-width in scripts/check-docs.sh: a change to how
+# that rule reads a link or counts a column changes both.
 # LINK_SPACE_RE — a space inside the text of a link of Markdown, which counts as one word.
 LINK_SPACE_RE='(\[[^] ]*) ([^]]*\]\()'
 
@@ -169,7 +173,7 @@ if ((${#files[@]})); then
     columns "$text"
     ((COLUMNS_OF > 100)) || continue
     body "$key" "$text"
-    [[ "$BODY" == *" "* ]] || continue
+    [[ "$BODY" == *[[:blank:]]* ]] || continue
     add_error "$rel:$ln: $COLUMNS_OF columns — wrap it at 100 (docs/CONVENTIONS.md); only a line that cannot break may pass [width/$key:wide]"
   done < <(cd "$ROOT" && read_lines "${files[@]}")
 fi
