@@ -273,23 +273,33 @@ mod with_the_feature {
         db.central_database("hub", 15, true);
         let hub = Hub::new("mysql-backup");
         on_mysql(&hub, db.socket(), "hub");
-        let child = hub.start();
+        let refused = format!(
+            "the hub in MySQL mode writes no backup; back up the central database hub on {} with \
+             the tools of its server",
+            db.socket().display()
+        );
         let copy = hub.dir.join("backup");
+        let child = hub.start();
         let (success, text) = hub.command(&["backup", copy.to_str().unwrap()]);
         hub.terminate(child);
         assert!(!success, "{text}");
+        assert!(text.contains(&refused), "{text}");
         assert!(
-            text.contains(&format!(
-                "the hub in MySQL mode writes no backup; back up the central database hub on {} \
-                 with the tools of its server",
-                db.socket().display()
-            )),
-            "{text}"
+            !copy.exists(),
+            "a running hub's refusal created {}",
+            copy.display()
         );
-        let written: Vec<_> = std::fs::read_dir(&copy)
-            .map(|entries| entries.map(|e| e.unwrap().path()).collect())
-            .unwrap_or_default();
-        assert!(written.is_empty(), "{written:?}");
+        // With no hub running, a SQLite database left in the state directory is no backup of the
+        // central database either.
+        std::fs::write(hub.dir.join("state/inventory.db"), b"stale").unwrap();
+        let (success, text) = hub.command(&["backup", copy.to_str().unwrap()]);
+        assert!(!success, "{text}");
+        assert!(text.contains(&refused), "{text}");
+        assert!(
+            !copy.exists(),
+            "a stopped hub's refusal created {}",
+            copy.display()
+        );
     }
 
     // Criterion of the registration: on a database at version 15 without nodes, an edge node that

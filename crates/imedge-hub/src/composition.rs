@@ -522,11 +522,23 @@ pub enum BackupWay {
 /// needs, where the copy holds a key check (SEC-hub-credential-key-in-file §12).
 ///
 /// # Errors
-/// When the copy exists already, the hub refuses, or neither way can copy.
+/// When the copy exists already, the hub refuses, or neither way can copy; and in MySQL mode,
+/// where the database server's own backup copies the central database, before it writes
+/// anything, whether a hub runs or not (DAT-mysql-mode-ends-with-rest §9).
 pub fn back_up(
     config: &HubConfig,
     directory: &Path,
 ) -> Result<(BackupWay, Option<String>), String> {
+    if config.store.backend == Backend::Mysql {
+        let named = config.store.mysql.as_ref().map_or_else(
+            || "named by [store.mysql]".to_owned(),
+            crate::config::MysqlSection::named,
+        );
+        return Err(format!(
+            "the hub in MySQL mode writes no backup; back up the central database {named} with \
+             the tools of its server"
+        ));
+    }
     std::fs::create_dir_all(directory)
         .map_err(|e| format!("cannot create {}: {e}", directory.display()))?;
     let into = directory.join(DATABASE);

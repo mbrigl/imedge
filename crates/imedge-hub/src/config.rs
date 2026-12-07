@@ -199,6 +199,16 @@ impl MysqlSection {
         self.port.unwrap_or(MYSQL_PORT)
     }
 
+    /// The database and where it is reached, for a message: no password, as the MySQL adapter
+    /// names it.
+    pub fn named(&self) -> String {
+        match (&self.socket, &self.host) {
+            (Some(socket), _) => format!("{} on {}", self.database, socket.display()),
+            (None, Some(host)) => format!("{} on {host}:{}", self.database, self.port()),
+            (None, None) => self.database.clone(),
+        }
+    }
+
     /// Refuses a section that names the server twice or not at all, or sets a port or a CA its
     /// way to the server does not use.
     fn check_endpoint(&self, path: &Path) -> Result<(), ConfigError> {
