@@ -22,8 +22,9 @@
 //!   `examples/` of each crate, the composition crates of both roles among them, its build
 //!   script, `scenarios/`, and `profiles/`, and skips the test suite `imedge-contract-tests`. It
 //!   matches whole identifiers, ignoring case; a name spelled in pieces, or a column, escapes it. A
-//!   table named by one plain word, `tenant` or `datanode`, it matches only as a table: quoted, or
-//!   after an SQL keyword such as `FROM`, so that the glossary's word *tenant* stays free.
+//!   table named by one plain word, `tenant` or `datanode`, it matches only as a table in SQL:
+//!   quoted, or after an SQL keyword such as `FROM`, so that the glossary's word *tenant* stays
+//!   free. In a Rust source only a string literal is SQL; any other file is read whole as SQL.
 //! - Only the crates of clause 8 of ARC-php-schema-in-shared-crate depend on `imedge-php-schema`,
 //!   the composition crates each under its feature alone; only the hub's composition crate depends
 //!   on `imedge-adapter-php-mysql`, under its feature `mysql`, which is off by default; and the
@@ -474,8 +475,8 @@ const SQL_BEFORE_TABLE: &[&str] = &[
     "references",
 ];
 
-/// The names of the PHP hub that a text names, ignoring case: a table as a whole identifier,
-/// or a hub-only method, routing message, or peer type anywhere.
+/// The names of the PHP hub that a text of SQL names, ignoring case: a table as a whole
+/// identifier, or a hub-only method, routing message, or peer type anywhere.
 ///
 /// A table whose name is one plain word, such as `tenant`, is the glossary's word as well, so it
 /// counts only where it stands as a table: quoted on its own as an SQL name or a string, or after
@@ -525,15 +526,158 @@ fn php_hub_tables_in(text: &str, tables: &[String]) -> Vec<String> {
     found
 }
 
-/// The names of the PHP hub that a text of the crate `krate` names against the boundary of
+/// The tables of the PHP hub that the file at `path` names. A file of Rust names a table with an
+/// underscore in its name anywhere, as [`php_hub_tables_in`] finds it, and a table of one plain
+/// word only in a string literal: Rust code outside a string is no SQL. Each literal is read as
+/// a text of SQL within its quotes, so a literal of the table's name alone names it. Any other
+/// file, such as a file of SQL, a scenario, or a schema, is read whole as a text of SQL.
+fn php_hub_tables_in_file(path: &str, text: &str, tables: &[String]) -> Vec<String> {
+    if !path.ends_with(".rs") {
+        return php_hub_tables_in(text, tables);
+    }
+    let (plain, underscored): (Vec<String>, Vec<String>) = tables
+        .iter()
+        .cloned()
+        .partition(|table| !table.contains('_'));
+    let mut found = php_hub_tables_in(text, &underscored);
+    for literal in string_literals(text) {
+        found.extend(php_hub_tables_in(&format!("\"{literal}\""), &plain));
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The contents of the string literals of a Rust source: plain, raw with any number of `#`, byte,
+/// and C strings. Escapes are decoded, a code of `\x` or `\u{…}` to a space. The reader skips
+/// comments, nested block comments among them, and character literals, so that a quote in either
+/// opens no string. A literal left open runs to the end of the source.
+fn string_literals(source: &str) -> Vec<String> {
+    let chars: Vec<char> = source.chars().collect();
+    let at = |i: usize| chars.get(i).copied();
+    let mut literals = Vec::new();
+    let mut i = 0;
+    while let Some(c) = at(i) {
+        if c == '/' && at(i + 1) == Some('/') {
+            while at(i).is_some_and(|c| c != '\n') {
+                i += 1;
+            }
+        } else if c == '/' && at(i + 1) == Some('*') {
+            let mut depth = 0;
+            while let Some(c) = at(i) {
+                if c == '/' && at(i + 1) == Some('*') {
+                    depth += 1;
+                    i += 2;
+                } else if c == '*' && at(i + 1) == Some('/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if c == '\'' {
+            // A character literal, `'"'` or `'\''`; otherwise a lifetime or a label.
+            if at(i + 1) == Some('\\') {
+                i += 3;
+                while at(i).is_some_and(|c| c != '\'') {
+                    i += 1;
+                }
+                i += 1;
+            } else if at(i + 2) == Some('\'') {
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else if c == '"' {
+            let mut literal = String::new();
+            i += 1;
+            while let Some(c) = at(i) {
+                i += 1;
+                match c {
+                    '"' => break,
+                    '\\' => {
+                        let escaped = at(i).unwrap_or(' ');
+                        i += 1;
+                        literal.push(match escaped {
+                            'n' | 't' | 'r' | '0' | '\n' => ' ',
+                            'x' => {
+                                i += 2;
+                                ' '
+                            }
+                            'u' => {
+                                while at(i).is_some_and(|c| c != '}') {
+                                    i += 1;
+                                }
+                                i += 1;
+                                ' '
+                            }
+                            other => other,
+                        });
+                    }
+                    other => literal.push(other),
+                }
+            }
+            literals.push(literal);
+        } else if matches!(c, 'r' | 'b' | 'c') {
+            // A raw string, `r"…"`, `br#"…"#`, or `cr"…"`, ends at its quote and as many `#` as
+            // it opened with. A byte or C string, or a byte literal, is read from its quote on.
+            let hashes_from = match (c, at(i + 1)) {
+                ('r', _) => Some(i + 1),
+                (_, Some('r')) => Some(i + 2),
+                _ => None,
+            };
+            if let Some(from) = hashes_from {
+                let hashes = (from..).take_while(|&k| at(k) == Some('#')).count();
+                let start = from + hashes + 1;
+                if at(start - 1) == Some('"') {
+                    let closes = |k: usize| {
+                        at(k) == Some('"') && (1..=hashes).all(|h| at(k + h) == Some('#'))
+                    };
+                    let end = (start..chars.len())
+                        .find(|&k| closes(k))
+                        .unwrap_or(chars.len());
+                    literals.push(chars[start..end].iter().collect());
+                    i = end + 1 + hashes;
+                    continue;
+                }
+            }
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    literals
+}
+
+/// The names of the PHP hub that a text of SQL of the crate `krate` names against the boundary of
 /// ARC-php-schema-in-shared-crate §6: tables outside [`TABLES_EXEMPT`], and hub-only methods,
 /// routing messages, and peer types outside [`CALLS_EXEMPT`]. A text of no crate, such as a
 /// scenario definition, may name none.
 fn boundary_names_in(krate: Option<&str>, text: &str, tables: &[String]) -> Vec<String> {
+    boundary_names(krate, text, php_hub_tables_in(text, tables))
+}
+
+/// The names of the PHP hub that the file at `path` of the crate `krate` names against the
+/// boundary, as [`boundary_names_in`] finds them, its tables as [`php_hub_tables_in_file`] does.
+fn boundary_names_in_file(
+    krate: Option<&str>,
+    path: &str,
+    text: &str,
+    tables: &[String],
+) -> Vec<String> {
+    boundary_names(krate, text, php_hub_tables_in_file(path, text, tables))
+}
+
+/// The tables `named` in a text of the crate `krate` outside [`TABLES_EXEMPT`], and the hub-only
+/// methods, routing messages, and peer types the text names outside [`CALLS_EXEMPT`].
+fn boundary_names(krate: Option<&str>, text: &str, named: Vec<String>) -> Vec<String> {
     let exempt = |list: &[&str]| krate.is_some_and(|k| list.contains(&k));
     let mut found = Vec::new();
     if !exempt(TABLES_EXEMPT) {
-        found.extend(php_hub_tables_in(text, tables));
+        found.extend(named);
     }
     if !exempt(CALLS_EXEMPT) {
         found.extend(php_hub_calls_in(text));
@@ -592,7 +736,7 @@ fn no_crate_but_the_php_hub_adapter_names_the_php_hub() {
     let found: Vec<String> = sources
         .iter()
         .filter_map(|(krate, path, text)| {
-            let names = boundary_names_in(krate.as_deref(), text, &tables);
+            let names = boundary_names_in_file(krate.as_deref(), path, text, &tables);
             (!names.is_empty()).then(|| format!("{path}: {names:?}"))
         })
         .collect();
@@ -649,6 +793,81 @@ fn a_php_hub_table_of_one_word_is_found_only_as_a_table() {
         "tenant_uuid BLOB REFERENCES tenant (uuid)",
     ] {
         assert!(!php_hub_names_in(table, &tables).is_empty(), "{table}");
+    }
+}
+
+// Ticket 04 of the design revision of 2026-12-07: the false findings of the hub plan, each the
+// plain word `tenant` after an SQL keyword in Rust code outside a string, name no table, and SQL
+// in a string of a Rust source still does, however the source hides the string.
+// Verifies: ARC-php-schema-in-shared-crate
+#[test]
+fn a_php_hub_table_of_one_word_counts_in_a_rust_source_only_in_a_string() {
+    let tables = php_hub_tables();
+    let rust = |source: &str| {
+        boundary_names_in_file(
+            Some("imedge-hub"),
+            "crates/imedge-hub/src/x.rs",
+            source,
+            &tables,
+        )
+    };
+    for code in [
+        // Ticket 21: a field after a method call, in a unit test of `compare.rs`.
+        "let row = Row {\n    mac: mac.into()),\n    tenant: TenantId::new(),\n};",
+        // Tickets 20 and 24: comments, parameters, and method calls after a keyword.
+        "/// Moves the metric files from tenant to tenant.",
+        "//! Each record is imported into tenant storage first.",
+        "/* the table tenant, which `tenant` names */ fn f() {}",
+        "fn update(tenant: &TenantId) -> bool { self.exists(tenant) }",
+        "let names = paths.join(tenant.as_str()); store.from(tenant)",
+        // A quote in a comment or a character opens no string.
+        "// a \"quote\nlet into = 1; let x = into tenant;",
+        "let q = '\"'; let x = from(tenant); let r = '\\''; table(tenant);",
+        "let s = \"the tenant\"; fn g<'a>(x: &'a str) { into(tenant) }",
+        "let s = r#\"say \"hi\" \"#; let x = update(tenant);",
+    ] {
+        assert!(rust(code).is_empty(), "{code}");
+    }
+    for sql in [
+        "let q = \"SELECT name FROM tenant\";",
+        "let q = \"SELECT name\n    FROM tenant\n\";",
+        "let q = \"SELECT name FROM\\ntenant\";",
+        "let q = \"SELECT \\\"name\\\" FROM \\\"tenant\\\"\";",
+        "let q = r#\"SELECT name FROM \"tenant\"\"#;",
+        "let q = r##\"SELECT \"#\" FROM tenant\"##;",
+        "let q = br\"UPDATE tenant SET x = 1\";",
+        "let q = b\"INSERT INTO tenant VALUES (?)\";",
+        "let q = c\"DELETE FROM tenant\";",
+        "rows.get(\"tenant\")",
+        "let c = '\"'; let q = \"INSERT INTO tenant VALUES (?)\";",
+        "// it's a \"comment\nlet q = \"SELECT 1 FROM tenant\";",
+        "/* /* nested \" */ */ let q = \"SELECT 1 JOIN tenant\";",
+        "/* a /* b */ \" */ let q = \"FROM tenant\";",
+        "let c = '\\\"'; let q = \"INSERT INTO tenant VALUES (?)\";",
+        "let q = \"SELECT 1 FROM\\x20tenant\";",
+        "let q = \"SELECT 1 FROM\\u{20}tenant\";",
+        "fn f<'a>(x: &'a str) -> &'a str { \"SELECT 1 FROM tenant\" }",
+    ] {
+        assert_eq!(rust(sql), ["tenant"], "{sql}");
+    }
+    for underscored in [
+        "let info: snmp_system_info::Row;",
+        "/// the snmp_system_info of a target",
+        "let q = \"SELECT * FROM snmp_system_info\";",
+    ] {
+        assert_eq!(rust(underscored), ["snmp_system_info"], "{underscored}");
+    }
+    // Any other file is read whole as SQL, as before.
+    for (path, text) in [
+        ("src/migrations/0001.sql", "INSERT INTO tenant VALUES (1);"),
+        ("scenarios/x.toml", "table = \"tenant\""),
+        ("proto/link.proto", "// rows from tenant"),
+    ] {
+        assert_eq!(
+            boundary_names_in_file(None, path, text, &tables),
+            ["tenant"],
+            "{path}"
+        );
     }
 }
 
