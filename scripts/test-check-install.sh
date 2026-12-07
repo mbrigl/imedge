@@ -101,14 +101,17 @@ esac'
     'case "$1" in --version) echo "imedge 0.1.0" ;; init) printf "[node]\nuuid = \"x\"\n" > "$3" ;; esac'
   stand_in "$dir/release" imedge-shadow-compare ''
   # The hub: run binds its admin socket and writes its state, as its configuration names them,
-  # and stops on SIGTERM.
+  # and stops on SIGTERM. It takes SIGTERM before anything shows, writes its state first, and
+  # makes the socket last, with its mode at once: the check acts as soon as the socket shows, and
+  # on a slow runner it saw it before its chmod or stopped the hub before its trap.
   stand_in "$dir/release" imedge-hub 'case "$1" in
   --version) echo "imedge-hub 0.1.0" ;;
   compare) echo "imedge-hub: no configuration file /nonexistent" >&2; exit 1 ;;
-  run) admin="$(sed -n "s/^admin_socket = \"\(.*\)\"$/\1/p" "$3")"
+  run) trap "exit 0" TERM
+    admin="$(sed -n "s/^admin_socket = \"\(.*\)\"$/\1/p" "$3")"
     state="$(sed -n "s/^state_directory = \"\(.*\)\"$/\1/p" "$3")"
-    touch "$admin" "$state/inventory.db" && chmod 0600 "$admin" || exit 1
-    trap "exit 0" TERM
+    touch "$state/inventory.db" || exit 1
+    (umask 077 && touch "$admin") || exit 1
     while :; do sleep 0.1; done ;;
 esac'
   echo "$dir"
