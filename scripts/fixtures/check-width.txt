@@ -2,8 +2,9 @@
 # each with its reason. Its cases, read by scripts/test-check-width.sh, stand at the end; the check
 # skips them.
 #
-# A line that starts with '#' is a comment. Every other line has fields separated by ' | ', and
-# its first field says its kind:
+# A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
+# any other line of no kind below and names it. Every other line has fields separated by ' | ',
+# and its first field says its kind:
 #
 #   exclude | <path> | <why>   a git pathspec glob of files the check does not read
 #

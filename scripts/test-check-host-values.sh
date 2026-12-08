@@ -80,7 +80,7 @@ mapfile -t lines < "$TABLE"
 skipped=()
 n=0
 for line in "${lines[@]}"; do
-  [[ "$line" == pass' | '* || "$line" == fail' | '* ]] || continue
+  table_row "$line" '^(pass|fail) \| ' '^(scope|pattern|generic|allow) \| ' || continue
   IFS=$'\x1f' read -r want field name tree <<< "${line// | /$'\x1f'}"
   tree="${tree//$'\x1f'/ | }"
   n=$((n + 1))

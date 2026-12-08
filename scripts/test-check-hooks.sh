@@ -71,13 +71,12 @@ placeholders() {
 
 # table_cases <prefix> — run each case of the table against $CHECK.
 table_cases() {
-  local n=0 line want needle name tree s op path arg d own out rc
+  local n=0 line want needle name tree s op path arg d out rc
   while IFS= read -r line; do
-    [[ "$line" =~ ^(pass|fail)\  ]] || continue
+    table_row "$line" '^(pass|fail) \| ' || continue
     n=$((n + 1))
     IFS=$'\x1f' read -r want needle name tree <<< "${line// | /$'\x1f'}"
     d="$(repo "$1-$n")"
-    own=0
     [[ "$tree" != - ]] || tree=""
     # The placeholders stand for what the list names before the first step.
     placeholders "$d" "$tree" && tree="$TEXT"
@@ -95,16 +94,11 @@ table_cases() {
         autocrlf)
           git -C "${d:?}" config core.autocrlf true
           awk '{ printf "%s\r\n", $0 }' "$d/$path" > "$d/crlf.tmp" && cat "$d/crlf.tmp" > "$d/$path"
-          rm "$d/crlf.tmp"
-          own=1 ;;
+          rm "$d/crlf.tmp" ;;
         *) echo "fixture table: unknown step '$op'" >&2; exit 1 ;;
       esac
     done <<< "${tree//; /$'\n'}"
-    if ((own)); then
-      out="$(GIT_CONFIG_COUNT=0 bash "$CHECK" --root "$d" 2>&1)"; rc=$?
-    else
-      out="$(bash "$CHECK" --root "$d" 2>&1)"; rc=$?
-    fi
+    out="$(bash "$CHECK" --root "$d" 2>&1)"; rc=$?
     table_case "$name" "$want" "$needle" "$rc" "$out"
   done < "$TABLE"
   ((n > 0)) || { echo "FAIL: no case read from $TABLE" >&2; failed=$((failed + 1)); }

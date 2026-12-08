@@ -10,7 +10,8 @@
 # A run exits 0 for pass and 1 for fail. The second field is '<key>', then ' @ <subject>' for each
 # datum the line names. A line of the output ends in '[<key>]' and holds each subject, in that
 # order and with no ASCII letter, digit, hyphen, or underscore beside it; the rest of its wording
-# is free. A line that starts with '#' is a comment, not a case. The first three fields hold no
+# is free. A blank line, or one that starts with '#' after any blanks, is a comment; any other
+# line that is no case stops the self-test and names the line. The first three fields hold no
 # ' | '; the steps may.
 #
 # The fixture is the one scripts/test-check-php-hub-schema.sh builds: a root whose description

@@ -2,8 +2,9 @@
 # there, and the texts it lets stand, each with its reason. Its cases, read by
 # scripts/test-check-host-values.sh, stand at the end; the check skips them.
 #
-# A line that starts with '#' is a comment. Every other line has fields separated by ' | ', and
-# its first field says its kind:
+# A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
+# any other line of no kind below and names it. Every other line has fields separated by ' | ',
+# and its first field says its kind:
 #
 #   scope | <path>                         a git pathspec glob of tracked files the check searches
 #   pattern | <text> | <reason> | <what>   a text no searched file may hold, case-sensitive; a
