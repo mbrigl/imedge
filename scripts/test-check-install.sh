@@ -244,20 +244,84 @@ fact() {
   esac
 }
 
-# The sets of facts, each a list of '<fact>'$'\x1f''<what it asserts>' lines.
+# refuse_table <what> — stop the self-test on a line of the table it cannot read.
+refuse_table() { echo "fixture table: $1" >&2; exit 1; }
+
+# fields_of <line> — sets FIELDS to the fields of a line of the table, separated by ' | '.
+fields_of() {
+  local rest="$1"
+  FIELDS=()
+  while [[ "$rest" == *' | '* ]]; do FIELDS+=("${rest%% | *}"); rest="${rest#* | }"; done
+  FIELDS+=("$rest")
+}
+
+# items_of <field> — sets ITEMS to the steps or facts of a field, separated by '; '; refuses an
+# item that holds a ';' of its own, a separator without its blank, which would merge two.
+items_of() {
+  local item
+  ITEMS=()
+  [[ "$1" != - ]] || return 0
+  while IFS= read -r item; do
+    [[ -n "$item" ]] || continue
+    [[ "$item" != *';'* ]] || refuse_table "'$item' holds a ';' that separates nothing; write '; '"
+    ITEMS+=("$item")
+  done <<< "${1//; /$'\n'}"
+}
+
+# read_table <table> — reads the sets of facts into SETS, each a list of
+# '<fact>'$'\x1f''<what it asserts>' lines, and refuses a table a case could drop out of: a line
+# that is neither a comment, an empty line, a set line of three fields, nor a case of six fields
+# with the outcome pass, fail, or usage; a fact that holds a ';' of its own; a set that is not
+# defined; and a set no case reaches.
+read_table() {
+  local line item name
+  local -A reached=() named=()
+  local -a todo=()
+  SETS=()
+  while IFS= read -r line; do
+    [[ -n "$line" && "$line" != '#'* ]] || continue
+    fields_of "$line"
+    if [[ "$line" == 'set '* ]]; then
+      [[ ${#FIELDS[@]} -eq 3 && "${FIELDS[0]}" =~ ^set\ @[a-z-]+$ && -n "${FIELDS[1]}" \
+        && -n "${FIELDS[2]}" ]] || refuse_table "no set line of three fields: '$line'"
+      items_of "${FIELDS[1]}"
+      ((${#ITEMS[@]} == 1)) || refuse_table "a set line of more than one fact: '$line'"
+      name="${FIELDS[0]#set }"
+      SETS[$name]+="${FIELDS[1]}"$'\x1f'"${FIELDS[2]}"$'\n'
+      [[ "${FIELDS[1]}" != @* ]] || named["${FIELDS[1]}"]+="$name "
+    else
+      [[ ${#FIELDS[@]} -eq 6 && "${FIELDS[0]}" =~ ^(pass|fail|usage)$ ]] \
+        || refuse_table "no case of six fields with the outcome pass, fail, or usage: '$line'"
+      items_of "${FIELDS[5]}"
+      for item in "${ITEMS[@]}"; do [[ "$item" != @* ]] || todo+=("$item"); done
+    fi
+  done < "$1"
+  # The sets the cases name, and the sets those name.
+  while ((${#todo[@]})); do
+    item="${todo[0]}"
+    todo=("${todo[@]:1}")
+    [[ -n "${SETS[$item]:-}" ]] || refuse_table "no set $item"
+    [[ -z "${reached[$item]:-}" ]] || continue
+    reached[$item]=1
+    while IFS= read -r line; do
+      [[ "$line" != @* ]] || todo+=("${line%%$'\x1f'*}")
+    done <<< "${SETS[$item]}"
+  done
+  for name in "${!SETS[@]}"; do
+    [[ -n "${reached[$name]:-}" ]] || refuse_table "the set $name, which no case reaches"
+  done
+}
 declare -A SETS=()
-while IFS= read -r line; do
-  [[ "$line" == 'set @'* ]] || continue
-  IFS=$'\x1f' read -r name f what <<< "${line// | /$'\x1f'}"
-  SETS[${name#set }]+="$f"$'\x1f'"$what"$'\n'
-done < "$TABLE"
+read_table "$TABLE"
 
 # facts_of <list> <label> — appends to FACTS each fact of the list, a '; '-separated field, as
 # '<fact>'$'\x1f''<what it asserts>', a set expanded into its facts.
 facts_of() {
   local f set_line
-  while IFS= read -r f; do
-    [[ -n "$f" && "$f" != - ]] || continue
+  local -a items
+  items_of "$1"
+  items=("${ITEMS[@]}")
+  for f in "${items[@]}"; do
     if [[ "$f" == @* ]]; then
       [[ -n "${SETS[$f]:-}" ]] || { echo "fixture table: no set $f" >&2; exit 1; }
       while IFS= read -r set_line; do
@@ -267,7 +331,7 @@ facts_of() {
     else
       FACTS+=("$f"$'\x1f'"${2:-$f}")
     fi
-  done <<< "${1//; /$'\n'}"
+  done
 }
 
 # table_cases <prefix> — run each case of the table against the check and install.sh of $TREE.
@@ -275,9 +339,11 @@ table_cases() {
   local n=0 line want needle name run steps facts d s kind rc entry f
   local -a args
   while IFS= read -r line; do
-    [[ "$line" =~ ^(pass|fail|usage)\  ]] || continue
+    [[ -n "$line" && "$line" != '#'* && "$line" != 'set '* ]] || continue
     n=$((n + 1))
-    IFS=$'\x1f' read -r want needle name run steps facts <<< "${line// | /$'\x1f'}"
+    fields_of "$line"
+    want="${FIELDS[0]}" needle="${FIELDS[1]}" name="${FIELDS[2]}" run="${FIELDS[3]}"
+    steps="${FIELDS[4]}" facts="${FIELDS[5]}"
     d="$(new_case "$1-$n")"
     [[ "$steps" != - ]] || steps=""
     while IFS= read -r s; do
@@ -340,6 +406,26 @@ for pair in \
   "holds|detail the detail" "lacks|detail a finding"; do
   check "the fact '${pair#*|}' ${pair%%|*}" "${pair%%|*}_fact" "${pair#*|}"
 done
+# refused <table line...> — whether read_table refuses a table of the lines, beside a set the
+# case reaches.
+# shellcheck disable=SC2317,SC2329 # run by check
+refused() {
+  printf '%s\n' "pass | - | a case | check | - | @ok" "set @ok | absent x | nothing at x" "$@" \
+    > "$work/reader-table.txt"
+  (read_table "$work/reader-table.txt") 2> /dev/null
+  (($? == 1))
+}
+check "a table the reader reads whole is not refused" eval '! refused "# a comment" ""'
+check "a case of an unknown outcome is refused" refused "fial | x/y:z | a case | check | - | -"
+check "a case of five fields is refused" refused "pass | - | a case | check | -"
+check "a case of seven fields is refused" refused "pass | - | a case | check | - | - | -"
+check "a set line of two fields is refused" refused "set @ok | absent y"
+check "a set no case reaches is refused" refused "set @okk | absent y | nothing at y"
+check "a set a case names but no line defines is refused" refused "pass | - | b | check | - | @none"
+check "a set reached only through a set is not refused" \
+  eval '! refused "set @ok | @inner | the inner set" "set @inner | absent y | nothing at y"'
+check "a fact with a ';' of its own is refused" refused "pass | - | b | check | - | absent x;absent y"
+check "a set fact with a ';' of its own is refused" refused "set @ok | absent x;absent y | both"
 step "$d" php-node
 check "php-untouched holds on the files of php-node" holds_fact php-untouched
 echo changed >> "$d/dest/usr/bin/imedge"
