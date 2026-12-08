@@ -49,12 +49,14 @@
 #      SIGTERM.
 #
 # Each finding is one line that ends in its key, '[install/<rule>:<reason>]'; what a program
-# printed for it, such as the hub's log, follows on lines of its own, indented. The rules, by the
-# steps above:
+# printed for it, such as the hub's log, follows on lines of its own, indented. So do the notes a
+# case of scripts/fixtures/check-install.txt reads: the two runs of install.sh, and how step 10
+# read the socket unit. The rules, by the steps above:
 #
 #   install/image          --image: no release binaries (release), the container failed (failed)
 #   install/prerequisites  1: no package manager (manager), its install failed (failed), no
 #                          policy-rc.d (policy)
+#   install/run            2: the note of the run without --hub (edge) and with it (hub)
 #   install/script         2: install.sh failed without --hub (edge) or with it (hub), no web
 #                          server's user of the check (user)
 #   install/edge-only      2: the run without --hub installed a file of the hub (file) or made its
@@ -71,7 +73,9 @@
 #   install/web-group      9: imedge-web holds others than the web server's user (members)
 #   install/hub-socket     10, 11: the operator's unit listens elsewhere (listen), takes another
 #                          setting (setting) or mode (mode), its socket another owner (owner); the
-#                          installation ships the unit (shipped) or enables it (enabled)
+#                          installation ships the unit (shipped) or enables it (enabled); the
+#                          notes of no unit (none), of systemctl show (shown), and of the unit's
+#                          files (files)
 #   install/hub-units      11: a unit of the hub lacks a setting (setting), its program (exec), its
 #                          user (user), its schedule (schedule), or the service it runs (unit)
 #   install/hub-build      11: imedge-hub without the feature mysql (mysql)
@@ -168,7 +172,7 @@ fi
 
 # 2. The installation of the README, first as on an edge host, then as on a hub host, whose web
 # server's user the check makes.
-echo "==> packaging/install.sh without --hub"
+echo "==> packaging/install.sh without --hub [install/run:edge]"
 web_user=imedge-check-web
 id "$web_user" > /dev/null 2>&1 || useradd -r -M "$web_user" || fail "cannot make the user $web_user [install/script:user]"
 bash "$ROOT/packaging/install.sh" --release "$release" ${dest:+--dest "$dest"} --no-sysctl-apply \
@@ -179,7 +183,7 @@ for hub_part in usr/bin/imedge-hub usr/sbin/imedge-hub-rollback etc/imedge-hub v
   [[ ! -e "$dest/$hub_part" ]] || fail "packaging/install.sh without --hub installed /$hub_part [install/edge-only:file]"
 done
 ! id imedge-hub > /dev/null 2>&1 || fail "packaging/install.sh without --hub made the user imedge-hub [install/edge-only:user]"
-echo "==> packaging/install.sh --hub"
+echo "==> packaging/install.sh --hub [install/run:hub]"
 bash "$ROOT/packaging/install.sh" --release "$release" ${dest:+--dest "$dest"} --no-sysctl-apply \
   --web-user "$web_user" --hub || fail "packaging/install.sh --hub failed [install/script:hub]"
 
@@ -293,7 +297,7 @@ take_unit_file() {
   done < "$1"
 }
 if [[ -z "$hub_unit" ]]; then
-  echo "none installed"
+  echo "none installed [install/hub-socket:none]"
 else
   if [[ -d "$dest/run/systemd/system" ]] && shown="$(systemctl show imedge-hub.socket \
     -p Listen -p FileDescriptorName -p SocketUser -p SocketGroup -p SocketMode)"; then
@@ -304,7 +308,7 @@ else
         effective[$key]="$value"
       fi
     done <<< "$shown"
-    echo "the values systemctl show gives"
+    echo "the values systemctl show gives [install/hub-socket:shown]"
   else
     take_unit_file "$hub_unit"
     # The drop-ins of every unit directory, by their names; a name in an earlier directory hides
@@ -320,7 +324,7 @@ else
         take_unit_file "${dropin[$name]}"
       done < <(printf '%s\n' "${!dropin[@]}" | LC_ALL=C sort)
     fi
-    echo "the values of $hub_unit and its drop-ins"
+    echo "the values of $hub_unit and its drop-ins [install/hub-socket:files]"
   fi
   [[ "${effective[Listen]:-}" == "/run/imedge/node.sock;" ]] \
     || fail "imedge-hub.socket listens on '${effective[Listen]:-}', not /run/imedge/node.sock alone (API-mysql-hub-serves-local-socket §4) [install/hub-socket:listen]"
