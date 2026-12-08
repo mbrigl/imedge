@@ -1,6 +1,6 @@
-//! The traps of the state store (API-hub-node-protocol §7), in tables apart from the inventory
-//! records and the change stream, so that the change stream, which the PHP hub and the Rust hub
-//! read, never carries a trap:
+//! The traps of the state store (API-hub-link-drops-deleted-nodes §7), in tables apart from the
+//! inventory records and the change stream, so that the change stream, which the PHP hub and the
+//! Rust hub read, never carries a trap:
 //!
 //! - `traps`: by position of the trap stream, the target's UUID in 16 bytes, then the trap as
 //!   JSON;

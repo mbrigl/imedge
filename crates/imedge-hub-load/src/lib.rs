@@ -1,7 +1,7 @@
 //! The load generator of the hub's benchmark (ticket 05 of the hub): change sources that each
-//! speak the edge node's side of the hub link (API-hub-node-protocol §2, §6, §7, §10) to one hub,
-//! so that `bench/baseline.py` measures the hub's ingest without speaking TLS, Protocol Buffers,
-//! or HPKE itself.
+//! speak the edge node's side of the hub link (API-hub-link-drops-deleted-nodes §2, §6, §7, §10) to
+//! one hub, so that `bench/baseline.py` measures the hub's ingest without speaking TLS, Protocol
+//! Buffers, or HPKE itself.
 //!
 //! Each source is a node with a certificate of the hub's CA. It links to the hub, says who it is
 //! in its hello, and answers the hub's reads of its change stream from memory, as the edge node
@@ -301,8 +301,8 @@ impl Clock {
 }
 
 /// The loopback address the `index`th source connects from, one of its own: the hub admits a few
-/// handshakes at once from one address, as from one host (API-hub-node-protocol), and edge nodes
-/// link from hosts of their own.
+/// handshakes at once from one address, as from one host (API-hub-link-drops-deleted-nodes), and
+/// edge nodes link from hosts of their own.
 pub fn loopback_source(index: usize) -> std::net::Ipv4Addr {
     // 250 to an octet, from 1, so that no address ends in 0 or 255.
     let high = u8::try_from(index / 250).unwrap_or(u8::MAX);
@@ -655,7 +655,7 @@ mod tests {
 
     // A read is answered as the edge node answers it: the entries after its position, within
     // its count and bytes but at least one; it acknowledges its position.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_read_takes_the_entries_after_its_position_within_its_bounds() {
         let source = Source::default();

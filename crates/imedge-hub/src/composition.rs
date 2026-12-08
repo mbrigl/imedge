@@ -2,8 +2,8 @@
 //! ports of the application crate. So far the service manager and the stop request of systemd,
 //! the central inventory in SQLite (DAT-central-store-own-schema), and the admin socket
 //! (API-mysql-hub-serves-local-socket §1), the listener of the hub link
-//! (API-hub-node-protocol), the REST interface, and the Icinga ingest with the hub's own metric
-//! store; the further adapters join as their tickets add them.
+//! (API-hub-link-drops-deleted-nodes), the REST interface, and the Icinga ingest with the hub's own
+//! metric store; the further adapters join as their tickets add them.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -218,7 +218,8 @@ fn run_on_sqlite(
         None => None,
     };
     // The forwarding of the traps the hub reads from its edge nodes' trap streams: kept in the
-    // store, and sent to the Icinga API where `[icinga.api]` is set (API-hub-node-protocol §7).
+    // store, and sent to the Icinga API where `[icinga.api]` is set
+    // (API-hub-link-drops-deleted-nodes §7).
     let traps = Arc::new(TrapForwarding::new(
         store.clone(),
         crate::icinga::trap_events(config)?,
@@ -312,9 +313,9 @@ impl Around {
         let tokens = Arc::new(TokenFile::open(state).map_err(HubError::Tokens)?);
         let ca = crate::ca::open(state, config.node.uuid)?;
         // The point that starts the distribution of configuration to the edge nodes
-        // (API-versioned-rest-management §21, §22, API-hub-node-protocol §8): each committed
-        // write over REST or of the hub's command that changes what an edge node receives passes
-        // it once, and the hub link sends the edge nodes their assignments from it.
+        // (API-versioned-rest-management §21, §22, API-hub-link-drops-deleted-nodes §8): each
+        // committed write over REST or of the hub's command that changes what an edge node receives
+        // passes it once, and the hub link sends the edge nodes their assignments from it.
         let distribution = Arc::new(Distribution::new(source));
         let admin = imedge_adapter_admin::bind(&config.hub.admin_socket)
             .and_then(|socket| {
@@ -330,7 +331,7 @@ impl Around {
             ca,
             distribution,
             // The links of the edge nodes that are up, over which REST calls the nodes and from
-            // which it shows their health (API-hub-node-protocol §9, §10).
+            // which it shows their health (API-hub-link-drops-deleted-nodes §9, §10).
             node_links: Arc::new(imedge_adapter_node_link::Links::new()),
             _admin: admin,
         })
@@ -410,7 +411,7 @@ fn pruning(tokens: Arc<TokenFile>, stopping: Arc<AtomicBool>) -> JoinHandle<()> 
 
 /// The thread that tells the links of the edge nodes every `every`, from one period after the
 /// start, to make each node's assignment again from the store and to send it where it differs
-/// from the one the node holds, until `stopping` holds (API-hub-node-protocol §8).
+/// from the one the node holds, until `stopping` holds (API-hub-link-drops-deleted-nodes §8).
 fn comparing(
     distribution: Arc<Distribution>,
     every: Duration,
@@ -522,11 +523,23 @@ pub enum BackupWay {
 /// needs, where the copy holds a key check (SEC-hub-credential-key-in-file §12).
 ///
 /// # Errors
-/// When the copy exists already, the hub refuses, or neither way can copy.
+/// When the copy exists already, the hub refuses, or neither way can copy; and in MySQL mode,
+/// where the database server's own backup copies the central database, before it writes
+/// anything, whether a hub runs or not (DAT-mysql-mode-ends-with-rest §9).
 pub fn back_up(
     config: &HubConfig,
     directory: &Path,
 ) -> Result<(BackupWay, Option<String>), String> {
+    if config.store.backend == Backend::Mysql {
+        let Some(section) = &config.store.mysql else {
+            return Err("[store.mysql] is missing".into());
+        };
+        let named = section.named();
+        return Err(format!(
+            "the hub in MySQL mode writes no backup; back up the central database {named} with \
+             the tools of its server"
+        ));
+    }
     std::fs::create_dir_all(directory)
         .map_err(|e| format!("cannot create {}: {e}", directory.display()))?;
     let into = directory.join(DATABASE);

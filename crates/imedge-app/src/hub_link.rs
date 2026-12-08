@@ -1,6 +1,6 @@
-//! The hub's side of a hub link in the words of the domain (API-hub-node-protocol §6, §11): an
-//! edge node says who it is in its hello, and the hub registers it in its central inventory by
-//! UUID and name, by the rules the PHP hub registers its nodes by.
+//! The hub's side of a hub link in the words of the domain (API-hub-link-drops-deleted-nodes §6,
+//! §11): an edge node says who it is in its hello, and the hub registers it in its central
+//! inventory by UUID and name, by the rules the PHP hub registers its nodes by.
 
 use std::collections::HashSet;
 use std::io;
@@ -68,7 +68,7 @@ pub enum RegistrationRefused {
 pub const NAME_AT_MOST: usize = 255;
 
 /// Registers the node of `hello`, which arrived over a link whose certificate names the node
-/// `certified` (API-hub-node-protocol §6):
+/// `certified` (API-hub-link-drops-deleted-nodes §6):
 ///
 /// - the hub refuses a hello whose node UUID differs from the certificate's;
 /// - it skips a node whose name holds `/`, as the PHP hub skips a process of a node;
@@ -230,7 +230,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_new_node_is_registered_and_a_known_one_kept_as_it_was() {
         let nodes = Nodes::default();
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(nodes.nodes().unwrap(), [hello(EDGE, "Edge1").node]);
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_hello_for_another_node_than_the_certificate_is_refused() {
         let nodes = Nodes::default();
@@ -254,7 +254,7 @@ mod tests {
         assert!(nodes.nodes().unwrap().is_empty());
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_name_with_a_slash_is_not_registered() {
         let nodes = Nodes::default();
@@ -268,7 +268,7 @@ mod tests {
 
     // The review of ticket 03 of the hub: the comparison without regard to case folds ASCII, so
     // a name must be ASCII, and of the length the PHP hub's column holds.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_name_out_of_the_php_hubs_form_is_not_registered() {
         let nodes = Nodes::default();
@@ -283,7 +283,7 @@ mod tests {
         assert!(register(&nodes, EDGE, &hello(EDGE, &longest)).is_ok());
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_name_another_node_holds_is_refused_naming_both() {
         let nodes = Nodes::default();
@@ -300,7 +300,7 @@ mod tests {
     // The maintainer's decision of 2026-12-07 on MySQL mode: a node whose link the hub closed,
     // since its record left the central inventory, is refused as unknown; a node never dropped
     // registers as before, and a dropped one registers again once the inventory knows it again.
-    // Verifies: API-hub-link-drops-deleted-nodes, DAT-hub-optionally-on-php-mysql
+    // Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
     #[test]
     fn a_dropped_node_is_refused_as_unknown_until_the_inventory_knows_it_again() {
         let (nodes, dropped) = (Nodes::default(), Dropped::default());

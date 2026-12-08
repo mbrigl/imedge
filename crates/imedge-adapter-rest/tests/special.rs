@@ -232,7 +232,7 @@ fn graphs(target: Uuid) -> String {
 // Criterion 1 of ticket 09 of the hub, at the REST adapter: a token reads the measurements of a
 // target of its tenant; the hub calls the node that stores the file with the token as the
 // origin, and shows the node's values by time and column.
-// Verifies: API-versioned-rest-management, API-hub-node-protocol
+// Verifies: API-versioned-rest-management, API-hub-link-drops-deleted-nodes
 // Verifies: DAT-metrics-local-sensor-value-travels
 #[tokio::test]
 async fn a_token_reads_the_measurements_of_its_tenants_target_from_its_node() {
@@ -300,7 +300,7 @@ async fn a_token_reads_the_measurements_of_its_tenants_target_from_its_node() {
 
 // Criterion 2 of ticket 09 of the hub, at the REST adapter: a token requests a graph of a target
 // of its tenant and receives the image the node rendered.
-// Verifies: API-versioned-rest-management, API-hub-node-protocol
+// Verifies: API-versioned-rest-management, API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn a_graph_is_the_image_the_node_renders() {
     let (world, recorded) = world();
@@ -326,7 +326,7 @@ async fn a_graph_is_the_image_the_node_renders() {
 
 // Criterion 3 of ticket 09 of the hub, at the REST adapter: a token reads the discovery jobs of a
 // node of its tenant and a job with its results; a token of the role admin starts and stops one.
-// Verifies: API-versioned-rest-management, API-hub-node-protocol
+// Verifies: API-versioned-rest-management, API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn a_token_reads_the_discovery_jobs_of_its_node_and_an_admin_starts_and_stops_one() {
     let (world, recorded) = world();

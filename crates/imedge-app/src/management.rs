@@ -222,7 +222,7 @@ pub trait MetricStoreManagement: Send + Sync {
     /// The files scheduled for deletion and not deleted yet.
     fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError>;
 
-    /// The values a file of the store holds for a period (API-hub-node-protocol §9).
+    /// The values a file of the store holds for a period (API-hub-link-drops-deleted-nodes §9).
     ///
     /// # Errors
     /// Where the store reads no series, the file or a data source does not exist, or rrdtool
@@ -232,7 +232,7 @@ pub trait MetricStoreManagement: Send + Sync {
         Err(ManagementError::Refused("the store reads no series".into()))
     }
 
-    /// The image rrdtool renders of a file of the store (API-hub-node-protocol §9).
+    /// The image rrdtool renders of a file of the store (API-hub-link-drops-deleted-nodes §9).
     ///
     /// # Errors
     /// As for [`MetricStoreManagement::series`].

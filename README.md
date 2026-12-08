@@ -387,11 +387,11 @@ linked logs that it must enroll again. For either, issue a new token that names 
 
 An edge node in shadow operation links to the PHP hub over `[mesh.peers]` and to the Rust hub
 over `[hub-link]`, and follows one of them
-([API-hub-node-protocol §12](docs/adr/API-hub-node-protocol.md)): it takes the targets and
-credentials of that hub alone, and refuses the other hub's calls that change a metric store or
-send a credential. Both hubs read its change stream, each from its own position. Without
-`followed-hub` in `[node]`, the node follows the PHP hub while `[mesh.peers]` names one. The
-switch names the Rust hub on each edge host:
+([API-hub-link-drops-deleted-nodes §12](docs/adr/API-hub-link-drops-deleted-nodes.md)): it takes the
+targets and credentials of that hub alone, and refuses the other hub's calls that change a metric
+store or send a credential. Both hubs read its change stream, each from its own position. Without
+`followed-hub` in `[node]`, the node follows the PHP hub while `[mesh.peers]` names one. The switch
+names the Rust hub on each edge host:
 
 ```console
 $ imedge hub follow <Rust hub UUID>
@@ -420,7 +420,7 @@ run writes the file and has the node take it once more, so that both agree. A no
 program from before these commands does not know them; restart it with the new program first.
 
 Once the Rust hub serves every node, the operator accepts it
-([API-hub-node-protocol §13](docs/adr/API-hub-node-protocol.md)):
+([API-hub-link-drops-deleted-nodes §13](docs/adr/API-hub-link-drops-deleted-nodes.md)):
 
 ```console
 $ imedge hub accept
@@ -477,7 +477,7 @@ Web 2 writes the configuration into its database alone. The Rust hub in shadow o
   ([API-mysql-hub-serves-local-socket §4, §7](docs/adr/API-mysql-hub-serves-local-socket.md));
 - names no `[icinga.api]`, so it writes nothing to Icinga, and asks for no trap stream, which an
   edge node offers only to the hub it follows
-  ([API-hub-node-protocol §7](docs/adr/API-hub-node-protocol.md));
+  ([API-hub-link-drops-deleted-nodes §7](docs/adr/API-hub-link-drops-deleted-nodes.md));
 - in SQLite mode, reads with `[icinga] spool_directory` a copy of the performance data spool,
   never the PHP hub's, and writes its own RRD files below `/var/lib/imedge-hub`. A hub in MySQL
   mode has no Icinga ingest
@@ -520,7 +520,7 @@ alone beside the PHP hub there, the PHP node's files untouched
 5. MySQL mode: wait one minute after the copy. The copy holds the PHP hub's record in the table
    of instances, which nobody refreshes there; a minute on it is stale, and the Rust hub removes
    it at its start
-   ([DAT-hub-optionally-on-php-mysql §6](docs/adr/DAT-hub-optionally-on-php-mysql.md)). Earlier,
+   ([DAT-mysql-mode-ends-with-rest §6](docs/adr/DAT-mysql-mode-ends-with-rest.md)). Earlier,
    the hub refuses to start, naming the record.
 6. Start the hub and its daily comparison:
    ```console
@@ -611,8 +611,8 @@ PHP hub of `php-mesh.py`, for MySQL mode.
 The switch makes the Rust hub the production hub in one maintenance window, and a rollback takes
 the PHP hub back until the operator accepts the Rust hub. The command `imedge-hub switch` runs on
 the hub host and reaches no edge host
-([API-hub-node-protocol §12](docs/adr/API-hub-node-protocol.md)); the runbook runs
-`imedge hub follow` on each edge host.
+([API-hub-link-drops-deleted-nodes §12](docs/adr/API-hub-link-drops-deleted-nodes.md)); the runbook
+runs `imedge hub follow` on each edge host.
 
 **Before.** Every edge node runs Rust, holds a certificate of the hub's CA, and is linked to the
 Rust hub in [shadow operation](#shadow-operation-of-the-hub); the comparison of the last days
@@ -702,13 +702,12 @@ disabled; `imedge-hub certificates` lists the certificates still to reissue.
 **The bound until the acceptance.** Until the acceptance, each edge node keeps its peer link to
 the PHP hub, the transition mode for the PHP hub's certificate, and every entry of its change
 stream above the PHP hub's position, past 72 hours
-([API-hub-node-protocol §7, §13](docs/adr/API-hub-node-protocol.md)). Accept within 7 days of the
-switch. A node keeps at most 500,000 entries of its stream; a node that writes more than about
-70,000 entries a day reaches that sooner and trims entries the PHP hub would need, so accept
-before `500,000 / entries per day` days have passed for it. Its health report does not show that
-fill yet
-([backlog](docs/backlog/health-report-without-the-fill-of-the-state-store.md)); a node with many
-targets and frequent changes counts as such a node.
+([API-hub-link-drops-deleted-nodes §7, §13](docs/adr/API-hub-link-drops-deleted-nodes.md)). Accept
+within 7 days of the switch. A node keeps at most 500,000 entries of its stream; a node that writes
+more than about 70,000 entries a day reaches that sooner and trims entries the PHP hub would need,
+so accept before `500,000 / entries per day` days have passed for it. Its health report does not
+show that fill yet ([backlog](docs/backlog/health-report-without-the-fill-of-the-state-store.md)); a
+node with many targets and frequent changes counts as such a node.
 
 **Accept**, once the Rust hub serves every node:
 
@@ -743,7 +742,7 @@ It refuses an override or a socket unit the switch did not write; otherwise it d
 `imedge hub follow <PHP hub UUID>`, and restore `hub.toml` from `hub.toml.shadow-<date and time>`
 for shadow operation. In MySQL mode the PHP hub starts on the same database, which keeps every
 row the Rust hub wrote
-([DAT-hub-optionally-on-php-mysql §7](docs/adr/DAT-hub-optionally-on-php-mysql.md)).
+([DAT-mysql-mode-ends-with-rest §7](docs/adr/DAT-mysql-mode-ends-with-rest.md)).
 In SQLite mode it starts on its own database, which the import left unchanged: **every write over
 REST since the switch is lost**, since the PHP hub's database never received it.
 

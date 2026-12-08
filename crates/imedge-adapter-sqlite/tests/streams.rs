@@ -1,8 +1,8 @@
 //! The change streams of the nodes in the SQLite store (DAT-central-store-own-schema §5, §18,
-//! API-hub-node-protocol §7): each batch writes the entries of several nodes with the position and
-//! error of each, as the PHP hub writes them. A create of a record that exists keeps it, an entry
-//! the store cannot write stops its node's stream alone, the records of RRD files are written only
-//! after the definitions they name, and each record carries the tenant of its target.
+//! API-hub-link-drops-deleted-nodes §7): each batch writes the entries of several nodes with the
+//! position and error of each, as the PHP hub writes them. A create of a record that exists keeps
+//! it, an entry the store cannot write stops its node's stream alone, the records of RRD files are
+//! written only after the definitions they name, and each record carries the tenant of its target.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::{Path, PathBuf};
@@ -88,7 +88,7 @@ fn records(store: &SqliteInventory, node: Uuid) -> Vec<(Uuid, InventoryRecord)> 
 // Criterion 5 of ticket 04 of the hub: a create of a record that exists keeps its old fields, as
 // the PHP hub skips it, and the stream flows on; an update and a delete of a record that does not
 // exist change nothing. A key identifies a record within its target alone.
-// Verifies: DAT-central-store-own-schema, API-hub-node-protocol
+// Verifies: DAT-central-store-own-schema, API-hub-link-drops-deleted-nodes
 #[test]
 fn a_create_of_a_record_that_exists_keeps_it_and_the_stream_flows_on() {
     let dir = temp_dir("create");
@@ -175,7 +175,7 @@ fn file_entries(file: &MetricFile, ms: u64) -> Vec<StreamEntry> {
 // first are written, and the file of a later entry shares them; an entry of a file whose
 // definitions are missing cannot be written, so that node's stream stops at the position before
 // it with the error stored, and the stream of another node in the same batch flows on.
-// Verifies: DAT-central-store-own-schema, API-hub-node-protocol
+// Verifies: DAT-central-store-own-schema, API-hub-link-drops-deleted-nodes
 #[test]
 fn an_entry_that_names_a_missing_definition_stops_its_node_alone() {
     let dir = temp_dir("stops");
@@ -303,7 +303,7 @@ fn two_tenants(dir: &Path) -> (Uuid, Uuid) {
 // tenant of their target, a target the hub does not know no recorded tenant (ticket 06 of the
 // hub), and each node's position and
 // error stay its own; the positions survive a restart of the store.
-// Verifies: DAT-central-store-own-schema, API-hub-node-protocol
+// Verifies: DAT-central-store-own-schema, API-hub-link-drops-deleted-nodes
 #[test]
 fn each_record_carries_the_tenant_of_its_target() {
     let dir = temp_dir("tenants");
@@ -381,7 +381,7 @@ fn each_record_carries_the_tenant_of_its_target() {
 // A node files no record under the target of another tenant: the create stops the node's stream
 // at the position before it, with an error that names the target, and writes nothing of it or
 // after it; the other node flows on.
-// Verifies: DAT-central-store-own-schema, API-hub-node-protocol
+// Verifies: DAT-central-store-own-schema, API-hub-link-drops-deleted-nodes
 #[test]
 fn a_create_under_the_target_of_another_tenant_stops_its_node_alone() {
     let dir = temp_dir("foreign");
@@ -428,7 +428,7 @@ fn a_create_under_the_target_of_another_tenant_stops_its_node_alone() {
 
 // A node of a tenant files no record under a target without a tenant, which belongs to the
 // default tenant: the create stops the node's stream at the position before it.
-// Verifies: DAT-central-store-own-schema, API-hub-node-protocol
+// Verifies: DAT-central-store-own-schema, API-hub-link-drops-deleted-nodes
 #[test]
 fn a_create_of_a_node_of_a_tenant_under_a_target_without_one_stops_its_stream() {
     let dir = temp_dir("default");

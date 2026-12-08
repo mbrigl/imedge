@@ -1,5 +1,5 @@
-//! The distribution of configuration to the edge nodes (API-hub-node-protocol §8, the hub plan's
-//! *Distribution*), in the words of the domain, the same for every store of the hub.
+//! The distribution of configuration to the edge nodes (API-hub-link-drops-deleted-nodes §8, the
+//! hub plan's *Distribution*), in the words of the domain, the same for every store of the hub.
 //!
 //! On the hub, the configuration source reads what one node may receive, and [`select`] chooses
 //! its assignment as the PHP hub does: the targets whose node is the edge node and whose lifecycle
@@ -441,9 +441,9 @@ pub fn apply(known: &KnownTargets, assignment: &Assignment) -> io::Result<Vec<St
 
 /// The differences of the targets `other` of the assignment of a hub the node does not follow from
 /// the targets `held` the node polls, which the hub it follows handed it
-/// (API-hub-node-protocol §12): each target only one of them names, and each target both name at
-/// another address, port, or credential, as one line each, ordered by the target's UUID. The node
-/// applies none of `other`; the lines name no secret.
+/// (API-hub-link-drops-deleted-nodes §12): each target only one of them names, and each target both
+/// name at another address, port, or credential, as one line each, ordered by the target's UUID.
+/// The node applies none of `other`; the lines name no secret.
 pub fn differences(held: &[KnownTarget], other: &[AssignedTarget]) -> Vec<String> {
     use std::collections::BTreeMap;
     let shown = |address: IpAddr, port: Option<u16>, credential: Uuid| {
@@ -485,7 +485,7 @@ mod tests {
     // Criterion 6 of ticket 21 of the hub, in the use case: the node compares the assignment of
     // a hub it does not follow with the targets the followed hub handed it, and names each target
     // one of them names alone and each one at another address or credential.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_assignment_of_a_hub_not_followed_differs_by_each_target() {
         let known = |n: u128, address: &str| KnownTarget {
@@ -581,7 +581,7 @@ mod tests {
     // candidates use; a target of a lifecycle that enables neither monitoring nor discovery is
     // left out silently; a target or a candidate of another tenant, or one whose credential is
     // another tenant's, is withheld with the reason; a credential no one uses stays at the hub.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_selection_keeps_to_the_tenant_of_the_node() {
         let mut retired = target(4, Some(A), 1, "192.0.2.4");
@@ -638,7 +638,7 @@ mod tests {
 
     // A node without a tenant, the default tenant's, receives only what has no tenant either, and
     // a reason names no secret.
-    // Verifies: API-hub-node-protocol, Q-4
+    // Verifies: API-hub-link-drops-deleted-nodes, Q-4
     #[test]
     fn a_node_of_the_default_tenant_receives_only_what_has_no_tenant() {
         let configuration = NodeConfiguration {
@@ -662,7 +662,7 @@ mod tests {
 
     // A change of a target's health alone leaves the assignment the same, so the hub sends no
     // new generation for it; any other change of a target makes it another.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn an_assignment_differs_by_its_targets_and_credentials_not_by_health() {
         let base = Assignment {
@@ -694,7 +694,7 @@ mod tests {
 
     // The periodic comparison wakes every link as a change that passes the point does, so that
     // each makes its node's assignment again from the source.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_comparison_wakes_every_listener() {
         let distribution = Distribution::new(Arc::new(NoSource));
@@ -759,7 +759,7 @@ mod tests {
 
     // An assignment the state store fails to apply leaves the node with the credentials and the
     // targets it held, as a pair: not the old targets with the new credentials.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn an_assignment_that_fails_leaves_the_credentials_and_the_targets_held() {
         let identities = crate::identities::Identities::default();
@@ -791,7 +791,7 @@ mod tests {
 
     // The settings of a credential become the credential the node polls with; one the node
     // cannot use is named by its UUID, and its secret by its name alone.
-    // Verifies: API-hub-node-protocol, Q-4
+    // Verifies: API-hub-link-drops-deleted-nodes, Q-4
     #[test]
     fn a_credential_the_node_cannot_use_is_named_by_its_uuid() {
         let mut v3 = credential(1, None).credential;

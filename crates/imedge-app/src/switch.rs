@@ -67,7 +67,7 @@ pub const EDGE_SOCKET: &str = "/run/imedge-edge/node.sock";
 /// The store of the hub, which decides the steps of the switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// The hub runs on the PHP hub's database (DAT-hub-optionally-on-php-mysql §5).
+    /// The hub runs on the PHP hub's database (DAT-mysql-mode-ends-with-rest §5).
     Mysql,
     /// The hub runs on a database of its own, imported from the PHP hub's
     /// (DAT-central-store-own-schema §9, §12).

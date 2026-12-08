@@ -1,8 +1,8 @@
-//! The hub's calls to its edge nodes and the health of the nodes (API-hub-node-protocol §9, §10):
-//! [`Links`] holds the links that are up by node, hands each call to the link of its node, and
-//! keeps what the hub knows of each node's health. The link sends the call with its origin and a
-//! deadline, matches the node's answer by its id, and hands it back; a call without an answer by
-//! its deadline fails.
+//! The hub's calls to its edge nodes and the health of the nodes (API-hub-link-drops-deleted-nodes
+//! §9, §10): [`Links`] holds the links that are up by node, hands each call to the link of its
+//! node, and keeps what the hub knows of each node's health. The link sends the call with its
+//! origin and a deadline, matches the node's answer by its id, and hands it back; a call without an
+//! answer by its deadline fails.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -818,7 +818,7 @@ mod tests {
 
     // The health of a node keeps its version and its last report once its link is down, and a
     // later link of the node is not taken down with an earlier one.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_node_shows_its_health_connected_or_not() {
         let links = Links::new();

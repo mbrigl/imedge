@@ -1,5 +1,5 @@
 //! The MySQL adapter against a MariaDB server of the test with the central schema built from its
-//! description (DAT-hub-optionally-on-php-mysql): the versions it accepts and refuses, the
+//! description (DAT-mysql-mode-ends-with-rest): the versions it accepts and refuses, the
 //! registration of nodes as the PHP hub registers them, and the single instance lock in the
 //! table of instances.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -100,7 +100,7 @@ fn record_sql(instance: Uuid, (host, pid): (&str, u32), age_ms: i64, stopped: bo
 
 // The adapter opens a database at version 14 and one at 15, with and without the tenant column of
 // racks, says which version it found, and leaves the schema as it was.
-// Verifies: DAT-hub-optionally-on-php-mysql, ARC-php-schema-in-shared-crate
+// Verifies: DAT-mysql-mode-ends-with-rest, ARC-php-schema-in-shared-crate
 #[test]
 fn versions_14_and_15_open_and_keep_their_schema() {
     let Some(db) = MariaDb::start("versions") else {
@@ -121,7 +121,7 @@ fn versions_14_and_15_open_and_keep_their_schema() {
     }
 }
 
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn another_version_or_no_schema_is_refused_and_named() {
     let Some(db) = MariaDb::start("refused") else {
@@ -151,7 +151,7 @@ fn another_version_or_no_schema_is_refused_and_named() {
 // Criterion of the registration, in the adapter: a new node is recorded by UUID and name at the
 // position 0-0, of no tenant, as the PHP hub records it; a known UUID keeps its row; a name
 // another node holds, regardless of case, is refused; an enrolled node keeps its tenant.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn nodes_register_as_the_php_hub_registers_them() {
     let Some(db) = MariaDb::start("register") else {
@@ -247,7 +247,7 @@ fn nodes_register_as_the_php_hub_registers_them() {
 // The hub records itself by put_node as the PHP hub registers a node: where its UUID is new.
 // A known UUID keeps its row, renamed by nothing; a name another node holds is refused, naming
 // that node, and nothing is recorded.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn the_hub_records_itself_as_the_php_hub_registers_a_node() {
     let Some(db) = MariaDb::start("itself") else {
@@ -304,7 +304,7 @@ fn the_hub_records_itself_as_the_php_hub_registers_a_node() {
 
 // The record of the hub: its process, refreshed every 3 seconds while the hub runs, and its stop
 // time once it stops; then another hub starts and removes it.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn the_hub_records_refreshes_and_stops_its_process() {
     let Some(db) = MariaDb::start("record") else {
@@ -364,7 +364,7 @@ fn the_hub_records_refreshes_and_stops_its_process() {
 
 // Criteria of the lock, in the adapter: a fresh record of another hub refuses the start and names
 // its host and process; a stopped record and one not refreshed for a minute are removed.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_fresh_record_refuses_and_stale_ones_are_removed() {
     let Some(db) = MariaDb::start("lock") else {
@@ -420,7 +420,7 @@ fn a_fresh_record_refuses_and_stale_ones_are_removed() {
 // The test makes them overlap: it holds the table of instances locked until both hubs wait,
 // each either for the table or for the named lock, and then frees it. Without the named lock,
 // both would look at the table at once, find it empty, and both run.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn of_two_hubs_that_start_at_once_one_runs() {
     let Some(db) = MariaDb::start("race") else {
@@ -462,7 +462,7 @@ fn of_two_hubs_that_start_at_once_one_runs() {
 // record is fresh, it records itself again; where another's is fresh, as after that hub removed
 // this one's record as stale, this hub has lost the lock: it says so, records nothing, and leaves
 // the other hub's record as it is when it stops.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_hub_whose_record_is_gone_records_itself_again_or_stops() {
     let Some(db) = MariaDb::start("gone") else {
@@ -532,7 +532,7 @@ fn a_hub_whose_record_is_gone_records_itself_again_or_stops() {
 // A database that does not answer holds up the stop of the hub for a bounded time: the refresh
 // and the record of the stop each give up after their bound. The server may still run the
 // statement once it answers again; where it does not, a later start counts the record as stale.
-// Verifies: DAT-hub-optionally-on-php-mysql
+// Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_database_that_does_not_answer_holds_up_the_stop_for_a_bounded_time() {
     let Some(db) = MariaDb::start("stall") else {

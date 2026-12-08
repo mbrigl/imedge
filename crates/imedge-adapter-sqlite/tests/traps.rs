@@ -1,4 +1,4 @@
-//! The traps of the hub's SQLite store (ticket 13 of the hub, API-hub-node-protocol §7,
+//! The traps of the hub's SQLite store (ticket 13 of the hub, API-hub-link-drops-deleted-nodes §7,
 //! API-versioned-rest-management §14): each trap of a node's trap stream once by node and
 //! position, only where the hub knows its target with the node's tenant, listed newest first and
 //! bound through its target; the position of each node's trap stream only ever rises; a deleted
@@ -142,7 +142,7 @@ fn listed(store: &SqliteInventory) -> Vec<(i64, Owner)> {
 // once and judged the node's again, so the hub forwards it again; the traps of a target are listed
 // newest first, each bound through its target, with the node, its position, and its bindings in
 // their order.
-// Verifies: API-hub-node-protocol, API-versioned-rest-management
+// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
 #[test]
 fn a_trap_sent_again_is_kept_once_and_the_traps_of_a_target_list_newest_first() {
     let dir = scratch("once");
@@ -220,7 +220,7 @@ fn a_trap_of_a_target_of_another_tenant_or_of_none_is_not_kept() {
 
 // The hub keeps a target's newest traps up to the bound per target and none past 72 hours; a
 // deleted target takes its traps with it.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_hub_keeps_traps_within_their_bounds_and_drops_them_with_their_target() {
     let dir = scratch("bounds");
@@ -248,7 +248,7 @@ fn the_hub_keeps_traps_within_their_bounds_and_drops_them_with_their_target() {
 
 // The position of a node's trap stream starts at zero, rises, never falls, and is kept across a
 // restart.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_position_of_a_trap_stream_only_rises() {
     let dir = scratch("position");
@@ -270,7 +270,7 @@ fn the_position_of_a_trap_stream_only_rises() {
 // Finding 5 of the review of ticket 13 of the hub, on a clock of the test: the trim drops the
 // traps received more than 72 hours before its time, the oldest first and at most as many as it
 // is given, without a trap of their node arriving; a trap of exactly 72 hours stays.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_trim_drops_the_traps_older_than_72_hours_of_a_quiet_node() {
     let dir = scratch("trim");

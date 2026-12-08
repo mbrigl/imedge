@@ -3,10 +3,10 @@
 //! an edge node over the hub link. Each takes the role check and the tenant check of the generic
 //! core first (§25): it reads the target, the node, the inventory records, and the credential it
 //! names through the core, as the token reaches them, and calls the node only then, with the
-//! token as the call's origin (API-hub-node-protocol §9). A measurement stays on the node that
-//! stores it (DAT-metrics-local-sensor-value-travels): the hub keeps no value of a node's. The
-//! files of the hub's own metric stores, such as those of the monitoring's performance data, the
-//! core reaches by the tenant their first write recorded, and the hub reads them itself.
+//! token as the call's origin (API-hub-link-drops-deleted-nodes §9). A measurement stays on the
+//! node that stores it (DAT-metrics-local-sensor-value-travels): the hub keeps no value of a
+//! node's. The files of the hub's own metric stores, such as those of the monitoring's performance
+//! data, the core reaches by the tenant their first write recorded, and the hub reads them itself.
 
 use std::collections::BTreeMap;
 

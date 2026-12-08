@@ -1,4 +1,4 @@
-// The messages of the hub link, major version 1 (API-hub-node-protocol §4, §5).
+// The messages of the hub link, major version 1 (API-hub-link-drops-deleted-nodes §4, §5).
 //
 // Within this package a change only adds fields and message kinds. It never renumbers, retypes,
 // or reuses a field number, and it reserves a removed one. The contract test of the crate compares
@@ -30,7 +30,7 @@ message Frame {
   }
 }
 
-// The first message of an edge node on a new link (API-hub-node-protocol §5, §6).
+// The first message of an edge node on a new link (API-hub-link-drops-deleted-nodes §5, §6).
 message Hello {
   // Every major version of this protocol the node speaks.
   repeated uint32 versions = 1;
@@ -41,10 +41,11 @@ message Hello {
   // The version of the node's program.
   string program_version = 4;
   // The public half of the node's sealing key for this link: a P-256 point in the uncompressed
-  // form of SEC 1, 65 bytes, for DHKEM(P-256, HKDF-SHA256) (API-hub-node-protocol §8).
+  // form of SEC 1, 65 bytes, for DHKEM(P-256, HKDF-SHA256) (API-hub-link-drops-deleted-nodes §8).
   bytes sealing_key = 5;
   // The numbers of the message kinds of `Frame` beyond those of the first release that the node
-  // takes, such as 7 for an assignment; the hub sends no other kind (API-hub-node-protocol §5).
+  // takes, such as 7 for an assignment; the hub sends no other kind
+  // (API-hub-link-drops-deleted-nodes §5).
   repeated uint32 kinds = 6;
 }
 
@@ -53,7 +54,7 @@ message Welcome {
   uint32 version = 1;
   // The numbers of the message kinds of `Frame` beyond those of the first release that the hub
   // takes from the node, such as 15 for the renewal of the node's certificate; the node sends no
-  // other kind of them (API-hub-node-protocol §5).
+  // other kind of them (API-hub-link-drops-deleted-nodes §5).
   repeated uint32 kinds = 2;
 }
 
@@ -63,12 +64,12 @@ message Refusal {
   string reason = 1;
 }
 
-// A sign of life, sent after a while without a frame (API-hub-node-protocol §10).
+// A sign of life, sent after a while without a frame (API-hub-link-drops-deleted-nodes §10).
 message Ping {}
 
 // A place in a node's change stream: the milliseconds since the Unix epoch at which the node
 // wrote the entry, and its sequence among the entries of that millisecond
-// (API-hub-node-protocol §7).
+// (API-hub-link-drops-deleted-nodes §7).
 message Position {
   uint64 ms = 1;
   uint64 seq = 2;
@@ -76,12 +77,12 @@ message Position {
 
 // The hub's read of a node's change stream: the entries after a position. The position is the
 // hub's acknowledgement of every entry up to it, which the hub has committed durably
-// (API-hub-node-protocol §7).
+// (API-hub-link-drops-deleted-nodes §7).
 message ReadChanges {
   // The request's id, which the answer carries.
   uint64 id = 1;
   // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
-  // node drops a read past it (API-hub-node-protocol §4).
+  // node drops a read past it (API-hub-link-drops-deleted-nodes §4).
   uint32 deadline_ms = 2;
   // The position the entries follow.
   Position after = 3;
@@ -118,7 +119,7 @@ enum Action {
 }
 
 // One change stream entry: the change of one inventory record of one target, in the words of the
-// domain (API-hub-node-protocol §7).
+// domain (API-hub-link-drops-deleted-nodes §7).
 message ChangeEntry {
   Position position = 1;
   // The target whose record changed, 16 bytes in the order of RFC 9562.
@@ -152,8 +153,9 @@ message Field {
 }
 
 // The hub's whole assignment of an edge node: its targets and the credentials they and the
-// node's discovery candidates use, with a generation (API-hub-node-protocol §8). The node applies
-// it at once and in full, in place of the one before, and acknowledges its generation.
+// node's discovery candidates use, with a generation (API-hub-link-drops-deleted-nodes §8). The
+// node applies it at once and in full, in place of the one before, and acknowledges its
+// generation.
 message Assignment {
   // The number of this assignment; a later one of a link carries a higher number. It binds each
   // sealed secret of the assignment.
@@ -162,7 +164,7 @@ message Assignment {
   repeated AssignedTarget targets = 2;
   repeated AssignedCredential credentials = 3;
   // The tenant of the node, which the node holds the origin of each call to
-  // (API-hub-node-protocol §9).
+  // (API-hub-link-drops-deleted-nodes §9).
   NodeTenant tenant = 4;
 }
 
@@ -216,7 +218,8 @@ message AssignedCredential {
 
 // A secret sealed to the node with HPKE under the sealing key of its hello: DHKEM(P-256,
 // HKDF-SHA256), HKDF-SHA256, and AES-256-GCM, the node UUID in the info, and the credential UUID,
-// the generation, and the name of the field in the associated data (API-hub-node-protocol §8).
+// the generation, and the name of the field in the associated data
+// (API-hub-link-drops-deleted-nodes §8).
 message Sealed {
   // The encapsulated key of the sender, an uncompressed P-256 point, 65 bytes.
   bytes encapsulated_key = 1;
@@ -232,8 +235,8 @@ message AssignmentTaken {
   string reason = 3;
 }
 
-// Who a call is made for (API-hub-node-protocol §9): the hub itself, the local socket, or a REST
-// token, with its tenant and an identifier that holds no secret.
+// Who a call is made for (API-hub-link-drops-deleted-nodes §9): the hub itself, the local socket,
+// or a REST token, with its tenant and an identifier that holds no secret.
 message Origin {
   enum Kind {
     KIND_UNSPECIFIED = 0;
@@ -248,12 +251,12 @@ message Origin {
   string id = 3;
 }
 
-// The hub's call of an operation of the node's management port (API-hub-node-protocol §9). The
-// node answers it with an `Answer` of the same id.
+// The hub's call of an operation of the node's management port
+// (API-hub-link-drops-deleted-nodes §9). The node answers it with an `Answer` of the same id.
 message Call {
   uint64 id = 1;
   // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
-  // node drops a call past it (API-hub-node-protocol §4).
+  // node drops a call past it (API-hub-link-drops-deleted-nodes §4).
   uint32 deadline_ms = 2;
   Origin origin = 3;
   oneof operation {
@@ -728,7 +731,7 @@ message Candidate {
   string label = 3;
 }
 
-// The hub's question for the health of the node (API-hub-node-protocol §10).
+// The hub's question for the health of the node (API-hub-link-drops-deleted-nodes §10).
 message ReadHealth {
   uint64 id = 1;
 }
@@ -759,14 +762,15 @@ message MetricStoreState {
   uint64 scheduled_deletions = 4;
 }
 
-// The hub's read of a node's trap stream: the traps after a position (API-hub-node-protocol §7).
-// The position is the hub's acknowledgement of every trap up to it, which the hub has kept and
-// forwarded. The node offers its trap stream only to the hub it follows.
+// The hub's read of a node's trap stream: the traps after a position
+// (API-hub-link-drops-deleted-nodes §7). The position is the hub's acknowledgement of every trap
+// up to it, which the hub has kept and forwarded. The node offers its trap stream only to the hub
+// it follows.
 message ReadTraps {
   // The request's id, which the answer carries.
   uint64 id = 1;
   // How long the hub waits for the answer, in milliseconds from its arrival at the node; the
-  // node drops a read past it (API-hub-node-protocol §4).
+  // node drops a read past it (API-hub-link-drops-deleted-nodes §4).
   uint32 deadline_ms = 2;
   // The position the traps follow.
   Position after = 3;
@@ -793,7 +797,7 @@ message Traps {
 }
 
 // One trap of the trap stream: its position, which with the node UUID identifies it stably, the
-// target it came from, and the trap as the node received it (API-hub-node-protocol §7).
+// target it came from, and the trap as the node received it (API-hub-link-drops-deleted-nodes §7).
 message TrapEntry {
   Position position = 1;
   // The target, 16 bytes in the order of RFC 9562.
@@ -832,7 +836,7 @@ message RenewCertificate {
   // The request's id, which the answer carries.
   uint64 id = 1;
   // How long the node waits for the answer, in milliseconds from its arrival at the hub; the hub
-  // drops a request past it (API-hub-node-protocol §4).
+  // drops a request past it (API-hub-link-drops-deleted-nodes §4).
   uint32 deadline_ms = 2;
   // A PKCS #10 request, as a PEM document, of a new P-256 key with the node UUID of the link.
   string certificate_request = 3;

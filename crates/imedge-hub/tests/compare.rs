@@ -155,7 +155,7 @@ fn found(report: &Value, section: &str) -> Vec<(String, String, String)> {
 // hubs, finds no difference. A target Icinga Web 2 writes into the PHP hub's database after the
 // copy is drift, apart from the differences of G-4; a changed column and a row one hub lacks are
 // differences, each by its target, table, and column, and the command fails.
-// Verifies: DAT-hub-optionally-on-php-mysql, ARC-roles-by-composition, G-4
+// Verifies: DAT-mysql-mode-ends-with-rest, ARC-roles-by-composition, G-4
 #[test]
 fn two_hubs_in_mysql_mode_fed_the_same_stream_differ_in_nothing_but_a_planted_change() {
     let Some(db) = MariaDb::start("compare-mysql") else {

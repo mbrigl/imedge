@@ -223,8 +223,8 @@ pub trait StateStore: Send + Sync {
     }
 
     /// Records that the Rust hub `hub` acknowledged every entry up to `position`, as its read of
-    /// the stream from there says (API-hub-node-protocol §7). A position below the one recorded
-    /// changes nothing. A store that keeps no acknowledgement refuses it.
+    /// the stream from there says (API-hub-link-drops-deleted-nodes §7). A position below the one
+    /// recorded changes nothing. A store that keeps no acknowledgement refuses it.
     fn acknowledge(&self, hub: Uuid, position: StreamPosition) -> io::Result<()> {
         let _ = (hub, position);
         Err(unsupported("keep acknowledgements"))
@@ -306,8 +306,9 @@ pub trait StateStore: Send + Sync {
 }
 
 /// The traps an edge node keeps in its state store, apart from its inventory records and its
-/// change stream (API-hub-node-protocol §7). Each trap takes a position of the trap stream from the
-/// wall clock, never below the last one, not even once the trap of that position is gone.
+/// change stream (API-hub-link-drops-deleted-nodes §7). Each trap takes a position of the trap
+/// stream from the wall clock, never below the last one, not even once the trap of that position is
+/// gone.
 pub trait TrapStore: Send + Sync {
     /// Keeps `traps`, each with the target it came from, in one transaction, durable when it
     /// returns. Then it drops, of each of those targets, the oldest traps past `per_target`,
@@ -324,8 +325,8 @@ pub trait TrapStore: Send + Sync {
     fn trim_traps(&self, per_target: u32, now_ms: u64) -> io::Result<u64>;
 
     /// At most `count` traps after the position `after`, in the order of the trap stream, as the
-    /// hub the node follows reads them (API-hub-node-protocol §7). A store that offers no trap
-    /// stream refuses it.
+    /// hub the node follows reads them (API-hub-link-drops-deleted-nodes §7). A store that offers
+    /// no trap stream refuses it.
     fn traps_after(&self, after: StreamPosition, count: usize) -> io::Result<Vec<KeptTrap>> {
         let _ = (after, count);
         Err(unsupported("offer a trap stream"))
@@ -344,8 +345,8 @@ pub trait TrapStore: Send + Sync {
 /// The traps the hub keeps of the trap streams of its edge nodes, each with the node it came from
 /// and its position in that node's trap stream, which identify it, and the position of each
 /// node's trap stream up to which the hub has kept and forwarded every trap
-/// (API-hub-node-protocol §7). A trap carries no tenant: it belongs to the tenant of its target
-/// (API-versioned-rest-management §14).
+/// (API-hub-link-drops-deleted-nodes §7). A trap carries no tenant: it belongs to the tenant of its
+/// target (API-versioned-rest-management §14).
 pub trait HubTrapStore: Send + Sync {
     /// The position of the trap stream of `node` up to which the hub has kept and forwarded every
     /// trap; [`StreamPosition::ZERO`] for a node whose trap stream it never read.
@@ -663,7 +664,7 @@ pub struct NodeEntries {
 }
 
 /// One change stream entry as the hub receives it over the hub link, in the words of the domain
-/// (API-hub-node-protocol §7).
+/// (API-hub-link-drops-deleted-nodes §7).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamEntry {
     pub position: StreamPosition,

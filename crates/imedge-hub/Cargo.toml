@@ -19,8 +19,8 @@ imedge-adapter-sqlite.workspace = true
 imedge-adapter-admin.workspace = true
 # The REST interface (API-versioned-rest-management), which the hub alone wires.
 imedge-adapter-rest.workspace = true
-# The hub's side of the hub link (API-hub-node-protocol §11), which the hub alone wires, on the
-# TLS of the PKI adapter.
+# The hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), which the hub alone
+# wires, on the TLS of the PKI adapter.
 imedge-adapter-node-link.workspace = true
 imedge-adapter-pki.workspace = true
 imedge-link.workspace = true
@@ -31,7 +31,7 @@ imedge-adapter-rrd.workspace = true
 # The export of the hub's measurements to ClickHouse
 # (DAT-icinga-measurements-optionally-to-clickhouse §4), which the hub alone wires.
 imedge-adapter-clickhouse.workspace = true
-# The MySQL mode on the PHP hub's database (DAT-hub-optionally-on-php-mysql §1,
+# The MySQL mode on the PHP hub's database (DAT-mysql-mode-ends-with-rest §1,
 # ARC-php-schema-in-shared-crate §7, §8), which the feature mysql alone wires: a build without it
 # holds no MySQL adapter and no MySQL client, which scripts/check-build.sh holds.
 imedge-adapter-php-mysql = { workspace = true, optional = true }
@@ -55,7 +55,7 @@ tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 uuid.workspace = true
 
 [features]
-# The MySQL mode (DAT-hub-optionally-on-php-mysql §1), off by default; the record of the hub's
+# The MySQL mode (DAT-mysql-mode-ends-with-rest §1), off by default; the record of the hub's
 # process in the PHP hub's table of instances names its host and its user, and a hub that loses
 # the lock stops itself by SIGTERM, through nix; and it serves the compat RPC on its local socket.
 mysql = [

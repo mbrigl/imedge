@@ -4,7 +4,7 @@
 //! the PHP hub does; `snmptrap` of net-snmp sends a trap and an inform from the target's address.
 //! The node acknowledges the inform and keeps both in its state store, where they stay after it
 //! stopped, and the PHP hub, which has no call for traps, reads none over the peer link: neither in
-//! the change stream nor by a method (API-hub-node-protocol §7).
+//! the change stream nor by a method (API-hub-link-drops-deleted-nodes §7).
 //!
 //! Under systemd the node takes the trap socket that `packaging/imedge-traps.socket` passes it; a
 //! Python wrapper passes one as systemd does. A node without `[traps]` still trims the traps an
@@ -301,7 +301,7 @@ fn kept(dir: &Path) -> Vec<(TrapVersion, TrapKind, String)> {
 // the PHP hub acknowledges the inform of its target and keeps the trap and the inform for that
 // target in its state store, where they are listed after the node stopped; a trap with another
 // community is dropped; the PHP hub reads none of them over the peer link.
-// Verifies: G-10, API-hub-node-protocol
+// Verifies: G-10, API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn a_node_following_the_php_hub_keeps_its_traps_and_offers_none_over_the_peer_link() {
     if !available() {
@@ -364,7 +364,7 @@ async fn a_node_following_the_php_hub_keeps_its_traps_and_offers_none_over_the_p
 // The review of ticket 12 of the hub, must-fix 2 and nit 4: an edge node without [traps] still
 // keeps no trap older than 72 hours, which an earlier configuration kept, and trims the traps as
 // it starts, not only after the first interval of its trim.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_node_without_traps_drops_the_kept_traps_older_than_72_hours_as_it_starts() {
     let dir = scratch("trim");

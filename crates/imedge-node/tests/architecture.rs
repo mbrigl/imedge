@@ -38,7 +38,7 @@
 //! - The crates of the hub link, `imedge-link` and its two adapters, reach neither `imedge-wire`
 //!   nor the PHP-hub adapter, and each adapter is wired by its role's composition crate alone;
 //!   their sources and schema name no table, method, routing message, or peer type of the PHP
-//!   hub, and no position in the form of a Redis stream ID (API-hub-node-protocol §11).
+//!   hub, and no position in the form of a Redis stream ID (API-hub-link-drops-deleted-nodes §11).
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -1031,7 +1031,7 @@ fn php_schema_violations(metadata: &Value) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-php-schema-in-shared-crate, DAT-hub-optionally-on-php-mysql
+// Verifies: ARC-php-schema-in-shared-crate, DAT-mysql-mode-ends-with-rest
 #[test]
 fn the_php_schema_and_the_mysql_adapter_are_used_as_the_adr_says() {
     let metadata = metadata();
@@ -1175,8 +1175,8 @@ fn a_use_of_the_schema_or_the_mysql_adapter_against_the_adr_is_found() {
     );
 }
 
-/// The crates of the hub link (API-hub-node-protocol §11): the shared crate and the adapter of
-/// each side, each with the composition crate that alone wires it.
+/// The crates of the hub link (API-hub-link-drops-deleted-nodes §11): the shared crate and the
+/// adapter of each side, each with the composition crate that alone wires it.
 const HUB_LINK: [(&str, Option<&str>); 3] = [
     ("imedge-link", None),
     ("imedge-adapter-hub-link", Some("imedge-node")),
@@ -1186,9 +1186,9 @@ const HUB_LINK: [(&str, Option<&str>); 3] = [
 /// The crates of the PHP mesh, which no crate of the hub link may reach.
 const PHP_MESH_CRATES: [&str; 2] = ["imedge-wire", PHP_HUB_ADAPTER];
 
-/// Every dependency of the hub link's crates against API-hub-node-protocol §11: one of them that
-/// reaches a crate of the PHP mesh, directly or through another crate, and an adapter of the hub
-/// link that a crate other than its role's composition crate depends on.
+/// Every dependency of the hub link's crates against API-hub-link-drops-deleted-nodes §11: one of
+/// them that reaches a crate of the PHP mesh, directly or through another crate, and an adapter of
+/// the hub link that a crate other than its role's composition crate depends on.
 fn hub_link_violations(graph: &Graph) -> Vec<String> {
     let mut found = Vec::new();
     for (krate, wired_by) in HUB_LINK {
@@ -1259,7 +1259,7 @@ fn hub_link_sources() -> Vec<(String, String)> {
 
 // Criterion 15 of ticket 03 of the hub: the hub link's crates reach no crate of the PHP mesh,
 // name nothing of the PHP hub, and each adapter is wired by its role alone.
-// Verifies: API-hub-node-protocol, ARC-roles-by-composition
+// Verifies: API-hub-link-drops-deleted-nodes, ARC-roles-by-composition
 #[test]
 fn the_hub_link_stands_apart_from_the_php_mesh() {
     assert_eq!(
@@ -1286,7 +1286,7 @@ fn the_hub_link_stands_apart_from_the_php_mesh() {
     );
 }
 
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn a_hub_link_crate_on_the_php_mesh_or_wired_by_the_other_role_is_found() {
     let reaching = with_dependency("imedge-link", "imedge-wire");

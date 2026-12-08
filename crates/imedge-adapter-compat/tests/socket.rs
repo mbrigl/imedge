@@ -854,7 +854,7 @@ impl imedge_app::node::HubControl for Hubs {
 // hubs on the local socket and have it reload them; a refusal reaches them with its reason, and
 // a node that follows no hub it could change says so. Over a link neither method is offered,
 // which the frozen table of the classes holds.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_local_socket_reads_and_reloads_the_settings_of_the_hubs() {
     let hubs = Hubs {

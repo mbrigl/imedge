@@ -44,7 +44,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "nodes",
         "nodes_name",
-        "API-hub-node-protocol §6: the hub refuses a name another node holds, compared without \
+        "API-hub-link-drops-deleted-nodes §6: the hub refuses a name another node holds, compared without \
          regard to case; a node names itself in its hello, and REST offers the nodes read only",
     ),
     (

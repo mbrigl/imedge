@@ -1,8 +1,8 @@
-//! The edge node's hub link to the Rust hub (API-hub-node-protocol): the program links to the hub
-//! its configuration names and says who it is, refuses a hub whose certificate carries another
-//! UUID, and keeps the link alive with pings, ends it when it falls silent, and links again. A
-//! hub of the test plays the Rust hub over TCP on the loopback, with certificates of a CA of
-//! tests.
+//! The edge node's hub link to the Rust hub (API-hub-link-drops-deleted-nodes): the program links
+//! to the hub its configuration names and says who it is, refuses a hub whose certificate carries
+//! another UUID, and keeps the link alive with pings, ends it when it falls silent, and links
+//! again. A hub of the test plays the Rust hub over TCP on the loopback, with certificates of a CA
+//! of tests.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
@@ -199,7 +199,7 @@ fn stop(mut child: Running) {
 
 // Criterion 2 of the ticket, on the node's side: the program links to the hub its configuration
 // names and says who it is, with the versions it speaks and a sealing key.
-// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
 #[tokio::test]
 async fn the_node_links_to_the_hub_its_configuration_names_and_says_who_it_is() {
     let dir = temp_dir("names");
@@ -221,7 +221,7 @@ async fn the_node_links_to_the_hub_its_configuration_names_and_says_who_it_is() 
 // Criterion 6 of the ticket: the attacker holds a valid certificate of the hub's CA under
 // another node's UUID and stands at the address the configuration names; the node ends the
 // link in the handshake and says nothing.
-// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_node_ends_the_link_to_a_hub_whose_certificate_carries_another_uuid() {
     let dir = temp_dir("other-hub");
@@ -238,7 +238,7 @@ async fn the_node_ends_the_link_to_a_hub_whose_certificate_carries_another_uuid(
 
 // Criterion 4 of the ticket, on the node's side, which the review of ticket 03 found untested: a
 // hub that names no ALPN protocol in its handshake gets no hello.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn the_node_says_nothing_to_a_hub_without_the_alpn_protocol() {
     let dir = temp_dir("no-alpn");
@@ -259,7 +259,7 @@ async fn the_node_says_nothing_to_a_hub_without_the_alpn_protocol() {
 // a ping, and the node then ends the link and links again, with a new sealing key. The node's
 // adapter runs here with a ping after 100 ms and a silence of 400 ms in place of 15 and 45
 // seconds.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
     let ca = TestCa::new("hub CA");
@@ -312,7 +312,7 @@ async fn the_node_pings_a_silent_hub_ends_the_link_and_links_again() {
 // stream from its state store, with the entry's action, type, key, fields, and checksum, and,
 // where no entry follows, with none once the wait that the read's deadline bounds ends; the read
 // acknowledges its position, which the state store keeps.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn the_node_answers_a_read_of_its_change_stream_from_its_state_store() {
     let dir = temp_dir("reads");
@@ -460,7 +460,7 @@ fn holds_a_secret(bytes: &[u8]) -> Option<&'static str> {
 // that it takes assignments, opens the secrets the hub sealed to the key of that hello, applies
 // the assignment of the hub it follows, and acknowledges its generation; no secret reaches its
 // log or its state store's file.
-// Verifies: API-hub-node-protocol, Q-4
+// Verifies: API-hub-link-drops-deleted-nodes, Q-4
 #[tokio::test]
 async fn the_node_applies_the_assignment_of_its_hub_and_keeps_its_secrets_in_memory() {
     let dir = temp_dir("assignment");
@@ -548,7 +548,7 @@ fn adapter(
 // leaves the Rust hub's assignment unapplied, keeps polling the targets the PHP hub handed it,
 // and says so in its acknowledgement; and a hub whose certificate lacks the control role, which a
 // message that sends a credential requires, gets its assignment left unapplied too.
-// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_node_leaves_the_assignment_of_a_hub_it_does_not_follow_unapplied() {
     let ca = TestCa::new("hub CA");
@@ -767,7 +767,7 @@ fn answering(hub: &TestHub, ca: &TestCa, node: Uuid, stores: Arc<Counted>) -> Hu
 // and of the health in its hello, takes its tenant from the hub's assignment, refuses a call
 // whose origin names another tenant, or any tenant before an assignment named one, and runs
 // nothing then; a call of its tenant's token, of the hub itself, or of the local socket passes.
-// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_node_refuses_a_call_whose_origin_names_another_tenant() {
     use imedge_link::v1::answer::Result as Answered;
@@ -832,7 +832,7 @@ async fn the_node_refuses_a_call_whose_origin_names_another_tenant() {
 // Criterion 7 of ticket 09 of the hub, in the node's adapter: a hub whose certificate lacks the
 // control role gets an operation that changes a metric store refused, and the store is not
 // touched; a read, which requires the peer role, passes; a hub with the control role flushes.
-// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_node_refuses_a_change_of_a_metric_store_to_a_hub_without_the_control_role() {
     use imedge_link::v1::answer::Result as Answered;
@@ -888,7 +888,7 @@ async fn ended(link: &mut Link) {
 // up. The node ends the link and links again whenever it starts or stops following the link's
 // hub, so that the hub sends its whole assignment after the new hello; it applies the assignment
 // only while it follows that hub, and refuses its call that changes a metric store otherwise.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn the_node_links_again_when_the_hub_it_follows_changes() {
     use imedge_link::v1::answer::Result as Answered;

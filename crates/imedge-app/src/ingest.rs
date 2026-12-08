@@ -1,4 +1,4 @@
-//! The hub's ingest of the change streams of its edge nodes (API-hub-node-protocol §7,
+//! The hub's ingest of the change streams of its edge nodes (API-hub-link-drops-deleted-nodes §7,
 //! DAT-central-store-own-schema §5, §18, §19), the same for every store of the central inventory.
 //! The hub reads each node's stream over the hub link; one writer writes what the links received,
 //! in batched transactions through the inventory repository:
@@ -405,7 +405,7 @@ mod tests {
 
     // The entries of a node are written in their order, and those at or below its position,
     // which a read again after a restart brings, are dropped.
-    // Verifies: API-hub-node-protocol, DAT-central-store-own-schema
+    // Verifies: API-hub-link-drops-deleted-nodes, DAT-central-store-own-schema
     #[test]
     fn entries_at_or_below_the_position_are_dropped_and_the_rest_written_in_order() {
         let central = Arc::new(Central::with(&[EDGE]));
@@ -433,7 +433,7 @@ mod tests {
 
     // An entry whose record does not match its checksum stops the node's stream at the position
     // before it, with the error, and the entries after it are not written; another node flows on.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn an_entry_that_does_not_match_its_checksum_stops_its_node_alone() {
         let central = Arc::new(Central::with(&[EDGE, OTHER]));
@@ -458,7 +458,7 @@ mod tests {
     // An entry at or below the one before it in the same answer stops the node's stream at the
     // position before it, instead of being dropped with its record; the entries of the answer
     // after it are not written. Entries at or below the stored position still drop.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn an_entry_out_of_order_within_an_answer_stops_its_node() {
         let central = Arc::new(Central::with(&[EDGE]));
@@ -484,7 +484,7 @@ mod tests {
 
     // An entry the store cannot write stops its node there; once an operator cleared the error,
     // the stream reads on from the position it stopped at.
-    // Verifies: API-hub-node-protocol, DAT-central-store-own-schema
+    // Verifies: API-hub-link-drops-deleted-nodes, DAT-central-store-own-schema
     #[test]
     fn a_stream_the_store_stopped_reads_on_once_the_error_is_cleared() {
         let central = Arc::new(Central {

@@ -57,8 +57,9 @@ pub struct Config {
     /// section, since the peer links are those of the PHP mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshSection>,
-    /// The hub link to the Rust hub (API-hub-node-protocol); without the section, the node opens
-    /// none. It stands beside the peer links of `[mesh]`, which a node in shadow operation keeps.
+    /// The hub link to the Rust hub (API-hub-link-drops-deleted-nodes); without the section, the
+    /// node opens none. It stands beside the peer links of `[mesh]`, which a node in shadow
+    /// operation keeps.
     #[serde(default, rename = "hub-link", skip_serializing_if = "Option::is_none")]
     pub hub_link: Option<HubLinkSection>,
     /// How an edge node polls the SNMP targets its hub hands it.
@@ -117,7 +118,7 @@ pub struct MeshSection {
 
 /// The Rust hub the node links to, and the node's key and certificates for that link: those of
 /// the hub's CA, apart from the certificates of the PHP hub's CA that `[mesh]` names
-/// (API-hub-node-protocol §2).
+/// (API-hub-link-drops-deleted-nodes §2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HubLinkSection {
@@ -276,7 +277,8 @@ pub struct TrapsSection {
     /// passes it, so that the service needs no capability (README, Traps); the node then binds
     /// nothing itself.
     pub listen: std::net::SocketAddr,
-    /// How many traps of each target the node keeps, the most recent (API-hub-node-protocol §7).
+    /// How many traps of each target the node keeps, the most recent
+    /// (API-hub-link-drops-deleted-nodes §7).
     #[serde(default = "default_traps_per_target", rename = "per-target")]
     pub per_target: u32,
 }
@@ -462,8 +464,8 @@ pub struct NodeSection {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<String>,
     /// The hub the node follows, by its node UUID: the Rust hub of `[hub-link]`, or the PHP hub,
-    /// one of `[mesh.peers]` (API-hub-node-protocol §12). Without it, the node follows the PHP
-    /// hub while `[mesh.peers]` names a peer link to it, and else the hub of `[hub-link]`.
+    /// one of `[mesh.peers]` (API-hub-link-drops-deleted-nodes §12). Without it, the node follows
+    /// the PHP hub while `[mesh.peers]` names a peer link to it, and else the hub of `[hub-link]`.
     #[serde(
         default,
         rename = "followed-hub",
@@ -473,7 +475,7 @@ pub struct NodeSection {
     /// The Rust hub the operator accepted, by its node UUID: the hub of `[hub-link]`, which the
     /// node must follow. From then on the node leaves out the PHP-hub adapter, its peer links to
     /// the PHP hub of `[mesh]`, and the PHP hub's floor of its change stream
-    /// (API-hub-node-protocol §13).
+    /// (API-hub-link-drops-deleted-nodes §13).
     #[serde(
         default,
         rename = "accepted-hub",
@@ -892,7 +894,7 @@ impl Config {
 
     /// The section `[mesh]` the node links to the PHP mesh by: none once the operator accepted
     /// the Rust hub, after which the node leaves out the peer links and their transition mode
-    /// (API-hub-node-protocol §13).
+    /// (API-hub-link-drops-deleted-nodes §13).
     pub fn peer_mesh(&self) -> Option<&MeshSection> {
         self.mesh
             .as_ref()
@@ -920,16 +922,16 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// The hub the node follows (API-hub-node-protocol §12): the one `followed-hub` names, else
-    /// the PHP hub while `[mesh.peers]` names a peer link to it, else the hub of `[hub-link]`;
-    /// none where no hub reads the stream, or `followed-hub` names a hub the configuration does
-    /// not link to.
+    /// The hub the node follows (API-hub-link-drops-deleted-nodes §12): the one `followed-hub`
+    /// names, else the PHP hub while `[mesh.peers]` names a peer link to it, else the hub of
+    /// `[hub-link]`; none where no hub reads the stream, or `followed-hub` names a hub the
+    /// configuration does not link to.
     pub fn followed(&self) -> Option<Reader> {
         self.retention().map(|retention| retention.followed)
     }
 
     /// What the node keeps of its change stream, by the hubs that read it
-    /// (API-hub-node-protocol §7, §12, §13): the followed hub, the PHP hub's floor while
+    /// (API-hub-link-drops-deleted-nodes §7, §12, §13): the followed hub, the PHP hub's floor while
     /// `[mesh.peers]` names a peer link to the PHP hub, and the Rust hub of `[hub-link]` where the
     /// node does not follow it. None where no hub reads the stream, or `followed-hub` names a hub
     /// the configuration does not link to.
@@ -955,7 +957,7 @@ impl Config {
 
     /// How many traps of each target the state store keeps: the bound of `[traps]`, or the
     /// default without the section, by which the node still trims the traps an earlier
-    /// configuration kept (API-hub-node-protocol §7).
+    /// configuration kept (API-hub-link-drops-deleted-nodes §7).
     pub fn traps_per_target(&self) -> u32 {
         self.traps
             .as_ref()
@@ -1006,8 +1008,8 @@ role = "ROLE"
     }
 
     // The operator names the Rust hub by its address and UUID; the certificates of the hub link
-    // lie apart from those of the PHP hub's CA (API-hub-node-protocol §2).
-    // Verifies: API-hub-node-protocol
+    // lie apart from those of the PHP hub's CA (API-hub-link-drops-deleted-nodes §2).
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_hub_link_names_the_hub_by_address_and_uuid() {
         let node = MINIMAL.replace("ROLE", "edge");
@@ -1038,7 +1040,7 @@ role = "ROLE"
     }
 
     // The section [traps] names the address the node listens on, and the bound per target, 1,000
-    // by default (API-hub-node-protocol §7); without it the node listens for no trap.
+    // by default (API-hub-link-drops-deleted-nodes §7); without it the node listens for no trap.
     // Verifies: G-10
     #[test]
     fn the_traps_section_names_the_listener_and_the_bound_per_target() {
@@ -1070,7 +1072,7 @@ role = "ROLE"
     // a peer link to the PHP hub follows the PHP hub, and keeps the Rust hub's entries for at most
     // 72 hours; a node with the hub link alone follows its hub. The setting names either hub, and
     // no other.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[cfg(feature = "php-hub")]
     #[test]
     fn the_followed_hub_is_the_php_hub_of_a_peer_link_and_else_the_hub_of_the_hub_link() {
@@ -1130,7 +1132,7 @@ role = "ROLE"
 
     // Ticket 26 of the hub: the acceptance names the Rust hub the node follows, and no other; with
     // it, the node has no peer links to the PHP mesh, no PHP hub, and no floor of the PHP hub.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[cfg(feature = "php-hub")]
     #[test]
     fn the_acceptance_names_the_followed_rust_hub_and_leaves_out_the_php_hub() {
@@ -1193,7 +1195,7 @@ role = "ROLE"
     // once the operator accepted it, after which the node opens and accepts no peer link, so a
     // peer with a certificate without UUID and roles finds no link that takes it. A transition
     // mode the file names wins.
-    // Verifies: SEC-mtls-node-identity-roles, API-hub-node-protocol
+    // Verifies: SEC-mtls-node-identity-roles, API-hub-link-drops-deleted-nodes
     #[test]
     fn the_transition_mode_is_on_until_the_acceptance_where_the_file_names_none() {
         let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();

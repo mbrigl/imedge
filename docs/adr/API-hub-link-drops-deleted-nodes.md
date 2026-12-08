@@ -1,6 +1,6 @@
 # API-hub-link-drops-deleted-nodes: The Rust hub and Rust edge nodes speak a versioned protocol of their own, and the hub drops a node deleted while linked
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Project maintainer
 - **Applies to:** the hub link between the Rust hub and Rust edge nodes, its shared crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the registration of nodes in `hub_link.rs` of `imedge-app`, and the hub settings of the node configuration

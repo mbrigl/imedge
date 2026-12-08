@@ -324,7 +324,7 @@ impl InventoryRepository for Stopped {
 // Criterion 7 of ticket 04 of the hub: the command shows the error that stopped a node's change
 // stream and clears it through the running hub, over its admin socket alone; a node the hub does
 // not know is refused, naming it.
-// Verifies: API-mysql-hub-serves-local-socket, API-hub-node-protocol
+// Verifies: API-mysql-hub-serves-local-socket, API-hub-link-drops-deleted-nodes
 #[test]
 fn the_command_shows_and_clears_the_error_of_a_stream() {
     use imedge_adapter_admin::request_stream;

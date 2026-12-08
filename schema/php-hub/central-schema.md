@@ -6,7 +6,7 @@ change stream entry of a Rust edge node must use, so that the PHP hub writes it.
 source of the import
 ([DAT-central-store-own-schema](../../docs/adr/DAT-central-store-own-schema.md)) and the schema of
 the MySQL mode
-([DAT-hub-optionally-on-php-mysql](../../docs/adr/DAT-hub-optionally-on-php-mysql.md)).
+([DAT-mysql-mode-ends-with-rest](../../docs/adr/DAT-mysql-mode-ends-with-rest.md)).
 
 Analysed commits:
 

@@ -1433,7 +1433,7 @@ HUB_NAME = HUB_UUID
 # The line in which the hub names the settings of its writing connection.
 HUB_WRITER = re.compile(r"writes with journal_mode=(\S+) synchronous=(\S+)")
 # The server settings that decide whether a commit of the hub in MySQL mode is durable, which the
-# hub checks at its start (DAT-hub-optionally-on-php-mysql, API-hub-node-protocol §7).
+# hub checks at its start (DAT-mysql-mode-ends-with-rest, API-hub-link-drops-deleted-nodes §7).
 MYSQL_DURABILITY = ("innodb_flush_log_at_trx_commit", "sync_binlog", "log_bin")
 # The answer of `imedge-hub stream <node>`.
 HUB_STREAM = re.compile(r"written up to (\d+-\d+), (flowing|stopped: .*)$")

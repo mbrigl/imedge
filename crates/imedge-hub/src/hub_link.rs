@@ -1,11 +1,11 @@
-//! The hub's listener of the hub link (API-hub-node-protocol): the TLS 1.3 of the PKI adapter,
-//! which presents the hub's own node certificate and accepts only certificates of the hub's CA
-//! (SEC-hub-ca-one-online-key §22), under the strict identity policy alone, joined to the node-link
-//! adapter, which accepts the links of edge nodes, registers them in the central inventory, and
-//! reads their change streams into it through the one writer of the ingest, and their trap
-//! streams into the forwarding of traps. Its links carry the
-//! calls of the REST interface to the nodes and their health.
-//! The hub link knows no transition mode (§2): a certificate without the node UUID fails.
+//! The hub's listener of the hub link (API-hub-link-drops-deleted-nodes): the TLS 1.3 of the PKI
+//! adapter, which presents the hub's own node certificate and accepts only certificates of the
+//! hub's CA (SEC-hub-ca-one-online-key §22), under the strict identity policy alone, joined to the
+//! node-link adapter, which accepts the links of edge nodes, registers them in the central
+//! inventory, and reads their change streams into it through the one writer of the ingest, and
+//! their trap streams into the forwarding of traps. Its links carry the calls of the REST interface
+//! to the nodes and their health. The hub link knows no transition mode (§2): a certificate without
+//! the node UUID fails.
 //!
 //! The same listener serves the enrollment of new nodes (SEC-enrollment-tokens-by-hub-command):
 //! under the ALPN protocol `imedge-enroll/1` it presents the hub's certificate and the CA

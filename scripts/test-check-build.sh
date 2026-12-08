@@ -43,7 +43,7 @@
 #
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
 # Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
-# Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-hub-optionally-on-php-mysql
+# Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-mysql-mode-ends-with-rest
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
 #
 # Usage:
@@ -186,7 +186,7 @@ expect "the hub's composition crate on an adapter of the edge fails" "$dir" \
   "imedge-hub depends on imedge-adapter-snmp, which belongs to the role edge alone" \
   "Composition crates apart failed"
 
-# The hub without its feature mysql holds no MySQL client (DAT-hub-optionally-on-php-mysql §1): a
+# The hub without its feature mysql holds no MySQL client (DAT-mysql-mode-ends-with-rest §1): a
 # hub that depends on the MySQL adapter always, not under its feature, fails at the gate, before
 # anything compiles.
 dir="$(workspace hub-mysql-always)"

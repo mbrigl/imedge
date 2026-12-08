@@ -73,7 +73,8 @@ impl InventoryRecord {
     /// The SHA-1 of the record: of its type, its key, and its fields in their order, each name
     /// and value with its length and the kind of its value, so that no two records share one by
     /// their encoding. The change stream entries of the hub link carry it
-    /// (API-hub-node-protocol §7), and the hub writes no record whose fields do not match it.
+    /// (API-hub-link-drops-deleted-nodes §7), and the hub writes no record whose fields do not
+    /// match it.
     pub fn checksum(&self) -> [u8; 20] {
         use sha1::{Digest, Sha1};
         fn part(hash: &mut Sha1, bytes: &[u8]) {
@@ -139,7 +140,7 @@ mod tests {
 
     // A change of any part of a record changes its checksum, and so does the kind of a value
     // that reads alike.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_checksum_changes_with_every_part_of_a_record() {
         let base = record(vec![("mtu".into(), FieldValue::Integer(1500))]);

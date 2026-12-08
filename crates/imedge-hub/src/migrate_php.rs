@@ -5,7 +5,7 @@
 //!
 //! The edge keeps the PHP node's UUID and name, since the targets, the stream position, and the
 //! metric stores of the central database name that node; the hub takes a new UUID and the name
-//! `<name>-hub`. The hub runs in MySQL mode (DAT-hub-optionally-on-php-mysql), with the password
+//! `<name>-hub`. The hub runs in MySQL mode (DAT-mysql-mode-ends-with-rest), with the password
 //! of the PHP node's inventory feature in a file of its own: in shadow operation on a copy of the
 //! PHP node's database, which `php.toml` names for `imedge-hub switch`; the switch moves it onto
 //! that database and gives it the PHP node's metric store of Icinga performance data, which the

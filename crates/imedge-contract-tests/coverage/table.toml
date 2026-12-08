@@ -452,7 +452,7 @@ proposed = true
 [[call]]
 kind = "compat"
 name = "node.getDbStream"
-gap = "the view of a node's change stream entry by entry with its positions (NodeDbStreamTable.php:30); the change stream carries the node's inventory to the hub (API-hub-node-protocol §7), which applies it, and REST serves what it holds as the types inventory-record, metric-file, and trap; a REST read of the raw stream would name its positions, which §2 forbids"
+gap = "the view of a node's change stream entry by entry with its positions (NodeDbStreamTable.php:30); the change stream carries the node's inventory to the hub (API-hub-link-drops-deleted-nodes §7), which applies it, and REST serves what it holds as the types inventory-record, metric-file, and trap; a REST read of the raw stream would name its positions, which §2 forbids"
 proposed = true
 
 [[call]]

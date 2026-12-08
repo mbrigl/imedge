@@ -644,7 +644,7 @@ fn the_pinned_variants_of_a_target_stay_until_they_are_cleared() {
 // goes back, apart from the floor of the PHP hub; a trim up to a position removes every older
 // entry but the definitions of RRD files, and raises the horizon, so that a read below it is
 // answered as gone.
-// Verifies: API-hub-node-protocol, DAT-embedded-store-replaces-redis
+// Verifies: API-hub-link-drops-deleted-nodes, DAT-embedded-store-replaces-redis
 #[test]
 fn acknowledgements_stay_and_a_trim_up_to_a_position_keeps_the_definitions() {
     let dir = dir("acknowledged");
@@ -714,7 +714,7 @@ fn acknowledgements_stay_and_a_trim_up_to_a_position_keeps_the_definitions() {
 // Ticket 26 of the hub: a command beside a stopped node reads the node's oldest kept position and
 // the position the PHP hub stored without writing to the store; it gets no answer while the
 // node holds the store, and zero for a node that has none yet.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[test]
 fn the_kept_positions_are_read_beside_a_stopped_node_alone() {
     let dir = dir("kept-positions");

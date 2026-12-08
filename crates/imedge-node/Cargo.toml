@@ -42,7 +42,7 @@ imedge-adapter-compat.workspace = true
 imedge-adapter-php-hub = { workspace = true, optional = true }
 # The translation into the PHP hub's rows (ARC-php-schema-in-shared-crate §8).
 imedge-php-schema = { workspace = true, optional = true }
-# The link to the Rust hub (API-hub-node-protocol §11), which the edge alone wires.
+# The link to the Rust hub (API-hub-link-drops-deleted-nodes §11), which the edge alone wires.
 imedge-adapter-hub-link.workspace = true
 imedge-adapter-pki.workspace = true
 imedge-link.workspace = true

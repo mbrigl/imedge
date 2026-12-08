@@ -5,12 +5,12 @@
 # imedge-hub.socket, moves that unit and the tmpfiles override of /run/imedge aside, applies the
 # node's tmpfiles entry again, which gives /run/imedge back to imedge, gives the PHP hub's
 # metric store back to imedge, and starts the PHP hub. In MySQL mode the PHP hub starts on the same
-# database, which holds every row the Rust hub wrote (DAT-hub-optionally-on-php-mysql §7); in
+# database, which holds every row the Rust hub wrote (DAT-mysql-mode-ends-with-rest §7); in
 # SQLite mode it starts on its own database, which the import left unchanged, so every write over
 # REST since the switch is lost. The script leaves the Rust hub's state directory as it is, its
 # token file and ca.fingerprint among it, and the PHP hub's directory CA as well. It reaches no
-# edge host (API-hub-node-protocol §12): the runbook then runs `imedge hub follow <PHP hub UUID>`
-# on every edge host.
+# edge host (API-hub-link-drops-deleted-nodes §12): the runbook then runs
+# `imedge hub follow <PHP hub UUID>` on every edge host.
 #
 # Usage, as root on the hub host:
 #     imedge-hub-rollback.sh [--config FILE] [--tmpfiles FILE] [--socket-unit FILE] [--store DIR]

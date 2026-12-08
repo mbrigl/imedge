@@ -1,4 +1,4 @@
-//! The protocol of the hub link (API-hub-node-protocol §11): the schema of the package
+//! The protocol of the hub link (API-hub-link-drops-deleted-nodes §11): the schema of the package
 //! `imedge.link.v1`, the code `prost` generates from it, the framing, the version rules, and the
 //! sealing key of a hello. The crate performs no I/O. The adapter `imedge-adapter-hub-link`
 //! speaks it for an edge node, and `imedge-adapter-node-link` for the hub. The module [`enroll`]
@@ -31,26 +31,27 @@ pub mod v1 {
 pub const DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/descriptor_set.bin"));
 
 /// The ALPN protocol of the hub link, which both sides announce and require
-/// (API-hub-node-protocol §2).
+/// (API-hub-link-drops-deleted-nodes §2).
 pub const ALPN: &[u8] = b"imedge-link/1";
 
 /// The major versions of the protocol this build speaks, the highest last.
 pub const VERSIONS: &[u32] = &[1];
 
 /// The number of the message kind of an assignment in a frame, which a node names in the kinds
-/// of its hello where it takes assignments (API-hub-node-protocol §5, §8).
+/// of its hello where it takes assignments (API-hub-link-drops-deleted-nodes §5, §8).
 pub const ASSIGNMENT_KIND: u32 = 7;
 
 /// The number of the message kind of a call in a frame, which a node names in the kinds of its
-/// hello where it answers calls (API-hub-node-protocol §5, §9).
+/// hello where it answers calls (API-hub-link-drops-deleted-nodes §5, §9).
 pub const CALL_KIND: u32 = 9;
 
 /// The number of the message kind of a question for the health in a frame, which a node names in
-/// the kinds of its hello where it reports its health (API-hub-node-protocol §5, §10).
+/// the kinds of its hello where it reports its health (API-hub-link-drops-deleted-nodes §5, §10).
 pub const HEALTH_KIND: u32 = 11;
 
 /// The number of the message kind of a read of the trap stream in a frame, which a node names in
-/// the kinds of its hello where it offers its trap stream (API-hub-node-protocol §5, §7).
+/// the kinds of its hello where it offers its trap stream (API-hub-link-drops-deleted-nodes §5,
+/// §7).
 pub const TRAPS_KIND: u32 = 13;
 
 /// The number of the message kind of a renewal of the node's certificate in a frame
@@ -68,9 +69,9 @@ pub const KINDS: &[u32] = &[
     RENEWAL_KIND,
 ];
 
-/// The certificate role a message requires of its sender (API-hub-node-protocol §9): a peer role,
-/// which every node certificate of the hub link carries, or the control role, which an operation
-/// that changes a metric store or sends a credential requires.
+/// The certificate role a message requires of its sender (API-hub-link-drops-deleted-nodes §9): a
+/// peer role, which every node certificate of the hub link carries, or the control role, which an
+/// operation that changes a metric store or sends a credential requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Required {
     Peer,
@@ -81,7 +82,7 @@ pub enum Required {
 /// message: the control role for an assignment, which sends credentials, and for a call whose
 /// operation changes a metric store or the node's discovery jobs, or has the node poll a target;
 /// the peer role for every other kind, the renewal of a node's certificate among them
-/// (API-hub-node-protocol §9, SEC-enrollment-tokens-by-hub-command §9).
+/// (API-hub-link-drops-deleted-nodes §9, SEC-enrollment-tokens-by-hub-command §9).
 pub fn required_role(message: &v1::frame::Message) -> Required {
     use v1::call::Operation;
     use v1::frame::Message;
@@ -135,24 +136,24 @@ pub fn required_role(message: &v1::frame::Message) -> Required {
     }
 }
 
-/// The most bytes the encoded message of one frame may take (API-hub-node-protocol §3). A
-/// receiver refuses a longer frame once its length arrives and ends the link.
+/// The most bytes the encoded message of one frame may take (API-hub-link-drops-deleted-nodes §3).
+/// A receiver refuses a longer frame once its length arrives and ends the link.
 pub const FRAME_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// How long a side waits without sending a frame before it sends a ping
-/// (API-hub-node-protocol §10).
+/// (API-hub-link-drops-deleted-nodes §10).
 pub const PING_AFTER: Duration = Duration::from_secs(15);
 
 /// How long a side waits without receiving a frame before it ends the link
-/// (API-hub-node-protocol §10).
+/// (API-hub-link-drops-deleted-nodes §10).
 pub const SILENCE_AT_MOST: Duration = Duration::from_secs(45);
 
 /// The longest a node waits with its answer to a read of its stream while no entry follows the
-/// position (API-hub-node-protocol §7).
+/// position (API-hub-link-drops-deleted-nodes §7).
 pub const WAIT_AT_MOST: Duration = Duration::from_secs(30);
 
-/// The most bytes of entries an answer to a read of a stream holds (API-hub-node-protocol §7),
-/// well within a frame of [`FRAME_AT_MOST`].
+/// The most bytes of entries an answer to a read of a stream holds
+/// (API-hub-link-drops-deleted-nodes §7), well within a frame of [`FRAME_AT_MOST`].
 pub const ANSWER_AT_MOST: usize = 16 * 1024 * 1024;
 
 /// When a side of a link sends a ping, and when it ends a silent link: [`PING_AFTER`] and
@@ -195,7 +196,7 @@ pub fn encode(message: v1::frame::Message) -> Bytes {
 }
 
 /// The message of the payload of a frame; none for a message kind this build does not know,
-/// which the receiver ignores (API-hub-node-protocol §5).
+/// which the receiver ignores (API-hub-link-drops-deleted-nodes §5).
 ///
 /// # Errors
 /// When the payload is no frame of the schema.
@@ -213,7 +214,7 @@ pub fn choose_version(offered: &[u32]) -> Option<u32> {
         .copied()
 }
 
-/// The sealing key of one hello (API-hub-node-protocol §8): a P-256 key pair of
+/// The sealing key of one hello (API-hub-link-drops-deleted-nodes §8): a P-256 key pair of
 /// DHKEM(P-256, HKDF-SHA256), new for each hello and held in memory only. The hub seals each
 /// secret of a credential to its public half.
 pub struct SealingKey {
@@ -299,7 +300,7 @@ fn associated(credential: &[u8; 16], generation: u64, field: &str) -> Vec<u8> {
 
 /// Seals the secret `plain` of the field `field` of the credential `credential` in the assignment
 /// `generation` to the node `node`, under the public half `public` of the sealing key of its hello
-/// (API-hub-node-protocol §8).
+/// (API-hub-link-drops-deleted-nodes §8).
 ///
 /// # Errors
 /// When `public` is no P-256 point, or the system has no randomness to give.
@@ -345,7 +346,7 @@ impl fmt::Debug for SealingKey {
 mod tests {
     use super::*;
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_highest_shared_version_is_chosen() {
         assert_eq!(choose_version(&[1]), Some(1));
@@ -354,7 +355,7 @@ mod tests {
         assert_eq!(choose_version(&[]), None);
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn each_sealing_key_is_new_and_a_p256_point() {
         let first = SealingKey::generate();
@@ -370,7 +371,7 @@ mod tests {
 
     // A sealed secret opens with the key of the hello it was sealed to, for its node, credential,
     // generation, and field alone, and holds no plain text.
-    // Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+    // Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
     #[test]
     fn a_sealed_secret_opens_for_its_key_node_credential_generation_and_field_alone() {
         let key = SealingKey::generate();
@@ -425,7 +426,7 @@ mod tests {
     // data (the credential UUID, the generation big-endian, and the field's name) are a contract
     // between the builds of hub and node, and a change of their layout fails here, not at an
     // older node.
-    // Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+    // Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
     #[test]
     fn a_recorded_sealed_secret_opens_with_the_key_of_its_seed() {
         let (private, public) =
@@ -466,7 +467,7 @@ mod tests {
     // Each message kind declares its role: what sends a credential or changes a metric store or
     // the node's jobs requires the control role, every other kind the peer role, the renewal of a
     // node's certificate among them.
-    // Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles
+    // Verifies: API-hub-link-drops-deleted-nodes, SEC-mtls-node-identity-roles
     // Verifies: SEC-enrollment-tokens-by-hub-command
     #[test]
     fn each_message_kind_declares_the_role_it_requires() {
@@ -530,7 +531,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_ping_comes_well_before_the_silence_ends_a_link() {
         assert_eq!(PING_AFTER, Duration::from_secs(15));

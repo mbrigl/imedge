@@ -775,7 +775,7 @@ fn names_are_unique_regardless_of_case() {
 // credential of another tenant that a target of the node names, as a database written outside
 // REST may hold, comes without its secrets, so that its plain text never passes through the
 // hub's memory; the selection withholds it anyway.
-// Verifies: API-hub-node-protocol, SEC-hub-credential-key-in-file
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-hub-credential-key-in-file
 #[test]
 fn the_source_opens_the_secrets_of_the_nodes_tenant_alone() {
     use imedge_app::distribution::ConfigurationSource;

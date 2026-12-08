@@ -26,7 +26,7 @@
 #                                              MySQL client, no MySQL adapter, and no crate of the
 #                                              PHP schema, each named on a line that ends in
 #                                              [build/mysql:default]
-#                                              (DAT-hub-optionally-on-php-mysql §1,
+#                                              (DAT-mysql-mode-ends-with-rest §1,
 #                                              ARC-php-schema-in-shared-crate §8)
 #   5. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
 #                                              the calls clippy.toml disallows: a queue or a
@@ -76,7 +76,7 @@
 # every time.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
-# Verifies: OPS-hub-link-crates-chosen, DAT-hub-optionally-on-php-mysql
+# Verifies: OPS-hub-link-crates-chosen, DAT-mysql-mode-ends-with-rest
 #
 # Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, the C headers of
 # musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.
@@ -119,9 +119,9 @@ RELEASE_BINARIES=(imedge-node:imedge imedge-hub:imedge-hub
 # The composition crate of each role (ARC-roles-by-composition §5), and the adapters only that
 # role wires: the collectors, the state store, the peer link to the PHP hub, and the edge's side
 # of the hub link of an edge node (§1), and those of the hub: the central inventory in SQLite, the
-# admin socket, the hub's side of the hub link (API-hub-node-protocol §11), the REST interface
-# (API-versioned-rest-management), the Icinga ingest, and its export to ClickHouse. Each adapter
-# joins its list with the ticket that makes it.
+# admin socket, the hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), the REST
+# interface (API-versioned-rest-management), the Icinga ingest, and its export to ClickHouse. Each
+# adapter joins its list with the ticket that makes it.
 EDGE_CRATE=imedge-node
 HUB_CRATE=imedge-hub
 EDGE_ONLY_ADAPTERS=(imedge-adapter-icmp imedge-adapter-snmp imedge-adapter-tcp
@@ -139,10 +139,10 @@ EDGE_LEAN_TESTS=(rust_hub_link renewal hub_link_certificates)
 #   alone builds without the feature agent the workspace unifies in.
 EDGE_ALONE_TESTS=(traps)
 # - The hub with its feature mysql: the hub as systemd runs it, started and stopped in the SQLite
-#   mode of the build with the feature (DAT-hub-optionally-on-php-mysql, Consequences).
+#   mode of the build with the feature (DAT-mysql-mode-ends-with-rest, Consequences).
 HUB_MYSQL_TESTS=(service)
 
-# The crates a hub built without its feature mysql must not hold (DAT-hub-optionally-on-php-mysql
+# The crates a hub built without its feature mysql must not hold (DAT-mysql-mode-ends-with-rest
 # §1, ARC-php-schema-in-shared-crate §8): the MySQL clients of crates.io, the MySQL adapter, and
 # the shared crate of the PHP schema.
 MYSQL_CRATES=(sqlx-mysql mysql mysql_async mysql_common imedge-adapter-php-mysql imedge-php-schema)
@@ -327,7 +327,7 @@ hub_without_mysql() {
     while IFS= read -r dep; do
       [[ "$dep" == "$crate" ]] || continue
       echo "check-build: $HUB_CRATE without its feature mysql depends on $dep" \
-        "(DAT-hub-optionally-on-php-mysql §1) [build/mysql:default]" >&2
+        "(DAT-mysql-mode-ends-with-rest §1) [build/mysql:default]" >&2
       found=1
     done <<< "$deps"
   done
@@ -441,7 +441,7 @@ release_digest() {
 }
 
 # static_release — each release binary an installation runs, for each musl target, and the hub
-# built with its feature mysql (DAT-hub-optionally-on-php-mysql §8), links no shared library
+# built with its feature mysql (DAT-mysql-mode-ends-with-rest §8), links no shared library
 # (SEC-no-system-libraries §1), and holds no name of node.wait. ldd reads the x86_64 binaries;
 # readelf reads all, since ldd cannot run a binary of another architecture. Without
 # --static-release, it skips when the stamp of its last pass holds the digest of today's inputs.

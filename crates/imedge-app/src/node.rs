@@ -75,7 +75,7 @@ pub trait PeerLinks: Send + Sync {
 }
 
 /// The hubs the node follows as it runs with them, and the positions of its change stream that
-/// decide whether it may follow the PHP hub again (API-hub-node-protocol §12, §13).
+/// decide whether it may follow the PHP hub again (API-hub-link-drops-deleted-nodes §12, §13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubSettings {
     /// The hub the node follows; none where no hub reads its change stream.

@@ -201,7 +201,8 @@ impl RedbStateStore {
 
 /// The node's oldest kept position, the horizon, and the position the PHP hub stored, the floor,
 /// of the state store in the file `path`, read without writing to it: for a command that runs
-/// beside a stopped node (API-hub-node-protocol §12). Both are zero where the file does not exist.
+/// beside a stopped node (API-hub-link-drops-deleted-nodes §12). Both are zero where the file does
+/// not exist.
 ///
 /// # Errors
 /// [`io::ErrorKind::ResourceBusy`] where another process holds the store, as the running node

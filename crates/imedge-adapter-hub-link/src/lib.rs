@@ -1,7 +1,7 @@
-//! The edge node's side of the hub link (API-hub-node-protocol §11): the node opens the link to
-//! the Rust hub its configuration names and holds it, reconnecting after it ends (§1). The link
-//! runs TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates on both sides, and
-//! refuses a hub whose certificate does not carry the UUID the configuration names (§2). The
+//! The edge node's side of the hub link (API-hub-link-drops-deleted-nodes §11): the node opens the
+//! link to the Rust hub its configuration names and holds it, reconnecting after it ends (§1). The
+//! link runs TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates on both sides,
+//! and refuses a hub whose certificate does not carry the UUID the configuration names (§2). The
 //! node says who it is in its hello, with a new sealing key for each hello (§6, §8), and keeps the
 //! link alive with pings until it falls silent (§10).
 //!
@@ -113,7 +113,7 @@ pub const ENTRIES_AT_MOST: usize = 10_000;
 pub const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// The refusal of a read of the trap stream by a hub the node does not follow
-/// (API-hub-node-protocol §7).
+/// (API-hub-link-drops-deleted-nodes §7).
 pub const NOT_FOLLOWED: &str = "the node offers its trap stream only to the hub it follows";
 
 /// The most calls and questions for the health the node answers at once; it refuses a call
@@ -808,9 +808,9 @@ const DIFFERENCES_NAMED: usize = 10;
 
 /// Compares the targets `targets` of the assignment of generation `generation` of the hub `hub`,
 /// which the node does not follow, with the targets the followed hub handed it in `known`, and
-/// applies none of it (API-hub-node-protocol §12): logs each difference, and returns the reason of
-/// the acknowledgement, which names the first [`DIFFERENCES_NAMED`] of them for the hub's log,
-/// with the differences.
+/// applies none of it (API-hub-link-drops-deleted-nodes §12): logs each difference, and returns the
+/// reason of the acknowledgement, which names the first [`DIFFERENCES_NAMED`] of them for the hub's
+/// log, with the differences.
 fn compared(
     known: &KnownTargets,
     targets: &[AssignedTarget],
@@ -1599,7 +1599,7 @@ enum Answer {
 /// entries after its position once one follows, or none after the wait, or the defined answer for
 /// a position below what the node keeps. The wait ends at [`WAIT_AT_MOST`], and at half the
 /// read's deadline, so that the answer reaches the hub in time; a read whose deadline passes is
-/// dropped (API-hub-node-protocol §4).
+/// dropped (API-hub-link-drops-deleted-nodes §4).
 async fn answer(settings: HubLinkSettings, read: ReadChanges, arrived: Instant) -> Answer {
     let deadline = arrived + Duration::from_millis(u64::from(read.deadline_ms));
     let wait_until =
@@ -1887,7 +1887,7 @@ mod tests {
 
     // An answer stops before the entry that would take it past its bound, but holds one entry
     // whatever its size.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn an_answer_holds_at_least_one_entry_and_stays_within_its_bytes() {
         let changes: Vec<Change> = (1..=10).map(|i| change(i, &"x".repeat(1000))).collect();
@@ -2123,7 +2123,7 @@ mod tests {
     // The review of ticket 25 of the hub: a call whose operation this build does not know, such
     // as one a later minor version adds, arrives without an operation; the node refuses it and
     // runs nothing (API-hub-calls-edge-nodes §1).
-    // Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+    // Verifies: API-hub-calls-edge-nodes, API-hub-link-drops-deleted-nodes
     #[tokio::test]
     async fn a_call_of_an_operation_this_build_does_not_know_is_refused_and_runs_nothing() {
         use prost::Message as _;
@@ -2560,7 +2560,7 @@ mod tests {
 
     // A delete carries the key of the record before it, and neither fields nor a checksum; an
     // integer beyond 64 bits travels in decimal.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_delete_carries_its_key_alone_and_a_wide_integer_its_decimal() {
         let mut deleted = change(1, "gone");
@@ -2649,7 +2649,7 @@ mod tests {
     // Criterion 3 of ticket 13 of the hub, at the node: a hub the node does not follow gets the
     // defined refusal and no trap; the hub it follows gets the traps after its position in order,
     // within the bytes it asks, at least one, and the defined answer below the horizon.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[tokio::test]
     async fn the_trap_stream_goes_to_the_hub_the_node_follows_and_is_refused_to_another() {
         let store: Arc<dyn TrapStore> = Arc::new(Kept {

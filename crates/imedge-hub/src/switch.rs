@@ -8,7 +8,7 @@
 //! services is the systemd adapter's, by systemd's commands or by those the operator names
 //! (§9).
 //!
-//! - **MySQL mode** (DAT-hub-optionally-on-php-mysql §5, API-mysql-hub-serves-local-socket §7):
+//! - **MySQL mode** (DAT-mysql-mode-ends-with-rest §5, API-mysql-hub-serves-local-socket §7):
 //!   the hub's configuration names the PHP hub's database instead of the copy, the tmpfiles
 //!   override gives `/run/imedge` to root, the socket unit `imedge-hub.socket` serves the local
 //!   socket, and the edge node beside the hub takes a socket of its own.
@@ -23,8 +23,8 @@
 //! `CA/ca_cert.pem` and the certificates of `CA/signed` for the overview of the certificates
 //! without UUID and roles, never `CA/ca_key.pem`, and changes nothing below the PHP hub's
 //! directory `CA` (SEC-hub-ca-one-online-key §15 to §18). It names the certificates that keep the
-//! transition mode on. The command reaches no edge host (API-hub-node-protocol §12): the runbook
-//! runs `imedge hub follow` there.
+//! transition mode on. The command reaches no edge host (API-hub-link-drops-deleted-nodes §12): the
+//! runbook runs `imedge hub follow` there.
 
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};

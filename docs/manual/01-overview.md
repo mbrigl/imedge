@@ -34,12 +34,12 @@ Two links connect nodes, and they are not the same:
   nodes, and between a Rust edge node and a PHP hub. The edge node connects to the hub's
   listener.
 - A **hub link** is the mTLS connection a Rust edge node opens to the Rust hub, with a protocol of
-  its own ([API-hub-node-protocol](../adr/API-hub-node-protocol.md)). The edge node opens it; the
-  hub calls the edge node back over the same connection, so the edge host needs no listener of
-  its own.
+  its own ([API-hub-link-drops-deleted-nodes](../adr/API-hub-link-drops-deleted-nodes.md)). The edge
+  node opens it; the hub calls the edge node back over the same connection, so the edge host needs
+  no listener of its own.
 
 The hub keeps its central inventory in one of two modes
-([DAT-hub-optionally-on-php-mysql](../adr/DAT-hub-optionally-on-php-mysql.md)):
+([DAT-mysql-mode-ends-with-rest](../adr/DAT-mysql-mode-ends-with-rest.md)):
 
 - **SQLite mode**, the default: its own database `inventory.db` in its state directory, with a
   schema of its own, REST under `/api/v1`, the Icinga ingest, trap forwarding, and backups.

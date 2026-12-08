@@ -1,7 +1,7 @@
-//! The hub link as the hub runs it (API-hub-node-protocol, OPS-hub-link-crates-chosen): the hub
-//! as a process over TCP on the loopback, with certificates of a CA of tests, and on the other
-//! side the edge node's adapter, or a peer of the test that speaks the protocol itself where it
-//! plays an attacker. The hub registers an edge node in its central inventory by UUID and name,
+//! The hub link as the hub runs it (API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen):
+//! the hub as a process over TCP on the loopback, with certificates of a CA of tests, and on the
+//! other side the edge node's adapter, or a peer of the test that speaks the protocol itself where
+//! it plays an attacker. The hub registers an edge node in its central inventory by UUID and name,
 //! and registers nothing for a peer it refuses.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -75,7 +75,8 @@ async fn next(link: &mut Raw) -> Option<Message> {
 // Criteria 2 and 3 of the ticket: a hub with an empty database registers the edge node that
 // names it, by UUID and name; the node links again under the same UUID, by another name, and its
 // record stays as it was.
-// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen, DAT-central-store-own-schema
+// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
+// Verifies: DAT-central-store-own-schema
 #[tokio::test]
 async fn an_edge_node_registers_by_uuid_and_name_and_a_known_one_stays() {
     let hub = Hub::new("registers");
@@ -101,7 +102,8 @@ async fn an_edge_node_registers_by_uuid_and_name_and_a_known_one_stays() {
 // Criteria 4 and 5 of the ticket: a certificate of an untrusted CA, a handshake without the ALPN
 // protocol, and a certificate of the PHP hub's CA without UUID and roles each fail, and the hub
 // registers nothing. The hub link has no transition mode to take the last one by.
-// Verifies: API-hub-node-protocol, SEC-mtls-node-identity-roles, SEC-hub-ca-one-online-key
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-mtls-node-identity-roles
+// Verifies: SEC-hub-ca-one-online-key
 #[tokio::test]
 async fn an_untrusted_certificate_no_alpn_or_a_certificate_without_uuid_registers_nothing() {
     let hub = Hub::new("refuses");
@@ -137,7 +139,7 @@ async fn an_untrusted_certificate_no_alpn_or_a_certificate_without_uuid_register
 
 // Criterion 7 of the ticket: the attacker holds a valid certificate of its own and names another
 // node in its hello.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn a_hello_for_another_node_than_the_certificate_is_refused() {
     let hub = Hub::new("not-the-certificate");
@@ -157,7 +159,7 @@ async fn a_hello_for_another_node_than_the_certificate_is_refused() {
 
 // Criteria 8 and 9 of the ticket: a name with `/` registers nothing, and a name another node
 // holds, compared without regard to case, is refused with a log line that names both UUIDs.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn a_name_with_a_slash_or_one_another_node_holds_registers_nothing() {
     let hub = Hub::new("names");
@@ -197,7 +199,7 @@ async fn a_name_with_a_slash_or_one_another_node_holds_registers_nothing() {
 
 // Criterion 10 of the ticket: unlike the PHP hub's listener, the hub's does not wait for a peer
 // that connects and says nothing, nor for one that stops after the first bytes of its handshake.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn a_peer_that_stalls_in_its_handshake_holds_up_no_other() {
     let hub = Hub::new("stalls");
@@ -219,7 +221,7 @@ async fn a_peer_that_stalls_in_its_handshake_holds_up_no_other() {
 
 // Criterion 11 of the ticket, on a link that is up: the hub ends it once the length of a frame
 // over 64 MiB arrives, before any of its payload.
-// Verifies: API-hub-node-protocol, OPS-hub-link-crates-chosen
+// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
 #[tokio::test]
 async fn a_frame_over_64_mib_ends_the_link_once_its_length_arrives() {
     let hub = Hub::new("frame");
@@ -252,7 +254,7 @@ async fn a_frame_over_64_mib_ends_the_link_once_its_length_arrives() {
 // Criterion 12 of the ticket, on the hub's side: a node that falls silent after its hello gets a
 // ping, and the hub then ends the link. The hub's adapter runs here with a ping after 100 ms and
 // a silence of 400 ms in place of 15 and 45 seconds.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn the_hub_pings_a_silent_node_and_then_ends_its_link() {
     let store = Arc::new(Nodes::default());
@@ -380,7 +382,8 @@ impl InventoryRepository for Nodes {
 // message named in the hub's log; so does a node that sends an answer or a health report where
 // its hello did not name the kinds of the call and of the question for the health. A node whose
 // certificate lacks the role peer, which a hello requires, gets the hello's refusal.
-// Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes, SEC-mtls-node-identity-roles
+// Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
+// Verifies: SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn a_message_the_hub_does_not_accept_from_a_node_ends_its_link() {
     use imedge_link::v1::{Answer, Assignment, Call, HealthReport, ReadHealth};
@@ -515,7 +518,7 @@ fn refused_answers() -> [(Answering, bool, &'static str); 5] {
 // node that answers a read of its change stream with more entries than it asked for. It logs each
 // and holds no such answer. After an answer of dropped traps above the position, it reads on at
 // once from where the node keeps them.
-// Verifies: API-hub-node-protocol
+// Verifies: API-hub-link-drops-deleted-nodes
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_the_hub_did_not_ask_for_ends_the_link() {
     use imedge_link::v1::{Gone, Position, Traps};

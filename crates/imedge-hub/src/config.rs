@@ -27,7 +27,7 @@ pub struct HubConfig {
     #[serde(default)]
     pub hub: HubSection,
     /// The listener of the hub link, over which edge nodes link to the hub
-    /// (API-hub-node-protocol); without the section, the hub accepts none.
+    /// (API-hub-link-drops-deleted-nodes); without the section, the hub accepts none.
     #[serde(default, rename = "hub-link")]
     pub hub_link: Option<HubLinkSection>,
     /// The REST interface (API-versioned-rest-management); absent, the hub serves none.
@@ -38,12 +38,12 @@ pub struct HubConfig {
     #[serde(default)]
     pub icinga: Option<IcingaSection>,
     /// The store of the central inventory: the hub's own in SQLite by default, or the MySQL
-    /// database of the PHP hub (DAT-hub-optionally-on-php-mysql §2).
+    /// database of the PHP hub (DAT-mysql-mode-ends-with-rest §2).
     #[serde(default)]
     pub store: StoreSection,
 }
 
-/// The store of the central inventory (DAT-hub-optionally-on-php-mysql §2).
+/// The store of the central inventory (DAT-mysql-mode-ends-with-rest §2).
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoreSection {
@@ -130,12 +130,12 @@ pub enum Backend {
     #[default]
     Sqlite,
     /// The MySQL or MariaDB database of the PHP hub with the schema of `inventory-feature`
-    /// (DAT-hub-optionally-on-php-mysql).
+    /// (DAT-mysql-mode-ends-with-rest).
     Mysql,
 }
 
 /// Whether this build holds the MySQL mode, by the Cargo feature `mysql`
-/// (DAT-hub-optionally-on-php-mysql §1).
+/// (DAT-mysql-mode-ends-with-rest §1).
 pub const MYSQL_BUILT: bool = cfg!(feature = "mysql");
 
 /// The MySQL or MariaDB database of the PHP hub, reached by its Unix socket or over TCP: over TLS
@@ -197,6 +197,20 @@ impl MysqlSection {
     /// The server's port over TCP.
     pub fn port(&self) -> u16 {
         self.port.unwrap_or(MYSQL_PORT)
+    }
+
+    /// The database and where it is reached, for a message: no password, as the MySQL adapter
+    /// names it.
+    pub fn named(&self) -> String {
+        match &self.socket {
+            Some(socket) => format!("{} on {}", self.database, socket.display()),
+            None => format!(
+                "{} on {}:{}",
+                self.database,
+                self.host.as_deref().unwrap_or_default(),
+                self.port()
+            ),
+        }
     }
 
     /// Refuses a section that names the server twice or not at all, or sets a port or a CA its
@@ -440,7 +454,8 @@ impl RestSection {
 
 /// The listener of the hub link. The hub presents its own node certificate there and accepts
 /// only certificates of its own CA, both in `keys/` of its state directory
-/// (SEC-hub-ca-one-online-key §22, API-hub-node-protocol §2), so the section names no file.
+/// (SEC-hub-ca-one-online-key §22, API-hub-link-drops-deleted-nodes §2), so the section names no
+/// file.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HubLinkSection {
@@ -543,7 +558,7 @@ pub enum ConfigError {
     ClickHouseNoBatch { path: PathBuf },
     #[error(
         "{path}: [store] backend = \"mysql\" needs imedge-hub built with the Cargo feature mysql \
-         (DAT-hub-optionally-on-php-mysql §1, §2); this build holds the hub's own store alone"
+         (DAT-mysql-mode-ends-with-rest §1, §2); this build holds the hub's own store alone"
     )]
     MysqlNotBuilt { path: PathBuf },
     #[error("{path}: [store] backend = \"mysql\" needs the section [store.mysql]")]
@@ -832,7 +847,7 @@ role = "ROLE"
         );
     }
 
-    // Verifies: API-hub-node-protocol, SEC-hub-ca-one-online-key
+    // Verifies: API-hub-link-drops-deleted-nodes, SEC-hub-ca-one-online-key
     #[test]
     fn the_hub_link_listens_where_the_section_says() {
         assert!(
@@ -858,7 +873,7 @@ role = "ROLE"
             assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
         }
 
-        // The hub link has no transition mode to switch on (API-hub-node-protocol §2).
+        // The hub link has no transition mode to switch on (API-hub-link-drops-deleted-nodes §2).
         let transition = format!("{text}transition-mode = true\n");
         let refused = HubConfig::parse(&transition, Path::new("hub.toml")).unwrap_err();
         assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
@@ -1044,7 +1059,7 @@ role = "ROLE"
 
     // The hub's own store is the default, and a section of MySQL beside it is refused, so that
     // no operator believes the hub runs on MySQL.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[test]
     fn the_store_is_the_hubs_own_by_default() {
         let config = parse("hub").unwrap();
@@ -1058,7 +1073,7 @@ role = "ROLE"
     }
 
     // §2: a build without the feature refuses the setting MySQL, naming the feature.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[cfg(not(feature = "mysql"))]
     #[test]
     fn without_the_feature_the_setting_mysql_is_refused_naming_it() {
@@ -1077,8 +1092,8 @@ role = "ROLE"
     // by host, and compares the assignments every 30 seconds unless it names another period of 1
     // second to a day; it refuses the REST interface (API-versioned-rest-management §26) and the
     // receivers of the Icinga ingest beside it, but keeps the hub's own metric store.
-    // Verifies: DAT-hub-optionally-on-php-mysql, API-versioned-rest-management
-    // Verifies: API-hub-node-protocol
+    // Verifies: DAT-mysql-mode-ends-with-rest, API-versioned-rest-management
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[cfg(feature = "mysql")]
     #[test]
     fn the_setting_mysql_needs_its_section_and_takes_no_rest() {
@@ -1252,7 +1267,7 @@ role = "ROLE"
     // A port or a CA that the way to the server leaves unused is refused, not ignored: a port
     // beside the socket, and a CA beside the socket or a host of the loopback, which the hub
     // reaches without TLS.
-    // Verifies: DAT-hub-optionally-on-php-mysql
+    // Verifies: DAT-mysql-mode-ends-with-rest
     #[cfg(feature = "mysql")]
     #[test]
     fn a_port_or_a_ca_the_hub_would_not_use_is_refused() {
@@ -1291,6 +1306,29 @@ role = "ROLE"
             let config = store(&taken).unwrap();
             assert_eq!(config.store.mysql.unwrap().port(), 3307, "{taken}");
         }
+    }
+
+    // A message names the database and where it is reached, as the MySQL adapter names it: by
+    // its socket, or by its host and port, 3306 where the section names none.
+    // Verifies: DAT-mysql-mode-ends-with-rest
+    #[test]
+    fn a_message_names_the_database_by_its_socket_or_its_host_and_port() {
+        let named = |text: &str| {
+            ImportSource::parse(text, Path::new("hub.toml"))
+                .unwrap()
+                .mysql
+                .named()
+        };
+        assert_eq!(named(MYSQL), "imedge on /run/mysqld/mysqld.sock");
+        let tcp = MYSQL.replace(
+            "socket = \"/run/mysqld/mysqld.sock\"\n",
+            "host = \"127.0.0.1\"\n",
+        );
+        assert_eq!(named(&tcp), "imedge on 127.0.0.1:3306");
+        assert_eq!(
+            named(&format!("{tcp}port = 3307\n")),
+            "imedge on 127.0.0.1:3307"
+        );
     }
 
     // The source of an import is the section [store.mysql] of a file, such as the configuration

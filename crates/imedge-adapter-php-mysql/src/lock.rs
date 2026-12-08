@@ -1,4 +1,4 @@
-//! The PHP hub's single instance lock (DAT-hub-optionally-on-php-mysql §6): each hub process
+//! The PHP hub's single instance lock (DAT-mysql-mode-ends-with-rest §6): each hub process
 //! records itself in the table of instances, refreshes its record every 3 seconds, and sets its
 //! stop time on a clean stop. A record is fresh while it has no stop time and was refreshed less
 //! than a minute ago, by the clock of the hub that reads it.
@@ -439,7 +439,7 @@ async fn look_again(
             "this hub's record in the central database {} was removed, and another hub runs \
              there: the process {} ({}) of the user {} on {}, whose record was refreshed {} ms \
              ago; this hub stops, so that one hub runs on the database \
-             (DAT-hub-optionally-on-php-mysql §6)",
+             (DAT-mysql-mode-ends-with-rest §6)",
             refresher.at, other.pid, other.path, other.user, other.host, other.age_ms
         )));
     }

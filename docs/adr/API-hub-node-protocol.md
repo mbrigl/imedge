@@ -1,6 +1,6 @@
 # API-hub-node-protocol: The Rust hub and Rust edge nodes speak a versioned protocol of their own
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [API-hub-link-drops-deleted-nodes](API-hub-link-drops-deleted-nodes.md)
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the hub link between the Rust hub and Rust edge nodes, its shared crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, and the hub settings of the node configuration

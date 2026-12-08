@@ -1,5 +1,5 @@
 //! The calls of the hub to its edge nodes over the hub link, and the health of the nodes, in the
-//! words of the domain (API-hub-node-protocol §9, §10, §11).
+//! words of the domain (API-hub-link-drops-deleted-nodes §9, §10, §11).
 //!
 //! The hub calls a node only with operations of the node's management port: reads of series,
 //! graphs, the state, and the summaries of a file of its metric stores, the flush, the forget, and
@@ -221,7 +221,7 @@ pub const TRIGGER_DELAY_AT_MOST: u32 = 3_600;
 impl Call {
     /// Whether the call changes the node: a metric store or its discovery jobs. Such a call
     /// requires the control role of the hub's certificate, and the node takes it only from the
-    /// hub it follows (API-hub-node-protocol §9, §12).
+    /// hub it follows (API-hub-link-drops-deleted-nodes §9, §12).
     pub fn changes(&self) -> bool {
         matches!(
             self,
@@ -605,7 +605,7 @@ pub struct StoreState {
     pub scheduled_deletions: u64,
 }
 
-/// What a node reports of its health (API-hub-node-protocol §10).
+/// What a node reports of its health (API-hub-link-drops-deleted-nodes §10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthReport {
     pub program_version: String,
@@ -703,8 +703,8 @@ impl NodeCalls for WithOwnStores {
 pub const NODE: &str = "node";
 
 /// The repository of the hub's resources with the health of each node as fields of the node
-/// (API-hub-node-protocol §10): `connected`, `version`, `buffers`, and `metric-stores`, which
-/// the hub link fills. Every other object passes as the repository holds it.
+/// (API-hub-link-drops-deleted-nodes §10): `connected`, `version`, `buffers`, and `metric-stores`,
+/// which the hub link fills. Every other object passes as the repository holds it.
 pub struct WithHealth {
     inner: Arc<dyn ResourceRepository>,
     calls: Arc<dyn NodeCalls>,
@@ -997,8 +997,8 @@ impl Answering {
     /// hub, or of any tenant while no assignment of that hub named the node's
     /// (API-hub-calls-edge-nodes §3); a call of the hub itself or of the local
     /// socket passes. It refuses a call that changes the node from a hub it does not follow
-    /// (API-hub-node-protocol §9, §12). The role of the hub's certificate is the adapter's to
-    /// check, before it hands the call here.
+    /// (API-hub-link-drops-deleted-nodes §9, §12). The role of the hub's certificate is the
+    /// adapter's to check, before it hands the call here.
     ///
     /// # Errors
     /// [`CallError::Refused`] for such a call, which runs nothing, and [`CallError::Failed`]
@@ -1331,7 +1331,7 @@ mod tests {
     // A token's call reaches the node only for the node's tenant at the calling hub, and only once
     // an assignment of that hub has named it; the hub itself and the local socket pass. A refused
     // call runs nothing.
-    // Verifies: API-hub-node-protocol, API-hub-calls-edge-nodes
+    // Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
     #[test]
     fn a_call_of_a_token_of_another_tenant_is_refused_and_runs_nothing() {
         let (counted, answering) = answering();
@@ -1381,7 +1381,7 @@ mod tests {
     }
 
     // A call that changes the node is refused from a hub the node does not follow; a read is not.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn a_hub_the_node_does_not_follow_changes_nothing() {
         let (counted, answering) = answering();
@@ -1470,7 +1470,7 @@ mod tests {
     // job, and a poll, are refused from a hub the node does not follow and run nothing; a walk, a
     // read of summaries, and a poll past their bounds are refused before they run; a node without
     // SNMP targets or discovery fails the call that needs them and still names its scenarios.
-    // Verifies: API-hub-calls-edge-nodes, API-hub-node-protocol
+    // Verifies: API-hub-calls-edge-nodes, API-hub-link-drops-deleted-nodes
     #[test]
     fn the_further_calls_that_change_the_node_follow_the_rules_of_a_call() {
         let (counted, answering) = answering();
@@ -1614,7 +1614,7 @@ mod tests {
     }
 
     // The health names the version, the buffers, and each metric store.
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn the_health_names_the_version_the_buffers_and_the_stores() {
         let (_, answering) = answering();
@@ -1625,7 +1625,7 @@ mod tests {
         assert_eq!(health.stores[0].files, None);
     }
 
-    // Verifies: API-hub-node-protocol
+    // Verifies: API-hub-link-drops-deleted-nodes
     #[test]
     fn each_state_has_a_name_and_back() {
         for state in [
