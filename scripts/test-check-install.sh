@@ -307,10 +307,11 @@ step_shape() {
 # that is neither a comment, an empty line, a set line of three fields, nor a case of six fields
 # with the outcome pass, fail, or usage; a step or a fact that holds a ';' of its own; a step the
 # header does not give, or with the wrong number of words; a set that is not defined; a set no case
-# reaches; and a cycle of sets.
+# reaches; a cycle of sets; a set line whose fact is '-'; and two cases of one name, whose failures
+# could not be told apart.
 read_table() {
   local line item name
-  local -A reached=() named=()
+  local -A reached=() names=()
   local -a todo=()
   SETS=()
   while IFS= read -r line; do
@@ -319,14 +320,16 @@ read_table() {
     if [[ "$line" == 'set '* ]]; then
       [[ ${#FIELDS[@]} -eq 3 && "${FIELDS[0]}" =~ ^set\ @[a-z-]+$ && -n "${FIELDS[1]}" \
         && -n "${FIELDS[2]}" ]] || refuse_table "no set line of three fields: '$line'"
+      [[ "${FIELDS[1]}" != - ]] || refuse_table "a set line without a fact: '$line'"
       items_of "${FIELDS[1]}"
       ((${#ITEMS[@]} == 1)) || refuse_table "a set line of more than one fact: '$line'"
       name="${FIELDS[0]#set }"
       SETS[$name]+="${FIELDS[1]}"$'\x1f'"${FIELDS[2]}"$'\n'
-      [[ "${FIELDS[1]}" != @* ]] || named["${FIELDS[1]}"]+="$name "
     else
       [[ ${#FIELDS[@]} -eq 6 && "${FIELDS[0]}" =~ ^(pass|fail|usage)$ ]] \
         || refuse_table "no case of six fields with the outcome pass, fail, or usage: '$line'"
+      [[ -z "${names[${FIELDS[2]}]:-}" ]] || refuse_table "a second case named '${FIELDS[2]}'"
+      names[${FIELDS[2]}]=1
       items_of "${FIELDS[4]}"
       for item in "${ITEMS[@]}"; do step_shape "$item"; done
       items_of "${FIELDS[5]}"
@@ -494,6 +497,21 @@ every_step="manager zypper rrdtool; exists user imedge; member imedge-web x; ran
 every_step+="; file a; link a b; socket-unit g 0660; exits rpm 0; say a b c; refuse a b -; drop dnf"
 every_step+="; php-node"
 check "every step of the header is read" eval '! refused "pass | - | b | check | $every_step | -"'
+# refused_as <words> <table line...> — whether read_table refuses the table with a message that
+# holds the words.
+# shellcheck disable=SC2317,SC2329 # run by check
+refused_as() {
+  local words="$1" said
+  shift
+  printf '%s\n' "pass | - | a case | check | - | @ok" "set @ok | absent x | nothing at x" "$@" \
+    > "$work/reader-table.txt"
+  said="$( (read_table "$work/reader-table.txt") 2>&1)"
+  (($? == 1)) && [[ "$said" == "fixture table: "*"$words"* ]]
+}
+check "a set line whose fact is '-' is refused as one without a fact" \
+  refused_as "a set line without a fact" "set @ok | - | nothing"
+check "two cases of one name are refused" \
+  refused_as "a second case named 'a case'" "fail | x/y:z | a case | check | - | -"
 check "a set that names itself is refused" refused "set @ok | @ok | itself"
 check "a cycle of two sets is refused" refused "set @ok | @loop | a loop" "set @loop | @ok | back"
 check "a cycle of three sets is refused" \
