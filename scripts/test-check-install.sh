@@ -433,6 +433,25 @@ check "a set fact with a ';' of its own is refused" refused "set @ok | absent x;
 expands() { (expand "$d" "$1") 2> /dev/null; }
 check "a known placeholder expands" expands "!logged chown <dest>/x <release> <outside> <root>"
 check "an unknown placeholder is refused" eval '! expands "!logged chown <dset>/x"'
+# runs_as_imedge — whether a negative fact of the row of the PHP hub's host with --hub fails on a
+# log that runs anything as imedge, whatever comes after the user.
+# shellcheck disable=SC2317,SC2329 # run by check
+runs_as_imedge() {
+  local line entry f
+  line="$(grep -F "| the PHP hub's host, --hub: the hub alone" "$TABLE")"
+  fields_of "$line"
+  FACTS=()
+  facts_of "${FIELDS[5]}"
+  printf 'runuser -u imedge sh -c x\n' > "$d/log"
+  for entry in "${FACTS[@]}"; do
+    f="${entry%%$'\x1f'*}"
+    [[ "$f" == '!'* ]] || continue
+    expand "$d" "$f"
+    fact "$d" "$TEXT" || return 0
+  done
+  return 1
+}
+check "the PHP hub's host with --hub refuses anything run as imedge" runs_as_imedge
 step "$d" php-node
 check "php-untouched holds on the files of php-node" holds_fact php-untouched
 echo changed >> "$d/dest/usr/bin/imedge"
