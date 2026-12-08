@@ -196,6 +196,14 @@ check "a wording after a key is refused" refused "area/rule-x:why @ does not pin
 check "a rule without a reason word is refused" refused "area/rule-x"
 (table_case "no key" fail - 1 "") 2>/dev/null
 check "a failing case that names no key is refused" test "$?" -eq 2
+# counted <outcome> <exit code> — whether table_case counts the case as passed.
+# shellcheck disable=SC2317,SC2329 # run by check
+counted() { (failed=0; table_case "a case" "$1" - "$2" "" 2>/dev/null; ((failed == 0))); }
+check "a usage case holds on exit 2" counted usage 2
+check "a usage case does not hold on exit 1" eval '! counted usage 1'
+check "a passing case does not hold on exit 2" eval '! counted pass 2'
+(table_case "no outcome" skip - 0 "") 2>/dev/null
+check "an outcome other than pass, fail, or usage is refused" test "$?" -eq 2
 
 # --- summary -------------------------------------------------------------------------------
 

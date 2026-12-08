@@ -107,12 +107,18 @@ output_holds() {
   table_holds "$1" "${field/] @ / @ }"
 }
 
-# table_case <name> <pass or fail> <field> <exit code> <output> — count one case of a table: exit
-# code 0 for pass and 1 for fail, and the field holds. A failing case has to name a key.
+# table_case <name> <pass, fail, or usage> <field> <exit code> <output> — count one case of a
+# table: exit code 0 for pass, 1 for fail, and 2 for usage, an argument the script refuses, and the
+# field holds. A failing case has to name a key.
 table_case() {
-  local want=0
-  [[ "$2" == pass ]] || want=1
-  [[ "$2" == pass || "$3" != - ]] || { echo "fixture table: the failing case '$1' names no key" >&2; exit 2; }
+  local want
+  case "$2" in
+    pass) want=0 ;;
+    fail) want=1 ;;
+    usage) want=2 ;;
+    *) echo "fixture table: '$2' of the case '$1' is no pass, fail, or usage" >&2; exit 2 ;;
+  esac
+  [[ "$2" != fail || "$3" != - ]] || { echo "fixture table: the failing case '$1' names no key" >&2; exit 2; }
   if [[ "$4" == "$want" ]] && table_holds "$5" "$3"; then passed=$((passed + 1)); return; fi
   failed=$((failed + 1))
   echo "FAIL: $1 (expected $2 with '$3', exit $4)" >&2
