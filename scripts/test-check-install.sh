@@ -420,13 +420,15 @@ for pair in \
   check "the fact '${pair#*|}' ${pair%%|*}" "${pair%%|*}_fact" "${pair#*|}"
 done
 # refused <table line...> — whether read_table refuses a table of the lines, beside a set the
-# case reaches.
+# case reaches: exit 1 with a message of its own, 'fixture table: …', not any failure, such as
+# bash's on an unbound field.
 # shellcheck disable=SC2317,SC2329 # run by check
 refused() {
+  local said
   printf '%s\n' "pass | - | a case | check | - | @ok" "set @ok | absent x | nothing at x" "$@" \
     > "$work/reader-table.txt"
-  (read_table "$work/reader-table.txt") 2> /dev/null
-  (($? == 1))
+  said="$( (read_table "$work/reader-table.txt") 2>&1)"
+  (($? == 1)) && [[ "$said" == "fixture table: "* ]]
 }
 check "a table the reader reads whole is not refused" eval '! refused "# a comment" ""'
 check "a case of an unknown outcome is refused" refused "fial | x/y:z | a case | check | - | -"
