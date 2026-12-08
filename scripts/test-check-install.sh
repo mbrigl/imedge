@@ -472,6 +472,9 @@ check "the step socket-unit writes its text" \
 step "$d" 'say systemctl show A=1\nB=2'
 check "the step say answers on its word" \
   test "$(CASE="$d" PATH="$d/bin" "$d/bin/systemctl" show x)" = $'A=1\nB=2'
+step "$d" 'say systemd-analyze quiet -'
+check "the step say prints nothing for '-'" \
+  test -z "$(CASE="$d" PATH="$d/bin" "$d/bin/systemd-analyze" quiet)"
 check "the step say leaves the rest as it was" \
   test -z "$(CASE="$d" PATH="$d/bin" "$d/bin/systemctl" daemon-reload)"
 step "$d" 'refuse runuser init -'

@@ -75,7 +75,7 @@
 #                                   its '=', each on a line, then the text
 #   exits <program> <code>          the stand-in does nothing but exit with the code
 #   say <program> <word> <text>     where one of its arguments is the word, the stand-in prints the
-#                                   text on its standard output and exits 0
+#                                   text on its standard output, nothing for '-', and exits 0
 #   refuse <program> <word> <text>  where one of its arguments is the word, it prints the text on
 #                                   its standard error, nothing for '-', and exits 1
 #   drop <program>                  the stand-in is gone, from the PATH or from <release>
