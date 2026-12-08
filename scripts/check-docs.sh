@@ -99,6 +99,15 @@
 #      count. So does a script under scripts/ that neither list runs, unless check-all.sh names
 #      it on an '# On instruction:' line. A job with a matrix reports one check run per entry, so
 #      CONTRIBUTING.md names it by those, '<job> (<values>)', and never by its bare name.
+#   docs/check-tables
+#      Check tables: every check scripts/check-<name>.sh but the runner scripts/check-all.sh has
+#      its cases in a table scripts/fixtures/check-<name>*.txt, and a line of its self-test
+#      scripts/test-check-<name>.sh that is no comment names one, so that a port of the checks is
+#      held to the same cases (NUC-checks-are-bash §8). A check that the table of this rule,
+#      scripts/fixtures/check-docs-record.txt, names on a line '# No table:
+#      scripts/check-<name>.sh <reason>' passes without one; the reason, after an optional dash,
+#      is not empty, and the line names a check of the repository. Whether the self-test runs the
+#      cases the rule cannot read; it holds that the table exists and that the self-test names it.
 #   docs/project-layout
 #      Project Layout integrity: every path listed in the 'Project Layout' block of CONTRIBUTING.md
 #      exists, a trailing '/' meaning a directory. The block is written by hand and nothing else
@@ -1169,6 +1178,52 @@ check_check_lists() {  # docs/check-lists
   done
 }
 
+check_check_tables() {  # docs/check-tables
+  # Every check but the runner has its cases in a table that its self-test reads, so that a port of
+  # the checks is held to the same cases (NUC-checks-are-bash §8). A check the table of this rule
+  # names on a line '# No table: scripts/check-<name>.sh <reason>' passes without one.
+  local rel_record="scripts/fixtures/check-docs-record.txt" line name reason file rel base t selftest code
+  local -a checks=() tables=()
+  local -A excepted=()
+  while IFS= read -r file; do
+    rel="scripts/${file##*/}"
+    [[ "$rel" == scripts/check-all.sh ]] || checks+=("$rel")
+  done < <(find "$ROOT/scripts" -maxdepth 1 -type f -name 'check-*.sh' 2>/dev/null | LC_ALL=C sort)
+  if [[ -f "$ROOT/$rel_record" ]]; then
+    while IFS= read -r line; do
+      [[ "$line" =~ ^#[[:space:]]*No\ table:[[:space:]]*([^[:space:]]*)(.*)$ ]] || continue
+      name="${BASH_REMATCH[1]}" reason="${BASH_REMATCH[2]}"
+      trim "$reason"
+      reason="${TRIMMED#—}" reason="${reason#-}"
+      trim "$reason"
+      if ! _contains "$name" "${checks[@]}"; then
+        add_error "$rel_record: '# No table: $name' names no check scripts/check-<name>.sh of this repository [docs/check-tables:unknown]"
+      elif [[ -z "$TRIMMED" ]]; then
+        add_error "$rel_record: '# No table: $name' gives no reason why the check has no table [docs/check-tables:reason]"
+      fi
+      excepted["$name"]=1
+    done < "$ROOT/$rel_record"
+  fi
+  for rel in "${checks[@]}"; do
+    [[ -v excepted["$rel"] ]] && continue
+    base="${rel#scripts/}" base="${base%.sh}"
+    tables=()
+    for file in "$ROOT/scripts/fixtures/$base"*.txt; do
+      [[ -f "$file" ]] && tables+=("${file##*/}")
+    done
+    if ((${#tables[@]} == 0)); then
+      add_error "$rel: no table scripts/fixtures/$base*.txt holds its cases — write them into one, which its self-test reads, so that a port of the checks is held to them (NUC-checks-are-bash §8) [docs/check-tables:absent]"
+      continue
+    fi
+    selftest="scripts/test-$base.sh"
+    if [[ -f "$ROOT/$selftest" ]]; then
+      code="$(grep -vE '^[[:space:]]*#' "$ROOT/$selftest")"
+      for t in "${tables[@]}"; do [[ "$code" == *"fixtures/$t"* ]] && continue 2; done
+    fi
+    add_error "$rel: its self-test $selftest reads none of its tables scripts/fixtures/$base*.txt — a line of its code, not a comment, names one (NUC-checks-are-bash §8) [docs/check-tables:unread]"
+  done
+}
+
 check_project_layout() {  # docs/project-layout
   local readme="$ROOT/CONTRIBUTING.md"
   if [[ ! -f "$readme" ]]; then
@@ -1503,6 +1558,7 @@ check_section_refs
 check_adr_refs
 check_adr_link_targets
 check_check_lists
+check_check_tables
 check_project_layout
 check_skill_pointers
 check_base_blobs
