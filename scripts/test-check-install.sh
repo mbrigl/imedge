@@ -130,12 +130,15 @@ php_files() {
   (cd "$1/dest" && stat -c '%n %a' "${PHP_FILES[@]}" var/lib/imedge && sha256sum "${PHP_FILES[@]}")
 }
 
-# expand <case> <text> — sets TEXT to the text with the placeholders of the table replaced.
+# expand <case> <text> — sets TEXT to the text with the placeholders of the table replaced, and
+# refuses a placeholder it does not know, such as '<dset>': a negative fact on it would hold.
 expand() {
+  local re='<[a-z]+>'
   TEXT="${2//<dest>/$1/dest}"
   TEXT="${TEXT//<release>/$1/release}"
   TEXT="${TEXT//<outside>/$1/outside}"
   TEXT="${TEXT//<root>/$TREE}"
+  [[ ! "$TEXT" =~ $re ]] || refuse_table "no placeholder ${BASH_REMATCH[0]}: '$2'"
 }
 
 # at <case> <path> — the path of the table: below <dest> unless it starts with '/'.
@@ -426,6 +429,10 @@ check "a set reached only through a set is not refused" \
   eval '! refused "set @ok | @inner | the inner set" "set @inner | absent y | nothing at y"'
 check "a fact with a ';' of its own is refused" refused "pass | - | b | check | - | absent x;absent y"
 check "a set fact with a ';' of its own is refused" refused "set @ok | absent x;absent y | both"
+# shellcheck disable=SC2317,SC2329 # run by check
+expands() { (expand "$d" "$1") 2> /dev/null; }
+check "a known placeholder expands" expands "!logged chown <dest>/x <release> <outside> <root>"
+check "an unknown placeholder is refused" eval '! expands "!logged chown <dset>/x"'
 step "$d" php-node
 check "php-untouched holds on the files of php-node" holds_fact php-untouched
 echo changed >> "$d/dest/usr/bin/imedge"
