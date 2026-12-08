@@ -104,9 +104,9 @@
 #      scripts/check-all.sh has its cases in a table scripts/fixtures/check-<name>.txt or
 #      check-<name>-<more>.txt, and a line of its self-test scripts/test-check-<name>.sh that is no
 #      comment names one, so that a port of the checks is held to the same cases
-#      (NUC-checks-are-bash §8). A table whose name is that of another check,
-#      check-<name>-<more>.sh, is that check's. A check that the table of this rule,
-#      scripts/fixtures/check-docs-record.txt, names on a line '# No table:
+#      (NUC-checks-are-bash §8). A table check-<name>-<more>.txt or check-<name>-<more>-*.txt
+#      of another check, check-<name>-<more>.sh, is that check's. A check that the table of this
+#      rule, scripts/fixtures/check-docs-record.txt, names on a line '# No table:
 #      scripts/check-<name>.sh <reason>' passes without one; the reason, after an optional dash,
 #      is not empty, the line names a check of the repository, and that check's self-test reads
 #      no table of its own, or the line is stale. Whether the self-test runs the cases the rule
@@ -1241,7 +1241,7 @@ check_check_tables() {  # docs/check-tables
     base="${rel#scripts/}" base="${base%.sh}"
     case "${reads["$rel"]}" in
       absent) add_error "$rel: no table of its own holds its cases, scripts/fixtures/$base.txt or a $base-*.txt that is not the table of a check with a longer name — write them into one, which its self-test reads, so that a port of the checks is held to them (NUC-checks-are-bash §8) [docs/check-tables:absent]" ;;
-      unread) add_error "$rel: its self-test scripts/test-$base.sh reads none of its tables scripts/fixtures/$base.txt or $base-*.txt — a line of its code, not a comment, names one (NUC-checks-are-bash §8) [docs/check-tables:unread]" ;;
+      unread) add_error "$rel: its self-test scripts/test-$base.sh reads none of its tables, scripts/fixtures/$base.txt or a $base-*.txt that is not the table of a check with a longer name — a line of its code, not a comment, names one (NUC-checks-are-bash §8) [docs/check-tables:unread]" ;;
     esac
   done
 }
