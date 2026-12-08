@@ -106,6 +106,10 @@
 #   detail <text>          a line of the output is two blanks and the text: what a program printed,
 #                          below a finding, of a text a step of the case wrote
 #
+# A negative fact of the wrong kind holds on anything, and no reader can tell: '!logged' reads its
+# text literally, so a regex there never matches, and '!logged~' matches whole lines, so a part of a
+# line there never does.
+#
 # In every field, <dest>, <release>, <outside>, and <root> stand for the directory the files go
 # below, the directory of the release binaries, a directory of the case outside <dest>, and the
 # repository the check runs from.
