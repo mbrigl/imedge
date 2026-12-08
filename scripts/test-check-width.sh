@@ -59,7 +59,7 @@ check "each fill of a text is put in" fills_to "{letters to 2}x{words to 8}" "aa
 mapfile -t lines < "$TABLE"
 n=0
 for line in "${lines[@]}"; do
-  [[ "$line" == pass' | '* || "$line" == fail' | '* ]] || continue
+  table_row "$line" '^(pass|fail) \| ' '^exclude \| ' || continue
   IFS=$'\x1f' read -r want field name tree <<< "${line// | /$'\x1f'}"
   tree="${tree//$'\x1f'/ | }"
   n=$((n + 1))

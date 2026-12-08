@@ -164,7 +164,7 @@ rewrite() { sed "$2" "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm "$1.tmp"; }
 
 n=0
 while IFS= read -r line; do
-  [[ "$line" =~ ^(pass|fail) ]] || continue
+  table_row "$line" '^(pass|fail) \| ' || continue
   n=$((n + 1))
   IFS=$'\x1f' read -r want needle name tree <<< "${line// | /$'\x1f'}"
   tree="${tree//$'\x1f'/ | }"
