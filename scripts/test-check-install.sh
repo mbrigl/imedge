@@ -480,6 +480,25 @@ check "the step refuse exits 1 on its word" test "$?" -eq 1
 CASE="$d" PATH="$d/bin" "$d/bin/runuser" -u imedge -- "$d/release/imedge" --version > /dev/null
 check "the step refuse leaves the rest as it was" test "$?" -eq 0
 
+# --- every refusal and note ends in its key ----------------------------------------------
+
+# keyless <file> <area> — the lines of the file that refuse, 'fail "…"', or that note, 'echo
+# "install.sh: …"', with no key '[<area>/<rule>:<reason>]' closing their message; a usage line,
+# which exits 2, needs none. The rows of the table reach only some of the messages; this reaches
+# every one.
+keyless() {
+  grep -nE '(fail|echo) "(install\.sh: )?' "$1" | grep -E 'fail "|echo "install\.sh: ' \
+    | grep -vE "\\[$2/[a-z-]+:[a-z]+\\]\"" | grep -vE ' — usage: \$usage"' | grep -v 'fail() {'
+}
+check "every refusal of scripts/check-install.sh ends in its key" \
+  test -z "$(keyless "$ROOT/scripts/check-install.sh" install)"
+check "every refusal and note of packaging/install.sh ends in its key" \
+  test -z "$(keyless "$ROOT/packaging/install.sh" packaging)"
+printf '%s\n' '  [[ -d x ]] || fail "no directory x [install/directories:absent]"' \
+  '  [[ -e y ]] || fail "no file y"' '  echo "install.sh: a note"' > "$work/keyless.sh"
+check "a refusal and a note without a key are found" \
+  test "$(keyless "$work/keyless.sh" install | wc -l)" -eq 2
+
 # --- the key decides, not the wording ------------------------------------------------------
 
 # Every message the table expects, reworded in copies of the check and of install.sh, their keys
