@@ -99,6 +99,18 @@
 #      count. So does a script under scripts/ that neither list runs, unless check-all.sh names
 #      it on an '# On instruction:' line. A job with a matrix reports one check run per entry, so
 #      CONTRIBUTING.md names it by those, '<job> (<values>)', and never by its bare name.
+#   docs/check-tables
+#      Check tables: every check scripts/check-<name>.sh, a file or a symlink, but the runner
+#      scripts/check-all.sh has its cases in a table scripts/fixtures/check-<name>.txt or
+#      check-<name>-<more>.txt, and a line of its self-test scripts/test-check-<name>.sh that is no
+#      comment names one, so that a port of the checks is held to the same cases
+#      (NUC-checks-are-bash §8). A table check-<name>-<more>.txt or check-<name>-<more>-*.txt
+#      of another check, check-<name>-<more>.sh, is that check's. A check that the table of this
+#      rule, scripts/fixtures/check-docs-record.txt, names on a line '# No table:
+#      scripts/check-<name>.sh <reason>' passes without one; the reason, after an optional dash,
+#      is not empty, the line names a check of the repository, and that check's self-test reads
+#      no table of its own, or the line is stale. Whether the self-test runs the cases the rule
+#      cannot read; it holds that the table exists and that the self-test names it.
 #   docs/project-layout
 #      Project Layout integrity: every path listed in the 'Project Layout' block of CONTRIBUTING.md
 #      exists, a trailing '/' meaning a directory. The block is written by hand and nothing else
@@ -1169,6 +1181,71 @@ check_check_lists() {  # docs/check-lists
   done
 }
 
+check_check_tables() {  # docs/check-tables
+  # Every check but the runner has its cases in a table that its self-test reads, so that a port of
+  # the checks is held to the same cases (NUC-checks-are-bash §8). A check the table of this rule
+  # names on a line '# No table: scripts/check-<name>.sh <reason>' passes without one.
+  local rel_record="scripts/fixtures/check-docs-record.txt" line name reason file rel base t selftest
+  local code other
+  local -a checks=() tables=()
+  local -A excepted=() reads=()
+  # A check is a file or a symlink: a derived project may link one in from elsewhere.
+  while IFS= read -r file; do
+    rel="scripts/${file##*/}"
+    [[ "$rel" == scripts/check-all.sh ]] || checks+=("$rel")
+  done < <(find "$ROOT/scripts" -maxdepth 1 \( -type f -o -type l \) -name 'check-*.sh' 2>/dev/null \
+    | LC_ALL=C sort)
+  # Its tables are check-<name>.txt and check-<name>-<more>.txt, but a table of another check whose
+  # name extends this one's, check-<name>-<more>.sh, is that check's.
+  for rel in "${checks[@]}"; do
+    base="${rel#scripts/}" base="${base%.sh}"
+    tables=()
+    for file in "$ROOT/scripts/fixtures/$base".txt "$ROOT/scripts/fixtures/$base"-*.txt; do
+      [[ -f "$file" ]] || continue
+      t="${file##*/}"
+      for other in "${checks[@]}"; do
+        other="${other#scripts/}" other="${other%.sh}"
+        [[ ${#other} -gt ${#base} && ( "$t" == "$other.txt" || "$t" == "$other"-*.txt ) ]] && continue 2
+      done
+      tables+=("$t")
+    done
+    if ((${#tables[@]} == 0)); then
+      reads["$rel"]="absent"
+      continue
+    fi
+    reads["$rel"]="unread"
+    selftest="scripts/test-$base.sh"
+    [[ -f "$ROOT/$selftest" ]] || continue
+    code="$(grep -vE '^[[:space:]]*#' "$ROOT/$selftest")"
+    for t in "${tables[@]}"; do [[ "$code" == *"fixtures/$t"* ]] && reads["$rel"]="read"; done
+  done
+  if [[ -f "$ROOT/$rel_record" ]]; then
+    while IFS= read -r line; do
+      [[ "$line" =~ ^#[[:space:]]*No\ table:[[:space:]]*([^[:space:]]*)(.*)$ ]] || continue
+      name="${BASH_REMATCH[1]}" reason="${BASH_REMATCH[2]}"
+      trim "$reason"
+      reason="${TRIMMED#—}" reason="${reason#-}"
+      trim "$reason"
+      if ! _contains "$name" "${checks[@]}"; then
+        add_error "$rel_record: '# No table: $name' names no check scripts/check-<name>.sh of this repository [docs/check-tables:unknown]"
+      elif [[ -z "$TRIMMED" ]]; then
+        add_error "$rel_record: '# No table: $name' gives no reason why the check has no table [docs/check-tables:reason]"
+      elif [[ "${reads["$name"]}" == read ]]; then
+        add_error "$rel_record: '# No table: $name' excepts a check whose self-test reads a table of its own — drop the line [docs/check-tables:stale]"
+      fi
+      excepted["$name"]=1
+    done < "$ROOT/$rel_record"
+  fi
+  for rel in "${checks[@]}"; do
+    [[ -v excepted["$rel"] ]] && continue
+    base="${rel#scripts/}" base="${base%.sh}"
+    case "${reads["$rel"]}" in
+      absent) add_error "$rel: no table of its own holds its cases, scripts/fixtures/$base.txt or a $base-*.txt that is not the table of a check with a longer name — write them into one, which its self-test reads, so that a port of the checks is held to them (NUC-checks-are-bash §8) [docs/check-tables:absent]" ;;
+      unread) add_error "$rel: its self-test scripts/test-$base.sh reads none of its tables, scripts/fixtures/$base.txt or a $base-*.txt that is not the table of a check with a longer name — a line of its code, not a comment, names one (NUC-checks-are-bash §8) [docs/check-tables:unread]" ;;
+    esac
+  done
+}
+
 check_project_layout() {  # docs/project-layout
   local readme="$ROOT/CONTRIBUTING.md"
   if [[ ! -f "$readme" ]]; then
@@ -1503,6 +1580,7 @@ check_section_refs
 check_adr_refs
 check_adr_link_targets
 check_check_lists
+check_check_tables
 check_project_layout
 check_skill_pointers
 check_base_blobs

@@ -1,0 +1,69 @@
+# Cases of scripts/check-hooks.sh, read by scripts/test-check-hooks.sh.
+#
+# One case per line, four fields separated by ' | ':
+#
+#   <pass or fail> | <what the output holds, or -> | <name> | <tree>
+#
+# A run exits 0 for pass and 1 for fail. The second field is '<key>', then ' @ <subject>' for each
+# datum the line names, such as a file or a hook. A line of the output ends in '[<key>]', the rule
+# and a reason word, and holds each subject, in that order and with no ASCII letter, digit,
+# hyphen, or underscore beside it; the rest of its wording is free.
+#
+# A line that starts with '#' is a comment, not a case. The subjects are looked for in the part of
+# the line before its key, so that none holds by the key alone. A field may start with '!': it then
+# holds where no line that ends in '[<key>]' holds the subjects in their order.
+#
+# The tree is a list of steps separated by '; ', or '-' for none, applied in order to a git
+# repository that passes the check: a new repository on the branch main, with no commit, that
+# holds a copy of the repository's own .githooks/, the hooks and their blob list nuc.blobs, and
+# of its nuc.toml. The steps:
+#
+#   append <path> <text>        the text appended to the file as one more line
+#   drop <path> <word>          each line of the file one of whose space-separated words is the
+#                               word removed
+#   rm <path>                   the file removed
+#   cp <path> <path>            the first file copied to the second
+#   write <path> <text>         the file written with exactly the text, each '\n' in it a line break
+#   autocrlf <path>             core.autocrlf set to true in the fixture, and the file written
+#                               again with CRLF line endings; the check then runs under the
+#                               fixture's own git settings, as Git for Windows sets them, and not
+#                               under core.autocrlf false, which the self-tests set for every git
+#
+# In a step, these stand for what the fixture's blob list names before the case's first step:
+#
+#   <blob <path>>               the git blob of the fixture's file at the path, as git hash-object
+#                               prints it
+#   <release>                   the release, X.Y.Z without its 'v'
+#   <next patch>, <next minor>, <next major>
+#                               the release with its patch, minor, or major number one higher and
+#                               the numbers after it 0
+#   <rules>                     each hook/ rule, in double quotes, in the order of the list,
+#                               separated by ', '
+#   <rules but <rule>>          the same without the one rule
+
+# --- the pin (NUC-hooks-run-nuc §2) ------------------------------------------------------------
+
+pass | hooks/check:passed | the repository's hooks, blob list, and nuc.toml | -
+fail | hooks/pin:differs @ .githooks/pre-push | a hook edited by hand | append .githooks/pre-push # edited by hand
+fail | hooks/pin:unlisted @ .githooks/nuc.blobs @ pre-commit | a hook the list does not pin | drop .githooks/nuc.blobs pre-commit
+fail | hooks/pin:missing @ .githooks/reference-transaction | a hook the list pins and the tree lacks | rm .githooks/reference-transaction
+fail | hooks/pin:release @ .githooks/nuc.blobs | a list without a release | drop .githooks/nuc.blobs release
+fail | hooks/pin:entry @ .githooks/nuc.blobs @ pre-push @ 1234 | a line the list cannot read | append .githooks/nuc.blobs pre-push 1234
+fail | hooks/pin:foreign @ .githooks/nuc.blobs @ extra | a list that pins a file of the project's own, though its blob holds | append .githooks/nuc.blobs <blob .githooks/pre-push> extra; cp .githooks/pre-push .githooks/extra
+fail | hooks/pin:foreign @ .githooks/nuc.blobs @ ../pre-push | a list that pins a path outside the hooks | append .githooks/nuc.blobs <blob .githooks/pre-push> ../pre-push
+fail | hooks/pin:absent @ .githooks/nuc.blobs | no blob list | rm .githooks/nuc.blobs
+# git stores a file checked out with CRLF under core.autocrlf as LF, so the blob it hashes holds.
+pass | hooks/check:passed | a hook checked out with CRLF under core.autocrlf passes as git stores it | autocrlf .githooks/pre-commit
+
+# --- nuc.toml (NUC-hooks-run-nuc §3) -----------------------------------------------------------
+
+fail | hooks/toml:absent @ nuc.toml | no nuc.toml | rm nuc.toml
+fail | hooks/toml:minimum @ nuc.toml @ 0.1.0 | a minimum older than the release of the hooks | write nuc.toml minimum = "0.1.0"\nrules = [<rules>]\n
+fail | hooks/toml:minimum @ nuc.toml | a nuc.toml without a minimum | write nuc.toml minimum = ""\nrules = [<rules>]\n
+pass | hooks/check:passed | a minimum newer than the release, on one line of rules | write nuc.toml minimum = "<next patch>"\nrules = [<rules>]\n
+pass | hooks/check:passed | further rules besides the hook/ rules | write nuc.toml minimum = "<next minor>"\nrules = [<rules>, "docs/prose-width"]\n
+pass | hooks/check:passed | a minimum of a newer major | write nuc.toml minimum = "<next major>"\nrules = [<rules>]\n
+fail | hooks/toml:rule @ nuc.toml @ hook/push-checks | a rules list that lacks a hook/ rule | write nuc.toml minimum = "<release>"\nrules = [<rules but hook/push-checks>]\n
+fail | hooks/toml:rule @ nuc.toml @ hook/push-checks | a hook/ rule only in a comment after a rule | write nuc.toml minimum = "<release>"\nrules = [\n<rules but hook/push-checks>, # "hook/push-checks",\n]\n
+pass | hooks/check:passed | a '#' inside a string starts no comment | write nuc.toml minimum = "<release>"\nrules = [<rules>, "docs/x#y"] # a comment\n
+fail | hooks/toml:rule @ nuc.toml @ hook/push-checks | a hook/ rule only in a comment of the rules list | write nuc.toml minimum = "<release>"\nrules = [\n  # "hook/push-checks",\n<rules but hook/push-checks>\n]\n

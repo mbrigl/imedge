@@ -4,35 +4,27 @@
 # the README.
 #
 # No case installs anything: each runs the check with --in-container and --dest, which puts the
-# files below a directory of the case, and with a PATH of stand-ins alone. The stand-ins are a
-# package manager (dnf, apt-get, or zypper) that logs its arguments and puts a stand-in rrdtool
-# and rrdcached on the PATH, rpm (no package installed), useradd, groupadd, id, getent (the group
-# imedge has the gid 990), chown, sysctl (net.ipv4.ping_group_range as the case sets it, '1 0' by
-# default), systemd-tmpfiles (which makes <dest>/run/imedge), systemd-analyze, systemctl,
-# runuser, docker, and release binaries imedge and imedge-shadow-compare; next to them, links to
-# the few programs of the system the scripts call.
-# The cases hold, for each package manager, the packages it is asked for, the files installed with
-# their modes, the programs installed on the dnf family alone, the service user made once, and the
-# sysctl file that admits the group, and the directory pki of the home made by the service user; a
-# host of a PHP node, whose user and home exist and stay as they are, and which gets pki; a group
-# imedge without the user, and the user without the group; the daemon-reload where systemd runs;
-# packaging/install.sh alone with the ranges it meets, empty, covering the gid, and leaving it out
-# below or above, each also with the tab between its numbers that the real sysctl -n prints, and the
-# sysctl file it then applies; a check that skips itself without --in-container or --image; the
-# container that --image starts; the PHP hub's host, where imedge-node is installed, on which
-# install.sh --hub installs the hub alone, without a file of the edge and without touching the PHP
-# node's files, with or without the edge's release binaries, and without --hub refuses; and the
-# failures: the PHP node's package still installed, no package manager, a package without
-# rrdcached, a unit that systemd-analyze refuses, a tmpfiles entry that systemd-tmpfiles refuses, a
-# pki that is a symbolic link, a pki that exists with a mode the service user cannot write to, and
-# an imedge init that fails. A hub host's install with
-# --web-user, the check's own, gets the group imedge-web with the web server's user alone and the
-# socket directory /run/imedge-edge, and is refused for the edge's user, an unknown user, or a group
-# with another member. An operator's socket unit of the hub passes with the owner, group, and mode
-# of §5 that systemd takes, by its lines and drop-ins or by systemctl show, and fails otherwise.
-# Whether the real distributions accept the installation, the install job of CI decides.
+# files below a directory of the case, or install.sh alone with --dest, or the check without
+# either, and always with a PATH of stand-ins alone: a package manager, rpm, useradd, groupadd,
+# usermod, id, getent, chown, sysctl, systemd-tmpfiles, systemd-analyze, systemctl, runuser,
+# docker, and the release binaries, beside links to the few programs of the system the scripts
+# call. The cases stand in scripts/fixtures/check-install.txt, which says the stand-ins, their
+# defaults, the steps that change them, and the facts a case asserts, so that a port of the check
+# or of install.sh is held to them: for each package manager, the packages it is asked for, the
+# files of the edge and of the hub with their modes, the accounts, the tmpfiles entries, the sysctl
+# file, the group imedge-web, and the hub started as imedge-hub; a host whose accounts or home
+# exist; the web server's user of a hub host and its refusals; the operator's socket unit of the
+# hub by its lines, its drop-ins, or systemctl show; a shipped or enabled socket unit, a hub
+# program installed without --hub, a hub that binds no admin socket or lacks the feature mysql;
+# install.sh alone with each range of net.ipv4.ping_group_range it may meet; the skip, the
+# arguments refused, and --image; the PHP node's package, and the PHP hub's host with and without
+# --hub; and the failures of the package manager, the units, the tmpfiles entries, the directory
+# pki, and imedge init. Each case expects the exit code and the key and the data of a line, never
+# its wording. The table is read twice, the second time against copies of the check and of
+# install.sh that reword their messages. Whether the real distributions accept the installation,
+# the install job of CI decides.
 #
-# Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
+# Inputs: scripts/check-install.sh scripts/fixtures/check-install.txt packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
 # Usage:
 #     scripts/test-check-install.sh
@@ -44,7 +36,9 @@ set -uo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
-CHECK="$ROOT/scripts/check-install.sh"
+TABLE="$ROOT/scripts/fixtures/check-install.txt"
+# The tree whose check and install.sh run: the repository, then the reworded copy.
+TREE="$ROOT"
 
 # The programs of the system the scripts call, linked into each case's PATH; nothing else of the
 # system is on it, so that no real package manager is found.
@@ -57,15 +51,26 @@ stand_in() {
   chmod 0755 "$1/$2"
 }
 
-# new_case <name> <package manager> — a case directory with its PATH of stand-ins, printed as
-# its path. The package manager puts rrdtool and rrdcached on the PATH; the service user exists
-# once useradd ran, and its group once useradd -U or groupadd ran.
+# manager <case> <name> [program...] — the package manager of the case, which puts the programs,
+# rrdtool and rrdcached without any, on the PATH when it is asked for rrdtool; the one before it
+# is gone.
+manager() {
+  local dir="$1" name="$2" programs
+  shift 2
+  programs="${*:-rrdtool rrdcached}"
+  rm -f "$dir/bin/dnf" "$dir/bin/apt-get" "$dir/bin/zypper"
+  stand_in "$dir/bin" "$name" \
+    'case "$*" in *rrdtool*) for p in '"$programs"'; do printf "#!/bin/sh\n" > "$CASE/bin/$p"; chmod 0755 "$CASE/bin/$p"; done ;; esac'
+}
+
+# new_case <name> — a case directory with its PATH of stand-ins, the package manager dnf, printed
+# as its path. The service user exists once useradd ran, and its group once useradd -U or
+# groupadd ran.
 new_case() {
-  local dir="$work/$1" manager="$2" program
+  local dir="$work/$1" program
   mkdir -p "$dir/bin" "$dir/dest" "$dir/release"
   for program in "${SYSTEM[@]}"; do ln -s "$(command -v "$program")" "$dir/bin/$program"; done
-  stand_in "$dir/bin" "$manager" \
-    'case "$*" in *rrdtool*) for p in rrdtool rrdcached; do printf "#!/bin/sh\n" > "$CASE/bin/$p"; chmod 0755 "$CASE/bin/$p"; done ;; esac'
+  manager "$dir" dnf
   stand_in "$dir/bin" rpm 'exit 1'
   stand_in "$dir/bin" useradd 'case "$*" in *imedge-check-web*) touch "$CASE/web-user"; exit 0 ;; esac
 case "$*" in *imedge-hub) touch "$CASE/hub-user"; case "$*" in *-U*) touch "$CASE/hub-group" ;; esac; exit 0 ;; esac
@@ -117,497 +122,517 @@ esac'
   echo "$dir"
 }
 
-# run_check <case> [args...] — the check with --in-container, --dest, and --release of the case,
-# its output in <case>/out and its exit code printed.
-run_check() {
-  local dir="$1"
-  shift
-  CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --in-container --dest "$dir/dest" \
-    --release "$dir/release" "$@" > "$dir/out" 2>&1
-  echo $?
-}
+# The PHP node's files of the step php-node.
+PHP_FILES=(usr/bin/imedge usr/bin/imedge-worker usr/lib/systemd/system/imedge.service usr/lib/tmpfiles.d/imedge.conf)
 
-# run_install <case> [args...] — packaging/install.sh alone with --release and --dest of the case,
-# its output in <case>/out and its exit code printed.
-run_install() {
-  local dir="$1"
-  shift
-  CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$ROOT/packaging/install.sh" --dest "$dir/dest" \
-    --release "$dir/release" "$@" > "$dir/out" 2>&1
-  echo $?
-}
-
-# shellcheck disable=SC2317,SC2329 # run by check
-logged() { grep -qxF -- "$2" "$1/log"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-logged_like() { grep -qxE -- "$2" "$1/log"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-not_logged() { ! grep -qF -- "$2" "$1/log"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-no_line_like() { ! grep -qxE -- "$2" "$1/log"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-said() { grep -qF -- "$2" "$1/out"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-not_said() { ! grep -qF -- "$2" "$1/out"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-mode() { [[ "$(stat -c '%a' "$1/dest/$2")" == "$3" ]]; }
-# shellcheck disable=SC2317,SC2329 # run by check
-same() { cmp -s "$ROOT/packaging/$2" "$1/dest/$3"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-copied() { cmp -s "$ROOT/$2" "$1/dest/$3"; }
-# shellcheck disable=SC2317,SC2329 # run by check
-absent() { [[ ! -e "$1/dest/$2" ]]; }
-# shellcheck disable=SC2317,SC2329 # run by check
-ping_range() { grep -qxF -- "net.ipv4.ping_group_range = $2" "$1/dest/etc/sysctl.d/60-imedge-ping.conf"; }
-
-# The service user, with the shell of nologin where the machine has it.
-NEW_USER='useradd -r -U -d /var/lib/imedge -s (/usr)?/sbin/nologin imedge'
-PING_CONF=etc/sysctl.d/60-imedge-ping.conf
-
-# The installation on each family: the packages, the files, and the service user.
-declare -A packages=(
-  [dnf]="dnf -y install rrdtool"
-  [apt-get]="apt-get install -y -q --no-install-recommends rrdtool rrdcached"
-  [zypper]="zypper --non-interactive install rrdtool rrdtool-cached"
-)
-declare -A prerequisites=(
-  [dnf]="dnf -y install systemd util-linux shadow-utils procps-ng"
-  [apt-get]="apt-get install -y -q --no-install-recommends systemd util-linux passwd procps"
-  [zypper]="zypper --non-interactive install systemd util-linux shadow procps"
-)
-for manager in dnf apt-get zypper; do
-  dir="$(new_case "family-$manager" "$manager")"
-  check "$manager: the check passes" [ "$(run_check "$dir")" = 0 ]
-  check "$manager: the prerequisites of a container" logged "$dir" "${prerequisites[$manager]}"
-  check "$manager: rrdtool and rrdcached" logged "$dir" "${packages[$manager]}"
-  check "$manager: the service user" logged_like "$dir" "$NEW_USER"
-  check "$manager: no group of its own" no_line_like "$dir" "groupadd -r imedge"
-  check "$manager: its home, mode 0750" mode "$dir" var/lib/imedge 750
-  check "$manager: the home given to it" logged "$dir" "chown imedge:imedge $dir/dest/var/lib/imedge"
-  check "$manager: its directory pki, mode 0750" mode "$dir" var/lib/imedge/pki 750
-  check "$manager: the directory pki made by imedge" logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
-  check "$manager: no chown of pki as root" no_line_like "$dir" "chown .*/var/lib/imedge/pki"
-  check "$manager: /etc/imedge" mode "$dir" etc/imedge 755
-  check "$manager: the program" mode "$dir" usr/bin/imedge 755
-  check "$manager: the licence beside it" copied "$dir" LICENSE usr/share/doc/imedge/LICENSE
-  check "$manager: the licence's mode" mode "$dir" usr/share/doc/imedge/LICENSE 644
-  check "$manager: the third-party notices" copied "$dir" THIRD-PARTY-NOTICES.md usr/share/doc/imedge/THIRD-PARTY-NOTICES.md
-  check "$manager: the notices' mode" mode "$dir" usr/share/doc/imedge/THIRD-PARTY-NOTICES.md 644
-  check "$manager: the unit at the PHP package's path" same "$dir" imedge.service usr/lib/systemd/system/imedge.service
-  check "$manager: the unit's mode" mode "$dir" usr/lib/systemd/system/imedge.service 644
-  check "$manager: the socket unit of the traps" same "$dir" imedge-traps.socket usr/lib/systemd/system/imedge-traps.socket
-  check "$manager: the socket unit's mode" mode "$dir" usr/lib/systemd/system/imedge-traps.socket 644
-  check "$manager: the tmpfiles entry" same "$dir" imedge.tmpfiles usr/lib/tmpfiles.d/imedge.conf
-  check "$manager: the entry created below --dest" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge"
-  check "$manager: the entry of the edge beside a hub" same "$dir" imedge-edge.tmpfiles usr/lib/tmpfiles.d/imedge-edge.conf
-  check "$manager: that entry's mode" mode "$dir" usr/lib/tmpfiles.d/imedge-edge.conf 644
-  check "$manager: that entry created below --dest" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge-edge"
-  check "$manager: /run/imedge-edge, mode 0750" mode "$dir" run/imedge-edge 750
-  check "$manager: the web server's user of the check" logged "$dir" "useradd -r -M imedge-check-web"
-  check "$manager: the group imedge-web" logged "$dir" "groupadd -r imedge-web"
-  check "$manager: the web server's user in it" logged "$dir" "usermod -a -G imedge-web imedge-check-web"
-  check "$manager: the restart of the web server told" said "$dir" "restart the web server"
-  check "$manager: the empty range widened to the group" ping_range "$dir" "990 990"
-  check "$manager: the sysctl file's mode" mode "$dir" "$PING_CONF" 644
-  check "$manager: the sysctl file not applied in a container" not_logged "$dir" "sysctl -p"
-  units="$dir/dest/usr/lib/systemd/system"
-  check "$manager: the units verified" logged "$dir" "systemd-analyze verify $units/imedge.service $units/imedge-traps.socket $units/imedge-hub.service $units/imedge-hub-compare.service $units/imedge-hub-compare.timer"
-  check "$manager: installed first without --hub" said "$dir" "==> packaging/install.sh without --hub"
-  check "$manager: then with --hub" said "$dir" "==> packaging/install.sh --hub"
-  check "$manager: the hub's service user" logged_like "$dir" 'useradd -r -U -d /var/lib/imedge-hub -s (/usr)?/sbin/nologin imedge-hub'
-  check "$manager: the hub's home, mode 0700" mode "$dir" var/lib/imedge-hub 700
-  check "$manager: the hub's home given to it" logged "$dir" "chown imedge-hub:imedge-hub $dir/dest/var/lib/imedge-hub"
-  check "$manager: /etc/imedge-hub, mode 0750" mode "$dir" etc/imedge-hub 750
-  check "$manager: /etc/imedge-hub of the group imedge-hub" logged "$dir" "chown root:imedge-hub $dir/dest/etc/imedge-hub"
-  check "$manager: the hub's program" mode "$dir" usr/bin/imedge-hub 755
-  check "$manager: the rollback of the hub's switch" same "$dir" imedge-hub-rollback.sh usr/sbin/imedge-hub-rollback
-  check "$manager: its mode" mode "$dir" usr/sbin/imedge-hub-rollback 755
-  for hub_unit in imedge-hub.service imedge-hub-compare.service imedge-hub-compare.timer; do
-    check "$manager: the hub's unit $hub_unit" same "$dir" "$hub_unit" "usr/lib/systemd/system/$hub_unit"
-    check "$manager: the mode of $hub_unit" mode "$dir" "usr/lib/systemd/system/$hub_unit" 644
-  done
-  check "$manager: no socket unit of the hub" absent "$dir" usr/lib/systemd/system/imedge-hub.socket
-  check "$manager: the hub's tmpfiles entry" same "$dir" imedge-hub.tmpfiles usr/lib/tmpfiles.d/imedge-hub.conf
-  check "$manager: that entry created below --dest" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge-hub"
-  check "$manager: /run/imedge-hub, mode 0700" mode "$dir" run/imedge-hub 700
-  check "$manager: the hub started as imedge-hub" logged_like "$dir" "runuser -u imedge-hub -- sh -c .* $dir/dest/run/imedge-hub/check-install.pid $dir/dest/usr/bin/imedge-hub run --config $dir/dest/etc/imedge-hub/check-install.toml"
-  check "$manager: the hub's configuration of the check removed" absent "$dir" etc/imedge-hub/check-install.toml
-  check "$manager: the hub's state of the check removed" absent "$dir" var/lib/imedge-hub/inventory.db
-  check "$manager: imedge init as imedge" logged "$dir" "runuser -u imedge -- $dir/dest/usr/bin/imedge init --output $dir/dest/var/lib/imedge/check-install.toml"
-  check "$manager: the written configuration removed" absent "$dir" var/lib/imedge/check-install.toml
-  check "$manager: no daemon-reload without systemd running" not_logged "$dir" "systemctl"
-  if [[ "$manager" == dnf ]]; then
-    check "dnf: the PHP node's package looked for" logged "$dir" "rpm -q imedge-node"
-    check "dnf: the comparison" mode "$dir" usr/bin/imedge-shadow-compare 755
-    check "dnf: the rollback" same "$dir" imedge-rollback-php.sh usr/sbin/imedge-rollback-php
-  else
-    check "$manager: no rpm off the dnf family" not_logged "$dir" "rpm "
-    check "$manager: no comparison off the dnf family" absent "$dir" usr/bin/imedge-shadow-compare
-    check "$manager: no rollback off the dnf family" absent "$dir" usr/sbin/imedge-rollback-php
-  fi
-  if [[ "$manager" == apt-get ]]; then
-    check "apt-get: no daemon started by a package" mode "$dir" usr/sbin/policy-rc.d 755
-  fi
-done
-
-# A host of a PHP node: the user and its home exist and keep their mode; systemd runs.
-dir="$(new_case php-host dnf)"
-touch "$dir/user" "$dir/group"
-mkdir -p "$dir/dest/var/lib/imedge" "$dir/dest/run/systemd/system"
-chmod 0700 "$dir/dest/var/lib/imedge"
-check "a PHP node's host: the check passes" [ "$(run_check "$dir")" = 0 ]
-check "a PHP node's host: no new user" no_line_like "$dir" "useradd .* imedge"
-check "a PHP node's host: the home untouched" mode "$dir" var/lib/imedge 700
-check "a PHP node's host: the home's owner untouched" no_line_like "$dir" "chown .*$dir/dest/var/lib/imedge"
-check "a PHP node's host: the directory pki made" mode "$dir" var/lib/imedge/pki 750
-check "a PHP node's host: the directory pki made by imedge" logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
-check "where systemd runs: a daemon-reload" logged "$dir" "systemctl daemon-reload"
-
-# A group imedge without the user, and the user without the group: the missing one is made.
-dir="$(new_case group-alone apt-get)"
-touch "$dir/group"
-check "a group without the user: the check passes" [ "$(run_check "$dir")" = 0 ]
-check "a group without the user: the user in that group" logged_like "$dir" 'useradd -r -g imedge -d /var/lib/imedge -s (/usr)?/sbin/nologin imedge'
-check "a group without the user: no group made" no_line_like "$dir" "useradd -r -U .* imedge"
-dir="$(new_case user-alone zypper)"
-touch "$dir/user"
-check "a user without the group: the check passes" [ "$(run_check "$dir")" = 0 ]
-check "a user without the group: the group" logged "$dir" "groupadd -r imedge"
-check "a user without the group: no user made" no_line_like "$dir" "useradd .* imedge"
-
-# A hub host: packaging/install.sh with --web-user alone. Without it no group imedge-web; a group
-# that holds the user already is left; the edge's user, a user that does not exist, and a group
-# with another member are refused before anything is installed.
-dir="$(new_case edge-alone apt-get)"
-check "an edge host: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "an edge host: no group imedge-web" not_logged "$dir" imedge-web
-check "an edge host: /run/imedge-edge all the same" mode "$dir" run/imedge-edge 750
-dir="$(new_case web-kept dnf)"
-touch "$dir/web-user" "$dir/web-group"
-echo imedge-check-web > "$dir/web-members"
-check "a group that holds the user: install.sh passes" [ "$(run_install "$dir" --web-user imedge-check-web)" = 0 ]
-check "a group that holds the user: no group made" not_logged "$dir" groupadd
-check "a group that holds the user: no usermod" not_logged "$dir" usermod
-dir="$(new_case web-imedge dnf)"
-check "the edge's user as the web user: exit 1" [ "$(run_install "$dir" --web-user imedge)" = 1 ]
-check "the edge's user as the web user: named" said "$dir" "the edge's user imedge must never be a member of imedge-web"
-check "the edge's user as the web user: nothing installed" absent "$dir" usr/bin/imedge
-dir="$(new_case web-unknown zypper)"
-check "an unknown web user: exit 1" [ "$(run_install "$dir" --web-user imedge-check-web)" = 1 ]
-check "an unknown web user: named" said "$dir" "no user imedge-check-web"
-dir="$(new_case web-other apt-get)"
-touch "$dir/web-user" "$dir/web-group"
-echo imedge > "$dir/web-members"
-check "a group with another member: exit 1" [ "$(run_install "$dir" --web-user imedge-check-web)" = 1 ]
-check "a group with another member: named" said "$dir" "holds the member imedge besides the web server's user"
-check "a group with another member: nothing installed" absent "$dir" usr/bin/imedge
-dir="$(new_case web-user-missing apt-get)"
-check "--web-user without a value: exit 2" [ "$(run_install "$dir" --web-user)" = 2 ]
-
-# The operator's socket unit of the hub's local socket, by the values systemd takes: none is
-# checked where none is installed; one with the owner, the group, and the mode of §5 passes, with
-# the mode written 660 too; a group imedge, whose member the edge's user is, or a mode open to
-# every user fails, also by a later line or a drop-in; a drop-in of /etc hides one of the same
-# name in /usr/lib; where systemd runs, systemctl show decides.
-dir="$(new_case hub-unit-none dnf)"
-check "no hub socket unit: the check passes" [ "$(run_check "$dir")" = 0 ]
-check "no hub socket unit: said" said "$dir" "none installed"
-# hub_unit <case> <group> <mode> [more lines] — an operator's unit in <case>'s /etc.
-hub_unit() {
-  mkdir -p "$1/dest/etc/systemd/system"
-  printf '[Socket]\nListenStream=/run/imedge/node.sock\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=%s\nSocketMode = %s\n%s' \
-    "$2" "$3" "${4:-}" > "$1/dest/etc/systemd/system/imedge-hub.socket"
-}
-# drop_in <case> <directory below dest> <name> <lines>
-drop_in() {
-  mkdir -p "$1/dest/$2/imedge-hub.socket.d"
-  printf '[Socket]\n%s' "$4" > "$1/dest/$2/imedge-hub.socket.d/$3"
-}
-dir="$(new_case hub-unit apt-get)"
-hub_unit "$dir" imedge-web 0660
-check "a hub socket unit of §5: the check passes" [ "$(run_check "$dir")" = 0 ]
-check "a hub socket unit of §5: read from its files" said "$dir" "and its drop-ins"
-dir="$(new_case hub-unit-660 dnf)"
-hub_unit "$dir" imedge-web 660
-check "a hub socket unit with SocketMode=660: the check passes" [ "$(run_check "$dir")" = 0 ]
-dir="$(new_case hub-unit-group zypper)"
-hub_unit "$dir" imedge 0660
-check "a hub socket unit in the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a hub socket unit in the group imedge: named" said "$dir" "takes SocketGroup='imedge', not imedge-web"
-dir="$(new_case hub-unit-mode dnf)"
-hub_unit "$dir" imedge-web 0666
-check "a hub socket unit open to every user: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a hub socket unit open to every user: named" said "$dir" "takes SocketMode=0666, not 0660"
-dir="$(new_case hub-unit-later apt-get)"
-hub_unit "$dir" imedge-web 0660 $'SocketGroup=imedge\n'
-check "a later line of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
-dir="$(new_case hub-unit-dropin dnf)"
-hub_unit "$dir" imedge-web 0660
-drop_in "$dir" etc/systemd/system override.conf $'SocketGroup=imedge\n'
-check "a drop-in of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
-dir="$(new_case hub-unit-dropin-fixes zypper)"
-hub_unit "$dir" imedge 0666
-drop_in "$dir" usr/lib/systemd/system 10-socket.conf $'SocketGroup=imedge-web\n'
-drop_in "$dir" etc/systemd/system 20-mode.conf $'SocketMode=0660\n'
-check "drop-ins that set §5 over the unit: the check passes" [ "$(run_check "$dir")" = 0 ]
-dir="$(new_case hub-unit-dropin-hidden apt-get)"
-hub_unit "$dir" imedge-web 0660
-drop_in "$dir" usr/lib/systemd/system override.conf $'SocketGroup=imedge\n'
-drop_in "$dir" etc/systemd/system override.conf $'SocketUser=imedge-hub\n'
-check "a drop-in of /etc hides one of /usr/lib: the check passes" [ "$(run_check "$dir")" = 0 ]
-dir="$(new_case hub-unit-listen dnf)"
-hub_unit "$dir" imedge-web 0660 $'ListenStream=@imedge\n'
-check "a second ListenStream: exit 1" [ "$(run_check "$dir")" = 1 ]
-dir="$(new_case hub-unit-listen-reset zypper)"
-hub_unit "$dir" imedge-web 0660 $'ListenStream=\nListenStream=/run/imedge/node.sock\n'
-check "a ListenStream list emptied and set again: the check passes" [ "$(run_check "$dir")" = 0 ]
-dir="$(new_case hub-unit-systemd dnf)"
-hub_unit "$dir" imedge 0666
-mkdir -p "$dir/dest/run/systemd/system"
-stand_in "$dir/bin" systemctl 'case "$*" in show*) printf "Listen=/run/imedge/node.sock (Stream)\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge-web\nSocketMode=0660\n" ;; esac'
-check "where systemd runs, systemctl show decides: the check passes" [ "$(run_check "$dir")" = 0 ]
-check "where systemd runs: systemctl show asked" logged_like "$dir" 'systemctl show imedge-hub.socket .*-p SocketGroup.*'
-dir="$(new_case hub-unit-systemd-group apt-get)"
-hub_unit "$dir" imedge-web 0660
-mkdir -p "$dir/dest/run/systemd/system"
-stand_in "$dir/bin" systemctl 'case "$*" in show*) printf "Listen=/run/imedge/node.sock (Stream)\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge\nSocketMode=0660\n" ;; esac'
-check "systemctl show of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
-
-# The hub of a hub host: a socket unit of the hub that the installation ships, or a link that
-# enables one without an operator's unit, fails; a hub that binds no admin socket fails and is
-# named; a unit of the hub that runs it as another user fails.
-dir="$(new_case hub-shipped-socket dnf)"
-mkdir -p "$dir/dest/usr/lib/systemd/system"
-printf '[Socket]\nListenStream=/run/imedge/node.sock\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge-web\nSocketMode=0660\n' \
-  > "$dir/dest/usr/lib/systemd/system/imedge-hub.socket"
-check "a shipped socket unit of the hub: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a shipped socket unit of the hub: named" said "$dir" "the installation ships imedge-hub.socket"
-dir="$(new_case hub-enabled-socket apt-get)"
-mkdir -p "$dir/dest/etc/systemd/system/sockets.target.wants"
-touch "$dir/dest/etc/systemd/system/sockets.target.wants/imedge-hub.socket"
-check "an enabled socket unit of the hub without a unit: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "an enabled socket unit of the hub without a unit: named" said "$dir" "imedge-hub.socket is enabled"
-dir="$(new_case hub-before-hub apt-get)"
-mkdir -p "$dir/dest/usr/bin" && touch "$dir/dest/usr/bin/imedge-hub"
-check "a hub's program after an install without --hub: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a hub's program after an install without --hub: named" said "$dir" "without --hub installed /usr/bin/imedge-hub"
-dir="$(new_case hub-no-admin zypper)"
-stand_in "$dir/release" imedge-hub 'case "$1" in --version) echo "imedge-hub 0.1.0" ;; run) echo "the hub refuses" >&2; exit 1 ;; esac'
-check "a hub that binds no admin socket: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a hub that binds no admin socket: named with its log" said "$dir" "bound no admin socket: the hub refuses"
-dir="$(new_case hub-no-mysql dnf)"
-stand_in "$dir/release" imedge-hub 'case "$1" in --version) echo "imedge-hub 0.1.0" ;; compare) echo "needs imedge-hub built with the Cargo feature mysql" >&2; exit 1 ;; esac'
-check "a hub without the feature mysql: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a hub without the feature mysql: named" said "$dir" "not the build with the feature mysql"
-
-# packaging/install.sh alone, which applies its sysctl file, with each range it may meet.
-dir="$(new_case range-empty apt-get)"
-check "an empty range: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "an empty range: the gid alone" ping_range "$dir" "990 990"
-check "an empty range: the file applied" logged "$dir" "sysctl -p $dir/dest/$PING_CONF"
-dir="$(new_case range-covers dnf)"
-echo "0 2147483647" > "$dir/range"
-check "a range that admits the gid: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "a range that admits the gid: no sysctl file" absent "$dir" "$PING_CONF"
-check "a range that admits the gid: nothing applied" not_logged "$dir" "sysctl -p"
-check "a range that admits the gid: said" said "$dir" "admits the group imedge (990)"
-dir="$(new_case range-below zypper)"
-echo "0 0" > "$dir/range"
-check "a range below the gid: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "a range below the gid: widened up to it, root's group kept" ping_range "$dir" "0 990"
-check "a range below the gid: the file applied" logged "$dir" "sysctl -p $dir/dest/$PING_CONF"
-dir="$(new_case range-above apt-get)"
-echo "1000 2000" > "$dir/range"
-check "a range above the gid: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "a range above the gid: widened down to it" ping_range "$dir" "990 2000"
-# The real sysctl -n separates the numbers of the range by a tab, not a blank.
-dir="$(new_case range-empty-tab apt-get)"
-printf '1\t0\n' > "$dir/range"
-check "an empty range with a tab: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "an empty range with a tab: the gid alone" ping_range "$dir" "990 990"
-dir="$(new_case range-covers-tab dnf)"
-printf '0\t2147483647\n' > "$dir/range"
-check "a range with a tab that admits the gid: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "a range with a tab that admits the gid: no sysctl file" absent "$dir" "$PING_CONF"
-dir="$(new_case range-below-tab zypper)"
-printf '0\t0\n' > "$dir/range"
-check "a range with a tab below the gid: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "a range with a tab below the gid: widened up to it" ping_range "$dir" "0 990"
-dir="$(new_case range-above-tab apt-get)"
-printf '1000\t2000\n' > "$dir/range"
-check "a range with a tab above the gid: install.sh passes" [ "$(run_install "$dir")" = 0 ]
-check "a range with a tab above the gid: widened down to it" ping_range "$dir" "990 2000"
-dir="$(new_case range-garbled apt-get)"
-echo "x" > "$dir/range"
-check "a range that is no two numbers: install.sh fails" [ "$(run_install "$dir")" = 1 ]
-check "a range that is no two numbers: named" said "$dir" "not two numbers"
-
-# Without --in-container or --image the check changes nothing.
-dir="$(new_case skipped dnf)"
-CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" > "$dir/out" 2>&1
-check "without --in-container: exit 0" [ $? = 0 ]
-check "without --in-container: it says it skipped" said "$dir" "skipped"
-check "without --in-container: nothing runs" [ ! -e "$dir/log" ]
-CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --verbose > "$dir/out" 2>&1
-check "an unknown argument: exit 2" [ $? = 2 ]
-CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --image > "$dir/out" 2>&1
-check "--image without a value: exit 2" [ $? = 2 ]
-
-# --image: the container of the install job.
-dir="$(new_case image dnf)"
-CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --image debian:12 --release "$dir/release" > "$dir/out" 2>&1
-check "--image: exit 0" [ $? = 0 ]
-check "--image: the container" logged "$dir" "docker run --rm --sysctl net.ipv4.ping_group_range=1 0 -v $ROOT:/src:ro -v $dir/release:/release:ro -w /src debian:12 bash scripts/check-install.sh --in-container --release /release"
-check "--image: nothing installed on the runner" not_logged "$dir" "dnf"
-stand_in "$dir/bin" docker 'exit 1'
-CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --image debian:12 --release "$dir/release" > "$dir/out" 2>&1
-check "--image: a failed container fails" [ $? = 1 ]
-
-# The failures.
-dir="$(new_case php-package dnf)"
-stand_in "$dir/bin" rpm 'exit 0'
-check "the PHP node's package installed: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "the PHP node's package installed: named" said "$dir" "the PHP node's package imedge-node is installed"
-check "the PHP node's package installed: no package installed" not_logged "$dir" "dnf -y install rrdtool"
-check "the PHP node's package installed: nothing installed" absent "$dir" usr/bin/imedge
-
-# The PHP hub's host: imedge-node installed, its user, home, program, unit, and tmpfiles entry in
-# place, systemd running. install.sh --hub installs the hub alone and leaves the PHP node's files as
-# they are and writes none of the edge's; without --hub it refuses as before.
-# php_hub_host <case> — the PHP node's package and files in <case>.
-php_hub_host() {
-  stand_in "$1/bin" rpm 'case "$*" in "-q imedge-node") exit 0 ;; esac; exit 1'
-  touch "$1/user" "$1/group" "$1/web-user"
-  mkdir -p "$1/dest/var/lib/imedge" "$1/dest/usr/bin" "$1/dest/usr/lib/systemd/system" \
-    "$1/dest/usr/lib/tmpfiles.d" "$1/dest/run/systemd/system"
-  chmod 0700 "$1/dest/var/lib/imedge"
-  for file in "${PHP_FILES[@]}"; do
-    printf 'the PHP node: %s\n' "$file" > "$1/dest/$file"
-  done
-  php_files "$1" > "$1/php-files"
-}
 # php_files <case> — the path, mode, and content of each of the PHP node's files, and its home.
 php_files() {
   (cd "$1/dest" && stat -c '%n %a' "${PHP_FILES[@]}" var/lib/imedge && sha256sum "${PHP_FILES[@]}")
 }
-PHP_FILES=(usr/bin/imedge usr/bin/imedge-worker usr/lib/systemd/system/imedge.service usr/lib/tmpfiles.d/imedge.conf)
-# The edge's files, of steps 2 to 7 of install.sh, none of which the hub alone writes.
-EDGE_FILES=(var/lib/imedge/pki etc/imedge usr/bin/imedge-shadow-compare usr/sbin/imedge-rollback-php
-  usr/lib/systemd/system/imedge-traps.socket usr/lib/tmpfiles.d/imedge-edge.conf run/imedge
-  run/imedge-edge "$PING_CONF")
+
+# expand <case> <text> — sets TEXT to the text with the placeholders of the table replaced, and
+# refuses a placeholder it does not know, such as '<dset>': a negative fact on it would hold.
+expand() {
+  local re='<[a-z]+>'
+  TEXT="${2//<dest>/$1/dest}"
+  TEXT="${TEXT//<release>/$1/release}"
+  TEXT="${TEXT//<outside>/$1/outside}"
+  TEXT="${TEXT//<root>/$TREE}"
+  [[ ! "$TEXT" =~ $re ]] || refuse_table "no placeholder ${BASH_REMATCH[0]}: '$2'"
+}
+
+# at <case> <path> — sets AT to the path of the table: below <dest> unless it starts with '/'.
+at() { if [[ "$2" == /* ]]; then AT="$2"; else AT="$1/dest/$2"; fi; }
+
+# program_at <case> <program> — sets AT to the stand-in's file, in <release> or on the PATH, and
+# refuses a program that is in neither, so that a misspelled one stops the table.
+program_at() {
+  if [[ -e "$1/release/$2" ]]; then AT="$1/release/$2"
+  elif [[ -e "$1/bin/$2" ]]; then AT="$1/bin/$2"
+  else refuse_table "no stand-in $2"
+  fi
+}
+
+# answer <case> <program> <word> <text> <how> — where an argument is the word, the stand-in prints
+# the text, '-' none, and runs <how>, before anything else of its body.
+answer() {
+  local file n
+  program_at "$1" "$2"
+  file="$AT"
+  n=$((++ANSWERS))
+  if [[ "$4" == - ]]; then : > "$1/answer-$n"; else printf '%s' "${4//\\n/$'\n'}" > "$1/answer-$n"; fi
+  { sed -n 1,2p "$file"
+    printf 'for a in "$@"; do if [ "$a" = "%s" ]; then %s; fi; done\n' "$3" \
+      "${5//@/"\"\$CASE/answer-$n\""}"
+    sed '1,2d' "$file"; } > "$1/answer.tmp"
+  cat "$1/answer.tmp" > "$file" && rm "$1/answer.tmp"
+}
+ANSWERS=0
+
+# step <case> <step> — apply one step of the table to the case.
+step() {
+  local d="$1" op rest a b c path
+  read -r op rest <<< "$2"
+  case "$op" in
+    manager) read -ra a <<< "$rest"; manager "$d" "${a[@]}" ;;
+    exists)
+      read -r a b <<< "$rest"
+      case "$a $b" in
+        "user imedge") touch "$d/user" ;;
+        "group imedge") touch "$d/group" ;;
+        "user imedge-check-web") touch "$d/web-user" ;;
+        "group imedge-web") touch "$d/web-group" ;;
+        "user imedge-hub") touch "$d/hub-user" ;;
+        "group imedge-hub") touch "$d/hub-group" ;;
+        *) echo "fixture table: no stand-in knows the $a '$b'" >&2; exit 1 ;;
+      esac ;;
+    member)
+      read -r a b <<< "$rest"
+      [[ "$a" == imedge-web ]] || { echo "fixture table: no group $a has members" >&2; exit 1; }
+      echo "$b" >> "$d/web-members" ;;
+    range) printf '%s\n' "${rest//\\t/$'\t'}" > "$d/range" ;;
+    dir)
+      read -r a b <<< "$rest"
+      at "$d" "$a"
+      path="$AT"
+      mkdir -p "$path" && chmod "$b" "$path" ;;
+    file)
+      read -r a b <<< "$rest"
+      [[ "$rest" == *" "* ]] && b="${rest#* }" || b=""
+      at "$d" "$a"
+      path="$AT"
+      mkdir -p "$(dirname "$path")" && printf '%s' "${b//\\n/$'\n'}" > "$path" ;;
+    link)
+      read -r a b <<< "$rest"
+      at "$d" "$a"
+      path="$AT"
+      mkdir -p "$(dirname "$path")" && ln -s "$b" "$path" ;;
+    socket-unit)
+      read -r a b c <<< "$rest"
+      mkdir -p "$d/dest/etc/systemd/system"
+      printf '[Socket]\nListenStream=/run/imedge/node.sock\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=%s\nSocketMode = %s\n%s' \
+        "$a" "$b" "${c//\\n/$'\n'}" > "$d/dest/etc/systemd/system/imedge-hub.socket" ;;
+    exits)
+      read -r a b <<< "$rest"
+      program_at "$d" "$a"
+      path="$AT"
+      stand_in "$(dirname "$path")" "$a" "exit $b" ;;
+    say)
+      read -r a b c <<< "$rest"
+      answer "$d" "$a" "$b" "$c" 'cat @; exit 0' ;;
+    refuse)
+      read -r a b c <<< "$rest"
+      answer "$d" "$a" "$b" "$c" 'cat @ >&2; exit 1' ;;
+    drop) program_at "$d" "$rest"; rm "$AT" ;;
+    php-node)
+      stand_in "$d/bin" rpm 'case "$*" in "-q imedge-node") exit 0 ;; esac; exit 1'
+      touch "$d/user" "$d/group" "$d/web-user"
+      mkdir -p "$d/dest/var/lib/imedge" "$d/dest/usr/bin" "$d/dest/usr/lib/systemd/system" \
+        "$d/dest/usr/lib/tmpfiles.d" "$d/dest/run/systemd/system"
+      chmod 0700 "$d/dest/var/lib/imedge"
+      for path in "${PHP_FILES[@]}"; do printf 'the PHP node: %s\n' "$path" > "$d/dest/$path"; done
+      php_files "$d" > "$d/php-files" ;;
+    *) echo "fixture table: unknown step '$op'" >&2; exit 1 ;;
+  esac
+}
+
+# fact <case> <fact> — whether one fact of the table holds for the case.
 # shellcheck disable=SC2317,SC2329 # run by check
-php_untouched() { [[ "$(php_files "$1")" == "$(< "$1/php-files")" ]]; }
-dir="$(new_case php-hub dnf)"
-php_hub_host "$dir"
-check "the PHP hub's host, --hub: install.sh passes" [ "$(run_install "$dir" --hub --web-user imedge-check-web)" = 0 ]
-check "the PHP hub's host, --hub: the hub alone, said" said "$dir" "the hub alone, beside the PHP hub"
-check "the PHP hub's host, --hub: the PHP node's package looked for" logged "$dir" "rpm -q imedge-node"
-check "the PHP hub's host, --hub: rrdtool and rrdcached" logged "$dir" "dnf -y install rrdtool"
-check "the PHP hub's host, --hub: the PHP node's files untouched" php_untouched "$dir"
-check "the PHP hub's host, --hub: no user imedge made" no_line_like "$dir" "useradd .* imedge"
-check "the PHP hub's host, --hub: no group imedge made" no_line_like "$dir" "groupadd -r imedge"
-check "the PHP hub's host, --hub: nothing given to imedge" no_line_like "$dir" "chown imedge:.*"
-check "the PHP hub's host, --hub: nothing run as imedge" not_logged "$dir" "runuser -u imedge "
-for file in "${EDGE_FILES[@]}"; do
-  check "the PHP hub's host, --hub: no edge file /$file" absent "$dir" "$file"
+fact() {
+  local d="$1" op rest a b
+  read -r op rest <<< "$2"
+  case "$op" in
+    logged) grep -qxF -- "$rest" "$d/log" 2> /dev/null ;;
+    'logged~') grep -qxE -- "$rest" "$d/log" 2> /dev/null ;;
+    '!logged') ! grep -qF -- "$rest" "$d/log" 2> /dev/null ;;
+    '!logged~') ! grep -qxE -- "$rest" "$d/log" 2> /dev/null ;;
+    mode) read -r a b <<< "$rest"; at "$d" "$a"; [[ "$(stat -c '%a' "$AT" 2> /dev/null)" == "$b" ]] ;;
+    same) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/packaging/$a" "$AT" ;;
+    copied) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/$a" "$AT" ;;
+    absent) at "$d" "$rest"; [[ ! -e "$AT" && ! -L "$AT" ]] ;;
+    ping) grep -qxF -- "net.ipv4.ping_group_range = $rest" "$d/dest/etc/sysctl.d/60-imedge-ping.conf" 2> /dev/null ;;
+    php-untouched) [[ "$(php_files "$d" 2> /dev/null)" == "$(< "$d/php-files")" ]] ;;
+    holds) table_holds "$(< "$d/out")" "$rest" ;;
+    detail) grep -qxF -- "  $rest" "$d/out" ;;
+    *) echo "fixture table: unknown fact '$op'" >&2; exit 1 ;;
+  esac
+}
+
+# refuse_table <what> — stop the self-test on a line of the table it cannot read.
+refuse_table() { echo "fixture table: $1" >&2; exit 1; }
+
+# fields_of <line> — sets FIELDS to the fields of a line of the table, separated by ' | '.
+fields_of() {
+  local rest="$1"
+  FIELDS=()
+  while [[ "$rest" == *' | '* ]]; do FIELDS+=("${rest%% | *}"); rest="${rest#* | }"; done
+  FIELDS+=("$rest")
+}
+
+# items_of <field> — sets ITEMS to the steps or facts of a field, separated by '; '; refuses an
+# item that holds a ';' of its own, a separator without its blank, which would merge two.
+items_of() {
+  local item
+  ITEMS=()
+  [[ "$1" != - ]] || return 0
+  while IFS= read -r item; do
+    [[ -n "$item" ]] || continue
+    [[ "$item" != *';'* ]] || refuse_table "'$item' holds a ';' that separates nothing; write '; '"
+    ITEMS+=("$item")
+  done <<< "${1//; /$'\n'}"
+}
+
+# step_shape <step> — refuses a step of a name the header does not give, or with too few or too
+# many words for it.
+step_shape() {
+  local -a w
+  local n
+  read -ra w <<< "$1"
+  n=$((${#w[@]} - 1))
+  case "${w[0]:-}" in
+    manager) ((n >= 1)) && [[ "${w[1]}" =~ ^(dnf|apt-get|zypper)$ ]] ;;
+    exists) ((n == 2)) && [[ "${w[1]}" =~ ^(user|group)$ ]] ;;
+    member | dir | link | exits) ((n == 2)) ;;
+    range | file) ((n >= 1)) ;;
+    socket-unit) ((n >= 2)) ;;
+    say | refuse) ((n >= 3)) ;;
+    drop) ((n == 1)) ;;
+    php-node) ((n == 0)) ;;
+    *) false ;;
+  esac || refuse_table "no step '$1': a name the header gives, with its words"
+}
+
+# read_table <table> — reads the sets of facts into SETS, each a list of
+# '<fact>'$'\x1f''<what it asserts>' lines, and refuses a table a case could drop out of: a line
+# that is neither a comment, an empty line, a set line of three fields, nor a case of six fields
+# with the outcome pass, fail, or usage; a step or a fact that holds a ';' of its own; a step the
+# header does not give, or with the wrong number of words; a set that is not defined; a set no case
+# reaches; a cycle of sets; a set line whose fact is '-'; and two cases of one name, whose failures
+# could not be told apart.
+read_table() {
+  local line item name
+  local -A reached=() names=()
+  local -a todo=()
+  SETS=()
+  while IFS= read -r line; do
+    [[ -n "$line" && "$line" != '#'* ]] || continue
+    fields_of "$line"
+    if [[ "$line" == 'set '* ]]; then
+      [[ ${#FIELDS[@]} -eq 3 && "${FIELDS[0]}" =~ ^set\ @[a-z-]+$ && -n "${FIELDS[1]}" \
+        && -n "${FIELDS[2]}" ]] || refuse_table "no set line of three fields: '$line'"
+      [[ "${FIELDS[1]}" != - ]] || refuse_table "a set line without a fact: '$line'"
+      items_of "${FIELDS[1]}"
+      ((${#ITEMS[@]} == 1)) || refuse_table "a set line of more than one fact: '$line'"
+      name="${FIELDS[0]#set }"
+      SETS[$name]+="${FIELDS[1]}"$'\x1f'"${FIELDS[2]}"$'\n'
+    else
+      [[ ${#FIELDS[@]} -eq 6 && "${FIELDS[0]}" =~ ^(pass|fail|usage)$ ]] \
+        || refuse_table "no case of six fields with the outcome pass, fail, or usage: '$line'"
+      [[ -z "${names[${FIELDS[2]}]:-}" ]] || refuse_table "a second case named '${FIELDS[2]}'"
+      names[${FIELDS[2]}]=1
+      items_of "${FIELDS[4]}"
+      for item in "${ITEMS[@]}"; do step_shape "$item"; done
+      items_of "${FIELDS[5]}"
+      for item in "${ITEMS[@]}"; do [[ "$item" != @* ]] || todo+=("$item"); done
+    fi
+  done < "$1"
+  # The sets the cases name, and the sets those name.
+  while ((${#todo[@]})); do
+    item="${todo[0]}"
+    todo=("${todo[@]:1}")
+    [[ -n "${SETS[$item]:-}" ]] || refuse_table "no set $item"
+    [[ -z "${reached[$item]:-}" ]] || continue
+    reached[$item]=1
+    while IFS= read -r line; do
+      [[ "$line" != @* ]] || todo+=("${line%%$'\x1f'*}")
+    done <<< "${SETS[$item]}"
+  done
+  for name in "${!SETS[@]}"; do
+    [[ -n "${reached[$name]:-}" ]] || refuse_table "the set $name, which no case reaches"
+  done
+  for name in "${!SETS[@]}"; do set_cycle "$name" ""; done
+}
+
+# set_cycle <set> <the sets it is reached through> — refuses a set that names itself, through any
+# sets between, which would expand without end.
+set_cycle() {
+  local line inner
+  [[ " $2 " != *" $1 "* ]] || refuse_table "a cycle of sets:$2 $1"
+  while IFS= read -r line; do
+    inner="${line%%$'\x1f'*}"
+    [[ "$inner" != @* ]] || set_cycle "$inner" "$2 $1"
+  done <<< "${SETS[$1]}"
+}
+declare -A SETS=()
+read_table "$TABLE"
+
+# facts_of <list> <label> — appends to FACTS each fact of the list, a '; '-separated field, as
+# '<fact>'$'\x1f''<what it asserts>', a set expanded into its facts.
+facts_of() {
+  local f set_line
+  local -a items
+  items_of "$1"
+  items=("${ITEMS[@]}")
+  for f in "${items[@]}"; do
+    if [[ "$f" == @* ]]; then
+      [[ -n "${SETS[$f]:-}" ]] || { echo "fixture table: no set $f" >&2; exit 1; }
+      while IFS= read -r set_line; do
+        [[ -n "$set_line" ]] || continue
+        facts_of "${set_line%%$'\x1f'*}" "${set_line#*$'\x1f'}"
+      done <<< "${SETS[$f]}"
+    else
+      FACTS+=("$f"$'\x1f'"${2:-$f}")
+    fi
+  done
+}
+
+# A case before its steps, copied for each case of the table rather than made anew: the copy is the
+# case's own, and making each takes about 40 ms against 2 ms for the copy.
+TEMPLATE="$(new_case template)"
+
+# table_cases <prefix> — run each case of the table against the check and install.sh of $TREE.
+table_cases() {
+  local n=0 line want needle name run steps facts d s kind rc entry f
+  local -a args
+  while IFS= read -r line; do
+    [[ -n "$line" && "$line" != '#'* && "$line" != 'set '* ]] || continue
+    n=$((n + 1))
+    fields_of "$line"
+    want="${FIELDS[0]}" needle="${FIELDS[1]}" name="${FIELDS[2]}" run="${FIELDS[3]}"
+    steps="${FIELDS[4]}" facts="${FIELDS[5]}"
+    d="$work/$1-$n"
+    cp -a "$TEMPLATE" "$d"
+    [[ "$steps" != - ]] || steps=""
+    items_of "$steps"
+    for s in "${ITEMS[@]}"; do
+      expand "$d" "$s"
+      step "$d" "$TEXT" || refuse_table "the step '$s' of '$name' failed"
+    done
+    expand "$d" "$run"
+    read -ra args <<< "$TEXT"
+    kind="${args[0]}"
+    args=("${args[@]:1}")
+    case "$kind" in
+      check) args=("$TREE/scripts/check-install.sh" --in-container --dest "$d/dest" --release "$d/release" "${args[@]}") ;;
+      install) args=("$TREE/packaging/install.sh" --dest "$d/dest" --release "$d/release" "${args[@]}") ;;
+      bare) args=("$TREE/scripts/check-install.sh" "${args[@]}") ;;
+      *) echo "fixture table: unknown run '$kind'" >&2; exit 1 ;;
+    esac
+    CASE="$d" PATH="$d/bin" "$d/bin/bash" "${args[@]}" > "$d/out" 2>&1
+    rc=$?
+    expand "$d" "$needle"
+    table_case "$name" "$want" "$TEXT" "$rc" "$(< "$d/out")"
+    FACTS=()
+    facts_of "$facts"
+    for entry in "${FACTS[@]}"; do
+      expand "$d" "${entry%%$'\x1f'*}"
+      f="$TEXT"
+      check "$name: ${entry#*$'\x1f'}" fact "$d" "$f"
+    done
+  done < "$TABLE"
+  ((n > 0)) || { echo "FAIL: no case read from $TABLE" >&2; failed=$((failed + 1)); }
+}
+table_cases table
+
+# --- the reader of the steps and the facts -------------------------------------------------
+
+# A case of its own, whose log, output, and files each fact is held to where it holds and where it
+# does not, and on which each step that writes something is read back.
+d="$(new_case reader)"
+printf 'useradd -r -U imedge\nsysctl -n x\n' > "$d/log"
+printf 'a finding [install/x:y]\n  the detail\n' > "$d/out"
+mkdir -p "$d/dest/etc/x" "$d/dest/etc/sysctl.d" && chmod 750 "$d/dest/etc/x"
+cp "$ROOT/LICENSE" "$d/dest/LICENSE" && cp "$ROOT/packaging/imedge.service" "$d/dest/unit"
+echo 'net.ipv4.ping_group_range = 1 2' > "$d/dest/etc/sysctl.d/60-imedge-ping.conf"
+ln -s nowhere "$d/dest/dangling"
+# shellcheck disable=SC2317,SC2329 # run by check
+holds_fact() { (fact "$d" "$1") 2> /dev/null; }
+# shellcheck disable=SC2317,SC2329 # run by check
+lacks_fact() { ! holds_fact "$1"; }
+for pair in \
+  "holds|logged useradd -r -U imedge" "lacks|logged useradd -r -U" \
+  "holds|logged~ useradd .* imedge" "lacks|logged~ useradd" \
+  "holds|!logged groupadd" "lacks|!logged sysctl" \
+  "holds|!logged~ sysctl" "lacks|!logged~ sysctl .*" \
+  "holds|mode etc/x 750" "lacks|mode etc/x 755" \
+  "holds|copied LICENSE LICENSE" "lacks|copied THIRD-PARTY-NOTICES.md LICENSE" \
+  "holds|same imedge.service unit" "lacks|same imedge-traps.socket unit" \
+  "holds|absent nothing-here" "lacks|absent dangling" "lacks|absent etc/x" \
+  "holds|ping 1 2" "lacks|ping 1 3" \
+  "holds|holds install/x:y" "lacks|holds install/x:z" \
+  "holds|detail the detail" "lacks|detail a finding"; do
+  check "the fact '${pair#*|}' ${pair%%|*}" "${pair%%|*}_fact" "${pair#*|}"
 done
-check "the PHP hub's host, --hub: no tmpfiles entry of the edge applied" no_line_like "$dir" "systemd-tmpfiles .*--prefix /run/imedge(-edge)?"
-check "the PHP hub's host, --hub: no sysctl" not_logged "$dir" "sysctl"
-check "the PHP hub's host, --hub: the licence" copied "$dir" LICENSE usr/share/doc/imedge/LICENSE
-check "the PHP hub's host, --hub: the third-party notices" copied "$dir" THIRD-PARTY-NOTICES.md usr/share/doc/imedge/THIRD-PARTY-NOTICES.md
-check "the PHP hub's host, --hub: the hub's service user" logged_like "$dir" 'useradd -r -U -d /var/lib/imedge-hub -s (/usr)?/sbin/nologin imedge-hub'
-check "the PHP hub's host, --hub: the hub's home, mode 0700" mode "$dir" var/lib/imedge-hub 700
-check "the PHP hub's host, --hub: the hub's home given to it" logged "$dir" "chown imedge-hub:imedge-hub $dir/dest/var/lib/imedge-hub"
-check "the PHP hub's host, --hub: /etc/imedge-hub, mode 0750" mode "$dir" etc/imedge-hub 750
-check "the PHP hub's host, --hub: /etc/imedge-hub of the group imedge-hub" logged "$dir" "chown root:imedge-hub $dir/dest/etc/imedge-hub"
-check "the PHP hub's host, --hub: the hub's program" mode "$dir" usr/bin/imedge-hub 755
-check "the PHP hub's host, --hub: the hub's rollback" same "$dir" imedge-hub-rollback.sh usr/sbin/imedge-hub-rollback
-for hub_unit in imedge-hub.service imedge-hub-compare.service imedge-hub-compare.timer; do
-  check "the PHP hub's host, --hub: the hub's unit $hub_unit" same "$dir" "$hub_unit" "usr/lib/systemd/system/$hub_unit"
+# refused_as <words> <table line...> — whether read_table refuses a table of the lines, beside a
+# case of its own name and a set that case reaches, with exit 1 and a message of its own,
+# 'fixture table: …' that holds the words, not with any failure, such as bash's on an unbound
+# field, nor with a refusal of another line.
+# shellcheck disable=SC2317,SC2329 # run by check
+refused_as() {
+  local words="$1" said
+  shift
+  printf '%s\n' "pass | - | the reader's own case | check | - | @ok" \
+    "set @ok | absent x | nothing at x" "$@" > "$work/reader-table.txt"
+  said="$( (read_table "$work/reader-table.txt") 2>&1)"
+  (($? == 1)) && [[ "$said" == "fixture table: "*"$words"* ]]
+}
+# refused <table line...> — refused_as with any words.
+# shellcheck disable=SC2317,SC2329 # run by check
+refused() { refused_as "" "$@"; }
+check "a table the reader reads whole is not refused" eval '! refused "# a comment" ""'
+six="no case of six fields"
+check "a case of an unknown outcome is refused" refused_as "$six" "fial | x/y:z | a case | check | - | -"
+check "a case of five fields is refused" refused_as "$six" "pass | - | a case | check | -"
+check "a case of seven fields is refused" refused_as "$six" "pass | - | a case | check | - | - | -"
+check "a set line of two fields is refused" refused "set @ok | absent y"
+check "a set no case reaches is refused" refused "set @okk | absent y | nothing at y"
+check "a set a case names but no line defines is refused" refused "pass | - | b | check | - | @none"
+check "a set reached only through a set is not refused" \
+  eval '! refused "set @ok | @inner | the inner set" "set @inner | absent y | nothing at y"'
+check "steps joined by a bare ';' in a socket-unit row are refused" \
+  refused "pass | - | b | check | socket-unit imedge-web 0660;file etc/x [Socket]\nSocketGroup=imedge\n | -"
+check "two files joined by a bare ';' are refused" \
+  refused "pass | - | b | check | file etc/a x;file etc/b y | -"
+check "two drops joined by a bare ';' are refused" \
+  refused "pass | - | b | check | drop imedge;drop imedge-shadow-compare | -"
+check "a step the header does not give is refused" refused "pass | - | b | check | dorp imedge | -"
+check "a drop of no program is refused" refused "pass | - | b | check | drop | -"
+check "a step exists of neither a user nor a group is refused" \
+  refused "pass | - | b | check | exists users imedge | -"
+every_step="manager zypper rrdtool; exists user imedge; member imedge-web x; range 1\t0; dir a 700"
+every_step+="; file a; link a b; socket-unit g 0660; exits rpm 0; say a b c; refuse a b -; drop dnf"
+every_step+="; php-node"
+check "every step of the header is read" eval '! refused "pass | - | b | check | $every_step | -"'
+check "a set line whose fact is '-' is refused as one without a fact" \
+  refused_as "a set line without a fact" "set @ok | - | nothing"
+check "two cases of one name are refused" \
+  refused_as "a second case named 'the reader's own case'" \
+  "fail | x/y:z | the reader's own case | check | - | -"
+check "a set that names itself is refused" refused "set @ok | @ok | itself"
+check "a cycle of two sets is refused" refused "set @ok | @loop | a loop" "set @loop | @ok | back"
+check "a cycle of three sets is refused" \
+  refused "set @ok | @a | a" "set @a | @b | b" "set @b | @a | back to a"
+check "a set named twice, through two sets, is no cycle" \
+  eval '! refused "set @ok | @a | a" "set @ok | @b | b" "set @a | @c | c" "set @b | @c | c" \
+    "set @c | absent y | y"'
+check "a fact with a ';' of its own is refused" refused "pass | - | b | check | - | absent x;absent y"
+check "a set fact with a ';' of its own is refused" refused "set @ok | absent x;absent y | both"
+# shellcheck disable=SC2317,SC2329 # run by check
+expands() { (expand "$d" "$1") 2> /dev/null; }
+check "a known placeholder expands" expands "!logged chown <dest>/x <release> <outside> <root>"
+check "an unknown placeholder is refused" eval '! expands "!logged chown <dset>/x"'
+# runs_as_imedge — whether a negative fact of the row of the PHP hub's host with --hub fails on a
+# log that runs anything as imedge, whatever comes after the user.
+# shellcheck disable=SC2317,SC2329 # run by check
+runs_as_imedge() {
+  local line entry f
+  line="$(grep -F "| the PHP hub's host, --hub: the hub alone" "$TABLE")"
+  fields_of "$line"
+  FACTS=()
+  facts_of "${FIELDS[5]}"
+  printf 'runuser -u imedge sh -c x\n' > "$d/log"
+  for entry in "${FACTS[@]}"; do
+    f="${entry%%$'\x1f'*}"
+    [[ "$f" == '!'* ]] || continue
+    expand "$d" "$f"
+    fact "$d" "$TEXT" || return 0
+  done
+  return 1
+}
+check "the PHP hub's host with --hub refuses anything run as imedge" runs_as_imedge
+# step_refused <step> — whether the step, on a copy of the reader's case, stops the table with a
+# message of the reader.
+# shellcheck disable=SC2317,SC2329 # run by check
+step_refused() {
+  local said
+  rm -rf "$work/reader-step" && cp -a "$TEMPLATE" "$work/reader-step"
+  said="$( (step "$work/reader-step" "$1") 2>&1)"
+  (($? == 1)) && [[ "$said" == "fixture table: "* ]]
+}
+check "a drop of a misspelled program is refused" step_refused "drop imedge-shadow-compar"
+check "an exits of a misspelled program is refused" step_refused "exits systemd-analyse 1"
+check "a say of a misspelled program is refused" step_refused "say systemctll show x"
+check "a drop of a program that is there is not refused" \
+  eval '! step_refused "drop imedge-shadow-compare"'
+# A step that fails, such as a link made twice, stops the table with the name of its case.
+printf '%s\n' "pass | - | a step that fails | check | link etc/x y; link etc/x y | -" \
+  > "$work/reader-steps.txt"
+said="$( (TABLE="$work/reader-steps.txt" table_cases reader-steps) 2>&1)"
+check "a step that fails stops the table" test "$?" -eq 1 -a -n \
+  "$(grep -F "fixture table: the step 'link etc/x y' of 'a step that fails' failed" <<< "$said")"
+step "$d" php-node
+check "php-untouched holds on the files of php-node" holds_fact php-untouched
+echo changed >> "$d/dest/usr/bin/imedge"
+check "php-untouched does not hold on a file of php-node changed" lacks_fact php-untouched
+FACTS=()
+facts_of "@family"
+check "a set holds the facts of a set it names" \
+  test -n "$(printf '%s\n' "${FACTS[@]}" | grep -F "the hub's service user")"
+step "$d" 'range 1\t0'
+check "the step range writes a tab for '\\t'" test "$(< "$d/range")" = $'1\t0'
+step "$d" 'socket-unit imedge-x 0640 Extra=1\n'
+check "the step socket-unit writes its group, its mode, and its text" \
+  grep -qxF 'SocketGroup=imedge-x' "$d/dest/etc/systemd/system/imedge-hub.socket"
+check "the step socket-unit writes its mode" \
+  grep -qxF 'SocketMode = 0640' "$d/dest/etc/systemd/system/imedge-hub.socket"
+check "the step socket-unit writes its text" \
+  grep -qxF 'Extra=1' "$d/dest/etc/systemd/system/imedge-hub.socket"
+step "$d" 'say systemctl show A=1\nB=2'
+check "the step say answers on its word" \
+  test "$(CASE="$d" PATH="$d/bin" "$d/bin/systemctl" show x)" = $'A=1\nB=2'
+step "$d" 'say systemd-analyze quiet -'
+check "the step say prints nothing for '-'" \
+  test -z "$(CASE="$d" PATH="$d/bin" "$d/bin/systemd-analyze" quiet)"
+check "the step say leaves the rest as it was" \
+  test -z "$(CASE="$d" PATH="$d/bin" "$d/bin/systemctl" daemon-reload)"
+step "$d" 'refuse runuser init -'
+CASE="$d" PATH="$d/bin" "$d/bin/runuser" -u imedge -- "$d/release/imedge" init --output /dev/null
+check "the step refuse exits 1 on its word" test "$?" -eq 1
+CASE="$d" PATH="$d/bin" "$d/bin/runuser" -u imedge -- "$d/release/imedge" --version > /dev/null
+check "the step refuse leaves the rest as it was" test "$?" -eq 0
+
+# --- every refusal and note ends in its key ----------------------------------------------
+
+# keyless <file> <area> — the lines of the file that refuse, 'fail "…"', or that note, 'echo
+# "install.sh: …"', with no key '[<area>/<rule>:<reason>]' closing their message; a usage line,
+# which exits 2, needs none. The rows of the table reach only some of the messages; this reaches
+# every one.
+keyless() {
+  grep -nE '(fail|echo) "(install\.sh: )?' "$1" | grep -E 'fail "|echo "install\.sh: ' \
+    | grep -vE "\\[$2/[a-z-]+:[a-z]+\\]\"" | grep -vE ' — usage: \$usage"' | grep -v 'fail() {'
+}
+check "every refusal of scripts/check-install.sh ends in its key" \
+  test -z "$(keyless "$ROOT/scripts/check-install.sh" install)"
+check "every refusal and note of packaging/install.sh ends in its key" \
+  test -z "$(keyless "$ROOT/packaging/install.sh" packaging)"
+printf '%s\n' '  [[ -d x ]] || fail "no directory x [install/directories:absent]"' \
+  '  [[ -e y ]] || fail "no file y"' '  echo "install.sh: a note"' > "$work/keyless.sh"
+check "a refusal and a note without a key are found" \
+  test "$(keyless "$work/keyless.sh" install | wc -l)" -eq 2
+
+# --- the key decides, not the wording ------------------------------------------------------
+
+# Every message the table expects, reworded in copies of the check and of install.sh, their keys
+# and their data kept: the table still passes.
+TREE="$work/reworded"
+mkdir -p "$TREE/scripts"
+cp -R "$ROOT/scripts/lib" "$TREE/scripts/"
+cp -R "$ROOT/packaging" "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$TREE/"
+# reword <file> <copy> — each line with a key: 'reworded' at the start of its message, and in
+# place of some of its words.
+reword() {
+  sed -E '/\[(install|packaging)\//{s/(fail|echo) "/\1 "reworded /; s/ (a|is|no|not|the|of|cannot) / reworded /g;}' \
+    "$1" > "$2"
+}
+reword "$ROOT/scripts/check-install.sh" "$TREE/scripts/check-install.sh"
+reword "$ROOT/packaging/install.sh" "$TREE/packaging/install.sh"
+for file in scripts/check-install.sh packaging/install.sh; do
+  keyed="$(grep -Ec '(fail|echo) ".*\[(install|packaging)/' "$ROOT/$file")"
+  check "a copy of $file rewords each message with a key" \
+    test "$keyed" -gt 0 -a "$keyed" -eq "$(grep -Ec '(fail|echo) "reworded .*\[(install|packaging)/' "$TREE/$file")"
 done
-check "the PHP hub's host, --hub: no socket unit of the hub" absent "$dir" usr/lib/systemd/system/imedge-hub.socket
-check "the PHP hub's host, --hub: the hub's tmpfiles entry" same "$dir" imedge-hub.tmpfiles usr/lib/tmpfiles.d/imedge-hub.conf
-check "the PHP hub's host, --hub: that entry applied" logged "$dir" "systemd-tmpfiles --root $dir/dest --create --prefix /run/imedge-hub"
-check "the PHP hub's host, --hub: /run/imedge-hub, mode 0700" mode "$dir" run/imedge-hub 700
-check "the PHP hub's host, --hub: a daemon-reload" logged "$dir" "systemctl daemon-reload"
-check "the PHP hub's host, --hub: the group imedge-web" logged "$dir" "groupadd -r imedge-web"
-check "the PHP hub's host, --hub: the web server's user in it" logged "$dir" "usermod -a -G imedge-web imedge-check-web"
-check "the PHP hub's host, --hub: the edge not said installed" not_said "$dir" "the node is installed"
-check "the PHP hub's host, --hub: the hub said installed" said "$dir" "the hub is installed"
-# The edge's release binaries are not needed there.
-dir="$(new_case php-hub-no-edge dnf)"
-php_hub_host "$dir"
-rm "$dir/release/imedge" "$dir/release/imedge-shadow-compare"
-check "the PHP hub's host, --hub, no edge binaries: install.sh passes" [ "$(run_install "$dir" --hub)" = 0 ]
-check "the PHP hub's host, --hub, no edge binaries: the hub's program" mode "$dir" usr/bin/imedge-hub 755
-check "the PHP hub's host, --hub, no edge binaries: the PHP node's files untouched" php_untouched "$dir"
-# Without --hub the refusal stays, before anything is installed.
-dir="$(new_case php-hub-no-flag dnf)"
-php_hub_host "$dir"
-check "the PHP hub's host without --hub: exit 1" [ "$(run_install "$dir" --web-user imedge-check-web)" = 1 ]
-check "the PHP hub's host without --hub: named" said "$dir" "the PHP node's package imedge-node is installed"
-check "the PHP hub's host without --hub: no package installed" not_logged "$dir" "dnf -y install rrdtool"
-check "the PHP hub's host without --hub: the PHP node's files untouched" php_untouched "$dir"
-for file in "${EDGE_FILES[@]}" usr/share/doc/imedge/LICENSE usr/bin/imedge-hub var/lib/imedge-hub; do
-  check "the PHP hub's host without --hub: nothing at /$file" absent "$dir" "$file"
-done
-check "the PHP hub's host without --hub: no user made" not_logged "$dir" "useradd"
-check "the PHP hub's host without --hub: no group imedge-web made" not_logged "$dir" "groupadd"
-check "the PHP hub's host without --hub: no member added" not_logged "$dir" "usermod"
+table_cases reworded
 
-dir="$(new_case no-manager dnf)"
-rm "$dir/bin/dnf"
-check "no package manager: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "no package manager: named" said "$dir" "found neither dnf, apt-get, nor zypper"
-
-dir="$(new_case no-rrdcached zypper)"
-stand_in "$dir/bin" zypper 'case "$*" in *rrdtool*) printf "#!/bin/sh\n" > "$CASE/bin/rrdtool"; chmod 0755 "$CASE/bin/rrdtool" ;; esac'
-check "a package without rrdcached: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a package without rrdcached: named" said "$dir" "the packages of zypper put no rrdcached on the PATH"
-check "a package without rrdcached: nothing installed" absent "$dir" usr/bin/imedge
-
-dir="$(new_case unit-refused apt-get)"
-stand_in "$dir/bin" systemd-analyze 'exit 1'
-check "a unit systemd-analyze refuses: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a unit systemd-analyze refuses: named" said "$dir" "systemd-analyze verify refuses the unit"
-
-dir="$(new_case tmpfiles-refused apt-get)"
-stand_in "$dir/bin" systemd-tmpfiles 'exit 65'
-check "an entry systemd-tmpfiles refuses: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "an entry systemd-tmpfiles refuses: named" said "$dir" "packaging/install.sh without --hub failed"
-
-# A directory pki that exists stays as it is, and the check refuses it where the service user
-# cannot write to it, as one of mode 0700 here; that it is the service user's, the stat of the
-# check decides in the container, since every file of a case is the case's user's.
-dir="$(new_case pki-kept apt-get)"
-mkdir -p "$dir/dest/var/lib/imedge/pki"
-chmod 0700 "$dir/dest/var/lib/imedge/pki"
-check "a directory pki of mode 0700: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a directory pki of mode 0700: named" said "$dir" "/var/lib/imedge/pki has the owner and mode"
-check "a directory pki of mode 0700: kept" mode "$dir" var/lib/imedge/pki 700
-check "a directory pki of mode 0700: not made again" not_logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
-
-# The home is imedge's, which could put a link in place of pki while install.sh runs as root: a
-# link there, to a directory or to nothing, is refused and nothing is made or given through it.
-for target in directory nothing; do
-  dir="$(new_case "pki-link-$target" dnf)"
-  mkdir -p "$dir/dest/var/lib/imedge"
-  [[ "$target" == directory ]] && mkdir -m 0700 "$dir/elsewhere"
-  ln -s "$dir/elsewhere" "$dir/dest/var/lib/imedge/pki"
-  check "a pki that links to $target: exit 1" [ "$(run_install "$dir")" = 1 ]
-  check "a pki that links to $target: named" said "$dir" "/var/lib/imedge/pki is a symbolic link"
-  check "a pki that links to $target: nothing made through it" not_logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
-  check "a pki that links to $target: nothing given through it" no_line_like "$dir" "chown .*pki"
-  check "a pki that links to $target: nothing installed after it" absent "$dir" usr/bin/imedge
-done
-elsewhere_mode="$(stat -c %a "$work/pki-link-directory/elsewhere")"
-check "a pki that links to a directory: its mode untouched" [ "$elsewhere_mode" = 700 ]
-check "a pki that links to nothing: nothing made there" [ ! -e "$work/pki-link-nothing/elsewhere" ]
-
-dir="$(new_case init-fails dnf)"
-# runuser fails for the init alone, since install.sh makes pki through it too.
-stand_in "$dir/bin" runuser 'case "$*" in *" init "*) exit 1 ;; esac; shift 3; exec "$@"'
-check "an imedge init that fails: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "an imedge init that fails: named" said "$dir" "imedge init as the service user failed"
+# --- summary -------------------------------------------------------------------------------
 
 summary "Install check self-test"

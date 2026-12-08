@@ -77,6 +77,22 @@
 #      (§4, §7); the README's runbook enables the hub and its timer, and the switch writes that
 #      unit into /etc.
 #
+# Each refusal, and each note of what it did, is one line that ends in a key,
+# '[packaging/<rule>:<reason>]', as the findings of the checks do, so that the cases of
+# scripts/fixtures/check-install.txt expect it by its key and its data, never by its wording:
+#
+#   packaging/web-group   8: the edge's user (edge), no such user (unknown), another member
+#                         (member); the note to restart the web server (restart)
+#   packaging/php-node    the PHP node's package installed, without --hub (installed); the note of
+#                         the hub alone beside it (hub)
+#   packaging/release     4, 9: no release binary (absent)
+#   packaging/packages    1: no package manager (manager), a program not on the PATH (missing)
+#   packaging/pki         2: pki is a symbolic link (link), imedge cannot make it (make)
+#   packaging/ping-range  7: no gid of imedge (group), the range unread (unread) or not two
+#                         numbers (garbled); the notes of a range that admits the group (admitted)
+#                         and of the file written (written)
+#   packaging/install     the notes of the node (edge) and of the hub (hub) installed
+#
 # Usage, as root, from a copy of this repository:
 #     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>] [--hub]
 #
@@ -118,12 +134,12 @@ fail() { echo "install.sh: $*" >&2; exit 1; }
 # The group of the hub's local socket is checked before anything is installed.
 if [[ -n "$web_user" ]]; then
   [[ "$web_user" != imedge ]] \
-    || fail "the edge's user imedge must never be a member of imedge-web (API-mysql-hub-serves-local-socket §5)"
-  id "$web_user" > /dev/null 2>&1 || fail "no user $web_user, the web server's user of --web-user"
+    || fail "the edge's user imedge must never be a member of imedge-web (API-mysql-hub-serves-local-socket §5) [packaging/web-group:edge]"
+  id "$web_user" > /dev/null 2>&1 || fail "no user $web_user, the web server's user of --web-user [packaging/web-group:unknown]"
   members="$(getent group imedge-web | cut -d: -f4)" || members=""
   for member in ${members//,/ }; do
     [[ "$member" == "$web_user" ]] \
-      || fail "the group imedge-web holds the member $member besides the web server's user $web_user; it must hold no other (API-mysql-hub-serves-local-socket §5)"
+      || fail "the group imedge-web holds the member $member besides the web server's user $web_user; it must hold no other (API-mysql-hub-serves-local-socket §5) [packaging/web-group:member]"
   done
 fi
 
@@ -131,16 +147,16 @@ fi
 # alone (hub_only), before anything is installed.
 hub_only=0
 if command -v dnf > /dev/null && rpm -q imedge-node > /dev/null 2>&1; then
-  ((hub)) || fail "the PHP node's package imedge-node is installed, whose files have the same paths; remove it first (README, Switching an edge node from PHP to Rust, 2., step 5), or install the hub alone beside the PHP hub with --hub"
+  ((hub)) || fail "the PHP node's package imedge-node is installed, whose files have the same paths; remove it first (README, Switching an edge node from PHP to Rust, 2., step 5), or install the hub alone beside the PHP hub with --hub [packaging/php-node:installed]"
   hub_only=1
-  echo "install.sh: the PHP node's package imedge-node is installed: the hub alone, beside the PHP hub; no file of the edge, and the PHP node's files untouched"
+  echo "install.sh: the PHP node's package imedge-node is installed: the hub alone, beside the PHP hub; no file of the edge, and the PHP node's files untouched [packaging/php-node:hub]"
 fi
 
 bins=()
 if ((!hub_only)); then bins+=(imedge imedge-shadow-compare); fi
 if ((hub)); then bins+=(imedge-hub); fi
 for bin in "${bins[@]}"; do
-  [[ -f "$release/$bin" ]] || fail "no release binary $release/$bin — build it first (README, Build, Test & Run)"
+  [[ -f "$release/$bin" ]] || fail "no release binary $release/$bin — build it first (README, Build, Test & Run) [packaging/release:absent]"
 done
 
 # 1. rrdtool and rrdcached.
@@ -155,10 +171,10 @@ elif command -v zypper > /dev/null; then
   family=zypper
   zypper --non-interactive install rrdtool rrdtool-cached
 else
-  fail "found neither dnf, apt-get, nor zypper; install rrdtool and rrdcached by hand and the rest as this script does"
+  fail "found neither dnf, apt-get, nor zypper; install rrdtool and rrdcached by hand and the rest as this script does [packaging/packages:manager]"
 fi
 for program in rrdtool rrdcached; do
-  command -v "$program" > /dev/null || fail "the packages of $family put no $program on the PATH"
+  command -v "$program" > /dev/null || fail "the packages of $family put no $program on the PATH [packaging/packages:missing]"
 done
 
 # 2. to 5., the edge's parts: none on the PHP hub's host (hub_only), whose PHP node has them.
@@ -183,9 +199,9 @@ if ((!hub_only)); then
   # (API-node-renews-over-hub-link). The home is imedge's, which could put a link in place of pki
   # while this script runs as root; so imedge makes pki itself, and root follows no link there.
   pki="$dest/var/lib/imedge/pki"
-  [[ ! -L "$pki" ]] || fail "$pki is a symbolic link; it must be a directory of imedge"
+  [[ ! -L "$pki" ]] || fail "$pki is a symbolic link; it must be a directory of imedge [packaging/pki:link]"
   if [[ ! -d "$pki" ]]; then
-    runuser -u imedge -- install -d -m 0750 "$pki" || fail "imedge cannot make $pki"
+    runuser -u imedge -- install -d -m 0750 "$pki" || fail "imedge cannot make $pki [packaging/pki:make]"
   fi
 
   # 3. The directory of the configuration.
@@ -265,13 +281,13 @@ fi
 # runs no ICMP collector.
 if ((!hub_only)); then
   gid="$(getent group imedge | cut -d: -f3)"
-  [[ "$gid" =~ ^[0-9]+$ ]] || fail "found no gid of the group imedge"
+  [[ "$gid" =~ ^[0-9]+$ ]] || fail "found no gid of the group imedge [packaging/ping-range:group]"
   read -r low high < <(sysctl -n net.ipv4.ping_group_range) \
-    || fail "cannot read net.ipv4.ping_group_range"
+    || fail "cannot read net.ipv4.ping_group_range [packaging/ping-range:unread]"
   [[ "$low" =~ ^[0-9]+$ && "$high" =~ ^[0-9]+$ ]] \
-    || fail "net.ipv4.ping_group_range is '$low $high', not two numbers"
+    || fail "net.ipv4.ping_group_range is '$low $high', not two numbers [packaging/ping-range:garbled]"
   if ((low <= gid && gid <= high)); then
-    echo "install.sh: net.ipv4.ping_group_range '$low $high' admits the group imedge ($gid)"
+    echo "install.sh: net.ipv4.ping_group_range '$low $high' admits the group imedge ($gid) [packaging/ping-range:admitted]"
   else
     if ((low > high)); then
       low=$gid high=$gid
@@ -288,7 +304,7 @@ if ((!hub_only)); then
     if ((apply_sysctl)); then
       sysctl -p "$sysctl_file"
     fi
-    echo "install.sh: net.ipv4.ping_group_range '$low $high' from $sysctl_file"
+    echo "install.sh: net.ipv4.ping_group_range '$low $high' from $sysctl_file [packaging/ping-range:written]"
   fi
 fi
 
@@ -298,11 +314,11 @@ if [[ -n "$web_user" ]]; then
   if [[ ",$members," != *",$web_user,"* ]]; then
     usermod -a -G imedge-web "$web_user"
   fi
-  echo "install.sh: the group imedge-web holds the web server's user $web_user alone; restart the web server, so that it takes the group up"
+  echo "install.sh: the group imedge-web holds the web server's user $web_user alone; restart the web server, so that it takes the group up [packaging/web-group:restart]"
 fi
 if ((!hub_only)); then
-  echo "install.sh: the node is installed ($family); write its configuration with imedge init or imedge import-php"
+  echo "install.sh: the node is installed ($family); write its configuration with imedge init or imedge import-php [packaging/install:edge]"
 fi
 if ((hub)); then
-  echo "install.sh: the hub is installed; write /etc/imedge-hub/hub.toml and follow the README's runbook, Shadow operation of the hub"
+  echo "install.sh: the hub is installed; write /etc/imedge-hub/hub.toml and follow the README's runbook, Shadow operation of the hub [packaging/install:hub]"
 fi
