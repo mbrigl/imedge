@@ -306,8 +306,8 @@ step_shape() {
 # '<fact>'$'\x1f''<what it asserts>' lines, and refuses a table a case could drop out of: a line
 # that is neither a comment, an empty line, a set line of three fields, nor a case of six fields
 # with the outcome pass, fail, or usage; a step or a fact that holds a ';' of its own; a step the
-# header does not give, or with the wrong number of words; a set that is not defined; and a set no
-# case reaches.
+# header does not give, or with the wrong number of words; a set that is not defined; a set no case
+# reaches; and a cycle of sets.
 read_table() {
   local line item name
   local -A reached=() named=()
@@ -347,6 +347,18 @@ read_table() {
   for name in "${!SETS[@]}"; do
     [[ -n "${reached[$name]:-}" ]] || refuse_table "the set $name, which no case reaches"
   done
+  for name in "${!SETS[@]}"; do set_cycle "$name" ""; done
+}
+
+# set_cycle <set> <the sets it is reached through> — refuses a set that names itself, through any
+# sets between, which would expand without end.
+set_cycle() {
+  local line inner
+  [[ " $2 " != *" $1 "* ]] || refuse_table "a cycle of sets:$2 $1"
+  while IFS= read -r line; do
+    inner="${line%%$'\x1f'*}"
+    [[ "$inner" != @* ]] || set_cycle "$inner" "$2 $1"
+  done <<< "${SETS[$1]}"
 }
 declare -A SETS=()
 read_table "$TABLE"
@@ -482,6 +494,13 @@ every_step="manager zypper rrdtool; exists user imedge; member imedge-web x; ran
 every_step+="; file a; link a b; socket-unit g 0660; exits rpm 0; say a b c; refuse a b -; drop dnf"
 every_step+="; php-node"
 check "every step of the header is read" eval '! refused "pass | - | b | check | $every_step | -"'
+check "a set that names itself is refused" refused "set @ok | @ok | itself"
+check "a cycle of two sets is refused" refused "set @ok | @loop | a loop" "set @loop | @ok | back"
+check "a cycle of three sets is refused" \
+  refused "set @ok | @a | a" "set @a | @b | b" "set @b | @a | back to a"
+check "a set named twice, through two sets, is no cycle" \
+  eval '! refused "set @ok | @a | a" "set @ok | @b | b" "set @a | @c | c" "set @b | @c | c" \
+    "set @c | absent y | y"'
 check "a fact with a ';' of its own is refused" refused "pass | - | b | check | - | absent x;absent y"
 check "a set fact with a ';' of its own is refused" refused "set @ok | absent x;absent y | both"
 # shellcheck disable=SC2317,SC2329 # run by check
