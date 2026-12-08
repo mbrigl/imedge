@@ -1,0 +1,284 @@
+# Cases of scripts/check-install.sh and of packaging/install.sh, the installation it checks, read
+# by scripts/test-check-install.sh.
+#
+# A line that starts with '#' is a comment, and an empty line is none. A line
+# 'set @<name> | <fact> | <what it asserts>' adds one fact to the named set; a case names a set by
+# '@<name>' among its facts, and so may a set. Every other line is a case of six fields separated
+# by ' | ':
+#
+#   <outcome> | <what the output holds, or -> | <name> | <run> | <steps, or -> | <facts, or ->
+#
+# The outcome is pass, fail, or usage: a run exits 0 for pass, 1 for fail, and 2 for usage, an
+# argument the script refuses. The second field is '<key>', then
+# ' @ <subject>' for each datum the line names. A line of the output ends in '[<key>]', the rule
+# and a reason word, and holds each subject, in that order and with no ASCII letter, digit,
+# hyphen, or underscore beside it; the rest of its wording is free. A field may start with '!': it
+# then holds where no such line is. The subjects are looked for in the part of the line before its
+# key.
+#
+# The run is one of:
+#
+#   check [<argument>...]    scripts/check-install.sh --in-container --dest <dest> --release
+#                            <release> and the arguments
+#   install [<argument>...]  packaging/install.sh --dest <dest> --release <release> and the
+#                            arguments
+#   bare [<argument>...]     scripts/check-install.sh with the arguments alone
+#
+# Each run has a PATH of stand-ins alone, beside links to bash, sh, env, cat, chmod, cut, dirname,
+# grep, install, mkdir, paste, printf, rm, sed, sleep, sort, stat, touch, and uname. Every
+# stand-in but id first appends its name and its arguments, as one line, to the log of the case.
+# The stand-ins and what they do then, by default:
+#
+#   the package manager   dnf; asked for rrdtool, it puts rrdtool and rrdcached on the PATH
+#   rpm                   exits 1: no package is installed
+#   useradd               makes the user it names, and with -U the group of that name
+#   groupadd              makes the group it names
+#   usermod               adds the user it names last to the group imedge-web
+#   id                    exits 0 for a user that exists and 1 otherwise; -u prints the uid of
+#                         the user the self-test runs as, for every user
+#   getent                'group <name>' prints the group that exists: imedge with the gid 990,
+#                         imedge-web with the gid 991 and its members, imedge-hub with the gid 992
+#   sysctl                -n prints the range '1 0'; anything else does nothing
+#   chown, systemd-analyze, systemctl, docker
+#                         do nothing
+#   systemd-tmpfiles      makes <dest>/run/imedge-hub (0700), run/imedge-edge (0750), or
+#                         run/imedge (0755), by the --prefix it is given
+#   runuser               '-u imedge --' and '-u imedge-hub --' run the rest of the arguments; any
+#                         other user exits 1
+#   imedge                in <release>: --version prints 'imedge 0.1.0'; 'init --output <file>'
+#                         writes a section [node] to the file
+#   imedge-shadow-compare in <release>: does nothing
+#   imedge-hub            in <release>: --version prints 'imedge-hub 0.1.0'; compare prints that it
+#                         has no configuration file and exits 1; 'run --config <file>' writes the
+#                         file inventory.db into the state_directory of the file, makes its
+#                         admin_socket with mode 0600, and exits 0 on SIGTERM
+#
+# No user and no group exists, nothing is below <dest>, and systemd does not run. The steps,
+# separated by '; ' and applied in order before the run:
+#
+#   manager <name> [<program>...]   the package manager is dnf, apt-get, or zypper, and asked for
+#                                   rrdtool it puts the programs on the PATH, rrdtool and
+#                                   rrdcached without any
+#   exists user|group <name>        the user or the group exists: the user imedge,
+#                                   imedge-check-web, or imedge-hub, the group imedge, imedge-web,
+#                                   or imedge-hub
+#   member imedge-web <user>        the group imedge-web holds the user
+#   range <text>                    sysctl -n prints the text, each '\t' in it a tab
+#   dir <path> <mode>               a directory of that mode, its parents made as needed
+#   file <path> [<text>]            a file with exactly the text, each '\n' in it a line break
+#   link <path> <target>            a symbolic link to the target
+#   socket-unit <group> <mode> [<text>]
+#                                   the operator's etc/systemd/system/imedge-hub.socket: '[Socket]',
+#                                   ListenStream=/run/imedge/node.sock,
+#                                   FileDescriptorName=compat, SocketUser=imedge-hub,
+#                                   SocketGroup=<group>, and 'SocketMode = <mode>', blanks around
+#                                   its '=', each on a line, then the text
+#   exits <program> <code>          the stand-in does nothing but exit with the code
+#   say <program> <word> <text>     where one of its arguments is the word, the stand-in prints the
+#                                   text on its standard output and exits 0
+#   refuse <program> <word> <text>  where one of its arguments is the word, it prints the text on
+#                                   its standard error, nothing for '-', and exits 1
+#   drop <program>                  the stand-in is gone, from the PATH or from <release>
+#   php-node                        the PHP node's host: 'rpm -q imedge-node' exits 0; the users
+#                                   imedge and imedge-check-web and the group imedge exist;
+#                                   usr/bin/imedge, usr/bin/imedge-worker,
+#                                   usr/lib/systemd/system/imedge.service, and
+#                                   usr/lib/tmpfiles.d/imedge.conf hold a line of the PHP node;
+#                                   var/lib/imedge has the mode 0700; systemd runs
+#
+# A path is below <dest> unless it starts with '/', as <outside> does. 'dir run/systemd/system
+# 755' makes systemd run. The facts, separated by '; ', each one assertion:
+#
+#   logged <line>          a line of the log is exactly the line
+#   logged~ <regex>        a line of the log matches the extended regex whole
+#   !logged <text>         no line of the log holds the text
+#   !logged~ <regex>       no line of the log matches the regex whole; '!logged~ .*' holds where
+#                          nothing ran
+#   mode <path> <mode>     the file has the mode, as 'stat -c %a' prints it
+#   same <file> <path>     the file of packaging/ and the path have the same bytes
+#   copied <file> <path>   the file of the repository and the path have the same bytes
+#   absent <path>          nothing is at the path, not even a symbolic link
+#   ping <low> <high>      etc/sysctl.d/60-imedge-ping.conf holds the line
+#                          'net.ipv4.ping_group_range = <low> <high>'
+#   php-untouched          the path, mode, and bytes of each file of php-node, and the mode of its
+#                          home, are what the step left
+#   holds <field>          the output holds a further field, read as the second field
+#   detail <text>          a line of the output is two blanks and the text: what a program printed,
+#                          below a finding, of a text a step of the case wrote
+#
+# In every field, <dest>, <release>, <outside>, and <root> stand for the directory the files go
+# below, the directory of the release binaries, a directory of the case outside <dest>, and the
+# repository the check runs from.
+
+# --- what the edge and the hub of every package manager hold --------------------------------
+
+set @family | logged~ useradd -r -U -d /var/lib/imedge -s (/usr)?/sbin/nologin imedge | the service user
+set @family | !logged~ groupadd -r imedge | no group of its own
+set @family | mode var/lib/imedge 750 | its home, mode 0750
+set @family | logged chown imedge:imedge <dest>/var/lib/imedge | the home given to it
+set @family | mode var/lib/imedge/pki 750 | its directory pki, mode 0750
+set @family | logged runuser -u imedge -- install -d -m 0750 <dest>/var/lib/imedge/pki | the directory pki made by imedge
+set @family | !logged~ chown .*/var/lib/imedge/pki | no chown of pki as root
+set @family | mode etc/imedge 755 | /etc/imedge
+set @family | mode usr/bin/imedge 755 | the program
+set @family | copied LICENSE usr/share/doc/imedge/LICENSE | the licence beside it
+set @family | mode usr/share/doc/imedge/LICENSE 644 | the licence's mode
+set @family | copied THIRD-PARTY-NOTICES.md usr/share/doc/imedge/THIRD-PARTY-NOTICES.md | the third-party notices
+set @family | mode usr/share/doc/imedge/THIRD-PARTY-NOTICES.md 644 | the notices' mode
+set @family | same imedge.service usr/lib/systemd/system/imedge.service | the unit at the PHP package's path
+set @family | mode usr/lib/systemd/system/imedge.service 644 | the unit's mode
+set @family | same imedge-traps.socket usr/lib/systemd/system/imedge-traps.socket | the socket unit of the traps
+set @family | mode usr/lib/systemd/system/imedge-traps.socket 644 | the socket unit's mode
+set @family | same imedge.tmpfiles usr/lib/tmpfiles.d/imedge.conf | the tmpfiles entry
+set @family | logged systemd-tmpfiles --root <dest> --create --prefix /run/imedge | the entry created below --dest
+set @family | same imedge-edge.tmpfiles usr/lib/tmpfiles.d/imedge-edge.conf | the entry of the edge beside a hub
+set @family | mode usr/lib/tmpfiles.d/imedge-edge.conf 644 | that entry's mode
+set @family | logged systemd-tmpfiles --root <dest> --create --prefix /run/imedge-edge | that entry created below --dest
+set @family | mode run/imedge-edge 750 | /run/imedge-edge, mode 0750
+set @family | logged useradd -r -M imedge-check-web | the web server's user of the check
+set @family | logged groupadd -r imedge-web | the group imedge-web
+set @family | logged usermod -a -G imedge-web imedge-check-web | the web server's user in it
+set @family | holds packaging/web-group:restart @ imedge-check-web | the restart of the web server told
+set @family | ping 990 990 | the empty range widened to the group
+set @family | mode etc/sysctl.d/60-imedge-ping.conf 644 | the sysctl file's mode
+set @family | !logged sysctl -p | the sysctl file not applied in a container
+set @family | logged systemd-analyze verify <dest>/usr/lib/systemd/system/imedge.service <dest>/usr/lib/systemd/system/imedge-traps.socket <dest>/usr/lib/systemd/system/imedge-hub.service <dest>/usr/lib/systemd/system/imedge-hub-compare.service <dest>/usr/lib/systemd/system/imedge-hub-compare.timer | the units verified
+set @family | holds install/run:edge | installed first without --hub
+set @family | holds install/run:hub | then with --hub
+set @family | @hub | the hub of a hub host
+set @family | logged runuser -u imedge -- <dest>/usr/bin/imedge init --output <dest>/var/lib/imedge/check-install.toml | imedge init as imedge
+set @family | absent var/lib/imedge/check-install.toml | the written configuration removed
+set @family | !logged systemctl | no daemon-reload without systemd running
+
+set @hub | @hub-files | the hub's files
+set @hub | mode usr/sbin/imedge-hub-rollback 755 | its mode
+set @hub | mode usr/lib/systemd/system/imedge-hub.service 644 | the mode of imedge-hub.service
+set @hub | mode usr/lib/systemd/system/imedge-hub-compare.service 644 | the mode of imedge-hub-compare.service
+set @hub | mode usr/lib/systemd/system/imedge-hub-compare.timer 644 | the mode of imedge-hub-compare.timer
+set @hub | logged~ runuser -u imedge-hub -- sh -c .* <dest>/run/imedge-hub/check-install.pid <dest>/usr/bin/imedge-hub run --config <dest>/etc/imedge-hub/check-install.toml | the hub started as imedge-hub
+set @hub | absent etc/imedge-hub/check-install.toml | the hub's configuration of the check removed
+set @hub | absent var/lib/imedge-hub/inventory.db | the hub's state of the check removed
+
+set @hub-files | logged~ useradd -r -U -d /var/lib/imedge-hub -s (/usr)?/sbin/nologin imedge-hub | the hub's service user
+set @hub-files | mode var/lib/imedge-hub 700 | the hub's home, mode 0700
+set @hub-files | logged chown imedge-hub:imedge-hub <dest>/var/lib/imedge-hub | the hub's home given to it
+set @hub-files | mode etc/imedge-hub 750 | /etc/imedge-hub, mode 0750
+set @hub-files | logged chown root:imedge-hub <dest>/etc/imedge-hub | /etc/imedge-hub of the group imedge-hub
+set @hub-files | mode usr/bin/imedge-hub 755 | the hub's program
+set @hub-files | same imedge-hub-rollback.sh usr/sbin/imedge-hub-rollback | the rollback of the hub's switch
+set @hub-files | same imedge-hub.service usr/lib/systemd/system/imedge-hub.service | the hub's unit imedge-hub.service
+set @hub-files | same imedge-hub-compare.service usr/lib/systemd/system/imedge-hub-compare.service | the hub's unit imedge-hub-compare.service
+set @hub-files | same imedge-hub-compare.timer usr/lib/systemd/system/imedge-hub-compare.timer | the hub's unit imedge-hub-compare.timer
+set @hub-files | absent usr/lib/systemd/system/imedge-hub.socket | no socket unit of the hub
+set @hub-files | same imedge-hub.tmpfiles usr/lib/tmpfiles.d/imedge-hub.conf | the hub's tmpfiles entry
+set @hub-files | logged systemd-tmpfiles --root <dest> --create --prefix /run/imedge-hub | that entry created below --dest
+set @hub-files | mode run/imedge-hub 700 | /run/imedge-hub, mode 0700
+
+set @on-dnf | logged rpm -q imedge-node | the PHP node's package looked for
+set @on-dnf | mode usr/bin/imedge-shadow-compare 755 | the comparison
+set @on-dnf | same imedge-rollback-php.sh usr/sbin/imedge-rollback-php | the rollback
+
+set @off-dnf | !logged~ .*rpm .* | no rpm off the dnf family
+set @off-dnf | absent usr/bin/imedge-shadow-compare | no comparison off the dnf family
+set @off-dnf | absent usr/sbin/imedge-rollback-php | no rollback off the dnf family
+
+# The edge's files, of steps 2 to 7 of install.sh, none of which the hub alone writes.
+set @no-edge | absent var/lib/imedge/pki | no edge file /var/lib/imedge/pki
+set @no-edge | absent etc/imedge | no edge file /etc/imedge
+set @no-edge | absent usr/bin/imedge-shadow-compare | no edge file /usr/bin/imedge-shadow-compare
+set @no-edge | absent usr/sbin/imedge-rollback-php | no edge file /usr/sbin/imedge-rollback-php
+set @no-edge | absent usr/lib/systemd/system/imedge-traps.socket | no edge file /usr/lib/systemd/system/imedge-traps.socket
+set @no-edge | absent usr/lib/tmpfiles.d/imedge-edge.conf | no edge file /usr/lib/tmpfiles.d/imedge-edge.conf
+set @no-edge | absent run/imedge | no edge file /run/imedge
+set @no-edge | absent run/imedge-edge | no edge file /run/imedge-edge
+set @no-edge | absent etc/sysctl.d/60-imedge-ping.conf | no edge file /etc/sysctl.d/60-imedge-ping.conf
+
+# --- the installation on each package manager ---------------------------------------------
+
+pass | install/check:passed | dnf: the edge, then the hub, in a container | check | manager dnf | logged dnf -y install systemd util-linux shadow-utils procps-ng; logged dnf -y install rrdtool; @family; @on-dnf
+pass | install/check:passed | apt-get: the edge, then the hub, in a container | check | manager apt-get | logged apt-get install -y -q --no-install-recommends systemd util-linux passwd procps; logged apt-get install -y -q --no-install-recommends rrdtool rrdcached; @family; @off-dnf; mode usr/sbin/policy-rc.d 755
+pass | install/check:passed | zypper: the edge, then the hub, in a container | check | manager zypper | logged zypper --non-interactive install systemd util-linux shadow procps; logged zypper --non-interactive install rrdtool rrdtool-cached; @family; @off-dnf
+
+# --- the accounts and the home a host has already --------------------------------------------
+
+pass | install/check:passed | a PHP node's host: its user and home kept, pki made, a daemon-reload | check | manager dnf; exists user imedge; exists group imedge; dir var/lib/imedge 700; dir run/systemd/system 755 | !logged~ useradd .* imedge; mode var/lib/imedge 700; !logged~ chown .*<dest>/var/lib/imedge; mode var/lib/imedge/pki 750; logged runuser -u imedge -- install -d -m 0750 <dest>/var/lib/imedge/pki; logged systemctl daemon-reload
+pass | install/check:passed | a group imedge without the user: the user made in that group | check | manager apt-get; exists group imedge | logged~ useradd -r -g imedge -d /var/lib/imedge -s (/usr)?/sbin/nologin imedge; !logged~ useradd -r -U .* imedge
+pass | install/check:passed | a user imedge without the group: the group made | check | manager zypper; exists user imedge | logged groupadd -r imedge; !logged~ useradd .* imedge
+
+# --- the web server's user of a hub host, install.sh alone ------------------------------
+
+pass | packaging/install:edge | an edge host: no group imedge-web, /run/imedge-edge all the same | install | manager apt-get | !logged imedge-web; mode run/imedge-edge 750
+pass | packaging/web-group:restart @ imedge-check-web | a group that holds the web server's user already: no group made, no usermod | install --web-user imedge-check-web | manager dnf; exists user imedge-check-web; exists group imedge-web; member imedge-web imedge-check-web | !logged groupadd; !logged usermod
+fail | packaging/web-group:edge @ imedge @ imedge-web | the edge's user as the web server's user: nothing installed | install --web-user imedge | manager dnf | absent usr/bin/imedge
+fail | packaging/web-group:unknown @ imedge-check-web | a web server's user that does not exist | install --web-user imedge-check-web | manager zypper | -
+fail | packaging/web-group:member @ imedge-web @ imedge | a group imedge-web with another member: nothing installed | install --web-user imedge-check-web | manager apt-get; exists user imedge-check-web; exists group imedge-web; member imedge-web imedge | absent usr/bin/imedge
+usage | - | --web-user without a value | install --web-user | manager apt-get | -
+
+# --- the operator's socket unit of the hub, by the values systemd takes (step 10) ------------
+
+pass | install/hub-socket:none | no socket unit of the hub: none checked | check | manager dnf | holds install/check:passed
+pass | install/hub-socket:files @ <dest>/etc/systemd/system/imedge-hub.socket | a socket unit of §5, read from its files | check | manager apt-get; socket-unit imedge-web 0660 | holds install/check:passed
+pass | install/check:passed | a socket unit with SocketMode=660 | check | manager dnf; socket-unit imedge-web 660 | -
+fail | install/hub-socket:setting @ SocketGroup @ imedge | a socket unit in the group imedge | check | manager zypper; socket-unit imedge 0660 | -
+fail | install/hub-socket:mode @ 0666 | a socket unit open to every user | check | manager dnf; socket-unit imedge-web 0666 | -
+fail | install/hub-socket:setting @ SocketGroup @ imedge | a later line of the group imedge | check | manager apt-get; socket-unit imedge-web 0660 SocketGroup=imedge\n | -
+fail | install/hub-socket:setting @ SocketGroup @ imedge | a drop-in of the group imedge | check | manager dnf; socket-unit imedge-web 0660; file etc/systemd/system/imedge-hub.socket.d/override.conf [Socket]\nSocketGroup=imedge\n | -
+pass | install/check:passed | drop-ins of /usr/lib and /etc that set the group and the mode of §5 over the unit | check | manager zypper; socket-unit imedge 0666; file usr/lib/systemd/system/imedge-hub.socket.d/10-socket.conf [Socket]\nSocketGroup=imedge-web\n; file etc/systemd/system/imedge-hub.socket.d/20-mode.conf [Socket]\nSocketMode=0660\n | -
+pass | install/check:passed | a drop-in of /etc hides one of the same name in /usr/lib | check | manager apt-get; socket-unit imedge-web 0660; file usr/lib/systemd/system/imedge-hub.socket.d/override.conf [Socket]\nSocketGroup=imedge\n; file etc/systemd/system/imedge-hub.socket.d/override.conf [Socket]\nSocketUser=imedge-hub\n | -
+fail | install/hub-socket:listen @ @imedge | a second ListenStream | check | manager dnf; socket-unit imedge-web 0660 ListenStream=@imedge\n | -
+pass | install/check:passed | a ListenStream list emptied and set again | check | manager zypper; socket-unit imedge-web 0660 ListenStream=\nListenStream=/run/imedge/node.sock\n | -
+pass | install/hub-socket:shown | where systemd runs, systemctl show decides over the unit's lines | check | manager dnf; socket-unit imedge 0666; dir run/systemd/system 755; say systemctl show Listen=/run/imedge/node.sock (Stream)\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge-web\nSocketMode=0660\n | logged~ systemctl show imedge-hub.socket .*-p SocketGroup.*; holds install/check:passed
+fail | install/hub-socket:setting @ SocketGroup @ imedge | systemctl show of the group imedge, where systemd runs | check | manager apt-get; socket-unit imedge-web 0660; dir run/systemd/system 755; say systemctl show Listen=/run/imedge/node.sock (Stream)\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge\nSocketMode=0660\n | -
+
+# --- the hub of a hub host (steps 2 and 11) --------------------------------------------------
+
+fail | install/hub-socket:shipped @ imedge-hub.socket | a socket unit of the hub that the installation ships | check | manager dnf; file usr/lib/systemd/system/imedge-hub.socket [Socket]\nListenStream=/run/imedge/node.sock\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge-web\nSocketMode=0660\n | -
+fail | install/hub-socket:enabled @ imedge-hub.socket | a socket unit of the hub enabled without an operator's unit | check | manager apt-get; file etc/systemd/system/sockets.target.wants/imedge-hub.socket | -
+fail | install/edge-only:file @ /usr/bin/imedge-hub | a hub's program after an install without --hub | check | manager apt-get; file usr/bin/imedge-hub | -
+fail | install/hub-run:bind | a hub that binds no admin socket, its log below the finding | check | manager zypper; refuse imedge-hub run the hub refuses | detail the hub refuses
+fail | install/hub-build:mysql | a hub without the feature mysql, its answer below the finding | check | manager dnf; refuse imedge-hub compare needs imedge-hub built with the Cargo feature mysql | detail needs imedge-hub built with the Cargo feature mysql
+
+# --- install.sh alone, which applies its sysctl file, with each range it may meet (step 7) ---
+
+pass | packaging/ping-range:written | an empty range: the gid alone, the file applied | install | manager apt-get | ping 990 990; logged sysctl -p <dest>/etc/sysctl.d/60-imedge-ping.conf
+pass | packaging/ping-range:admitted @ 990 | a range that admits the gid: no sysctl file, nothing applied | install | manager dnf; range 0 2147483647 | absent etc/sysctl.d/60-imedge-ping.conf; !logged sysctl -p
+pass | packaging/ping-range:written | a range below the gid: widened up to it, root's group kept, the file applied | install | manager zypper; range 0 0 | ping 0 990; logged sysctl -p <dest>/etc/sysctl.d/60-imedge-ping.conf
+pass | packaging/ping-range:written | a range above the gid: widened down to it | install | manager apt-get; range 1000 2000 | ping 990 2000
+# The real sysctl -n separates the numbers of the range by a tab, not a blank.
+pass | packaging/ping-range:written | an empty range with a tab: the gid alone | install | manager apt-get; range 1\t0 | ping 990 990
+pass | packaging/ping-range:admitted @ 990 | a range with a tab that admits the gid: no sysctl file | install | manager dnf; range 0\t2147483647 | absent etc/sysctl.d/60-imedge-ping.conf
+pass | packaging/ping-range:written | a range with a tab below the gid: widened up to it | install | manager zypper; range 0\t0 | ping 0 990
+pass | packaging/ping-range:written | a range with a tab above the gid: widened down to it | install | manager apt-get; range 1000\t2000 | ping 990 2000
+fail | packaging/ping-range:garbled | a range that is no two numbers | install | manager apt-get; range x | -
+
+# --- the check without --in-container, and --image -----------------------------------------
+
+pass | install/check:skipped | without --in-container or --image: skipped, nothing run | bare | - | !logged~ .*
+usage | - | an unknown argument | bare --verbose | - | -
+usage | - | --image without a value | bare --image | - | -
+pass | install/image:passed @ debian:12 | --image: the container of the install job, nothing installed on the runner | bare --image debian:12 --release <release> | - | logged docker run --rm --sysctl net.ipv4.ping_group_range=1 0 -v <root>:/src:ro -v <release>:/release:ro -w /src debian:12 bash scripts/check-install.sh --in-container --release /release; !logged dnf
+fail | install/image:failed @ debian:12 | --image: a container that fails | bare --image debian:12 --release <release> | exits docker 1 | -
+
+# --- the PHP node's package (README, Switching an edge node from PHP to Rust) ---------------
+
+fail | install/script:edge | the PHP node's package installed: nothing installed | check | manager dnf; exits rpm 0 | holds packaging/php-node:installed @ imedge-node; !logged dnf -y install rrdtool; absent usr/bin/imedge
+pass | packaging/php-node:hub @ imedge-node | the PHP hub's host, --hub: the hub alone, the PHP node's files untouched | install --hub --web-user imedge-check-web | manager dnf; php-node | logged rpm -q imedge-node; logged dnf -y install rrdtool; php-untouched; !logged~ useradd .* imedge; !logged~ groupadd -r imedge; !logged~ chown imedge:.*; !logged runuser -u imedge --; @no-edge; !logged~ systemd-tmpfiles .*--prefix /run/imedge(-edge)?; !logged sysctl; copied LICENSE usr/share/doc/imedge/LICENSE; copied THIRD-PARTY-NOTICES.md usr/share/doc/imedge/THIRD-PARTY-NOTICES.md; @hub-files; logged systemctl daemon-reload; logged groupadd -r imedge-web; logged usermod -a -G imedge-web imedge-check-web; holds !packaging/install:edge; holds packaging/install:hub
+pass | packaging/install:hub | the PHP hub's host, --hub, without the edge's release binaries | install --hub | manager dnf; php-node; drop imedge; drop imedge-shadow-compare | mode usr/bin/imedge-hub 755; php-untouched
+fail | packaging/php-node:installed @ imedge-node | the PHP hub's host without --hub: refused before anything is installed | install --web-user imedge-check-web | manager dnf; php-node | !logged dnf -y install rrdtool; php-untouched; @no-edge; absent usr/share/doc/imedge/LICENSE; absent usr/bin/imedge-hub; absent var/lib/imedge-hub; !logged useradd; !logged groupadd; !logged usermod
+
+# --- the failures -------------------------------------------------------------------------
+
+fail | install/prerequisites:manager | no package manager | check | drop dnf | -
+fail | install/script:edge | a package without rrdcached: nothing installed | check | manager zypper rrdtool | holds packaging/packages:missing @ zypper @ rrdcached; absent usr/bin/imedge
+fail | install/units:refused @ imedge.service | a unit systemd-analyze refuses | check | manager apt-get; exits systemd-analyze 1 | -
+fail | install/script:edge | an entry systemd-tmpfiles refuses | check | manager apt-get; exits systemd-tmpfiles 65 | -
+# A directory pki that exists stays as it is, and the check refuses it where the service user
+# cannot write to it, as one of mode 0700 here; that it is the service user's, the stat of the
+# check decides in the container, since every file of a case is the case's user's.
+fail | install/directories:mode @ /var/lib/imedge/pki | a directory pki of mode 0700: kept, not made again | check | manager apt-get; dir var/lib/imedge/pki 700 | mode var/lib/imedge/pki 700; !logged runuser -u imedge -- install -d -m 0750 <dest>/var/lib/imedge/pki
+# The home is imedge's, which could put a link in place of pki while install.sh runs as root: a
+# link there, to a directory or to nothing, is refused and nothing is made or given through it.
+fail | packaging/pki:link @ <dest>/var/lib/imedge/pki | a pki that links to a directory: nothing made or given through it | install | manager dnf; dir <outside> 700; link var/lib/imedge/pki <outside> | !logged runuser -u imedge -- install -d -m 0750 <dest>/var/lib/imedge/pki; !logged~ chown .*pki; absent usr/bin/imedge; mode <outside> 700
+fail | packaging/pki:link @ <dest>/var/lib/imedge/pki | a pki that links to nothing: nothing made there | install | manager dnf; link var/lib/imedge/pki <outside> | !logged runuser -u imedge -- install -d -m 0750 <dest>/var/lib/imedge/pki; !logged~ chown .*pki; absent usr/bin/imedge; absent <outside>
+# runuser fails for the init alone, since install.sh makes pki through it too.
+fail | install/init:failed | an imedge init that fails | check | manager dnf; refuse runuser init - | -

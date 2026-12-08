@@ -107,10 +107,7 @@
 #
 # The rule docs/check-tables reads this table for the checks that pass without a table of their
 # own, each on a line '# No table: scripts/check-<name>.sh — <reason>', the reason going on in the
-# comment lines after it. The list, decided by the maintainer on 2026-12-08:
-#
-# No table: scripts/check-install.sh — its self-test runs the installation against stand-in
-#   programs in scenarios of several steps, which the notation of a table does not state yet.
+# comment lines after it. None does: every check of this repository has its table.
 
 docs/adr-index | fail | docs/adr-index:status @ SEC:decision-1.md @ 🟡 @ 🟢 | an index status that disagrees with the ADR | adr SEC:decision-1 proposed; status SEC:decision-1 accepted
 docs/adr-index | fail | docs/adr-index:above | a rejected row in the binding table | file SEC:decision-1 rejected; row binding SEC:decision-1 rejected
