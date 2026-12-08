@@ -336,11 +336,12 @@ mkdir "$work/lock-stale" && echo "$ended" > "$work/lock-stale/pid"
 out="$(locked "$work/lock-stale" "$d")"; rc=$?
 check "a run takes over a lock whose run has ended, says so, and passes" \
   test "$rc" -eq 0 -a -n "$(grep -F "takes over the lock $work/lock-stale of run $ended" <<< "$out")"
+# Whether it waited, it says, not the clock: under the load of the normalize skill's self-test,
+# which runs every self-test at once, a run that waits for nothing can take two seconds.
 mkdir "$work/lock-own" && echo "$$" > "$work/lock-own/pid"
-start=$SECONDS
 out="$(locked "$work/lock-own" "$d" CHECK_ALL_LOCK_HOLDER=$$)"; rc=$?
 check "a run beneath the holder neither waits nor removes the lock" \
-  test "$rc" -eq 0 -a $((SECONDS - start)) -lt 2 -a -e "$work/lock-own/pid"
+  test "$rc" -eq 0 -a -z "$(grep -F 'waits for run' <<< "$out")" -a -e "$work/lock-own/pid"
 
 # --- summary -------------------------------------------------------------------------------
 
