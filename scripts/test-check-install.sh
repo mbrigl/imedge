@@ -30,6 +30,9 @@
 # socket directory /run/imedge-edge, and is refused for the edge's user, an unknown user, or a group
 # with another member. An operator's socket unit of the hub passes with the owner, group, and mode
 # of §5 that systemd takes, by its lines and drop-ins or by systemctl show, and fails otherwise.
+# A failure of the check is also asserted by the key its line ends in,
+# '[install/<rule>:<reason>]', and the data the line names, as a field of a fixture table reads
+# them; a pass and a skip by their keys too.
 # Whether the real distributions accept the installation, the install job of CI decides.
 #
 # Inputs: scripts/check-install.sh packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
@@ -149,6 +152,10 @@ no_line_like() { ! grep -qxE -- "$2" "$1/log"; }
 said() { grep -qF -- "$2" "$1/out"; }
 # shellcheck disable=SC2317,SC2329 # run by check
 not_said() { ! grep -qF -- "$2" "$1/out"; }
+# keyed <case> <field> — the check's output meets a field of a fixture table: a line that ends
+# in the key and names the subjects, as table_holds of scripts/lib/selftest.sh reads it.
+# shellcheck disable=SC2317,SC2329 # run by check
+keyed() { table_holds "$(< "$1/out")" "$2"; }
 # shellcheck disable=SC2317,SC2329 # run by check
 mode() { [[ "$(stat -c '%a' "$1/dest/$2")" == "$3" ]]; }
 # shellcheck disable=SC2317,SC2329 # run by check
@@ -178,6 +185,7 @@ declare -A prerequisites=(
 for manager in dnf apt-get zypper; do
   dir="$(new_case "family-$manager" "$manager")"
   check "$manager: the check passes" [ "$(run_check "$dir")" = 0 ]
+  check "$manager: the check says so by its key" keyed "$dir" install/check:passed
   check "$manager: the prerequisites of a container" logged "$dir" "${prerequisites[$manager]}"
   check "$manager: rrdtool and rrdcached" logged "$dir" "${packages[$manager]}"
   check "$manager: the service user" logged_like "$dir" "$NEW_USER"
@@ -312,6 +320,7 @@ check "--web-user without a value: exit 2" [ "$(run_install "$dir" --web-user)" 
 dir="$(new_case hub-unit-none dnf)"
 check "no hub socket unit: the check passes" [ "$(run_check "$dir")" = 0 ]
 check "no hub socket unit: said" said "$dir" "none installed"
+check "no hub socket unit: the check says so by its key" keyed "$dir" install/check:passed
 # hub_unit <case> <group> <mode> [more lines] — an operator's unit in <case>'s /etc.
 hub_unit() {
   mkdir -p "$1/dest/etc/systemd/system"
@@ -334,17 +343,21 @@ dir="$(new_case hub-unit-group zypper)"
 hub_unit "$dir" imedge 0660
 check "a hub socket unit in the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a hub socket unit in the group imedge: named" said "$dir" "takes SocketGroup='imedge', not imedge-web"
+check "a hub socket unit in the group imedge: its key" keyed "$dir" "install/hub-socket:setting @ SocketGroup @ imedge"
 dir="$(new_case hub-unit-mode dnf)"
 hub_unit "$dir" imedge-web 0666
 check "a hub socket unit open to every user: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a hub socket unit open to every user: named" said "$dir" "takes SocketMode=0666, not 0660"
+check "a hub socket unit open to every user: its key" keyed "$dir" "install/hub-socket:mode @ 0666"
 dir="$(new_case hub-unit-later apt-get)"
 hub_unit "$dir" imedge-web 0660 $'SocketGroup=imedge\n'
 check "a later line of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
+check "a later line of the group imedge: its key" keyed "$dir" "install/hub-socket:setting @ SocketGroup @ imedge"
 dir="$(new_case hub-unit-dropin dnf)"
 hub_unit "$dir" imedge-web 0660
 drop_in "$dir" etc/systemd/system override.conf $'SocketGroup=imedge\n'
 check "a drop-in of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
+check "a drop-in of the group imedge: its key" keyed "$dir" "install/hub-socket:setting @ SocketGroup @ imedge"
 dir="$(new_case hub-unit-dropin-fixes zypper)"
 hub_unit "$dir" imedge 0666
 drop_in "$dir" usr/lib/systemd/system 10-socket.conf $'SocketGroup=imedge-web\n'
@@ -358,6 +371,7 @@ check "a drop-in of /etc hides one of /usr/lib: the check passes" [ "$(run_check
 dir="$(new_case hub-unit-listen dnf)"
 hub_unit "$dir" imedge-web 0660 $'ListenStream=@imedge\n'
 check "a second ListenStream: exit 1" [ "$(run_check "$dir")" = 1 ]
+check "a second ListenStream: its key" keyed "$dir" "install/hub-socket:listen @ @imedge"
 dir="$(new_case hub-unit-listen-reset zypper)"
 hub_unit "$dir" imedge-web 0660 $'ListenStream=\nListenStream=/run/imedge/node.sock\n'
 check "a ListenStream list emptied and set again: the check passes" [ "$(run_check "$dir")" = 0 ]
@@ -372,6 +386,7 @@ hub_unit "$dir" imedge-web 0660
 mkdir -p "$dir/dest/run/systemd/system"
 stand_in "$dir/bin" systemctl 'case "$*" in show*) printf "Listen=/run/imedge/node.sock (Stream)\nFileDescriptorName=compat\nSocketUser=imedge-hub\nSocketGroup=imedge\nSocketMode=0660\n" ;; esac'
 check "systemctl show of the group imedge: exit 1" [ "$(run_check "$dir")" = 1 ]
+check "systemctl show of the group imedge: its key" keyed "$dir" "install/hub-socket:setting @ SocketGroup @ imedge"
 
 # The hub of a hub host: a socket unit of the hub that the installation ships, or a link that
 # enables one without an operator's unit, fails; a hub that binds no admin socket fails and is
@@ -382,23 +397,29 @@ printf '[Socket]\nListenStream=/run/imedge/node.sock\nFileDescriptorName=compat\
   > "$dir/dest/usr/lib/systemd/system/imedge-hub.socket"
 check "a shipped socket unit of the hub: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a shipped socket unit of the hub: named" said "$dir" "the installation ships imedge-hub.socket"
+check "a shipped socket unit of the hub: its key" keyed "$dir" "install/hub-socket:shipped @ imedge-hub.socket"
 dir="$(new_case hub-enabled-socket apt-get)"
 mkdir -p "$dir/dest/etc/systemd/system/sockets.target.wants"
 touch "$dir/dest/etc/systemd/system/sockets.target.wants/imedge-hub.socket"
 check "an enabled socket unit of the hub without a unit: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "an enabled socket unit of the hub without a unit: named" said "$dir" "imedge-hub.socket is enabled"
+check "an enabled socket unit of the hub without a unit: its key" keyed "$dir" "install/hub-socket:enabled @ imedge-hub.socket"
 dir="$(new_case hub-before-hub apt-get)"
 mkdir -p "$dir/dest/usr/bin" && touch "$dir/dest/usr/bin/imedge-hub"
 check "a hub's program after an install without --hub: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a hub's program after an install without --hub: named" said "$dir" "without --hub installed /usr/bin/imedge-hub"
+check "a hub's program after an install without --hub: its key" keyed "$dir" "install/edge-only:file @ /usr/bin/imedge-hub"
 dir="$(new_case hub-no-admin zypper)"
 stand_in "$dir/release" imedge-hub 'case "$1" in --version) echo "imedge-hub 0.1.0" ;; run) echo "the hub refuses" >&2; exit 1 ;; esac'
 check "a hub that binds no admin socket: exit 1" [ "$(run_check "$dir")" = 1 ]
-check "a hub that binds no admin socket: named with its log" said "$dir" "bound no admin socket: the hub refuses"
+check "a hub that binds no admin socket: its key" keyed "$dir" install/hub-run:bind
+check "a hub that binds no admin socket: its log after the key" said "$dir" "  the hub refuses"
 dir="$(new_case hub-no-mysql dnf)"
 stand_in "$dir/release" imedge-hub 'case "$1" in --version) echo "imedge-hub 0.1.0" ;; compare) echo "needs imedge-hub built with the Cargo feature mysql" >&2; exit 1 ;; esac'
 check "a hub without the feature mysql: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a hub without the feature mysql: named" said "$dir" "not the build with the feature mysql"
+check "a hub without the feature mysql: its key" keyed "$dir" install/hub-build:mysql
+check "a hub without the feature mysql: the hub's answer after the key" said "$dir" "  needs imedge-hub built"
 
 # packaging/install.sh alone, which applies its sysctl file, with each range it may meet.
 dir="$(new_case range-empty apt-get)"
@@ -447,6 +468,7 @@ dir="$(new_case skipped dnf)"
 CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" > "$dir/out" 2>&1
 check "without --in-container: exit 0" [ $? = 0 ]
 check "without --in-container: it says it skipped" said "$dir" "skipped"
+check "without --in-container: its key" keyed "$dir" install/check:skipped
 check "without --in-container: nothing runs" [ ! -e "$dir/log" ]
 CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --verbose > "$dir/out" 2>&1
 check "an unknown argument: exit 2" [ $? = 2 ]
@@ -457,17 +479,20 @@ check "--image without a value: exit 2" [ $? = 2 ]
 dir="$(new_case image dnf)"
 CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --image debian:12 --release "$dir/release" > "$dir/out" 2>&1
 check "--image: exit 0" [ $? = 0 ]
+check "--image: its key" keyed "$dir" "install/image:passed @ debian:12"
 check "--image: the container" logged "$dir" "docker run --rm --sysctl net.ipv4.ping_group_range=1 0 -v $ROOT:/src:ro -v $dir/release:/release:ro -w /src debian:12 bash scripts/check-install.sh --in-container --release /release"
 check "--image: nothing installed on the runner" not_logged "$dir" "dnf"
 stand_in "$dir/bin" docker 'exit 1'
 CASE="$dir" PATH="$dir/bin" "$dir/bin/bash" "$CHECK" --image debian:12 --release "$dir/release" > "$dir/out" 2>&1
 check "--image: a failed container fails" [ $? = 1 ]
+check "--image: a failed container, its key" keyed "$dir" "install/image:failed @ debian:12"
 
 # The failures.
 dir="$(new_case php-package dnf)"
 stand_in "$dir/bin" rpm 'exit 0'
 check "the PHP node's package installed: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "the PHP node's package installed: named" said "$dir" "the PHP node's package imedge-node is installed"
+check "the PHP node's package installed: the check's key" keyed "$dir" install/script:edge
 check "the PHP node's package installed: no package installed" not_logged "$dir" "dnf -y install rrdtool"
 check "the PHP node's package installed: nothing installed" absent "$dir" usr/bin/imedge
 
@@ -559,22 +584,26 @@ dir="$(new_case no-manager dnf)"
 rm "$dir/bin/dnf"
 check "no package manager: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "no package manager: named" said "$dir" "found neither dnf, apt-get, nor zypper"
+check "no package manager: its key" keyed "$dir" install/prerequisites:manager
 
 dir="$(new_case no-rrdcached zypper)"
 stand_in "$dir/bin" zypper 'case "$*" in *rrdtool*) printf "#!/bin/sh\n" > "$CASE/bin/rrdtool"; chmod 0755 "$CASE/bin/rrdtool" ;; esac'
 check "a package without rrdcached: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a package without rrdcached: named" said "$dir" "the packages of zypper put no rrdcached on the PATH"
+check "a package without rrdcached: the check's key" keyed "$dir" install/script:edge
 check "a package without rrdcached: nothing installed" absent "$dir" usr/bin/imedge
 
 dir="$(new_case unit-refused apt-get)"
 stand_in "$dir/bin" systemd-analyze 'exit 1'
 check "a unit systemd-analyze refuses: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a unit systemd-analyze refuses: named" said "$dir" "systemd-analyze verify refuses the unit"
+check "a unit systemd-analyze refuses: its key" keyed "$dir" "install/units:refused @ imedge.service"
 
 dir="$(new_case tmpfiles-refused apt-get)"
 stand_in "$dir/bin" systemd-tmpfiles 'exit 65'
 check "an entry systemd-tmpfiles refuses: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "an entry systemd-tmpfiles refuses: named" said "$dir" "packaging/install.sh without --hub failed"
+check "an entry systemd-tmpfiles refuses: its key" keyed "$dir" install/script:edge
 
 # A directory pki that exists stays as it is, and the check refuses it where the service user
 # cannot write to it, as one of mode 0700 here; that it is the service user's, the stat of the
@@ -584,6 +613,7 @@ mkdir -p "$dir/dest/var/lib/imedge/pki"
 chmod 0700 "$dir/dest/var/lib/imedge/pki"
 check "a directory pki of mode 0700: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "a directory pki of mode 0700: named" said "$dir" "/var/lib/imedge/pki has the owner and mode"
+check "a directory pki of mode 0700: its key" keyed "$dir" "install/directories:mode @ /var/lib/imedge/pki"
 check "a directory pki of mode 0700: kept" mode "$dir" var/lib/imedge/pki 700
 check "a directory pki of mode 0700: not made again" not_logged "$dir" "runuser -u imedge -- install -d -m 0750 $dir/dest/var/lib/imedge/pki"
 
@@ -609,5 +639,6 @@ dir="$(new_case init-fails dnf)"
 stand_in "$dir/bin" runuser 'case "$*" in *" init "*) exit 1 ;; esac; shift 3; exec "$@"'
 check "an imedge init that fails: exit 1" [ "$(run_check "$dir")" = 1 ]
 check "an imedge init that fails: named" said "$dir" "imedge init as the service user failed"
+check "an imedge init that fails: its key" keyed "$dir" install/init:failed
 
 summary "Install check self-test"
