@@ -1240,7 +1240,7 @@ check_check_tables() {  # docs/check-tables
     [[ -v excepted["$rel"] ]] && continue
     base="${rel#scripts/}" base="${base%.sh}"
     case "${reads["$rel"]}" in
-      absent) add_error "$rel: no table scripts/fixtures/$base.txt or $base-*.txt holds its cases — write them into one, which its self-test reads, so that a port of the checks is held to them (NUC-checks-are-bash §8) [docs/check-tables:absent]" ;;
+      absent) add_error "$rel: no table of its own holds its cases, scripts/fixtures/$base.txt or a $base-*.txt that is not the table of a check with a longer name — write them into one, which its self-test reads, so that a port of the checks is held to them (NUC-checks-are-bash §8) [docs/check-tables:absent]" ;;
       unread) add_error "$rel: its self-test scripts/test-$base.sh reads none of its tables scripts/fixtures/$base.txt or $base-*.txt — a line of its code, not a comment, names one (NUC-checks-are-bash §8) [docs/check-tables:unread]" ;;
     esac
   done
