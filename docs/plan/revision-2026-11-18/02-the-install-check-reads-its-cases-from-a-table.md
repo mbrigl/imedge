@@ -23,7 +23,8 @@ Three parts:
   cannot state stays in the self-test, and its header says why, as `scripts/test-check-docs.sh`
   does for its four.
 - The line `# No table: scripts/check-install.sh` leaves `scripts/fixtures/check-docs-record.txt`,
-  so that the rule holds every check without an exception.
+  so that the rule holds every check without an exception. Once the self-test reads the table,
+  the rule fails the line as stale, `[docs/check-tables:stale]`.
 
 ## Acceptance criteria
 
