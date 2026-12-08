@@ -144,8 +144,14 @@ expand() {
 # at <case> <path> — sets AT to the path of the table: below <dest> unless it starts with '/'.
 at() { if [[ "$2" == /* ]]; then AT="$2"; else AT="$1/dest/$2"; fi; }
 
-# program_at <case> <program> — sets AT to the stand-in's file, in <release> or on the PATH.
-program_at() { if [[ -e "$1/release/$2" ]]; then AT="$1/release/$2"; else AT="$1/bin/$2"; fi; }
+# program_at <case> <program> — sets AT to the stand-in's file, in <release> or on the PATH, and
+# refuses a program that is in neither, so that a misspelled one stops the table.
+program_at() {
+  if [[ -e "$1/release/$2" ]]; then AT="$1/release/$2"
+  elif [[ -e "$1/bin/$2" ]]; then AT="$1/bin/$2"
+  else refuse_table "no stand-in $2"
+  fi
+}
 
 # answer <case> <program> <word> <text> <how> — where an argument is the word, the stand-in prints
 # the text, '-' none, and runs <how>, before anything else of its body.
@@ -276,11 +282,32 @@ items_of() {
   done <<< "${1//; /$'\n'}"
 }
 
+# step_shape <step> — refuses a step of a name the header does not give, or with too few or too
+# many words for it.
+step_shape() {
+  local -a w
+  local n
+  read -ra w <<< "$1"
+  n=$((${#w[@]} - 1))
+  case "${w[0]:-}" in
+    manager) ((n >= 1)) && [[ "${w[1]}" =~ ^(dnf|apt-get|zypper)$ ]] ;;
+    exists) ((n == 2)) && [[ "${w[1]}" =~ ^(user|group)$ ]] ;;
+    member | dir | link | exits) ((n == 2)) ;;
+    range | file) ((n >= 1)) ;;
+    socket-unit) ((n >= 2)) ;;
+    say | refuse) ((n >= 3)) ;;
+    drop) ((n == 1)) ;;
+    php-node) ((n == 0)) ;;
+    *) false ;;
+  esac || refuse_table "no step '$1': a name the header gives, with its words"
+}
+
 # read_table <table> — reads the sets of facts into SETS, each a list of
 # '<fact>'$'\x1f''<what it asserts>' lines, and refuses a table a case could drop out of: a line
 # that is neither a comment, an empty line, a set line of three fields, nor a case of six fields
-# with the outcome pass, fail, or usage; a fact that holds a ';' of its own; a set that is not
-# defined; and a set no case reaches.
+# with the outcome pass, fail, or usage; a step or a fact that holds a ';' of its own; a step the
+# header does not give, or with the wrong number of words; a set that is not defined; and a set no
+# case reaches.
 read_table() {
   local line item name
   local -A reached=() named=()
@@ -300,6 +327,8 @@ read_table() {
     else
       [[ ${#FIELDS[@]} -eq 6 && "${FIELDS[0]}" =~ ^(pass|fail|usage)$ ]] \
         || refuse_table "no case of six fields with the outcome pass, fail, or usage: '$line'"
+      items_of "${FIELDS[4]}"
+      for item in "${ITEMS[@]}"; do step_shape "$item"; done
       items_of "${FIELDS[5]}"
       for item in "${ITEMS[@]}"; do [[ "$item" != @* ]] || todo+=("$item"); done
     fi
@@ -359,11 +388,11 @@ table_cases() {
     d="$work/$1-$n"
     cp -a "$TEMPLATE" "$d"
     [[ "$steps" != - ]] || steps=""
-    while IFS= read -r s; do
-      [[ -n "$s" ]] || continue
+    items_of "$steps"
+    for s in "${ITEMS[@]}"; do
       expand "$d" "$s"
-      step "$d" "$TEXT"
-    done <<< "${steps//; /$'\n'}"
+      step "$d" "$TEXT" || refuse_table "the step '$s' of '$name' failed"
+    done
     expand "$d" "$run"
     read -ra args <<< "$TEXT"
     kind="${args[0]}"
@@ -439,6 +468,20 @@ check "a set no case reaches is refused" refused "set @okk | absent y | nothing 
 check "a set a case names but no line defines is refused" refused "pass | - | b | check | - | @none"
 check "a set reached only through a set is not refused" \
   eval '! refused "set @ok | @inner | the inner set" "set @inner | absent y | nothing at y"'
+check "steps joined by a bare ';' in a socket-unit row are refused" \
+  refused "pass | - | b | check | socket-unit imedge-web 0660;file etc/x [Socket]\nSocketGroup=imedge\n | -"
+check "two files joined by a bare ';' are refused" \
+  refused "pass | - | b | check | file etc/a x;file etc/b y | -"
+check "two drops joined by a bare ';' are refused" \
+  refused "pass | - | b | check | drop imedge;drop imedge-shadow-compare | -"
+check "a step the header does not give is refused" refused "pass | - | b | check | dorp imedge | -"
+check "a drop of no program is refused" refused "pass | - | b | check | drop | -"
+check "a step exists of neither a user nor a group is refused" \
+  refused "pass | - | b | check | exists users imedge | -"
+every_step="manager zypper rrdtool; exists user imedge; member imedge-web x; range 1\t0; dir a 700"
+every_step+="; file a; link a b; socket-unit g 0660; exits rpm 0; say a b c; refuse a b -; drop dnf"
+every_step+="; php-node"
+check "every step of the header is read" eval '! refused "pass | - | b | check | $every_step | -"'
 check "a fact with a ';' of its own is refused" refused "pass | - | b | check | - | absent x;absent y"
 check "a set fact with a ';' of its own is refused" refused "set @ok | absent x;absent y | both"
 # shellcheck disable=SC2317,SC2329 # run by check
@@ -464,6 +507,26 @@ runs_as_imedge() {
   return 1
 }
 check "the PHP hub's host with --hub refuses anything run as imedge" runs_as_imedge
+# step_refused <step> — whether the step, on a copy of the reader's case, stops the table with a
+# message of the reader.
+# shellcheck disable=SC2317,SC2329 # run by check
+step_refused() {
+  local said
+  rm -rf "$work/reader-step" && cp -a "$TEMPLATE" "$work/reader-step"
+  said="$( (step "$work/reader-step" "$1") 2>&1)"
+  (($? == 1)) && [[ "$said" == "fixture table: "* ]]
+}
+check "a drop of a misspelled program is refused" step_refused "drop imedge-shadow-compar"
+check "an exits of a misspelled program is refused" step_refused "exits systemd-analyse 1"
+check "a say of a misspelled program is refused" step_refused "say systemctll show x"
+check "a drop of a program that is there is not refused" \
+  eval '! step_refused "drop imedge-shadow-compare"'
+# A step that fails, such as a link made twice, stops the table with the name of its case.
+printf '%s\n' "pass | - | a step that fails | check | link etc/x y; link etc/x y | -" \
+  > "$work/reader-steps.txt"
+said="$( (TABLE="$work/reader-steps.txt" table_cases reader-steps) 2>&1)"
+check "a step that fails stops the table" test "$?" -eq 1 -a -n \
+  "$(grep -F "fixture table: the step 'link etc/x y' of 'a step that fails' failed" <<< "$said")"
 step "$d" php-node
 check "php-untouched holds on the files of php-node" holds_fact php-untouched
 echo changed >> "$d/dest/usr/bin/imedge"
