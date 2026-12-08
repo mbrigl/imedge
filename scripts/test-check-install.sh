@@ -463,21 +463,27 @@ for pair in \
   "holds|detail the detail" "lacks|detail a finding"; do
   check "the fact '${pair#*|}' ${pair%%|*}" "${pair%%|*}_fact" "${pair#*|}"
 done
-# refused <table line...> — whether read_table refuses a table of the lines, beside a set the
-# case reaches: exit 1 with a message of its own, 'fixture table: …', not any failure, such as
-# bash's on an unbound field.
+# refused_as <words> <table line...> — whether read_table refuses a table of the lines, beside a
+# case of its own name and a set that case reaches, with exit 1 and a message of its own,
+# 'fixture table: …' that holds the words, not with any failure, such as bash's on an unbound
+# field, nor with a refusal of another line.
 # shellcheck disable=SC2317,SC2329 # run by check
-refused() {
-  local said
-  printf '%s\n' "pass | - | a case | check | - | @ok" "set @ok | absent x | nothing at x" "$@" \
-    > "$work/reader-table.txt"
+refused_as() {
+  local words="$1" said
+  shift
+  printf '%s\n' "pass | - | the reader's own case | check | - | @ok" \
+    "set @ok | absent x | nothing at x" "$@" > "$work/reader-table.txt"
   said="$( (read_table "$work/reader-table.txt") 2>&1)"
-  (($? == 1)) && [[ "$said" == "fixture table: "* ]]
+  (($? == 1)) && [[ "$said" == "fixture table: "*"$words"* ]]
 }
+# refused <table line...> — refused_as with any words.
+# shellcheck disable=SC2317,SC2329 # run by check
+refused() { refused_as "" "$@"; }
 check "a table the reader reads whole is not refused" eval '! refused "# a comment" ""'
-check "a case of an unknown outcome is refused" refused "fial | x/y:z | a case | check | - | -"
-check "a case of five fields is refused" refused "pass | - | a case | check | -"
-check "a case of seven fields is refused" refused "pass | - | a case | check | - | - | -"
+six="no case of six fields"
+check "a case of an unknown outcome is refused" refused_as "$six" "fial | x/y:z | a case | check | - | -"
+check "a case of five fields is refused" refused_as "$six" "pass | - | a case | check | -"
+check "a case of seven fields is refused" refused_as "$six" "pass | - | a case | check | - | - | -"
 check "a set line of two fields is refused" refused "set @ok | absent y"
 check "a set no case reaches is refused" refused "set @okk | absent y | nothing at y"
 check "a set a case names but no line defines is refused" refused "pass | - | b | check | - | @none"
@@ -497,21 +503,11 @@ every_step="manager zypper rrdtool; exists user imedge; member imedge-web x; ran
 every_step+="; file a; link a b; socket-unit g 0660; exits rpm 0; say a b c; refuse a b -; drop dnf"
 every_step+="; php-node"
 check "every step of the header is read" eval '! refused "pass | - | b | check | $every_step | -"'
-# refused_as <words> <table line...> — whether read_table refuses the table with a message that
-# holds the words.
-# shellcheck disable=SC2317,SC2329 # run by check
-refused_as() {
-  local words="$1" said
-  shift
-  printf '%s\n' "pass | - | a case | check | - | @ok" "set @ok | absent x | nothing at x" "$@" \
-    > "$work/reader-table.txt"
-  said="$( (read_table "$work/reader-table.txt") 2>&1)"
-  (($? == 1)) && [[ "$said" == "fixture table: "*"$words"* ]]
-}
 check "a set line whose fact is '-' is refused as one without a fact" \
   refused_as "a set line without a fact" "set @ok | - | nothing"
 check "two cases of one name are refused" \
-  refused_as "a second case named 'a case'" "fail | x/y:z | a case | check | - | -"
+  refused_as "a second case named 'the reader's own case'" \
+  "fail | x/y:z | the reader's own case | check | - | -"
 check "a set that names itself is refused" refused "set @ok | @ok | itself"
 check "a cycle of two sets is refused" refused "set @ok | @loop | a loop" "set @loop | @ok | back"
 check "a cycle of three sets is refused" \
