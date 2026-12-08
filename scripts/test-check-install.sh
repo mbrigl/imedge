@@ -141,17 +141,18 @@ expand() {
   [[ ! "$TEXT" =~ $re ]] || refuse_table "no placeholder ${BASH_REMATCH[0]}: '$2'"
 }
 
-# at <case> <path> — the path of the table: below <dest> unless it starts with '/'.
-at() { if [[ "$2" == /* ]]; then echo "$2"; else echo "$1/dest/$2"; fi; }
+# at <case> <path> — sets AT to the path of the table: below <dest> unless it starts with '/'.
+at() { if [[ "$2" == /* ]]; then AT="$2"; else AT="$1/dest/$2"; fi; }
 
-# program_at <case> <program> — the stand-in's file, in <release> or on the PATH.
-program_at() { if [[ -e "$1/release/$2" ]]; then echo "$1/release/$2"; else echo "$1/bin/$2"; fi; }
+# program_at <case> <program> — sets AT to the stand-in's file, in <release> or on the PATH.
+program_at() { if [[ -e "$1/release/$2" ]]; then AT="$1/release/$2"; else AT="$1/bin/$2"; fi; }
 
 # answer <case> <program> <word> <text> <how> — where an argument is the word, the stand-in prints
 # the text, '-' none, and runs <how>, before anything else of its body.
 answer() {
   local file n
-  file="$(program_at "$1" "$2")"
+  program_at "$1" "$2"
+  file="$AT"
   n=$((++ANSWERS))
   if [[ "$4" == - ]]; then : > "$1/answer-$n"; else printf '%s' "${4//\\n/$'\n'}" > "$1/answer-$n"; fi
   { sed -n 1,2p "$file"
@@ -186,16 +187,19 @@ step() {
     range) printf '%s\n' "${rest//\\t/$'\t'}" > "$d/range" ;;
     dir)
       read -r a b <<< "$rest"
-      path="$(at "$d" "$a")"
+      at "$d" "$a"
+      path="$AT"
       mkdir -p "$path" && chmod "$b" "$path" ;;
     file)
       read -r a b <<< "$rest"
       [[ "$rest" == *" "* ]] && b="${rest#* }" || b=""
-      path="$(at "$d" "$a")"
+      at "$d" "$a"
+      path="$AT"
       mkdir -p "$(dirname "$path")" && printf '%s' "${b//\\n/$'\n'}" > "$path" ;;
     link)
       read -r a b <<< "$rest"
-      path="$(at "$d" "$a")"
+      at "$d" "$a"
+      path="$AT"
       mkdir -p "$(dirname "$path")" && ln -s "$b" "$path" ;;
     socket-unit)
       read -r a b c <<< "$rest"
@@ -204,7 +208,8 @@ step() {
         "$a" "$b" "${c//\\n/$'\n'}" > "$d/dest/etc/systemd/system/imedge-hub.socket" ;;
     exits)
       read -r a b <<< "$rest"
-      path="$(program_at "$d" "$a")"
+      program_at "$d" "$a"
+      path="$AT"
       stand_in "$(dirname "$path")" "$a" "exit $b" ;;
     say)
       read -r a b c <<< "$rest"
@@ -212,7 +217,7 @@ step() {
     refuse)
       read -r a b c <<< "$rest"
       answer "$d" "$a" "$b" "$c" 'cat @ >&2; exit 1' ;;
-    drop) rm "$(program_at "$d" "$rest")" ;;
+    drop) program_at "$d" "$rest"; rm "$AT" ;;
     php-node)
       stand_in "$d/bin" rpm 'case "$*" in "-q imedge-node") exit 0 ;; esac; exit 1'
       touch "$d/user" "$d/group" "$d/web-user"
@@ -235,10 +240,10 @@ fact() {
     'logged~') grep -qxE -- "$rest" "$d/log" 2> /dev/null ;;
     '!logged') ! grep -qF -- "$rest" "$d/log" 2> /dev/null ;;
     '!logged~') ! grep -qxE -- "$rest" "$d/log" 2> /dev/null ;;
-    mode) read -r a b <<< "$rest"; [[ "$(stat -c '%a' "$(at "$d" "$a")" 2> /dev/null)" == "$b" ]] ;;
-    same) read -r a b <<< "$rest"; cmp -s "$TREE/packaging/$a" "$(at "$d" "$b")" ;;
-    copied) read -r a b <<< "$rest"; cmp -s "$TREE/$a" "$(at "$d" "$b")" ;;
-    absent) a="$(at "$d" "$rest")"; [[ ! -e "$a" && ! -L "$a" ]] ;;
+    mode) read -r a b <<< "$rest"; at "$d" "$a"; [[ "$(stat -c '%a' "$AT" 2> /dev/null)" == "$b" ]] ;;
+    same) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/packaging/$a" "$AT" ;;
+    copied) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/$a" "$AT" ;;
+    absent) at "$d" "$rest"; [[ ! -e "$AT" && ! -L "$AT" ]] ;;
     ping) grep -qxF -- "net.ipv4.ping_group_range = $rest" "$d/dest/etc/sysctl.d/60-imedge-ping.conf" 2> /dev/null ;;
     php-untouched) [[ "$(php_files "$d" 2> /dev/null)" == "$(< "$d/php-files")" ]] ;;
     holds) table_holds "$(< "$d/out")" "$rest" ;;
@@ -337,6 +342,10 @@ facts_of() {
   done
 }
 
+# A case before its steps, copied for each case of the table rather than made anew: the copy is the
+# case's own, and making each takes about 40 ms against 2 ms for the copy.
+TEMPLATE="$(new_case template)"
+
 # table_cases <prefix> — run each case of the table against the check and install.sh of $TREE.
 table_cases() {
   local n=0 line want needle name run steps facts d s kind rc entry f
@@ -347,7 +356,8 @@ table_cases() {
     fields_of "$line"
     want="${FIELDS[0]}" needle="${FIELDS[1]}" name="${FIELDS[2]}" run="${FIELDS[3]}"
     steps="${FIELDS[4]}" facts="${FIELDS[5]}"
-    d="$(new_case "$1-$n")"
+    d="$work/$1-$n"
+    cp -a "$TEMPLATE" "$d"
     [[ "$steps" != - ]] || steps=""
     while IFS= read -r s; do
       [[ -n "$s" ]] || continue
