@@ -89,6 +89,46 @@ impl Drop for Running {
     }
 }
 
+/// Writes the node's key `key` to `path` with mode 0600, readable by the node alone, as the node
+/// requires of its keys.
+pub fn write_key(path: &Path, key: &str) {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let _ = std::fs::remove_file(path);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(key.as_bytes()))
+        .unwrap();
+}
+
+/// Runs the node on `config` until it ends, at most 30 seconds, as a node that refuses to start
+/// does: whether it ended in success, and what it wrote to its standard error.
+pub fn run_until_it_ends(config: &Path) -> (bool, String) {
+    let log = config.with_extension("stderr");
+    let mut child = Running::start(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(config)
+            .stderr(std::fs::File::create(&log).unwrap()),
+    );
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the node ends within 30 seconds"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    (status.success(), std::fs::read_to_string(&log).unwrap())
+}
+
 /// The name and id of the group a file created in `dir` gets: a group the test may give a file
 /// to, standing in for the group `imedge` of the service.
 pub fn own_group(dir: &Path) -> (String, u32) {

@@ -32,6 +32,7 @@ use imedge_adapter_pki::{
 use imedge_app::peer::{Roles, Strict};
 use uuid::Uuid;
 
+use crate::certificates::node_alone;
 use crate::config::HubLinkSection;
 use crate::enrollment::{durable, sync_directory};
 
@@ -59,12 +60,14 @@ impl FileRenewal {
     /// up, is the key of the next request.
     ///
     /// # Errors
-    /// When the certificate or the pending key cannot be read.
+    /// When the certificate or the pending key cannot be read, or the pending key is open to its
+    /// group or others.
     pub fn new(node: Uuid, section: &HubLinkSection, ca: Vec<u8>) -> Result<Self, String> {
         let pem = std::fs::read(&section.certificate)
             .map_err(|e| format!("cannot read {}: {e}", section.certificate.display()))?;
         let (due, roles) = held(&pem, &section.certificate)?;
         let waiting = pending(&section.key);
+        node_alone(&waiting)?;
         let pending = match std::fs::read_to_string(&waiting) {
             Ok(key) => Some(key),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,

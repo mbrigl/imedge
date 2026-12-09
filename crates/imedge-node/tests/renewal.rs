@@ -242,7 +242,7 @@ fn configure(dir: &Path, ca: &TestCa, address: &str, node: Uuid, issued: &Issued
     let initialised = Config::load(&config).unwrap().node.uuid;
     std::fs::write(dir.join("hub-ca.pem"), ca.certificate()).unwrap();
     std::fs::write(dir.join("hub-node.pem"), &issued.certificate).unwrap();
-    std::fs::write(dir.join("hub-node.key"), &issued.key).unwrap();
+    common::write_key(&dir.join("hub-node.key"), &issued.key);
     let text = text
         .replace(&initialised.to_string(), &node.to_string())
         .replace(
@@ -533,6 +533,7 @@ async fn a_node_whose_certificate_expired_renews_nothing_and_must_enroll_again()
 // Ticket 27 of the hub, the order of writes: a node stopped after it wrote the renewed
 // certificate, but before it moved its pending key into place, takes the pending key up at its
 // next start, since it holds the certificate's key and the key does not; it links with them.
+// Ticket 02 of takeover-hardening: the key it keeps is of mode 0600, which the start requires.
 // Verifies: API-node-renews-over-hub-link
 #[tokio::test]
 async fn a_node_stopped_before_its_last_write_takes_up_the_pending_key_at_its_start() {
@@ -543,8 +544,8 @@ async fn a_node_stopped_before_its_last_write_takes_up_the_pending_key_at_its_st
     let current = ca.issue(&Holder::node(node, &[Role::Peer]));
     let config = configure(&dir, &ca, &hub.address(), node, &current);
     let old = ca.issue(&Holder::node(node, &[Role::Peer]));
-    std::fs::write(dir.join("hub-node.key.pending"), &current.key).unwrap();
-    std::fs::write(dir.join("hub-node.key"), &old.key).unwrap();
+    common::write_key(&dir.join("hub-node.key.pending"), &current.key);
+    common::write_key(&dir.join("hub-node.key"), &old.key);
     let child = start(&dir, &config);
     until_logged(&dir, "took up the pending key", 1);
     let (_link, hello) = hub.welcome().await;
@@ -554,6 +555,11 @@ async fn a_node_stopped_before_its_last_write_takes_up_the_pending_key_at_its_st
         std::fs::read_to_string(dir.join("hub-node.key")).unwrap(),
         current.key
     );
+    let mode = std::fs::metadata(dir.join("hub-node.key"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "the key it keeps is the node's alone");
     assert!(!dir.join("hub-node.key.pending").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

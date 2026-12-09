@@ -20,7 +20,7 @@ use imedge_adapter_hub_link::renew::Renewal;
 use imedge_adapter_hub_link::{HubLinkSettings, RECONNECT_DELAY, keep_linked};
 use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
-use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
+use imedge_adapter_pki::{certificates, crypto_provider};
 use imedge_app::calls::Answering;
 use imedge_app::hub_stream::Following;
 use imedge_app::peer::Strict;
@@ -28,6 +28,7 @@ use imedge_app::ports::{StateStore, TrapStore};
 use imedge_app::targets::KnownTargets;
 use imedge_link::Liveness;
 
+use crate::certificates::node_credentials;
 use crate::config::{Config, HubLinkSection};
 use crate::renewal::{self, FileRenewal};
 
@@ -86,9 +87,7 @@ fn settings(
     }
     let ca = read(&section.ca)?;
     let roots = certificates(&ca, &section.ca.display().to_string()).map_err(|e| e.to_string())?;
-    let (chain, key) = NodeCredentials::load(&section.certificate, &section.key)
-        .map_err(|e| e.to_string())?
-        .into_parts();
+    let (chain, key) = node_credentials(&section.certificate, &section.key)?.into_parts();
     let names = read_names(&chain[0]).map_err(|e| e.to_string())?;
     if names.node != Some(config.node.uuid) {
         return Err(format!(

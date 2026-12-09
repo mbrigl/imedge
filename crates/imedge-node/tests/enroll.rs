@@ -225,6 +225,11 @@ fn edge(name: &str, with_mesh: bool) -> (std::path::PathBuf, std::path::PathBuf)
     std::fs::write(dir.join("ca.pem"), php_ca.certificate()).unwrap();
     std::fs::write(dir.join("node.pem"), &mesh.certificate).unwrap();
     std::fs::write(dir.join("node.key"), &mesh.key).unwrap();
+    std::fs::set_permissions(
+        dir.join("node.key"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
     let config = dir.join("node.toml");
     let mut text = format!("[node]\nuuid = \"{EDGE}\"\nname = \"edge-01\"\nrole = \"edge\"\n");
     if with_mesh {

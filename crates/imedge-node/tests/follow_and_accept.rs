@@ -407,7 +407,7 @@ impl Edge {
             let issued = ca.issue(&Holder::node(EDGE, &[Role::Peer]));
             std::fs::write(dir.join(format!("{prefix}ca.pem")), ca.certificate()).unwrap();
             std::fs::write(dir.join(format!("{prefix}node.pem")), &issued.certificate).unwrap();
-            std::fs::write(dir.join(format!("{prefix}node.key")), &issued.key).unwrap();
+            common::write_key(&dir.join(format!("{prefix}node.key")), &issued.key);
         }
         let config = dir.join("node.toml");
         std::fs::write(

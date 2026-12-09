@@ -16,9 +16,7 @@ use imedge_adapter_php_hub::link::{
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::ca::fingerprint;
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
-use imedge_adapter_pki::{
-    NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
-};
+use imedge_adapter_pki::{certificate_request, certificates, crypto_provider, new_key};
 use imedge_app::hub_stream::Following;
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::NodeInfo;
@@ -29,7 +27,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::certificates::{names_node, replace, write_new};
+use crate::certificates::{names_node, node_credentials, replace, write_new};
 use crate::config::{Config, MeshSection};
 
 /// The mesh of a node, with its listeners bound, the peers it connects to, and the runtime it
@@ -83,8 +81,7 @@ pub fn open(
     let trust = section
         .trust(config.transition_mode())?
         .ok_or_else(|| format!("{} does not exist", section.ca.display()))?;
-    let credentials =
-        NodeCredentials::load(&section.certificate, &section.key).map_err(|e| e.to_string())?;
+    let credentials = node_credentials(&section.certificate, &section.key)?;
     let (chain, key) = credentials.into_parts();
     names_node(&chain[0], config.node.uuid)
         .map_err(|why| format!("{}: {why}", section.certificate.display()))?;

@@ -223,7 +223,7 @@ async fn serve_php_hub(dir: &Path) -> (Mesh, String) {
     let issued = ca.issue(&Holder::node(EDGE, &[Role::Peer]));
     std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
     std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
-    std::fs::write(dir.join("node.key"), &issued.key).unwrap();
+    common::write_key(&dir.join("node.key"), &issued.key);
     let hub = php_hub(&ca);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at_hub = listener.local_addr().unwrap().to_string();

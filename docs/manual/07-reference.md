@@ -166,6 +166,7 @@ The node's keys are written with hyphens (`followed-hub`), the hub's with unders
 | `/var/lib/imedge` | `imedge`, 0750 | `install.sh` |
 | `/var/lib/imedge/pki` | `imedge`, 0750 | `install.sh` (as `imedge`) |
 | `/var/lib/imedge/pki/hub-node.key`, `.pending` | `imedge`, 0600 | `imedge enroll`, the renewal |
+| `/var/lib/imedge/pki/node.key` | `imedge`, 0600 | `imedge csr`, `migrate-php` |
 | `/var/lib/imedge/state.redb` | `imedge` | the node |
 | `/var/lib/imedge-rollback/` | root, 0700 | the operator, before `dnf remove`; the rollback |
 | `/run/imedge` | `imedge`, 0755; root after a switch in MySQL mode | tmpfiles; `/etc/tmpfiles.d/imedge.conf` |
@@ -187,6 +188,9 @@ The node's keys are written with hyphens (`followed-hub`), the hub's with unders
 | `…/reports/compare-<UTC time>.md`, `.json` | `imedge-hub` | `imedge-hub compare` |
 | `…/php-ca/`, `shadow-<date and time>/`, `rolled-back-<date and time>/` | | the switch, its rollback |
 | `/etc/systemd/system/imedge-hub.socket`, `/etc/tmpfiles.d/imedge.conf` | root | the switch, MySQL mode |
+
+The node refuses to start where its group or others may access the key of `[mesh]`, of
+`[hub-link]`, or a pending key, and names the file and its mode.
 
 ## Units
 
