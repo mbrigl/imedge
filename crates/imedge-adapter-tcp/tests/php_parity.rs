@@ -5,7 +5,7 @@
 //! Mirrors im-edge/tcp-feature@c069774: the results of the PHP `tcp.check`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,6 +14,7 @@ use imedge_adapter_tcp::TcpCollector;
 use imedge_app::{Collection, MetricQueue, poll_targets};
 use imedge_domain::{EventState, Scenario, Target};
 use serde_json::Value;
+use socket2::{Domain, Socket, Type};
 
 struct NoEvents;
 
@@ -24,46 +25,56 @@ impl imedge_app::ports::EventSink for NoEvents {
     }
 }
 
-/// A local port nobody listens on, as far as the test can tell.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// A port of 127.0.0.1 that refuses a connection, and the socket that holds it: bound but not
+/// listening, so that no other process takes the port while the test holds the socket.
+fn refused_port() -> (Socket, u16) {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket
+        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+    (socket, port)
 }
 
-/// Starts a listener on the port after the delay and keeps it for the length of the test.
-fn listen_after(port: u16, delay: Duration) {
+/// Makes the held port answer after the delay, on the same socket, and keeps it for the length of
+/// the test.
+fn listen_after(socket: Socket, delay: Duration) {
     thread::spawn(move || {
         thread::sleep(delay);
-        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        socket.listen(128).unwrap();
         thread::sleep(Duration::from_secs(30));
-        drop(listener);
+        drop(socket);
     });
 }
 
-/// The target of each case of the golden file, set up as the PHP run had it.
-fn target_of(case: &str, listening: &TcpListener) -> Target {
+/// The target of each case of the golden file, set up as the PHP run had it, and the socket that
+/// holds its port while the test runs, where it has one.
+fn target_of(case: &str, listening: &TcpListener) -> (Target, Option<Socket>) {
     let local = |port: u16| Target {
         address: [127, 0, 0, 1].into(),
         port: Some(port),
     };
     match case {
-        "listening" => local(listening.local_addr().unwrap().port()),
-        "refused" => local(free_port()),
-        "port zero" => local(0),
+        "listening" => (local(listening.local_addr().unwrap().port()), None),
+        "refused" => {
+            let (socket, port) = refused_port();
+            (local(port), Some(socket))
+        }
+        "port zero" => (local(0), None),
         "listening after 1 s" | "listening after 3 s" => {
-            let port = free_port();
+            let (socket, port) = refused_port();
             let secs = if case.ends_with("1 s") { 1 } else { 3 };
-            listen_after(port, Duration::from_secs(secs));
-            local(port)
+            listen_after(socket, Duration::from_secs(secs));
+            (local(port), None)
         }
         // An address of a private network that nobody answers, as in the PHP run.
-        "silent" => Target {
-            address: [10, 255, 255, 1].into(),
-            port: Some(80),
-        },
+        "silent" => (
+            Target {
+                address: [10, 255, 255, 1].into(),
+                port: Some(80),
+            },
+            None,
+        ),
         other => panic!("the golden file has a case the test does not know: {other}"),
     }
 }
@@ -78,9 +89,10 @@ fn the_tcp_scenario_returns_what_the_php_node_returns() {
     thread::scope(|s| {
         for case in golden["cases"].as_array().unwrap() {
             let name = case["case"].as_str().unwrap();
-            let target = target_of(name, &listening);
+            let (target, held) = target_of(name, &listening);
             let (collector, results) = (&collector, &results);
             s.spawn(move || {
+                let _held = held;
                 let scenario =
                     Scenario::configured("tcp", name, vec![target], Duration::from_secs(60))
                         .unwrap();

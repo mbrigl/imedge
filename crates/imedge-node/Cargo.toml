@@ -74,6 +74,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 # The messages of the enrollment, which the hub of a test reads and answers itself.
 prost = "0.14"
 serde_json.workspace = true
+# A target port that refuses a connection and stays held: a socket bound but not listening.
+socket2.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util.workspace = true

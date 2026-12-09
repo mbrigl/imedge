@@ -14,6 +14,8 @@ imedge-app.workspace = true
 [dev-dependencies]
 imedge-app = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
+# A port that refuses a connection and stays held: a socket bound but not listening.
+socket2.workspace = true
 
 [lints]
 workspace = true

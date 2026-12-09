@@ -1358,6 +1358,7 @@ dependencies = [
  "imedge-app",
  "imedge-domain",
  "serde_json",
+ "socket2",
 ]
 
 [[package]]
@@ -1492,6 +1493,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "socket2",
  "thiserror",
  "tokio",
  "tokio-rustls",
