@@ -557,8 +557,11 @@ golden path and the test pattern an agent copies from are named here.
   asks on from its last OID with `nextOid`, as after a page of `limit` bindings. The results of a
   discovery job end the same way, by address; with no continuation of that method, the node logs
   once per job that the answer was cut (`Discovery::first_cut`), and the stream of a job, which
-  keeps its last 1,000 candidates, stays under the bound. A call refused for the allowed networks
-  answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
+  keeps its last 1,000 candidates, stays under the bound. An answer of `snmp.scenario` has no
+  continuation either, and a cut one would lose rows of a table without a sign: past the bound, the
+  node answers an error that names the bound and the scenario, sends no rows, and logs once per
+  call, a deviation of the contract (the maintainer, 2026-12-09). A call refused for the allowed
+  networks answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
   `CompatRpc::answer_over` logs it with its method and the link it came over, the local socket or a
   peer link, never with its parameters. `refusals.rs` bounds the rate of those lines: a key of
   method, link, and reason is told once within `REFUSALS_TOLD_FOR` (60 s); within such a window at
@@ -1784,7 +1787,10 @@ golden path and the test pattern an agent copies from are named here.
   PHP node's response, and its own `vary`; a recording keeps both. A run against the PHP node
   (`--php`) checks such a case against the PHP node's response, outcome, and rules, and reports
   it as deviating. The PHP node's positive
-  error codes are no such defect while PHP code reads the answers; a test pins them.
+  error codes are no such defect while PHP code reads the answers; a test pins them. The case of
+  `snmp.scenario` past the bound of an answer needs the variable `largeDeviceAddress`, a target
+  whose interface table takes the answer past 16 MiB. The compat adapter's tests give it; the
+  fixtures of the scripts below hold no such agent, so their runs fail that one case.
   The program `imedge-contract`
   runs the suite (`run`) or records the answers of a node (`record`); with `--targeted` it sends
   only the cases that name a target, to a socket that passes them on, such as a hub's.
