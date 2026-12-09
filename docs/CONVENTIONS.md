@@ -21,7 +21,10 @@ skimmed. The design revision drops what prevented nothing
 - **A check's cases are a table** — a new or changed check writes its cases into its table
   before its code. A case expects a key, a rule identifier and a reason word that the message ends
   in, such as `[docs/adr-index:twice]`, and the data of the finding, never its wording, so that
-  rewording a message breaks no port.
+  rewording a message breaks no port. The reader of a table refuses every line, field, and word it
+  does not read, so that a typo stops the self-test instead of dropping a case unseen. Two reviews
+  of ticket 02 of the revision of 2026-11-18 found such cases, and four readers of the project
+  skipped a line they did not read until NUC v0.12.1.
 - **PHP-hub work in commits of its own** — a change to `crates/imedge-adapter-php-hub/`,
   `crates/imedge-php-schema/`, or `crates/imedge-adapter-php-mysql/`, or to their test data, stands
   in commits apart from generic changes, with the crate's scope, such as `adapter-php-hub`, so that
@@ -90,8 +93,20 @@ skimmed. The design revision drops what prevented nothing
   31, and 37 each had a review send back such a case.
 - **A test orders by events, not by the clock** — a test waits for the event it asserts on, such
   as a message, a state, or a barrier, and never for a sleep or a time that passed, so that it
-  holds under load. The tests of tickets 08, 09, 31, and 36 failed under load or were sent back
-  for waiting on a clock.
+  holds under load. It asserts no upper bound on how long a step took: what the step says or
+  leaves decides it. The one bound a test may assert is a guard against a hang, such as
+  `common::within` of the hub's tests or the retry of `Hub::inventory`, set far beyond the time
+  the step needs. The tests of tickets 08, 09, 31, and 36 failed under load or were sent back
+  for waiting on a clock. In December 2026 a hub test that took one reply as the last event, and a
+  self-test that asserted a run ended within two seconds, each failed in CI under load.
+- **A test process forks while it holds nothing a child keeps** — a child that another thread of
+  the test process forks holds a copy of every descriptor until it runs its program. So a test
+  starts its processes through a guard its crate's tests share, where the crate has one, as
+  `crates/imedge-hub/tests/common/mod.rs` holds it while the central inventory is open. A crate
+  without one holds no lock or file a child would keep across a fork. No test runs a file it wrote
+  in its own process. The
+  build job failed once with ETXTBSY on a script a test wrote and ran (4ba2334f), and once on
+  "another hub holds the database" from a child that kept the inventory's lock (018c717f).
 - **A figure is measured** — a size, a cost, or a time that a comment, a document, or a commit
   message claims for the code is measured on that code, and the hand-off names the measurement, so
   that no reader trusts an estimate as a bound. A named bound, such as 64 MiB a frame, is a decision
