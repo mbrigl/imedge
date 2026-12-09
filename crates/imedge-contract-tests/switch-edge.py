@@ -95,7 +95,7 @@ GONE = str(sampledata.INTERFACES)
 # The tables whose rows of the gone interface go, and the columns left out of the comparison
 # with the first node's rows: the sensors' values, which the simulator varies over time, and their
 # display units, which the device answers as a number that the PHP node writes as its digits and
-# the Rust node not at all (docs/backlog/text-of-a-mistyped-value-dropped.md).
+# the Rust node not at all.
 INTERFACE_TABLES = ("snmp_interface_config", "snmp_interface_status")
 VARYING = ("sensor_value", "sensor_units_display")
 
