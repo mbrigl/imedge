@@ -1696,14 +1696,27 @@ golden path and the test pattern an agent copies from are named here.
   the edge, and for the edge, the SQLite, admin, and node-link adapters of the hub
   ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)). Every step runs with `PROTOC` set
   to a file that does not exist, so that no build calls `protoc`
-  ([OPS-hub-link-crates-chosen §2](adr/OPS-hub-link-crates-chosen.md)). It runs the tests of each
-  composition crate alone, with the features of its own build: `imedge-node` with its defaults,
-  without any feature, linted too, so that the feature `php-hub` stays one the node can
-  leave out, and with the feature `bench`, and `imedge-hub` with its defaults and with the feature
-  `mysql`. A gate on `cargo tree` fails where `imedge-hub` without that feature reaches a MySQL
-  client, `imedge-adapter-php-mysql`, or `imedge-php-schema`, and the static release builds the
-  hub with the feature too, under `mysql/` of the target directory
-  ([DAT-mysql-mode-ends-with-rest §1, §2](adr/DAT-mysql-mode-ends-with-rest.md)).
+  ([OPS-hub-link-crates-chosen §2](adr/OPS-hub-link-crates-chosen.md)). Every test runs once in
+  the step *Tests*. The step *Tests of each role* then builds each composition crate alone, with
+  the features of its own build: `imedge-node` with its defaults, without any feature, linted too,
+  so that the feature `php-hub` stays one the node can leave out, and with the feature `bench`, and
+  `imedge-hub` with its defaults and with the feature `mysql`. Each build runs only the tests its
+  features change: the unit tests, the integration tests whose code, comments, or strings name
+  the feature, and a short named list, as `role_tests` says; its self-test holds the lists to the
+  table `scripts/fixtures/check-build-roles.txt`. A gate on `cargo tree` fails where `imedge-hub`
+  without that feature reaches a MySQL client, `imedge-adapter-php-mysql`, or
+  `imedge-php-schema`, and the static release builds the hub with the feature too, under `mysql/`
+  of the target directory
+  ([DAT-mysql-mode-ends-with-rest §1, §2](adr/DAT-mysql-mode-ends-with-rest.md)). CI builds the
+  static release binaries on every run (`--static-release`). A local run builds them only when a
+  file they depend on changed since the step last passed in the same target directory, and says
+  on a line ending in `[build/release:skipped]` when it skips them.
+- **Mutation testing** — [`scripts/sensor-mutants.sh`](../scripts/sensor-mutants.sh) runs
+  cargo-mutants on the functions a range of commits changed and lists the mutants the tests did
+  not catch; it reports and never fails. `.github/workflows/mutants.yml` runs it weekly on the past
+  week's commits on `main`, split over jobs by `--shard`; started by hand, it can mutate the whole
+  workspace instead ([OPS-rust-stable-cargo §12](adr/OPS-rust-stable-cargo.md)). Neither
+  `scripts/check-all.sh` nor `checks.yml` runs it.
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container
@@ -1746,6 +1759,12 @@ golden path and the test pattern an agent copies from are named here.
     fails only if both measurements failed. This biases a capacity upward, by up to one bisection
     step, at most about 3 percent once the bracket is narrow. The same rule on both nodes cancels
     the bias.
+- **Compose lab** — `lab/` holds a compose stack of the classic PHP IMEdge to try on a
+  workstation with Podman or Docker, outside the Dev Container: a PHP hub, a PHP edge node joined
+  to it by a peer link, Icinga Web 2 with the IMEdge module, MariaDB, and a simulated SNMP switch.
+  It takes the PHP repositories at the commits of `bench/php-node.json` and the Icinga Web 2
+  releases of `bench/icingaweb2.sh`. It is no part of the product, and no check or CI job builds
+  its images ([`lab/README.md`](../lab/README.md)).
 - **`imedge-hub-load`** — the change sources of the hub's benchmark: a library and the program
   `imedge-hub-load`, a tool apart from the hexagon like `imedge-contract-tests`, on `imedge-link`
   and `imedge-domain` and no adapter. Each source plays an edge node over the hub link with a
