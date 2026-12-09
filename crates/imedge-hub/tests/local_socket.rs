@@ -67,24 +67,24 @@ fn rrd_file(store: &Path) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let now = run::now();
     let start = (now - 3_600) / 60 * 60;
-    let created = Command::new("rrdtool")
-        .arg("create")
-        .arg(&path)
-        .args(["--start", &(start - 60).to_string(), "--step", "60"])
-        .args([&format!("DS:{DS}:GAUGE:120:U:U"), "RRA:AVERAGE:0.5:1:1440"])
-        .status()
-        .unwrap();
-    assert!(created.success());
+    let created = common::output(
+        Command::new("rrdtool")
+            .arg("create")
+            .arg(&path)
+            .args(["--start", &(start - 60).to_string(), "--step", "60"])
+            .args([&format!("DS:{DS}:GAUGE:120:U:U"), "RRA:AVERAGE:0.5:1:1440"]),
+    );
+    assert!(created.status.success());
     let values: Vec<String> = (0..60)
         .map(|minute| format!("{}:{}", start + minute * 60, minute % 7))
         .collect();
-    let updated = Command::new("rrdtool")
-        .arg("update")
-        .arg(&path)
-        .args(&values)
-        .status()
-        .unwrap();
-    assert!(updated.success());
+    let updated = common::output(
+        Command::new("rrdtool")
+            .arg("update")
+            .arg(&path)
+            .args(&values),
+    );
+    assert!(updated.status.success());
 }
 
 /// The host's name, which a node names as its fully qualified one.
@@ -649,11 +649,7 @@ except OSError as e:
         Some(gid) => command.arg(format!("--groups={gid}")),
         None => command.arg("--clear-groups"),
     };
-    let output = command
-        .args(["python3", "-I", "-c", CLIENT])
-        .arg(socket)
-        .output()
-        .unwrap();
+    let output = common::output(command.args(["python3", "-I", "-c", CLIENT]).arg(socket));
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -665,8 +661,11 @@ except OSError as e:
 #[test]
 fn the_hubs_socket_serves_a_member_of_its_group_and_refuses_another_user() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let sudo = Command::new("sudo").args(["-n", "true"]).status();
-    if !sudo.is_ok_and(|s| s.success()) {
+    let sudo = common::runs(Command::new("sudo").arg("--version"))
+        && common::output(Command::new("sudo").args(["-n", "true"]))
+            .status
+            .success();
+    if !sudo {
         eprintln!("sudo -n is not available: this test checks nothing");
         return;
     }

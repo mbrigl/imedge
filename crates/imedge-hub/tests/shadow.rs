@@ -86,18 +86,18 @@ fn the_shadow_hub_takes_the_copy_of_the_spool_and_writes_only_its_own_rrd_files(
     std::fs::write(php_spool.join("service-perfdata.1"), &lines).unwrap();
     let rrd = php_rrd.join("ab/0000000000000000000000000000000a.rrd");
     std::fs::create_dir_all(rrd.parent().unwrap()).unwrap();
-    let created = Command::new(program("rrdtool").unwrap())
-        .arg("create")
-        .arg(&rrd)
-        .args([
-            "--step",
-            "60",
-            "DS:rta:GAUGE:8640:U:U",
-            "RRA:AVERAGE:0.5:1:7200",
-        ])
-        .status()
-        .unwrap();
-    assert!(created.success());
+    let created = common::output(
+        Command::new(program("rrdtool").unwrap())
+            .arg("create")
+            .arg(&rrd)
+            .args([
+                "--step",
+                "60",
+                "DS:rta:GAUGE:8640:U:U",
+                "RRA:AVERAGE:0.5:1:7200",
+            ]),
+    );
+    assert!(created.status.success());
     let (php_spool_before, php_rrd_before) = (files_below(&php_spool), files_below(&php_rrd));
     let mut config = std::fs::read_to_string(&hub.config).unwrap();
     config.push_str(&format!(
@@ -123,14 +123,14 @@ fn the_shadow_hub_takes_the_copy_of_the_spool_and_writes_only_its_own_rrd_files(
     let rrdcached = hub.dir.join("state/metrics/icinga/rrdcached");
     let daemon = format!("unix:{}", rrdcached.join("rrdcached.sock").display());
     let fetch = |file: &Path| {
-        let fetched = Command::new(program("rrdtool").unwrap())
-            .env("LC_ALL", "C")
-            .arg("fetch")
-            .arg(file)
-            .args(["AVERAGE", "--daemon", &daemon, "--start", &at.to_string()])
-            .args(["--end", &(at + 19 * 60).to_string()])
-            .output()
-            .unwrap();
+        let fetched = common::output(
+            Command::new(program("rrdtool").unwrap())
+                .env("LC_ALL", "C")
+                .arg("fetch")
+                .arg(file)
+                .args(["AVERAGE", "--daemon", &daemon, "--start", &at.to_string()])
+                .args(["--end", &(at + 19 * 60).to_string()]),
+        );
         let text = String::from_utf8_lossy(&fetched.stdout).into_owned();
         imedge_domain::series::parse_fetch(&text).unwrap()
     };

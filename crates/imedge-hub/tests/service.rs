@@ -68,11 +68,8 @@ fn the_hub_reports_ready_and_stops_cleanly_on_sigterm() {
         receive(&socket),
         "READY=1\nSTATUS=node hub-01 (0a4e255a-3b49-4f9c-9458-1bda73ade4cf) is ready as hub\n"
     );
-    let kill = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(kill.success());
+    let kill = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
+    assert!(kill.status.success());
     assert_eq!(receive(&socket), "STOPPING=1\n");
 
     let output = child.into_child().wait_with_output().unwrap();
@@ -96,13 +93,13 @@ fn the_hub_refuses_a_configuration_of_the_edge_and_reports_nothing() {
         ("all-in-one", "imedge for the edge"),
     ] {
         let config = configure(&dir, role);
-        let output = Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
-            .arg("run")
-            .arg("--config")
-            .arg(&config)
-            .env("NOTIFY_SOCKET", &notify)
-            .output()
-            .unwrap();
+        let output = common::output(
+            Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+                .arg("run")
+                .arg("--config")
+                .arg(&config)
+                .env("NOTIFY_SOCKET", &notify),
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{role}: {stderr}");
         assert!(stderr.contains(program), "{role}: {stderr}");

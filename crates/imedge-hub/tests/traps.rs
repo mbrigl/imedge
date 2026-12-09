@@ -658,11 +658,8 @@ async fn the_traps_kept_while_the_hub_is_away_reach_icinga_and_a_killed_hub_send
     // control group, and the test does so here.
     let pid = hub.dir.join("state/metrics/icinga/rrdcached/rrdcached.pid");
     let pid = std::fs::read_to_string(pid).unwrap();
-    let killed = std::process::Command::new("kill")
-        .args(["-KILL", pid.trim()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
+    let killed = common::output(std::process::Command::new("kill").args(["-KILL", pid.trim()]));
+    assert!(killed.status.success());
     std::fs::remove_file(
         hub.dir
             .join("state/metrics/icinga/rrdcached/rrdcached.sock"),

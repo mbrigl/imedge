@@ -80,12 +80,12 @@ fn elsewhere(hub: &Hub, args: &[&str]) -> String {
         ),
     )
     .unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
-        .args(args)
-        .arg("--config")
-        .arg(&config)
-        .output()
-        .unwrap();
+    let output = common::output(
+        std::process::Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+            .args(args)
+            .arg("--config")
+            .arg(&config),
+    );
     assert!(
         output.status.success(),
         "{}",

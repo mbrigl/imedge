@@ -758,11 +758,7 @@ fn a_php_hub_that_runs_again_before_the_swap_stops_the_switch_in_sqlite_mode() {
 
 /// `rrdtool <args>` in the time zone UTC; its output.
 fn rrdtool(args: &[&str]) -> String {
-    let output = Command::new("rrdtool")
-        .args(args)
-        .env("TZ", "UTC")
-        .output()
-        .unwrap();
+    let output = common::output(Command::new("rrdtool").args(args).env("TZ", "UTC"));
     assert!(output.status.success(), "rrdtool {args:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap()
 }
@@ -792,7 +788,7 @@ fn the_switch_in_sqlite_mode_imports_after_the_stop_into_a_database_that_replace
     let Some(switch) = Switch::new("switch-sqlite") else {
         return;
     };
-    if Command::new("rrdcached").arg("-h").output().is_err() {
+    if !common::runs(Command::new("rrdcached").arg("-h")) {
         assert!(std::env::var_os("CI").is_none(), "CI must have rrdcached");
         return;
     }

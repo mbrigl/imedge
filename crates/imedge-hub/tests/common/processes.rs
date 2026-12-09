@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::{HUB, Hub, Running, peer};
+use super::{HUB, Hub, Running, output, peer, runs, spawn};
 
 /// The data of the agent, the system group, in a file per community it answers: snmpsim answers a
 /// community from the data file of its name.
@@ -31,13 +31,7 @@ impl Agent {
     /// [`AGENT_DATA`], and waits until it answers; none where it is not installed outside CI.
     pub fn start(dir: &Path, communities: &[&str], endpoints: usize) -> Option<Agent> {
         const RESPONDER: &str = "snmpsim-command-responder";
-        if Command::new(RESPONDER)
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_err()
-        {
+        if !runs(Command::new(RESPONDER).arg("--version")) {
             assert!(std::env::var_os("CI").is_none(), "{RESPONDER} is missing");
             eprintln!("{RESPONDER} is not installed: this test checks nothing");
             return None;
@@ -71,11 +65,7 @@ impl Agent {
         for endpoint in &endpoints {
             command.arg(format!("--agent-udpv4-endpoint={endpoint}"));
         }
-        let child = command
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let child = spawn(command.stdout(Stdio::null()).stderr(Stdio::null()));
         let agent = Agent {
             endpoints,
             communities: communities.iter().map(|c| (*c).to_owned()).collect(),
@@ -91,13 +81,15 @@ impl Agent {
     fn wait_until_it_answers(&self) {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let answered = Command::new("snmpget")
-                .args(["-v2c", "-c", &self.communities[self.communities.len() - 1]])
-                .args(["-t", "1", "-r", "0"])
-                .arg(self.endpoints[self.endpoints.len() - 1].to_string())
-                .arg("1.3.6.1.2.1.1.1.0")
-                .output()
-                .is_ok_and(|o| o.status.success());
+            let answered = output(
+                Command::new("snmpget")
+                    .args(["-v2c", "-c", &self.communities[self.communities.len() - 1]])
+                    .args(["-t", "1", "-r", "0"])
+                    .arg(self.endpoints[self.endpoints.len() - 1].to_string())
+                    .arg("1.3.6.1.2.1.1.1.0"),
+            )
+            .status
+            .success();
             if answered {
                 return;
             }
@@ -191,11 +183,8 @@ impl EdgeNode {
     /// Stops the node as systemd does, and returns its log.
     pub fn stop(&mut self) -> String {
         if let Some(child) = self.child.take() {
-            let kill = Command::new("kill")
-                .args(["-TERM", &child.id().to_string()])
-                .status()
-                .unwrap();
-            assert!(kill.success());
+            let kill = output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
+            assert!(kill.status.success());
             let status = child.into_child().wait().unwrap();
             assert!(status.success(), "{}", self.log());
         }
