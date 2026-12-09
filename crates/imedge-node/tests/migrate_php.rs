@@ -75,16 +75,16 @@ fn dump(dir: &Path, commands: &[&[&str]]) {
     let redis = dir.join("redis");
     std::fs::create_dir_all(&redis).unwrap();
     let socket = redis.join("redis.sock");
-    let mut child = Command::new(program("redis-server").unwrap())
-        .args(["--port", "0", "--unixsocket"])
-        .arg(&socket)
-        .arg("--dir")
-        .arg(&redis)
-        .args(["--dbfilename", "dump.rdb"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = common::spawn(
+        Command::new(program("redis-server").unwrap())
+            .args(["--port", "0", "--unixsocket"])
+            .arg(&socket)
+            .arg("--dir")
+            .arg(&redis)
+            .args(["--dbfilename", "dump.rdb"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     let mut writer = (0..200)
         .find_map(|_| {
             std::thread::sleep(Duration::from_millis(25));
@@ -199,20 +199,21 @@ fn php_node(name: &str, last: StreamPosition) -> PhpNode {
     let hex = Uuid::parse_str(PHP_FILE).unwrap().simple().to_string();
     let filename = format!("{}/{hex}.rrd", &hex[..2]);
     std::fs::create_dir_all(data.join(&hex[..2])).unwrap();
-    let created = Command::new(program("rrdtool").unwrap())
-        .arg("create")
-        .arg(data.join(&filename))
-        .args([
-            "-s",
-            "1",
-            "-b",
-            "1795287600",
-            "DS:ifInOctets:DERIVE:8640:0:U",
-            "DS:ifOutOctets:DERIVE:8640:0:U",
-            "RRA:AVERAGE:0.5:1:7200",
-        ])
-        .status()
-        .unwrap();
+    let created = common::output(
+        Command::new(program("rrdtool").unwrap())
+            .arg("create")
+            .arg(data.join(&filename))
+            .args([
+                "-s",
+                "1",
+                "-b",
+                "1795287600",
+                "DS:ifInOctets:DERIVE:8640:0:U",
+                "DS:ifOutOctets:DERIVE:8640:0:U",
+                "RRA:AVERAGE:0.5:1:7200",
+            ]),
+    )
+    .status;
     assert!(created.success());
     let instance = format!(r#"["{TARGET}","if_traffic","2",[]]"#);
     let file = format!(
@@ -295,19 +296,19 @@ fn migrate_naming(node: &PhpNode, args: &[&str]) -> std::process::Output {
     } else {
         vec!["--group", &group]
     };
-    Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("migrate-php")
-        .arg("--home")
-        .arg(&node.home)
-        .arg("--env-file")
-        .arg(node.dir.join("sysconfig"))
-        .arg("--output")
-        .arg(node.dir.join("node.toml"))
-        .args(["--owner", &user])
-        .args(group)
-        .args(args)
-        .output()
-        .unwrap()
+    common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("migrate-php")
+            .arg("--home")
+            .arg(&node.home)
+            .arg("--env-file")
+            .arg(node.dir.join("sysconfig"))
+            .arg("--output")
+            .arg(node.dir.join("node.toml"))
+            .args(["--owner", &user])
+            .args(group)
+            .args(args),
+    )
 }
 
 /// What the migration writes as root and gives to the service user, by default paths.

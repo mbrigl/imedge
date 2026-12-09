@@ -4,6 +4,8 @@
 //! (SEC-hub-ca-one-online-key §21).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use imedge_adapter_pki::ca::{CertificateAuthority, NODE_VALIDITY, Window};
@@ -17,10 +19,8 @@ const HUB: Uuid = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
 
 /// Runs `imedge` with `args`, and returns whether it succeeded and what it printed.
 fn imedge(args: &[&str]) -> (bool, String) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args(args)
-        .output()
-        .unwrap();
+    let output =
+        common::output(std::process::Command::new(env!("CARGO_BIN_EXE_imedge")).args(args));
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     (output.status.success(), text)

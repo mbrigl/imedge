@@ -59,12 +59,12 @@ const IF_DESCR: &str = "1.3.6.1.2.1.2.2.1.2.7";
 
 /// Whether `snmptrap` runs here; in CI it must.
 fn available() -> bool {
-    let found = Command::new(SENDER)
-        .arg("-V")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok();
+    let found = common::runs(
+        Command::new(SENDER)
+            .arg("-V")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     if !found {
         assert!(
             std::env::var_os("CI").is_none(),
@@ -131,11 +131,7 @@ fn send(dir: &Path, to: &str, community: &str, inform: bool, text: &str) -> Outp
     if inform {
         command.arg("-Ci");
     }
-    command
-        .arg(to)
-        .args(["", LINK_DOWN, IF_DESCR, "s", text])
-        .output()
-        .unwrap()
+    common::output(command.arg(to).args(["", LINK_DOWN, IF_DESCR, "s", text]))
 }
 
 fn sent(output: &Output, what: &str) {
@@ -212,9 +208,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 
 /// Stops the node `child` by SIGTERM and returns its log, which must name no community.
 fn stop_node(dir: &Path, child: &mut Running) -> String {
-    let _ = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status();
+    let _ = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
     let stopped = child.wait().unwrap();
     let logged = std::fs::read_to_string(dir.join("node.log")).unwrap();
     assert!(stopped.success(), "{stopped}: {logged}");

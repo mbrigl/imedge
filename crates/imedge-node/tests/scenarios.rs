@@ -68,10 +68,7 @@ fn an_edge_node_reports_a_target_that_starts_answering() {
         }
     }
 
-    let kill = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status()
-        .unwrap();
+    let kill = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()])).status;
     assert!(kill.success());
     assert!(child.wait().unwrap().success());
     // Besides the line of the start, and the warning that the node names no allowed networks

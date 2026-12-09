@@ -5,6 +5,8 @@
 //! files hold the token.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::io::Write as _;
 use std::os::unix::fs::MetadataExt as _;
 #[cfg(feature = "php-hub")]
@@ -195,16 +197,16 @@ fn token(ca: &CertificateAuthority) -> String {
 /// Runs `imedge enroll` with `args`, the token `token` on its standard input, and returns
 /// whether it succeeded and what it printed.
 fn enroll(config: &Path, args: &[&str], token: &str) -> (bool, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("enroll")
-        .args(args)
-        .arg("--config")
-        .arg(config)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = common::spawn(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("enroll")
+            .args(args)
+            .arg("--config")
+            .arg(config)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     writeln!(child.stdin.take().unwrap(), "{token}").unwrap();
     let output = child.wait_with_output().unwrap();
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();

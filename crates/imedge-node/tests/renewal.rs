@@ -228,14 +228,15 @@ fn temp_dir(name: &str) -> PathBuf {
 fn configure(dir: &Path, ca: &TestCa, address: &str, node: Uuid, issued: &Issued) -> PathBuf {
     let config = dir.join("node.toml");
     let (group, _) = common::own_group(dir);
-    let init = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args([
-            "init", "--name", "edge-01", "--role", "edge", "--group", &group,
-        ])
-        .arg("--output")
-        .arg(&config)
-        .status()
-        .unwrap();
+    let init = common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .args([
+                "init", "--name", "edge-01", "--role", "edge", "--group", &group,
+            ])
+            .arg("--output")
+            .arg(&config),
+    )
+    .status;
     assert!(init.success());
     let text = std::fs::read_to_string(&config).unwrap();
     let initialised = Config::load(&config).unwrap().node.uuid;
@@ -284,9 +285,7 @@ fn start(dir: &Path, config: &Path) -> Running {
 }
 
 fn stop(mut child: Running) {
-    let _ = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status();
+    let _ = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
     let _ = child.wait();
 }
 
