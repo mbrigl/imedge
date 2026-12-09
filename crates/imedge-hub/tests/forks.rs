@@ -1,7 +1,7 @@
-//! The check that the tests of the hub start their processes through the guard of
-//! `common/mod.rs` (docs/CONVENTIONS.md, *A test process forks while it holds nothing a child
-//! keeps*): it reads every Rust source under `tests/` and fails on a process start outside the
-//! guard, naming its file and line.
+//! The check that the tests of the hub and of the edge node start their processes through the
+//! guard of their `common/mod.rs` (docs/CONVENTIONS.md, *A test process forks while it holds
+//! nothing a child keeps*): it reads every Rust source under the `tests/` of both crates and fails
+//! on a process start outside the guard, naming its file and line.
 //!
 //! A process start is a call `.spawn()`, `.status()`, or `.output()`, without arguments, on a
 //! `Command`. The check takes a receiver for a `Command` where its chain of calls begins at a
@@ -13,11 +13,17 @@
 //! What escapes it: a `Command` reached through a name bound in another file or by another type,
 //! such as a renamed import or a value a function returns, and a process that the code of another
 //! crate forks, such as the MariaDB server of `imedge_adapter_php_mysql::testing`.
+//!
+//! The one check holds both crates, since their guards have one shape; a test of the hub reads the
+//! edge's tests as `crates/imedge-domain/tests/profiles.rs` reads the profiles of the workspace.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::{Path, PathBuf};
 
-/// The file of the guard, relative to `tests/`, and its functions that start a process.
+/// The directories of the tests the check holds, relative to the workspace.
+const TREES: [&str; 2] = ["crates/imedge-hub/tests", "crates/imedge-node/tests"];
+
+/// The file of the guard, relative to each `tests/`, and its functions that start a process.
 const GUARD: (&str, [&str; 2]) = ("common/mod.rs", ["spawn", "runs"]);
 
 /// The methods of `Command` that start a process.
@@ -153,25 +159,28 @@ fn the_check_finds_the_process_starts_of_its_cases() {
 }
 
 #[test]
-fn the_tests_of_the_hub_start_their_processes_through_the_guard() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut files = Vec::new();
-    sources(&tests, &mut files);
-    assert!(
-        files.iter().any(|f| f.ends_with(GUARD.0)),
-        "the guard {} is among the sources",
-        GUARD.0
-    );
+fn the_tests_of_the_hub_and_the_edge_start_their_processes_through_their_guards() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut found = Vec::new();
-    for file in files {
-        let relative = file
-            .strip_prefix(&tests)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let source = std::fs::read_to_string(&file).unwrap();
-        for line in starts(&relative, &source) {
-            found.push(format!("tests/{relative}:{line}"));
+    for tree in TREES {
+        let tests = workspace.join(tree);
+        let mut files = Vec::new();
+        sources(&tests, &mut files);
+        assert!(
+            files.iter().any(|f| f.ends_with(GUARD.0)),
+            "the guard {tree}/{} is among the sources",
+            GUARD.0
+        );
+        for file in files {
+            let relative = file
+                .strip_prefix(&tests)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let source = std::fs::read_to_string(&file).unwrap();
+            for line in starts(&relative, &source) {
+                found.push(format!("{tree}/{relative}:{line}"));
+            }
         }
     }
     assert!(
