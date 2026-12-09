@@ -49,6 +49,12 @@ on:
 permissions:
   contents: read
 
+# Every run step runs as bash -eo pipefail, so that a command failing inside a pipe fails it
+# (scripts/check-workflow-shell.sh).
+defaults:
+  run:
+    shell: bash
+
 # Cancel a pull request's superseded runs: a new push makes the previous run's verdict irrelevant,
 # while a queued run keeps a required check pending. Runs on 'main' are never cancelled — every
 # commit there keeps a result of its own, and the event name keeps a scheduled run out of the group
@@ -104,6 +110,10 @@ jobs:
         run: bash scripts/test-check-width.sh
       - name: Check that the comments of the code and the workflows end by column 100
         run: bash scripts/check-width.sh
+      - name: Self-test the check of the shell of the workflows' steps
+        run: bash scripts/test-check-workflow-shell.sh
+      - name: Check that every step of the workflows runs with pipefail
+        run: bash scripts/check-workflow-shell.sh
 
   traceability:
     runs-on: ubuntu-latest
