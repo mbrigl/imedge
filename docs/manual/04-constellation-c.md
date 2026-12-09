@@ -194,7 +194,7 @@ by hand ([README, *Enrolling a node*](../../README.md#enrolling-a-node-at-the-ru
 
    Name the node with `--node` wherever its UUID is known. A token without it enrolls any UUID the
    hub does not know yet, which before the import of a PHP hub includes those of the PHP mesh
-   ([backlog](../backlog/generic-enrollment-token-enrolls-a-php-node-uuid.md)).
+   ([ticket](../plan/takeover-hardening/05-a-generic-token-enrolls-no-node-of-the-php-mesh.md)).
 3. On the edge host, as root, feed the token's last line on standard input, so that it stays out
    of the shell's history and the process list:
 

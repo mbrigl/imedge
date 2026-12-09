@@ -322,9 +322,9 @@ or a certificate by hand
 hub, which must listen with `[hub-link] listen`, the operator issues a token for the node's tenant
 (its UUID or `default`) and roles, bound to the node's UUID where the hub knows the node already
 and for every edge node of the PHP mesh, which the hub may not know yet
-([backlog](docs/backlog/generic-enrollment-token-enrolls-a-php-node-uuid.md)). The token carries
-the fingerprint of the hub's CA and the hub's node UUID. It is shown once and expires after 24
-hours unless `--expires` names another lifetime, such as `12h`, 7 days at most:
+([ticket](docs/plan/takeover-hardening/05-a-generic-token-enrolls-no-node-of-the-php-mesh.md)).
+The token carries the fingerprint of the hub's CA and the hub's node UUID. It is shown once and
+expires after 24 hours unless `--expires` names another lifetime, such as `12h`, 7 days at most:
 
 ```console
 $ imedge-hub enrollment issue --tenant default --roles peer,control --node <node UUID>
