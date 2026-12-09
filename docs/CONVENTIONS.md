@@ -104,9 +104,10 @@ skimmed. The design revision drops what prevented nothing
   starts its processes through a guard its crate's tests share, where the crate has one, as
   `crates/imedge-hub/tests/common/mod.rs` holds it while the central inventory is open. A crate
   without one holds no lock or file a child would keep across a fork. No test runs a file it wrote
-  in its own process. The
-  build job failed once with ETXTBSY on a script a test wrote and ran (4ba2334f), and once on
-  "another hub holds the database" from a child that kept the inventory's lock (018c717f).
+  in its own process. `crates/imedge-hub/tests/forks.rs` fails on a process that a test of the hub
+  starts outside the guard. The build job failed once with ETXTBSY on a script a test wrote and
+  ran (4ba2334f), and once on "another hub holds the database" from a child that kept the
+  inventory's lock (018c717f).
 - **A figure is measured** — a size, a cost, or a time that a comment, a document, or a commit
   message claims for the code is measured on that code, and the hand-off names the measurement, so
   that no reader trusts an estimate as a bound. A named bound, such as 64 MiB a frame, is a decision
