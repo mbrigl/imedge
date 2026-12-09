@@ -37,8 +37,9 @@ Once this is done:
   metric store out and reports them, as the maintainer chose on 2026-12-09;
 - a test runs the import command on a database that a Rust hub in MySQL mode wrote, and the hub in
   SQLite mode starts on the result with the same inventory;
-- the hub's command refuses to issue a token without a node UUID in SQLite mode before the switch,
-  as the maintainer chose on 2026-12-09, by a `proposed` ADR the maintainer accepts first;
+- the hub's command refuses to issue a token without a node UUID before the switch, in SQLite mode
+  and in MySQL mode, as the maintainer chose on 2026-12-09 and widened on 2026-12-10, by a
+  `proposed` ADR the maintainer accepts first;
 - an edge node refuses to start on a key file that its group or others may access, naming the file;
 - an answer of `snmp.scenario` past the bound of an answer is a JSON-RPC error that names the
   bound and the scenario, which a contract case records as a deviation, as the maintainer chose on
@@ -68,8 +69,9 @@ Once this is done:
   the Rust hub registered there.
 - The enrollment refuses a token without a node UUID for a UUID the hub's inventory holds. In
   SQLite mode before the import, and for every node the PHP hub registers after it, the inventory
-  lacks the PHP mesh's nodes. The enrollment tests pin the refusals of a known node; they must
-  stay.
+  lacks the PHP mesh's nodes. So does a copy of the PHP hub's database in MySQL mode, for every
+  node the PHP hub registers after the copy. The enrollment tests pin the refusals of a known node;
+  they must stay.
 - The hub refuses its REST key and the key of its credentials when they are open, naming the file;
   its own node key for the hub link lies in its state directory under the same guard. The edge node
   checks no mode of its key for the peer links or the hub link. Every writer of those keys in the
@@ -127,9 +129,11 @@ failing without a cause in the code.
 - The test of the import of a Rust hub's database writes that database through the hub in MySQL
   mode itself, not through a fixture: its own record, a node registered over the hub link, and the
   positions of the change streams.
-- The hub's command refuses a token without a node UUID in SQLite mode before the switch. The rule
-  changes clause 3 of SEC-enrollment-tokens-by-hub-command, so a `proposed` ADR that supersedes it
-  comes first, and the maintainer accepts it before any code changes.
+- The hub's command refuses a token without a node UUID while its configuration lacks the mark of
+  the switch, in SQLite mode and in MySQL mode. The switch in either mode and the import that ends
+  the MySQL mode write the mark; the configuration the switch keeps for a rollback lacks it. The
+  rule changes clause 3 of SEC-enrollment-tokens-by-hub-command, so a `proposed` ADR that
+  supersedes it comes first, and the maintainer accepts it before any code changes.
 - The edge node checks the mode of each key before it reads it, as the hub checks its own: a key
   that its group or others may access is refused, naming the file and its mode. The hub's REST key
   keeps its own rule, which lets a group read a key that root owns.
@@ -179,8 +183,8 @@ The ADRs in force that bind this work, beside the `NUC-` ones and those that app
   the keys of the edge node (ticket 02);
 - DAT-central-store-own-schema and DAT-mysql-mode-ends-with-rest for the import (tickets 03 and
   04);
-- SEC-enrollment-tokens-by-hub-command and SEC-hub-ca-one-online-key for the enrollment
-  (ticket 05);
+- SEC-enrollment-tokens-by-hub-command, SEC-hub-ca-one-online-key, and DAT-mysql-mode-ends-with-rest
+  for the enrollment and the mark of the switch (ticket 05);
 - API-icinga-via-compat-adapter and API-hub-calls-edge-nodes for the answer of `snmp.scenario`
   (ticket 06);
 - OPS-crates-chosen-per-port and SEC-no-system-libraries where a test needs a dev-dependency
@@ -191,5 +195,6 @@ The ADRs in force that bind this work, beside the `NUC-` ones and those that app
 Tickets 01 to 04 and 06 to 09 need no new ADR: each makes the code do what an ADR in force, the
 specification, or the maintainer's choice of 2026-12-09 already says. Ticket 06 records its
 deviation in a contract case, as the maintainer chose. Ticket 05 needs a `proposed` ADR that
-supersedes SEC-enrollment-tokens-by-hub-command, which its session drafts first and the
+supersedes SEC-enrollment-tokens-by-hub-command,
+[SEC-tokens-name-node-until-switch](../../adr/SEC-tokens-name-node-until-switch.md), which the
 maintainer accepts before any code changes.
