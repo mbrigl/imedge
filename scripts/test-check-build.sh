@@ -41,10 +41,15 @@
 # hub alone build every test. Their cargo compiles nothing, but for one case: the stale test of
 # ticket 14 of the hub, put back, fails the step in the edge's build without its feature php-hub.
 #
+# The cases of scripts/fixtures/check-build-log.txt hold that a failing step keeps its whole output
+# in a log under .scratch/ that the last line names, that a run that passes leaves none, and that
+# the step Tests names every failing test: their cargo compiles and runs the tests of one crate of
+# the copy alone, in place of the workspace's.
+#
 # Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
 # Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
 # Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-mysql-mode-ends-with-rest
-# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
+# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt scripts/fixtures/check-build-log.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -567,6 +572,99 @@ while IFS= read -r line; do
   fi
   failed=$((failed + 1))
   echo "FAIL: $name (expected exit 1 at '$label' with '$field'; got $rc)" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
+done < "$TABLE"
+
+# The cases of scripts/fixtures/check-build-log.txt hold the log of a failing step and the step
+# Tests, which names every failing test. Their cargo fails the commands FAKE_FAIL names, hands the
+# cargo test of the step Tests to cargo for the crate checkbuild-fail alone, and passes the rest as
+# the cargo of the static release cases does.
+mkdir -p "$work/log-bin"
+cat > "$work/log-bin/cargo" << FAKE
+#!/usr/bin/env bash
+if [[ " \${FAKE_FAIL:-} " == *" \$1 "* ]]; then
+  echo "the self-test fails cargo \$1" >&2
+  exit 1
+fi
+if [[ "\$1" == test && " \$* " == *" --workspace "* ]]; then
+  args=()
+  for arg in "\$@"; do
+    if [[ "\$arg" == --workspace ]]; then args+=(-p checkbuild-fail); else args+=("\$arg"); fi
+  done
+  exec "$real_cargo" "\${args[@]}"
+fi
+exec "$work/static-bin/cargo" "\$@"
+FAKE
+chmod +x "$work/log-bin/cargo"
+logs="$(workspace log)"
+(cd "$logs" && cargo fetch --locked --quiet)
+mkdir -p "$logs/crates/checkbuild-fail/src"
+printf '%s\n' '[package]' 'name = "checkbuild-fail"' 'version = "1.0.0"' 'edition = "2024"' \
+  'license = "MIT"' 'publish = false' > "$logs/crates/checkbuild-fail/Cargo.toml"
+echo "//! A crate of the self-test." > "$logs/crates/checkbuild-fail/src/lib.rs"
+(cd "$logs" && cargo update --workspace --offline --quiet)
+failure_log="$logs/.scratch/check-build-failure.log"
+
+TABLE="$ROOT/scripts/fixtures/check-build-log.txt"
+while IFS= read -r line; do
+  [[ -n "$line" && "$line" != '#'* ]] || continue
+  IFS=$'\x1f' read -r stop field name change <<< "${line// | /$'\x1f'}"
+  [[ "$change" != *$'\x1f'* ]] \
+    || { echo "fixture table: '$name' has more than four fields" >&2; exit 2; }
+  case "$stop" in
+    tests) label="Tests" want=1 ;;
+    clippy) label="Lints (clippy)" want=1 ;;
+    pass) label="" want=0 ;;
+    *) echo "fixture table: '$name' stops at no step '$stop'" >&2; exit 2 ;;
+  esac
+  rm -rf "$logs/crates/checkbuild-fail/tests"
+  fail="" binaries=()
+  if [[ "$change" != - ]]; then
+    while IFS=' ' read -r kind what rest; do
+      [[ -n "$what" && -z "$rest" ]] \
+        || { echo "fixture table: no step '$kind $what $rest'" >&2; exit 2; }
+      case "$kind" in
+        test)
+          mkdir -p "$logs/crates/checkbuild-fail/tests"
+          printf '//! A test of the self-test.\n\n#[test]\nfn fails_in_%s() {\n    panic!();\n}\n' \
+            "$what" > "$logs/crates/checkbuild-fail/tests/$what.rs"
+          binaries+=("$what") ;;
+        fail) fail+=" $what" ;;
+        *) echo "fixture table: no step '$kind' in '$name'" >&2; exit 2 ;;
+      esac
+    done <<< "${change//; /$'\n'}"
+  fi
+  before="$(cat "$failure_log" 2> /dev/null)"
+  out="$(PATH="$work/log-bin:$path" FAKE_FAIL="$fail" bash "$CHECK" --root "$logs" 2>&1)"; rc=$?
+  # what is wrong with the run, or nothing where the case holds
+  wrong=""
+  ((rc == want)) || wrong="exit $rc"
+  table_holds "$out" "$field" || wrong+=" no '$field'"
+  if ((want == 0)); then
+    [[ "$(cat "$failure_log" 2> /dev/null)" == "$before" ]] || wrong+=" a changed log"
+    for file in "$logs"/.scratch/check-build*; do
+      [[ ! -e "$file" || "$file" == "$failure_log" ]] || wrong+=" a file ${file##*/}"
+    done
+  else
+    [[ "${out##*$'\n'}" == "check-build: $label failed"*"$failure_log [build/step:failed]" ]] \
+      || wrong+=" a last line that names no log"
+    step_out="$(sed -n "/^==> ${label//[()]/.}\$/,/^check-build: \"${label//[()]/.}\" took /p" \
+      <<< "$out" | sed '$d')"
+    [[ -n "$step_out" && "$(cat "$failure_log" 2> /dev/null)" == "$step_out" ]] \
+      || wrong+=" a log that is not the step's output"
+    for binary in "${binaries[@]}"; do
+      grep -qx "test fails_in_$binary ... FAILED" "$failure_log" 2> /dev/null \
+        || wrong+=" no failing test fails_in_$binary"
+    done
+    [[ -z "$fail" ]] || grep -qF "the self-test fails cargo" "$failure_log" 2> /dev/null \
+      || wrong+=" no stderr in the log"
+  fi
+  if [[ -z "$wrong" ]]; then
+    passed=$((passed + 1))
+    continue
+  fi
+  failed=$((failed + 1))
+  echo "FAIL: $name (expected exit $want with '$field'; got$wrong)" >&2
   while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
 done < "$TABLE"
 

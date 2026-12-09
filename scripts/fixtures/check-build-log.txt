@@ -1,0 +1,31 @@
+# Cases of what a run of scripts/check-build.sh leaves behind when a step fails, and of the step
+# Tests that names every failing test, read by scripts/test-check-build.sh.
+#
+# One case per line, four fields separated by ' | ':
+#
+#   <the step the run stops at> | <what the output holds> | <name> | <change>
+#
+# The step is 'tests' for the step Tests, 'clippy' for the step Lints (clippy), or 'pass' for a
+# run in which every step passes. The self-test's cargo passes every step without compiling, but
+# for the step Tests: it hands that cargo test to cargo, for the crate checkbuild-fail of the copy
+# in place of the workspace, with every other argument the script gives. A run that stops at a
+# step exits 1, its last line ends in the key build/step:failed and names the log
+# .scratch/check-build-failure.log of the copy, and that log holds the step's whole output: every
+# line from the line '==> <label>' up to the line of its seconds. A run that passes exits 0, leaves
+# no file of the script under .scratch/ but that log, and leaves that log as it found it. The second
+# field is '<key>', then ' @ <subject>' for each datum the line names, read as by table_holds of
+# scripts/lib/selftest.sh; a field that starts with '!' holds where no such line holds.
+#
+# A line that starts with '#' is a comment, not a case. The cases run in order on one copy of the
+# workspace, so a case sees the log the cases before it left. The change is '-', or a list of
+# steps separated by '; ', applied to the copy for the case's run alone, each one of:
+#
+#   test <binary>  the crate checkbuild-fail holds the test binary tests/<binary>.rs, whose one
+#                  test fails_in_<binary> fails; the log holds that test, named as failed
+#   fail <command> the self-test's cargo fails the cargo command, such as clippy, with a line on
+#                  stderr that the log holds
+#
+pass | !build/step:failed | a run in which every step passes leaves no log of a failure | -
+tests | build/step:failed @ .scratch/check-build-failure.log | two test binaries that each fail name both failing tests, kept in the log | test first; test second
+clippy | build/step:failed @ .scratch/check-build-failure.log | a step that fails keeps what it writes on stderr in the log | fail clippy
+pass | !build/step:failed | a run that passes after a failed one keeps the log of that failure | -
