@@ -164,7 +164,7 @@ pub const ROUTING_TIMEOUT: Duration = Duration::from_secs(30);
 /// PHP hub's own messages take a few kilobytes and its targets about 250 bytes each. An answer of
 /// `snmp.scenario` alone has no byte bound: a table scenario walks each column up to 10,000 rows,
 /// so such an answer may pass this bound and end the link it would cross
-/// (`docs/backlog/scenario-answers-without-a-byte-bound.md`).
+/// (ticket 06 of `docs/plan/takeover-hardening/`).
 pub const FRAME_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// The most bytes of the node's own messages a link holds that wait to be sent to its peer. One
