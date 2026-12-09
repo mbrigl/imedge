@@ -1,0 +1,59 @@
+# The PHP IMEdge node of im-edge/node with its snmp, metrics, and inventory features, at the
+# commits bench/php-node.json pins. One image serves both roles of the lab: the hub and the edge
+# node (lab/imedge/entrypoint.sh, IMEDGE_ROLE). See lab/README.md.
+#
+# Mirrors im-edge/node@65f829b: the readiness line of Redis 6 the node waits for
+# Mirrors im-edge/metrics-feature@46e7280: the rrdtool paths of the metrics feature's package
+
+FROM docker.io/library/debian:trixie-slim
+
+# PHP with the extensions the node and its features require, as bench/setup.sh installs them;
+# Redis and rrdtool, which the metrics feature runs; git and Composer for the checkout; the
+# MariaDB client for the central schema; and the build tools for the PECL extension ev, which
+# Debian does not package and without which the node's discovery crashes (bench/setup.sh).
+RUN apt-get update -q \
+  && apt-get install -y -q --no-install-recommends \
+    ca-certificates git unzip composer jq mariadb-client \
+    php-cli php-curl php-gmp php-mbstring php-mysql php-redis php-xml php-zip \
+    redis-server rrdtool rrdcached \
+    php-dev php-pear make gcc \
+  && { yes '' || true; } | pecl install ev \
+  && php_version="$(php -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;')" \
+  && echo "extension=ev.so" > "/etc/php/$php_version/mods-available/ev.ini" \
+  && phpenmod -s cli ev \
+  && apt-get purge -y -q php-dev php-pear make gcc \
+  && apt-get autoremove -y -q \
+  && rm -rf /var/lib/apt/lists/* /tmp/pear
+
+# The metrics feature runs /opt/rrdtool/bin/rrdcached and rrdtool, the paths of its RPM; the node
+# waits for the readiness line of Redis 6, which the shim adds to the output of Redis 8.
+COPY --from=bench redis-server-shim /usr/local/lib/imedge/redis-server-shim
+RUN install -d /opt/rrdtool/bin \
+  && ln -s /usr/bin/rrdcached /opt/rrdtool/bin/rrdcached \
+  && ln -s /usr/bin/rrdtool /opt/rrdtool/bin/rrdtool \
+  && dpkg-divert --local --rename --divert /usr/bin/redis-server.distrib --add /usr/bin/redis-server \
+  && install -m 0755 /usr/local/lib/imedge/redis-server-shim /usr/bin/redis-server
+
+# The checkout at the pinned commits, with the Composer dependencies of each lock file.
+COPY --from=bench php-node.json /usr/local/lib/imedge/php-node.json
+RUN set -e; \
+  pins=/usr/local/lib/imedge/php-node.json; \
+  for name in $(jq -r '.repositories | keys[]' "$pins"); do \
+    commit="$(jq -r --arg n "$name" '.repositories[$n]' "$pins")"; \
+    url="$(jq -r --arg n "$name" '.url | sub("{name}"; $n)' "$pins")"; \
+    git clone -q "$url" "/opt/imedge/$name"; \
+    git -C "/opt/imedge/$name" checkout -q "$commit"; \
+    composer install --no-dev --no-interaction --no-scripts --no-plugins -q \
+      --working-dir="/opt/imedge/$name"; \
+    rm -rf "/opt/imedge/$name/.git"; \
+  done
+
+# The group imedge (GID 5660) shares the control socket with Icinga Web 2 (lab/icingaweb2).
+RUN groupadd -g 5660 imedge \
+  && useradd -r -u 5660 -g imedge -d /var/lib/imedge -s /usr/sbin/nologin imedge \
+  && install -d -o imedge -g imedge /var/lib/imedge
+
+COPY rpc.php entrypoint.sh /usr/local/lib/imedge/
+ENV HOME=/var/lib/imedge IMEDGE_PHP=/opt/imedge
+VOLUME ["/var/lib/imedge"]
+ENTRYPOINT ["/usr/local/lib/imedge/entrypoint.sh"]

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::streams::{Capped, EDGE, Edge, last, replayed, until};
-use common::{HUB, Hub, on_mysql};
+use common::{HUB, Hub, on_mysql, output, runs, spawn};
 use imedge_adapter_php_mysql::testing::{
     CredentialRow, LIFECYCLES, MariaDb, TargetRow, classification, node,
 };
@@ -453,7 +453,7 @@ fn icinga_file(store: Uuid, host: Uuid, name: &str) -> MetricFile {
 fn rrd(path: &Path, values: &[f64]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let run = |args: &[String]| {
-        let output = Command::new("rrdtool").args(args).output().unwrap();
+        let output = output(Command::new("rrdtool").args(args));
         assert!(output.status.success(), "{args:?}: {output:?}");
     };
     run(&[
@@ -523,7 +523,7 @@ fn insert(row: &Row) -> String {
 // Verifies: G-4
 #[test]
 fn each_planted_difference_of_the_rrd_series_is_reported_by_target_table_and_column() {
-    if Command::new("rrdtool").arg("--version").output().is_err() {
+    if !runs(Command::new("rrdtool").arg("--version")) {
         assert!(std::env::var_os("CI").is_none(), "CI must have rrdtool");
         eprintln!("rrdtool is not installed: this test compares nothing");
         return;
@@ -665,22 +665,22 @@ impl Cached {
         std::fs::create_dir_all(base.join("data")).unwrap();
         std::fs::create_dir_all(base.join("journal")).unwrap();
         let socket = base.join("rrdcached.sock");
-        let child = Command::new("rrdcached")
-            .arg("-g")
-            .arg("-B")
-            .arg("-b")
-            .arg(base.join("data"))
-            .arg("-j")
-            .arg(base.join("journal"))
-            .arg("-p")
-            .arg(base.join("rrdcached.pid"))
-            .arg("-l")
-            .arg(format!("unix:{}", socket.display()))
-            .args(["-w", "3600", "-z", "1", "-f", "7200"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let child = spawn(
+            Command::new("rrdcached")
+                .arg("-g")
+                .arg("-B")
+                .arg("-b")
+                .arg(base.join("data"))
+                .arg("-j")
+                .arg(base.join("journal"))
+                .arg("-p")
+                .arg(base.join("rrdcached.pid"))
+                .arg("-l")
+                .arg(format!("unix:{}", socket.display()))
+                .args(["-w", "3600", "-z", "1", "-f", "7200"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null()),
+        );
         let cached = Cached(child);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while std::os::unix::net::UnixStream::connect(&socket).is_err() {
@@ -707,12 +707,12 @@ fn cached_updates(store: &Path, path: &Path, first: u64, values: &[f64]) {
     let cached = format!("unix:{}", store.join("rrdcached/rrdcached.sock").display());
     for (i, value) in values.iter().enumerate() {
         let at = T0 + 60 * (first + i as u64);
-        let output = Command::new("rrdtool")
-            .args(["update", "--daemon", &cached])
-            .arg(path)
-            .arg(format!("{at}:{value}"))
-            .output()
-            .unwrap();
+        let output = output(
+            Command::new("rrdtool")
+                .args(["update", "--daemon", &cached])
+                .arg(path)
+                .arg(format!("{at}:{value}")),
+        );
         assert!(output.status.success(), "{output:?}");
     }
 }
@@ -729,11 +729,7 @@ fn differences_where<'a>(report: &'a Value, field: &str, value: &str) -> Vec<&'a
 
 /// The last update of the RRD file `path` on disk.
 fn last_on_disk(path: &Path) -> u64 {
-    let output = Command::new("rrdtool")
-        .arg("last")
-        .arg(path)
-        .output()
-        .unwrap();
+    let output = output(Command::new("rrdtool").arg("last").arg(path));
     String::from_utf8_lossy(&output.stdout)
         .trim()
         .parse()
@@ -787,8 +783,7 @@ fn php_files_in_cache(db: &MariaDb, store: &Path, values: &[f64]) -> (PathBuf, C
 // Verifies: G-4
 #[test]
 fn the_series_are_compared_up_to_the_settle_window_and_a_file_that_stopped_is_a_difference() {
-    if Command::new("rrdcached").arg("-h").output().is_err()
-        || Command::new("rrdtool").arg("--version").output().is_err()
+    if !runs(Command::new("rrdcached").arg("-h")) || !runs(Command::new("rrdtool").arg("--version"))
     {
         assert!(std::env::var_os("CI").is_none(), "CI must have rrdtool");
         eprintln!("rrdcached or rrdtool is not installed: this test compares nothing");

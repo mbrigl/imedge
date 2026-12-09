@@ -294,8 +294,17 @@ fn the_contract_suite_passes_on_the_hubs_local_socket() {
     let socket = beside.socket.clone();
     let methods: Vec<String> = METHODS.iter().map(|m| (*m).to_owned()).collect();
     // The first entry the hub shows of the edge node's change stream, at which the case of a
-    // position reads that entry alone.
-    let shown = ask(&socket, "node.getDbStream", json!([]), Some(EDGE));
+    // position reads that entry alone. The edge node answers before its stream has an entry, so
+    // the test asks until one shows, for at most 30 seconds.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let shown = loop {
+        let shown = ask(&socket, "node.getDbStream", json!([]), Some(EDGE));
+        let filled = shown["result"].as_object().is_some_and(|e| !e.is_empty());
+        if filled || Instant::now() >= deadline {
+            break shown;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
     let first = shown["result"].as_object().and_then(|entries| {
         entries.keys().min_by_key(|key| {
             let (ms, seq) = key.split_once('-').unwrap_or((key, "0"));

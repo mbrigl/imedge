@@ -90,6 +90,8 @@ packaging/            # the installation (install.sh) and the files it puts in p
                       # systemd unit, the tmpfiles entry, and the rollback script
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it
+lab/                  # a compose lab of the PHP hub, a PHP edge node, and Icinga Web 2, run on
+                      # the host with Podman or Docker (lab/README.md)
 tools/walks/          # the capture and anonymisation of SNMP walks of devices (walks.py), its
                       # checklist, and a lab of snmpd and FRR in the Dev Container (lab.sh)
 schema/php-hub/       # the description of the PHP hub's central schema (check-php-hub-schema.sh)

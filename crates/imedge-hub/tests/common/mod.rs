@@ -87,6 +87,13 @@ impl Drop for Running {
     }
 }
 
+/// Whether `command` runs, started while no central inventory of the test process is open: the
+/// probe of a tool a test needs.
+pub fn runs(command: &mut Command) -> bool {
+    let _forks = forks();
+    command.output().is_ok()
+}
+
 /// Runs `command` to its end, started as [`spawn`] starts it, and returns what it printed.
 pub fn output(command: &mut Command) -> Output {
     spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
@@ -406,15 +413,32 @@ impl Hub {
     /// The central inventory of the hub, opened while no hub runs, on a thread of its own, since
     /// the store blocks on a runtime of its own. It is open only while [`FORKS`] is held, so that
     /// no process the other tests start keeps its lock past the drop.
+    ///
+    /// A process that a library of another crate starts, such as the MariaDB server of
+    /// `imedge_adapter_php_mysql::testing`, forks outside [`FORKS`], and its child holds the lock
+    /// of a store dropped just before until it runs its program. The open tries again for five
+    /// seconds while the lock is held, far longer than that window, and fails after them.
     pub fn inventory<T: Send + 'static>(
         &self,
         f: impl FnOnce(&SqliteInventory) -> T + Send + 'static,
     ) -> T {
         let state = self.dir.join("state");
         let _forks = forks();
-        std::thread::spawn(move || f(&SqliteInventory::open(&state).unwrap()))
-            .join()
-            .unwrap()
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let inventory = loop {
+                match SqliteInventory::open(&state) {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "{e}");
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    opened => break opened.unwrap(),
+                }
+            };
+            f(&inventory)
+        })
+        .join()
+        .unwrap()
     }
 
     /// Runs the hub's command with `args` and its configuration, and returns whether it
