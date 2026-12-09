@@ -289,7 +289,7 @@ fn a_hub_in_sqlite_mode_on_the_import_fed_the_same_stream_differs_in_nothing() {
     );
     // Finding 1 of the third review: the import places this file of the PHP hub's own store
     // under the edge node by its subject, a target of the node, and the right --php-store still
-    // passes (docs/backlog/import-places-php-icinga-files-under-an-edge-node.md).
+    // passes (ticket 03 of docs/plan/takeover-hardening/).
     db.sql(Some("php"), &file_rows(&target_host_file()));
     db.sql(Some("php"), &unplaced_interface());
     let php_child = php.start();
