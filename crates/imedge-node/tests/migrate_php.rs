@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use imedge_adapter_pki::testing::{Holder, TestCa};
-use imedge_adapter_rrd::Layout;
+use imedge_adapter_rrd::{Entry, Layout};
 use imedge_adapter_store::RedbStateStore;
 use imedge_app::clock::now_ms;
 use imedge_app::ports::StateStore;
@@ -209,15 +209,17 @@ fn php_node(name: &str, last: StreamPosition) -> PhpNode {
                 "-b",
                 "1795287600",
                 "DS:ifInOctets:DERIVE:8640:0:U",
-                "DS:ifOutOctets:DERIVE:8640:0:U",
+                "DS:ifHCOutBroadcastPkt:DERIVE:8640:0:U",
                 "RRA:AVERAGE:0.5:1:7200",
             ]),
     )
     .status;
     assert!(created.success());
+    // The label ifHCOutBroadcastPkts is longer than a data source's name may be, so the PHP node
+    // names its data source otherwise and maps the label to that name.
     let instance = format!(r#"["{TARGET}","if_traffic","2",[]]"#);
     let file = format!(
-        r#"{{"uuid":"{PHP_FILE}","filename":"{filename}","dsNames":["ifInOctets","ifOutOctets"],"dsMap":{{}}}}"#
+        r#"{{"uuid":"{PHP_FILE}","filename":"{filename}","dsNames":["ifInOctets","ifHCOutBroadcastPkt"],"dsMap":{{"ifHCOutBroadcastPkts":"ifHCOutBroadcastPkt"}}}}"#
     );
     dump(&store, &[&["HSET", "ci", &instance, &file]]);
     let node = PhpNode { dir, home, store };
@@ -674,6 +676,18 @@ fn a_php_edge_node_is_migrated_with_its_certificate_files_and_stream_position() 
     assert!(
         inventory.contains(PHP_FILE) && inventory.contains(TARGET),
         "{inventory}"
+    );
+    // The renamed data source keeps the values of its label.
+    let entry: Entry = serde_json::from_str(inventory.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        entry.data_sources,
+        [
+            ("ifInOctets".to_owned(), "ifInOctets".to_owned()),
+            (
+                "ifHCOutBroadcastPkt".to_owned(),
+                "ifHCOutBroadcastPkts".to_owned()
+            ),
+        ]
     );
 
     held_by_the_state_store(&config.node.state, last);
