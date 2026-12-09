@@ -101,7 +101,8 @@ pub const RESERVED_PASSED_ON: usize = 64;
 pub const PASSED_ON_QUEUED_AT_MOST: usize = 64 * 1024 * 1024;
 
 /// The most bytes of the messages the node passes on for its peers that a link may hold once a
-/// passed-on answer enters its queue: [`QUEUED_AT_MOST`], which holds the largest answer of the
+/// passed-on answer enters its queue, the share of passed-on answers of every link the node's
+/// composition builds by [`Mesh::new`]: [`QUEUED_AT_MOST`], which holds the largest answer of the
 /// change stream several times over, see [`FRAME_AT_MOST`]. Beyond, the answer is replaced by a
 /// refusal with [`PASSING_ON_BUSY`]; the link stays. The passed-on messages wait in a share of
 /// their own beside the node's own messages, so that neither a peer's requests nor its answers
@@ -549,6 +550,9 @@ struct Shared {
     passed_on: Arc<Semaphore>,
     /// The permits of passing on kept for the reserved peers, which they take first.
     reserved_passed_on: Arc<Semaphore>,
+    /// The share of passed-on answers of each link, [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`] unless a
+    /// test chose a smaller one.
+    answers_share: usize,
     links: Mutex<HashMap<Uuid, Arc<Link>>>,
     routes: Mutex<Vec<Route>>,
     /// The nodes the node links to itself besides its own hubs, which its [`Methods`] hold; no
@@ -692,8 +696,8 @@ pub struct Link {
     outgoing: mpsc::UnboundedSender<(Vec<u8>, bool)>,
     /// The bytes of the node's own messages that wait to be sent, at most [`QUEUED_AT_MOST`].
     own: Arc<AtomicUsize>,
-    /// The bytes of the messages passed on for other peers that wait to be sent, at most
-    /// [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
+    /// The bytes of the messages passed on for other peers that wait to be sent, at most the
+    /// mesh's share of passed-on answers, by default [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`].
     passed: Arc<AtomicUsize>,
     /// Told when a message would take the queue beyond its bound, which ends the link.
     overflowed: Notify,
@@ -917,7 +921,23 @@ enum Unqueued {
 }
 
 impl Mesh {
+    /// The node's mesh, whose links take [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`] as their share of
+    /// passed-on answers.
     pub fn new(settings: MeshSettings) -> Self {
+        Self::with_share(settings, PASSED_ON_ANSWERS_QUEUED_AT_MOST)
+    }
+
+    /// The node's mesh, whose links take `share` bytes as their share of passed-on answers, at
+    /// most [`PASSED_ON_ANSWERS_QUEUED_AT_MOST`]: a larger one is taken as that. Only the tests
+    /// choose a share, so that they hold the bound with small answers; the node's composition
+    /// builds its mesh by [`Mesh::new`]. The feature `testing` gates it, which only the
+    /// dev-dependencies turn on, so no production path can set a share.
+    #[cfg(feature = "testing")]
+    pub fn with_answers_share(settings: MeshSettings, share: usize) -> Self {
+        Self::with_share(settings, share)
+    }
+
+    fn with_share(settings: MeshSettings, share: usize) -> Self {
         Self {
             shared: Arc::new(Shared {
                 myself: settings.myself,
@@ -928,6 +948,7 @@ impl Mesh {
                 reserved_handlers: Arc::new(Semaphore::new(RESERVED_HANDLERS)),
                 passed_on: Arc::new(Semaphore::new(PASSED_ON_AT_MOST)),
                 reserved_passed_on: Arc::new(Semaphore::new(RESERVED_PASSED_ON)),
+                answers_share: share.min(PASSED_ON_ANSWERS_QUEUED_AT_MOST),
                 links: Mutex::new(HashMap::new()),
                 routes: Mutex::new(Vec::new()),
                 reserved: Mutex::new(HashSet::new()),
@@ -941,6 +962,12 @@ impl Mesh {
     /// The node's own UUID.
     pub fn myself(&self) -> Uuid {
         self.shared.myself
+    }
+
+    /// The most bytes of passed-on messages a link holds once a passed-on answer enters its
+    /// queue; beyond, the answer is replaced by a refusal with [`PASSING_ON_BUSY`].
+    pub fn answers_share(&self) -> usize {
+        self.shared.answers_share
     }
 
     /// Offers the methods of `namespace` to the peers that hold `role`, as [`Methods::offer`]
@@ -1524,7 +1551,7 @@ impl Mesh {
                 }));
             }
         };
-        let (link, target) = (link.clone(), target.to_owned());
+        let (link, target, share) = (link.clone(), target.to_owned(), self.answers_share());
         tokio::spawn(async move {
             let _permit = permit;
             let waited = next.wait(id, response).await;
@@ -1542,11 +1569,10 @@ impl Mesh {
             // end the link they go back on; one beyond it is replaced by a refusal.
             let frame = Message::Response(response).to_bytes();
             let size = frame.len();
-            let bound = Share::PassedOn(PASSED_ON_ANSWERS_QUEUED_AT_MOST);
-            if let Err(Unqueued::Full { before }) = link.queue(frame, bound) {
+            if let Err(Unqueued::Full { before }) = link.queue(frame, Share::PassedOn(share)) {
                 let message = format!(
                     "the answer of {target}: busy, {size} bytes would take the {before} bytes \
-                     passed on for {} beyond {PASSED_ON_ANSWERS_QUEUED_AT_MOST}",
+                     passed on for {} beyond {share}",
                     link.peer.node
                 );
                 link.send(&Message::Response(failed.fail(PASSING_ON_BUSY, &message)));

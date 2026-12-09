@@ -23,7 +23,12 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 tokio-util.workspace = true
 uuid.workspace = true
 
+[features]
+# Mesh::with_answers_share, a share of passed-on answers below the default, for the tests alone.
+testing = []
+
 [dev-dependencies]
+imedge-adapter-php-hub = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

@@ -1213,6 +1213,7 @@ name = "imedge-adapter-php-hub"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "imedge-adapter-php-hub",
  "imedge-app",
  "imedge-domain",
  "imedge-php-schema",
