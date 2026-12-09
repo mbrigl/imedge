@@ -95,7 +95,8 @@
 # and stand-ins for the package manager and systemd's programs.
 #
 # Usage:
-#     scripts/check-install.sh [--root <dir>] [--image <image>] [--in-container] [--release <dir>] [--dest <dir>]
+#     scripts/check-install.sh [--root <dir>] [--image <image>] [--in-container]
+#                              [--release <dir>] [--dest <dir>]
 #
 #   --release  the directory of the release binaries imedge, imedge-shadow-compare, and
 #              imedge-hub, the last built with the feature mysql

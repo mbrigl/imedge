@@ -6,8 +6,9 @@
 # whose tests do not decide its two functions, change it in a second commit, and run the sensor on
 # the range: it mutates the functions the range changed, those alone, and reports the survivors.
 # The cases of its own below hold a head other than HEAD, the list, the shards and the lists
-# they keep, a run stopped by a TERM, the removal of its worktree, and the exit codes of a wrong argument and of a missing
-# cargo-mutants. No case holds the effect of --timeout, which cargo-mutants applies.
+# they keep, a run stopped by a TERM, the removal of its worktree, and the exit codes of a wrong
+# argument and of a missing cargo-mutants. No case holds the effect of --timeout, which
+# cargo-mutants applies.
 #
 # The cases that run cargo-mutants need it and the Rust toolchain; where cargo-mutants is missing
 # they are skipped with a notice, as in the Dev Container, and the self-test job of

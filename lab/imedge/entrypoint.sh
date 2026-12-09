@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Mirrors im-edge/node@65f829b: the home directory layout, IMEDGE_SOCKET, and the node.* and ca.* methods
+# Mirrors im-edge/node@65f829b: the home directory layout, IMEDGE_SOCKET, and the node.* and ca.*
+# methods
 # Mirrors im-edge/metrics-feature@46e7280: metrics.createStore and the store named snmp
-# Mirrors im-edge/snmp-feature@e264775: the metricStore setting, and its refusal of snmp_credential.tenant_uuid
-# Mirrors im-edge/inventory-feature@5701d2b: the dsn setting, the central schema and its migration record, and the rows of datanode, snmp_credential, and snmp_agent
+# Mirrors im-edge/snmp-feature@e264775: the metricStore setting, and its refusal of
+# snmp_credential.tenant_uuid
+# Mirrors im-edge/inventory-feature@5701d2b: the dsn setting, the central schema and its migration
+# record, and the rows of datanode, snmp_credential, and snmp_agent
 #
 # Runs a PHP IMEdge node of the lab (lab/README.md) in one of two roles, IMEDGE_ROLE:
 #
