@@ -461,6 +461,22 @@ across tenants, objects of a deleted tenant, exact copies of a country range lef
 passphrases of fewer than 8 or more than 64 octets, naming no secret. The RRD files of the hub's
 own metric store, `[icinga] store_uuid`, are recorded with their tenant; move the store's
 directory yourself.
+
+In shadow operation, name the PHP hub's own metric store of Icinga performance data with
+`--php-store`, the `uuid` of its `.icinga-metrics/metric-store.json`, as `PHP_STORE` of the
+comparison names it:
+
+```console
+$ imedge-hub import /etc/imedge-hub/php-hub.toml --php-store <UUID> \
+    --config /etc/imedge-hub/hub.toml
+```
+
+The import then leaves that store's RRD files out and reports their count. The Rust hub writes its
+own files from Icinga, and no node's change stream holds the PHP hub's. The database does not tell
+that store from an edge node's: without the option, the import records its files under the edge
+node whose target names their host. It refuses a store of which the database holds no file, and
+the hub's own store, naming the store, and writes nothing then. The switch needs no option: it
+names the PHP hub's store as the hub's own before its import, which keeps the files.
 The secrets are sealed with the key of the credentials, `keys/credential.key` of the state
 directory, which the import creates where it is missing.
 
@@ -497,7 +513,7 @@ alone beside the PHP hub there, the PHP node's files untouched
      # mariadb -e 'CREATE DATABASE imedge_shadow CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
      # mariadb-dump --single-transaction imedge | mariadb imedge_shadow
      ```
-   - SQLite mode: import the PHP hub's database as
+   - SQLite mode: import the PHP hub's database with `--php-store`, as
      [Importing a PHP hub's database](#importing-a-php-hubs-database) says.
 3. `/etc/imedge-hub/hub.toml`, mode 0640 of root and the group `imedge-hub`: the Rust hub's own
    `[node] uuid`, not the PHP hub's; `[hub-link] listen`; in MySQL mode `[store]` with

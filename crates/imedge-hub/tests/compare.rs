@@ -287,9 +287,9 @@ fn a_hub_in_sqlite_mode_on_the_import_fed_the_same_stream_differs_in_nothing() {
         Some("php"),
         &file_rows(&icinga_file(PHP_STORE, HOST, "aa/1.rrd")),
     );
-    // Finding 1 of the third review: the import places this file of the PHP hub's own store
-    // under the edge node by its subject, a target of the node, and the right --php-store still
-    // passes (ticket 03 of docs/plan/takeover-hardening/).
+    // Finding 1 of the third review: a file of the PHP hub's own store whose subject is a target
+    // of the edge node. The import with --php-store leaves it out, as every file of that store
+    // (ticket 03 of docs/plan/takeover-hardening/).
     db.sql(Some("php"), &file_rows(&target_host_file()));
     db.sql(Some("php"), &unplaced_interface());
     let php_child = php.start();
@@ -298,15 +298,16 @@ fn a_hub_in_sqlite_mode_on_the_import_fed_the_same_stream_differs_in_nothing() {
     drop(edge);
     let source = source(&rust, &db, "php");
     let source = source.to_str().unwrap();
-    let (ok, out) = rust.command(&["import", source]);
+    let php_store = PHP_STORE.to_string();
+    let (ok, out) = rust.command(&["import", source, "--php-store", &php_store]);
     assert!(ok, "{out}");
-    // The interface of a target tied to no node is left out. The PHP hub's own files are not:
-    // the file of the target's host places the store under the edge node, and with it the file
-    // of the other host, the store's single node.
+    // The interface of a target tied to no node is left out, and so are the two files of the
+    // PHP hub's own store, which no node's stream holds.
     let left_out: Vec<&str> = out.lines().filter(|l| l.contains("left out")).collect();
-    assert_eq!(left_out.len(), 1, "{out}");
+    let files = format!("reported: rrd_file: 2 files of the metric store {PHP_STORE} are left out");
+    let rows = "reported: snmp_interface_config: 1 rows are left out";
     assert!(
-        left_out[0].starts_with("reported: snmp_interface_config: 1 rows are left out"),
+        matches!(&left_out[..], [f, r] if f.starts_with(&files) && r.starts_with(rows)),
         "{out}"
     );
     db.sql(Some("php"), &file_rows(&later_icinga_file()));
@@ -336,8 +337,8 @@ fn a_hub_in_sqlite_mode_on_the_import_fed_the_same_stream_differs_in_nothing() {
         "{report:#}"
     );
     assert_eq!(report["compared"]["target"], 1, "{report:#}");
-    // The Rust hub holds the two files of the PHP hub's store the import placed under the node.
-    own_files_left_out(&report, "3 rows of the PHP hub and 2 of the Rust hub");
+    // The Rust hub holds no file of the PHP hub's store: the import left them out.
+    own_files_left_out(&report, "3 rows of the PHP hub and 0 of the Rust hub");
 
     // Finding 3 of the second review: a file of a device that is no target, which names its
     // node, is placed by the import's rule; the Rust hub's lack of it is a difference, never a

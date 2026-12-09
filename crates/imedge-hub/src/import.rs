@@ -13,9 +13,15 @@
 //! result; a node of the hub's UUID is the hub's own row, which the hub's start keeps, without a
 //! tenant, as the hub records itself. The RRD files of the hub's own metric store of Icinga
 //! performance data, `[icinga] store_uuid`, go to the hub's own files; the files themselves stay
-//! where they are, and the operator moves the directory of the store.
+//! where they are, and the operator moves the directory of the store. The RRD files of the PHP
+//! hub's own metric store, which `--php-store` names in shadow operation, are left out and
+//! reported: no node's stream holds them, and the Rust hub writes its own from Icinga. The
+//! database does not tell that store from a node's, so without the option the import would place
+//! its files under an edge node.
 
 use std::path::Path;
+
+use uuid::Uuid;
 
 use crate::config::HubConfig;
 
@@ -23,14 +29,19 @@ use crate::config::HubConfig;
 pub type Done = Vec<String>;
 
 /// Imports the database of a PHP hub that `[store.mysql]` of the file `source` names into the
-/// hub's own store of `config`.
+/// hub's own store of `config`, leaving out the RRD files of the PHP hub's own metric store
+/// `php_store`.
 ///
 /// # Errors
 /// In a build without the Cargo feature `mysql`, naming the feature; when the configuration
-/// names the MySQL mode, the source cannot be read, holds what the store cannot keep, or the
-/// hub's own store holds inventory already or runs.
+/// names the MySQL mode, the source cannot be read, holds what the store cannot keep or no file
+/// of `php_store`, or the hub's own store holds inventory already or runs.
 #[cfg(not(feature = "mysql"))]
-pub fn import(_config: &HubConfig, _source: &Path) -> Result<Done, String> {
+pub fn import(
+    _config: &HubConfig,
+    _source: &Path,
+    _php_store: Option<Uuid>,
+) -> Result<Done, String> {
     Err(NOT_BUILT.to_owned())
 }
 
@@ -40,13 +51,15 @@ pub const NOT_BUILT: &str = "the import of a PHP hub's database needs imedge-hub
      store alone";
 
 /// Imports the database of a PHP hub that `[store.mysql]` of the file `source` names into the
-/// hub's own store of `config`.
+/// hub's own store of `config`, leaving out the RRD files of the PHP hub's own metric store
+/// `php_store`.
 ///
 /// # Errors
-/// When the configuration names the MySQL mode, the source cannot be read, holds what the store
-/// cannot keep, or the hub's own store holds inventory already or runs.
+/// When the configuration names the MySQL mode, `php_store` is the hub's own store, the source
+/// cannot be read, holds what the store cannot keep or no file of `php_store`, or the hub's own
+/// store holds inventory already or runs.
 #[cfg(feature = "mysql")]
-pub fn import(config: &HubConfig, source: &Path) -> Result<Done, String> {
+pub fn import(config: &HubConfig, source: &Path, php_store: Option<Uuid>) -> Result<Done, String> {
     use imedge_adapter_php_mysql::import::{Options, read};
     use imedge_adapter_sqlite::SqliteInventory;
 
@@ -59,24 +72,32 @@ pub fn import(config: &HubConfig, source: &Path) -> Result<Done, String> {
                 .to_owned(),
         );
     }
+    let hub = config.node.uuid;
+    let own_store = config.icinga.as_ref().map_or_else(
+        || crate::config::IcingaSection::default_store_uuid(hub),
+        |i| i.store_uuid(hub),
+    );
+    if php_store == Some(own_store) {
+        return Err(format!(
+            "--php-store {own_store} is the hub's own metric store, [icinga] store_uuid, whose \
+             files the import keeps as the hub's; name the uuid of the PHP hub's \
+             .icinga-metrics/metric-store.json"
+        ));
+    }
     let section = ImportSource::load(source).map_err(|e| e.to_string())?.mysql;
     let state = &config.hub.state_directory;
     // The store is opened first: it creates the state directory, of which the password file must
     // be the user's, and it refuses while a hub runs on it.
     let store = SqliteInventory::open(state).map_err(|e| e.to_string())?;
     let identity = config.identity();
-    let hub = identity.uuid;
     // Checked before the read, which may be long, and again as the import writes.
     store.refuse_held(Some(hub)).map_err(|e| e.to_string())?;
     let database = crate::mysql::database(&section, state).map_err(|e| e.to_string())?;
-    let own_store = config.icinga.as_ref().map_or_else(
-        || crate::config::IcingaSection::default_store_uuid(hub),
-        |i| i.store_uuid(hub),
-    );
     let read = read(
         &database,
         &Options {
             own_stores: vec![own_store],
+            left_out_stores: php_store.into_iter().collect(),
             hub: Some(identity),
         },
     )

@@ -70,6 +70,8 @@ const POSTAL_CODE: Uuid = Uuid::from_u128(0x2c00_0000_0000_4000_8000_0000_0000_0
 /// The metric store of an edge node, and the hub's own of Icinga performance data.
 const EDGE_STORE: Uuid = Uuid::from_u128(0x5e00_0000_0000_4000_8000_0000_0000_0001);
 const OWN_STORE: Uuid = Uuid::from_u128(0x5e00_0000_0000_4000_8000_0000_0000_0002);
+/// The PHP hub's own metric store of Icinga performance data, apart from the Rust hub's.
+const PHP_STORE: Uuid = Uuid::from_u128(0x5e00_0000_0000_4000_8000_0000_0000_0003);
 /// A tenant the database does not hold, deleted while its objects stayed, with its credential,
 /// a target of it on the node of tenant A, and one on the node without a tenant.
 const TENANT_LOST: Uuid = Uuid::from_u128(0xd000_0000_0000_4000_8000_0000_0000_000d);
@@ -1305,6 +1307,120 @@ fn the_import_refuses_what_the_store_cannot_keep_and_writes_nothing() {
     assert!(out.contains("the import writes nothing"), "{out}");
     let nodes = hub.inventory(|inventory| inventory.nodes().unwrap());
     assert!(nodes.is_empty(), "{nodes:?}");
+}
+
+/// The files of the PHP hub's own store, which the PHP hub writes without a node: of a host
+/// named by the UUID of the target of tenant A on its node, and of a host that is no target.
+fn php_files() -> [MetricFile; 2] {
+    let host = imedge_app::performance::subject("db01.example.com");
+    [file(21, PHP_STORE, TARGET_A), file(22, PHP_STORE, host)]
+}
+
+/// The fixture and the rows of [`php_files`] in the database `name` of `db`, with no node, as
+/// the PHP hub writes them.
+fn with_php_files(db: &MariaDb, name: &str) {
+    db.central_database(name, 15, true);
+    db.sql(Some(name), &fixture());
+    let translation = Translation::php_hub();
+    let mut sql = String::from("SET FOREIGN_KEY_CHECKS = 0;\n");
+    for php in php_files() {
+        for record in php.records() {
+            let row = translation
+                .stored_row(NODE_A, php.device.parse().unwrap(), &record)
+                .unwrap();
+            sql.push_str(&insert(&row).replace("INSERT INTO", "INSERT IGNORE INTO"));
+        }
+    }
+    db.sql(Some(name), &sql);
+    let nodes = db.sql(
+        Some(name),
+        "SELECT COUNT(*) FROM rrd_file WHERE datanode_uuid IS NOT NULL",
+    );
+    assert_eq!(nodes, [["0"]], "the PHP hub writes no node of a file");
+}
+
+/// The files of `store` among the edge node's records and the hub's own files of `hub`.
+fn files_of(hub: &Hub, store: Uuid) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+    let ours: BTreeSet<Uuid> = php_files()
+        .iter()
+        .chain(&own_files())
+        .filter(|f| f.store == store)
+        .map(|f| f.uuid)
+        .collect();
+    hub.inventory(move |inventory| {
+        let records: BTreeSet<Uuid> = [NODE_A, NODE_B, NODE_0]
+            .into_iter()
+            .flat_map(|n| inventory.inventory_records(n).unwrap())
+            .filter(|r| r.record.kind == metric_file::FILE)
+            .filter_map(|r| {
+                ours.iter()
+                    .find(|f| r.record.key == MetricFile::key(**f))
+                    .copied()
+            })
+            .collect();
+        let own = objects_written(inventory)
+            .into_keys()
+            .filter(|f| ours.contains(f))
+            .collect();
+        (records, own)
+    })
+}
+
+// Ticket 03 of docs/plan/takeover-hardening/, criteria 1, 2, and 4: the PHP hub's database holds
+// two files of the PHP hub's own store, which no writer of it ties to a node, one of a host
+// named by a target of the edge node. The import of shadow operation with --php-store leaves
+// both out and reports them, and keeps the Rust hub's own files. The import of the switch,
+// whose configuration names the PHP hub's store as the hub's own, keeps both as the hub's own
+// files, as before. A --php-store of which the database holds no file, or the hub's own store,
+// is refused, naming the store, and the import writes nothing.
+// Verifies: DAT-central-store-own-schema, G-4
+#[test]
+fn the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out() {
+    let Some(db) = MariaDb::start("import-php-store") else {
+        return;
+    };
+    with_php_files(&db, "php");
+    let php_store = PHP_STORE.to_string();
+
+    let shadow = hub("import-php-store");
+    let source = source(&shadow, &db, "php");
+    let source = source.to_str().unwrap();
+    for (wrong, named) in [
+        (OTHER, "holds no RRD file"),
+        (OWN_STORE, "own metric store"),
+    ] {
+        let store = wrong.to_string();
+        let (ok, out) = shadow.command(&["import", source, "--php-store", &store]);
+        assert!(!ok, "{out}");
+        assert!(out.contains(&store) && out.contains(named), "{out}");
+        let nodes = shadow.inventory(|inventory| inventory.nodes().unwrap());
+        assert!(nodes.is_empty(), "{nodes:?}");
+    }
+    let (ok, out) = shadow.command(&["import", source, "--php-store", &php_store]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains(&format!(
+            "reported: rrd_file: 2 files of the metric store {PHP_STORE} are left out"
+        )),
+        "{out}"
+    );
+    reported(&out);
+    let (records, own) = files_of(&shadow, PHP_STORE);
+    assert!(records.is_empty(), "records of an edge node: {records:?}");
+    assert!(own.is_empty(), "the hub's own files: {own:?}");
+    the_records_are_the_sources(&shadow);
+
+    // The switch writes the PHP hub's store into [icinga] store_uuid before it imports.
+    let switched = Hub::new("import-php-store-switch");
+    let mut config = std::fs::read_to_string(&switched.config).unwrap();
+    config.push_str(&format!("[icinga]\nstore_uuid = \"{PHP_STORE}\"\n"));
+    std::fs::write(&switched.config, config).unwrap();
+    let source = self::source(&switched, &db, "php");
+    let (ok, out) = switched.command(&["import", source.to_str().unwrap()]);
+    assert!(ok, "{out}");
+    let (records, own) = files_of(&switched, PHP_STORE);
+    assert!(records.is_empty(), "records of an edge node: {records:?}");
+    assert_eq!(own, php_files().iter().map(|f| f.uuid).collect());
 }
 
 // Criterion 3 of ticket 20 of the hub: a target database that holds inventory, here the import

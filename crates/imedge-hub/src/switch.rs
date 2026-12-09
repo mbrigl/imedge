@@ -825,7 +825,8 @@ fn import_into(
         }
     }
     config.hub.state_directory = staging.to_owned();
-    crate::import::import(&config, &options.php)
+    // The PHP hub's store is the hub's own now, so the import keeps its files.
+    crate::import::import(&config, &options.php, None)
 }
 
 #[cfg(test)]
