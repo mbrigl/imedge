@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The build script of the Rust workspace: the build, test, and lint commands of the toolchain ADR
-# (clauses 5 to 8 of OPS-cargo-tests-name-all-failures)
+# (clauses 5 to 8 of OPS-cargo-tests-name-all-failures), the test command with --no-fail-fast,
 # and the dependency gates of SEC-no-system-libraries.
 #
 # It runs, in this order, and stops at the first step that fails:

@@ -62,14 +62,14 @@ coding agents who carry out the migration. The problem statement and goals live 
 ## Build, Test & Run
 
 The commands of [OPS-cargo-tests-name-all-failures](docs/adr/OPS-cargo-tests-name-all-failures.md),
-with the toolchain
-that [`rust-toolchain.toml`](rust-toolchain.toml) pins through rustup.
+with the toolchain that [`rust-toolchain.toml`](rust-toolchain.toml) pins through rustup.
 [`scripts/check-build.sh`](scripts/check-build.sh) runs all of them, the dependency gates of
 [SEC-no-system-libraries](docs/adr/SEC-no-system-libraries.md) and the static release builds
 included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
 
 - **Build:** `cargo build --workspace --locked`
-- **Test:** `cargo test --workspace --locked`
+- **Test:** `cargo test --workspace --locked --no-fail-fast`, which runs past a failing test
+  binary, so that a red run names every failing test
 - **Lint:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and
   `cargo deny check`
 - **Run:** `cargo run -p imedge-node -- run --config <file>`; a configuration comes from
