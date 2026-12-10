@@ -21,7 +21,7 @@ confidence-threshold = 0.9
 
 # BSD-3-Clause, compatible with MIT, for subtle alone, which async-snmp needs
 # (OPS-crates-chosen-per-port §1), and the admin adapter compares the digest of an enrollment
-# token's secret with (SEC-enrollment-tokens-by-hub-command §4).
+# token's secret with (SEC-tokens-name-node-until-switch §4).
 [[licenses.exceptions]]
 name = "subtle"
 allow = ["BSD-3-Clause"]

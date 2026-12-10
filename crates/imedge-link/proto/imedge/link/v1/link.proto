@@ -829,7 +829,7 @@ message TrapBinding {
 }
 
 // The node's request to renew its certificate of the hub's CA over the hub link, once two thirds
-// of its validity have passed (SEC-enrollment-tokens-by-hub-command §9,
+// of its validity have passed (SEC-tokens-name-node-until-switch §9,
 // API-node-renews-over-hub-link). The node sends it only where the hub's welcome names its kind,
 // 15, and the hub answers it with `CertificateRenewed` only where the node's hello names it.
 message RenewCertificate {

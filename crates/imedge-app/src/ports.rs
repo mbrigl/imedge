@@ -412,7 +412,7 @@ pub trait InventoryRepository: Send + Sync {
     }
 
     /// The tenant of the node `node`, none for the default tenant; none at all where the store
-    /// knows no such node (SEC-enrollment-tokens-by-hub-command §6). A store that keeps no tenants
+    /// knows no such node (SEC-tokens-name-node-until-switch §6). A store that keeps no tenants
     /// of nodes refuses it.
     fn node_tenant(&self, node: Uuid) -> io::Result<Option<Option<Uuid>>> {
         let _ = node;
@@ -422,7 +422,7 @@ pub trait InventoryRepository: Send + Sync {
     /// Records a node that enrolled, with its tenant, as one step, where its UUID is new and no
     /// other node holds its name, compared without regard to case, as
     /// [`InventoryRepository::register_node`] does; keeps the record of a known UUID as it is
-    /// (SEC-enrollment-tokens-by-hub-command §6). A store that registers no nodes refuses it.
+    /// (SEC-tokens-name-node-until-switch §6). A store that registers no nodes refuses it.
     fn enroll_node(&self, node: &NodeIdentity, tenant: Option<Uuid>) -> io::Result<NodeRegistered> {
         let _ = (node, tenant);
         Err(unsupported("enroll nodes"))

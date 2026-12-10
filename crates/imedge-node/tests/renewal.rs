@@ -1,5 +1,5 @@
 //! The edge's program renews its certificate of the hub's CA over its hub link
-//! (SEC-enrollment-tokens-by-hub-command §9, API-node-renews-over-hub-link): a hub of the test
+//! (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link): a hub of the test
 //! plays the Rust hub over TCP on the loopback, answers the node's renewal as the test asks, and
 //! the test reads the files of `[hub-link]` and the node's log. `tests/renewal.rs` of `imedge-hub`
 //! runs the renewal against the Rust hub itself.
@@ -380,7 +380,7 @@ fn unkept(ca: &TestCa, now: SystemTime, case: usize, request: &str) -> (&'static
 // a little ahead, replaces them with the certificate of the new key, the key of mode 0600. The
 // node then ends its link once and links again at once with the renewed certificate. The node
 // names the renewal in its hello, and sends a request of its UUID.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
 #[tokio::test]
 async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
     let dir = temp_dir("failed");
@@ -494,7 +494,7 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
 
 // Criterion 6 of ticket 27 of the hub: a node whose certificate has expired renews nothing, and
 // its log says that it must enroll again with a new token.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
 #[tokio::test]
 async fn a_node_whose_certificate_expired_renews_nothing_and_must_enroll_again() {
     let dir = temp_dir("expired");

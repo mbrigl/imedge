@@ -2,7 +2,7 @@
 
 ## What to build
 
-[SEC-enrollment-tokens-by-hub-command §6](../../adr/SEC-enrollment-tokens-by-hub-command.md)
+[SEC-tokens-name-node-until-switch §6](../../adr/SEC-tokens-name-node-until-switch.md)
 refuses a token without a node UUID for a UUID the hub already registered, so that a token cannot
 take over a known node. `Enrollment::fits` of `crates/imedge-app/src/enrollment.rs` asks
 `InventoryRepository::node_tenant`, which in SQLite mode reads the hub's own `nodes` table
@@ -44,9 +44,9 @@ The maintainer chose option 1 on 2026-12-09, for SQLite mode, and widened it to 
 lacks the mark of the switch. Three steps write the mark: the switch in SQLite mode, the switch in
 MySQL mode, after which the hub knows every node, and the import that ends the MySQL mode
 ([DAT-mysql-mode-ends-with-rest §10](../../adr/DAT-mysql-mode-ends-with-rest.md)). The
-configuration that the switch keeps for a rollback lacks the mark in either mode. The `proposed` ADR
-`SEC-tokens-name-node-until-switch` supersedes SEC-enrollment-tokens-by-hub-command with this
-rule. The work goes on only once the maintainer accepts it.
+configuration that the switch keeps for a rollback lacks the mark in either mode. The ADR
+[SEC-tokens-name-node-until-switch](../../adr/SEC-tokens-name-node-until-switch.md) supersedes
+SEC-enrollment-tokens-by-hub-command with this rule. The maintainer accepted it on 2026-12-10.
 
 After this ticket, the README's *Enrolling a node at the Rust hub* and step 2 of the enrollment in
 `docs/manual/04-constellation-c.md` say the rule, and neither cites this ticket any more. The

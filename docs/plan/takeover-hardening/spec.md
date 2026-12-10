@@ -183,7 +183,7 @@ The ADRs in force that bind this work, beside the `NUC-` ones and those that app
   the keys of the edge node (ticket 02);
 - DAT-central-store-own-schema and DAT-mysql-mode-ends-with-rest for the import (tickets 03 and
   04);
-- SEC-enrollment-tokens-by-hub-command, SEC-hub-ca-one-online-key, and DAT-mysql-mode-ends-with-rest
+- SEC-tokens-name-node-until-switch, SEC-hub-ca-one-online-key, and DAT-mysql-mode-ends-with-rest
   for the enrollment and the mark of the switch (ticket 05);
 - API-icinga-via-compat-adapter and API-hub-calls-edge-nodes for the answer of `snmp.scenario`
   (ticket 06);
@@ -197,7 +197,7 @@ specification, or the maintainer's choice of 2026-12-09 already says. Ticket 06 
 deviation in a contract case, as the maintainer chose. Ticket 05 needs a `proposed` ADR that
 supersedes SEC-enrollment-tokens-by-hub-command,
 [SEC-tokens-name-node-until-switch](../../adr/SEC-tokens-name-node-until-switch.md), which the
-maintainer accepts before any code changes. Ticket 09 runs the test command with
+maintainer accepted on 2026-12-10 before any code changes. Ticket 09 runs the test command with
 `--no-fail-fast`, which [OPS-rust-stable-cargo §6](../../adr/OPS-rust-stable-cargo.md) does not
 name. The `proposed` ADR
 [OPS-cargo-tests-name-all-failures](../../adr/OPS-cargo-tests-name-all-failures.md) supersedes it

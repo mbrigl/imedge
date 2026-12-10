@@ -1,4 +1,4 @@
-//! The enrollment of a node at the hub's CA (SEC-enrollment-tokens-by-hub-command): the ALPN
+//! The enrollment of a node at the hub's CA (SEC-tokens-name-node-until-switch): the ALPN
 //! protocol of its connection, its frame bound, the messages of the package `imedge.enroll.v1`, and
 //! the text of a one-time token. Like the rest of the crate it performs no I/O.
 //!
@@ -19,7 +19,7 @@ pub mod v1 {
     include!(concat!(env!("OUT_DIR"), "/imedge.enroll.v1.rs"));
 
     impl std::fmt::Debug for EnrollRequest {
-        /// Shows all but the secret, so that no log holds it (SEC-enrollment-tokens-by-hub-command
+        /// Shows all but the secret, so that no log holds it (SEC-tokens-name-node-until-switch
         /// §8).
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.debug_struct("EnrollRequest")
@@ -32,11 +32,11 @@ pub mod v1 {
 }
 
 /// The ALPN protocol of an enrollment, under which the hub's listener requests no client
-/// certificate (SEC-enrollment-tokens-by-hub-command §1).
+/// certificate (SEC-tokens-name-node-until-switch §1).
 pub const ALPN: &[u8] = b"imedge-enroll/1";
 
 /// The most bytes the encoded message of one frame of an enrollment may take
-/// (SEC-enrollment-tokens-by-hub-command §2).
+/// (SEC-tokens-name-node-until-switch §2).
 pub const FRAME_AT_MOST: usize = 64 * 1024;
 
 /// The codec of the frames of an enrollment: the framing of the hub link, a 4-byte big-endian
@@ -190,7 +190,7 @@ mod tests {
 
     // The text of a token reads back as the same identifier, secret, and fingerprint, and holds
     // nothing else; neither its Debug nor a refused text shows the secret.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn a_token_text_reads_back_and_shows_its_secret_nowhere_else() {
         let token = TokenText::new([0x11; 16], [0xab; 32], [0x5c; 32], [0x0d; 16]);
@@ -226,7 +226,7 @@ mod tests {
     }
 
     // The request of an enrollment shows its token's identifier but not its secret.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn a_request_shows_no_secret() {
         let request = v1::EnrollRequest {

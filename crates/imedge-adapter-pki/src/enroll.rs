@@ -1,4 +1,4 @@
-//! The TLS of the enrollment on the hub link's port (SEC-enrollment-tokens-by-hub-command §1, §5).
+//! The TLS of the enrollment on the hub link's port (SEC-tokens-name-node-until-switch §1, §5).
 //!
 //! The hub presents its own node certificate followed by the CA certificate, and requests no
 //! client certificate: the one-time token is the node's only proof. The node knows the hub's CA

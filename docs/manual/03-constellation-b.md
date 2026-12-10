@@ -218,7 +218,7 @@ The hub runs a CA of its own, an ECDSA P-256 CA whose key lies in `keys/ca.key` 
 directory ([SEC-hub-ca-one-online-key](../adr/SEC-hub-ca-one-online-key.md)). It creates the CA at
 its first start and logs its fingerprint; `imedge-hub ca fingerprint` prints it. An edge node
 enrolls with a one-time token
-([SEC-enrollment-tokens-by-hub-command](../adr/SEC-enrollment-tokens-by-hub-command.md)), the same
+([SEC-tokens-name-node-until-switch](../adr/SEC-tokens-name-node-until-switch.md)), the same
 way in Constellations B and C: see
 [Constellation C, *Enrollment*](04-constellation-c.md#enrollment).
 In Constellation B issue each token with `--node <UUID>` of the node: the hub knows every edge

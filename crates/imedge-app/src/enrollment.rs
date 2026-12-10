@@ -1,5 +1,5 @@
 //! The enrollment of a node at the hub's CA with a one-time token
-//! (SEC-enrollment-tokens-by-hub-command §3, §4, §6): the hub checks the token, the request, and
+//! (SEC-tokens-name-node-until-switch §3, §4, §6): the hub checks the token, the request, and
 //! its inventory, has its CA issue the certificate with the roles of the token, marks the token
 //! used, and records the node with the token's tenant, in that order, before it answers.
 //!
@@ -301,7 +301,7 @@ impl Enrollment {
 }
 
 /// The use case of the renewal of a node's certificate over its hub link
-/// (SEC-enrollment-tokens-by-hub-command §9, API-node-renews-over-hub-link).
+/// (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link).
 pub struct Renewal {
     ca: Arc<dyn HubCertificates>,
     /// Held from the check of the link's certificate to the record of the renewed one, so that
@@ -697,7 +697,7 @@ mod tests {
     // the token used with the key's digest and the certificate, and records the node with its
     // tenant; another node with the used token is refused, and a repeat with the same key gets
     // the same certificate.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn a_token_enrolls_once_and_a_repeat_with_the_same_key_gets_the_same_certificate() {
         let (tokens, nodes, enrollment) = setup(token(None));
@@ -755,7 +755,7 @@ mod tests {
 
     // A wrong secret, an unknown token, and an expired token are refused alike, and nothing is
     // issued or recorded.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn a_wrong_secret_an_unknown_and_an_expired_token_are_refused_alike() {
         let (tokens, nodes, enrollment) = setup(token(None));
@@ -780,7 +780,7 @@ mod tests {
     // tenant, as an edge node of step 1; a token without a node UUID enrolls no known node; a
     // known node of another tenant is refused; a new node's name must be free and of a hello's
     // form. No refusal uses the token.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn a_token_enrolls_only_the_node_it_may() {
         let (tokens, nodes, enrollment) = setup(token(Some(NODE)));
@@ -840,7 +840,7 @@ mod tests {
 
     // A hub stopped between the two writes, after the token is marked used and before the node
     // is recorded, records the node at the repeat of the token with the same key.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn a_repeat_records_the_node_a_stopped_hub_did_not() {
         let (tokens, nodes, enrollment) = setup(token(None));
@@ -861,7 +861,7 @@ mod tests {
 
     // Requests of many nodes with one token at once: exactly one receives a certificate, and
     // the CA issues exactly one.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn a_token_serves_one_request_of_many_at_once() {
         let tokens = Tokens::with(token(None));
@@ -898,7 +898,7 @@ mod tests {
     // last for the node is refused for good; where it is the one the latest replaced and the
     // request is of the latest one's key, as after a lost answer, the latest certificate comes
     // again, and the CA issues nothing.
-    // Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn a_renewal_keeps_the_links_node_and_roles_and_refuses_another_node_or_no_peer() {
@@ -1033,7 +1033,7 @@ mod tests {
 
     // The review of ticket 27 of the hub: a repeat of the enrollment records the certificate the
     // node holds as its latest again, which a renewal over the hub link renews.
-    // Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
     #[test]
     fn a_repeat_records_the_nodes_certificate_as_the_latest_again() {
         let tokens = Tokens::with(token(None));
@@ -1051,7 +1051,7 @@ mod tests {
     // The review of ticket 27 of the hub: a run that loses the token to another run of the same
     // node, after its CA issued, records the certificate the other run's node holds as the
     // latest again.
-    // Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
     #[test]
     fn a_run_that_loses_the_token_records_the_winners_certificate() {
         let winner = TokenUse {

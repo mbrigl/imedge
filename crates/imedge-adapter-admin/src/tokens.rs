@@ -10,7 +10,7 @@
 //! `<id> <tenant UUID or default> <role> <hash>`, followed by ` <expiry>` for a token that
 //! expires, in seconds since the Unix epoch.
 //!
-//! The file also holds the one-time tokens of the enrollment (SEC-enrollment-tokens-by-hub-command
+//! The file also holds the one-time tokens of the enrollment (SEC-tokens-name-node-until-switch
 //! §3, §4), each as the line `enroll <id> <tenant> <roles> <node UUID or -> <digest> <expiry>
 //! unused`, or `... used <key digest> <node UUID> <certificate>` once a node used it: the SHA-256
 //! digest of the secret, never the secret, the digest of the public key the hub certified, the
@@ -289,7 +289,7 @@ impl std::fmt::Debug for IssuedEnrollment {
 }
 
 impl TokenFile {
-    /// Issues a one-time token of the enrollment (SEC-enrollment-tokens-by-hub-command §3) of the
+    /// Issues a one-time token of the enrollment (SEC-tokens-name-node-until-switch §3) of the
     /// tenant given, none for the default tenant, with `roles`, for the node `node` where one is
     /// given, which expires `lifetime` after `now`, [`LIFETIME_DEFAULT`] where none is given: a
     /// secret of 32 random bytes of the operating system, of which the file keeps the SHA-256
@@ -836,7 +836,7 @@ mod tests {
     // its secret alone, never the secret in any form; the secret redeems it, compared by digest,
     // until it expires, and another secret never does; it is marked used once, with the digest
     // of the key and the certificate, which survive the file.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn an_enrollment_token_is_kept_as_a_digest_and_used_once() {
         let dir = directory("enrollment");
@@ -910,7 +910,7 @@ mod tests {
     // An unused token is revoked at once and refused from then on; a used or an unknown one is
     // not revoked; a row is deleted 7 days after its token expired, and not before, at the hub's
     // periodic prune or at the first read of the tokens past that time, whichever comes first.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn an_enrollment_token_is_revoked_unused_and_deleted_a_week_past_its_expiry() {
         let dir = directory("enrollment-revoke");

@@ -1,7 +1,7 @@
 # SEC-tokens-name-node-until-switch: A new node enrolls with a one-time token that only the hub's command issues, and that names its node until the mark of the switch
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-12-09
+- **Status:** 🟢 accepted
+- **Date:** 2026-12-10
 - **Deciders:** Project maintainer
 - **Applies to:** the enrollment of a node at the hub's CA, its one-time tokens, their issue and their storage on the hub, the mark of the switch in the hub's configuration, the switch in either mode and the import that ends the MySQL mode where they write that mark, the renewal of a node certificate, the listener of the hub link, and the enrollment command of the edge's program
 - **Supersedes:** [SEC-enrollment-tokens-by-hub-command](SEC-enrollment-tokens-by-hub-command.md)

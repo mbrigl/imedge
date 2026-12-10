@@ -1,5 +1,5 @@
 //! The renewal of a node's certificate of the hub's CA over its hub link
-//! (SEC-enrollment-tokens-by-hub-command §9, API-node-renews-over-hub-link): the hub as a process
+//! (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link): the hub as a process
 //! over TCP on the loopback, and on the other side the edge's program, or a peer of the test that
 //! speaks the hub link itself where it asks for what a node must not get.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -78,7 +78,7 @@ fn recorded(hub: &Hub, node: Uuid) -> Option<String> {
 // certificate, and keeps it in the files of [hub-link]. It then ends its link once and links
 // again at once, long before its old certificate expires. Once the old certificate has expired
 // and the hub restarts, the node links again, which only the renewed certificate and key can.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
 // Verifies: SEC-mtls-node-identity-roles
 #[test]
 fn a_node_renews_over_its_hub_link_and_links_again_with_the_renewed_certificate() {
@@ -243,7 +243,7 @@ fn record(hub: &Hub, node: Uuid, issued: &Issued) {
 // a request whose UUID is not the UUID of the link and issues nothing; it issues a request of the
 // link's UUID with the roles of the link's certificate, whatever roles the request asks for; and
 // it renews one certificate per link.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
 // Verifies: SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_hub_refuses_a_request_of_another_uuid_and_issues_the_links_roles_alone() {
@@ -309,7 +309,7 @@ async fn the_hub_refuses_a_request_of_another_uuid_and_issues_the_links_roles_al
 // the request never reaches the renewal; the use case's own check of the role is decided by its
 // test in imedge-app,
 // a_renewal_keeps_the_links_node_and_roles_and_refuses_another_node_or_no_peer.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
 // Verifies: SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_hub_refuses_the_renewal_of_a_certificate_without_the_role_peer() {
@@ -511,7 +511,7 @@ async fn the_hub_drops_a_renewal_past_its_deadline_and_issues_nothing() {
 // the certificate, leaves the node's certificate and key as they were. The node renews again on
 // its next link with a request of the same key, and the hub sends it the same certificate again,
 // issuing nothing; the node keeps it, and links with it.
-// Verifies: API-node-renews-over-hub-link, SEC-enrollment-tokens-by-hub-command
+// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
 #[test]
 fn a_node_whose_renewal_failed_after_the_issue_receives_the_same_certificate_again() {
     let hub = Hub::new("renewal-again");

@@ -159,7 +159,7 @@ async fn no_token_writes_a_shared_object(registry: &str, world: &World, derived:
 // document, no route reaches tenants, tokens, or enrollment tokens, none moves a node, and none
 // changes a shared object: each method on each path of a type answers as derived, 405 where the
 // type does not offer it, and a write of a shared object by a token of any tenant is refused.
-// Verifies: API-versioned-rest-management, SEC-enrollment-tokens-by-hub-command
+// Verifies: API-versioned-rest-management, SEC-tokens-name-node-until-switch
 #[tokio::test]
 async fn the_routes_are_exactly_those_the_core_derives() {
     for (registry, r) in registries() {

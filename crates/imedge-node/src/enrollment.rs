@@ -1,4 +1,4 @@
-//! The edge's command `enroll` (SEC-enrollment-tokens-by-hub-command §5): the node makes a new key,
+//! The edge's command `enroll` (SEC-tokens-name-node-until-switch §5): the node makes a new key,
 //! sends a certificate signing request with its one-time token to the hub's address under the
 //! ALPN protocol `imedge-enroll/1`, and keeps the certificate and the CA certificate the hub sends
 //! as those of `[hub-link]`.
@@ -572,7 +572,7 @@ mod tests {
 
     // The section [hub-link] that an enrollment adds names the hub's address, its UUID, and the
     // files, and the configuration loads with it; the rest of the file stays as it was.
-    // Verifies: SEC-enrollment-tokens-by-hub-command
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
     fn the_added_section_names_the_hub_and_the_files_and_keeps_the_rest() {
         let dir =
