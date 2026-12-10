@@ -19,7 +19,9 @@ use std::thread;
 use std::time::Duration;
 
 use imedge_adapter_compat::CompatRpc;
-use imedge_adapter_php_hub::link::{CALL_REFUSED, Mesh, MeshPeerLinks, MeshSettings, Methods};
+use imedge_adapter_php_hub::link::{
+    CALL_REFUSED, FRAME_AT_MOST, Link, Mesh, MeshPeerLinks, MeshSettings, Methods,
+};
 use imedge_app::management::{
     ChangeStream, ManagementError, MetricStoreInfo, MetricStoreManagement, RrdFileEntry,
     RrdtoolOutput, Summary,
@@ -172,6 +174,9 @@ struct Linked {
     hub: Arc<CompatRpc>,
     edge: Mesh,
     port: Arc<MeshPeerLinks>,
+    /// The link as each side joined it, the edge node's first: the test opens it once, and
+    /// nothing opens it again.
+    links: [Arc<Link>; 2],
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     driver: Option<thread::JoinHandle<()>>,
 }
@@ -235,7 +240,7 @@ fn linked_serving(
         Some(port.clone()),
     ))));
     let roles = Roles::of(roles);
-    runtime.block_on(async {
+    let links = runtime.block_on(async {
         let (one, other) = tokio::io::duplex(1 << 20);
         let (at_edge, at_hub) = tokio::join!(
             edge.join(one, PeerIdentity { node: HUB, roles }),
@@ -247,8 +252,7 @@ fn linked_serving(
                 }
             ),
         );
-        at_edge.unwrap();
-        at_hub.unwrap();
+        [at_edge.unwrap(), at_hub.unwrap()]
     });
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let driver = thread::spawn(move || {
@@ -260,6 +264,7 @@ fn linked_serving(
         hub: hub_rpc,
         edge,
         port,
+        links,
         stop: Some(stop),
         driver: Some(driver),
     }
@@ -833,4 +838,184 @@ fn a_call_outside_the_allowed_networks_is_refused_over_a_link_before_any_request
     }
     assert_eq!(sent.targets.load(Ordering::Relaxed), 0, "no request");
     assert_eq!(sent.sweeps.load(Ordering::Relaxed), 0, "no sweep");
+}
+
+/// A switch at `SWITCH` whose interface table holds `rows` interfaces, with ifName, ifAlias, and
+/// ifDescr of `bytes` control bytes each, which JSON writes in 6 bytes each, beside its sysName
+/// `sw1`; every other address is silent.
+struct Switch(BTreeMap<Vec<u32>, imedge_app::snmp::SnmpValue>);
+
+const SWITCH: &str = "127.0.0.1:26102";
+
+/// The columns ifName, ifAlias, and ifDescr of IF-MIB, the columns of the scenario
+/// interfaceConfig that take the most.
+const INTERFACE_TEXTS: [&str; 3] = [
+    "1.3.6.1.2.1.31.1.1.1.1",
+    "1.3.6.1.2.1.31.1.1.1.18",
+    "1.3.6.1.2.1.2.2.1.2",
+];
+
+const SYS_NAME: &str = "1.3.6.1.2.1.1.5.0";
+
+fn arcs(text: &str) -> Vec<u32> {
+    text.split('.').map(|a| a.parse().unwrap()).collect()
+}
+
+impl Switch {
+    fn new(rows: u32, bytes: usize) -> Self {
+        use imedge_app::snmp::SnmpValue;
+        let text = SnmpValue::OctetString(vec![1_u8; bytes]);
+        let mut objects: BTreeMap<_, _> = INTERFACE_TEXTS
+            .iter()
+            .flat_map(|column| (1..=rows).map(move |row| arcs(&format!("{column}.{row}"))))
+            .map(|oid| (oid, text.clone()))
+            .collect();
+        objects.insert(arcs(SYS_NAME), SnmpValue::OctetString(b"sw1".to_vec()));
+        Switch(objects)
+    }
+
+    fn answer(
+        &self,
+        operation: &imedge_app::snmp::SnmpOperation,
+    ) -> Vec<imedge_app::snmp::VarBind> {
+        use imedge_app::snmp::{Oid, SnmpOperation, SnmpValue, VarBind};
+        use std::ops::Bound::{Excluded, Unbounded};
+        let bind = |oid: &[u32], value: &SnmpValue| VarBind {
+            oid: Oid::new(oid.to_vec()),
+            value: value.clone(),
+        };
+        match operation {
+            SnmpOperation::Get(oids) => oids
+                .iter()
+                .map(|o| {
+                    let value = self.0.get(o.arcs()).unwrap_or(&SnmpValue::NoSuchObject);
+                    bind(o.arcs(), value)
+                })
+                .collect(),
+            SnmpOperation::Walk(root) => self
+                .0
+                .iter()
+                .filter(|(o, _)| o.starts_with(root.arcs()))
+                .map(|(o, v)| bind(o, v))
+                .collect(),
+            SnmpOperation::GetBulk {
+                max_repetitions,
+                oids,
+                ..
+            } => self
+                .0
+                .range::<[u32], _>((Excluded(oids[0].arcs()), Unbounded))
+                .take(*max_repetitions as usize)
+                .map(|(o, v)| bind(o, v))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl imedge_app::ports::SnmpPort for Switch {
+    fn query(
+        &self,
+        operation: &imedge_app::snmp::SnmpOperation,
+        targets: &[imedge_app::snmp::SnmpTarget],
+    ) -> Vec<imedge_app::snmp::SnmpResult> {
+        targets
+            .iter()
+            .map(|t| {
+                if t.address.to_string() == SWITCH {
+                    Ok(self.answer(operation))
+                } else {
+                    Err(imedge_app::snmp::SnmpError::Timeout { target: t.address })
+                }
+            })
+            .collect()
+    }
+    fn stop(&self) {}
+}
+
+/// The edge node's compat RPC with the namespace `snmp` over `switch`, holding it as a target
+/// with the credential `CREDENTIAL`.
+fn switch_edge(switch: Switch) -> impl FnOnce(CompatRpc) -> CompatRpc {
+    use imedge_app::targets::{KnownTarget, KnownTargets, NamedCredential};
+    let state = empty_state();
+    let identities = imedge_app::Identities::default();
+    let known = Arc::new(KnownTargets::new(state.clone(), identities.clone()));
+    known.set_credentials(vec![NamedCredential {
+        uuid: CREDENTIAL,
+        name: "public".into(),
+        credential: Arc::new(imedge_app::snmp::SnmpCredential::V2c {
+            community: imedge_app::snmp::Secret::new("public"),
+        }),
+    }]);
+    known
+        .set_targets(vec![KnownTarget {
+            uuid: Uuid::from_u128(6),
+            target: SWITCH.parse().unwrap(),
+            credential: CREDENTIAL,
+            health: imedge_app::inventory::Health::Pending,
+        }])
+        .unwrap();
+    let inventory = Arc::new(imedge_app::Inventory::new(state, identities));
+    let snmp = imedge_app::snmp_management::SnmpManagement::new(
+        known,
+        inventory,
+        Arc::new(switch),
+        Box::new(|_, _, _| true),
+    );
+    move |rpc| rpc.with_snmp(Arc::new(snmp))
+}
+
+/// The message of the refusal of an answer of the scenario interfaceConfig past the bound.
+const PAST_THE_BOUND: &str = "The answer of the scenario interfaceConfig would take more than \
+    16777216 bytes, the bound of an answer, so the node sends none of its rows; snmp.walk reads \
+    a table a page at a time";
+
+// Ticket 02 of revision-2026-12-10, criteria 1 and 2, in the attacker's position: a peer of the
+// peer role calls snmp.scenario over its link to the edge node for a switch whose interface table
+// takes the answer past the bound of an answer. Two tables of 10,000 interfaces: with 255 control
+// bytes in each text, whose texts alone take 45.9 MB of JSON, past the bound and within a frame
+// of the link; and the case an attacker would choose, 373 bytes in each text, whose texts alone
+// take more than a frame of the link, so that its answer would end the link were it sent. Each
+// time the peer gets the error that names the bound and the scenario, and no rows; the link stays
+// up, and the next call over it, of sysInfo, is answered.
+// Verifies: API-icinga-via-compat-adapter, SEC-mtls-node-identity-roles
+#[test]
+fn a_scenario_answer_past_the_bound_is_an_error_over_a_peer_link_that_stays_up() {
+    const ROWS: u32 = 10_000;
+    let past_a_frame = FRAME_AT_MOST / (INTERFACE_TEXTS.len() * 6 * ROWS as usize) + 1;
+    for bytes in [255, past_a_frame] {
+        let linked = linked_serving(
+            &[Role::Peer],
+            &[HUB],
+            None,
+            switch_edge(Switch::new(ROWS, bytes)),
+        );
+        let table = json!([CREDENTIAL.to_string(), SWITCH, "interfaceConfig"]).to_string();
+        match linked.port.call(EDGE, "snmp.scenario", &table) {
+            Err(RemoteError::Failed { code, message }) => assert_eq!(
+                (code, message.as_str()),
+                (imedge_wire::jsonrpc::METHOD_FAILED, PAST_THE_BOUND),
+                "{bytes} bytes a text"
+            ),
+            answered => panic!("{bytes} bytes a text: {answered:?}"),
+        }
+        assert!(
+            linked.links.iter().all(|link| !link.is_closed()),
+            "{bytes} bytes a text: the link stays up"
+        );
+        let system = json!([CREDENTIAL.to_string(), SWITCH, "sysInfo"]).to_string();
+        let answer: Value =
+            serde_json::from_str(&linked.port.call(EDGE, "snmp.scenario", &system).unwrap())
+                .unwrap();
+        let named = answer["result"]["varBinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b[0] == SYS_NAME && b[1]["value"] == "sw1");
+        assert!(named, "{bytes} bytes a text: {answer}");
+        assert!(
+            linked.links.iter().all(|link| !link.is_closed()),
+            "{bytes} bytes a text: the same link answered"
+        );
+    }
 }
