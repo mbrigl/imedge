@@ -14,8 +14,8 @@ DES and 3DES (`decode_scoped_pdu` in `src/message/v3.rs`). pysnmp pads the plain
 multiple of 8 octets long. async-snmp drops such an answer, and the request times out. Against
 an agent that pads so, the edge node loses about one DES or 3DES answer in eight. Section 8.1.1.2
 of RFC 3414 pads "as necessary" and says the value of the padding is irrelevant. The release
-0.19.1 keeps the limit of 7. The cause and its evidence stand in the backlog entry
-[simulator-privacy-cases-time-out](../backlog/simulator-privacy-cases-time-out.md).
+0.19.1 keeps the limit of 7. The cause and its evidence stood in the backlog entry
+`simulator-privacy-cases-time-out`, deleted once the patch settled it; git history keeps it.
 
 The maintainer decided on 2026-12-01 to patch the crate locally, to test the failing case, and to
 leave the upstream report to the maintainer. A vendored copy of a dependency looks like a mistake

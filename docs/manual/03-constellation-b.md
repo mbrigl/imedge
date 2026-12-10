@@ -296,8 +296,7 @@ files of mode 0600, `issued/` of mode 0700 with its files of mode 0600, and `ca.
 mode 0600. The hub refuses to start where the CA's files do not match the recorded fingerprint.
 A hub restored from a copy older than a node's last renewal refuses that node for good; it must
 enroll again. A restored token file makes each enrollment token used since the copy unused
-again: revoke those with `imedge-hub enrollment revoke <id>`
-([backlog](../backlog/restored-token-file-revives-used-enrollment-tokens.md)). After a restore of
+again: revoke those with `imedge-hub enrollment revoke <id>`. After a restore of
 the database to an older state, each node's position in it lies below what the node acknowledged;
 this repository has no runbook or test of that case.
 

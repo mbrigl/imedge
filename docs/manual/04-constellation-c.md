@@ -528,8 +528,7 @@ key id. Then start the hub. It refuses to start where the CA's files do not matc
 `ca.fingerprint`. Afterwards:
 
 - revoke each enrollment token issued before the copy and used after it: the restored token file
-  shows it unused again
-  ([backlog](../backlog/restored-token-file-revives-used-enrollment-tokens.md));
+  shows it unused again;
 - a node that renewed after the copy is refused for good and must enroll again;
 - every write over REST after the copy is lost.
 
