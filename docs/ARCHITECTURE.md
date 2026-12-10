@@ -886,9 +886,12 @@ golden path and the test pattern an agent copies from are named here.
   `PASSED_ON_ANSWERS_QUEUED_AT_MOST` (64 MiB). A request beyond either bound is refused with -32005
   (`PASSING_ON_BUSY`), an answer beyond it replaced by that refusal, and a notification dropped, so
   that no peer ends a link to another node by what it has passed on, nor takes the room of the
-  node's own messages. That share is one budget per link, which the requests and the answers passed
-  on for every peer fill together: a peer that fills it, such as with large answers passed back to
-  the hub, has the other peers' requests to the hub refused as busy, and so delayed, until the hub
+  node's own messages. The mesh holds the share of passed-on answers of its links: `Mesh::new`
+  takes the default, and `Mesh::with_answers_share` of the feature `testing`, which only the
+  crate's own tests turn on, takes a smaller one for a test. That share is one budget per link,
+  which the requests and the answers passed on for every peer fill together: a peer that fills
+  it, such as with large answers passed back to the hub, has the other peers' requests to the hub
+  refused as busy, and so delayed, until the hub
   has read it down. A request for the node itself, or for a node it answers for (`Mesh::answer_for`,
   its metric stores), reaches `Methods` with its `target` unchanged, on a thread of the blocking
   pool, so that a slow method holds up no other call. At most `HANDLERS_AT_MOST` (32) run at once; a
@@ -953,7 +956,9 @@ golden path and the test pattern an agent copies from are named here.
   and links to the Rust hub alone, if to any. `[hub-link]` names the Rust hub by `address` and
   `uuid`, with the node's certificate and key of the hub's CA and the CA it trusts there, which
   `certificates.rs` keeps for the commands `csr`, `certificate`, and `trust` with `--hub-link`,
-  in any build;
+  in any build; at the start it refuses the key of either link, and a pending key of the renewal,
+  where its group or others may access it, naming the file and its mode (`node_alone`), before
+  the key is read;
   `hub_link.rs` joins the PKI adapter's TLS 1.3, under the strict identity policy alone, to
   `imedge-adapter-hub-link`, on a runtime of its own beside the peer links, which it shares
   nothing with, and hands it the state store, whose change stream the hub reads, and, while the
@@ -1261,14 +1266,18 @@ golden path and the test pattern an agent copies from are named here.
   store keeps as a foreign key, a second placement of a rack or a device, a range with one end of
   each family, ranges of one family that overlap otherwise than as exact copies, naming both source
   rows, a drawing whose checksum does not match, a definition whose UUID does not, a node named as
-  the importing hub under another UUID (`Options::hub`), and a target or candidate of a tenant the
-  database does not hold on a node of that same tenant. What it keeps otherwise is reported per
-  table: references of a tenant's object to one without a tenant, counted; references across
-  tenants, each with both objects; objects of a tenant the database does not hold, counted, which no
-  token reaches and the distribution hands to no node of another tenant or without one; a passphrase
+  the importing hub under another UUID (`Options::hub`), a target or candidate of a tenant the
+  database does not hold on a node of that same tenant, and a store of `Options::left_out_stores`
+  of which the database holds no RRD file (`ImportError::NoStore`). What it keeps otherwise is
+  reported per table: references of a tenant's object to one without a tenant, counted;
+  references across tenants, each with both objects; objects of a tenant the database does not
+  hold, counted, which no token reaches and the distribution hands to no node of another tenant or
+  without one; a passphrase
   of fewer than 8 or more than 64 octets, naming the credential and neither the secret nor its
   length; IPv6 ranges whose ends are both IPv4 mapped, written as `ipv4` and counted, and exact
   copies of a range, left out and counted; records of a target without a node, left out and counted;
+  the RRD files of a store `Options::left_out_stores` names, the PHP hub's own in shadow operation,
+  left out and counted, since no node's stream holds them and the Rust hub writes its own;
   a credential or rack table without `tenant_uuid`, read as the default tenant's; a tenant of the
   node of the importing hub's own UUID, which the import leaves out, as the hub records itself
   without one. The countries' ranges are decided in one pass after their sort. `Object` of the
@@ -1484,12 +1493,18 @@ golden path and the test pattern an agent copies from are named here.
   after a first start that wrote nothing but the hub's own row (`import.rs`); it checks the store
   before it reads the source, and passes the hub's identity, so that a node of the hub's name under
   another UUID is refused; the build without it refuses, naming the feature. With
+  `--php-store <uuid>`, in shadow operation, it leaves out the RRD files of the PHP hub's own
+  metric store and reports their count, since the database does not tell that store from a
+  node's; it refuses the hub's own store, `[icinga] store_uuid`, before it reads the source. The
+  switch passes no store, since it names the PHP hub's store as the hub's own first. With
   `--ends-mysql-mode`, the import that ends the MySQL mode, it reads the configuration of the hub
   in MySQL mode as its source, refusing one without `[store] backend = "mysql"` and refusing
   `--php-store` beside it, and then writes the mark of the switch into the hub's configuration
   (SEC-tokens-name-node-until-switch §10); any other import writes none. `tests/import.rs` runs
   it against a MariaDB server of the test, during the ingest of a hub in MySQL mode, and the hub in
-  SQLite mode on the result with edge nodes of two tenants; its ignored test, run by hand once the
+  SQLite mode on the result with edge nodes of two tenants, and on a database that a hub in MySQL
+  mode wrote itself, whose edge node's stream the hub in SQLite mode then continues; its ignored
+  test, run by hand once the
   PHP hub of `php-mesh.py` ingested a walk and stopped, compares that hub's database with its
   import through the repository ports;
   `imedge-hub compare <file>`, in the build with the feature `mysql` alone, compares in shadow
@@ -1724,7 +1739,11 @@ golden path and the test pattern an agent copies from are named here.
   ([DAT-mysql-mode-ends-with-rest §1, §2](adr/DAT-mysql-mode-ends-with-rest.md)). CI builds the
   static release binaries on every run (`--static-release`). A local run builds them only when a
   file they depend on changed since the step last passed in the same target directory, and says
-  on a line ending in `[build/release:skipped]` when it skips them.
+  on a line ending in `[build/release:skipped]` when it skips them. Every `cargo test` of the
+  script runs with `--no-fail-fast`, so that a red run names every failing test. Each step's
+  output, stderr included, goes through `tee`; a step that fails leaves it whole in
+  `.scratch/check-build-failure.log`, which the last line names with the key
+  `[build/step:failed]`, and a run that passes leaves the log of an earlier failure as it is.
 - **Mutation testing** — [`scripts/sensor-mutants.sh`](../scripts/sensor-mutants.sh) runs
   cargo-mutants on the functions a range of commits changed and lists the mutants the tests did
   not catch; it reports and never fails. `.github/workflows/mutants.yml` runs it weekly on the past
