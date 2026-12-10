@@ -66,12 +66,23 @@ pub struct ImportSource {
     /// Whether the file sets `[store] backend = "mysql"`, as the configuration of a hub in MySQL
     /// mode does, which the import that ends the MySQL mode reads.
     pub mysql_mode: bool,
+    /// Whether the file sets `[hub] switched = true`, as the switch in MySQL mode writes it
+    /// (SEC-tokens-name-node-until-switch §10); the configuration of a shadow operation lacks it.
+    pub switched: bool,
 }
 
 #[derive(Deserialize)]
 struct SourceFile {
     #[serde(default)]
     store: Option<SourceStore>,
+    #[serde(default)]
+    hub: Option<SourceHub>,
+}
+
+#[derive(Deserialize)]
+struct SourceHub {
+    #[serde(default)]
+    switched: bool,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +116,7 @@ impl ImportSource {
             path: path.to_owned(),
             source: Box::new(source),
         })?;
+        let switched = file.hub.is_some_and(|h| h.switched);
         let Some((backend, Some(mysql))) = file.store.map(|s| (s.backend, s.mysql)) else {
             return Err(ConfigError::ImportNoSource {
                 path: path.to_owned(),
@@ -114,6 +126,7 @@ impl ImportSource {
         Ok(ImportSource {
             mysql,
             mysql_mode: backend == Backend::Mysql,
+            switched,
         })
     }
 }

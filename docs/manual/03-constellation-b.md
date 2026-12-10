@@ -333,8 +333,8 @@ hub host:
    ([SEC-tokens-name-node-until-switch §10](../adr/SEC-tokens-name-node-until-switch.md)), so
    that the hub in SQLite mode issues an enrollment token without `--node`. It leaves
    `hub-mysql.toml` unchanged, for a rollback to the MySQL mode. It refuses a source without
-   `[store] backend = "mysql"`. Never name `--ends-mysql-mode` in shadow operation, where the PHP
-   hub still holds nodes the hub does not know.
+   `[store] backend = "mysql"`, and one without the mark of the switch, which the switch in MySQL
+   mode wrote: in shadow operation the PHP hub still holds nodes the hub does not know.
 4. Start the hub: `systemctl start imedge-hub`.
 
 This repository has no runbook yet for the socket unit, the tmpfiles override, and the edge node

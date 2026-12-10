@@ -498,9 +498,10 @@ $ imedge-hub import /etc/imedge-hub/hub-mysql.toml --ends-mysql-mode \
 ```
 
 It leaves the configuration in MySQL mode unchanged, for a rollback to that mode. With the option,
-the import refuses a source without `[store] backend = "mysql"`, and refuses `--php-store` beside
-it. Never name the option in shadow operation: the PHP hub then still holds nodes the Rust hub does
-not know. Any other import writes no mark.
+the import refuses a source without `[store] backend = "mysql"`, and one without the mark of the
+switch, which the switch in MySQL mode writes into that configuration: the configuration of a
+shadow operation lacks it, and its PHP hub may still hold nodes the Rust hub does not know. It
+refuses `--php-store` beside the option. Any other import writes no mark.
 The secrets are sealed with the key of the credentials, `keys/credential.key` of the state
 directory, which the import creates where it is missing.
 

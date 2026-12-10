@@ -1485,8 +1485,9 @@ golden path and the test pattern an agent copies from are named here.
   before it reads the source, and passes the hub's identity, so that a node of the hub's name under
   another UUID is refused; the build without it refuses, naming the feature. With
   `--ends-mysql-mode`, the import that ends the MySQL mode, it reads the configuration of the hub
-  in MySQL mode as its source, refusing one without `[store] backend = "mysql"` and refusing
-  `--php-store` beside it, and then writes the mark of the switch into the hub's configuration
+  in MySQL mode as its source, refusing one without `[store] backend = "mysql"` or without the
+  mark of the switch, which the switch in MySQL mode writes, and refusing `--php-store` beside
+  it, and then writes the mark of the switch into the hub's configuration
   (SEC-tokens-name-node-until-switch §10); any other import writes none. `tests/import.rs` runs
   it against a MariaDB server of the test, during the ingest of a hub in MySQL mode, and the hub in
   SQLite mode on the result with edge nodes of two tenants; its ignored test, run by hand once the

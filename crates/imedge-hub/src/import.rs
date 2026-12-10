@@ -24,8 +24,10 @@
 //! source, which it changes not. After the import it writes the mark of the switch,
 //! `[hub] switched`, into the configuration of the hub in SQLite mode
 //! (SEC-tokens-name-node-until-switch §10). It refuses where it cannot tell that end from the
-//! import of a shadow operation: with `--php-store`, which names a PHP hub still running, or with
-//! a source that is no configuration of a hub in MySQL mode. Any other import writes no mark.
+//! import of a shadow operation: with `--php-store`, which names a PHP hub still running, with a
+//! source that is no configuration of a hub in MySQL mode, or with one that lacks the mark of
+//! the switch, which the switch in MySQL mode writes and the configuration of a shadow operation
+//! lacks. Any other import writes no mark.
 
 use std::path::Path;
 
@@ -120,6 +122,14 @@ pub fn import(config: &HubConfig, path: &Path, asked: Asked<'_>) -> Result<Done,
         return Err(format!(
             "--ends-mysql-mode reads the configuration of the hub in MySQL mode, but {} sets no \
              [store] backend = \"mysql\"",
+            asked.source.display()
+        ));
+    }
+    if ends_mysql_mode && !source.switched {
+        return Err(format!(
+            "--ends-mysql-mode ends the MySQL mode of a switched hub, but {} sets no \
+             [hub] switched = true: it is the configuration of a shadow operation, whose PHP hub \
+             may still register nodes; switch first, or import without --ends-mysql-mode",
             asked.source.display()
         ));
     }

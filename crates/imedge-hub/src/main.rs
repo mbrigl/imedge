@@ -147,8 +147,9 @@ enum Command {
         /// The import ends the MySQL mode (DAT-mysql-mode-ends-with-rest §10): SOURCE is the
         /// configuration of the hub in MySQL mode, which the import leaves unchanged, and the
         /// import writes the mark of the switch, [hub] switched = true, into the configuration of
-        /// the hub (SEC-tokens-name-node-until-switch §10). Never in shadow operation, where a PHP
-        /// hub still holds nodes the hub does not know.
+        /// the hub (SEC-tokens-name-node-until-switch §10). It refuses a SOURCE without that mark,
+        /// which the switch in MySQL mode writes: a shadow operation's PHP hub may still hold
+        /// nodes the hub does not know.
         #[arg(long)]
         ends_mysql_mode: bool,
         /// The configuration file of the hub, which names its state directory.
