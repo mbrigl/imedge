@@ -15,6 +15,8 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
 
+mod common;
+
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Command;
@@ -44,11 +46,11 @@ fn var(name: &str) -> String {
 /// Has the hub's CA sign the request through the PHP node's `sign` command, which asks the
 /// hub over its control socket, and returns the certificate.
 fn signed_by_the_hub(request: &str) -> String {
-    let output = Command::new(var("IMEDGE_MESH_PHP"))
-        .args(["sign", "--csr", request])
-        .env("IMEDGE_SOCKET", var("IMEDGE_MESH_HUB_SOCKET"))
-        .output()
-        .unwrap();
+    let output = common::output(
+        Command::new(var("IMEDGE_MESH_PHP"))
+            .args(["sign", "--csr", request])
+            .env("IMEDGE_SOCKET", var("IMEDGE_MESH_HUB_SOCKET")),
+    );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         output.status.success() && stdout.contains("BEGIN CERTIFICATE"),

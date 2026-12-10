@@ -153,15 +153,15 @@ fn assert_refused_as_a_hub(output: &std::process::Output, cause: &str) {
 }
 
 fn import(fixture: &Fixture, extra: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("import-php")
-        .arg("--home")
-        .arg(fixture.dir.join("home"))
-        .arg("--env-file")
-        .arg(fixture.dir.join("sysconfig"))
-        .args(extra)
-        .output()
-        .unwrap()
+    common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("import-php")
+            .arg("--home")
+            .arg(fixture.dir.join("home"))
+            .arg("--env-file")
+            .arg(fixture.dir.join("sysconfig"))
+            .args(extra),
+    )
 }
 
 /// Asserts that every field of the JSON value arrives in the TOML value, recursively. A null
@@ -364,10 +364,7 @@ fn assert_starts(dir: &Path, config: &Path) {
     let mut buf = [0u8; 512];
     let n = socket.recv(&mut buf).expect("the node reports ready");
     assert!(buf[..n].starts_with(b"READY=1\nSTATUS=node site-a-node-1 (8d3b1f60-"));
-    let kill = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status()
-        .unwrap();
+    let kill = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()])).status;
     assert!(kill.success());
     let output = child.into_child().wait_with_output().unwrap();
     assert!(

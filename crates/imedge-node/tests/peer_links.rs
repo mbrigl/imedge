@@ -741,10 +741,8 @@ fn the_php_hub_certificate_passes_in_the_transition_mode_for_the_hub_alone() {
 
 /// Runs `imedge` with `args`, and returns whether it succeeded and what it printed.
 fn imedge(args: &[&str]) -> (bool, String) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args(args)
-        .output()
-        .unwrap();
+    let output =
+        common::output(std::process::Command::new(env!("CARGO_BIN_EXE_imedge")).args(args));
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     (output.status.success(), text)
@@ -864,13 +862,13 @@ async fn rpc(config: &std::path::Path, args: &[&str]) -> (bool, String) {
     let config = config.to_owned();
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     tokio::task::spawn_blocking(move || {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-            .arg("rpc")
-            .args(args)
-            .arg("--config")
-            .arg(config)
-            .output()
-            .unwrap();
+        let output = common::output(
+            std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+                .arg("rpc")
+                .args(args)
+                .arg("--config")
+                .arg(config),
+        );
         (
             output.status.success(),
             String::from_utf8_lossy(&output.stdout).trim().to_owned(),
@@ -985,9 +983,8 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let stranger_in = stranger.connect(&at_node, A).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let foreign_out = f.peers().iter().any(|p| p.node == A);
-    let _ = std::process::Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status();
+    let _ =
+        common::output(std::process::Command::new("kill").args(["-TERM", &child.id().to_string()]));
     let stopped = child.wait().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(connected_out, "the node connects out to B");

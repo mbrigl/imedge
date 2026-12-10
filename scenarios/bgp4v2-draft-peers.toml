@@ -6,9 +6,10 @@
 # FRR writes the remote address into the index with no length before its octets: the index is
 # the instance, which FRR keeps at 1, the InetAddressType, and 4 or 16 octets. The column
 # bgp4V2PeerInstance holds the id of the peer's VRF, 0 for the default VRF, so it is the routing
-# instance, as text, with 0 written default. FRR looks a peer up by its address across all VRFs, so of two peers with the same
-# address in two VRFs one is served; FRR's behaviour with VRFs other than the default is a device
-# check. FRR serves neither the counters nor the prefix gauges of the draft.
+# instance, as text, with 0 written default. FRR looks a peer up by its address across all VRFs,
+# so of two peers with the same address in two VRFs one is served; FRR's behaviour with VRFs other
+# than the default is a device check. FRR serves neither the counters nor the prefix gauges of the
+# draft.
 name = "bgp4v2-draft-peers"
 probe = "1.3.6.1.3.5.1.1.2.1.13" # bgp4V2PeerState
 index = [

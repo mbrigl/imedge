@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# Every run step runs as bash -eo pipefail, so that a command failing inside a pipe fails it
+# (scripts/check-workflow-shell.sh).
+defaults:
+  run:
+    shell: bash
+
 # A later push or edit makes the previous run's report stale.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}

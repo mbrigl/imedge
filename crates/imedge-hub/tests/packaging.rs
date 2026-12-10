@@ -5,6 +5,8 @@
 //! a day. `scripts/check-install.sh` installs them in a container of each distribution.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -104,10 +106,7 @@ fn the_timer_runs_the_comparison_once_a_day() {
     );
     // The program takes the command line: it fails on the missing configuration, not on its
     // arguments, which clap refuses with the exit code 2.
-    let ran = Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
-        .args(&words[1..])
-        .output()
-        .unwrap();
+    let ran = common::output(Command::new(env!("CARGO_BIN_EXE_imedge-hub")).args(&words[1..]));
     let said = String::from_utf8_lossy(&ran.stderr);
     assert_ne!(ran.status.code(), Some(2), "{said}");
     assert!(!said.contains("Usage:"), "{said}");

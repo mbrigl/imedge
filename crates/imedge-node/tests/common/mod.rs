@@ -4,7 +4,51 @@
 use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use imedge_adapter_store::RedbStateStore;
+
+/// Held while the test process starts a process, and while it holds a state store open.
+///
+/// redb locks the file of a state store by a `flock` on a descriptor that closes on exec. A child
+/// that another thread forks holds a copy of every descriptor until it runs its program. So a
+/// store that a test drops in that window stays locked until the child execs, and a node that
+/// starts on it then is refused with "database already open". With this lock held, no fork
+/// happens while the store is open, and `spawn` returns only once the child ran its program.
+static FORKS: Mutex<()> = Mutex::new(());
+
+fn forks() -> MutexGuard<'static, ()> {
+    FORKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Starts `command` while no state store of the test process is open.
+pub fn spawn(command: &mut Command) -> Child {
+    let _forks = forks();
+    command.spawn().unwrap()
+}
+
+/// Whether `command` runs, started while no state store of the test process is open: the probe
+/// of a tool a test needs.
+pub fn runs(command: &mut Command) -> bool {
+    let _forks = forks();
+    command.output().is_ok()
+}
+
+/// Runs `command` to its end, started as [`spawn`] starts it, and returns what it printed.
+pub fn output(command: &mut Command) -> Output {
+    spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .wait_with_output()
+        .unwrap()
+}
+
+/// Opens the state store in the file `path` and hands it to `f` while [`FORKS`] is held, so that
+/// no process the other tests start keeps its lock past the drop. `f` drops the store before it
+/// returns.
+pub fn state_store<T>(path: &Path, f: impl FnOnce(RedbStateStore) -> T) -> T {
+    let _forks = forks();
+    f(RedbStateStore::open(path).unwrap())
+}
 
 /// A process the test started, killed and reaped when it is dropped while it runs, as on a panic
 /// of the test, so that no process outlives its test. A run killed from outside, such as by a
@@ -12,9 +56,9 @@ use std::process::{Child, Command};
 pub struct Running(Option<Child>);
 
 impl Running {
-    /// Starts `command`.
+    /// Starts `command` as [`spawn`] starts it.
     pub fn start(command: &mut Command) -> Self {
-        Running(Some(command.spawn().unwrap()))
+        Running(Some(spawn(command)))
     }
 
     /// The process, which the test ends itself from here on.

@@ -316,9 +316,7 @@ pub fn stop_rrdcached_below(dir: &Path) {
             if !alive() {
                 break;
             }
-            let _ = Command::new("kill")
-                .args([signal, &pid.to_string()])
-                .status();
+            output(Command::new("kill").args([signal, &pid.to_string()]));
             let began = std::time::Instant::now();
             while alive() && began.elapsed() < Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(50));

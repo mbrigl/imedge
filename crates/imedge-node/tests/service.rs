@@ -76,20 +76,21 @@ fn program(name: &str) -> Option<PathBuf> {
 fn configure(dir: &Path) -> PathBuf {
     let config = dir.join("node.toml");
     let (group, _) = common::own_group(dir);
-    let init = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args([
-            "init",
-            "--name",
-            "test-node",
-            "--role",
-            "edge",
-            "--group",
-            &group,
-        ])
-        .arg("--output")
-        .arg(&config)
-        .status()
-        .unwrap();
+    let init = common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .args([
+                "init",
+                "--name",
+                "test-node",
+                "--role",
+                "edge",
+                "--group",
+                &group,
+            ])
+            .arg("--output")
+            .arg(&config),
+    )
+    .status;
     assert!(init.success());
     let text = std::fs::read_to_string(&config)
         .unwrap()
@@ -163,10 +164,7 @@ fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
     );
     assert!(dir.join("state.redb").is_file(), "the state store");
 
-    let kill = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status()
-        .unwrap();
+    let kill = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()])).status;
     assert!(kill.success());
     assert_eq!(receive(&socket), "STOPPING=1\n");
 
@@ -254,10 +252,8 @@ fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
             .map(|(pid, _)| pid)
             .collect();
         assert_eq!(started.len(), 1, "the store's rrdcached: {started:?}");
-        let kill = Command::new("kill")
-            .args([signal, &child.id().to_string()])
-            .status()
-            .unwrap();
+        let kill =
+            common::output(Command::new("kill").args([signal, &child.id().to_string()])).status;
         assert!(kill.success());
         assert_eq!(receive(&socket), "STOPPING=1\n");
         let status = child.wait().unwrap();
@@ -265,9 +261,7 @@ fn the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again() {
         let left = runs(started[0]);
         if left || !status.success() {
             // Stopped and removed here, so that a failed test leaves nothing behind.
-            let _ = Command::new("kill")
-                .args(["-KILL", &started[0].to_string()])
-                .status();
+            let _ = common::output(Command::new("kill").args(["-KILL", &started[0].to_string()]));
             let _ = std::fs::remove_dir_all(&dir);
         }
         assert!(status.success(), "{signal}: {stderr}");
@@ -295,10 +289,8 @@ fn an_edge_node_without_allowed_networks_warns_once_at_start() {
         std::fs::write(&config, text).unwrap();
         let log = dir.join("node.log");
         let child = start(&config, &notify, &socket, &log);
-        let kill = Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
-            .status()
-            .unwrap();
+        let kill =
+            common::output(Command::new("kill").args(["-TERM", &child.id().to_string()])).status;
         assert!(kill.success());
         assert_eq!(receive(&socket), "STOPPING=1\n");
         let output = child.into_child().wait_with_output().unwrap();
@@ -312,12 +304,12 @@ fn an_edge_node_without_allowed_networks_warns_once_at_start() {
 #[test]
 fn a_missing_configuration_fails_before_ready() {
     let dir = temp_dir("missing");
-    let output = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .arg("run")
-        .arg("--config")
-        .arg(dir.join("absent.toml"))
-        .output()
-        .unwrap();
+    let output = common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("run")
+            .arg("--config")
+            .arg(dir.join("absent.toml")),
+    );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("absent.toml"));
 }
@@ -328,11 +320,12 @@ fn init_writes_a_configuration_readable_by_owner_and_the_service_group_only() {
     let dir = temp_dir("init");
     let config = dir.join("node.toml");
     let (group, gid) = common::own_group(&dir);
-    let status = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args(["init", "--role", "edge", "--group", &group, "--output"])
-        .arg(&config)
-        .status()
-        .unwrap();
+    let status = common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .args(["init", "--role", "edge", "--group", &group, "--output"])
+            .arg(&config),
+    )
+    .status;
     assert!(status.success());
     let metadata = std::fs::metadata(&config).unwrap();
     assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
@@ -343,11 +336,11 @@ fn init_writes_a_configuration_readable_by_owner_and_the_service_group_only() {
 fn a_group_that_does_not_exist_writes_no_file() {
     let dir = temp_dir("no-group");
     let config = dir.join("node.toml");
-    let output = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args(["init", "--group", "no-such-group-imedge-test", "--output"])
-        .arg(&config)
-        .output()
-        .unwrap();
+    let output = common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .args(["init", "--group", "no-such-group-imedge-test", "--output"])
+            .arg(&config),
+    );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no-such-group-imedge-test"));
     assert!(!config.exists());
@@ -362,11 +355,11 @@ fn init_writes_no_configuration_of_a_role_the_program_does_not_run() {
     let config = dir.join("node.toml");
     let (group, _) = common::own_group(&dir);
     for role in ["hub", "all-in-one"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_imedge"))
-            .args(["init", "--role", role, "--group", &group, "--output"])
-            .arg(&config)
-            .output()
-            .unwrap();
+        let output = common::output(
+            Command::new(env!("CARGO_BIN_EXE_imedge"))
+                .args(["init", "--role", role, "--group", &group, "--output"])
+                .arg(&config),
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{role}: {stderr}");
         assert!(stderr.contains("imedge-hub"), "{role}: {stderr}");

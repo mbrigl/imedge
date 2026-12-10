@@ -33,8 +33,10 @@
 # unless it is declared NOT NULL; a primary key makes a column NOT NULL in effect, which the
 # description notes where the declaration says otherwise.
 #
-# Mirrors im-edge/inventory-feature@5701d2b: the layout of schema/, the full schema file, the numbered migrations, and the version record
-# Mirrors im-edge/snmp-feature@e264775: the scenario file data/scenarios.json and the scenarios the scheduler runs
+# Mirrors im-edge/inventory-feature@5701d2b: the layout of schema/, the full schema file, the
+# numbered migrations, and the version record
+# Mirrors im-edge/snmp-feature@e264775: the scenario file data/scenarios.json and the scenarios
+# the scheduler runs
 #
 # Pure bash + coreutils/grep/sed/awk. Usage:
 #     scripts/check-php-hub-schema.sh [--root <dir>] [--inventory <dir>] [--snmp <dir>]

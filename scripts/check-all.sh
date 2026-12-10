@@ -211,6 +211,8 @@ run "Host values self-test" scripts/test-check-host-values.sh
 run "Host values" scripts/check-host-values.sh
 run "Width self-test" scripts/test-check-width.sh
 run "Width" scripts/check-width.sh
+run "Workflow shell self-test" scripts/test-check-workflow-shell.sh
+run "Workflow shell" scripts/check-workflow-shell.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh

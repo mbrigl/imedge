@@ -57,6 +57,12 @@ on:
 permissions:
   contents: read
 
+# Every run step runs as bash -eo pipefail, so that a command failing inside a pipe fails it
+# (scripts/check-workflow-shell.sh).
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: mutants-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -114,7 +120,6 @@ jobs:
       - name: Choose the mutants and their shards
         id: plan
         run: |
-          set -o pipefail
           scope="${SCOPE:-changed}" base=""
           if [[ "$scope" == full ]]; then
             count="$(cargo mutants --workspace --list | grep -c .)"

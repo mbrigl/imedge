@@ -7,6 +7,8 @@
 //! PHP node's package.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -120,20 +122,21 @@ fn the_rollback_moves_the_rust_nodes_files_aside_and_starts_the_php_node() {
     let log = dir.join("steps");
     let step = |name: &str| format!("echo {name} >> {}", log.display());
     let aside = dir.join("aside");
-    let status = Command::new(rollback_script())
-        .arg("--config")
-        .arg(dir.join("node.toml"))
-        .arg("--home")
-        .arg(&home)
-        .arg("--aside")
-        .arg(&aside)
-        .arg("--socket-unit")
-        .arg(dir.join("imedge-traps.socket"))
-        .args(owned_by_this_user(&state))
-        .args(["--fetch", &step("fetch"), "--stop", &step("stop")])
-        .args(["--swap", &step("swap"), "--start", &step("start")])
-        .status()
-        .unwrap();
+    let status = common::output(
+        Command::new(rollback_script())
+            .arg("--config")
+            .arg(dir.join("node.toml"))
+            .arg("--home")
+            .arg(&home)
+            .arg("--aside")
+            .arg(&aside)
+            .arg("--socket-unit")
+            .arg(dir.join("imedge-traps.socket"))
+            .args(owned_by_this_user(&state))
+            .args(["--fetch", &step("fetch"), "--stop", &step("stop")])
+            .args(["--swap", &step("swap"), "--start", &step("start")]),
+    )
+    .status;
     assert!(status.success());
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
@@ -164,18 +167,19 @@ fn the_rollback_moves_the_rust_nodes_files_aside_and_starts_the_php_node() {
     // A step that fails stops the rollback there.
     std::fs::remove_file(&log).unwrap();
     write_list(&state, "imedge-node\n");
-    let status = Command::new(rollback_script())
-        .arg("--home")
-        .arg(&home)
-        .arg("--config")
-        .arg(dir.join("node.toml"))
-        .arg("--socket-unit")
-        .arg(dir.join("imedge-traps.socket"))
-        .args(owned_by_this_user(&state))
-        .args(["--fetch", "true", "--stop", "false"])
-        .args(["--swap", &step("swap"), "--start", &step("start")])
-        .status()
-        .unwrap();
+    let status = common::output(
+        Command::new(rollback_script())
+            .arg("--home")
+            .arg(&home)
+            .arg("--config")
+            .arg(dir.join("node.toml"))
+            .arg("--socket-unit")
+            .arg(dir.join("imedge-traps.socket"))
+            .args(owned_by_this_user(&state))
+            .args(["--fetch", "true", "--stop", "false"])
+            .args(["--swap", &step("swap"), "--start", &step("start")]),
+    )
+    .status;
     assert_eq!(status.code(), Some(1));
     assert!(!log.exists());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -219,20 +223,20 @@ fn owned_by_this_user(state: &Path) -> Vec<std::ffi::OsString> {
 }
 
 fn rollback(dir: &Path, home: &Path, aside: &Path) -> std::process::Output {
-    Command::new(rollback_script())
-        .args(owned_by_this_user(&dir.join("state")))
-        .arg("--config")
-        .arg(dir.join("node.toml"))
-        .arg("--home")
-        .arg(home)
-        .arg("--aside")
-        .arg(aside)
-        .arg("--socket-unit")
-        .arg(dir.join("imedge-traps.socket"))
-        .args(["--fetch", "true", "--stop", "true", "--swap", "true"])
-        .args(["--start", "true"])
-        .output()
-        .unwrap()
+    common::output(
+        Command::new(rollback_script())
+            .args(owned_by_this_user(&dir.join("state")))
+            .arg("--config")
+            .arg(dir.join("node.toml"))
+            .arg("--home")
+            .arg(home)
+            .arg("--aside")
+            .arg(aside)
+            .arg("--socket-unit")
+            .arg(dir.join("imedge-traps.socket"))
+            .args(["--fetch", "true", "--stop", "true", "--swap", "true"])
+            .args(["--start", "true"]),
+    )
 }
 
 // The review of ticket 21, S6: a failed step says so by name, and a rerun after a partial run
@@ -332,17 +336,17 @@ fn default_rollback_with(
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    Command::new(rollback_script())
-        .env("PATH", path)
-        .arg("--config")
-        .arg(dir.join("node.toml"))
-        .arg("--home")
-        .arg(dir.join("home"))
-        .arg("--socket-unit")
-        .arg(dir.join("imedge-traps.socket"))
-        .args(args)
-        .output()
-        .unwrap()
+    common::output(
+        Command::new(rollback_script())
+            .env("PATH", path)
+            .arg("--config")
+            .arg(dir.join("node.toml"))
+            .arg("--home")
+            .arg(dir.join("home"))
+            .arg("--socket-unit")
+            .arg(dir.join("imedge-traps.socket"))
+            .args(args),
+    )
 }
 
 // The second review of ticket 12 of the hub, must-fix 1: while the socket unit of traps listens,

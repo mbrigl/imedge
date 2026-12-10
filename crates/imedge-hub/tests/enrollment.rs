@@ -568,16 +568,16 @@ fn enroll_program(
     token: &Token,
 ) -> (bool, String) {
     use std::io::Write as _;
-    let mut child = std::process::Command::new(common::edge_program())
-        .args(["enroll", "--address", address, "--pki"])
-        .arg(pki)
-        .arg("--config")
-        .arg(config)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = common::spawn(
+        std::process::Command::new(common::edge_program())
+            .args(["enroll", "--address", address, "--pki"])
+            .arg(pki)
+            .arg("--config")
+            .arg(config)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    );
     writeln!(child.stdin.take().unwrap(), "{}", token.text).unwrap();
     let output = child.wait_with_output().unwrap();
     let mut printed = String::from_utf8_lossy(&output.stdout).into_owned();

@@ -14,6 +14,66 @@
 # upstream's, and the ADR allows it to differ from the published package only in that change.
 exclude | vendor/** | the patched copy of async-snmp, upstream's code
 
+# The shell scripts and the TOML file of the template NUC, which the project carries as the
+# template ships them (CONTRIBUTING.md, the layout): a rewrap of their comments would conflict with
+# the take-up of a release. The list is the files of the kinds the check reads at the tag
+# refs/template/v0.12.1; a take-up that adds one adds its line here.
+exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
+exclude | .agents/skills/work-tickets/claim.sh | the template's, carried unchanged
+exclude | nuc.toml | the template's, carried unchanged
+exclude | scripts/check-all.sh | the template's, carried unchanged
+exclude | scripts/check-devcontainer.sh | the template's, carried unchanged
+exclude | scripts/check-docs.sh | the template's, carried unchanged
+exclude | scripts/check-hooks.sh | the template's, carried unchanged
+exclude | scripts/check-shell.sh | the template's, carried unchanged
+exclude | scripts/check-traceability.sh | the template's, carried unchanged
+exclude | scripts/drop-merged-branch.sh | the template's, carried unchanged
+exclude | scripts/lib/adr.sh | the template's, carried unchanged
+exclude | scripts/lib/bash.sh | the template's, carried unchanged
+exclude | scripts/lib/check.sh | the template's, carried unchanged
+exclude | scripts/lib/git.sh | the template's, carried unchanged
+exclude | scripts/lib/pin.sh | the template's, carried unchanged
+exclude | scripts/lib/root.sh | the template's, carried unchanged
+exclude | scripts/lib/rules.sh | the template's, carried unchanged
+exclude | scripts/lib/selftest.sh | the template's, carried unchanged
+exclude | scripts/lib/ticket.sh | the template's, carried unchanged
+exclude | scripts/ready-for-main.sh | the template's, carried unchanged
+exclude | scripts/sensor-action-refs.sh | the template's, carried unchanged
+exclude | scripts/sensor-backlog.sh | the template's, carried unchanged
+exclude | scripts/sensor-binding-adrs.sh | the template's, carried unchanged
+exclude | scripts/sensor-plain-rules.sh | the template's, carried unchanged
+exclude | scripts/sensor-plan-frontier.sh | the template's, carried unchanged
+exclude | scripts/sensor-red-commits.sh | the template's, carried unchanged
+exclude | scripts/sensor-release-notes.sh | the template's, carried unchanged
+exclude | scripts/sensor-repo-settings.sh | the template's, carried unchanged
+exclude | scripts/sensor-review-binding.sh | the template's, carried unchanged
+exclude | scripts/sensor-revision-due.sh | the template's, carried unchanged
+exclude | scripts/sensor-tests-kept.sh | the template's, carried unchanged
+exclude | scripts/sensor-work-measures.sh | the template's, carried unchanged
+exclude | scripts/test-check-all.sh | the template's, carried unchanged
+exclude | scripts/test-check-devcontainer.sh | the template's, carried unchanged
+exclude | scripts/test-check-docs.sh | the template's, carried unchanged
+exclude | scripts/test-check-hooks.sh | the template's, carried unchanged
+exclude | scripts/test-check-shell.sh | the template's, carried unchanged
+exclude | scripts/test-check-traceability.sh | the template's, carried unchanged
+exclude | scripts/test-drop-merged-branch.sh | the template's, carried unchanged
+exclude | scripts/test-git-hooks.sh | the template's, carried unchanged
+exclude | scripts/test-normalize-remap.sh | the template's, carried unchanged
+exclude | scripts/test-ready-for-main.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-action-refs.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-backlog.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-binding-adrs.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-plain-rules.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-plan-frontier.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-red-commits.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-release-notes.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-repo-settings.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-review-binding.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-revision-due.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-tests-kept.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-work-measures.sh | the template's, carried unchanged
+exclude | scripts/test-template-setup.sh | the template's, carried unchanged
+
 # Cases of the self-test. One case per line, four fields separated by ' | ':
 #
 #   <pass or fail> | <what the output holds, or -> | <name> | <tree>
@@ -83,3 +143,25 @@ fail | width/table:form @ scripts/fixtures/check-width.txt | a line of the table
 fail | width/table:form @ scripts/fixtures/check-width.txt | a line of the table of no known kind fails | table include | crates/** | a reason
 fail | width/table:absent @ scripts/fixtures/check-width.txt | a missing table fails | notable
 fail | width/rust:wide @ crates/x/src/lib.rs:2 | a second line past column 100 is named too | crates/x/src/lib.rs // A{words to 101}; crates/x/src/lib.rs // B{words to 102}
+fail | width/shell:wide @ lab/x.sh:2 | a shell comment of 101 columns fails | lab/x.sh #!/usr/bin/env bash; lab/x.sh # A{words to 101}
+pass | - | a shell comment of 100 columns passes | lab/x.sh # A{words to 100}
+fail | width/shell:wide @ lab/x.sh:2 | an indented shell comment of 101 columns fails | lab/x.sh f() {; lab/x.sh   # A{words to 101}; lab/x.sh }
+pass | - | a line of shell code of 120 columns is not read and passes | lab/x.sh echo "a{words to 118}"
+pass | - | a URL alone on a shell comment line passes | lab/x.sh # https://example.com/{letters to 120}
+pass | - | a shebang of 120 columns passes | lab/x.sh #!/usr/bin/env -S bash{words to 120}
+fail | width/shell:wide @ lab/x.sh:2 | a line like a shebang after the first line fails | lab/x.sh # A shell script.; lab/x.sh #!/usr/bin/env -S bash{words to 101}
+pass | - | a shellcheck directive of 120 columns passes | lab/x.sh # shellcheck disable=SC2317 # A{words to 120}
+pass | - | an indented shellcheck directive passes | lab/x.sh f() {; lab/x.sh   # shellcheck disable=SC2034{words to 120}; lab/x.sh }
+fail | width/shell:wide @ lab/x.sh:1 | a comment that names shellcheck after a word fails | lab/x.sh # See shellcheck{words to 101}
+fail | width/toml:wide @ crates/x/Cargo.toml:1 | a shellcheck directive in a TOML file is a comment and fails | crates/x/Cargo.toml # shellcheck disable=SC2317{words to 101}
+pass | - | the Inputs line of a self-test passes, which scripts/check-all.sh reads as one line | scripts/test-x.sh # Inputs: scripts/x.sh{words to 120}
+fail | width/shell:wide @ lab/x.sh:1 | an Inputs line outside a self-test fails | lab/x.sh # Inputs: lab/y.sh{words to 101}
+fail | width/toml:wide @ crates/x/Cargo.toml:2 | a TOML comment of 101 columns fails | crates/x/Cargo.toml [package]; crates/x/Cargo.toml # A{words to 101}
+fail | width/toml:wide @ profiles/x.toml:1 | an indented TOML comment of 101 columns fails | profiles/x.toml     # A{words to 101}
+pass | - | a TOML value of 120 columns is not read and passes | crates/x/Cargo.toml description = "a{words to 118}"
+fail | width/proto:wide @ crates/x/proto/x.proto:1 | a proto comment of 101 columns fails | crates/x/proto/x.proto // A{words to 101}
+fail | width/proto:wide @ crates/x/proto/x.proto:2 | an indented proto comment of 101 columns fails | crates/x/proto/x.proto message M {; crates/x/proto/x.proto   // A{words to 101}; crates/x/proto/x.proto }
+pass | - | a proto field of 120 columns is not read and passes | crates/x/proto/x.proto   string a{words to 110} = 1;
+pass | - | a URL alone on a proto comment line passes | crates/x/proto/x.proto // https://example.com/{letters to 120}
+pass | - | a script the template ships, which the table leaves out, passes | scripts/check-docs.sh # A{words to 120}
+pass | - | the TOML file the template ships, which the table leaves out, passes | nuc.toml # A{words to 120}

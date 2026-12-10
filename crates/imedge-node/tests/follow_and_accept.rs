@@ -26,7 +26,6 @@ use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::testing::{Holder, TestCa};
 use imedge_adapter_pki::tls::{TrustDomain, server_name, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
-use imedge_adapter_store::RedbStateStore;
 use imedge_app::management::ChangeStream;
 use imedge_app::node::NodeInfo;
 use imedge_app::peer::{Role, Strict};
@@ -78,10 +77,7 @@ async fn until(what: &str, mut holds: impl FnMut() -> bool) {
 
 /// Runs `imedge` with `args`, and returns whether it succeeded and what it printed.
 fn imedge(args: &[&str]) -> (bool, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args(args)
-        .output()
-        .unwrap();
+    let output = common::output(Command::new(env!("CARGO_BIN_EXE_imedge")).args(args));
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     (output.status.success(), text)
@@ -435,22 +431,23 @@ impl Edge {
 
     /// Writes three entries of the PHP hub's target into the stopped node's state store.
     fn written(&self) -> Vec<StreamPosition> {
-        let store = RedbStateStore::open(&self.dir.join("state.redb")).unwrap();
-        ["reachable", "failing", "reachable"]
-            .into_iter()
-            .map(|state| {
-                store
-                    .apply(&RecordUpdate {
-                        target: PHP_TARGET,
-                        scenario: Uuid::from_u128(0x5c),
-                        records: vec![InventoryRecord::target_health(state)],
-                        complete: Vec::new(),
-                        removed: Vec::new(),
-                    })
-                    .unwrap()[0]
-                    .position
-            })
-            .collect()
+        common::state_store(&self.dir.join("state.redb"), |store| {
+            ["reachable", "failing", "reachable"]
+                .into_iter()
+                .map(|state| {
+                    store
+                        .apply(&RecordUpdate {
+                            target: PHP_TARGET,
+                            scenario: Uuid::from_u128(0x5c),
+                            records: vec![InventoryRecord::target_health(state)],
+                            complete: Vec::new(),
+                            removed: Vec::new(),
+                        })
+                        .unwrap()[0]
+                        .position
+                })
+                .collect()
+        })
     }
 
     fn path(&self) -> &str {
@@ -524,9 +521,7 @@ impl Edge {
 
 /// Stops `child` by SIGTERM.
 fn stop(mut child: Running) {
-    let _ = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status();
+    let _ = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
     let _ = child.wait();
 }
 
@@ -756,13 +751,14 @@ async fn the_rust_hub_reads_every_entry(
     })
     .await;
     stop(child);
-    let store = RedbStateStore::open(&edge.dir.join("state.redb")).unwrap();
-    let kept: Vec<StreamPosition> = store
-        .after(StreamPosition::ZERO, 1000)
-        .unwrap()
-        .iter()
-        .map(|change| change.position)
-        .collect();
+    let kept: Vec<StreamPosition> = common::state_store(&edge.dir.join("state.redb"), |store| {
+        store
+            .after(StreamPosition::ZERO, 1000)
+            .unwrap()
+            .iter()
+            .map(|change| change.position)
+            .collect()
+    });
     let after_first = |p: &&StreamPosition| (switches[0]..switches[1]).contains(&p.ms);
     assert!(
         read.iter().any(|p| after_first(&p)),
@@ -805,8 +801,8 @@ async fn the_php_hub_is_refused_where_an_entry_above_its_position_is_gone() {
         &settings,
     );
     let written = edge.written();
-    {
-        let store = Arc::new(RedbStateStore::open(&edge.dir.join("state.redb")).unwrap());
+    common::state_store(&edge.dir.join("state.redb"), |store| {
+        let store = Arc::new(store);
         let state: Arc<dyn StateStore> = store.clone();
         let php = StreamMethods::new(
             Arc::new(ChangeStream::new(state).identifying([PHP_TARGET])),
@@ -818,7 +814,7 @@ async fn the_php_hub_is_refused_where_an_entry_above_its_position_is_gone() {
             (store.floor().unwrap(), store.horizon().unwrap()),
             (written[0], written[1])
         );
-    }
+    });
     let original = edge.text();
     let named = |text: &str| {
         text.contains(&written[1].to_string()) && text.contains(&written[0].to_string())

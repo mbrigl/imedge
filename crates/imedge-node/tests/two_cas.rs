@@ -37,10 +37,8 @@ const HUB: Uuid = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
 
 /// Runs `imedge` with `args`, and returns whether it succeeded and what it printed.
 fn imedge(args: &[&str]) -> (bool, String) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-        .args(args)
-        .output()
-        .unwrap();
+    let output =
+        common::output(std::process::Command::new(env!("CARGO_BIN_EXE_imedge")).args(args));
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     (output.status.success(), text)
@@ -219,9 +217,8 @@ async fn the_peer_link_takes_the_php_certificate_and_the_hub_link_the_hubs() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let mut child = child;
-    let _ = std::process::Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status();
+    let _ =
+        common::output(std::process::Command::new("kill").args(["-TERM", &child.id().to_string()]));
     let _ = child.wait();
     let log = std::fs::read_to_string(dir.join("node.log")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

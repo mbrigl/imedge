@@ -7,6 +7,8 @@
 //! Without them it checks nothing and says so, but in CI (`CI` set) it fails.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod common;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -167,15 +169,15 @@ fn a_php_nodes_file_is_written_into_and_reported_to_no_reader_a_second_time() {
         "no file reported a second time"
     );
     stores.stores()[0].flush(&entry.filename).unwrap();
-    let fetched = std::process::Command::new(program("rrdtool").unwrap())
-        .args(["lastupdate"])
-        .arg(
-            Layout::of_store(&dir.join("store"))
-                .data()
-                .join(&entry.filename),
-        )
-        .output()
-        .unwrap();
+    let fetched = common::output(
+        std::process::Command::new(program("rrdtool").unwrap())
+            .args(["lastupdate"])
+            .arg(
+                Layout::of_store(&dir.join("store"))
+                    .data()
+                    .join(&entry.filename),
+            ),
+    );
     let text = String::from_utf8_lossy(&fetched.stdout);
     assert!(text.contains(&format!("{}:", T + 2)), "{text}");
     drop(stores);

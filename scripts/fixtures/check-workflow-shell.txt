@@ -1,0 +1,45 @@
+# The cases of scripts/check-workflow-shell.sh, read by scripts/test-check-workflow-shell.sh; the
+# check itself reads no table.
+#
+# A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
+# any other line of no kind below and names it. Every other line has fields separated by ' | ':
+#
+#   pass | <field> | <name> | <tree>
+#   fail | <field> | <name> | <tree>
+#
+# The field is '-' or a key and its subjects, as table_holds of scripts/lib/selftest.sh reads it.
+# The tree is a list of steps separated by '; ', each a path and a line appended to that file, which
+# git adds; the line keeps its leading blanks after the one blank that follows the path. A step
+# 'untracked <path> <line>' writes the line without adding the file, and a step 'empty' builds a
+# repository with no workflow.
+#
+# The rule stands in the header of scripts/check-workflow-shell.sh.
+
+pass | - | a workflow whose defaults run every step with bash passes | .github/workflows/x.yml on: push; .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     runs-on: ubuntu-latest; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - run: false | true
+pass | - | a quoted bash and a trailing comment pass | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: "bash" # pipefail
+pass | - | a defaults block with a working directory passes | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     working-directory: crates; .github/workflows/x.yml     shell: bash
+fail | pipefail/defaults:absent @ .github/workflows/x.yml | a workflow without defaults fails and is named | .github/workflows/x.yml on: push; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - run: false | true
+fail | pipefail/defaults:absent @ .github/workflows/x.yaml | a workflow ending in .yaml is read | .github/workflows/x.yaml on: push
+fail | pipefail/defaults:absent @ .github/workflows/x.yml | defaults without run fail | .github/workflows/x.yml defaults:; .github/workflows/x.yml   other:; .github/workflows/x.yml     shell: bash
+fail | pipefail/defaults:absent @ .github/workflows/x.yml | defaults of a job alone fail, since the workflow has none | .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     defaults:; .github/workflows/x.yml       run:; .github/workflows/x.yml         shell: bash
+fail | pipefail/defaults:absent @ .github/workflows/x.yml | defaults in flow style are not read and fail | .github/workflows/x.yml defaults: { run: { shell: bash } }
+fail | pipefail/defaults:absent @ .github/workflows/x.yml | a shell in a comment is no default | .github/workflows/x.yml # defaults:; .github/workflows/x.yml #   run:; .github/workflows/x.yml #     shell: bash
+fail | pipefail/shell:without @ .github/workflows/x.yml:3 | defaults with sh fail on their line | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: sh
+fail | pipefail/shell:without @ .github/workflows/x.yml:3 | defaults with bash and no pipefail fail | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash -e {0}
+pass | - | defaults with bash and its option pipefail pass | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash -euo pipefail {0}
+fail | pipefail/shell:without @ .github/workflows/x.yml:3 | defaults without a shell fail on the line of run | .github/workflows/x.yml on: push; .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     working-directory: crates
+fail | pipefail/shell:without @ .github/workflows/x.yml:10 | a step with sh fails on its line | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     runs-on: ubuntu-latest; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - uses: actions/checkout@v7; .github/workflows/x.yml       - run: false | true; .github/workflows/x.yml         shell: sh
+fail | pipefail/shell:without @ .github/workflows/x.yml:7 | a step whose first key is its shell fails | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     steps:; .github/workflows/x.yml     - shell: python; .github/workflows/x.yml       run: print(1)
+fail | pipefail/shell:without @ .github/workflows/x.yml:8 | defaults of a job with sh fail | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     defaults:; .github/workflows/x.yml       run:; .github/workflows/x.yml         shell: sh
+pass | - | defaults of a job with bash pass | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     defaults:; .github/workflows/x.yml       run:; .github/workflows/x.yml         shell: bash
+pass | - | a step with bash passes | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - run: true; .github/workflows/x.yml         shell: bash
+pass | - | a job named shell is no shell | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   shell:; .github/workflows/x.yml     runs-on: ubuntu-latest
+pass | - | an input named shell of an action is no shell | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - uses: some/action@v1; .github/workflows/x.yml         with:; .github/workflows/x.yml           shell: sh
+pass | - | a line of a block scalar is no key | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - run: |; .github/workflows/x.yml           cat <<EOF; .github/workflows/x.yml           shell: sh; .github/workflows/x.yml           EOF
+pass | - | a folded block scalar of a name is no key | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - name: >-; .github/workflows/x.yml           shell: sh; .github/workflows/x.yml         run: true
+fail | pipefail/shell:without @ .github/workflows/x.yml:10 | a key after a block scalar is read | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - run: |; .github/workflows/x.yml           true; .github/workflows/x.yml ; .github/workflows/x.yml         shell: sh
+fail | pipefail/shell:without @ .github/workflows/x.yml:3 | a shell given by an expression fails | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: ${{ inputs.shell }}
+fail | pipefail/defaults:absent @ .github/workflows/y.yml | each workflow is read, and the one without is named | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/y.yml on: push
+fail | pipefail/defaults:absent @ .github/workflows/new.yml | a new workflow git does not ignore is read before it is added | untracked .github/workflows/new.yml on: push
+pass | - | a YAML file outside the workflows is not read | .github/dependabot.yml version: 2
+pass | - | a repository without workflows passes | empty

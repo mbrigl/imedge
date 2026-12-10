@@ -96,11 +96,8 @@ impl Setup {
 
     /// Stops the hub with SIGTERM, waits until it has exited, and returns its log.
     fn stop(&self, child: Running) -> String {
-        let kill = Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
-            .status()
-            .unwrap();
-        assert!(kill.success());
+        let kill = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
+        assert!(kill.status.success());
         assert_eq!(self.receive(), "STOPPING=1\n");
         let output = child.into_child().wait_with_output().unwrap();
         let log = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -109,13 +106,13 @@ impl Setup {
     }
 
     fn back_up(&self, directory: &Path) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
-            .arg("backup")
-            .arg(directory)
-            .arg("--config")
-            .arg(&self.config)
-            .output()
-            .unwrap()
+        common::output(
+            Command::new(env!("CARGO_BIN_EXE_imedge-hub"))
+                .arg("backup")
+                .arg(directory)
+                .arg("--config")
+                .arg(&self.config),
+        )
     }
 }
 

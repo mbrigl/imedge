@@ -94,7 +94,8 @@
 #   packaging/install     the notes of the node (edge) and of the hub (hub) installed
 #
 # Usage, as root, from a copy of this repository:
-#     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply] [--web-user <user>] [--hub]
+#     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply]
+#                          [--web-user <user>] [--hub]
 #
 #   --release          the directory of the release binaries
 #                      (target/<arch>-unknown-linux-musl/release, <arch> of uname -m)
