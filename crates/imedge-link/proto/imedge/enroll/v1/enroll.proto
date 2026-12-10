@@ -1,5 +1,5 @@
 // The messages of the enrollment of a node at the hub's CA, major version 1
-// (SEC-enrollment-tokens-by-hub-command §2). A connection under the ALPN protocol `imedge-enroll/1`
+// (SEC-tokens-name-node-until-switch §2). A connection under the ALPN protocol `imedge-enroll/1`
 // carries one request and its response, each in one frame of the hub link's framing, at most
 // 64 KiB.
 //

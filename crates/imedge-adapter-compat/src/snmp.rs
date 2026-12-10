@@ -7,7 +7,9 @@
 //! browser of Icinga Web 2 send, and it answers every `snmp.walk` with "Temporarily disabled".
 //! The node takes both forms of an address and walks a page of a subtree at a time. As the PHP
 //! node, it asks only an address that is one of its targets, with that target's own credential,
-//! so that no caller has it send a stored credential elsewhere.
+//! so that no caller has it send a stored credential elsewhere. A third deviation (the maintainer,
+//! 2026-12-09): where the answer of `snmp.scenario` would pass the bound of an answer, the node
+//! answers an error without rows, where the PHP node answers in full.
 //!
 //! Mirrors im-edge/snmp-feature@e264775: the methods of the namespace `snmp`,
 //! their parameters, the form of their answers and errors, and the names of the PHP node's
@@ -24,7 +26,7 @@ use imedge_app::snmp::{Oid, SnmpError, SnmpValue, VarBind};
 use imedge_app::snmp_management::{SnmpManagement, SnmpManagementError};
 use imedge_domain::scenario::Conversion;
 use imedge_domain::{Request, Scenario, StreamPosition};
-use imedge_wire::answer::{json_size, within};
+use imedge_wire::answer::{BYTES_AT_MOST, json_size, within};
 use imedge_wire::jsonrpc::{ADDRESS_NOT_ALLOWED, INVALID_POSITION};
 use imedge_wire::stream_id::StreamId;
 use serde_json::{Map, Value, json};
@@ -342,8 +344,14 @@ pub(crate) fn job_status(status: &JobStatus) -> Value {
     })
 }
 
-/// A method of the namespace `snmp`.
-pub fn method(snmp: &SnmpManagement, method: &str, params: &Value) -> Result<Value, Failure> {
+/// A method of the namespace `snmp`, handing a line for the log, such as that an answer was
+/// refused for its size, to `log`.
+pub fn method(
+    snmp: &SnmpManagement,
+    method: &str,
+    params: &Value,
+    log: &dyn Fn(&str),
+) -> Result<Value, Failure> {
     let p = Params(params);
     match method {
         "snmp.getKnownTargetsHealth" => Ok(Value::Object(
@@ -356,11 +364,16 @@ pub fn method(snmp: &SnmpManagement, method: &str, params: &Value) -> Result<Val
         "snmp.scenario" => {
             let credential = p.uuid(0, "credentialUuid")?;
             let address = p.address(1, "address")?;
-            let scenario = scenario(&p.text(2, "name")?).ok_or_else(|| {
+            let name = p.text(2, "name")?;
+            let scenario = scenario(&name).ok_or_else(|| {
                 Failure::method(format!("Got no such scenario: {}", p.raw_name()))
             })?;
             let (bindings, took) = snmp.run(credential, address, &scenario).map_err(failed)?;
-            Ok(response(address, &bindings, took))
+            let (answer, refused) = whole_response(&name, address, &bindings, took);
+            if let Some(line) = refused {
+                log(&line);
+            }
+            answer
         }
         "snmp.scenarioObject" => Err(Failure::method("This method is deprecated")),
         "snmp.triggerScenario" => {
@@ -491,6 +504,39 @@ fn property_type(conversion: &Conversion) -> &'static str {
 /// The answer of a request in the PHP node's form of an SNMP response.
 pub(crate) fn response(address: SocketAddr, bindings: &[VarBind], took: Duration) -> Value {
     envelope(address, bindings.iter().map(binding).collect(), took)
+}
+
+/// The answer of the scenario `name` in the PHP node's form of an SNMP response, with every
+/// binding of `bindings`, or, where they would take its JSON past `BYTES_AT_MOST`, an error that
+/// names the bound and the scenario, with none of them, and the line that tells the log so. The
+/// PHP protocol has no continuation of this answer, so a cut answer would lose rows of a table
+/// without a sign to its client; the PHP node answers in full, however long, a deviation of the
+/// compatibility contract (the maintainer, 2026-12-09). `name` is the name of a defined scenario,
+/// as the caller gave it.
+fn whole_response(
+    name: &str,
+    address: SocketAddr,
+    bindings: &[VarBind],
+    took: Duration,
+) -> (Result<Value, Failure>, Option<String>) {
+    let mut answer = envelope(address, Vec::new(), took);
+    let sized = bindings.iter().map(binding).map(|b| (json_size(&b), b));
+    let (held, bytes) = within(json_size(&answer), sized);
+    if held.len() < bindings.len() || bytes > BYTES_AT_MOST {
+        let line = format!(
+            "refused the answer of snmp.scenario {name} at {address}: its {} bindings would take \
+             more than {BYTES_AT_MOST} bytes, the bound of an answer",
+            bindings.len()
+        );
+        let failure = Failure::method(format!(
+            "The answer of the scenario {name} would take more than {BYTES_AT_MOST} bytes, the \
+             bound of an answer, so the node sends none of its rows; snmp.walk reads a table a \
+             page at a time"
+        ));
+        return (Err(failure), Some(line));
+    }
+    answer["result"]["varBinds"] = Value::Array(held);
+    (Ok(answer), None)
 }
 
 /// A page of a walk in the PHP node's form of an SNMP response: the bindings of `bindings` up to

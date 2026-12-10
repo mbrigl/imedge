@@ -323,6 +323,9 @@ impl Around {
                     .with_tokens(tokens.clone())
                     .with_distribution(distribution.clone())
                     .with_certificates(ca.authority.clone(), config.node.uuid)
+                    // The hub reads the mark of the switch at its start: the switch and the import
+                    // write it before the hub's next start (SEC-tokens-name-node-until-switch §10).
+                    .with_switch_mark(config.hub.switched)
                     .serve(store, state.clone())
             })
             .map_err(HubError::Admin)?;
@@ -387,7 +390,7 @@ impl Around {
 }
 
 /// How often the hub deletes the rows of the enrollment tokens past their keeping, 7 days after
-/// they expired (SEC-enrollment-tokens-by-hub-command §4), so that a hub that reads no token for
+/// they expired (SEC-tokens-name-node-until-switch §4), so that a hub that reads no token for
 /// weeks keeps none longer.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 

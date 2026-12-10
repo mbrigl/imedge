@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # The build script of the Rust workspace: the build, test, and lint commands of the toolchain ADR
-# (clauses 5 to 8 of OPS-rust-stable-cargo) and the dependency gates of SEC-no-system-libraries.
+# (clauses 5 to 8 of OPS-cargo-tests-name-all-failures), the test command with --no-fail-fast,
+# and the dependency gates of SEC-no-system-libraries.
 #
 # It runs, in this order, and stops at the first step that fails:
 #   0. the C headers of musl for aarch64       present, from musl-dev:arm64, named on a line that
@@ -35,7 +36,9 @@
 #                                              async-snmp to a device, named on a line that ends
 #                                              in [build/device:write]
 #   6. cargo build --workspace --locked
-#   7. cargo test --workspace --locked         the tests, the structural test of the shape too
+#   7. cargo test --workspace --locked         the tests, the structural test of the shape too,
+#      --no-fail-fast                          past a failing test binary, so that the step names
+#                                              every failing test; so do the tests of step 8
 #   8. cargo test per role                     each composition crate alone, with the features
 #                                              of its own build rather than the workspace's: the
 #                                              edge with the support of the PHP hub, the edge
@@ -58,6 +61,9 @@
 # protox alone (OPS-hub-link-crates-chosen §2).
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
 # it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
+# The step that fails leaves its whole output in .scratch/check-build-failure.log, which git
+# ignores, and the run's last line names that log: the git hooks print the output of a check only
+# to a terminal, which a session may cut.
 #
 # The static release step decides Q-2 for the release binaries. The bundled SQLite is compiled
 # without the loading of extensions everywhere, by LIBSQLITE3_FLAGS in .cargo/config.toml; the
@@ -155,17 +161,31 @@ RELEASE_INPUTS=(':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' ':(glob)**/build.r
   rust-toolchain.toml scripts/check-build.sh)
 RELEASE_STAMP="${CARGO_TARGET_DIR:-target}/check-build-static-release.stamp"
 
+# The log of the last step that failed, and the file each step writes its output to as it runs.
+FAILURE_LOG="$ROOT/.scratch/check-build-failure.log"
+if ! mkdir -p "$ROOT/.scratch" \
+  || ! step_log="$(mktemp "$ROOT/.scratch/check-build-step.XXXXXX")"; then
+  echo "check-build: cannot write the log of a step under $ROOT/.scratch" >&2
+  exit 1
+fi
+trap 'rm -f "$step_log"' EXIT
+
 # step <label> <command...> — run one step; stop the script when it fails. When the step ends,
 # passed or failed, a line names it in quotes and the whole seconds it ran, before the key
-# [build/step:seconds], so that a run shows which step costs what.
+# [build/step:seconds], so that a run shows which step costs what. The step's output, stderr
+# included, goes to the terminal and to a file. When the step fails, the file becomes the log
+# FAILURE_LOG, which the last line names before the key [build/step:failed], so that a session
+# that keeps only the end of the output still finds the whole of it. A run that passes leaves the
+# log of an earlier failure as it is.
 step() {
   local label="$1" start=$SECONDS rc=0
   shift
-  echo "==> $label"
-  "$@" || rc=$?
+  { echo "==> $label"; "$@"; } 2>&1 | tee "$step_log"
+  rc="${PIPESTATUS[0]}"
   echo "check-build: \"$label\" took $((SECONDS - start)) s [build/step:seconds]"
   if ((rc != 0)); then
-    echo "check-build: $label failed" >&2
+    mv -f "$step_log" "$FAILURE_LOG"
+    echo "check-build: $label failed; its whole output is in $FAILURE_LOG [build/step:failed]" >&2
     exit 1
   fi
 }
@@ -394,14 +414,14 @@ role_tests() {
   # The build variable moves the OID of the roles extension; the PKI adapter's tests read it back
   # under that base. A target directory of its own keeps the default build's crates as they are.
   IMEDGE_ROLES_OID_BASE=1.2.3.4 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/roles-base" \
-    cargo test -p imedge-adapter-pki --locked --features testing || return 1
+    cargo test -p imedge-adapter-pki --locked --no-fail-fast --features testing || return 1
 }
 
 # role_test <args...> — cargo test with the arguments, named first on a line that ends in
 # [build/roles:tests], so that a run shows what each build of a role runs.
 role_test() {
   echo "check-build: cargo test $* [build/roles:tests]"
-  cargo test --locked "$@"
+  cargo test --locked --no-fail-fast "$@"
 }
 
 # gated_tests <crate> <feature> <on|off> [name...] — the integration tests of the crate whose code
@@ -502,7 +522,7 @@ step "Composition crates apart" roles_apart
 step "The hub without its feature mysql holds no MySQL client" hub_without_mysql
 step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked
-step "Tests" cargo test --workspace --locked
+step "Tests" cargo test --workspace --locked --no-fail-fast
 step "Tests of each role" role_tests
 step "Static release binaries" static_release
 echo "Build, tests, lints, and dependency gates passed."

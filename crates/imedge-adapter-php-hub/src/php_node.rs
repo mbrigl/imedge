@@ -25,6 +25,7 @@
 //! Mirrors im-edge/metrics-feature@46e7280: the hash `ci` of a metric
 //! store's Redis, from measured instance to file, data source names, and their aliases.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -414,7 +415,8 @@ fn holds_rrd_files(files: &dyn NodeFiles, data: &Path) -> io::Result<bool> {
 }
 
 /// A file of the map, from its key, the instance as `[device, metric, instance, tags]`, and its
-/// value, the file with its data source names and their aliases.
+/// value, the file with its data sources in the order of the file and the label of each whose name
+/// differs from it.
 fn php_file(name: &str, config: &str) -> Result<PhpFile, String> {
     let ci: Vec<Value> = serde_json::from_str(name).map_err(|e| e.to_string())?;
     let [device, metric, instance, tags] = ci.as_slice() else {
@@ -435,18 +437,31 @@ fn php_file(name: &str, config: &str) -> Result<PhpFile, String> {
         Value::Null => serde_json::Map::new(),
         _ => return Err("dsMap is no map".into()),
     };
-    let mut data_sources = Vec::with_capacity(config.ds_names.len());
-    for value in &config.ds_names {
-        let in_file = match aliases.get(value) {
-            None => value.clone(),
-            Some(Value::String(s)) => s.clone(),
-            Some(_) => return Err(format!("dsMap.{value} is no string")),
+    // The map holds a label for each data source whose name differs from it, keyed by the label.
+    let mut labels = HashMap::with_capacity(aliases.len());
+    for (label, name) in &aliases {
+        let Value::String(name) = name else {
+            return Err(format!("dsMap.{label} is no string"));
         };
-        data_sources.push((in_file, value.clone()));
+        if !config.ds_names.contains(name) {
+            return Err(format!(
+                "dsMap.{label} names {name}, no data source of dsNames"
+            ));
+        }
+        if labels.insert(name.as_str(), label.as_str()).is_some() {
+            return Err(format!(
+                "dsMap.{label} names {name}, which another label names already"
+            ));
+        }
     }
-    if let Some(alias) = aliases.keys().find(|k| !config.ds_names.contains(k)) {
-        return Err(format!("dsMap.{alias} names no data source of dsNames"));
-    }
+    let data_sources = config
+        .ds_names
+        .iter()
+        .map(|name| {
+            let label = labels.get(name.as_str()).copied().unwrap_or(name);
+            (name.clone(), label.to_owned())
+        })
+        .collect();
     Ok(PhpFile {
         uuid: config.uuid,
         filename: config.filename,
@@ -1116,11 +1131,28 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
     }
 
+    const DEVICE: &str = r#"["d","m",null,[]]"#;
+
+    /// The value of an entry of the map, of the data sources `ds_names` and the map `ds_map`, as
+    /// JSON text.
+    fn config(ds_names: &str, ds_map: &str) -> String {
+        format!(
+            r#"{{"uuid":"9a3e51f0-77c2-4d8e-b1a0-5c6d7e8f9012","filename":"x.rrd","dsNames":{ds_names}{ds_map}}}"#
+        )
+    }
+
+    fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(name, label)| ((*name).to_owned(), (*label).to_owned()))
+            .collect()
+    }
+
     #[test]
     fn an_entry_of_the_map_becomes_a_file_with_its_data_sources_in_order() {
         let file = php_file(
             r#"["6b1c0000-0000-4000-8000-000000000011","if_traffic","2",{"a":"b"}]"#,
-            r#"{"uuid":"9a3e51f0-77c2-4d8e-b1a0-5c6d7e8f9012","filename":"9a/9a3e51f077c24d8eb1a05c6d7e8f9012.rrd","dsNames":["ifInOctets","ifHCOutBroadcastPkts"],"dsMap":{"ifHCOutBroadcastPkts":"ifHCOutBroadcastPkt"}}"#,
+            r#"{"uuid":"9a3e51f0-77c2-4d8e-b1a0-5c6d7e8f9012","filename":"9a/9a3e51f077c24d8eb1a05c6d7e8f9012.rrd","dsNames":["ifInOctets","ifHCOutBroadcastPkt"],"dsMap":{"ifHCOutBroadcastPkts":"ifHCOutBroadcastPkt"}}"#,
         )
         .unwrap();
         assert_eq!(file.device, "6b1c0000-0000-4000-8000-000000000011");
@@ -1128,26 +1160,65 @@ mod tests {
         assert_eq!(file.tags, r#"{"a":"b"}"#);
         assert_eq!(
             file.data_sources,
-            [
-                ("ifInOctets".to_owned(), "ifInOctets".to_owned()),
-                (
-                    "ifHCOutBroadcastPkt".to_owned(),
-                    "ifHCOutBroadcastPkts".to_owned()
-                ),
-            ]
+            pairs(&[
+                ("ifInOctets", "ifInOctets"),
+                ("ifHCOutBroadcastPkt", "ifHCOutBroadcastPkts"),
+            ])
         );
-        let without = php_file(
-            r#"["d","m",null,[]]"#,
-            r#"{"uuid":"9a3e51f0-77c2-4d8e-b1a0-5c6d7e8f9012","filename":"x.rrd","dsNames":["v"],"dsMap":[]}"#,
+        let without = php_file(DEVICE, &config(r#"["v"]"#, r#","dsMap":[]"#)).unwrap();
+        assert_eq!((without.instance, without.tags.as_str()), (None, "[]"));
+    }
+
+    // The map of the PHP node maps a label to the name of its data source, as `aliasMap` of
+    // `DsList` in imedge/rrd-structure builds it and `schema/php-hub/metrics-feature.md` says.
+    #[test]
+    fn each_data_source_holds_the_label_the_map_names_it_for() {
+        let file = php_file(
+            DEVICE,
+            &config(
+                r#"["Memory_in_Byte","swap_used"]"#,
+                r#","dsMap":{"Memory in Byte":"Memory_in_Byte","swap used":"swap_used"}"#,
+            ),
         )
         .unwrap();
-        assert_eq!((without.instance, without.tags.as_str()), (None, "[]"));
+        assert_eq!(
+            file.data_sources,
+            pairs(&[
+                ("Memory_in_Byte", "Memory in Byte"),
+                ("swap_used", "swap used")
+            ])
+        );
+    }
+
+    #[test]
+    fn without_a_map_each_data_source_holds_its_own_name() {
+        for ds_map in [r#","dsMap":{}"#, r#","dsMap":[]"#, r#","dsMap":null"#, ""] {
+            let file = php_file(DEVICE, &config(r#"["a","b"]"#, ds_map)).unwrap();
+            assert_eq!(
+                file.data_sources,
+                pairs(&[("a", "a"), ("b", "b")]),
+                "{ds_map}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_map_that_names_no_data_source_of_the_file_is_refused_naming_its_label() {
+        for (ds_map, label) in [
+            (r#","dsMap":{"w x":"x"}"#, "w x"),
+            (r#","dsMap":{"w x":1}"#, "w x"),
+            (r#","dsMap":{"w x":"v","y z":"v"}"#, "y z"),
+            (r#","dsMap":"v""#, "dsMap"),
+        ] {
+            let error = php_file(DEVICE, &config(r#"["v"]"#, ds_map)).unwrap_err();
+            assert!(error.contains(label), "{ds_map}: {error}");
+        }
     }
 
     #[test]
     fn an_entry_the_migration_has_no_place_for_is_refused() {
-        let config = r#"{"uuid":"9a3e51f0-77c2-4d8e-b1a0-5c6d7e8f9012","filename":"x.rrd","dsNames":["v"],"dsMap":{"w":"x"}}"#;
-        assert!(php_file(r#"["d","m",null,[]]"#, config).is_err());
-        assert!(php_file(r#"["d","m"]"#, config).is_err());
+        let config = config(r#"["v"]"#, r#","dsMap":{"w":"x"}"#);
+        assert!(php_file(DEVICE, &config).is_err());
+        assert!(php_file(r#"["d","m"]"#, &config).is_err());
     }
 }

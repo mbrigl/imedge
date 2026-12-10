@@ -70,6 +70,13 @@ pub enum ImportError {
         refusals.join("\n")
     )]
     Refused { at: String, refusals: Vec<String> },
+    #[error(
+        "the central database {at} holds no RRD file of the metric store {}, whose files the \
+         import is to leave out, so the import writes nothing; name the uuid of the PHP hub's \
+         .icinga-metrics/metric-store.json",
+        stores.iter().map(Uuid::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    NoStore { at: String, stores: Vec<Uuid> },
 }
 
 /// The settings of an import beside the source.
@@ -78,6 +85,11 @@ pub struct Options {
     /// The metric stores of the hub itself, whose RRD files the hub's own store keeps apart from
     /// those of the edge nodes: the store of the Icinga performance data.
     pub own_stores: Vec<Uuid>,
+    /// The metric stores whose RRD files the import leaves out and reports: the PHP hub's own
+    /// store of Icinga performance data in shadow operation, which the Rust hub writes itself.
+    /// The database does not tell that store from a node's, so the operator names it. A store
+    /// of which the database holds no file is refused.
+    pub left_out_stores: Vec<Uuid>,
     /// The hub that imports, which records itself among the nodes under its name at each start:
     /// a node of the source of that name under another UUID is refused.
     pub hub: Option<NodeIdentity>,
@@ -156,6 +168,12 @@ async fn on_snapshot(
     let snapshot = snapshot(connection, options, &mut findings)
         .await
         .map_err(store)?;
+    if !findings.absent_stores.is_empty() {
+        return Err(ImportError::NoStore {
+            at: at.to_owned(),
+            stores: findings.absent_stores,
+        });
+    }
     if !findings.refusals.lines.is_empty() {
         return Err(ImportError::Refused {
             at: at.to_owned(),
@@ -305,6 +323,8 @@ pub(crate) struct Findings {
     /// The records the import leaves out, each with its target: those of a target that has
     /// neither system information nor a node, and the RRD files no node is found for.
     pub(crate) left_out: Vec<(Uuid, InventoryRecord)>,
+    /// The stores of [`Options::left_out_stores`] of which the database holds no file.
+    pub(crate) absent_stores: Vec<Uuid>,
 }
 
 impl Findings {

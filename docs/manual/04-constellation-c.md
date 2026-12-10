@@ -91,9 +91,12 @@ uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"   # the hub's node UUID; the token
 name = "hub-01"
 role = "hub"
 
-# [hub]                                          # the defaults; each may be changed
+[hub]                                            # the paths default as below
 # state_directory = "/var/lib/imedge-hub"        # CA, database, tokens, reports, own store
 # admin_socket = "/run/imedge-hub/admin.sock"
+switched = true                  # the mark of the switch: a new installation without a PHP hub
+                                 # sets it; a hub that takes over a PHP hub leaves it out, and
+                                 # the switch writes it
 
 [hub-link]
 listen = "[::]:5670"            # hub links, enrollments, and renewals of the edge nodes; the
@@ -109,6 +112,13 @@ key = "/etc/imedge-hub/rest.key"           # owned by imedge-hub, mode 0600; or 
 # [store]
 # backend = "sqlite"            # the default
 ```
+
+`switched = true` is the mark of the switch
+([SEC-tokens-name-node-until-switch §10](../adr/SEC-tokens-name-node-until-switch.md)): it says
+that no PHP hub holds a node this hub does not know. Without it, the hub issues only enrollment
+tokens that name their node (step 2 of [Enrollment](#enrollment)). Set it by hand on a new
+installation alone. A hub in shadow operation beside a PHP hub must lack it until the switch
+([chapter 6](06-parallel-operation.md#switching-the-hub)), which writes it.
 
 Without `[hub-link]` the hub accepts no edge node, and without `[rest]` it serves no REST. The
 optional sections `[icinga]`, `[icinga.api]`, and `[icinga.clickhouse]` follow below. Every key:
@@ -192,9 +202,12 @@ by hand ([README, *Enrolling a node*](../../README.md#enrolling-a-node-at-the-ru
    # imedge-hub enrollment revoke <id>          # an unused token, at once
    ```
 
-   Name the node with `--node` wherever its UUID is known. A token without it enrolls any UUID the
-   hub does not know yet, which before the import of a PHP hub includes those of the PHP mesh
-   ([backlog](../backlog/generic-enrollment-token-enrolls-a-php-node-uuid.md)).
+   A token without `--node` enrolls any UUID the hub does not know yet, never one it knows. Before
+   the switch a PHP hub may hold nodes this hub does not know, so the hub issues such a token only
+   while its configuration holds the mark of the switch, `[hub] switched = true`
+   ([SEC-tokens-name-node-until-switch §3](../adr/SEC-tokens-name-node-until-switch.md)).
+   Without the mark it refuses, naming the rule, and issues nothing; name the node with `--node`
+   then. The hub reads the mark at its start.
 3. On the edge host, as root, feed the token's last line on standard input, so that it stays out
    of the shell's history and the process list:
 

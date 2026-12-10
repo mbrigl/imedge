@@ -16,9 +16,7 @@ use imedge_adapter_php_hub::link::{
 use imedge_adapter_php_hub::trust::{HubTrust, TransitionMode};
 use imedge_adapter_pki::ca::fingerprint;
 use imedge_adapter_pki::tls::{PeerTls, TrustDomain, peer_tls_with, server_name};
-use imedge_adapter_pki::{
-    NodeCredentials, certificate_request, certificates, crypto_provider, new_key,
-};
+use imedge_adapter_pki::{certificate_request, certificates, crypto_provider, new_key};
 use imedge_app::hub_stream::Following;
 use imedge_app::management::{ChangeStream, MetricStoreInfo};
 use imedge_app::node::NodeInfo;
@@ -29,7 +27,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::certificates::{names_node, replace, write_new};
+use crate::certificates::{names_node, node_credentials, replace, write_new};
 use crate::config::{Config, MeshSection};
 
 /// The mesh of a node, with its listeners bound, the peers it connects to, and the runtime it
@@ -83,8 +81,7 @@ pub fn open(
     let trust = section
         .trust(config.transition_mode())?
         .ok_or_else(|| format!("{} does not exist", section.ca.display()))?;
-    let credentials =
-        NodeCredentials::load(&section.certificate, &section.key).map_err(|e| e.to_string())?;
+    let credentials = node_credentials(&section.certificate, &section.key)?;
     let (chain, key) = credentials.into_parts();
     names_node(&chain[0], config.node.uuid)
         .map_err(|why| format!("{}: {why}", section.certificate.display()))?;
@@ -525,5 +522,58 @@ mod tests {
             error.message,
             "node.getName needs the calling peer, which the link did not name"
         );
+    }
+
+    // Criterion 3 of ticket 08 of takeover-hardening: the mesh the node's composition opens from
+    // its configuration takes the default share of passed-on answers; only the tests choose
+    // another.
+    // Verifies: ARC-composition-roots-only-wire, ARC-php-schema-in-shared-crate
+    #[test]
+    fn the_composition_opens_links_with_the_default_share_of_passed_on_answers() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use imedge_adapter_php_hub::link::PASSED_ON_ANSWERS_QUEUED_AT_MOST;
+        use imedge_adapter_pki::testing::{Holder, TestCa};
+
+        let node = Uuid::from_u128(0x4f1c_7a2e_0b5d_4e8a_9c3f_2d6b_8e1a_7f40);
+        let dir =
+            std::env::temp_dir().join(format!("imedge-peer-links-share-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ca = TestCa::new("hub CA");
+        let issued = ca.issue(&Holder::node(node, &[Role::Peer]));
+        let (ca_file, certificate, key) = (
+            dir.join("ca.pem"),
+            dir.join("node.pem"),
+            dir.join("node.key"),
+        );
+        std::fs::write(&ca_file, ca.certificate()).unwrap();
+        std::fs::write(&certificate, &issued.certificate).unwrap();
+        std::fs::write(&key, &issued.key).unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let path = dir.join("node.toml");
+        let text = format!(
+            "[node]\nuuid = \"{node}\"\nname = \"edge-01\"\nrole = \"edge\"\n\n[mesh]\n\
+             ca = \"{}\"\ncertificate = \"{}\"\nkey = \"{}\"\n",
+            ca_file.display(),
+            certificate.display(),
+            key.display()
+        );
+        std::fs::write(&path, text).unwrap();
+        let config = Config::load(&path).unwrap();
+        let info = Arc::new(NodeInfo {
+            identity: NodeIdentity {
+                uuid: node,
+                name: "edge-01".into(),
+            },
+            host: String::new(),
+            role: NodeRole::Edge,
+            listeners: Vec::new(),
+            connections: Vec::new(),
+        });
+        let links = open(&config, info, Arc::new(Following::new(None)))
+            .unwrap()
+            .expect("the peer links of [mesh]");
+        assert_eq!(links.mesh.answers_share(), PASSED_ON_ANSWERS_QUEUED_AT_MOST);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

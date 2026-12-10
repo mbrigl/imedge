@@ -285,6 +285,7 @@ fn replay_vars() -> BTreeMap<String, Value> {
         ("file", json!("ab/0d8b1c6e000040008000000000000006.rrd")),
         ("ds", json!("inOctets")),
         ("deviceAddress", json!("192.0.2.1:161")),
+        ("largeDeviceAddress", json!("192.0.2.2:161")),
     ] {
         vars.insert(name.to_owned(), value);
     }
@@ -373,6 +374,7 @@ fn fixture() -> BTreeMap<String, Value> {
         "file",
         "ds",
         "deviceAddress",
+        "largeDeviceAddress",
     ]
     .iter()
     .map(|name| ((*name).to_owned(), vars[*name].clone()))

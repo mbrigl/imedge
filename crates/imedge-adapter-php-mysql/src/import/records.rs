@@ -12,9 +12,11 @@
 //! An RRD file of a metric store of the hub itself is no record of a node: it goes to the hub's
 //! own files, with the tenant of its target where the target exists, the default tenant where its
 //! subject is a UUID of version 5, the name of an Icinga host that was never a target, and no
-//! tenant otherwise (API-versioned-rest-management §14).
+//! tenant otherwise (API-versioned-rest-management §14). An RRD file of a store the import is to
+//! leave out, the PHP hub's own in shadow operation, is neither: the import counts it and reports
+//! the count, since no node's stream holds it and the Rust hub writes its own.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use imedge_app::import::{OwnFile, Record, Snapshot};
 use imedge_app::resources::Owner;
@@ -366,6 +368,7 @@ async fn files(
     let table = "rrd_file";
     let translation = Translation::php_hub();
     let (read, file_nodes) = read_files(connection, &translation, findings).await?;
+    let read = leave_out(read, &options.left_out_stores, findings);
     let mut store_nodes: HashMap<Uuid, BTreeSet<Uuid>> = HashMap::new();
     for (_, file, device) in &read {
         if let Some(node) = file_nodes
@@ -456,6 +459,37 @@ async fn files(
         });
     }
     Ok(())
+}
+
+/// The files of `read` but those of [`Options::left_out_stores`], which are counted and reported
+/// per store; a store of which `read` holds no file is absent.
+fn leave_out(read: Vec<FileRow>, stores: &[Uuid], findings: &mut Findings) -> Vec<FileRow> {
+    let mut counts: BTreeMap<Uuid, usize> = stores.iter().map(|s| (*s, 0)).collect();
+    let kept = read
+        .into_iter()
+        .filter(|(_, file, _)| match counts.get_mut(&file.store) {
+            Some(count) => {
+                *count += 1;
+                false
+            }
+            None => true,
+        })
+        .collect();
+    for (store, count) in counts {
+        if count == 0 {
+            findings.absent_stores.push(store);
+        } else {
+            findings.report(
+                "rrd_file",
+                format!(
+                    "{count} files of the metric store {store} are left out: it is named as the \
+                     PHP hub's own store of Icinga performance data, which the hub writes itself \
+                     and no node's stream holds"
+                ),
+            );
+        }
+    }
+    kept
 }
 
 #[cfg(test)]

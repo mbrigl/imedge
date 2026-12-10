@@ -1,5 +1,5 @@
 //! The enrollment of a new node at the hub's CA with a one-time token, on the port of the hub
-//! link (SEC-enrollment-tokens-by-hub-command): the hub as a process over TCP on the loopback, its
+//! link (SEC-tokens-name-node-until-switch): the hub as a process over TCP on the loopback, its
 //! tokens issued by its command over the admin socket, and on the other side the edge node's
 //! client of the enrollment, or a peer of the test that speaks for itself where it plays an
 //! attacker.
@@ -127,11 +127,12 @@ fn assert_no_token(log: &str, token: &Token) {
 // token's tenant; a repeat with the same key receives the same certificate; a second node with
 // the used token is refused; the enrolled node's hub link comes up with the new certificate; the
 // log of the hub names the token's id, the node, and the outcome, and holds no token.
-// Verifies: SEC-enrollment-tokens-by-hub-command, SEC-mtls-node-identity-roles
+// Verifies: SEC-tokens-name-node-until-switch, SEC-mtls-node-identity-roles
 // Verifies: SEC-hub-ca-one-online-key
 #[tokio::test]
 async fn a_token_enrolls_a_new_node_once_whose_hub_link_then_comes_up() {
     let hub = Hub::new("enrolls");
+    hub.mark_switched();
     let child = hub.start();
     let acme = tenant(&hub, "acme");
     let token = issue(
@@ -208,14 +209,81 @@ async fn a_token_enrolls_a_new_node_once_whose_hub_link_then_comes_up() {
     assert_no_token(&log, &token);
 }
 
-// Criterion 4 of the ticket and the refusals of SEC-enrollment-tokens-by-hub-command §3 and §6: an
+/// The ids of the enrollment tokens the hub's command lists.
+fn listed(hub: &Hub) -> Vec<Uuid> {
+    let (ok, listed) = hub.command(&["enrollment", "list"]);
+    assert!(ok, "{listed}");
+    listed
+        .lines()
+        .filter_map(|l| l.split(' ').next().and_then(|id| Uuid::parse_str(id).ok()))
+        .collect()
+}
+
+// Ticket 05 of takeover-hardening, in SQLite mode: a hub whose configuration lacks the mark of
+// the switch refuses a token without a node UUID, names the rule, and lists no new token, since a
+// PHP hub may hold nodes it does not know. The same hub issues a token that names a node, and that
+// node enrolls with it as before. Once the configuration holds the mark, the hub issues a token
+// without a node UUID from its next start on.
+// Verifies: SEC-tokens-name-node-until-switch
+#[tokio::test]
+async fn a_hub_without_the_mark_of_the_switch_issues_only_tokens_that_name_their_node() {
+    let hub = Hub::new("enroll-unmarked");
+    let child = hub.start();
+    let (ok, printed) = hub.command(&[
+        "enrollment",
+        "issue",
+        "--tenant",
+        "default",
+        "--roles",
+        "peer",
+    ]);
+    assert!(!ok, "{printed}");
+    assert!(
+        printed.contains("(SEC-tokens-name-node-until-switch §3)")
+            && printed.contains("a token without a node UUID is refused until the switch"),
+        "{printed}"
+    );
+    assert!(listed(&hub).is_empty(), "the hub issued nothing");
+
+    let named = issue(
+        &hub,
+        &[
+            "--tenant",
+            "default",
+            "--roles",
+            "peer",
+            "--node",
+            &EDGE.to_string(),
+        ],
+    );
+    assert_eq!(listed(&hub), [named.id]);
+    let (_, asked) = request(&named.text, EDGE, "edge-01");
+    let enrolled = send(&hub, fingerprint(&hub), &asked).await.unwrap();
+    assert_eq!(
+        names(&enrolled.certificate),
+        (Some(EDGE), Roles::of(&[Role::Peer]))
+    );
+    hub.terminate(child);
+    assert_eq!(hub.receive(), "STOPPING=1\n");
+
+    hub.mark_switched();
+    let child = hub.start();
+    let open = issue(&hub, &["--tenant", "default", "--roles", "peer"]);
+    let (_, asked) = request(&open.text, OTHER, "edge-02");
+    let enrolled = send(&hub, fingerprint(&hub), &asked).await.unwrap();
+    assert_eq!(names(&enrolled.certificate).0, Some(OTHER));
+    hub.terminate(child);
+}
+
+// Criterion 4 of the ticket and the refusals of SEC-tokens-name-node-until-switch §3 and §6: an
 // expired, a revoked, and a guessed token are refused alike; a token that names a node enrolls
 // no other; a token without a node UUID enrolls no node the hub knows; none of these uses the
 // token. A node that pins another CA than the hub's refuses the hub before it sends its request.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test]
 async fn an_expired_a_revoked_and_a_wrong_token_are_refused() {
     let hub = Hub::new("enroll-refused");
+    hub.mark_switched();
     let child = hub.start();
     let short = issue(
         &hub,
@@ -353,11 +421,11 @@ async fn connect_from(
         .await
 }
 
-// SEC-enrollment-tokens-by-hub-command §1: the listener chooses by the ALPN protocol of the client
+// SEC-tokens-name-node-until-switch §1: the listener chooses by the ALPN protocol of the client
 // hello. A handshake under the hub link's protocol without a client certificate fails, one that
 // names neither protocol fails, and a hub link message under the enrollment's protocol is
 // refused and ends the connection.
-// Verifies: SEC-enrollment-tokens-by-hub-command, API-hub-link-drops-deleted-nodes
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-drops-deleted-nodes
 #[tokio::test]
 async fn the_listener_chooses_by_the_alpn_protocol_of_the_client_hello() {
     let hub = Hub::new("enroll-alpn");
@@ -478,15 +546,16 @@ async fn closed_connections_count_as_refusals(hub: &Hub, valid: &EnrollRequest) 
     assert_eq!(refusal.reason(), Reason::Limited);
 }
 
-// SEC-enrollment-tokens-by-hub-command §7: the hub holds 16 enrollment connections at once, 2 of
+// SEC-tokens-name-node-until-switch §7: the hub holds 16 enrollment connections at once, 2 of
 // one address, and drops the next; 16 stalled ones do not delay a hub link; the hub ends each 10
 // seconds after its accept; after 10 refusals from one address within a minute it refuses the
 // next request before it reads its token, so that a valid token stays unused, and connections
 // that close or stall before their request count as refusals; it logs its drops once a minute.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test]
 async fn the_enrollment_runs_within_its_bounds() {
     let hub = Hub::new("enroll-bounds");
+    hub.mark_switched();
     let child = hub.start();
     let token = issue(&hub, &["--tenant", "default", "--roles", "peer"]);
     let opened = Instant::now();
@@ -590,10 +659,11 @@ fn enroll_program(
 // its hub link then comes up with the files it wrote. A second node whose run stops after the
 // hub marked its token used, here at the write of its certificate, keeps its new key pending; its
 // next run sends that key with the same token and receives the certificate of the first.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_edges_program_enrolls_at_the_hubs_program_and_repeats_a_lost_run() {
     let hub = Hub::new("enroll-programs");
+    hub.mark_switched();
     let child = hub.start();
     let token = issue(&hub, &["--tenant", "default", "--roles", "peer,control"]);
     let dir = hub.dir.join("edge");

@@ -90,7 +90,8 @@ pub struct MeshSection {
     /// The node's certificate, with the certificates between it and the CA behind it.
     #[serde(default = "default_certificate")]
     pub certificate: PathBuf,
-    /// The node's key, readable by the node alone.
+    /// The node's key, readable by the node alone: the node refuses to start where its group or
+    /// others may access it.
     #[serde(default = "default_key")]
     pub key: PathBuf,
     /// Whether a certificate without the node UUID as a URI is accepted as the peer role alone
@@ -132,7 +133,8 @@ pub struct HubLinkSection {
     /// The node's certificate of the hub's CA, with the certificates between it and the CA.
     #[serde(default = "default_hub_certificate")]
     pub certificate: PathBuf,
-    /// The node's key of that certificate, readable by the node alone.
+    /// The node's key of that certificate, readable by the node alone: the node refuses to start
+    /// where its group or others may access it.
     #[serde(default = "default_hub_key")]
     pub key: PathBuf,
 }

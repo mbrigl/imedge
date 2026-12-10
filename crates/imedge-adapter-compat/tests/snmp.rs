@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::Bound::{Excluded, Unbounded};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -193,8 +194,7 @@ impl Device {
                 ..
             } => self
                 .0
-                .iter()
-                .filter(|(o, _)| o.as_slice() > oids[0].arcs())
+                .range::<[u32], _>((Excluded(oids[0].arcs()), Unbounded))
                 .take(*max_repetitions as usize)
                 .map(|(o, v)| bind(o, v))
                 .collect(),
@@ -276,16 +276,6 @@ impl DiscoveryPort for Responders {
         }
         Ok(Arc::new(Done(sent)))
     }
-}
-
-/// The compat RPC of the fixture's node, with what each triggered scenario names.
-fn rpc(triggered: Arc<Mutex<Vec<String>>>) -> CompatRpc {
-    rpc_allowing(
-        triggered,
-        AllowedNetworks::Every,
-        &Asked::default(),
-        Device::new(),
-    )
 }
 
 /// What the fixture's node sent: the targets its SNMP port was asked, and the sweeps it started.
@@ -419,7 +409,19 @@ fn every_snmp_case_passes_as_the_compatibility_contract_records() {
     .map(|(k, v)| (k.to_owned(), Value::String(v)))
     .collect();
     let mut outcomes = Vec::new();
-    serving(rpc(triggered.clone()), "contract", |socket| {
+    // The fixture's device holds a table past the bound of an answer of snmp.scenario too.
+    let mut fixture = fixture;
+    fixture.insert(
+        "largeDeviceAddress".to_owned(),
+        Value::String(DEVICE_ADDRESS.to_owned()),
+    );
+    let rpc = rpc_allowing(
+        triggered.clone(),
+        AllowedNetworks::Every,
+        &Asked::default(),
+        Device::with(interfaces(10_000, 255)),
+    );
+    serving(rpc, "contract", |socket| {
         outcomes = run::run(socket, &suite, &fixture);
     });
     let failed: Vec<_> = outcomes.iter().filter(|o| !o.failures.is_empty()).collect();
@@ -883,5 +885,112 @@ fn each_answer_of_the_stream_of_a_discovery_job_takes_at_most_the_bound() {
         }
         let peers = heavy_peers();
         assert_eq!(streamed, peers[peers.len() - 1_000..]);
+    });
+}
+
+/// The interface table of a switch of `rows` interfaces whose ifName, ifAlias, and ifDescr hold
+/// `bytes` control bytes each, which JSON writes in 6 bytes each: the columns of the scenario
+/// interfaceConfig that take the most.
+fn interfaces(rows: u32, bytes: usize) -> Vec<(Vec<u32>, SnmpValue)> {
+    let value = SnmpValue::OctetString(vec![1_u8; bytes]);
+    INTERFACE_TEXTS
+        .iter()
+        .flat_map(|column| {
+            let value = value.clone();
+            (1..=rows).map(move |row| (arcs(&format!("{column}.{row}")), value.clone()))
+        })
+        .collect()
+}
+
+/// The columns ifName, ifAlias, and ifDescr of IF-MIB.
+const INTERFACE_TEXTS: [&str; 3] = [
+    "1.3.6.1.2.1.31.1.1.1.1",
+    "1.3.6.1.2.1.31.1.1.1.18",
+    "1.3.6.1.2.1.2.2.1.2",
+];
+
+/// The message of the refusal of an answer of the scenario interfaceConfig past the bound.
+const PAST_THE_BOUND: &str = "The answer of the scenario interfaceConfig would take more than \
+    16777216 bytes, the bound of an answer, so the node sends none of its rows; snmp.walk reads \
+    a table a page at a time";
+
+/// The parameters of a call of the scenario interfaceConfig on the fixture's device.
+fn interface_config() -> Value {
+    serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "interfaceConfig"])
+}
+
+// Ticket 06 of takeover-hardening, criteria 1 and 2: a switch of 10,000 interfaces whose ifName,
+// ifAlias, and ifDescr hold 255 control bytes each takes an answer of snmp.scenario to about
+// 46 MB of JSON. The node answers each call with an error that names the bound and the scenario,
+// holds no rows, and tells the log once per call; the socket answers the next call, and the
+// error, a few hundred bytes, crosses a peer link far within its frame bound.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_scenario_answer_past_the_bound_is_an_error_without_rows() {
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&lines);
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &Asked::default(),
+        Device::with(interfaces(10_000, 255)),
+    )
+    .logging_to(move |line| log.lock().unwrap().push(line.to_owned()));
+    serving(rpc, "scenario-bound", |socket| {
+        for _ in 0..2 {
+            let error = imedge_adapter_compat::client::call(
+                socket,
+                "snmp.scenario",
+                interface_config(),
+                None,
+            )
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(
+                (error.code, error.message.as_str()),
+                (imedge_wire::jsonrpc::METHOD_FAILED, PAST_THE_BOUND)
+            );
+        }
+        let system = serde_json::json!([CREDENTIAL.to_string(), DEVICE_ADDRESS, "sysInfo"]);
+        let answer = imedge_adapter_compat::client::call(socket, "snmp.scenario", system, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(answer["result"]["varBinds"].as_array().unwrap().len(), 11);
+    });
+    let told = "refused the answer of snmp.scenario interfaceConfig at 127.0.0.1:26101: its 30000 \
+                bindings would take more than 16777216 bytes, the bound of an answer";
+    assert_eq!(*lines.lock().unwrap(), [told, told]);
+}
+
+// Ticket 06 of takeover-hardening, criterion 4: a table scenario whose answer fits the bound holds
+// every row of every column, 10,000 interfaces of 40 control bytes in each text, about 8.6 MB.
+// Verifies: API-icinga-via-compat-adapter
+#[test]
+fn a_scenario_answer_within_the_bound_holds_every_row() {
+    let rpc = rpc_allowing(
+        Arc::default(),
+        AllowedNetworks::Every,
+        &Asked::default(),
+        Device::with(interfaces(10_000, 40)),
+    );
+    serving(rpc, "scenario-within", |socket| {
+        let answer =
+            imedge_adapter_compat::client::call(socket, "snmp.scenario", interface_config(), None)
+                .unwrap()
+                .unwrap();
+        let mut oids: Vec<String> = answer["result"]["varBinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b[0].as_str().unwrap().to_owned())
+            .collect();
+        oids.sort();
+        let mut expected: Vec<String> = INTERFACE_TEXTS
+            .iter()
+            .flat_map(|column| (1..=10_000).map(move |row| format!("{column}.{row}")))
+            .collect();
+        expected.sort();
+        assert_eq!(oids, expected);
+        assert!(json_bytes(&answer) <= ANSWER_BYTES_AT_MOST);
     });
 }

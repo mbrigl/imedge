@@ -39,7 +39,7 @@ marked *admin socket* reach the running hub and run as root or `imedge-hub`; com
 | `stream <node>` | `--clear` | *Admin socket.* How far the hub wrote the node's change stream, and the error that stopped it; `--clear` clears it, and the hub reads on within 12 s |
 | `tenant list` / `create <name>` / `rename <tenant> <name>` / `delete <tenant>` | | *Admin socket.* Tenants; `rename` and `delete` take a UUID only; delete only one without objects and tokens |
 | `token issue <tenant> <read\|admin>` / `list` / `revoke <id>` | `--expires` (none: no expiry), such as `90d` | *Admin socket.* API tokens, shown once |
-| `enrollment issue` / `list` / `revoke <id>` | `--tenant`, `--roles`, `--node`, `--expires` (24 h, at most 7 days) | *Admin socket.* One-time enrollment tokens |
+| `enrollment issue` / `list` / `revoke <id>` | `--tenant`, `--roles`, `--node`, `--expires` (24 h, at most 7 days) | *Admin socket.* One-time enrollment tokens; without `[hub] switched`, only with `--node` |
 | `lifecycle list` / `create <name>` / `change <id>` | `--enabled`, `--alarming`, `--monitoring`, `--discovery` (`true`/`false`; create: `true`, `false`, `false`, `false`), `--name` | *Admin socket.* Shared lifecycles |
 | `environment list` / `create <name>` / `change <id>` | `--enabled`, `--name` | *Admin socket.* Shared environments |
 | `node move <node> <tenant>` | | *Admin socket.* Moves a node to a tenant |
@@ -47,7 +47,7 @@ marked *admin socket* reach the running hub and run as root or `imedge-hub`; com
 | `ca fingerprint` | | The SHA-256 fingerprint of `keys/ca.pem` |
 | `ca sign [request]` | `--roles` | *Admin socket.* Issues a node certificate from a request (standard input by default) |
 | `certificates` | | *Admin socket.* The overview of node certificates and the PHP certificates still without UUID and roles |
-| `import <source>` | | *mysql.* Imports the PHP hub's database that `[store.mysql]` of `source` names into an empty store |
+| `import <source>` | `--php-store <UUID>`, `--ends-mysql-mode` | *mysql.* Imports the PHP hub's database that `[store.mysql]` of `source` names into an empty store; `--ends-mysql-mode` reads the configuration in MySQL mode and writes `[hub] switched` into `--config` |
 | `switch <php.toml>` | see below | *mysql.* Switches the PHP hub to this hub |
 | `migrate-php` | `--home`, `--env-file`, `--output` (`/etc/imedge-hub/hub.toml`), `--php-output` (`/etc/imedge-hub/php.toml`), `--shadow-database` (`imedge_shadow`), `--edge-output` (`/etc/imedge/node.toml`), `--password-file` (`/etc/imedge-hub/mysql.password`), `--edge-program` (`/usr/bin/imedge`), `--state-directory`, `--admin-socket` | *mysql.* Splits an all-in-one PHP node |
 | `compare <php.toml>` | `--php-store` (required), `--rrd`, `--settle-window` (`2h`), `--catch-up` (`5m`), `--period` (`1d`), `--end`, `--relative` (0.01), `--absolute` (0), `--reports` (`reports/` of the state directory), `--node` (repeatable) | *mysql.* The comparison of the shadow operation |
@@ -131,6 +131,7 @@ Unknown keys are refused.
 | `[hub] state_directory` | `/var/lib/imedge-hub` | |
 | `[hub] admin_socket` | `/run/imedge-hub/admin.sock` | |
 | `[hub] socket` | none | MySQL mode only: a local socket the hub binds itself where systemd passes none; refused inside `/run/imedge` |
+| `[hub] switched` | `false` | The mark of the switch: without it the hub refuses an enrollment token without `--node`. The switch and `import --ends-mysql-mode` write it; set it by hand on a new installation alone ([SEC-tokens-name-node-until-switch §10](../adr/SEC-tokens-name-node-until-switch.md)) |
 | `[hub-link] listen` | none: no hub link | `host:port` |
 | `[rest] listen` | none: no REST | SQLite mode only; plain HTTP on a loopback address alone |
 | `[rest] certificate`, `key` | none | Both or neither |
@@ -166,6 +167,7 @@ The node's keys are written with hyphens (`followed-hub`), the hub's with unders
 | `/var/lib/imedge` | `imedge`, 0750 | `install.sh` |
 | `/var/lib/imedge/pki` | `imedge`, 0750 | `install.sh` (as `imedge`) |
 | `/var/lib/imedge/pki/hub-node.key`, `.pending` | `imedge`, 0600 | `imedge enroll`, the renewal |
+| `/var/lib/imedge/pki/node.key` | `imedge`, 0600 | `imedge csr`, `migrate-php` |
 | `/var/lib/imedge/state.redb` | `imedge` | the node |
 | `/var/lib/imedge-rollback/` | root, 0700 | the operator, before `dnf remove`; the rollback |
 | `/run/imedge` | `imedge`, 0755; root after a switch in MySQL mode | tmpfiles; `/etc/tmpfiles.d/imedge.conf` |
@@ -187,6 +189,9 @@ The node's keys are written with hyphens (`followed-hub`), the hub's with unders
 | `…/reports/compare-<UTC time>.md`, `.json` | `imedge-hub` | `imedge-hub compare` |
 | `…/php-ca/`, `shadow-<date and time>/`, `rolled-back-<date and time>/` | | the switch, its rollback |
 | `/etc/systemd/system/imedge-hub.socket`, `/etc/tmpfiles.d/imedge.conf` | root | the switch, MySQL mode |
+
+The node refuses to start where its group or others may access the key of `[mesh]`, of
+`[hub-link]`, or a pending key, and names the file and its mode.
 
 ## Units
 

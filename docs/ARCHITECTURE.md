@@ -557,8 +557,11 @@ golden path and the test pattern an agent copies from are named here.
   asks on from its last OID with `nextOid`, as after a page of `limit` bindings. The results of a
   discovery job end the same way, by address; with no continuation of that method, the node logs
   once per job that the answer was cut (`Discovery::first_cut`), and the stream of a job, which
-  keeps its last 1,000 candidates, stays under the bound. A call refused for the allowed networks
-  answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
+  keeps its last 1,000 candidates, stays under the bound. An answer of `snmp.scenario` has no
+  continuation either, and a cut one would lose rows of a table without a sign: past the bound, the
+  node answers an error that names the bound and the scenario, sends no rows, and logs once per
+  call, a deviation of the contract (the maintainer, 2026-12-09). A call refused for the allowed
+  networks answers -32006 (`ADDRESS_NOT_ALLOWED` of `imedge-wire`) with its reason, and
   `CompatRpc::answer_over` logs it with its method and the link it came over, the local socket or a
   peer link, never with its parameters. `refusals.rs` bounds the rate of those lines: a key of
   method, link, and reason is told once within `REFUSALS_TOLD_FOR` (60 s); within such a window at
@@ -681,7 +684,7 @@ golden path and the test pattern an agent copies from are named here.
   `HubCertificates` of `imedge_app::certificates`, whose `overview` lists each registered node and
   the certificates of the mesh without UUID or roles until the CA issues one for their node.
   `enroll.rs` holds the TLS of the enrollment
-  ([SEC-enrollment-tokens-by-hub-command](adr/SEC-enrollment-tokens-by-hub-command.md)):
+  ([SEC-tokens-name-node-until-switch](adr/SEC-tokens-name-node-until-switch.md)):
   `enrollment_server`, TLS 1.3 without a client certificate, presenting the hub's own certificate
   followed by the CA certificate; and `enrollment_client` with `PinnedCa`, which takes as the
   trust anchor the certificate of the hub's chain whose SHA-256 digest is the token's
@@ -1304,7 +1307,7 @@ golden path and the test pattern an agent copies from are named here.
   `certificates` answers the overview of the certificates.
   `enrollment-issue`, `enrollments`, and `enrollment-revoke` manage the one-time tokens of the
   enrollment
-  ([SEC-enrollment-tokens-by-hub-command §3](adr/SEC-enrollment-tokens-by-hub-command.md)) in the
+  ([SEC-tokens-name-node-until-switch §3](adr/SEC-tokens-name-node-until-switch.md)) in the
   same token file, as lines `enroll`: the id, the tenant, the roles, the node or none, the SHA-256
   hash of the 32 random bytes of the secret, the expiry, 24 hours by default and 7 days at most, and
   once used the digest of the key, the node, and the certificate issued, so that the node that
@@ -1313,6 +1316,10 @@ golden path and the test pattern an agent copies from are named here.
   tokens or the hub's prune each minute.
   The file is replaced by a synced file renamed into place, and the directory synced. Each token
   names the hub's node UUID beside the CA's fingerprint, which `with_certificates` takes.
+  `with_switch_mark` takes the mark of the switch, `[hub] switched`, which the hub reads at its
+  start; without it, `enrollment-issue` refuses a token that names no node, naming the rule, and
+  issues nothing
+  ([SEC-tokens-name-node-until-switch §3](adr/SEC-tokens-name-node-until-switch.md)).
   `TokenFile` implements the port `EnrollmentTokens`, comparing the hash in constant time; a tenant
   with an unused enrollment token cannot be deleted.
 - **`imedge-adapter-rest`** — the REST interface of the hub
@@ -1476,7 +1483,11 @@ golden path and the test pattern an agent copies from are named here.
   that `[store.mysql]` of the file names into the hub's own store, before the hub's first start or
   after a first start that wrote nothing but the hub's own row (`import.rs`); it checks the store
   before it reads the source, and passes the hub's identity, so that a node of the hub's name under
-  another UUID is refused; the build without it refuses, naming the feature. `tests/import.rs` runs
+  another UUID is refused; the build without it refuses, naming the feature. With
+  `--ends-mysql-mode`, the import that ends the MySQL mode, it reads the configuration of the hub
+  in MySQL mode as its source, refusing one without `[store] backend = "mysql"` and refusing
+  `--php-store` beside it, and then writes the mark of the switch into the hub's configuration
+  (SEC-tokens-name-node-until-switch §10); any other import writes none. `tests/import.rs` runs
   it against a MariaDB server of the test, during the ingest of a hub in MySQL mode, and the hub in
   SQLite mode on the result with edge nodes of two tenants; its ignored test, run by hand once the
   PHP hub of `php-mesh.py` ingested a walk and stopped, compares that hub's database with its
@@ -1534,7 +1545,10 @@ golden path and the test pattern an agent copies from are named here.
   configuration of MySQL mode, it checks the record and the listeners once more and undoes the
   switch where the PHP hub runs again; it copies the PHP hub's CA certificate and signed
   certificates, never its key, into `php-ca/`, rewrites the hub's configuration line by line
-  (`toml_lines.rs`), keeping the old one, and in MySQL mode writes the tmpfiles override of
+  (`toml_lines.rs`), keeping the old one, and writes the mark of the switch, `[hub] switched`,
+  into the new one in either mode, refusing at the start a configuration that holds it already
+  ([SEC-tokens-name-node-until-switch §10](adr/SEC-tokens-name-node-until-switch.md)), and in
+  MySQL mode writes the tmpfiles override of
   `/run/imedge`, the socket unit, and the edge's socket beside the hub. A step that fails after
   the shadow hub's stop is undone in reverse order, which starts the PHP hub and the shadow hub
   again and names what it undid, or what failed of the undo and `imedge-hub-rollback` as the way
@@ -1681,7 +1695,7 @@ golden path and the test pattern an agent copies from are named here.
   ```
   `scripts/check-install.sh` runs it in a container of each distribution in the install job of CI.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
-  [OPS-rust-stable-cargo](adr/OPS-rust-stable-cargo.md) and the gates of
+  [OPS-cargo-tests-name-all-failures](adr/OPS-cargo-tests-name-all-failures.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`
   and `libsqlite3-sys` on `cc`, SQLite only from the bundled source and with no feature that loads
   extensions, nor `LIBSQLITE3_SYS_USE_PKG_CONFIG`, and the musl release binaries of x86_64 and
@@ -1715,7 +1729,8 @@ golden path and the test pattern an agent copies from are named here.
   cargo-mutants on the functions a range of commits changed and lists the mutants the tests did
   not catch; it reports and never fails. `.github/workflows/mutants.yml` runs it weekly on the past
   week's commits on `main`, split over jobs by `--shard`; started by hand, it can mutate the whole
-  workspace instead ([OPS-rust-stable-cargo §12](adr/OPS-rust-stable-cargo.md)). Neither
+  workspace instead
+  ([OPS-cargo-tests-name-all-failures §12](adr/OPS-cargo-tests-name-all-failures.md)). Neither
   `scripts/check-all.sh` nor `checks.yml` runs it.
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
@@ -1784,7 +1799,10 @@ golden path and the test pattern an agent copies from are named here.
   PHP node's response, and its own `vary`; a recording keeps both. A run against the PHP node
   (`--php`) checks such a case against the PHP node's response, outcome, and rules, and reports
   it as deviating. The PHP node's positive
-  error codes are no such defect while PHP code reads the answers; a test pins them.
+  error codes are no such defect while PHP code reads the answers; a test pins them. The case of
+  `snmp.scenario` past the bound of an answer needs the variable `largeDeviceAddress`, a target
+  whose interface table takes the answer past 16 MiB. The compat adapter's tests give it; the
+  fixtures of the scripts below hold no such agent, so their runs fail that one case.
   The program `imedge-contract`
   runs the suite (`run`) or records the answers of a node (`record`); with `--targeted` it sends
   only the cases that name a target, to a socket that passes them on, such as a hub's.

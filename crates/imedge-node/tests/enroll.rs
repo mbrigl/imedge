@@ -1,4 +1,4 @@
-//! The edge's command `enroll` (SEC-enrollment-tokens-by-hub-command §5) as a process, against a
+//! The edge's command `enroll` (SEC-tokens-name-node-until-switch §5) as a process, against a
 //! hub of the test that serves the enrollment on the loopback with a CA of its own: the node makes
 //! a new key, receives its certificate of the hub's CA, and keeps it beside its certificate of the
 //! PHP hub's CA; it trusts the CA of the token's fingerprint alone; and neither its output nor its
@@ -225,6 +225,11 @@ fn edge(name: &str, with_mesh: bool) -> (std::path::PathBuf, std::path::PathBuf)
     std::fs::write(dir.join("ca.pem"), php_ca.certificate()).unwrap();
     std::fs::write(dir.join("node.pem"), &mesh.certificate).unwrap();
     std::fs::write(dir.join("node.key"), &mesh.key).unwrap();
+    std::fs::set_permissions(
+        dir.join("node.key"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
     let config = dir.join("node.toml");
     let mut text = format!("[node]\nuuid = \"{EDGE}\"\nname = \"edge-01\"\nrole = \"edge\"\n");
     if with_mesh {
@@ -253,7 +258,7 @@ fn mesh_files(dir: &Path) -> Vec<Vec<u8>> {
 // section [hub-link] with the hub's address and the UUID of the hub's certificate. Its key and
 // certificate of the PHP hub's CA and its [mesh] stay as they were. Neither its output nor a
 // file it wrote holds the token or its secret.
-// Verifies: SEC-enrollment-tokens-by-hub-command, SEC-hub-ca-one-online-key
+// Verifies: SEC-tokens-name-node-until-switch, SEC-hub-ca-one-online-key
 // Verifies: SEC-mtls-node-identity-roles
 #[cfg(feature = "php-hub")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -331,10 +336,10 @@ async fn an_edge_node_enrolls_and_keeps_its_certificate_of_the_php_hubs_ca() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-tokens-by-hub-command §5: a node whose token carries the fingerprint of another CA
+// SEC-tokens-name-node-until-switch §5: a node whose token carries the fingerprint of another CA
 // than the hub's refuses the hub before it sends its request, and writes nothing; a text that is
 // no token is refused without showing it.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_refuses_a_hub_of_another_ca_than_its_token_names() {
     let (dir, config) = edge("pinned", false);
@@ -374,10 +379,10 @@ async fn a_node_refuses_a_hub_of_another_ca_than_its_token_names() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-tokens-by-hub-command §5: a node checks what the hub of its pinned CA sends back
+// SEC-tokens-name-node-until-switch §5: a node checks what the hub of its pinned CA sends back
 // before it writes anything; it refuses a certificate of another node's UUID, and one of its own
 // UUID that does not hold the new key it made, and its configuration stays as it was.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_refuses_a_certificate_of_another_node_or_another_key() {
     let other_node = Uuid::from_u128(0xb2b2_b2b2_b2b2_4b2b_8b2b_b2b2_b2b2_b2b2);
@@ -418,11 +423,11 @@ async fn enroll_at(config: &Path, address: &str, pki: &Path, token: &str) -> (bo
     .unwrap()
 }
 
-// SEC-enrollment-tokens-by-hub-command §5 with the token's hub UUID: another node of the hub's CA
+// SEC-tokens-name-node-until-switch §5 with the token's hub UUID: another node of the hub's CA
 // that plays the hub presents a certificate the pinned CA issued, but not of the hub the token
 // names; the node refuses it in the handshake and never sends the token. A token of another hub
 // than the one [hub-link] names is refused before any connection.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_refuses_another_node_of_the_hubs_ca_that_plays_the_hub() {
     let impostor = Uuid::from_u128(0xc3c3_c3c3_c3c3_4c3c_8c3c_c3c3_c3c3_c3c3);
@@ -462,9 +467,9 @@ async fn a_node_refuses_another_node_of_the_hubs_ca_that_plays_the_hub() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-tokens-by-hub-command §5: the enrollment leaves the files of [mesh] untouched, so
+// SEC-tokens-name-node-until-switch §5: the enrollment leaves the files of [mesh] untouched, so
 // it refuses to write the files of the hub link where they are those of [mesh], and sends nothing.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_refuses_files_of_the_hub_link_that_are_those_of_the_mesh() {
     let (dir, config) = edge("same-files", false);
@@ -489,12 +494,12 @@ async fn a_node_refuses_files_of_the_hub_link_that_are_those_of_the_mesh() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-tokens-by-hub-command §6 from the node's side: a run whose answer is lost after
+// SEC-tokens-name-node-until-switch §6 from the node's side: a run whose answer is lost after
 // the hub read the request leaves the new key pending, and the next run sends the same key again
 // and ends the enrollment; a run that stops after it wrote the certificate but before the key took
 // its place also leaves the key pending, and the next run ends with a key that matches the
 // certificate.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_that_does_not_end_leaves_its_key_for_the_next_run() {
     let key_of = |request: &str| {
@@ -632,7 +637,7 @@ async fn enroll_for(
 // the certificate, and the CA certificate. A directory it made further out stays as it was
 // made. A user that is not root may give a file of its own to a group it holds alone, so a
 // group of the test's user stands for the service user's here.
-// Verifies: API-node-renews-over-hub-link, SEC-enrollment-tokens-by-hub-command
+// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_gives_its_files_to_the_service_user() {
     let Some(group) = other_group() else {
@@ -680,7 +685,7 @@ async fn an_enrollment_as_root_gives_its_files_to_the_service_user() {
 // A service user the run cannot give its pending key to stops the enrollment before it sends the
 // token, so that the token stays unused for the next run. The directory exists, open to the
 // service user's group, so that the run gets as far as the pending key.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_service_user_the_files_cannot_be_given_to_stops_the_enrollment_before_the_token() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -716,7 +721,7 @@ async fn a_service_user_the_files_cannot_be_given_to_stops_the_enrollment_before
 // Review round 2 of the fix of decision 43: run as root, the enrollment refuses a pending key of
 // a third user, neither root nor the service user, before it gives it away or sends it. The test
 // runs as such a third user to the service user it names.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -777,7 +782,7 @@ fn hub_link(config: &Path, address: &str, dir: &Path, certificates: &str, keys: 
 // sends the token, a directory of the key or of the certificate that exists and that the service
 // user cannot write to, as the migration refuses a store, naming the chown; the renewal would
 // fail there later and quietly. Here the directory is the test user's, of mode 0550.
-// Verifies: API-node-renews-over-hub-link, SEC-enrollment-tokens-by-hub-command
+// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write_to() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -877,7 +882,7 @@ async fn an_enrollment_as_root_gives_each_directory_it_made_for_the_renewal() {
 // link followed, so a directory the service user swaps for a link while the request travels
 // leads no write elsewhere: the files land in the directory the run opened, wherever it was
 // moved, and nothing in the link's target.
-// Verifies: API-node-renews-over-hub-link, SEC-enrollment-tokens-by-hub-command
+// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_directory_swapped_for_a_link_during_the_enrollment_leads_no_write_elsewhere() {
     let (dir, config) = edge("swapped", false);

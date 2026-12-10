@@ -131,10 +131,26 @@ enum Command {
     /// names, as the configuration of a hub in MySQL mode names it, and written whole or not at
     /// all, each secret of a credential sealed. The command never writes to that database, and it
     /// refuses while a hub runs on its store; it needs imedge-hub built with the Cargo feature
-    /// mysql.
+    /// mysql. In shadow operation, --php-store names the PHP hub's own metric store, whose files
+    /// it leaves out and reports. At the end of the MySQL mode, --ends-mysql-mode has it write the
+    /// mark of the switch into the configuration of the hub in SQLite mode.
     Import {
         /// The file whose section [store.mysql] names the PHP hub's database.
         source: PathBuf,
+        /// The UUID of the PHP hub's own metric store of Icinga performance data, the `uuid` of
+        /// its `.icinga-metrics/metric-store.json`: the import leaves its files out and reports
+        /// them, since the Rust hub writes its own. The database does not tell that store from a
+        /// node's, so without it the import places its files under an edge node. The import
+        /// refuses a store of which the database holds no file.
+        #[arg(long)]
+        php_store: Option<uuid::Uuid>,
+        /// The import ends the MySQL mode (DAT-mysql-mode-ends-with-rest §10): SOURCE is the
+        /// configuration of the hub in MySQL mode, which the import leaves unchanged, and the
+        /// import writes the mark of the switch, [hub] switched = true, into the configuration of
+        /// the hub (SEC-tokens-name-node-until-switch §10). Never in shadow operation, where a PHP
+        /// hub still holds nodes the hub does not know.
+        #[arg(long)]
+        ends_mysql_mode: bool,
         /// The configuration file of the hub, which names its state directory.
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
@@ -515,9 +531,19 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Run { config } => run_hub(&config),
         Command::Backup { directory, config } => back_up(&config, &directory),
-        Command::Import { source, config } => {
-            let config = HubConfig::load(&config).map_err(|e| e.to_string())?;
-            for line in imedge_hub::import::import(&config, &source)? {
+        Command::Import {
+            source,
+            php_store,
+            ends_mysql_mode,
+            config: path,
+        } => {
+            let config = HubConfig::load(&path).map_err(|e| e.to_string())?;
+            let asked = imedge_hub::import::Asked {
+                source: &source,
+                php_store,
+                ends_mysql_mode,
+            };
+            for line in imedge_hub::import::import(&config, &path, asked)? {
                 println!("{}", printable(&line));
             }
             Ok(())

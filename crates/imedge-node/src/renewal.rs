@@ -1,5 +1,5 @@
 //! The node's certificate of the hub's CA, renewed over its hub link
-//! (SEC-enrollment-tokens-by-hub-command §5, §9): the composition's part of the renewal of the
+//! (SEC-tokens-name-node-until-switch §5, §9): the composition's part of the renewal of the
 //! hub-link adapter, over the files of `[hub-link]`.
 //!
 //! Once two thirds of the certificate's validity have passed, the node makes a new ECDSA P-256 key
@@ -32,6 +32,7 @@ use imedge_adapter_pki::{
 use imedge_app::peer::{Roles, Strict};
 use uuid::Uuid;
 
+use crate::certificates::node_alone;
 use crate::config::HubLinkSection;
 use crate::enrollment::{durable, sync_directory};
 
@@ -59,12 +60,14 @@ impl FileRenewal {
     /// up, is the key of the next request.
     ///
     /// # Errors
-    /// When the certificate or the pending key cannot be read.
+    /// When the certificate or the pending key cannot be read, or the pending key is open to its
+    /// group or others.
     pub fn new(node: Uuid, section: &HubLinkSection, ca: Vec<u8>) -> Result<Self, String> {
         let pem = std::fs::read(&section.certificate)
             .map_err(|e| format!("cannot read {}: {e}", section.certificate.display()))?;
         let (due, roles) = held(&pem, &section.certificate)?;
         let waiting = pending(&section.key);
+        node_alone(&waiting)?;
         let pending = match std::fs::read_to_string(&waiting) {
             Ok(key) => Some(key),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -266,7 +269,7 @@ mod tests {
     // holds the renewed certificate's key at its next start and takes it up; a pending key of
     // another certificate, such as one of a renewal that stopped before the certificate, stays
     // where it is.
-    // Verifies: SEC-enrollment-tokens-by-hub-command, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
     #[test]
     fn a_pending_key_of_the_certificate_is_taken_up_and_another_left() {
         let dir = std::env::temp_dir().join(format!("imedge-pending-{}", std::process::id()));

@@ -21,7 +21,7 @@ name: Checks
 #
 # The build job is the one job of this workflow that installs a toolchain: the Rust toolchain that
 # rust-toolchain.toml pins, through the rustup of the runner image, and cargo-deny
-# (OPS-rust-stable-cargo). It runs scripts/check-build.sh after its self-test, as
+# (OPS-cargo-tests-name-all-failures). It runs scripts/check-build.sh after its self-test, as
 # scripts/check-all.sh does. It runs the self-test of the map script of the normalize skill too:
 # that self-test runs every other self-test again on a copy of the tree, the one of the build
 # script among them, which needs the toolchain and cargo-deny; it runs a hook, so the build job

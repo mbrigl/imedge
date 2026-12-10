@@ -162,7 +162,7 @@ async fn the_peer_link_takes_the_php_certificate_and_the_hub_link_the_hubs() {
     let mesh_certificate = php_ca.issue(&Holder::legacy(EDGE));
     std::fs::write(dir.join("ca.pem"), php_ca.certificate()).unwrap();
     std::fs::write(dir.join("node.pem"), &mesh_certificate.certificate).unwrap();
-    std::fs::write(dir.join("node.key"), &mesh_certificate.key).unwrap();
+    common::write_key(&dir.join("node.key"), &mesh_certificate.key);
     let (php, at_php) = php_hub(&php_ca).await;
 
     let hub_ca = CertificateAuthority::create("IMEdge hub CA").unwrap();

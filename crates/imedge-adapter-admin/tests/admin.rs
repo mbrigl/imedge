@@ -618,11 +618,12 @@ fn ca_sign_refuses_an_unknown_role_and_a_request_that_is_no_base64() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-enrollment-tokens-by-hub-command §3: `enrollment-issue` answers the text of a one-time token
+// SEC-tokens-name-node-until-switch §3: `enrollment-issue` answers the text of a one-time token
 // with its id, its secret, and the fingerprint of the hub's CA, once; it refuses no role, an
-// unknown role, and a lifetime beyond 7 days; `enrollments` lists the token without its secret;
+// unknown role, a lifetime beyond 7 days, and, without the mark of the switch, a token that names
+// no node, naming the rule; `enrollments` lists the token without its secret;
 // `enrollment-revoke` revokes it once.
-// Verifies: SEC-enrollment-tokens-by-hub-command
+// Verifies: SEC-tokens-name-node-until-switch
 #[test]
 fn the_command_issues_lists_and_revokes_an_enrollment_token() {
     use imedge_adapter_admin::request;
@@ -640,9 +641,16 @@ fn the_command_issues_lists_and_revokes_an_enrollment_token() {
     let node = uuid::Uuid::from_u128(0xe1);
     for (refused, named) in [
         ("enrollment-issue default root - -", "is no role"),
-        ("enrollment-issue default peer - 604801", "7 days"),
+        (
+            format!("enrollment-issue default peer {node} 604801").as_str(),
+            "7 days",
+        ),
         ("enrollment-issue default peer -", "takes a tenant"),
         ("enrollment-issue nobody peer - -", "neither a tenant UUID"),
+        (
+            "enrollment-issue default peer - -",
+            "without a node UUID is refused until the switch",
+        ),
     ] {
         let error = request(&socket, refused).unwrap_err();
         assert!(error.to_string().contains(named), "{refused}: {error}");
@@ -685,5 +693,29 @@ fn the_command_issues_lists_and_revokes_an_enrollment_token() {
         "{again}"
     );
     assert!(tokens.enrollment_tokens().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// SEC-tokens-name-node-until-switch §3 and §10: an admin socket of a hub whose configuration holds
+// the mark of the switch issues a token that names no node.
+// Verifies: SEC-tokens-name-node-until-switch
+#[test]
+fn the_command_issues_a_token_without_a_node_once_the_switch_is_marked() {
+    use imedge_adapter_admin::request;
+    use imedge_adapter_admin::tokens::TokenFile;
+    let dir = temp_dir("enrollment-marked");
+    let socket = dir.join("admin.sock");
+    let tokens = Arc::new(TokenFile::open(&dir).unwrap());
+    let _serving = bind(&socket)
+        .unwrap()
+        .with_tokens(tokens.clone())
+        .with_certificates(Arc::new(Signs::default()), uuid::Uuid::from_u128(0x0a))
+        .with_switch_mark(true)
+        .serve(copies(Ok(b"copy")), dir.clone())
+        .unwrap();
+    let answer = request(&socket, "enrollment-issue default peer - -").unwrap();
+    assert_eq!(answer.len(), 1, "{answer:?}");
+    assert_eq!(tokens.enrollment_tokens().len(), 1);
+    assert_eq!(tokens.enrollment_tokens()[0].node, None);
     std::fs::remove_dir_all(&dir).unwrap();
 }

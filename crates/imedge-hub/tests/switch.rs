@@ -288,6 +288,46 @@ impl Switch {
     }
 }
 
+/// The configuration of the shadow operation that the switch kept in `dir`.
+fn kept_config(dir: &Path) -> String {
+    let kept: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| {
+            let name = e.unwrap().file_name().to_string_lossy().into_owned();
+            name.starts_with("hub.toml.shadow-").then_some(name)
+        })
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    std::fs::read_to_string(dir.join(&kept[0])).unwrap()
+}
+
+/// Asserts that the configuration the switch wrote for `hub` holds the mark of the switch, and
+/// that the configuration of the shadow operation it kept lacks it
+/// (SEC-tokens-name-node-until-switch §10).
+fn marked_and_kept_unmarked(hub: &Hub) {
+    let written = imedge_hub::config::HubConfig::load(&hub.config).unwrap();
+    assert!(written.hub.switched, "the switch writes the mark");
+    let kept = imedge_hub::config::HubConfig::parse(&kept_config(&hub.dir), Path::new("kept"));
+    assert!(
+        !kept.unwrap().hub.switched,
+        "the kept configuration lacks the mark"
+    );
+}
+
+/// Runs the switch of `switch` on a configuration of the shadow operation that holds the mark of
+/// the switch, which it refuses before it stops the PHP hub; puts the configuration back and
+/// returns what the switch said.
+fn refused_while_marked(switch: &Switch) -> String {
+    let shadow = std::fs::read_to_string(&switch.hub.config).unwrap();
+    switch.hub.mark_switched();
+    let (ok, said) = switch.run(&[]);
+    assert!(!ok);
+    assert!(said.contains("holds the mark of the switch"), "{said}");
+    assert!(switch.logged().is_empty(), "the PHP hub was not stopped");
+    std::fs::write(&switch.hub.config, shadow).unwrap();
+    said
+}
+
 // Criteria 3, 14, 17, 18, and 19 of the ticket, in MySQL mode: the switch stops the PHP hub and
 // checks its stop before it stops the shadow hub and starts the hub; it points the hub at the PHP
 // hub's database, takes over the PHP hub's metric store and certificates without its CA key,
@@ -298,7 +338,7 @@ impl Switch {
 // hub on the same database, which keeps every row the hub wrote.
 // Verifies: DAT-mysql-mode-ends-with-rest, API-mysql-hub-serves-local-socket
 // Verifies: SEC-hub-ca-one-online-key, SEC-mtls-node-identity-roles
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
     clippy::too_many_lines,
@@ -342,18 +382,8 @@ async fn the_switch_in_mysql_mode_stops_the_php_hub_first_and_the_rollback_keeps
     assert_eq!(icinga.metric_store.as_deref(), Some(switch.store.as_path()));
     assert_eq!(icinga.store_uuid, Some(PHP_STORE));
     assert_eq!(icinga.spool_directory, None, "MySQL mode reads no spool");
-    let kept: Vec<_> = std::fs::read_dir(&switch.hub.dir)
-        .unwrap()
-        .filter_map(|e| {
-            let name = e.unwrap().file_name().to_string_lossy().into_owned();
-            name.starts_with("hub.toml.shadow-").then_some(name)
-        })
-        .collect();
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(
-        std::fs::read_to_string(switch.hub.dir.join(&kept[0])).unwrap(),
-        config_before
-    );
+    assert_eq!(kept_config(&switch.hub.dir), config_before);
+    marked_and_kept_unmarked(&switch.hub);
     let overridden = std::fs::read_to_string(&switch.tmpfiles).unwrap();
     let entries: Vec<&str> = overridden
         .lines()
@@ -478,8 +508,10 @@ async fn the_switch_in_mysql_mode_stops_the_php_hub_first_and_the_rollback_keeps
 
 // Criterion 4 of the ticket: the switch refuses, and changes nothing, where the PHP hub cannot be
 // stopped, where its record stays fresh after the stop, and where another hub instance writes the
-// PHP hub's database, a Rust hub's or a second PHP hub's.
-// Verifies: DAT-mysql-mode-ends-with-rest
+// PHP hub's database, a Rust hub's or a second PHP hub's. It refuses a configuration that holds
+// the mark of the switch already, since the configuration it keeps for a rollback must lack it
+// (SEC-tokens-name-node-until-switch §10).
+// Verifies: DAT-mysql-mode-ends-with-rest, SEC-tokens-name-node-until-switch
 #[test]
 fn the_switch_refuses_and_changes_nothing_where_it_cannot_stop_the_php_hub_or_another_hub_writes() {
     let Some(switch) = Switch::new("switch-refused") else {
@@ -520,6 +552,8 @@ fn the_switch_refuses_and_changes_nothing_where_it_cannot_stop_the_php_hub_or_an
         assert_eq!(switch.logged(), [stop, "start-php"]);
         std::fs::write(&switch.log, "").unwrap();
     };
+    unchanged(&refused_while_marked(&switch));
+
     let cannot = switch.logging("cannot-stop", "exit 1");
     let (ok, said) = switch.run(&[("--stop-php", cannot)]);
     assert!(!ok);
@@ -779,9 +813,10 @@ fn spool_line(at: u64, host: &str, rta: f64) -> String {
 // stops. The switch stops the PHP hub and checks its stop before the import, imports into a new
 // database file that replaces the shadow one, which goes aside, and keeps the token file and
 // `ca.fingerprint`. The hub then holds the target, asks the edge node from the last position, and
-// writes the PHP hub's metric store from the PHP hub's spool.
+// writes the PHP hub's metric store from the PHP hub's spool. The configuration it writes holds the
+// mark of the switch, and the one it keeps lacks it (SEC-tokens-name-node-until-switch §10).
 // Verifies: DAT-central-store-own-schema, SEC-hub-ca-one-online-key
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-drops-deleted-nodes, SEC-tokens-name-node-until-switch
 #[test]
 #[allow(clippy::too_many_lines, reason = "one switch, step by step")]
 fn the_switch_in_sqlite_mode_imports_after_the_stop_into_a_database_that_replaces_the_shadow_one() {
@@ -960,6 +995,7 @@ fn the_switch_in_sqlite_mode_imports_after_the_stop_into_a_database_that_replace
         icinga.spool_directory.as_deref(),
         Some(switch.spool.as_path())
     );
+    marked_and_kept_unmarked(&switch.hub);
 
     let child = switch.hub.start();
     let (ok, stream) = switch.hub.command(&["stream", &EDGE.to_string()]);

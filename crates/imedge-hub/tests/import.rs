@@ -70,6 +70,8 @@ const POSTAL_CODE: Uuid = Uuid::from_u128(0x2c00_0000_0000_4000_8000_0000_0000_0
 /// The metric store of an edge node, and the hub's own of Icinga performance data.
 const EDGE_STORE: Uuid = Uuid::from_u128(0x5e00_0000_0000_4000_8000_0000_0000_0001);
 const OWN_STORE: Uuid = Uuid::from_u128(0x5e00_0000_0000_4000_8000_0000_0000_0002);
+/// The PHP hub's own metric store of Icinga performance data, apart from the Rust hub's.
+const PHP_STORE: Uuid = Uuid::from_u128(0x5e00_0000_0000_4000_8000_0000_0000_0003);
 /// A tenant the database does not hold, deleted while its objects stayed, with its credential,
 /// a target of it on the node of tenant A, and one on the node without a tenant.
 const TENANT_LOST: Uuid = Uuid::from_u128(0xd000_0000_0000_4000_8000_0000_0000_000d);
@@ -1307,6 +1309,136 @@ fn the_import_refuses_what_the_store_cannot_keep_and_writes_nothing() {
     assert!(nodes.is_empty(), "{nodes:?}");
 }
 
+/// The files of the PHP hub's own store, which the PHP hub writes without a node: of a host
+/// named by the UUID of the target of tenant A on its node, and of a host that is no target.
+fn php_files() -> [MetricFile; 2] {
+    let host = imedge_app::performance::subject("db01.example.com");
+    [file(21, PHP_STORE, TARGET_A), file(22, PHP_STORE, host)]
+}
+
+/// The fixture and the rows of [`php_files`] in the database `name` of `db`, with no node, as
+/// the PHP hub writes them.
+fn with_php_files(db: &MariaDb, name: &str) {
+    db.central_database(name, 15, true);
+    db.sql(Some(name), &fixture());
+    let translation = Translation::php_hub();
+    let mut sql = String::from("SET FOREIGN_KEY_CHECKS = 0;\n");
+    for php in php_files() {
+        for record in php.records() {
+            let row = translation
+                .stored_row(NODE_A, php.device.parse().unwrap(), &record)
+                .unwrap();
+            sql.push_str(&insert(&row).replace("INSERT INTO", "INSERT IGNORE INTO"));
+        }
+    }
+    db.sql(Some(name), &sql);
+    let nodes = db.sql(
+        Some(name),
+        "SELECT COUNT(*) FROM rrd_file WHERE datanode_uuid IS NOT NULL",
+    );
+    assert_eq!(nodes, [["0"]], "the PHP hub writes no node of a file");
+}
+
+/// The files of `store` among the edge node's records and the hub's own files of `hub`.
+fn files_of(hub: &Hub, store: Uuid) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+    let ours: BTreeSet<Uuid> = php_files()
+        .iter()
+        .chain(&own_files())
+        .filter(|f| f.store == store)
+        .map(|f| f.uuid)
+        .collect();
+    hub.inventory(move |inventory| {
+        let records: BTreeSet<Uuid> = [NODE_A, NODE_B, NODE_0]
+            .into_iter()
+            .flat_map(|n| inventory.inventory_records(n).unwrap())
+            .filter(|r| r.record.kind == metric_file::FILE)
+            .filter_map(|r| {
+                ours.iter()
+                    .find(|f| r.record.key == MetricFile::key(**f))
+                    .copied()
+            })
+            .collect();
+        let own = objects_written(inventory)
+            .into_keys()
+            .filter(|f| ours.contains(f))
+            .collect();
+        (records, own)
+    })
+}
+
+// Ticket 03 of docs/plan/takeover-hardening/, criteria 1, 2, and 4: the PHP hub's database holds
+// two files of the PHP hub's own store, which no writer of it ties to a node, one of a host
+// named by a target of the edge node. The import of shadow operation with --php-store leaves
+// both out and reports them, and keeps the Rust hub's own files. The import of the switch,
+// whose configuration names the PHP hub's store as the hub's own, keeps both as the hub's own
+// files, as before. A --php-store of which the database holds no file, or the hub's own store,
+// is refused, naming the store, and the import writes nothing. The import of shadow operation
+// leaves the hub's configuration as it was, without the mark of the switch; with
+// --ends-mysql-mode, it is refused.
+// Verifies: DAT-central-store-own-schema, G-4, SEC-tokens-name-node-until-switch
+#[test]
+fn the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out() {
+    let Some(db) = MariaDb::start("import-php-store") else {
+        return;
+    };
+    with_php_files(&db, "php");
+    let php_store = PHP_STORE.to_string();
+
+    let shadow = hub("import-php-store");
+    let source = source(&shadow, &db, "php");
+    let source = source.to_str().unwrap();
+    for (wrong, named) in [
+        (OTHER, "holds no RRD file"),
+        (OWN_STORE, "own metric store"),
+    ] {
+        let store = wrong.to_string();
+        let (ok, out) = shadow.command(&["import", source, "--php-store", &store]);
+        assert!(!ok, "{out}");
+        assert!(out.contains(&store) && out.contains(named), "{out}");
+        let nodes = shadow.inventory(|inventory| inventory.nodes().unwrap());
+        assert!(nodes.is_empty(), "{nodes:?}");
+    }
+    let (ok, out) = shadow.command(&[
+        "import",
+        source,
+        "--php-store",
+        &php_store,
+        "--ends-mysql-mode",
+    ]);
+    assert!(!ok && out.contains("exclude each other"), "{out}");
+    let configured = std::fs::read_to_string(&shadow.config).unwrap();
+    let (ok, out) = shadow.command(&["import", source, "--php-store", &php_store]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains(&format!(
+            "reported: rrd_file: 2 files of the metric store {PHP_STORE} are left out"
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&shadow.config).unwrap(),
+        configured,
+        "the import of shadow operation writes no mark of the switch"
+    );
+    reported(&out);
+    let (records, own) = files_of(&shadow, PHP_STORE);
+    assert!(records.is_empty(), "records of an edge node: {records:?}");
+    assert!(own.is_empty(), "the hub's own files: {own:?}");
+    the_records_are_the_sources(&shadow);
+
+    // The switch writes the PHP hub's store into [icinga] store_uuid before it imports.
+    let switched = Hub::new("import-php-store-switch");
+    let mut config = std::fs::read_to_string(&switched.config).unwrap();
+    config.push_str(&format!("[icinga]\nstore_uuid = \"{PHP_STORE}\"\n"));
+    std::fs::write(&switched.config, config).unwrap();
+    let source = self::source(&switched, &db, "php");
+    let (ok, out) = switched.command(&["import", source.to_str().unwrap()]);
+    assert!(ok, "{out}");
+    let (records, own) = files_of(&switched, PHP_STORE);
+    assert!(records.is_empty(), "records of an edge node: {records:?}");
+    assert_eq!(own, php_files().iter().map(|f| f.uuid).collect());
+}
+
 // Criterion 3 of ticket 20 of the hub: a target database that holds inventory, here the import
 // of a first database, is refused, naming what it holds, and the second import writes nothing;
 // the store is checked before the source is read.
@@ -1479,14 +1611,26 @@ fn continued(
     let sqlite = Hub::new("import-ingest-sqlite");
     let snapshot = snapshot.clone();
     sqlite.inventory(move |inventory| inventory.import(&snapshot, None).unwrap());
+    continued_on(&sqlite, store, at, end)
+}
+
+/// The records of the edge node `EDGE` in the hub `sqlite` in SQLite mode, once the edge node of
+/// `store` linked to it and the hub read its stream to `end`; the hub shows the position `at`
+/// before, and the edge node's first read is there.
+fn continued_on(
+    sqlite: &Hub,
+    store: &Arc<RedbStateStore>,
+    at: StreamPosition,
+    end: StreamPosition,
+) -> Vec<HubRecord> {
     let child = sqlite.start();
-    assert_eq!(shown_of(&sqlite, EDGE).unwrap().position, at);
+    assert_eq!(shown_of(sqlite, EDGE).unwrap().position, at);
     let asked = Arc::new(Asked {
         store: store.clone(),
         after: Mutex::new(Vec::new()),
     });
-    let edge = Edge::start(&sqlite, asked.clone());
-    until(&sqlite, "the end of the stream", |s| s.position == end);
+    let edge = Edge::start(sqlite, asked.clone());
+    until(sqlite, "the end of the stream", |s| s.position == end);
     drop(edge);
     sqlite.terminate(child);
     let first = asked.after.lock().unwrap().first().copied();
@@ -1665,6 +1809,284 @@ fn the_import_keeps_the_hub_able_to_start() {
     let names: BTreeMap<Uuid, String> = nodes.into_iter().map(|n| (n.uuid, n.name)).collect();
     assert_eq!(names.get(&common::HUB).map(String::as_str), Some("hub-01"));
     assert_eq!(names.len(), 4, "{names:?}");
+}
+
+/// Enrolls the node `node` named `name` at the running `hub` with a token of the default tenant
+/// that names the node, which the hub's command issues, as `imedge enroll` does. A hub in MySQL
+/// mode keeps no tenant, so it issues a token of the default tenant alone, and one that names its
+/// node until its configuration holds the mark of the switch (SEC-tokens-name-node-until-switch
+/// §3).
+fn enrolled(hub: &Hub, node: Uuid, name: &str) {
+    use imedge_adapter_hub_link::enroll::enroll;
+    use imedge_adapter_pki::enroll::{certificate_digest, enrollment_client};
+    use imedge_adapter_pki::{certificate_request, certificates, crypto_provider, new_key};
+    use imedge_link::enroll::TokenText;
+    use imedge_link::enroll::v1::EnrollRequest;
+
+    let (ok, printed) = hub.command(&[
+        "enrollment",
+        "issue",
+        "--tenant",
+        "default",
+        "--roles",
+        "peer",
+        "--node",
+        &node.to_string(),
+    ]);
+    assert!(ok, "{printed}");
+    let token = TokenText::parse(printed.lines().last().unwrap()).unwrap();
+    let request = EnrollRequest {
+        token_id: token.id.to_vec(),
+        secret: token.secret().to_vec(),
+        certificate_request: certificate_request(&new_key().unwrap(), node).unwrap(),
+        name: name.into(),
+    };
+    let ca = certificates(hub.ca.certificate().as_bytes(), "the CA").unwrap();
+    let (client, _) =
+        enrollment_client(crypto_provider(), certificate_digest(&ca[0]), common::HUB).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime
+        .block_on(common::within(enroll(&hub.address, &client, &request)))
+        .unwrap();
+}
+
+/// Has `hub` in MySQL mode on the database `rust` of `db` write what a hub writes there: its
+/// own rows of `datanode` and `daemon_info` at its start and stop, the node `NODE_A` it enrolls
+/// with a token that names it, after it refused one without a node UUID for want of the mark of
+/// the switch,
+/// and the edge node `EDGE` it registers over its hub link, whose stream of `store` it ingests up
+/// to `third`. An operator then moves `NODE_A` to `TENANT_A` in Icinga Web 2.
+fn written_in_mysql_mode(
+    db: &MariaDb,
+    hub: &Hub,
+    store: &Arc<RedbStateStore>,
+    third: StreamPosition,
+) {
+    let child = hub.start();
+    let (ok, printed) = hub.command(&[
+        "enrollment",
+        "issue",
+        "--tenant",
+        "default",
+        "--roles",
+        "peer",
+    ]);
+    assert!(!ok, "{printed}");
+    assert!(
+        printed.contains("(SEC-tokens-name-node-until-switch §3)"),
+        "{printed}"
+    );
+    let (ok, listed) = hub.command(&["enrollment", "list"]);
+    assert!(
+        ok && listed.trim().is_empty(),
+        "the hub issued nothing: {listed}"
+    );
+    enrolled(hub, NODE_A, "edge-a");
+    let edge = Edge::start(hub, Capped::new(store, third));
+    until(hub, "a third of the stream", |s| s.position == third);
+    drop(edge);
+    hub.terminate(child);
+    assert_eq!(hub.receive(), "STOPPING=1\n");
+    let nodes = db.sql(
+        Some("rust"),
+        "SELECT HEX(uuid), HEX(tenant_uuid), label, db_stream_position FROM datanode \
+         ORDER BY label",
+    );
+    let row = |node: Uuid, name: &str, position: String| {
+        let uuid = node.simple().to_string().to_uppercase();
+        vec![uuid, "NULL".to_owned(), name.to_owned(), position]
+    };
+    assert_eq!(
+        nodes,
+        [
+            row(EDGE, "edge-01", third.to_string()),
+            row(NODE_A, "edge-a", "0-0".into()),
+            row(common::HUB, "hub-01", "0-0".into()),
+        ],
+        "the rows the Rust hub wrote"
+    );
+    let instances = db.sql(
+        Some("rust"),
+        "SELECT COUNT(*) FROM daemon_info WHERE ts_stopped IS NOT NULL",
+    );
+    assert_eq!(instances, [vec!["1".to_owned()]], "the hub's own instance");
+    db.sql(
+        Some("rust"),
+        &format!(
+            "UPDATE datanode SET tenant_uuid = {} WHERE uuid = {};",
+            hex(Some(TENANT_A)),
+            hex(Some(NODE_A))
+        ),
+    );
+}
+
+/// The records of every node in a hub in MySQL mode on a copy of the database `rust` of `db`,
+/// once the edge node of `store` linked to it and the hub read its stream to `end`.
+fn read_to_the_end(
+    db: &MariaDb,
+    store: &Arc<RedbStateStore>,
+    end: StreamPosition,
+) -> Vec<HubRecord> {
+    db.copy_database("rust", "reference");
+    let reference = Hub::new("import-rust-reference");
+    on_mysql(&reference, db.socket(), "reference");
+    let child = reference.start();
+    let edge = Edge::start(&reference, store.clone());
+    until(&reference, "the end of the stream", |s| s.position == end);
+    drop(edge);
+    reference.terminate(child);
+    opened_mysql(db, "reference", MysqlInventory::every_nodes_records).unwrap()
+}
+
+/// Ends the MySQL mode of `hub`, whose configuration names the database `rust` of `db`: keeps
+/// that configuration as `hub-mysql.toml`, writes `in_sqlite_mode` as the hub's, and imports with
+/// `--ends-mysql-mode`, after the import refused a source that is no configuration in MySQL
+/// mode. Asserts that the import wrote the mark of the switch into the configuration in SQLite
+/// mode and left the one in MySQL mode unchanged (SEC-tokens-name-node-until-switch §10), and
+/// returns what it printed.
+fn ended_mysql_mode(hub: &Hub, db: &MariaDb, in_sqlite_mode: &str) -> String {
+    let in_mysql_mode = hub.dir.join("hub-mysql.toml");
+    std::fs::copy(&hub.config, &in_mysql_mode).unwrap();
+    let mysql_text = std::fs::read_to_string(&in_mysql_mode).unwrap();
+    std::fs::write(&hub.config, in_sqlite_mode).unwrap();
+    let php_like = source(hub, db, "rust");
+    let (ok, out) = hub.command(&["import", php_like.to_str().unwrap(), "--ends-mysql-mode"]);
+    assert!(
+        !ok && out.contains("sets no [store] backend = \"mysql\""),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&hub.config).unwrap(),
+        in_sqlite_mode
+    );
+    let (ok, out) = hub.command(&[
+        "import",
+        in_mysql_mode.to_str().unwrap(),
+        "--ends-mysql-mode",
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("wrote the mark of the switch"), "{out}");
+    let marked = imedge_hub::config::HubConfig::load(&hub.config).unwrap();
+    assert!(
+        marked.hub.switched,
+        "the configuration of the hub in SQLite mode"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&in_mysql_mode).unwrap(),
+        mysql_text,
+        "the configuration of the hub in MySQL mode"
+    );
+    out
+}
+
+// Ticket 04 of takeover-hardening, the end of the MySQL mode: a hub in MySQL mode starts on a
+// central database and writes its own rows of `datanode` and `daemon_info`. It enrolls a node
+// with a token that names it, which an operator moves to a tenant, registers a new edge node over
+// its hub link, and ingests a third of that node's stream. The command `imedge-hub import
+// --ends-mysql-mode` with the same hub's configuration in SQLite mode then imports the database
+// that the configuration in MySQL mode names, and reports nothing. The hub starts on the result
+// under its own UUID, without a tenant. It holds both nodes with their tenants and the records and
+// the position the database held, and continues the edge node's stream there. At its end it holds
+// the same records as a hub in MySQL mode that read the stream to its end on a copy of the
+// database.
+// Ticket 05 of takeover-hardening: the hub in MySQL mode without the mark of the switch refuses a
+// token without a node UUID, naming the rule, and lists none. The import refuses
+// --ends-mysql-mode with a source that is no configuration of a hub in MySQL mode. The import that
+// ends the MySQL mode writes the mark into the configuration of the hub in SQLite mode and leaves
+// the configuration in MySQL mode unchanged; the hub in SQLite mode then issues a token without a
+// node UUID.
+// Verifies: DAT-mysql-mode-ends-with-rest, DAT-central-store-own-schema
+// Verifies: SEC-tokens-name-node-until-switch
+#[test]
+fn the_import_command_takes_a_database_a_rust_hub_in_mysql_mode_wrote() {
+    let Some(db) = MariaDb::start("import-rust") else {
+        return;
+    };
+    db.central_database("rust", 15, true);
+    // What Icinga Web 2 writes: the targets of the edge node and a tenant.
+    db.sql(Some("rust"), &edge_targets());
+    db.sql(Some("rust"), &tenant(TENANT_A, "tenant-a"));
+    let hub = Hub::new("import-rust");
+    let in_sqlite_mode = std::fs::read_to_string(&hub.config).unwrap();
+    on_mysql(&hub, db.socket(), "rust");
+    let store = replayed(&hub.dir, 2);
+    let end = last(&store);
+    let positions: Vec<StreamPosition> = store
+        .after(StreamPosition::ZERO, usize::MAX)
+        .unwrap()
+        .iter()
+        .map(|c| c.position)
+        .collect();
+    let third = positions[positions.len() / 3];
+    written_in_mysql_mode(&db, &hub, &store, third);
+    let in_mysql = opened_mysql(&db, "rust", MysqlInventory::every_nodes_records).unwrap();
+    assert!(in_mysql.len() > 100, "{}", in_mysql.len());
+    let to_the_end = read_to_the_end(&db, &store, end);
+
+    let out = ended_mysql_mode(&hub, &db, &in_sqlite_mode);
+    // The rows the Rust hub wrote need no report: its own row names no tenant.
+    assert!(!out.contains("reported:"), "{out}");
+    for count in ["tenants: 1", "nodes: 3"] {
+        assert!(out.lines().any(|l| l.trim() == count), "{count}: {out}");
+    }
+
+    let child = hub.start();
+    let (ok, printed) = hub.command(&[
+        "enrollment",
+        "issue",
+        "--tenant",
+        "default",
+        "--roles",
+        "peer",
+    ]);
+    assert!(
+        ok,
+        "a token without a node UUID after the end of the MySQL mode: {printed}"
+    );
+    hub.terminate(child);
+    assert_eq!(hub.receive(), "STOPPING=1\n");
+    let (nodes, tenants, records) = hub.inventory(|i| {
+        let tenants: Vec<Option<Option<Uuid>>> = [common::HUB, EDGE, NODE_A]
+            .into_iter()
+            .map(|n| i.node_tenant(n).unwrap())
+            .collect();
+        (
+            i.nodes().unwrap(),
+            tenants,
+            i.inventory_records(EDGE).unwrap(),
+        )
+    });
+    let names: BTreeMap<Uuid, String> = nodes.into_iter().map(|n| (n.uuid, n.name)).collect();
+    assert_eq!(
+        names,
+        BTreeMap::from([
+            (common::HUB, "hub-01".to_owned()),
+            (EDGE, "edge-01".to_owned()),
+            (NODE_A, "edge-a".to_owned()),
+        ])
+    );
+    assert_eq!(tenants, [Some(None), Some(None), Some(Some(TENANT_A))]);
+    assert_eq!(
+        held(EDGE, &records),
+        common::streams::hub_records(&in_mysql),
+        "the records the database held"
+    );
+
+    let in_sqlite = continued_on(&hub, &store, third, end);
+    let (want, found) = (
+        held(EDGE, &in_sqlite),
+        common::streams::hub_records(&to_the_end),
+    );
+    assert!(want.iter().any(|r| r.contains("metric_file")), "{want:?}");
+    let lost: Vec<&String> = found.difference(&want).take(3).collect();
+    let more: Vec<&String> = want.difference(&found).take(3).collect();
+    assert!(
+        lost.is_empty() && more.is_empty(),
+        "lost {lost:?}, more {more:?}"
+    );
 }
 
 // Criterion 8 of ticket 20 of the hub: the edge nodes of two tenants link to the hub in SQLite

@@ -37,11 +37,12 @@
 //! - `token-revoke <id>` — the hub revokes the token at once and answers `ok`;
 //! - `enrollment-issue <tenant UUID or default> <roles> <node UUID or -> <lifetime in seconds
 //!   or ->` — the hub issues a one-time token of the enrollment
-//!   (SEC-enrollment-tokens-by-hub-command §3) with the roles `<roles>`, such as `peer,control`,
+//!   (SEC-tokens-name-node-until-switch §3) with the roles `<roles>`, such as `peer,control`,
 //!   for the node where one is named, which expires after the lifetime, 24 hours where none is
 //!   named and 7 days at most, and answers `ok <id> <token> <expiry>`, the expiry in seconds since
 //!   the Unix epoch: the one time the token is shown. The token names the hub's node UUID and the
-//!   fingerprint of its CA;
+//!   fingerprint of its CA. Without the mark of the switch, the hub refuses a token that names no
+//!   node and issues nothing (SEC-tokens-name-node-until-switch §3, §10);
 //! - `enrollments` — `ok list <count>`, followed by a line
 //!   `<id> <tenant> <roles> <node UUID or -> expires|expired <time> unused|used` per one-time
 //!   token, the time in UTC;
@@ -136,6 +137,7 @@ pub struct AdminSocket {
     tokens: Option<Arc<TokenFile>>,
     distribution: Option<Arc<dyn DistributionPoint>>,
     certificates: Option<(Arc<dyn HubCertificates>, Uuid)>,
+    switched: bool,
 }
 
 /// The admin socket while the hub serves it; dropping it removes the socket's file.
@@ -176,6 +178,7 @@ pub fn bind(path: &Path) -> io::Result<AdminSocket> {
         tokens: None,
         distribution: None,
         certificates: None,
+        switched: false,
     })
 }
 
@@ -204,6 +207,15 @@ impl AdminSocket {
         hub: Uuid,
     ) -> AdminSocket {
         self.certificates = Some((certificates, hub));
+        self
+    }
+
+    /// Issues enrollment tokens without a node UUID too, as the hub's configuration holds the mark
+    /// of the switch: no PHP hub holds a node the hub does not know
+    /// (SEC-tokens-name-node-until-switch §3, §10). Without it, the socket refuses such a token.
+    #[must_use]
+    pub fn with_switch_mark(mut self, switched: bool) -> AdminSocket {
+        self.switched = switched;
         self
     }
 
@@ -236,6 +248,7 @@ impl AdminSocket {
                                 .certificates
                                 .as_ref()
                                 .map(|(ca, hub)| (ca.as_ref(), *hub)),
+                            switched: self.switched,
                         },
                         &staging,
                     );
@@ -251,6 +264,8 @@ struct Context<'a> {
     tokens: Option<&'a TokenFile>,
     distribution: Option<&'a dyn DistributionPoint>,
     certificates: Option<(&'a dyn HubCertificates, Uuid)>,
+    /// Whether the hub's configuration holds the mark of the switch.
+    switched: bool,
 }
 
 /// Answers the one request of the connection.
@@ -297,7 +312,7 @@ fn answer(stream: UnixStream, context: &Context<'_>, staging: &Path) -> io::Resu
             }
         }
         _ => match administer(&request, repository, tokens)
-            .or_else(|| enrollments(&request, repository, tokens, context.certificates))
+            .or_else(|| enrollments(&request, context))
             .or_else(|| classify(&request, repository, context.distribution))
             .or_else(|| certify(&request, repository, context.certificates.map(|(ca, _)| ca)))
         {
@@ -762,13 +777,9 @@ fn issue(
 }
 
 /// The answer lines to a request of the one-time tokens of the enrollment
-/// (SEC-enrollment-tokens-by-hub-command §3); none for a request of no such verb.
-fn enrollments(
-    request: &str,
-    repository: &dyn InventoryRepository,
-    tokens: Option<&TokenFile>,
-    certificates: Option<(&dyn HubCertificates, Uuid)>,
-) -> Option<Result<Vec<String>, String>> {
+/// (SEC-tokens-name-node-until-switch §3); none for a request of no such verb.
+fn enrollments(request: &str, context: &Context<'_>) -> Option<Result<Vec<String>, String>> {
+    let (repository, tokens) = (context.repository, context.tokens);
     let (verb, rest) = request.split_once(' ').unwrap_or((request, ""));
     if !matches!(
         verb,
@@ -780,8 +791,8 @@ fn enrollments(
         return Some(Err("the hub keeps no token file".into()));
     };
     Some(match verb {
-        "enrollment-issue" => match certificates {
-            Some(ca) => issue_enrollment(rest, repository, tokens, ca),
+        "enrollment-issue" => match context.certificates {
+            Some(ca) => issue_enrollment(rest, repository, tokens, ca, context.switched),
             None => Err("the hub holds no CA".into()),
         },
         "enrollments" => {
@@ -823,12 +834,21 @@ fn enrollments(
     })
 }
 
-/// Issues a one-time token of the request `rest`: `<tenant> <roles> <node or -> <seconds or ->`.
+/// The refusal of a token without a node UUID on a hub whose configuration lacks the mark of the
+/// switch (SEC-tokens-name-node-until-switch §3).
+pub const NODE_UNNAMED: &str = "a token without a node UUID is refused until the switch: a PHP hub \
+     may hold nodes this hub does not know, and such a token would enroll one of them \
+     (SEC-tokens-name-node-until-switch §3); name the node with --node, or, on a new installation \
+     without a PHP hub, set [hub] switched = true in the hub's configuration and restart the hub";
+
+/// Issues a one-time token of the request `rest`: `<tenant> <roles> <node or -> <seconds or ->`;
+/// one without a node only where `switched`, the mark of the switch, holds.
 fn issue_enrollment(
     rest: &str,
     repository: &dyn InventoryRepository,
     tokens: &TokenFile,
     (ca, hub): (&dyn HubCertificates, Uuid),
+    switched: bool,
 ) -> Result<Vec<String>, String> {
     let [tenant, roles, node, lifetime] = rest.split(' ').collect::<Vec<_>>()[..] else {
         return Err(
@@ -852,6 +872,9 @@ fn issue_enrollment(
             )?))
         }
     };
+    if node.is_none() && !switched {
+        return Err(NODE_UNNAMED.to_owned());
+    }
     if let Some(id) = tenant {
         let known = repository.tenants().map_err(|e| e.to_string())?;
         if !known.iter().any(|t| t.0 == id) {

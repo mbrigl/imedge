@@ -150,7 +150,7 @@ fn configure(dir: &Path, ca: &TestCa, address: &str, hub: Uuid) -> (PathBuf, Nod
     let issued = ca.issue(&Holder::node(node.uuid, &[Role::Peer]));
     std::fs::write(dir.join("hub-ca.pem"), ca.certificate()).unwrap();
     std::fs::write(dir.join("hub-node.pem"), &issued.certificate).unwrap();
-    std::fs::write(dir.join("hub-node.key"), &issued.key).unwrap();
+    common::write_key(&dir.join("hub-node.key"), &issued.key);
     let text = std::fs::read_to_string(&config)
         .unwrap()
         .replace(
@@ -194,6 +194,31 @@ fn start(dir: &Path, config: &Path) -> Running {
 fn stop(mut child: Running) {
     let _ = common::output(Command::new("kill").args(["-TERM", &child.id().to_string()]));
     let _ = child.wait();
+}
+
+// Ticket 02 of takeover-hardening: the node's key of its hub link must be the node's alone. A
+// key of mode 0640, which its group may read, refuses the start, and the refusal names the file,
+// its mode, and the mode the node needs.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn the_node_refuses_to_start_on_a_key_of_its_hub_link_that_its_group_may_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = temp_dir("open-key");
+    let ca = TestCa::new("hub CA");
+    // No hub listens: the node refuses before it links.
+    let (config, _) = configure(&dir, &ca, "127.0.0.1:9", HUB);
+    let key = dir.join("hub-node.key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let (ended_well, log) = common::run_until_it_ends(&config);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!ended_well, "the node refuses to start: {log}");
+    assert!(
+        log.contains(&format!(
+            "{} is open to its group or others (mode 0640)",
+            key.display()
+        )) && log.contains("such as with mode 0600"),
+        "{log}"
+    );
 }
 
 // Criterion 2 of the ticket, on the node's side: the program links to the hub its configuration

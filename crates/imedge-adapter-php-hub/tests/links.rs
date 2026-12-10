@@ -1208,18 +1208,26 @@ async fn requests_passed_on_beyond_their_bound_are_refused_and_the_hub_still_pas
 // takes room of its own, up to QUEUED_AT_MOST; one beyond is replaced by a refusal with
 // PASSING_ON_BUSY, and the link stays and keeps room for the node's own answers. Each answer
 // takes three eighths of the bound, so that two fit and a third does not, within a peer link's
-// frame bound.
+// frame bound. Ticket 08 of takeover-hardening: the node of the test takes a share of 1 MiB, so
+// that no answer passes 1 MiB; at the default share the test held about 250 MB at once.
 // Verifies: ARC-php-schema-in-shared-crate
 #[tokio::test]
 async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_the_link_stays() {
-    use imedge_adapter_php_hub::link::{PASSING_ON_BUSY, QUEUED_AT_MOST};
+    use imedge_adapter_php_hub::link::PASSING_ON_BUSY;
     const HUB: Uuid = Uuid::from_u128(0x40b);
-    let a = node(A);
+    const SHARE: usize = 1024 * 1024;
+    let settings = MeshSettings {
+        myself: A,
+        tls: None,
+        methods: Methods::for_node(info(A, &format!("node-{}", A.as_u128()))),
+    };
+    let a = Mesh::with_answers_share(settings, SHARE);
+    assert_eq!(a.answers_share(), SHARE);
     a.reserve([HUB]);
     let (to_hub, mut hub) = raw_link(&a, HUB, json!([])).await;
     let (_, mut peer) = raw_link(&a, B, json!([])).await;
-    let size = QUEUED_AT_MOST / 8 * 3;
-    let fits = QUEUED_AT_MOST / size;
+    let size = SHARE / 8 * 3;
+    let fits = SHARE / size;
     for id in 1..=fits as u64 + 1 {
         let request = passed(id, B, 0);
         hub.send(Message::Request(request).to_bytes())
@@ -1255,6 +1263,7 @@ async fn answers_passed_back_to_a_slow_hub_are_refused_beyond_their_bound_and_th
             Ok(_) => answered += 1,
             Err(e) => {
                 assert_eq!(e.code, PASSING_ON_BUSY, "{e:?}");
+                assert!(e.message.ends_with(&format!("beyond {SHARE}")), "{e:?}");
                 refused += 1;
             }
         }
@@ -1777,4 +1786,19 @@ fn following(reader: imedge_app::hub_stream::Reader) -> imedge_app::hub_stream::
         php_floor: false,
         others: Vec::new(),
     }))
+}
+
+// Ticket 08 of takeover-hardening: a share of passed-on answers is chosen only below the default;
+// a larger one is taken as the default, so that a link holds at most twice QUEUED_AT_MOST.
+// Verifies: ARC-php-schema-in-shared-crate
+#[test]
+fn a_share_of_passed_on_answers_above_the_default_is_taken_as_the_default() {
+    use imedge_adapter_php_hub::link::PASSED_ON_ANSWERS_QUEUED_AT_MOST;
+    let settings = MeshSettings {
+        myself: A,
+        tls: None,
+        methods: Methods::for_node(info(A, "node-a")),
+    };
+    let mesh = Mesh::with_answers_share(settings, usize::MAX);
+    assert_eq!(mesh.answers_share(), PASSED_ON_ANSWERS_QUEUED_AT_MOST);
 }

@@ -170,7 +170,25 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
+    use socket2::{Domain, Socket, Type};
+
     use super::*;
+
+    /// A port of 127.0.0.1 that refuses a connection, and the socket that holds it: bound but not
+    /// listening, so that no other process takes the port while the test holds the socket.
+    fn refused_port() -> (Socket, u16) {
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        socket
+            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+        let taken = TcpListener::bind(("127.0.0.1", port)).map(|_| ());
+        assert_eq!(
+            taken.map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::AddrInUse)
+        );
+        (socket, port)
+    }
 
     /// The raw values of each target of a poll, without what it answered.
     fn raw_of(answers: Vec<(RawValues, Answer)>) -> Vec<RawValues> {
@@ -183,11 +201,7 @@ mod tests {
     fn a_target_that_does_not_connect_answered_none() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let open = listener.local_addr().unwrap().port();
-        let closed = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let (_held, closed) = refused_port();
         let request = Request::Tcp(TcpConnect {
             connect_timeout: Duration::from_secs(5),
             retry_delays: Vec::new(),
@@ -219,11 +233,7 @@ mod tests {
         let peak = AtomicUsize::new(0);
         let done = std::sync::atomic::AtomicBool::new(false);
         // Refused ports with a pause before a second attempt keep each check busy for 200 ms.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let (_held, port) = refused_port();
         let request = Request::Tcp(TcpConnect {
             connect_timeout: Duration::from_secs(1),
             retry_delays: vec![Duration::from_millis(200)],

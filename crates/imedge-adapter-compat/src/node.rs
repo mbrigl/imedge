@@ -205,7 +205,7 @@ fn value_of(rpc: &CompatRpc, method: &str, params: &Value) -> Result<Value, Fail
             };
         }
         return match &rpc.snmp {
-            Some(snmp) => crate::snmp::method(snmp, method, params),
+            Some(snmp) => crate::snmp::method(snmp, method, params, &*rpc.log),
             None => Err(Failure::method("The node polls no SNMP targets")),
         };
     }

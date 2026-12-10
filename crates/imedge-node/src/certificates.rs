@@ -2,6 +2,10 @@
 //! for the hub link to the Rust hub with `--hub-link`, in the files of `[hub-link]`, and for the
 //! peer links of the PHP mesh otherwise (`peer_links`). An edge node in shadow operation holds a
 //! certificate of each CA, each with a key of its own (SEC-hub-ca-one-online-key §19, §21).
+//!
+//! The node reads its key of `[mesh]` and of `[hub-link]` only where its group and others have
+//! no access to it, as the commands, the enrollment, the renewal, and the migration write it
+//! ([`node_credentials`]).
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -9,7 +13,7 @@ use std::path::Path;
 
 use imedge_adapter_pki::ca::fingerprint;
 use imedge_adapter_pki::names::read_names;
-use imedge_adapter_pki::{certificate_request, certificates, new_key};
+use imedge_adapter_pki::{NodeCredentials, certificate_request, certificates, new_key};
 
 use crate::config::{Config, HubLinkSection};
 
@@ -88,6 +92,39 @@ pub(crate) fn names_node(der: &[u8], node: uuid::Uuid) -> Result<(), String> {
         Some(found) => Err(format!("the certificate belongs to {found}, not to {node}")),
         None => Err("the certificate names no node".into()),
     }
+}
+
+/// The node's credentials of the files of its certificate `certificate` and of its key `key`,
+/// once the key is the node's alone: the node refuses a key that its group or others may access.
+/// The check runs before the key is read.
+///
+/// # Errors
+/// When the key is open to its group or others, naming the file and its mode, or when either file
+/// cannot be read or holds nothing usable, naming the file.
+pub(crate) fn node_credentials(certificate: &Path, key: &Path) -> Result<NodeCredentials, String> {
+    node_alone(key)?;
+    NodeCredentials::load(certificate, key).map_err(|e| e.to_string())
+}
+
+/// Refuses the key file `key` where its group or others may access it, naming the file, its mode,
+/// and the mode it needs. A file it cannot see passes, for the read that follows to name.
+///
+/// # Errors
+/// When the key's mode grants its group or others any access.
+pub(crate) fn node_alone(key: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(metadata) = std::fs::metadata(key) else {
+        return Ok(());
+    };
+    let mode = metadata.mode() & 0o7777;
+    if mode & 0o077 != 0 {
+        return Err(format!(
+            "the key {} is open to its group or others (mode {mode:04o}); the node needs it \
+             readable by the node alone, such as with mode 0600",
+            key.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Writes a new file of mode `mode`, its directory made where missing; an existing file stays.

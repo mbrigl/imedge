@@ -180,6 +180,7 @@ impl MysqlReader {
     pub fn left_out(&self, own_stores: &[Uuid]) -> io::Result<Vec<HubRecord>> {
         let options = crate::import::Options {
             own_stores: own_stores.to_vec(),
+            left_out_stores: Vec::new(),
             hub: None,
         };
         let left = self.on_snapshot(async |c| crate::import::left_out(c, &options).await)?;

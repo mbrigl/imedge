@@ -48,7 +48,7 @@
 //! of [`UPLINK_AT_LEAST`] (API-hub-calls-edge-nodes §4).
 //!
 //! The module [`enroll`] holds the node's side of its enrollment at the hub's CA on the same port
-//! (SEC-enrollment-tokens-by-hub-command), and the module [`renew`] the renewal of its certificate
+//! (SEC-tokens-name-node-until-switch), and the module [`renew`] the renewal of its certificate
 //! over the hub link (§9): where the composition gives the renewal, the node names its message kind
 //! in its hello, renews over a link whose hub names it in its welcome, and takes up the renewed
 //! certificate at its next link. A node whose certificate has expired logs once that it must

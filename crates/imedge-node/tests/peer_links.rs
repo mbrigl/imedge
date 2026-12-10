@@ -911,7 +911,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let issued = ca.issue(&Holder::node(A, &[Role::Peer]));
     std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
     std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
-    std::fs::write(dir.join("node.key"), &issued.key).unwrap();
+    common::write_key(&dir.join("node.key"), &issued.key);
 
     let b = node(B, &ca.issue(&Holder::node(B, &[Role::Peer])), &[&ca], false);
     let at_b = listen(&b).await;
@@ -1001,6 +1001,46 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
         "the listener refuses a foreign certificate"
     );
     assert!(!foreign_out, "the node refuses its foreign peer");
+}
+
+// Ticket 02 of takeover-hardening: the node's key of its peer links must be the node's alone. A
+// key of mode 0644, which its group and others may read, refuses the start, and the refusal
+// names the file, its mode, and the mode the node needs.
+// Verifies: SEC-mtls-node-identity-roles
+#[test]
+fn the_program_refuses_to_start_on_a_key_of_its_peer_links_that_others_may_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("imedge-open-mesh-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ca = TestCa::new("mesh CA");
+    let issued = ca.issue(&Holder::node(A, &[Role::Peer]));
+    std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
+    std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
+    let key = dir.join("node.key");
+    common::write_key(&key, &issued.key);
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let config = dir.join("node.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[node]\nuuid = \"{A}\"\nname = \"edge\"\nrole = \"edge\"\n\
+             socket = \"{dir}/node.sock\"\nstate = \"{dir}/state.redb\"\n\n[mesh]\n\
+             ca = \"{dir}/ca.pem\"\ncertificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n",
+            dir = dir.display()
+        ),
+    )
+    .unwrap();
+    let (ended_well, log) = common::run_until_it_ends(&config);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!ended_well, "the node refuses to start: {log}");
+    assert!(
+        log.contains(&format!(
+            "{} is open to its group or others (mode 0644)",
+            key.display()
+        )) && log.contains("such as with mode 0600"),
+        "{log}"
+    );
 }
 
 // Lesser finding 7 of the whole-branch security review of 2026-11-27: every accepted connection

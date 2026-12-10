@@ -123,7 +123,7 @@ fn start(config: &Path, notify: &Path, socket: &UnixDatagram, log: &Path) -> Run
     child
 }
 
-// Verifies: OPS-rust-stable-cargo, ARC-composition-roots-only-wire
+// Verifies: OPS-cargo-tests-name-all-failures, ARC-composition-roots-only-wire
 // Verifies: DAT-embedded-store-replaces-redis
 #[test]
 fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
@@ -191,7 +191,7 @@ fn with_peer_links(dir: &Path, text: String) -> String {
     let issued = ca.issue(&Holder::node(uuid, &[Role::Peer]));
     std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
     std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
-    std::fs::write(dir.join("node.key"), &issued.key).unwrap();
+    common::write_key(&dir.join("node.key"), &issued.key);
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let listener = free.local_addr().unwrap();
     drop(free);

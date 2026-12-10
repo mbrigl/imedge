@@ -216,7 +216,7 @@ fn violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-composition-roots-only-wire, OPS-rust-stable-cargo
+// Verifies: ARC-composition-roots-only-wire, OPS-cargo-tests-name-all-failures
 #[test]
 fn the_workspace_keeps_the_shape_of_ports_and_adapters() {
     let graph = graph(&metadata());

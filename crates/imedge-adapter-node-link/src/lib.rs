@@ -41,7 +41,7 @@
 //!
 //! Where the hub renews certificates, its welcome names the message kind of the renewal, and over
 //! each link whose node names it too, the hub takes the node's request to renew its certificate
-//! (SEC-enrollment-tokens-by-hub-command §9, API-node-renews-over-hub-link): the renewal of the
+//! (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link): the renewal of the
 //! application crate has the hub's CA issue the certificate of the request's new key with the
 //! node UUID and the roles of the certificate the link presents, and the hub answers with it or
 //! with why it refused. It renews at most one certificate per link and runs one renewal of a
@@ -52,7 +52,7 @@
 //! most [`HANDSHAKES_PER_SOURCE_AT_MOST`] of one source, as the listener of the peer links does.
 //!
 //! The listener chooses the TLS configuration by the ALPN protocols of the client hello
-//! (SEC-enrollment-tokens-by-hub-command §1): `imedge-link/1` takes the hub link's, which requires
+//! (SEC-tokens-name-node-until-switch §1): `imedge-link/1` takes the hub link's, which requires
 //! a node certificate, unchanged; `imedge-enroll/1` takes the enrollment's of the module `enroll`,
 //! which requests none, where the hub serves enrollments; a hello that names neither is refused
 //! before any handshake.
@@ -535,7 +535,7 @@ enum Opening {
 
 /// Reads the client hello of `tcp` and chooses by its ALPN protocols: the hub link where it
 /// names `imedge-link/1`, else an enrollment where it names `imedge-enroll/1` and `enrollments`
-/// serves them (SEC-enrollment-tokens-by-hub-command §1).
+/// serves them (SEC-tokens-name-node-until-switch §1).
 ///
 /// # Errors
 /// When no client hello arrives, or it names neither protocol.

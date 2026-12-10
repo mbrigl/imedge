@@ -1,6 +1,6 @@
 # OPS-rust-stable-cargo: Rust stable with Cargo, clippy, rustfmt, and cargo-deny
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [OPS-cargo-tests-name-all-failures](OPS-cargo-tests-name-all-failures.md)
 - **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh
