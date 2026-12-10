@@ -321,11 +321,17 @@ A node takes its certificate of the Rust hub's CA with a one-time token, without
 or a certificate by hand
 ([SEC-tokens-name-node-until-switch](docs/adr/SEC-tokens-name-node-until-switch.md)). On the
 hub, which must listen with `[hub-link] listen`, the operator issues a token for the node's tenant
-(its UUID or `default`) and roles, bound to the node's UUID where the hub knows the node already
-and for every edge node of the PHP mesh, which the hub may not know yet
-([ticket](docs/plan/takeover-hardening/05-a-generic-token-enrolls-no-node-of-the-php-mesh.md)).
-The token carries the fingerprint of the hub's CA and the hub's node UUID. It is shown once and
-expires after 24 hours unless `--expires` names another lifetime, such as `12h`, 7 days at most:
+(its UUID or `default`) and roles, bound to the node's UUID with `--node`. A token without a node
+UUID enrolls a node the hub does not know yet, but never one it knows. Before the switch, a PHP hub
+may hold nodes this hub does not know, so the hub refuses a token without `--node`, in SQLite mode
+and in MySQL mode, naming the rule, and issues nothing. It issues one only while its configuration
+holds the mark of the switch, `switched = true` in `[hub]`, which it reads at its start. The switch
+writes the mark in either mode, and the import that ends the MySQL mode writes it
+(`--ends-mysql-mode`); the configuration that the switch keeps for a rollback lacks it. A new
+installation without a PHP hub sets it by hand; set it nowhere else, since a mark set during
+shadow operation lets a token take over a node of the PHP mesh at this hub. The token carries the
+fingerprint of the hub's CA and the hub's node UUID. It is shown once and expires after 24 hours
+unless `--expires` names another lifetime, such as `12h`, 7 days at most:
 
 ```console
 $ imedge-hub enrollment issue --tenant default --roles peer,control --node <node UUID>
@@ -478,6 +484,23 @@ that store from an edge node's: without the option, the import records its files
 node whose target names their host. It refuses a store of which the database holds no file, and
 the hub's own store, naming the store, and writes nothing then. The switch needs no option: it
 names the PHP hub's store as the hub's own before its import, which keeps the files.
+
+The import that ends the MySQL mode
+([DAT-mysql-mode-ends-with-rest §10](docs/adr/DAT-mysql-mode-ends-with-rest.md)) reads the
+configuration of the hub in MySQL mode as its source, and writes the mark of the switch,
+`[hub] switched = true`, into the configuration of the hub in SQLite mode, so that the hub issues
+an enrollment token without `--node`
+([SEC-tokens-name-node-until-switch §10](docs/adr/SEC-tokens-name-node-until-switch.md)):
+
+```console
+$ imedge-hub import /etc/imedge-hub/hub-mysql.toml --ends-mysql-mode \
+    --config /etc/imedge-hub/hub.toml
+```
+
+It leaves the configuration in MySQL mode unchanged, for a rollback to that mode. With the option,
+the import refuses a source without `[store] backend = "mysql"`, and refuses `--php-store` beside
+it. Never name the option in shadow operation: the PHP hub then still holds nodes the Rust hub does
+not know. Any other import writes no mark.
 The secrets are sealed with the key of the credentials, `keys/credential.key` of the state
 directory, which the import creates where it is missing.
 
@@ -647,8 +670,9 @@ hub's database before it stops anything. The web server's user is a member of `i
 
 In this order, the command:
 
-1. refuses, changing nothing, where another hub instance writes the PHP hub's database: a fresh
-   record of a Rust hub, or two fresh records, in the table of instances;
+1. refuses, changing nothing, where `hub.toml` holds the mark of the switch already, or where
+   another hub instance writes the PHP hub's database: a fresh record of a Rust hub, or two fresh
+   records, in the table of instances;
 2. stops the PHP hub (`systemctl disable --now imedge`, which also keeps it from starting at the
    next boot) and waits up to 75 s until its record is stopped or stale and none of the PHP
    node's listeners, the keys of `listeners` in its `node.json` and each `--php-listener`, accepts
@@ -671,7 +695,10 @@ In this order, the command:
 6. keeps the shadow operation's `hub.toml` as `hub.toml.shadow-<date and time>` and writes the
    new one: MySQL mode on the PHP hub's database; `[icinga] metric_store` and `store_uuid` of the
    PHP hub's metric store of Icinga performance data, whose RRD files hold the production
-   history, and in SQLite mode its `spool_directory`; then gives that store to `imedge-hub`;
+   history, and in SQLite mode its `spool_directory`; the mark of the switch, `[hub] switched`,
+   in either mode, from which on the hub issues an enrollment token without `--node`
+   ([SEC-tokens-name-node-until-switch §10](docs/adr/SEC-tokens-name-node-until-switch.md)), and
+   which the kept file lacks; then gives that store to `imedge-hub`;
 7. MySQL mode: writes the tmpfiles override `/etc/tmpfiles.d/imedge.conf`, which gives
    `/run/imedge` to root, applies it, writes and enables `/etc/systemd/system/imedge-hub.socket`,
    which serves `/run/imedge/node.sock` to the group `imedge-web`, and sets `[node] socket` of an

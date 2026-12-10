@@ -192,6 +192,19 @@ impl Hub {
         }
     }
 
+    /// Sets the mark of the switch, `[hub] switched = true`, in the hub's configuration, so that
+    /// the hub issues an enrollment token without a node UUID at its next start
+    /// (SEC-tokens-name-node-until-switch §3, §10).
+    pub fn mark_switched(&self) {
+        let config = std::fs::read_to_string(&self.config).unwrap();
+        assert!(config.contains("[hub]\n"), "{config}");
+        std::fs::write(
+            &self.config,
+            config.replacen("[hub]\n", "[hub]\nswitched = true\n", 1),
+        )
+        .unwrap();
+    }
+
     /// A port of the loopback that this hub alone may bind, as its REST interface does, held
     /// while the hub lives.
     pub fn reserve(&mut self) -> String {

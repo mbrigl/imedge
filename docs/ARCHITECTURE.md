@@ -1316,6 +1316,10 @@ golden path and the test pattern an agent copies from are named here.
   tokens or the hub's prune each minute.
   The file is replaced by a synced file renamed into place, and the directory synced. Each token
   names the hub's node UUID beside the CA's fingerprint, which `with_certificates` takes.
+  `with_switch_mark` takes the mark of the switch, `[hub] switched`, which the hub reads at its
+  start; without it, `enrollment-issue` refuses a token that names no node, naming the rule, and
+  issues nothing
+  ([SEC-tokens-name-node-until-switch §3](adr/SEC-tokens-name-node-until-switch.md)).
   `TokenFile` implements the port `EnrollmentTokens`, comparing the hash in constant time; a tenant
   with an unused enrollment token cannot be deleted.
 - **`imedge-adapter-rest`** — the REST interface of the hub
@@ -1479,7 +1483,11 @@ golden path and the test pattern an agent copies from are named here.
   that `[store.mysql]` of the file names into the hub's own store, before the hub's first start or
   after a first start that wrote nothing but the hub's own row (`import.rs`); it checks the store
   before it reads the source, and passes the hub's identity, so that a node of the hub's name under
-  another UUID is refused; the build without it refuses, naming the feature. `tests/import.rs` runs
+  another UUID is refused; the build without it refuses, naming the feature. With
+  `--ends-mysql-mode`, the import that ends the MySQL mode, it reads the configuration of the hub
+  in MySQL mode as its source, refusing one without `[store] backend = "mysql"` and refusing
+  `--php-store` beside it, and then writes the mark of the switch into the hub's configuration
+  (SEC-tokens-name-node-until-switch §10); any other import writes none. `tests/import.rs` runs
   it against a MariaDB server of the test, during the ingest of a hub in MySQL mode, and the hub in
   SQLite mode on the result with edge nodes of two tenants; its ignored test, run by hand once the
   PHP hub of `php-mesh.py` ingested a walk and stopped, compares that hub's database with its
@@ -1537,7 +1545,10 @@ golden path and the test pattern an agent copies from are named here.
   configuration of MySQL mode, it checks the record and the listeners once more and undoes the
   switch where the PHP hub runs again; it copies the PHP hub's CA certificate and signed
   certificates, never its key, into `php-ca/`, rewrites the hub's configuration line by line
-  (`toml_lines.rs`), keeping the old one, and in MySQL mode writes the tmpfiles override of
+  (`toml_lines.rs`), keeping the old one, and writes the mark of the switch, `[hub] switched`,
+  into the new one in either mode, refusing at the start a configuration that holds it already
+  ([SEC-tokens-name-node-until-switch §10](adr/SEC-tokens-name-node-until-switch.md)), and in
+  MySQL mode writes the tmpfiles override of
   `/run/imedge`, the socket unit, and the edge's socket beside the hub. A step that fails after
   the shadow hub's stop is undone in reverse order, which starts the PHP hub and the shadow hub
   again and names what it undid, or what failed of the undo and `imedge-hub-rollback` as the way

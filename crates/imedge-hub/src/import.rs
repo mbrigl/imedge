@@ -18,6 +18,14 @@
 //! reported: no node's stream holds them, and the Rust hub writes its own from Icinga. The
 //! database does not tell that store from a node's, so without the option the import would place
 //! its files under an edge node.
+//!
+//! The import that ends the MySQL mode (DAT-mysql-mode-ends-with-rest §10) is told so by the
+//! operator, `ends_mysql_mode`, and reads the configuration of the hub in MySQL mode as its
+//! source, which it changes not. After the import it writes the mark of the switch,
+//! `[hub] switched`, into the configuration of the hub in SQLite mode
+//! (SEC-tokens-name-node-until-switch §10). It refuses where it cannot tell that end from the
+//! import of a shadow operation: with `--php-store`, which names a PHP hub still running, or with
+//! a source that is no configuration of a hub in MySQL mode. Any other import writes no mark.
 
 use std::path::Path;
 
@@ -28,20 +36,28 @@ use crate::config::HubConfig;
 /// What an import did, for the operator: the lines it reports, then what it wrote.
 pub type Done = Vec<String>;
 
-/// Imports the database of a PHP hub that `[store.mysql]` of the file `source` names into the
-/// hub's own store of `config`, leaving out the RRD files of the PHP hub's own metric store
-/// `php_store`.
+/// What the operator asks of an import.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    /// The file whose `[store.mysql]` names the database.
+    pub source: &'a Path,
+    /// The PHP hub's own metric store, whose RRD files the import leaves out, in shadow operation.
+    pub php_store: Option<Uuid>,
+    /// Whether the import ends the MySQL mode, and so writes the mark of the switch.
+    pub ends_mysql_mode: bool,
+}
+
+/// Imports the database of a PHP hub that `[store.mysql]` of the file `asked.source` names into
+/// the hub's own store of `config`, read from the file `path`, leaving out the RRD files of the
+/// PHP hub's own metric store `asked.php_store`; an import that ends the MySQL mode then writes
+/// the mark of the switch into the file `path`.
 ///
 /// # Errors
 /// In a build without the Cargo feature `mysql`, naming the feature; when the configuration
 /// names the MySQL mode, the source cannot be read, holds what the store cannot keep or no file
 /// of `php_store`, or the hub's own store holds inventory already or runs.
 #[cfg(not(feature = "mysql"))]
-pub fn import(
-    _config: &HubConfig,
-    _source: &Path,
-    _php_store: Option<Uuid>,
-) -> Result<Done, String> {
+pub fn import(_config: &HubConfig, _path: &Path, _asked: Asked<'_>) -> Result<Done, String> {
     Err(NOT_BUILT.to_owned())
 }
 
@@ -50,16 +66,19 @@ pub const NOT_BUILT: &str = "the import of a PHP hub's database needs imedge-hub
      Cargo feature mysql (DAT-mysql-mode-ends-with-rest §1); this build holds the hub's own \
      store alone";
 
-/// Imports the database of a PHP hub that `[store.mysql]` of the file `source` names into the
-/// hub's own store of `config`, leaving out the RRD files of the PHP hub's own metric store
-/// `php_store`.
+/// Imports the database of a PHP hub that `[store.mysql]` of the file `asked.source` names into
+/// the hub's own store of `config`, read from the file `path`, leaving out the RRD files of the
+/// PHP hub's own metric store `asked.php_store`; an import that ends the MySQL mode then writes
+/// the mark of the switch into the file `path`.
 ///
 /// # Errors
 /// When the configuration names the MySQL mode, `php_store` is the hub's own store, the source
 /// cannot be read, holds what the store cannot keep or no file of `php_store`, or the hub's own
-/// store holds inventory already or runs.
+/// store holds inventory already or runs; when an import that ends the MySQL mode names
+/// `php_store` or a source that is no configuration of a hub in MySQL mode, or cannot write the
+/// mark.
 #[cfg(feature = "mysql")]
-pub fn import(config: &HubConfig, source: &Path, php_store: Option<Uuid>) -> Result<Done, String> {
+pub fn import(config: &HubConfig, path: &Path, asked: Asked<'_>) -> Result<Done, String> {
     use imedge_adapter_php_mysql::import::{Options, read};
     use imedge_adapter_sqlite::SqliteInventory;
 
@@ -69,6 +88,18 @@ pub fn import(config: &HubConfig, source: &Path, php_store: Option<Uuid>) -> Res
         return Err(
             "the import writes the hub's own store, but [store] backend is \"mysql\"; import \
              with the configuration of the hub in SQLite mode"
+                .to_owned(),
+        );
+    }
+    let Asked {
+        source,
+        php_store,
+        ends_mysql_mode,
+    } = asked;
+    if ends_mysql_mode && php_store.is_some() {
+        return Err(
+            "--ends-mysql-mode and --php-store exclude each other: --php-store names the PHP \
+             hub's own metric store in shadow operation, which the end of the MySQL mode is not"
                 .to_owned(),
         );
     }
@@ -84,7 +115,15 @@ pub fn import(config: &HubConfig, source: &Path, php_store: Option<Uuid>) -> Res
              .icinga-metrics/metric-store.json"
         ));
     }
-    let section = ImportSource::load(source).map_err(|e| e.to_string())?.mysql;
+    let source = ImportSource::load(source).map_err(|e| e.to_string())?;
+    if ends_mysql_mode && !source.mysql_mode {
+        return Err(format!(
+            "--ends-mysql-mode reads the configuration of the hub in MySQL mode, but {} sets no \
+             [store] backend = \"mysql\"",
+            asked.source.display()
+        ));
+    }
+    let section = source.mysql;
     let state = &config.hub.state_directory;
     // The store is opened first: it creates the state directory, of which the password file must
     // be the user's, and it refuses while a hub runs on it.
@@ -122,5 +161,33 @@ pub fn import(config: &HubConfig, source: &Path, php_store: Option<Uuid>) -> Res
             .iter()
             .map(|(what, count)| format!("  {what}: {count}")),
     );
+    if ends_mysql_mode {
+        mark_switched(path)?;
+        done.push(format!(
+            "wrote the mark of the switch, [hub] switched = true, into {}",
+            path.display()
+        ));
+    }
     Ok(done)
+}
+
+/// Writes the mark of the switch into the hub's configuration `path`, after the import that ends
+/// the MySQL mode (SEC-tokens-name-node-until-switch §10).
+#[cfg(feature = "mysql")]
+fn mark_switched(path: &Path) -> Result<(), String> {
+    let unwritten = |why: String| {
+        format!(
+            "the import is done, but the mark of the switch is not written: {why}; set \
+             [hub] switched = true in {} by hand",
+            path.display()
+        )
+    };
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| unwritten(format!("cannot read {}: {e}", path.display())))?;
+    let marked = crate::toml_lines::set(&text, "hub", "switched", &true.into());
+    let config = HubConfig::parse(&marked, path).map_err(|e| unwritten(e.to_string()))?;
+    if !config.hub.switched {
+        return Err(unwritten("the file's layout hides the setting".to_owned()));
+    }
+    crate::switch::replace(path, marked, 0o644, None).map_err(unwritten)
 }

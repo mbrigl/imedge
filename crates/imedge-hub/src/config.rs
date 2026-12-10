@@ -58,10 +58,14 @@ pub struct StoreSection {
 
 /// The database of a PHP hub that an import reads (`imedge-hub import`), in the section
 /// `[store.mysql]` of its file, as the configuration of a hub in MySQL mode names it, so that such
-/// a configuration serves; the import reads no other setting of the file.
+/// a configuration serves; of the file's other settings, the import reads `[store] backend`
+/// alone.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportSource {
     pub mysql: MysqlSection,
+    /// Whether the file sets `[store] backend = "mysql"`, as the configuration of a hub in MySQL
+    /// mode does, which the import that ends the MySQL mode reads.
+    pub mysql_mode: bool,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +76,8 @@ struct SourceFile {
 
 #[derive(Deserialize)]
 struct SourceStore {
+    #[serde(default)]
+    backend: Backend,
     #[serde(default)]
     mysql: Option<MysqlSection>,
 }
@@ -99,13 +105,16 @@ impl ImportSource {
             path: path.to_owned(),
             source: Box::new(source),
         })?;
-        let Some(mysql) = file.store.and_then(|s| s.mysql) else {
+        let Some((backend, Some(mysql))) = file.store.map(|s| (s.backend, s.mysql)) else {
             return Err(ConfigError::ImportNoSource {
                 path: path.to_owned(),
             });
         };
         mysql.check_endpoint(path)?;
-        Ok(ImportSource { mysql })
+        Ok(ImportSource {
+            mysql,
+            mysql_mode: backend == Backend::Mysql,
+        })
     }
 }
 
@@ -475,6 +484,12 @@ pub struct HubSection {
     /// passes none (API-mysql-hub-serves-local-socket §4); none binds nothing. A path inside
     /// `/run/imedge` is refused, as is the setting in SQLite mode.
     pub socket: Option<PathBuf>,
+    /// The mark of the switch: no PHP hub holds a node that this hub does not know
+    /// (SEC-tokens-name-node-until-switch §10). Without it, the hub refuses to issue an enrollment
+    /// token that names no node (§3). The switch writes it in either mode, the import that ends
+    /// the MySQL mode writes it, and the operator of a new installation without a PHP hub sets it
+    /// by hand; the configuration the switch keeps for a rollback lacks it.
+    pub switched: bool,
 }
 
 impl Default for HubSection {
@@ -483,6 +498,7 @@ impl Default for HubSection {
             state_directory: PathBuf::from(DEFAULT_STATE_DIRECTORY),
             admin_socket: PathBuf::from(DEFAULT_ADMIN_SOCKET),
             socket: None,
+            switched: false,
         }
     }
 }
@@ -845,6 +861,17 @@ role = "ROLE"
             config.hub.admin_socket,
             Path::new("/run/imedge-hub/admin.sock")
         );
+    }
+
+    // SEC-tokens-name-node-until-switch §10: a configuration lacks the mark of the switch unless
+    // `[hub] switched` sets it.
+    // Verifies: SEC-tokens-name-node-until-switch
+    #[test]
+    fn the_mark_of_the_switch_is_missing_unless_the_configuration_sets_it() {
+        assert!(!parse("hub").unwrap().hub.switched);
+        let text = format!("{}[hub]\nswitched = true\n", MINIMAL.replace("ROLE", "hub"));
+        let config = HubConfig::parse(&text, Path::new("hub.toml")).unwrap();
+        assert!(config.hub.switched);
     }
 
     // Verifies: API-hub-link-drops-deleted-nodes, SEC-hub-ca-one-online-key
@@ -1332,15 +1359,22 @@ role = "ROLE"
     }
 
     // The source of an import is the section [store.mysql] of a file, such as the configuration
-    // of a hub in MySQL mode, whose other settings it reads not; it refuses a file without that
-    // section, and one that names the server twice or sets a port its socket does not use.
-    // Verifies: DAT-central-store-own-schema
+    // of a hub in MySQL mode, of whose other settings it reads [store] backend alone; it refuses a
+    // file without that section, and one that names the server twice or sets a port its socket
+    // does not use.
+    // Verifies: DAT-central-store-own-schema, SEC-tokens-name-node-until-switch
     #[test]
     fn the_source_of_an_import_is_the_section_store_mysql_of_a_file() {
         let path = Path::new("php.toml");
         let hub = format!("{}{MYSQL}", MINIMAL.replace("ROLE", "hub"));
         let source = ImportSource::parse(&hub, path).unwrap();
         assert_eq!(source.mysql.database, "imedge");
+        assert!(
+            source.mysql_mode,
+            "the configuration of a hub in MySQL mode"
+        );
+        let php = MYSQL.replace("[store]\nbackend = \"mysql\"\n", "");
+        assert!(!ImportSource::parse(&php, path).unwrap().mysql_mode);
         assert!(matches!(
             ImportSource::parse(&MINIMAL.replace("ROLE", "hub"), path),
             Err(ConfigError::ImportNoSource { .. })

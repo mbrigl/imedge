@@ -167,7 +167,8 @@ note the [installation gap](03-constellation-b.md#installation) on a host of the
    `[hub-link] listen`, in MySQL mode `[store] backend = "mysql"` with `[store.mysql]` on
    `imedge_shadow`, in SQLite mode optionally `[icinga] spool_directory` of a second perfdata
    writer of Icinga 2 with a directory of its own. No `[hub] socket`, no `[icinga.api]`: the shadow
-   hub writes nothing to Icinga and asks for no trap stream.
+   hub writes nothing to Icinga and asks for no trap stream. No `[hub] switched`, the mark of the
+   switch: the PHP hub holds nodes the shadow hub does not know, and the switch writes the mark.
 4. `/etc/imedge-hub/php.toml`, same owner and mode, whose `[store.mysql]` names the PHP hub's
    database with a user that may `SELECT`; and `/etc/imedge-hub/compare.env`:
 
@@ -179,7 +180,9 @@ note the [installation gap](03-constellation-b.md#installation) on a host of the
 5. MySQL mode: wait one minute after the copy, until the copied record of the PHP hub in
    `daemon_info` is stale; earlier the hub refuses to start.
 6. `systemctl enable --now imedge-hub.service imedge-hub-compare.timer`.
-7. On each edge host: issue a token with `--node`, `imedge enroll`, `systemctl restart imedge`. The
+7. On each edge host: issue a token with `--node`, `imedge enroll`, `systemctl restart imedge`.
+   The shadow hub refuses a token without `--node` in either mode
+   ([SEC-tokens-name-node-until-switch §3](../adr/SEC-tokens-name-node-until-switch.md)). The
    node keeps following the PHP hub, compares the Rust hub's assignment with it, and logs each
    difference.
 
@@ -247,7 +250,8 @@ member of `imedge-web`.
 
 In order, the command:
 
-1. refuses, changing nothing, where another hub writes the PHP hub's database;
+1. refuses, changing nothing, where `hub.toml` holds the mark of the switch already, or another
+   hub writes the PHP hub's database;
 2. stops the PHP hub (`systemctl disable --now imedge`) and waits up to 75 s
    (`--stopped-within`) until its record in `daemon_info` is stopped or stale and none of its
    listeners accepts a connection; otherwise it starts it again and refuses;
@@ -259,6 +263,8 @@ In order, the command:
 6. keeps `hub.toml` as `hub.toml.shadow-<date and time>` and writes the new one, with
    `[icinga] metric_store` and `store_uuid` of the PHP hub's metric store of Icinga performance
    data, and in SQLite mode that store's `spool_directory`, the perfdata spool the PHP hub read;
+   in either mode it writes the mark of the switch, `[hub] switched = true`, which the kept file
+   lacks ([SEC-tokens-name-node-until-switch §10](../adr/SEC-tokens-name-node-until-switch.md));
    it gives the store to `imedge-hub`;
 7. MySQL mode: writes `/etc/tmpfiles.d/imedge.conf` and `/etc/systemd/system/imedge-hub.socket`,
    enables the socket, and sets the socket of an edge node beside the hub to
@@ -283,6 +289,10 @@ spool, so `[icinga.api]` here is for the forwarding of traps: keep `spool_direct
 source of performance data, and do not configure a second spool. With the spool and the API's
 event stream both, each check result arrives twice
 ([chapter 4](04-constellation-c.md#optional-icinga-2-performance-data-and-traps)).
+
+From the switch on, the hub knows every node, and issues an enrollment token without `--node`.
+The rollback restores the kept `hub.toml`, which lacks the mark, so the hub of a new shadow
+operation refuses such a token again.
 
 **Check.** `imedge-hub stream <node UUID>` shows each stream flowing from the PHP hub's position;
 `imedge rpc --command node.getHubSettings` shows the Rust hub as followed; Icinga Web 2 shows the

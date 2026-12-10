@@ -221,8 +221,13 @@ enrolls with a one-time token
 ([SEC-tokens-name-node-until-switch](../adr/SEC-tokens-name-node-until-switch.md)), the same
 way in Constellations B and C: see
 [Constellation C, *Enrollment*](04-constellation-c.md#enrollment).
-In Constellation B issue each token with `--node <UUID>` of the node: the hub knows every edge
-node of the PHP mesh from the database, and a known node enrolls only with a token that names
+The hub in MySQL mode issues each token with `--node <UUID>` of the node until its switch: in
+shadow operation on a copy of the database, the PHP hub may hold nodes the copy lacks, so the hub
+refuses a token without `--node`, naming the rule
+([SEC-tokens-name-node-until-switch §3](../adr/SEC-tokens-name-node-until-switch.md)). The switch
+writes the mark of the switch, `[hub] switched = true`, into `hub.toml`
+([chapter 6](06-parallel-operation.md#switching-the-hub)); from then on the hub knows every node
+and issues a token without `--node` too. A known node still enrolls only with a token that names
 it.
 
 The PHP hub's certificates carry neither UUID nor roles. The switch copies the PHP hub's CA
@@ -306,6 +311,35 @@ script refuses, as under [Installation](#installation).
 **Rollback** before the acceptance: `imedge-hub-rollback`, then `imedge hub follow <PHP hub UUID>`
 on each edge host ([chapter 6](06-parallel-operation.md#rollback-of-the-hub)). In MySQL mode the
 PHP hub starts on the same database and keeps every row the Rust hub wrote.
+
+## Ending the MySQL mode
+
+The MySQL mode ends once the Icinga Web 2 module uses the REST interface: the hub imports its
+database into SQLite once, and runs in SQLite mode from then on
+([DAT-mysql-mode-ends-with-rest §10](../adr/DAT-mysql-mode-ends-with-rest.md)). As root on the
+hub host:
+
+1. Stop the hub and its socket unit: `systemctl stop imedge-hub.socket imedge-hub`.
+2. Keep the configuration in MySQL mode as `/etc/imedge-hub/hub-mysql.toml`, and write
+   `/etc/imedge-hub/hub.toml` in SQLite mode, as [Constellation C](04-constellation-c.md) shows,
+   without `[hub] switched`.
+3. Import, naming the configuration in MySQL mode as the source:
+
+   ```console
+   # imedge-hub import /etc/imedge-hub/hub-mysql.toml --ends-mysql-mode \
+       --config /etc/imedge-hub/hub.toml
+   ```
+
+   The import writes the mark of the switch, `[hub] switched = true`, into `hub.toml`
+   ([SEC-tokens-name-node-until-switch §10](../adr/SEC-tokens-name-node-until-switch.md)), so
+   that the hub in SQLite mode issues an enrollment token without `--node`. It leaves
+   `hub-mysql.toml` unchanged, for a rollback to the MySQL mode. It refuses a source without
+   `[store] backend = "mysql"`. Never name `--ends-mysql-mode` in shadow operation, where the PHP
+   hub still holds nodes the hub does not know.
+4. Start the hub: `systemctl start imedge-hub`.
+
+This repository has no runbook yet for the socket unit, the tmpfiles override, and the edge node
+beside the hub after the end of the MySQL mode.
 
 ## Troubleshooting
 

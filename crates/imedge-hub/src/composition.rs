@@ -323,6 +323,9 @@ impl Around {
                     .with_tokens(tokens.clone())
                     .with_distribution(distribution.clone())
                     .with_certificates(ca.authority.clone(), config.node.uuid)
+                    // The hub reads the mark of the switch at its start: the switch and the import
+                    // write it before the hub's next start (SEC-tokens-name-node-until-switch §10).
+                    .with_switch_mark(config.hub.switched)
                     .serve(store, state.clone())
             })
             .map_err(HubError::Admin)?;

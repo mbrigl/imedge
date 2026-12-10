@@ -212,7 +212,8 @@ pub fn read_php_hub(home: &Path) -> Result<PhpHub, String> {
 }
 
 /// The hub's configuration after the switch: the text of `text` with the database of
-/// `php_database` in MySQL mode, and the PHP hub's metric store.
+/// `php_database` in MySQL mode, the PHP hub's metric store, and the mark of the switch,
+/// `[hub] switched`, in either mode (SEC-tokens-name-node-until-switch §10).
 ///
 /// # Errors
 /// When the result does not load as a configuration of the hub.
@@ -273,6 +274,7 @@ pub fn switched_config(
             _ => text = toml_lines::remove(&text, "icinga", "spool_directory"),
         }
     }
+    text = toml_lines::set(&text, "hub", "switched", &true.into());
     let config = HubConfig::parse(&text, path).map_err(|e| e.to_string())?;
     let mysql = config.store.mysql.as_ref();
     let pointed = mode == Backend::Sqlite
@@ -287,10 +289,10 @@ pub fn switched_config(
                 && icinga.store_uuid == Some(store.uuid)
         })
     });
-    if !pointed || !stored {
+    if !pointed || !stored || !config.hub.switched {
         return Err(format!(
-            "{}: the switch cannot set the PHP hub's database and metric store in this file's \
-             layout; set them by hand",
+            "{}: the switch cannot set the PHP hub's database, metric store, and the mark of the \
+             switch in this file's layout; set them by hand",
             path.display()
         ));
     }
@@ -463,6 +465,16 @@ fn prepared(options: &Options) -> Result<Prepared, String> {
     let text = std::fs::read_to_string(&options.config)
         .map_err(|e| format!("cannot read {}: {e}", options.config.display()))?;
     let config = HubConfig::parse(&text, &options.config).map_err(|e| e.to_string())?;
+    if config.hub.switched {
+        // The configuration the switch keeps for a rollback must lack the mark
+        // (SEC-tokens-name-node-until-switch §10).
+        return Err(format!(
+            "{} holds the mark of the switch, [hub] switched = true, already: the hub is \
+             switched, or the mark was set by hand during shadow operation; remove it before the \
+             switch",
+            options.config.display()
+        ));
+    }
     let mode = config.store.backend;
     let source = ImportSource::load(&options.php)
         .map_err(|e| e.to_string())?
@@ -825,8 +837,17 @@ fn import_into(
         }
     }
     config.hub.state_directory = staging.to_owned();
-    // The PHP hub's store is the hub's own now, so the import keeps its files.
-    crate::import::import(&config, &options.php, None)
+    // The PHP hub's store is the hub's own now, so the import keeps its files. The switch writes
+    // the mark of the switch itself, with the configuration it writes, so this import writes none.
+    crate::import::import(
+        &config,
+        &options.config,
+        crate::import::Asked {
+            source: &options.php,
+            php_store: None,
+            ends_mysql_mode: false,
+        },
+    )
 }
 
 #[cfg(test)]
