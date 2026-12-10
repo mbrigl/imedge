@@ -12,8 +12,8 @@ project name paths without backticks, among them
 So `scripts/sensor-binding-adrs.sh --path scripts/check-build.sh` lists only
 NUC-checks-are-bash.
 
-The plan of takeover-hardening missed so that ticket 09 changed the test command that
-OPS-rust-stable-cargo §6 fixed without latitude. Its *ADR impact* named NUC-checks-are-bash alone
+The plan of takeover-hardening missed OPS-rust-stable-cargo §6, so ticket 09 changed the test
+command that the clause fixed without latitude. Its *ADR impact* named NUC-checks-are-bash alone
 for the ticket. Round 1 of the whole-branch review found it as must-fix 2. A maintainer's
 decision and a superseding ADR, OPS-cargo-tests-name-all-failures, followed. Its *Applies to*
 again names its paths without backticks.
@@ -39,8 +39,9 @@ ships the same rule in a release, the check goes again.
 
 ## Read first
 
-- Touches: a new check under `scripts/` with its table and self-test, and the line of the runner
-  that runs it.
+- Touches: a new check under `scripts/` with its table and self-test, and one `run` line in
+  `scripts/check-all.sh`; that line is no stop, as for ticket 03 of this revision, and both
+  tickets touch the file, so they run one after the other.
 - `scripts/sensor-binding-adrs.sh`, its header, for what counts as a path; `docs/adr/template.md`,
   its paragraph on *Applies to*.
 - [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md);

@@ -21,7 +21,9 @@ whole-branch review of takeover-hardening found the gaps this shape leaves:
 - Round 2, a recommendation left to the maintainer: `--ends-mysql-mode` accepted a source in MySQL
   mode that lacks the mark of the switch. The maintainer approved that guard on 2026-12-10, and
   the branch `fix/ends-mysql-mode-needs-the-mark` lands it: the import refuses such a source,
-  names the mark, and writes nothing. What stays open is the first gap.
+  names the mark, and writes nothing. That branch is no ticket of this plan; where its guard is
+  not on `main` when this ticket starts, the session waits for its merge rather than writing the
+  guard again. What stays open is the first gap.
 
 This ticket makes the import name its use, so that no use follows from an option left out. It is
 with the human, since the form changes the operator's command line and the runbooks. Options to
@@ -40,8 +42,6 @@ put to the maintainer:
       stands in this file before any code changes.
 - [ ] Given an import of shadow operation without the option the chosen form requires, when it
       runs, then it refuses, names what is missing, and writes nothing.
-- [ ] Given `--ends-mysql-mode` (or its successor) and a source without `[hub] switched`, when it
-      runs, then it still refuses, names the mark, and writes nothing.
 - [ ] Given the switch in SQLite mode, when it imports, then its result is as before, the PHP
       hub's files kept as the hub's own.
 - [ ] Given the tests `the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out` and

@@ -41,7 +41,7 @@ the maintainer decides. Options to put to the maintainer:
 ## Read first
 
 - Touches: `docs/CONVENTIONS.md`, and under option 1 a new check under `scripts/` with its table
-  and self-test.
+  and self-test, and one `run` line in `scripts/check-all.sh`.
 - [ARC-php-schema-in-shared-crate](../../adr/ARC-php-schema-in-shared-crate.md), its
   *Consequences*; [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md).
 - `docs/CONVENTIONS.md`: *PHP-hub work in commits of its own*, *A check's cases are a table*.

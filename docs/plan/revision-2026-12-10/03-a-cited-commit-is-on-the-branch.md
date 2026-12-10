@@ -22,10 +22,10 @@ binds mostly in the local hooks; the hand-off says so.
 
 - [ ] Given the tree at the ticket's base, when the check runs, then it names the citation of a
       commit that no ancestor holds: `4ca4748` of
-      `docs/backlog/hub-mysql-mode-throughput-never-measured.md`. The ticket cites it by what
-      survives a rebase, such as the commit's subject or the merged commit it became, and the
-      check then passes. (Another backlog entry cited two such commits until this revision
-      deleted it for ticket 06.)
+      `docs/backlog/hub-mysql-mode-throughput-never-measured.md`, and the same SHA in this
+      criterion, which goes with the ticket's file. The entry cites it by what survives a rebase,
+      such as the commit's subject or the merged commit it became, and the check then passes.
+      (Another backlog entry cited two such commits until this revision deleted it for ticket 06.)
 - [ ] Given a document under `docs/` that cites a commit of a branch that `HEAD` does not hold,
       when the check runs, then it fails and names the file, the line, and the SHA.
 - [ ] Given a document that cites an ancestor of `HEAD`, a word of hex digits that names no
@@ -37,12 +37,13 @@ binds mostly in the local hooks; the hand-off says so.
 ## Read first
 
 - Touches: a new check under `scripts/` with its table under `scripts/fixtures/` and its
-  self-test, and the line of the runner that runs it.
+  self-test, and one `run` line in `scripts/check-all.sh`.
 - [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md);
   [NUC-decisions-are-proposed-then-accepted §6](../../adr/NUC-decisions-are-proposed-then-accepted.md).
 - `docs/CONVENTIONS.md`: *A check's cases are a table*, *A self-test asserts what it builds*.
-- The ticket 01 of the revision of 2026-12-09, landed in its own commit, for how a project check
-  joins the runner.
+- Ticket 03 of the revision of 2026-12-09 (`check-workflow-shell.sh`, its commit
+  "ci(workflows): every run step runs with pipefail, and a check holds it"), for how a project
+  check joins the runner with one `run` line.
 
 ## Blocked by
 
@@ -60,5 +61,6 @@ unattended:
 - A wrong result shows as a red check-all on a tree that cites only reachable commits; the revert
   undoes it.
 - Stop: when the check finds a citation on `main` that no ancestor holds, the session hands the
-  list to the human instead of editing an accepted ADR. When joining the runner needs a change to
-  a file the template ships, the session hands off too.
+  list to the human instead of editing an accepted ADR. One `run` line in `scripts/check-all.sh`,
+  as ticket 03 of the revision of 2026-12-09 added, is no stop; any other change to that file,
+  which the template ships, is.

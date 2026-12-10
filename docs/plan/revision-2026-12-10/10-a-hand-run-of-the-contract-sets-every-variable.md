@@ -41,7 +41,7 @@ The maintainer chooses one of:
 
 ## Blocked by
 
-- None (can start immediately)
+- docs/plan/revision-2026-12-10/07-q-5-names-the-deviations-of-the-edge-node.md
 
 ## Mode
 

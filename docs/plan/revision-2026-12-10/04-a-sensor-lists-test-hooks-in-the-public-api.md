@@ -15,8 +15,10 @@ a trait, or a macro. A sensor can list the candidates. This ticket adds a sensor
 `pub fn` under `crates/*/src/` that no `#[cfg(feature = "testing")]` or `#[cfg(test)]` guards, and
 whose name occurs in the workspace only in its own definition, under `crates/*/tests/`, in
 `#[cfg(test)]` modules, or in `src/testing.rs` files. It reports and never fails
-([NUC-checks-are-bash §4](../../adr/NUC-checks-are-bash.md)). The `review` skill's reader and the
-convention name it, so that a reviewer runs it on the range of a change.
+([NUC-checks-are-bash §4](../../adr/NUC-checks-are-bash.md)). The convention names it, so that a
+reviewer runs it on the range of a change; the `review` skill, which the template ships, stays as
+it is. The backlog entry `docs/backlog/php-peer-types-held-for-tests-alone.md` names the same
+smell, and the human decides whether this ticket takes it up.
 
 ## Acceptance criteria
 
