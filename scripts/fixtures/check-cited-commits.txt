@@ -1,0 +1,55 @@
+# The cases of scripts/check-cited-commits.sh, read by scripts/test-check-cited-commits.sh; the
+# check itself reads no table.
+#
+# A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
+# any other line of no kind below and names it. Every other line has fields separated by ' | ':
+#
+#   pass | <field> | <name> | <tree>
+#   fail | <field> | <name> | <tree>
+#
+# The field is '-' or a key and its subjects, as table_holds of scripts/lib/selftest.sh reads it.
+# The tree is a list of steps separated by '; ', run in order in a new repository on 'main':
+#
+#   commit <name>            commits the index, empty or not, and names the commit <name>
+#   branch <name>            creates the branch <name> at HEAD, which stays on its branch
+#   reset <name>             moves the branch of HEAD to the commit <name> and keeps the index and
+#                            the files, as a rebase leaves the commit it rewrote behind
+#   blob <name> <text>       writes a blob of the text into the repository and names it <name>
+#   tree <name>              writes a tree of the index into the repository and names it <name>
+#   tag <name>               tags HEAD with the annotated tag <name> and names the tag object so
+#   shallow <name>           makes the repository shallow at the commit <name>, as a clone with
+#                            --depth does: its history ends there
+#   untracked <path> <line>  appends the line to the file and does not add it
+#   <path> <line>            appends the line to the file, which git adds
+#
+# In a line and in the field, '{<name>}' stands for the first 7 hex digits of the object <name>,
+# '{<name>:<n>}' for its first n, and '{<name>^}' for its first 7 in upper case. A word of no
+# other step, or a name of no object, is refused.
+#
+# The rule stands in the header of scripts/check-cited-commits.sh.
+
+pass | - | a document that cites an ancestor of HEAD passes | commit root; docs/x.md Begun in {root}.
+pass | - | a whole SHA of an ancestor passes | commit root; commit next; docs/x.md See {root:40} and {next}.
+fail | commits/cited:unreachable @ docs/x.md:1 @ {old} | a commit that a rebase rewrote fails and is named | commit root; commit old; reset root; docs/x.md Fixed in {old}.
+fail | commits/cited:unreachable @ docs/x.md:2 @ {side} | a commit of a branch that HEAD does not hold fails | commit root; commit side; branch keep; reset root; docs/x.md # Title; docs/x.md Fixed in {side}.
+fail | commits/cited:unreachable @ docs/a/b.md:1 @ {old:40} | a whole SHA in a subdirectory fails | commit root; commit old; reset root; docs/a/b.md At {old:40}.
+fail | commits/cited:unreachable @ docs/x.md:1 @ {old} | a SHA after a hyphen, as in a build's name, fails | commit root; commit old; reset root; docs/x.md ran imedge-hub-{old} there
+fail | commits/cited:unreachable @ docs/x.md:1 @ {old:12} | twelve digits of a SHA in backquotes fail | commit root; commit old; reset root; docs/x.md At `{old:12}`.
+fail | commits/cited:unreachable @ docs/x.md:1 @ {old} | of a line that cites both, the commit HEAD does not hold is named | commit root; commit old; reset root; docs/x.md From {root} to {old}.
+fail | !commits/cited:unreachable @ {root} | of a line that cites both, the ancestor is not named | commit root; commit old; reset root; docs/x.md From {root} to {old}.
+fail | commits/cited:unreachable @ docs/y.md:1 @ {old} | each document is read | commit root; commit old; reset root; docs/x.md Begun in {root}.; docs/y.md Fixed in {old}.
+pass | - | a word of hex digits that names no object passes | commit root; docs/x.md The ids deadbeefcafe and 0123456 name nothing.
+pass | - | the parts of a UUID pass | commit root; docs/x.md The node 550e8400-e29b-41d4-a716-446655440000 is known.
+pass | - | a blob's SHA passes | commit root; blob b some text; docs/x.md The blob {b} holds it.
+pass | - | a tree's SHA passes | commit root; README.md text; tree t; docs/x.md The tree {t} holds it.
+pass | - | a tag's SHA passes, even of a commit HEAD does not hold | commit root; commit old; tag t; reset root; docs/x.md The tag {t} holds it.
+pass | - | seven digits that two objects share name no one object and pass | commit root; blob a text 25289; blob b text 38457; docs/x.md The prefix {a} names both.
+pass | - | upper-case hex is not read | commit root; commit old; reset root; docs/x.md Fixed in {old^}.
+pass | commits/ancestry:shallow @ docs/x.md:1 @ {root} | in a shallow repository an ancestor beyond its end passes and is named | commit root; commit a; commit b; shallow b; docs/x.md Begun in {root}.
+pass | commits/ancestry:shallow @ docs/x.md:1 @ {old} | in a shallow repository a commit HEAD does not hold passes and is named | commit root; commit old; reset root; commit b; shallow b; docs/x.md Fixed in {old}.
+pass | - | a SHA inside a longer word is no word of its own | commit root; commit old; reset root; docs/x.md g{old} and {old}z are no SHAs.
+pass | - | six hex digits are fewer than the check reads | commit root; commit old; reset root; docs/x.md At {old:6}.
+pass | - | a file outside docs/ is not read | commit root; commit old; reset root; README.md Fixed in {old}.
+pass | - | a file under docs/ that is no Markdown is not read | commit root; commit old; reset root; docs/x.txt Fixed in {old}.
+pass | - | a document git does not track is not read | commit root; commit old; reset root; untracked docs/x.md Fixed in {old}.
+pass | - | a repository without documents passes | commit root

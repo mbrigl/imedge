@@ -114,6 +114,10 @@ jobs:
         run: bash scripts/test-check-workflow-shell.sh
       - name: Check that every step of the workflows runs with pipefail
         run: bash scripts/check-workflow-shell.sh
+      - name: Self-test the check of the commits the documents cite
+        run: bash scripts/test-check-cited-commits.sh
+      - name: Check that every commit a document cites is an ancestor of HEAD
+        run: bash scripts/check-cited-commits.sh
 
   traceability:
     runs-on: ubuntu-latest

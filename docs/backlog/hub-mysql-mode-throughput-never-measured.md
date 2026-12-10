@@ -15,7 +15,9 @@ review named a cost the figure would show: the MySQL adapter spends three round 
 (`SAVEPOINT`, the statement, `RELEASE`) where the PHP hub spends one.
 
 The only figures of record are of SQLite mode. They come from the recorded window of 2026-12-01
-(boot `52c51372`), the PHP node's ingest alone and the Rust hub at `4ca4748`, run back to back:
+(boot `52c51372`), the PHP node's ingest alone and the Rust hub at the commit "fix(bench): each
+change source links from a loopback address of its own", which `bc9847e6` of ticket 05 of the hub
+folds in, run back to back:
 
 - the Rust hub stored 37,595 changes per second, limited by the CPU, against 21,520 of the PHP
   node, which no resource limited;

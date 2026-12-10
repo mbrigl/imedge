@@ -213,6 +213,8 @@ run "Width self-test" scripts/test-check-width.sh
 run "Width" scripts/check-width.sh
 run "Workflow shell self-test" scripts/test-check-workflow-shell.sh
 run "Workflow shell" scripts/check-workflow-shell.sh
+run "Cited commits self-test" scripts/test-check-cited-commits.sh
+run "Cited commits" scripts/check-cited-commits.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh
