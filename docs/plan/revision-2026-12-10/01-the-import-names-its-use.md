@@ -18,22 +18,21 @@ whole-branch review of takeover-hardening found the gaps this shape leaves:
 - Round 1, a lesser finding: `--php-store` is optional, so an operator who leaves it out in shadow
   operation gets the old placement of the PHP hub's own files under an edge node. Only the README
   tells the operator.
-- Round 2, a recommendation left to the maintainer: `--ends-mysql-mode` accepts a source in MySQL
-  mode that lacks the mark of the switch. Such a source is the configuration of a shadow operation
-  in MySQL mode, so a mistaken option there writes the mark. Clause 10 has the switch in MySQL mode
-  write the mark, so a source at the real end of the MySQL mode holds it.
+- Round 2, a recommendation left to the maintainer: `--ends-mysql-mode` accepted a source in MySQL
+  mode that lacks the mark of the switch. The maintainer approved that guard on 2026-12-10, and
+  the branch `fix/ends-mysql-mode-needs-the-mark` lands it: the import refuses such a source,
+  names the mark, and writes nothing. What stays open is the first gap.
 
 This ticket makes the import name its use, so that no use follows from an option left out. It is
 with the human, since the form changes the operator's command line and the runbooks. Options to
 put to the maintainer:
 
 1. The import refuses a source that is neither an end of the MySQL mode nor named with
-   `--php-store`, unless the operator says the source's PHP hub has no store of its own; and
-   `--ends-mysql-mode` refuses a source without the mark.
+   `--php-store`, unless the operator says the source's PHP hub has no store of its own.
 2. Two subcommands, such as `import shadow --php-store <uuid>` and `import end-mysql-mode`, with
    the switch calling the shared part directly.
-3. Only the guard of round 2: `--ends-mysql-mode` refuses a source without the mark, and a hub
-   that switched before the mark existed sets it by hand once, as the runbook says.
+3. Nothing more: the guard of round 2 stands, and the README alone tells the operator to name
+   `--php-store` in shadow operation.
 
 ## Acceptance criteria
 
@@ -42,7 +41,7 @@ put to the maintainer:
 - [ ] Given an import of shadow operation without the option the chosen form requires, when it
       runs, then it refuses, names what is missing, and writes nothing.
 - [ ] Given `--ends-mysql-mode` (or its successor) and a source without `[hub] switched`, when it
-      runs, then it refuses, names the mark, and writes nothing, where the chosen option has it so.
+      runs, then it still refuses, names the mark, and writes nothing.
 - [ ] Given the switch in SQLite mode, when it imports, then its result is as before, the PHP
       hub's files kept as the hub's own.
 - [ ] Given the tests `the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out` and
