@@ -790,3 +790,50 @@ fn the_edge_program_is_checked_against_every_crate_it_is_built_from() {
         assert!(!found.iter().any(|f| f == name), "{name}: {found:?}");
     }
 }
+
+// Ticket 06 of revision-2026-12-10: the refusal of a stale edge program stands where a source the
+// program is built from changed after the build, and names the build that renews it.
+#[test]
+fn the_edge_program_is_refused_where_a_source_changed_after_its_build() {
+    let root = std::env::temp_dir().join(format!("imedge-hub-edge-refusal-{}", std::process::id()));
+    let crates = root.join("crates");
+    let node = crates.join("imedge-node");
+    std::fs::create_dir_all(node.join("src")).unwrap();
+    let program = root.join("imedge");
+    let at = |path: &std::path::Path, seconds: u64| {
+        let time = std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    };
+    for (path, text) in [
+        (root.join("Cargo.toml"), "[workspace]\n"),
+        (root.join("Cargo.lock"), "version = 4\n"),
+        (
+            node.join("Cargo.toml"),
+            "[package]\nname = \"imedge-node\"\n",
+        ),
+        (node.join("src/main.rs"), "fn main() {}\n"),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        at(&path, 1_000);
+    }
+
+    let missing = common::edge_refusal(&program, &crates).expect("a missing program is refused");
+    assert!(missing.contains("cargo build -p imedge-node"), "{missing}");
+
+    std::fs::write(&program, "").unwrap();
+    at(&program, 2_000);
+    assert_eq!(common::edge_refusal(&program, &crates), None);
+
+    let source = node.join("src/main.rs");
+    std::fs::write(&source, "fn main() { println!(); }\n").unwrap();
+    at(&source, 3_000);
+    let stale = common::edge_refusal(&program, &crates).expect("a stale program is refused");
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(stale.contains("src/main.rs"), "{stale}");
+    assert!(stale.contains("cargo build -p imedge-node"), "{stale}");
+}

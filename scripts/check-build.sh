@@ -48,7 +48,9 @@
 #                                              linted too (no release build carries it), the
 #                                              hub, and the hub with its feature mysql, linted
 #                                              too; and the PKI adapter with the build variable
-#                                              IMEDGE_ROLES_OID_BASE set to another base. Each
+#                                              IMEDGE_ROLES_OID_BASE set to another base;
+#                                              before the hub, the edge's program with its
+#                                              default features, which the hub's tests run. Each
 #                                              runs only the tests its features change, as
 #                                              role_tests says; step 7 runs every test
 #   9. cargo build --release for the musl targets of x86_64 and aarch64 of each binary of a
@@ -404,6 +406,7 @@ role_tests() {
   cargo clippy -p "$EDGE_CRATE" --locked --all-targets --features bench -- -D warnings \
     || return 1
   role_test -p "$EDGE_CRATE" --features=bench --lib --bins "${bench[@]}" || return 1
+  edge_program || return 1
   echo "--- role hub"
   role_test -p "$HUB_CRATE" --no-run || return 1
   role_test -p "$HUB_CRATE" --lib --bins || return 1
@@ -415,6 +418,18 @@ role_tests() {
   # under that base. A target directory of its own keeps the default build's crates as they are.
   IMEDGE_ROLES_OID_BASE=1.2.3.4 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/roles-base" \
     cargo test -p imedge-adapter-pki --locked --no-fail-fast --features testing || return 1
+}
+
+# edge_program — the edge's program target/debug/imedge with its default features, which the
+# hub's tests run. Cargo puts the program of every build of the edge with integration tests at
+# that one place, by a hard link, also where it finds the build fresh: the mtime is that of the
+# build that made it. Before this build, the last one was the edge's without php-hub, which holds
+# none of the PHP hub's adapter. After a rebase gave a source of that adapter a new mtime, that
+# build stayed fresh and put back its older program, and the hub's tests refused it (ticket 06 of
+# revision-2026-12-10). The line ends in [build/roles:edge].
+edge_program() {
+  echo "check-build: cargo build -p $EDGE_CRATE for the hub's tests [build/roles:edge]"
+  cargo build -p "$EDGE_CRATE" --locked
 }
 
 # role_test <args...> — cargo test with the arguments, named first on a line that ends in

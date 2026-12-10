@@ -577,24 +577,34 @@ pub fn restore_key(from: &Path, to: &Path) {
 
 /// The edge's program `imedge`, which the workspace builds beside `imedge-hub`. The hub's crate
 /// does not depend on the edge's, so cargo neither builds nor rebuilds it for a test; the test
-/// finds it by its place, and refuses it where it is missing or older than a file it is built
-/// from: the workspace's `Cargo.toml` and `Cargo.lock`, and the sources, manifest, and build
-/// script of `imedge-node` and of each crate of the workspace it depends on
-/// ([`edge_crates`]), naming `cargo build -p imedge-node`, which builds it.
+/// finds it by its place, and refuses it as [`edge_refusal`] says.
 pub fn edge_program() -> std::path::PathBuf {
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_imedge-hub")).with_file_name("imedge");
-    let built = std::fs::metadata(&program)
-        .and_then(|m| m.modified())
-        .unwrap_or_else(|e| {
-            panic!(
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    if let Some(refusal) = edge_refusal(&program, &crates) {
+        panic!("{refusal}");
+    }
+    program
+}
+
+/// Why the edge's program at `program` is unfit for a test, naming `cargo build -p imedge-node`,
+/// which builds it: it is missing, or older than a file it is built from. Those are the
+/// workspace's `Cargo.toml` and `Cargo.lock` beside the directory `crates`, and the sources,
+/// manifest, and build script of `imedge-node` and of each crate of the workspace it depends on
+/// ([`edge_crates`]). None where it is fit.
+pub fn edge_refusal(program: &Path, crates: &Path) -> Option<String> {
+    let built = match std::fs::metadata(program).and_then(|m| m.modified()) {
+        Ok(built) => built,
+        Err(e) => {
+            return Some(format!(
                 "{}: {e}; build it first with `cargo build -p imedge-node`",
                 program.display()
-            )
-        });
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+            ));
+        }
+    };
     let workspace = crates.join("..");
     let mut sources = vec![workspace.join("Cargo.toml"), workspace.join("Cargo.lock")];
-    for name in edge_crates(&crates) {
+    for name in edge_crates(crates) {
         let dir = crates.join(&name);
         sources.extend([
             dir.join("src"),
@@ -602,16 +612,15 @@ pub fn edge_program() -> std::path::PathBuf {
             dir.join("build.rs"),
         ]);
     }
-    for source in sources {
-        if let Some(newer) = newer_than(&source, built) {
-            panic!(
+    sources.iter().find_map(|source| {
+        newer_than(source, built).map(|newer| {
+            format!(
                 "{} is older than {}; build it first with `cargo build -p imedge-node`",
                 program.display(),
                 newer.display()
-            );
-        }
-    }
-    program
+            )
+        })
+    })
 }
 
 /// `imedge-node` and every crate of the workspace under `crates` it depends on, directly or not,

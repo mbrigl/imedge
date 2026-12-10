@@ -1733,7 +1733,10 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-hub` with its defaults and with the feature `mysql`. Each build runs only the tests its
   features change: the unit tests, the integration tests whose code, comments, or strings name
   the feature, and a short named list, as `role_tests` says; its self-test holds the lists to the
-  table `scripts/fixtures/check-build-roles.txt`. A gate on `cargo tree` fails where `imedge-hub`
+  table `scripts/fixtures/check-build-roles.txt`. Before the builds of `imedge-hub`, the step
+  builds `imedge-node` with its defaults (`cargo build -p imedge-node`). Every build of the edge
+  puts its program at `target/debug/imedge`, which the hub's tests run, and that build puts there
+  the program they test. A gate on `cargo tree` fails where `imedge-hub`
   without that feature reaches a MySQL client, `imedge-adapter-php-mysql`, or
   `imedge-php-schema`, and the static release builds the hub with the feature too, under `mysql/`
   of the target directory
