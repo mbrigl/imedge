@@ -118,6 +118,13 @@ jobs:
         run: bash scripts/test-check-cited-commits.sh
       - name: Check that every commit a document cites is an ancestor of HEAD
         run: bash scripts/check-cited-commits.sh
+      - name: Self-test the check of the paths an ADR's Applies to names
+        run: bash scripts/test-check-adr-applies-paths.sh
+      # The base is the pull request's base branch, or the previous tip on a push to main.
+      - name: Check that a changed ADR's Applies to names each path in backticks
+        run: bash scripts/check-adr-applies-paths.sh "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
   traceability:
     runs-on: ubuntu-latest
