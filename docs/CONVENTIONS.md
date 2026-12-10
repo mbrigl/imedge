@@ -127,4 +127,8 @@ skimmed. The design revision drops what prevented nothing
   `imedge-adapter-pki` shows. A store review of 2026-11-27 found `RedbStateStore::keeping` and
   `MetricQueue::measurements` public, and ticket 11 of the design revision of 2026-11-28 moved them.
   Ticket 08 of takeover-hardening made `Mesh::with_answers_share` public, past the stop of its own
-  ticket, and the review of the whole branch sent it back.
+  ticket, and the review of the whole branch sent it back. No check can decide it, since a public
+  function may serve a trait, a macro, or another crate. The reviewer reads the list of
+  [`scripts/sensor-test-hooks.sh`](../scripts/sensor-test-hooks.sh): each `pub fn` under
+  `crates/*/src/` that no production path names. The sensor reads the whole tree, so the reviewer
+  runs it at the base and at the head of the change and judges each function the head adds.

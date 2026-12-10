@@ -189,6 +189,10 @@ jobs:
         run: bash scripts/test-sensor-action-refs.sh
       - name: Report the forms of the action references the workflows use
         run: bash scripts/sensor-action-refs.sh
+      - name: Self-test the test hooks sensor
+        run: bash scripts/test-sensor-test-hooks.sh
+      - name: Report the public functions under crates/*/src/ that only tests name
+        run: bash scripts/sensor-test-hooks.sh
       - name: Self-test the review binding sensor
         run: bash scripts/test-sensor-review-binding.sh
       # The repository settings sensor itself runs on a human's instruction
