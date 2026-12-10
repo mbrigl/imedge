@@ -175,7 +175,7 @@ failing without a cause in the code.
 ## ADR impact
 
 The ADRs in force that bind this work, beside the `NUC-` ones and those that apply to every change
-(OPS-claude-code-human-merges, ARC-composition-roots-only-wire, OPS-rust-stable-cargo):
+(OPS-claude-code-human-merges, ARC-composition-roots-only-wire, OPS-cargo-tests-name-all-failures):
 
 - ARC-php-schema-in-shared-crate, OPS-edges-switch-one-by-one, and API-mixed-operation-compatible
   for the migration of an edge node's metric store (ticket 01);
@@ -190,7 +190,7 @@ The ADRs in force that bind this work, beside the `NUC-` ones and those that app
 - OPS-crates-chosen-per-port and SEC-no-system-libraries where a test needs a dev-dependency
   (ticket 07);
 - ARC-php-schema-in-shared-crate for the share of passed-on answers (ticket 08);
-- NUC-checks-are-bash and OPS-rust-stable-cargo for the build check (ticket 09).
+- NUC-checks-are-bash and OPS-cargo-tests-name-all-failures for the build check (ticket 09).
 
 Tickets 01 to 04 and 06 to 08 need no new ADR: each makes the code do what an ADR in force, the
 specification, or the maintainer's choice of 2026-12-09 already says. Ticket 06 records its
@@ -199,6 +199,6 @@ supersedes SEC-enrollment-tokens-by-hub-command,
 [SEC-tokens-name-node-until-switch](../../adr/SEC-tokens-name-node-until-switch.md), which the
 maintainer accepted on 2026-12-10 before any code changes. Ticket 09 runs the test command with
 `--no-fail-fast`, which [OPS-rust-stable-cargo §6](../../adr/OPS-rust-stable-cargo.md) does not
-name. The `proposed` ADR
+name. The ADR
 [OPS-cargo-tests-name-all-failures](../../adr/OPS-cargo-tests-name-all-failures.md) supersedes it
-with that command, as the maintainer decided on 2026-12-10.
+with that command, and the maintainer accepted it on 2026-12-10.

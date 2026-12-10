@@ -1,6 +1,6 @@
 # OPS-cargo-tests-name-all-failures: Rust stable with Cargo, clippy, rustfmt, and cargo-deny, whose test command names every failing test
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-10
 - **Deciders:** Project maintainer
 - **Applies to:** all Rust code, Cargo.toml, Cargo.lock, rust-toolchain.toml, deny.toml, and scripts/check-build.sh

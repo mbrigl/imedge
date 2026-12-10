@@ -15,7 +15,7 @@
 # .github/workflows/mutants.yml runs them. Each fixture builds in its own target directory, which
 # a CARGO_TARGET_DIR of the environment would otherwise share.
 #
-# Verifies: NUC-checks-are-bash, OPS-rust-stable-cargo
+# Verifies: NUC-checks-are-bash, OPS-cargo-tests-name-all-failures
 # Inputs: scripts/sensor-mutants.sh scripts/fixtures/sensor-mutants.txt scripts/lib/
 #
 # Usage:

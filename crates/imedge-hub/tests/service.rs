@@ -44,7 +44,7 @@ fn receive(socket: &UnixDatagram) -> String {
     String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
-// Verifies: ARC-roles-by-composition, OPS-rust-stable-cargo
+// Verifies: ARC-roles-by-composition, OPS-cargo-tests-name-all-failures
 #[test]
 fn the_hub_reports_ready_and_stops_cleanly_on_sigterm() {
     let dir = temp_dir("notify");

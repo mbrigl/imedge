@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # The build script of the Rust workspace: the build, test, and lint commands of the toolchain ADR
-# (clauses 5 to 8 of OPS-rust-stable-cargo) and the dependency gates of SEC-no-system-libraries.
+# (clauses 5 to 8 of OPS-cargo-tests-name-all-failures)
+# and the dependency gates of SEC-no-system-libraries.
 #
 # It runs, in this order, and stops at the first step that fails:
 #   0. the C headers of musl for aarch64       present, from musl-dev:arm64, named on a line that

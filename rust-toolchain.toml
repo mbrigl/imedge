@@ -1,4 +1,5 @@
-# The one Rust toolchain of the project (OPS-rust-stable-cargo §1, §2): the current stable release,
+# The one Rust toolchain of the project (OPS-cargo-tests-name-all-failures §1, §2):
+# the current stable release,
 # with the musl targets of the release binaries for x86_64 and aarch64 (SEC-no-system-libraries).
 [toolchain]
 channel = "1.100.0"

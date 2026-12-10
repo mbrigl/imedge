@@ -61,7 +61,8 @@ coding agents who carry out the migration. The problem statement and goals live 
 
 ## Build, Test & Run
 
-The commands of [OPS-rust-stable-cargo](docs/adr/OPS-rust-stable-cargo.md), with the toolchain
+The commands of [OPS-cargo-tests-name-all-failures](docs/adr/OPS-cargo-tests-name-all-failures.md),
+with the toolchain
 that [`rust-toolchain.toml`](rust-toolchain.toml) pins through rustup.
 [`scripts/check-build.sh`](scripts/check-build.sh) runs all of them, the dependency gates of
 [SEC-no-system-libraries](docs/adr/SEC-no-system-libraries.md) and the static release builds

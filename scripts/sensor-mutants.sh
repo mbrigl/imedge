@@ -6,7 +6,8 @@
 # function of a Rust file that a commit of the range changed: a function counts as changed when
 # the range adds, changes, or removes a line of it. It lists each mutant that the tests of its
 # package did not catch, and each one whose tests ran past the time limit. It reports and never
-# fails on a survivor (OPS-rust-stable-cargo §12; .github/workflows/mutants.yml runs it weekly).
+# fails on a survivor
+# (OPS-cargo-tests-name-all-failures §12; .github/workflows/mutants.yml runs it weekly).
 #
 # A changed function is found by git: the diff of the range with the whole function around each
 # change, read with the function names of git's driver for Rust, and every line of it given to

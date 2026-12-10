@@ -1,6 +1,7 @@
 name: Mutants
 
-# Mutation testing with cargo-mutants (OPS-rust-stable-cargo §12). It reports and gates nothing:
+# Mutation testing with cargo-mutants (OPS-cargo-tests-name-all-failures §12).
+# It reports and gates nothing:
 # scripts/check-all.sh names it on a '# Not a gate:' line, and no required check of
 # CONTRIBUTING.md waits for it. A mutant the tests do not catch, or whose tests run past their time
 # limit, does not fail the run; the report names it (decision 45 of 2026-12-01).
@@ -11,7 +12,8 @@ name: Mutants
 #            mutates the functions that the commits of the past week on the branch changed.
 #   full     only when started by hand: every mutant of the workspace, about 9,400.
 #
-# OPS-rust-stable-cargo §12 decides a weekly run of mutation testing; the schedule mutates the
+# OPS-cargo-tests-name-all-failures §12 decides a weekly run of mutation testing;
+# the schedule mutates the
 # week's changes, not the whole workspace, since the repository is private and a full run costs
 # about 15,000 to 21,500 runner minutes. The full run stays, started by hand.
 #
@@ -214,7 +216,7 @@ jobs:
       # the job's own timeout would cancel the job, and with it the upload of what the shard found.
       # cargo-mutants writes its lists as it goes, the sensor keeps them on a TERM, and the job
       # fails. The output names the same lists in both scopes.
-      - name: Mutate shard ${{ matrix.shard }} (OPS-rust-stable-cargo §12)
+      - name: Mutate shard ${{ matrix.shard }} (OPS-cargo-tests-name-all-failures §12)
         run: |
           rc=0
           if [[ "$SCOPE" == full ]]; then
@@ -263,7 +265,7 @@ jobs:
         run: |
           mkdir -p report shards
           {
-            echo "## Mutants (OPS-rust-stable-cargo §12), scope $SCOPE"
+            echo "## Mutants (OPS-cargo-tests-name-all-failures §12), scope $SCOPE"
             echo
             [[ -z "$BASE" ]] || echo "The functions changed since $BASE: $COUNT mutants."
             [[ -n "$BASE" ]] || echo "Mutants: $COUNT."

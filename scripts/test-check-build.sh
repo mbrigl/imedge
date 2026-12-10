@@ -46,7 +46,8 @@
 # the step Tests names every failing test: their cargo compiles and runs the tests of one crate of
 # the copy alone, in place of the workspace's.
 #
-# Verifies: SEC-no-system-libraries, OPS-rust-stable-cargo, Q-2, SEC-collectors-only-read
+# Verifies: SEC-no-system-libraries, OPS-cargo-tests-name-all-failures, Q-2
+# Verifies: SEC-collectors-only-read
 # Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
 # Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-mysql-mode-ends-with-rest
 # Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt scripts/fixtures/check-build-log.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/

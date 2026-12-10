@@ -11,7 +11,7 @@ exclude = ["vendor"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# The pinned toolchain minus two minor releases (OPS-rust-stable-cargo §3).
+# The pinned toolchain minus two minor releases (OPS-cargo-tests-name-all-failures §3).
 rust-version = "1.98"
 license = "MIT"
 publish = false
@@ -78,7 +78,7 @@ async-snmp = { path = "vendor/async-snmp" }
 dead_code = "warn"
 unsafe_code = "forbid"
 
-# Maintainability sensors (OPS-rust-stable-cargo §10); clippy runs with -D warnings.
+# Maintainability sensors (OPS-cargo-tests-name-all-failures §10); clippy runs with -D warnings.
 [workspace.lints.clippy]
 too_many_lines = "warn"
 cognitive_complexity = "warn"

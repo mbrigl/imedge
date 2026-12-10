@@ -1,4 +1,5 @@
-# The dependency gates of cargo deny (OPS-rust-stable-cargo §7, SEC-no-system-libraries).
+# The dependency gates of cargo deny
+# (OPS-cargo-tests-name-all-failures §7, SEC-no-system-libraries).
 
 [graph]
 targets = [
