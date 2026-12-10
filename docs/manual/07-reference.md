@@ -47,7 +47,7 @@ marked *admin socket* reach the running hub and run as root or `imedge-hub`; com
 | `ca fingerprint` | | The SHA-256 fingerprint of `keys/ca.pem` |
 | `ca sign [request]` | `--roles` | *Admin socket.* Issues a node certificate from a request (standard input by default) |
 | `certificates` | | *Admin socket.* The overview of node certificates and the PHP certificates still without UUID and roles |
-| `import <source>` | `--php-store <UUID>`, `--ends-mysql-mode` | *mysql.* Imports the PHP hub's database that `[store.mysql]` of `source` names into an empty store; `--ends-mysql-mode` reads the configuration in MySQL mode and writes `[hub] switched` into `--config` |
+| `import <source>` | `--php-store <UUID>`, `--ends-mysql-mode` | *mysql.* Imports the PHP hub's database that `[store.mysql]` of `source` names into an empty store; `--ends-mysql-mode` reads the configuration in MySQL mode, refuses it without `[hub] switched`, and writes `[hub] switched` into `--config` |
 | `switch <php.toml>` | see below | *mysql.* Switches the PHP hub to this hub |
 | `migrate-php` | `--home`, `--env-file`, `--output` (`/etc/imedge-hub/hub.toml`), `--php-output` (`/etc/imedge-hub/php.toml`), `--shadow-database` (`imedge_shadow`), `--edge-output` (`/etc/imedge/node.toml`), `--password-file` (`/etc/imedge-hub/mysql.password`), `--edge-program` (`/usr/bin/imedge`), `--state-directory`, `--admin-socket` | *mysql.* Splits an all-in-one PHP node |
 | `compare <php.toml>` | `--php-store` (required), `--rrd`, `--settle-window` (`2h`), `--catch-up` (`5m`), `--period` (`1d`), `--end`, `--relative` (0.01), `--absolute` (0), `--reports` (`reports/` of the state directory), `--node` (repeatable) | *mysql.* The comparison of the shadow operation |

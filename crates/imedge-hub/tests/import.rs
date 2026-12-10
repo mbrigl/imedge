@@ -1944,13 +1944,15 @@ fn read_to_the_end(
 /// Ends the MySQL mode of `hub`, whose configuration names the database `rust` of `db`: keeps
 /// that configuration as `hub-mysql.toml`, writes `in_sqlite_mode` as the hub's, and imports with
 /// `--ends-mysql-mode`, after the import refused a source that is no configuration in MySQL
-/// mode. Asserts that the import wrote the mark of the switch into the configuration in SQLite
-/// mode and left the one in MySQL mode unchanged (SEC-tokens-name-node-until-switch §10), and
-/// returns what it printed.
+/// mode, and the configuration in MySQL mode while it lacks the mark of the switch, as in shadow
+/// operation; the test then writes the mark into it, as the switch in MySQL mode does. Asserts
+/// that the import wrote the mark of the switch into the configuration in SQLite mode and left
+/// the one in MySQL mode unchanged (SEC-tokens-name-node-until-switch §10), and returns what it
+/// printed.
 fn ended_mysql_mode(hub: &Hub, db: &MariaDb, in_sqlite_mode: &str) -> String {
     let in_mysql_mode = hub.dir.join("hub-mysql.toml");
     std::fs::copy(&hub.config, &in_mysql_mode).unwrap();
-    let mysql_text = std::fs::read_to_string(&in_mysql_mode).unwrap();
+    let shadow_text = std::fs::read_to_string(&in_mysql_mode).unwrap();
     std::fs::write(&hub.config, in_sqlite_mode).unwrap();
     let php_like = source(hub, db, "rust");
     let (ok, out) = hub.command(&["import", php_like.to_str().unwrap(), "--ends-mysql-mode"]);
@@ -1962,11 +1964,23 @@ fn ended_mysql_mode(hub: &Hub, db: &MariaDb, in_sqlite_mode: &str) -> String {
         std::fs::read_to_string(&hub.config).unwrap(),
         in_sqlite_mode
     );
-    let (ok, out) = hub.command(&[
+    let ends = [
         "import",
         in_mysql_mode.to_str().unwrap(),
         "--ends-mysql-mode",
-    ]);
+    ];
+    let (ok, out) = hub.command(&ends);
+    assert!(
+        !ok && out.contains("sets no [hub] switched = true"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&hub.config).unwrap(),
+        in_sqlite_mode
+    );
+    let mysql_text = imedge_hub::toml_lines::set(&shadow_text, "hub", "switched", &true.into());
+    std::fs::write(&in_mysql_mode, &mysql_text).unwrap();
+    let (ok, out) = hub.command(&ends);
     assert!(ok, "{out}");
     assert!(out.contains("wrote the mark of the switch"), "{out}");
     let marked = imedge_hub::config::HubConfig::load(&hub.config).unwrap();
@@ -1994,7 +2008,8 @@ fn ended_mysql_mode(hub: &Hub, db: &MariaDb, in_sqlite_mode: &str) -> String {
 // database.
 // Ticket 05 of takeover-hardening: the hub in MySQL mode without the mark of the switch refuses a
 // token without a node UUID, naming the rule, and lists none. The import refuses
-// --ends-mysql-mode with a source that is no configuration of a hub in MySQL mode. The import that
+// --ends-mysql-mode with a source that is no configuration of a hub in MySQL mode, and with the
+// configuration in MySQL mode while it lacks the mark of the switch. The import that
 // ends the MySQL mode writes the mark into the configuration of the hub in SQLite mode and leaves
 // the configuration in MySQL mode unchanged; the hub in SQLite mode then issues a token without a
 // node UUID.
