@@ -37,13 +37,14 @@ binds mostly in the local hooks; the hand-off says so.
 ## Read first
 
 - Touches: a new check under `scripts/` with its table under `scripts/fixtures/` and its
-  self-test, and one `run` line in `scripts/check-all.sh`.
+  self-test, two `run` lines in `scripts/check-all.sh` (the check and its self-test), and the
+  two matching steps in `.github/workflows/checks.yml`, which `docs/check-lists` keeps in step.
 - [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md);
   [NUC-decisions-are-proposed-then-accepted §6](../../adr/NUC-decisions-are-proposed-then-accepted.md).
 - `docs/CONVENTIONS.md`: *A check's cases are a table*, *A self-test asserts what it builds*.
 - Ticket 03 of the revision of 2026-12-09 (`check-workflow-shell.sh`, its commit
   "ci(workflows): every run step runs with pipefail, and a check holds it"), for how a project
-  check joins the runner with one `run` line.
+  check joins both lists.
 
 ## Blocked by
 
@@ -61,6 +62,7 @@ unattended:
 - A wrong result shows as a red check-all on a tree that cites only reachable commits; the revert
   undoes it.
 - Stop: when the check finds a citation on `main` that no ancestor holds, the session hands the
-  list to the human instead of editing an accepted ADR. One `run` line in `scripts/check-all.sh`,
-  as ticket 03 of the revision of 2026-12-09 added, is no stop; any other change to that file,
-  which the template ships, is.
+  list to the human instead of editing an accepted ADR. The lines that join the check to
+  `scripts/check-all.sh` and `.github/workflows/checks.yml`, as ticket 03 of the revision of
+  2026-12-09 added them, are no stop; any other change to those files, which the template ships,
+  is.

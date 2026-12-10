@@ -35,7 +35,8 @@ smell, and the human decides whether this ticket takes it up.
 
 ## Read first
 
-- Touches: a new sensor under `scripts/` with its table and self-test, `docs/CONVENTIONS.md`.
+- Touches: a new sensor under `scripts/` with its table and self-test, `docs/CONVENTIONS.md`, and
+  the lines that join the sensor to `scripts/check-all.sh` and `.github/workflows/checks.yml`.
 - [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md).
 - `docs/CONVENTIONS.md`: *A hook for tests stays out of the public API*, *A check's cases are a
   table*, *A self-test asserts what it builds*.

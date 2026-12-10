@@ -39,9 +39,11 @@ ships the same rule in a release, the check goes again.
 
 ## Read first
 
-- Touches: a new check under `scripts/` with its table and self-test, and one `run` line in
-  `scripts/check-all.sh`; that line is no stop, as for ticket 03 of this revision, and both
-  tickets touch the file, so they run one after the other.
+- Touches: a new check under `scripts/` with its table and self-test, two `run` lines in
+  `scripts/check-all.sh` (the check and its self-test), and the two matching steps in
+  `.github/workflows/checks.yml`, which `docs/check-lists` keeps in step. Those lines are no stop,
+  as for ticket 03 of this revision. Tickets 03, 04, 05, and 11 touch both files, so they run one
+  after the other.
 - `scripts/sensor-binding-adrs.sh`, its header, for what counts as a path; `docs/adr/template.md`,
   its paragraph on *Applies to*.
 - [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md);
