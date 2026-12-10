@@ -598,6 +598,9 @@ else
   failed=$((failed + 1))
   echo "FAIL: the hub's tests of each role follow a build of the edge's program; not so before:" >&2
   while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$order" >&2
+  [[ "$out" == *"[build/roles:edge]"* ]] || echo "    no line ends in [build/roles:edge]" >&2
+  grep -q -- '-p imedge-hub' "$work/roles-log" || echo "    no cargo command of imedge-hub ran" >&2
+  while IFS= read -r l; do printf '    | %s\n' "$l"; done <<< "$out" >&2
 fi
 
 # The cases of scripts/fixtures/check-build-log.txt hold the log of a failing step and the step

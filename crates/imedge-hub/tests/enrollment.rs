@@ -791,11 +791,13 @@ fn the_edge_program_is_checked_against_every_crate_it_is_built_from() {
     }
 }
 
-// Ticket 06 of revision-2026-12-10: the refusal of a stale edge program stands where a source the
-// program is built from changed after the build, and names the build that renews it.
+// Ticket 06 of revision-2026-12-10, criterion 3: the refusal of a stale edge program stands where
+// a source the program is built from changed after the build, and names the build that renews it.
 #[test]
 fn the_edge_program_is_refused_where_a_source_changed_after_its_build() {
     let root = std::env::temp_dir().join(format!("imedge-hub-edge-refusal-{}", std::process::id()));
+    // A run that failed before its end left its directory; this one starts without it.
+    let _ = std::fs::remove_dir_all(&root);
     let crates = root.join("crates");
     let node = crates.join("imedge-node");
     std::fs::create_dir_all(node.join("src")).unwrap();
