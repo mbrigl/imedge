@@ -42,6 +42,13 @@ Option 1, chosen on 2026-12-11: the import refuses a source that is neither an e
 mode nor named with `--php-store`, unless the operator says the source's PHP hub has no store of
 its own.
 
+The form of that saying, decided by the maintainer on 2026-12-11: the flag `--no-php-store` of
+`imedge-hub import`. It excludes `--php-store <uuid>` and `--ends-mysql-mode`, and the import
+refuses a pair of them, naming both. An import that is neither the end of the MySQL mode nor the
+switch's own import names `--php-store <uuid>` or `--no-php-store`; without either it refuses,
+names what is missing, and writes nothing. The switch's own import passes neither and keeps its
+result, the PHP hub's files kept as the hub's own.
+
 ## Acceptance criteria
 
 - [ ] Given the maintainer's choice among the options, when the ticket starts, then the choice
