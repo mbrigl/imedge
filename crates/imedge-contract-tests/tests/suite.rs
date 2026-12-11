@@ -564,6 +564,119 @@ fn a_variable_an_earlier_case_fails_to_capture_fails_rather_than_skips() {
     );
 }
 
+// Ticket 10 of revision-2026-12-10, as the maintainer decided on 2026-12-11: a fixture variable
+// that no case of the whole suite names is refused, so that a misspelt name fails the run rather
+// than leaves its case to skip; one the suite names passes, a narrowed run's too.
+#[test]
+fn a_fixture_variable_no_case_names_is_refused() {
+    let suite = suite();
+    assert_eq!(run::refuse_unknown_variables(&suite, &fixture()), Ok(()));
+    let mut misspelt = fixture_without_the_large_device();
+    misspelt.insert("largeDeviceAdress".to_owned(), json!("192.0.2.2:161"));
+    let refused = run::refuse_unknown_variables(&suite, &misspelt).unwrap_err();
+    assert!(
+        refused.contains("'largeDeviceAdress'") && refused.contains("no case"),
+        "{refused}"
+    );
+}
+
+// The same refusal at the program: it stops with an error that names the variable before it
+// sends any request, here to a socket that does not exist, whose request would fail the run
+// with another message; a variable a narrowed run leaves unused passes that check.
+#[test]
+fn imedge_contract_refuses_a_fixture_variable_no_case_names_before_any_request() {
+    let socket = std::env::temp_dir().join(format!(
+        "imedge-contract-no-socket-{}/node.sock",
+        std::process::id()
+    ));
+    let run = |vars: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_imedge-contract"));
+        command.args(["run", "--socket"]).arg(&socket);
+        command.args(["--methods", "node.getName"]);
+        for var in vars {
+            command.args(["--var", var]);
+        }
+        command.output().unwrap()
+    };
+    let refused = run(&[
+        "deviceAddress=192.0.2.1:161",
+        "largeDeviceAdress=192.0.2.2:161",
+    ]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("'largeDeviceAdress'"), "{stderr}");
+    assert!(refused.stdout.is_empty(), "no case ran");
+    // `deviceAddress` is named by no case of node.getName, but by the suite: the run goes on
+    // and fails on the socket instead.
+    let narrowed = run(&["deviceAddress=192.0.2.1:161"]);
+    assert_eq!(narrowed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&narrowed.stdout).contains("FAIL  node.getName"));
+}
+
+// Ticket 10 of revision-2026-12-10: a recording that skips a case leaves its recorded response
+// in the case file as it was. The copy's case of the bound loses its deviation first, so that
+// only the skip keeps a recording from writing over it.
+#[test]
+fn a_recording_that_skips_a_case_leaves_its_response_as_written() {
+    let dir = std::env::temp_dir().join(format!(
+        "imedge-contract-record-skip-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(default_dir()).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+    let file = dir.join("snmp.scenario.json");
+    let bound = |text: &str| -> Value {
+        let file: Value = serde_json::from_str(text).unwrap();
+        file["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "a table past the bound of an answer")
+            .unwrap()
+            .clone()
+    };
+    let mut written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for case in written["cases"].as_array_mut().unwrap() {
+        if case["name"] == "a table past the bound of an answer" {
+            case.as_object_mut().unwrap().remove("deviation");
+        }
+    }
+    std::fs::write(&file, serde_json::to_string_pretty(&written).unwrap()).unwrap();
+    let before = bound(&std::fs::read_to_string(&file).unwrap());
+    let mut copy = Suite::load(&dir).unwrap();
+    let at = case_at(
+        &copy,
+        "snmp.scenario",
+        "a table past the bound of an answer",
+    );
+    assert!(copy.cases[at].deviation.is_none());
+    copy.cases.truncate(at + 1);
+    let socket = replaying_node(Vec::new());
+    let outcomes = run::record_with(
+        &socket,
+        &copy,
+        &fixture_without_the_large_device(),
+        REPLAY_NOW,
+        run::Unset::Skip,
+    )
+    .unwrap();
+    assert_eq!(
+        outcomes[at].skipped,
+        ["largeDeviceAddress"],
+        "{:?}",
+        outcomes[at]
+    );
+    let after = bound(&std::fs::read_to_string(&file).unwrap());
+    assert_eq!(before, after);
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Asserts that the case fails when the node answers it with `answer`, as recorded otherwise.
 fn fails_with(suite: &Suite, method: &str, name: &str, answer: Value, what: &str) {
     let at = case_at(suite, method, name);

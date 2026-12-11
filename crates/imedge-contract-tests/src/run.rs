@@ -72,6 +72,33 @@ pub fn unset_variables(suite: &Suite, case: &Case, vars: &BTreeMap<String, Value
         .collect()
 }
 
+/// Refuses fixture variables that no case of the suite names, each by its name, so that a
+/// misspelt name fails a run rather than leaves the case that needs the right one to skip. The
+/// suite is the whole one, before a run narrows it, since a narrowed run may pass variables its
+/// own cases do not name.
+///
+/// # Errors
+/// Names each variable of `fixture` that no case of `suite` names.
+pub fn refuse_unknown_variables(
+    suite: &Suite,
+    fixture: &BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let named: BTreeSet<String> = suite.cases.iter().flat_map(Case::variables).collect();
+    let unknown: Vec<String> = fixture
+        .keys()
+        .filter(|name| !named.contains(*name))
+        .map(|name| format!("'{name}'"))
+        .collect();
+    if unknown.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "no case of the suite names the fixture variable {}",
+            unknown.join(", ")
+        ))
+    }
+}
+
 /// The skipped outcome of a case, if `unset` skips and the case names unset fixture variables.
 fn skip(
     suite: &Suite,

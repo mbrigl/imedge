@@ -11,7 +11,8 @@
 //! A case that names a fixture variable the run does not set, one that no `--var` gives and no
 //! case captures, is skipped: the run reports it as `skip`, with the variable on the line below,
 //! and counts it in the summary. A skipped case fails no run, so the exit status stays 0 where
-//! no case failed; a run that sets every variable skips none.
+//! no case failed; a run that sets every variable skips none. A `--var` whose name no case of
+//! the whole suite names stops the program with an error before any request.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
@@ -63,7 +64,9 @@ fn main_result() -> Result<ExitCode, String> {
         }
     }
     let socket = socket.ok_or(USAGE)?;
-    let mut suite = Suite::load(&dir)?.only(&prefixes);
+    let suite = Suite::load(&dir)?;
+    run::refuse_unknown_variables(&suite, &vars)?;
+    let mut suite = suite.only(&prefixes);
     if targeted {
         suite = suite.targeted();
     }
