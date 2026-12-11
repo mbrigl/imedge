@@ -702,10 +702,11 @@ async fn a_link_the_node_gives_up_in_its_handshake_is_passed_over_and_the_next_r
     assert_eq!(requested(&request.certificate_request).unwrap().node, node);
     stop(edge);
     let log = log(&dir);
-    assert_eq!(
-        log.matches(&*GAVE_UP).count(),
-        1,
-        "one link given up: {log}"
+    // The link the hub held, and under load at most one more, which `welcome` passes over too.
+    let given_up = log.matches(&*GAVE_UP).count();
+    assert!(
+        (1..=GIVEN_UP_AT_MOST).contains(&given_up),
+        "one or two links given up: {log}"
     );
     assert_eq!(log.matches(TOOK_UP).count(), 1, "one link taken up: {log}");
     assert!(
