@@ -168,8 +168,10 @@ impl TestHub {
         let (tcp, _) = within(self.listener.accept()).await.unwrap();
         let stream = within(self.acceptor.accept(tcp)).await.unwrap();
         let mut link = Framed::new(stream, codec());
-        let Some(Message::Hello(hello)) = next(&mut link).await else {
-            panic!("a hello first");
+        let hello = match next(&mut link).await {
+            Ok(Message::Hello(hello)) => hello,
+            Ok(other) => panic!("a hello first, not {other:?}"),
+            Err(ended) => panic!("a hello first, but {ended}"),
         };
         link.send(encode(Message::Welcome(Welcome { version: 1, kinds })))
             .await
@@ -178,24 +180,57 @@ impl TestHub {
     }
 }
 
-/// The next message of `link` that is no ping; none once the link has ended.
-async fn next(link: &mut Link) -> Option<Message> {
-    loop {
-        match within(link.next()).await {
-            Some(Ok(payload)) => match decode(&payload).unwrap() {
-                Some(Message::Ping(_)) => {}
-                other => return other,
-            },
-            Some(Err(_)) | None => return None,
+/// Why a link of the test gave no message where the test waited for one.
+#[derive(Debug)]
+enum Ended {
+    /// The stream ended: the node closed the link.
+    Stream,
+    /// A read failed, such as a TLS error or a frame over the codec's limit.
+    Read(std::io::Error),
+    /// A frame of this many bytes carried a message kind `decode` does not know.
+    Unknown(usize),
+}
+
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ended::Stream => write!(f, "the stream ended"),
+            Ended::Read(e) => write!(f, "a read failed: {e} ({:?})", e.kind()),
+            Ended::Unknown(bytes) => {
+                write!(
+                    f,
+                    "a frame of {bytes} bytes carried a kind decode does not know"
+                )
+            }
         }
     }
 }
 
-/// The node's request to renew over `link`.
-async fn renewal(link: &mut Link) -> RenewCertificate {
+/// The next message of `link` that is no ping, or why there is none.
+async fn next(link: &mut Link) -> Result<Message, Ended> {
+    loop {
+        match within(link.next()).await {
+            Some(Ok(payload)) => match decode(&payload).unwrap() {
+                Some(Message::Ping(_)) => {}
+                Some(message) => return Ok(message),
+                None => return Err(Ended::Unknown(payload.len())),
+            },
+            Some(Err(e)) => return Err(Ended::Read(e)),
+            None => return Err(Ended::Stream),
+        }
+    }
+}
+
+/// The node's request to renew over `link`, which the test names `which`; the node's log of `dir`
+/// tells why a link ended before it.
+async fn renewal(link: &mut Link, which: &str, dir: &Path) -> RenewCertificate {
     match next(link).await {
-        Some(Message::RenewCertificate(request)) => request,
-        other => panic!("a renewal, not {other:?}"),
+        Ok(Message::RenewCertificate(request)) => request,
+        Ok(other) => panic!("a renewal on {which}, not {other:?}"),
+        Err(ended) => panic!(
+            "a renewal on {which}, but {ended}; the node's log:\n{}",
+            log(dir)
+        ),
     }
 }
 
@@ -401,7 +436,7 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
 
     let (mut link, hello) = hub.welcome().await;
     assert!(hello.kinds.contains(&RENEWAL_KIND), "{:?}", hello.kinds);
-    let request = renewal(&mut link).await;
+    let request = renewal(&mut link, "the first link", &dir).await;
     assert_eq!(requested(&request.certificate_request).unwrap().node, node);
     let asked = key_of(&request);
     let pending = dir.join("hub-node.key.pending");
@@ -414,7 +449,7 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
 
     // Again, on the next link: a certificate of another key, which the node does not keep.
     let (mut link, _) = hub.welcome().await;
-    let request = renewal(&mut link).await;
+    let request = renewal(&mut link, "the second link, after the refusal", &dir).await;
     assert_eq!(key_of(&request), asked, "the same key again");
     let other_key = ca.issue(&Holder::node(node, &[Role::Peer]));
     answer(&mut link, &request, &other_key.certificate, "").await;
@@ -426,7 +461,8 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
     // Again, once for each certificate of `unkept`.
     for case in 0..UNKEPT {
         let (mut link, _) = hub.welcome().await;
-        let request = renewal(&mut link).await;
+        let which = format!("the link of the unkept certificate {case}");
+        let request = renewal(&mut link, &which, &dir).await;
         assert_eq!(key_of(&request), asked, "the same key again");
         let (why, certificate) = unkept(&ca, now, case, &request.certificate_request);
         answer(&mut link, &request, &certificate, "").await;
@@ -438,7 +474,7 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
     // Again: the certificate the CA issues for the request, by a CA whose clock runs two minutes
     // ahead of the node's, within the five minutes by which the CA dates a start back.
     let (mut link, _) = hub.welcome().await;
-    let request = renewal(&mut link).await;
+    let request = renewal(&mut link, "the link of the renewal that succeeds", &dir).await;
     assert_eq!(key_of(&request), asked, "the same key again");
     let ahead = SystemTime::now() + Duration::from_secs(120);
     let renewed = authority
@@ -456,7 +492,10 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
 
     // The node ends the link it renewed on, once, and links again at once with the renewed
     // certificate and key, long before the current certificate expires.
-    assert!(next(&mut link).await.is_none(), "the node ends the link");
+    match next(&mut link).await {
+        Err(Ended::Stream | Ended::Read(_)) => {}
+        other => panic!("the node ends the link, not {other:?}"),
+    }
     until_logged(
         &dir,
         "the node renewed its certificate of the hub link, and links again with it",
@@ -617,7 +656,7 @@ async fn a_refusal_for_good_ends_the_renewal_and_the_node_must_enroll_again() {
     let before = files(&dir);
     let child = start(&dir, &config);
     let (mut link, _) = hub.welcome().await;
-    let request = renewal(&mut link).await;
+    let request = renewal(&mut link, "the first link", &dir).await;
     link.send(encode(Message::CertificateRenewed(CertificateRenewed {
         id: request.id,
         certificate: String::new(),
