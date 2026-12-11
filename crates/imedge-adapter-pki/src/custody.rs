@@ -764,7 +764,7 @@ mod tests {
 
     // Each case of clause 8, and a key of mode 0644: the hub refuses, naming the files and the
     // recorded fingerprint (clause 9).
-    // Verifies: SEC-hub-ca-one-online-key
+    // Verifies: SEC-hub-ca-one-online-key, Q-7
     #[test]
     fn a_missing_file_a_foreign_key_a_replaced_certificate_or_an_open_key_is_refused() {
         let state = state("refuse");

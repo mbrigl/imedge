@@ -199,7 +199,7 @@ fn stop(mut child: Running) {
 // Ticket 02 of takeover-hardening: the node's key of its hub link must be the node's alone. A
 // key of mode 0640, which its group may read, refuses the start, and the refusal names the file,
 // its mode, and the mode the node needs.
-// Verifies: SEC-mtls-node-identity-roles
+// Verifies: SEC-mtls-node-identity-roles, Q-7
 #[test]
 fn the_node_refuses_to_start_on_a_key_of_its_hub_link_that_its_group_may_read() {
     use std::os::unix::fs::PermissionsExt as _;

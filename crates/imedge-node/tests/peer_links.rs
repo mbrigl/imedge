@@ -1006,7 +1006,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
 // Ticket 02 of takeover-hardening: the node's key of its peer links must be the node's alone. A
 // key of mode 0644, which its group and others may read, refuses the start, and the refusal
 // names the file, its mode, and the mode the node needs.
-// Verifies: SEC-mtls-node-identity-roles
+// Verifies: SEC-mtls-node-identity-roles, Q-7
 #[test]
 fn the_program_refuses_to_start_on_a_key_of_its_peer_links_that_others_may_read() {
     use std::os::unix::fs::PermissionsExt as _;
