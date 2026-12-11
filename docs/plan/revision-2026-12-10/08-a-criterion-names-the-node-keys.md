@@ -38,6 +38,14 @@ lands it, as the maintainer said on 2026-12-11. The draft Q-7, taken as it stand
 session reads the four ADRs it names against the text; where one contradicts it, a `proposed`
 superseding ADR comes first and the specification waits for it.
 
+The session stopped at the REST key (see *The reading of 2026-12-11*). The maintainer chose the
+third way on 2026-12-11: Q-7 names the CA key and the node keys alone, leaves the REST key to its
+ADR, and drops the clause of the exception. The text, verbatim:
+
+> **Q-7** — Confidentiality of keys: the private key of the hub's CA and every node key are
+> readable by the process that uses them alone; a node and a hub refuse to start on a key file
+> that its group or others may access, naming the file.
+
 ## Acceptance criteria
 
 - [ ] Given the draft, when the maintainer has decided, then `docs/SPECIFICATION.md` holds the
@@ -64,10 +72,10 @@ superseding ADR comes first and the specification waits for it.
 
 with the human: the specification is the maintainer's, and only the maintainer changes it.
 
-## Where it stands (2026-12-11)
+## The reading of 2026-12-11
 
-The session stopped before it changed `docs/SPECIFICATION.md`. The code contradicts the draft Q-7
-at the hub's REST key, and the fix needs more than markers.
+The session stopped before it changed `docs/SPECIFICATION.md`. The code contradicted the draft
+Q-7 at the hub's REST key, and the fix needed more than markers.
 
 **The ADRs read against the draft.** None of the four contradicts it.
 
@@ -125,5 +133,4 @@ REST certificate is not a node certificate, though the hub's CA may issue it.
 - Q-7 names the CA key and the node keys alone, and leaves the REST key to its ADR; the clause
   of the exception drops.
 
-The `Verifies: Q-7` markers wait for the text, since `scripts/check-traceability.sh` fails on a
-criterion the specification does not hold.
+The maintainer took the third.
