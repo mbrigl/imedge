@@ -750,8 +750,7 @@ stream above the PHP hub's position, past 72 hours
 within 7 days of the switch. A node keeps at most 500,000 entries of its stream; a node that writes
 more than about 70,000 entries a day reaches that sooner and trims entries the PHP hub would need,
 so accept before `500,000 / entries per day` days have passed for it. Its health report does not
-show that fill yet; a
-node with many targets and frequent changes counts as such a node.
+show that fill yet; a node with many targets and frequent changes counts as such a node.
 
 **Accept**, once the Rust hub serves every node:
 
