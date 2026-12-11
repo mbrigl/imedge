@@ -48,6 +48,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Node certificate** — The X.509 certificate of a node, carrying its UUID and its roles.
 - **Certificate role** — A permission in a node certificate: peer, control, or admin.
   _Avoid:_ permission extension.
+- **Node key** — The private key of a node certificate, which names a node; the key of the hub's
+  REST certificate is none.
 - **Enrollment** — The first issue of a node certificate of the hub's CA against an enrollment
   token, over the hub link's port without a client certificate.
 - **Enrollment token** — The one-time token an operator issues at the hub for one enrollment:
