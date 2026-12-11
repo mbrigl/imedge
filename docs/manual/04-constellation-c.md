@@ -237,9 +237,9 @@ that minute.
 The by-hand way, `imedge csr --hub-link`, `imedge-hub ca sign --roles <roles> <request>`,
 `imedge certificate --hub-link`, and `imedge trust --hub-link`, also exists. Run as root, it
 writes a key the service cannot read
-([backlog](../backlog/hub-link-csr-as-root-writes-a-key-the-node-cannot-read.md)), and a
-certificate that `imedge-hub ca sign` issues for a node's UUID replaces the CA's record of it, so
-the node's certificate of the hub link cannot renew. Prefer the enrollment.
+([ticket](../plan/backlog-defects-hygiene/04-the-hub-link-commands-as-root-give-their-files.md)),
+and a certificate that `imedge-hub ca sign` issues for a node's UUID replaces the CA's record of
+it, so the node's certificate of the hub link cannot renew. Prefer the enrollment.
 
 ## Configuration of an edge node
 
