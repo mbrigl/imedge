@@ -23,8 +23,8 @@
 #   <path> <line>            appends the line to the file, which git adds
 #
 # In a line and in the field, '{<name>}' stands for the first 7 hex digits of the object <name>,
-# '{<name>:<n>}' for its first n, and '{<name>^}' for its first 7 in upper case. A word of no
-# other step, or a name of no object, is refused.
+# '{<name>:<n>}' for its first n, and '{<name>^}' for its first 7 in upper case, longer where they
+# hold no letter. A word of no other step, or a name of no object, is refused.
 #
 # The rule stands in the header of scripts/check-cited-commits.sh.
 

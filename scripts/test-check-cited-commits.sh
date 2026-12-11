@@ -38,14 +38,22 @@ named() {
 }
 
 # expand <text> — the text with each '{<name>}' and '{<name>:<n>}' replaced by the first 7 or n
-# hex digits of the object the case named so, and each '{<name>^}' by its first 7 in upper case.
+# hex digits of the object the case named so, and each '{<name>^}' by its first 7 or more in upper
+# case, up to the first letter: 7 digits alone read the same in either case, and the case would
+# then cite the commit, about once in 27 runs, as the hashes of its commits change with the clock.
 expand() {
-  local text="$1" sha digits
+  local text="$1" sha digits match upper
   while [[ "$text" =~ \{([a-z]+)(:([0-9]+)|\^)?\} ]]; do
+    match="${BASH_REMATCH[0]}" upper="${BASH_REMATCH[2]}"
     sha="$(object "${BASH_REMATCH[1]}")" || exit 2
     digits="${sha:0:${BASH_REMATCH[3]:-7}}"
-    [[ "${BASH_REMATCH[2]}" != ^ ]] || digits="${digits^^}"
-    text="${text/"${BASH_REMATCH[0]}"/"$digits"}"
+    if [[ "$upper" == ^ ]]; then
+      while [[ "$digits" =~ ^[0-9]+$ && ${#digits} -lt ${#sha} ]]; do
+        digits="${sha:0:$((${#digits} + 1))}"
+      done
+      digits="${digits^^}"
+    fi
+    text="${text/"$match"/"$digits"}"
   done
   printf '%s' "$text"
 }
