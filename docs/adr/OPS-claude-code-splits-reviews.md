@@ -5,7 +5,7 @@
 - **Deciders:** Project maintainer
 - **Applies to:** every change and every session in this repository
 - **Supersedes:** [OPS-claude-code-human-merges](OPS-claude-code-human-merges.md)
-- **Extends:** NUC-main-only-via-pr §2
+- **Extends:** NUC-main-only-via-pr §2, NUC-main-only-via-pr §5
 - **Narrows:** NUC-large-work-is-planned §4
 - **Role:** harness
 
@@ -57,6 +57,16 @@ maintainer's answers on 2026-12-11:
   section of the hand-off. The review of the branch checks the stop and the criteria of each
   ticket that shares it.
 
+The review of the proposal raised two questions, and the maintainer answered them on 2026-12-11:
+
+- **No mark.** A ticket without a mark counts as marked `Review: own`. The tickets planned before
+  this ADR carry no mark, and they fall on the side of the own review.
+- **The review of NUC-main-only-via-pr §5.** That clause lets a branch reviewed per
+  [`AGENTS.md` §5](../../AGENTS.md#5-quality-bar--definition-of-done) integrate on a `feat/`
+  branch. For a ticket that shares the review of the branch, that review of the whole `feat/`
+  branch at its head is its review. The split holds for every run, the parallel one included.
+  This ADR therefore extends NUC-main-only-via-pr §5.
+
 The specification protects credentials, the trust model of the mesh, and tenant isolation
 ([Threats & Forbidden Actions](../SPECIFICATION.md#threats--forbidden-actions)). Those are the
 parts where clause 8 already asks for a review against the threats. The split puts the reviews
@@ -65,9 +75,8 @@ of single tickets there and nowhere else.
 An accepted ADR is not edited, and the record supersedes a whole ADR, not one clause. This ADR
 therefore restates OPS-claude-code-human-merges with its clause numbers. It changes these parts:
 
-- clause 3, the review, which is split;
-- clause 4, whose first standing action names the ticket branches that clause 3 leaves to the
-  review of the branch;
+- clause 3, the review, which is split by the mark of each ticket;
+- clause 4, whose first standing action rebases a ticket branch as clause 3 allows;
 - clause 9, which names the own review;
 - clause 13, whose review and order follow clause 3;
 - clauses 14 to 16, new: the mark, the stop, and the scope.
@@ -84,21 +93,21 @@ it, and let a human merge.
 
 1. A dispatching session claims the tickets of the frontier.
 2. Claude Code implements each ticket in a fresh session of its own.
-3. A fresh Claude Code session reviews by the `review` skill.
-   - A ticket that touches anything clause 8 names gets a review of its own. The review must be
-     judged before the ticket's branch is rebased onto the `feat/` branch, or, under clause 13,
-     before the next ticket starts.
-   - The other tickets share one review of the whole `feat/` branch at its head.
-   - The review of the branch runs before the pull request of the `feat/` branch goes to the
-     human.
+3. A fresh Claude Code session reviews by the `review` skill, as each ticket's mark of clause 14
+   says.
+   - A ticket marked `Review: own` gets a review of its own. The review must be judged before the
+     ticket's branch is rebased onto the `feat/` branch, or, under clause 13, before the next
+     ticket starts.
+   - The tickets marked `Review: shared` share one review of the whole `feat/` branch at its head.
+   - For each ticket that shares it, the review of the branch is the review that
+     NUC-main-only-via-pr §5 asks of a branch integrated on the `feat/` branch.
    - The review of the branch must check the stop and the acceptance criteria of each ticket that
      shares it.
    - The review of the branch must check that each ticket's mark of clause 14 is right.
 4. The human's instruction to start the run is a standing instruction for these local actions
    of the dispatching session:
    - the rebase of a ticket branch onto the `feat/` branch and the fast-forward of the `feat/`
-     branch to it. Where clause 3 asks for an own review, the rebase waits until that review is
-     judged;
+     branch to it, as clause 3 allows;
    - the rework of a ticket branch that its review asks for;
    - the removal of a finished worktree and the deletion of a ticket branch the `feat/` branch
      holds.
@@ -133,8 +142,8 @@ it, and let a human merge.
     - A ticket without a mark counts as marked `Review: own`.
 15. The implementing session must check its ticket's stop itself. It must name in the ticket's
     section of the hand-off whether the stop fired.
-16. Clauses 3 to 15 hold for every run on a `feat/` branch. A run needs no word of the maintainer
-    for the split of clause 3.
+16. The split of clause 3 holds for every run on a `feat/` branch, without a word of the
+    maintainer per run.
 
 **Out of scope:** which model version each session uses, and more than two parallel tickets.
 
@@ -201,6 +210,9 @@ it, and let a human merge.
   template ships that skill, so the line is a finding about the template for the next design
   revision. Until then the plan writes the line by hand.
 - Follow-ups: a sensor that names each ticket under `docs/plan/` without a mark.
+- Follow-ups: the `work-tickets` skill sends each ticket to a review of its own, when it starts
+  the sessions in parallel and when a branch is finished. The template ships that skill, so its
+  review step is a finding about the template for the next design revision.
 
 ## Enforcement
 
