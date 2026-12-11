@@ -46,7 +46,8 @@ set, and names each skipped case on a line of its own.
 
 ## Blocked by
 
-- docs/plan/revision-2026-12-10/07-q-5-names-the-deviations-of-the-edge-node.md
+- None (can start immediately): ticket 07, Q-5's new text, landed on
+  `feat/revision-2026-12-10-choices`.
 
 ## Mode
 
