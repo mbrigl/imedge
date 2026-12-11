@@ -28,6 +28,11 @@ the maintainer decides. Options to put to the maintainer:
    ARC-php-schema-in-shared-crate's follow-up is no longer carried. Where the maintainer reads the
    follow-up as binding, a `proposed` ADR that supersedes it comes first.
 
+## The maintainer's choice
+
+Option 2, chosen on 2026-12-11: the convention goes, and the record says that the follow-up of
+ARC-php-schema-in-shared-crate is no longer carried.
+
 ## Acceptance criteria
 
 - [ ] Given the maintainer's choice, when the ticket starts, then the choice stands in this file.

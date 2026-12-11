@@ -36,6 +36,12 @@ put to the maintainer:
 3. Nothing more: the guard of round 2 stands, and the README alone tells the operator to name
    `--php-store` in shadow operation.
 
+## The maintainer's choice
+
+Option 1, chosen on 2026-12-11: the import refuses a source that is neither an end of the MySQL
+mode nor named with `--php-store`, unless the operator says the source's PHP hub has no store of
+its own.
+
 ## Acceptance criteria
 
 - [ ] Given the maintainer's choice among the options, when the ticket starts, then the choice

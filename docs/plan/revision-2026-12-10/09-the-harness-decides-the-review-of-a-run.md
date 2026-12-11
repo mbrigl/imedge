@@ -35,6 +35,11 @@ Options to put to the maintainer, by the `propose-adr` skill:
    credentials, tenant isolation, the contract, data migration) get their own review; the rest
    share the review of the branch.
 
+## The maintainer's choice
+
+Option 3, chosen on 2026-12-11: a `proposed` ADR supersedes OPS-claude-code-human-merges with a
+split. Tickets that clause 8 names get their own review; the rest share the review of the branch.
+
 ## Acceptance criteria
 
 - [ ] Given the options, when the maintainer has chosen, then either this file records option 1

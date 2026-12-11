@@ -31,6 +31,12 @@ The accepted ADRs it would move, each of which the session reads against the new
 [SEC-hub-credential-key-in-file](../../adr/SEC-hub-credential-key-in-file.md). Where one
 contradicts the text, a `proposed` superseding ADR comes first.
 
+## The maintainer's choice
+
+The draft Q-7, taken as it stands on 2026-12-11. The session reads the four ADRs it names against
+the text; where one contradicts it, a `proposed` superseding ADR comes first and the specification
+waits for it.
+
 ## Acceptance criteria
 
 - [ ] Given the draft, when the maintainer has decided, then `docs/SPECIFICATION.md` holds the

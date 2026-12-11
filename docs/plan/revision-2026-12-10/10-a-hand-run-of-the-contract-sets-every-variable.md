@@ -20,6 +20,11 @@ The maintainer chooses one of:
 3. The case moves out of the shared suite into the compat adapter's tests, and the contract keeps
    the deviation as a note.
 
+## The maintainer's choice
+
+Option 2, chosen on 2026-12-11: the runner of the suite skips a case whose variable a run does not
+set, and names each skipped case on a line of its own.
+
 ## Acceptance criteria
 
 - [ ] Given the maintainer's choice, when the ticket starts, then the choice stands in this file.

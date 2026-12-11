@@ -38,6 +38,12 @@ the new text and names any clause that would need a superseding ADR. Two files c
 `Verifies:` marker today, `crates/imedge-hub/tests/local_socket.rs` and
 `crates/imedge-contract-tests/rust-hub.py`; none of the runs against the edge node does.
 
+## The maintainer's choice
+
+The draft, taken as it stands on 2026-12-11. The session reads the three ADRs it names against the
+text; where one contradicts it, a `proposed` superseding ADR comes first and the specification
+waits for it.
+
 ## Acceptance criteria
 
 - [ ] Given the draft, when the maintainer has decided, then `docs/SPECIFICATION.md` holds the
