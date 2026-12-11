@@ -11,11 +11,12 @@ use std::io::{BufRead as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime};
 
 use common::Running;
 use futures_util::{SinkExt as _, StreamExt as _};
+use imedge_adapter_hub_link::LinkError;
 use imedge_adapter_pki::ca::{CertificateAuthority, Window, requested};
 use imedge_adapter_pki::custody::matches_key;
 use imedge_adapter_pki::testing::{Holder, Issued, TestCa};
@@ -51,7 +52,7 @@ const GUARD: Duration = Duration::from_secs(30);
 async fn within<T>(what: impl Future<Output = T>) -> T {
     tokio::time::timeout(GUARD, what)
         .await
-        .expect("within 30 seconds")
+        .unwrap_or_else(|_| panic!("within {} seconds", GUARD.as_secs()))
 }
 
 /// What the node logs of a link it took up, the hub's welcome read.
@@ -59,17 +60,23 @@ const TOOK_UP: &str = "is up, version ";
 
 /// What the node logs of a link it gave up, since its connect, the TLS handshake, the hello, and
 /// the welcome took longer than its guard `HANDSHAKE_TIMEOUT` of the hub-link adapter.
-const GAVE_UP: &str = "no connection, handshake, and answer within";
+static GAVE_UP: LazyLock<String> = LazyLock::new(|| LinkError::Timeout.to_string());
+
+/// How many links in a row the node may give up before the test fails: one under load, a second
+/// where the stall lasts, a third never, since three take more than 30 seconds of stall.
+const GIVEN_UP_AT_MOST: usize = 2;
 
 type Link = Framed<TlsStream<TcpStream>, LengthDelimitedCodec>;
 
 /// A hub of the test with a certificate of `ca`, listening on the loopback; its welcome names the
-/// renewal. It counts the links the node logged as taken up and as given up.
+/// renewal. It counts the links the node logged as taken up and as given up, and holds its next
+/// welcome back until the node gives the link up where `hold_next` says so.
 struct TestHub {
     listener: TcpListener,
     acceptor: TlsAcceptor,
     took_up: usize,
     gave_up: usize,
+    hold_next: bool,
 }
 
 /// A verifier of client certificates that takes any, also one that has expired, so that a hub of
@@ -145,6 +152,7 @@ impl TestHub {
             acceptor: TlsAcceptor::from(Arc::new(server)),
             took_up: 0,
             gave_up: 0,
+            hold_next: false,
         }
     }
 
@@ -168,6 +176,7 @@ impl TestHub {
             acceptor: TlsAcceptor::from(Arc::new(server)),
             took_up: 0,
             gave_up: 0,
+            hold_next: false,
         }
     }
 
@@ -175,68 +184,103 @@ impl TestHub {
         self.listener.local_addr().unwrap().to_string()
     }
 
-    /// The next link `node` takes up, with a welcome that names the renewal.
-    async fn welcome(&mut self, node: &mut Node) -> (Link, Hello) {
-        self.welcome_naming(node, vec![RENEWAL_KIND]).await
+    /// The next link `node` takes up, with a welcome that names the renewal; the test names it
+    /// `which`.
+    async fn welcome(&mut self, node: &mut Node, which: &str) -> (Link, Hello) {
+        self.welcome_naming(node, which, vec![RENEWAL_KIND]).await
     }
 
-    /// The next link `node` takes up, with its hello, answered with a welcome that names `kinds`.
+    /// The next link `node` takes up, which the test names `which`, with its hello, answered with
+    /// a welcome that names `kinds`.
     ///
     /// The node gives a link up where its connect, the handshake, its hello, and the welcome take
     /// longer than its guard of 10 seconds, which counts from its connect, as under load. The
     /// test orders by the node's log instead: once it answered the hello, or the handshake failed,
     /// it waits until the node logs the link as taken up or as given up, and passes over a link
-    /// the node gave up, as the node does, which links again and asks again with the same key.
-    async fn welcome_naming(&mut self, node: &mut Node, kinds: Vec<u32>) -> (Link, Hello) {
-        loop {
+    /// the node gave up, as the node does, which links again and asks again with the same key; at
+    /// most [`GIVEN_UP_AT_MOST`] in a row.
+    async fn welcome_naming(
+        &mut self,
+        node: &mut Node,
+        which: &str,
+        kinds: Vec<u32>,
+    ) -> (Link, Hello) {
+        let mut given_up = Vec::new();
+        while given_up.len() <= GIVEN_UP_AT_MOST {
             let (tcp, _) = within(self.listener.accept()).await.unwrap();
-            let linked = self.handshake(tcp, kinds.clone()).await;
             let (took_up, gave_up) = (self.took_up, self.gave_up);
+            let linked = match self.hello(tcp, which).await {
+                Ok((mut link, hello)) => {
+                    if std::mem::take(&mut self.hold_next) {
+                        // The node's own guard ends the link; the test waits for its log line.
+                        let what =
+                            format!("{which}: the node gives up the link held after its hello");
+                        node.until(&what, |log| log.matches(&*GAVE_UP).count() > gave_up)
+                            .await;
+                    }
+                    let welcome = encode(Message::Welcome(Welcome {
+                        version: 1,
+                        kinds: kinds.clone(),
+                    }));
+                    match link.send(welcome).await {
+                        Ok(()) => Ok((link, hello)),
+                        Err(e) => Err(format!("the welcome failed: {e}")),
+                    }
+                }
+                Err(why) => Err(why),
+            };
             let log = match &linked {
                 Ok(_) => {
-                    let what = "the node takes the link up or gives it up";
-                    node.until(what, |log| {
+                    let what = format!("{which}: the node takes the link up or gives it up");
+                    node.until(&what, |log| {
                         log.matches(TOOK_UP).count() > took_up
-                            || log.matches(GAVE_UP).count() > gave_up
+                            || log.matches(&*GAVE_UP).count() > gave_up
                     })
                     .await
                 }
                 Err(why) => {
-                    let what = format!("the node gives up the link whose handshake failed: {why}");
-                    node.until(&what, |log| log.matches(GAVE_UP).count() > gave_up)
+                    let what = format!(
+                        "{which}: the node gives up the link whose handshake failed: {why}"
+                    );
+                    node.until(&what, |log| log.matches(&*GAVE_UP).count() > gave_up)
                         .await
                 }
             };
-            self.gave_up = log.matches(GAVE_UP).count();
+            self.gave_up = log.matches(&*GAVE_UP).count();
             match linked {
                 Ok(linked) if log.matches(TOOK_UP).count() > took_up => {
                     self.took_up = log.matches(TOOK_UP).count();
                     return linked;
                 }
-                Ok(_) => {
-                    eprintln!("the node gave up a link after its hello; the test takes the next")
-                }
-                Err(why) => eprintln!("the node gave up a link ({why}); the test takes the next"),
+                Ok(_) => given_up.push("after its hello".to_owned()),
+                Err(why) => given_up.push(why),
+            }
+            if given_up.len() <= GIVEN_UP_AT_MOST {
+                let why = &given_up[given_up.len() - 1];
+                eprintln!("{which}: the node gave up a link ({why}); the test takes the next");
             }
         }
+        panic!(
+            "{which}: the node gave up {} links in a row ({}); the node's log:\n{}",
+            given_up.len(),
+            given_up.join("; "),
+            node.log()
+        )
     }
 
-    /// The TLS handshake of the link `tcp`, the node's hello, and the welcome that names `kinds`;
-    /// or where they failed.
-    async fn handshake(&self, tcp: TcpStream, kinds: Vec<u32>) -> Result<(Link, Hello), String> {
+    /// The TLS handshake of the link `tcp`, which the test names `which`, and the node's hello; or
+    /// how they failed where the link ended, as a link the node gave up ends.
+    async fn hello(&self, tcp: TcpStream, which: &str) -> Result<(Link, Hello), String> {
         let stream = within(self.acceptor.accept(tcp))
             .await
             .map_err(|e| format!("the TLS handshake failed: {e}"))?;
         let mut link = Framed::new(stream, codec());
-        let hello = match next(&mut link).await {
-            Ok(Message::Hello(hello)) => hello,
-            Ok(other) => panic!("a hello first, not {other:?}"),
-            Err(ended) => return Err(format!("no hello: {ended}")),
-        };
-        link.send(encode(Message::Welcome(Welcome { version: 1, kinds })))
-            .await
-            .map_err(|e| format!("the welcome failed: {e}"))?;
-        Ok((link, hello))
+        match next(&mut link).await {
+            Ok(Message::Hello(hello)) => Ok((link, hello)),
+            Ok(other) => panic!("a hello first on {which}, not {other:?}"),
+            Err(unknown @ Ended::Unknown(_)) => panic!("a hello first on {which}, but {unknown}"),
+            Err(ended) => Err(format!("no hello: {ended}")),
+        }
     }
 }
 
@@ -376,8 +420,8 @@ impl Node {
     async fn until(&mut self, what: &str, holds: impl FnMut(&String) -> bool) -> String {
         let waited = match tokio::time::timeout(GUARD, self.log.wait_for(holds)).await {
             Ok(Ok(log)) => Ok(log.clone()),
-            Ok(Err(_)) => Err("the node's log ended first"),
-            Err(_) => Err("not within 30 seconds"),
+            Ok(Err(_)) => Err("the node's log ended first".to_owned()),
+            Err(_) => Err(format!("not within {} seconds", GUARD.as_secs())),
         };
         waited.unwrap_or_else(|why| panic!("{what}: {why}; the node's log:\n{}", self.log()))
     }
@@ -438,6 +482,11 @@ fn stop(mut node: Node) {
 
 fn log(dir: &Path) -> String {
     std::fs::read_to_string(dir.join("node.log")).unwrap_or_default()
+}
+
+/// The permission bits of the file `path`.
+fn mode_of(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 /// The files of `[hub-link]` in `dir`: the CA, the certificate, and the key.
@@ -529,7 +578,7 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
     let mut edge = start(&dir, &config).await;
     let before = files(&dir);
 
-    let (mut link, hello) = hub.welcome(&mut edge).await;
+    let (mut link, hello) = hub.welcome(&mut edge, "the first link").await;
     assert!(hello.kinds.contains(&RENEWAL_KIND), "{:?}", hello.kinds);
     let request = renewal(&mut link, "the first link", &edge).await;
     assert_eq!(requested(&request.certificate_request).unwrap().node, node);
@@ -538,27 +587,28 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
     let mode = std::fs::metadata(&pending).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600, "the pending key: {mode:o}");
     answer(&mut link, &request, "", "the hub cannot issue now").await;
-    edge.until_logged("the hub refused: the hub cannot issue now", 1)
-        .await;
+    let refused = "the hub refused: the hub cannot issue now";
+    edge.until_logged(refused, 1).await;
     assert_eq!(files(&dir), before, "the files stay as they were");
     drop(link);
 
     // Again, on the next link: a certificate of another key, which the node does not keep.
-    let (mut link, _) = hub.welcome(&mut edge).await;
-    let request = renewal(&mut link, "the second link, after the refusal", &edge).await;
+    let which = "the second link, after the refusal";
+    let (mut link, _) = hub.welcome(&mut edge, which).await;
+    let request = renewal(&mut link, which, &edge).await;
     assert_eq!(key_of(&request), asked, "the same key again");
     let other_key = ca.issue(&Holder::node(node, &[Role::Peer]));
     answer(&mut link, &request, &other_key.certificate, "").await;
-    edge.until_logged("does not hold the node's new key", 1)
-        .await;
+    let other = "does not hold the node's new key";
+    edge.until_logged(other, 1).await;
     assert_eq!(files(&dir), before, "the files stay as they were");
     assert!(pending.exists(), "the new key waits for the next try");
     drop(link);
 
     // Again, once for each certificate of `unkept`.
     for case in 0..UNKEPT {
-        let (mut link, _) = hub.welcome(&mut edge).await;
         let which = format!("the link of the unkept certificate {case}");
+        let (mut link, _) = hub.welcome(&mut edge, &which).await;
         let request = renewal(&mut link, &which, &edge).await;
         assert_eq!(key_of(&request), asked, "the same key again");
         let (why, certificate) = unkept(&ca, now, case, &request.certificate_request);
@@ -570,8 +620,9 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
 
     // Again: the certificate the CA issues for the request, by a CA whose clock runs two minutes
     // ahead of the node's, within the five minutes by which the CA dates a start back.
-    let (mut link, _) = hub.welcome(&mut edge).await;
-    let request = renewal(&mut link, "the link of the renewal that succeeds", &edge).await;
+    let which = "the link of the renewal that succeeds";
+    let (mut link, _) = hub.welcome(&mut edge, which).await;
+    let request = renewal(&mut link, which, &edge).await;
     assert_eq!(key_of(&request), asked, "the same key again");
     let ahead = SystemTime::now() + Duration::from_secs(120);
     let renewed = authority
@@ -595,25 +646,22 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
         Err(Ended::Stream | Ended::Read(_)) => {}
         other => panic!("the node ends the link, not {other:?}"),
     }
-    let (again, _) = hub.welcome(&mut edge).await;
+    let (again, _) = hub.welcome(&mut edge, "the next link").await;
     let ended = "the node renewed its certificate of the hub link, and links again with it";
     assert!(edge.log().contains(ended), "{}", edge.log());
     let presented = again.get_ref().get_ref().1.peer_certificates().unwrap()[0].to_vec();
     let renewed_der = certificates(renewed.certificate.as_bytes(), "").unwrap()[0].to_vec();
     assert_eq!(
         presented, renewed_der,
-        "the next link presents the renewed certificate"
+        "the next link presents the renewed one"
     );
     stop(edge);
     let [ca_file, certificate, key] = files(&dir);
     assert_eq!(ca_file, before[0], "the CA stays");
     assert_eq!(certificate, renewed.certificate.as_bytes());
     assert_ne!(key, before[2]);
-    let mode = std::fs::metadata(dir.join("hub-node.key"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600, "the renewed key: {mode:o}");
+    let mode = mode_of(&dir.join("hub-node.key"));
+    assert_eq!(mode, 0o600, "the renewed key: {mode:o}");
     assert!(!pending.exists(), "the pending key is the key now");
     assert!(matches_key(
         &renewed.certificate,
@@ -623,6 +671,46 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
         logged.matches("cannot renew the certificate").count(),
         6,
         "{logged}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Ticket 01 of backlog-defects-hygiene: the node gives up a link whose welcome comes later than
+// its guard of 10 seconds from its connect, as under load, starts no renewal on it, and renews on
+// its next link. The hub of the test holds its welcome back after the hello until the node logs
+// the link as given up, by the node's own guard, and passes over that link to the next, which the
+// node takes up and asks its renewal on.
+// Verifies: API-node-renews-over-hub-link
+#[tokio::test]
+async fn a_link_the_node_gives_up_in_its_handshake_is_passed_over_and_the_next_renews() {
+    let dir = temp_dir("given-up");
+    let ca = TestCa::new("hub CA");
+    let mut hub = TestHub::new(&ca).await;
+    let node = Uuid::from_u128(0xe7e7_e7e7_e7e7_4e7e_8e7e_e7e7_e7e7_e7e7);
+    let now = SystemTime::now();
+    let current = ca.issue_between(
+        &Holder::node(node, &[Role::Peer]),
+        now - Duration::from_secs(3600),
+        now + Duration::from_secs(1800),
+    );
+    let config = configure(&dir, &ca, &hub.address(), node, &current);
+    let mut edge = start(&dir, &config).await;
+    hub.hold_next = true;
+    let which = "the link after the one the node gave up";
+    let (mut link, _) = hub.welcome(&mut edge, which).await;
+    let request = renewal(&mut link, which, &edge).await;
+    assert_eq!(requested(&request.certificate_request).unwrap().node, node);
+    stop(edge);
+    let log = log(&dir);
+    assert_eq!(
+        log.matches(&*GAVE_UP).count(),
+        1,
+        "one link given up: {log}"
+    );
+    assert_eq!(log.matches(TOOK_UP).count(), 1, "one link taken up: {log}");
+    assert!(
+        !log.contains("cannot renew"),
+        "no renewal on the link given up: {log}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -649,7 +737,9 @@ async fn a_node_whose_certificate_expired_renews_nothing_and_must_enroll_again()
         .await;
     // A hub that takes the expired certificate and names the renewal in its welcome receives no
     // request; a hub of the project refuses the certificate in the handshake anyway.
-    let (mut link, hello) = hub.welcome(&mut edge).await;
+    let (mut link, hello) = hub
+        .welcome(&mut edge, "the link of the expired certificate")
+        .await;
     assert!(hello.kinds.contains(&RENEWAL_KIND));
     let sent = tokio::time::timeout(Duration::from_secs(3), link.next()).await;
     assert!(sent.is_err(), "the node sends nothing: {sent:?}");
@@ -684,7 +774,9 @@ async fn a_node_stopped_before_its_last_write_takes_up_the_pending_key_at_its_st
     common::write_key(&dir.join("hub-node.key"), &old.key);
     let mut edge = start(&dir, &config).await;
     edge.until_logged("took up the pending key", 1).await;
-    let (_link, hello) = hub.welcome(&mut edge).await;
+    let (_link, hello) = hub
+        .welcome(&mut edge, "the link with the pending key")
+        .await;
     assert_eq!(hello.node, node.as_bytes());
     stop(edge);
     assert_eq!(
@@ -720,12 +812,16 @@ async fn a_node_whose_hub_does_not_renew_warns_once_per_link() {
     let before = files(&dir);
     let mut edge = start(&dir, &config).await;
     let warning = "the hub does not renew certificates over the link; it expires in 9 days";
-    let (mut link, _) = hub.welcome_naming(&mut edge, Vec::new()).await;
+    let (mut link, _) = hub
+        .welcome_naming(&mut edge, "the first link", Vec::new())
+        .await;
     edge.until_logged(warning, 1).await;
     let sent = tokio::time::timeout(Duration::from_secs(2), next(&mut link)).await;
     assert!(sent.is_err(), "the node sends nothing: {sent:?}");
     drop(link);
-    let (_link, _) = hub.welcome_naming(&mut edge, Vec::new()).await;
+    let (_link, _) = hub
+        .welcome_naming(&mut edge, "the second link", Vec::new())
+        .await;
     let log = edge.until_logged(warning, 2).await;
     stop(edge);
     assert_eq!(log.matches(warning).count(), 2, "once per link: {log}");
@@ -752,7 +848,7 @@ async fn a_refusal_for_good_ends_the_renewal_and_the_node_must_enroll_again() {
     let config = configure(&dir, &ca, &hub.address(), node, &current);
     let before = files(&dir);
     let mut edge = start(&dir, &config).await;
-    let (mut link, _) = hub.welcome(&mut edge).await;
+    let (mut link, _) = hub.welcome(&mut edge, "the first link").await;
     let request = renewal(&mut link, "the first link", &edge).await;
     link.send(encode(Message::CertificateRenewed(CertificateRenewed {
         id: request.id,
@@ -765,7 +861,9 @@ async fn a_refusal_for_good_ends_the_renewal_and_the_node_must_enroll_again() {
     let for_good = "renews it no more, keeps it until it expires, and must enroll again";
     edge.until_logged(for_good, 1).await;
     drop(link);
-    let (mut link, _) = hub.welcome(&mut edge).await;
+    let (mut link, _) = hub
+        .welcome(&mut edge, "the link after the refusal for good")
+        .await;
     let sent = tokio::time::timeout(Duration::from_secs(2), next(&mut link)).await;
     assert!(sent.is_err(), "the node asks no more: {sent:?}");
     stop(edge);
