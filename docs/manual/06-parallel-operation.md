@@ -161,8 +161,11 @@ note the [installation gap](03-constellation-b.md#installation) on a host of the
    - MySQL mode: a copy from one consistent snapshot,
      `mariadb -e 'CREATE DATABASE imedge_shadow CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'` and
      `mariadb-dump --single-transaction imedge | mariadb imedge_shadow`;
-   - SQLite mode: `imedge-hub import /etc/imedge-hub/php-hub.toml`, whose `[store.mysql]` names the
-     PHP hub's database ([README](../../README.md#importing-a-php-hubs-database)).
+   - SQLite mode: `imedge-hub import /etc/imedge-hub/php-hub.toml --php-store <UUID>`, whose
+     `[store.mysql]` names the PHP hub's database and `<UUID>` the `uuid` of the PHP hub's
+     `.icinga-metrics/metric-store.json`, or `--no-php-store` instead where the PHP hub has no
+     metric store of its own; the import refuses, writing nothing, without either
+     ([README](../../README.md#importing-a-php-hubs-database)).
 3. `/etc/imedge-hub/hub.toml`, mode 0640 of root and `imedge-hub`: the Rust hub's own UUID,
    `[hub-link] listen`, in MySQL mode `[store] backend = "mysql"` with `[store.mysql]` on
    `imedge_shadow`, in SQLite mode optionally `[icinga] spool_directory` of a second perfdata
@@ -231,7 +234,8 @@ operator switches once the comparisons of the last days show no difference.
 
 **Take the copy or the import again** after much drift: stop the hub, drop and copy
 `imedge_shadow` again (MySQL), or move `inventory.db` with its `-wal` and `-shm` files aside and
-import again (SQLite; the CA stays), start the hub. **Stop the shadow operation**:
+import again with the same `--php-store <UUID>` or `--no-php-store` as in step 2 (SQLite; the CA
+stays), start the hub. **Stop the shadow operation**:
 `systemctl disable --now imedge-hub-compare.timer imedge-hub.service`, remove `[hub-link]` from
 each edge node and restart it, drop `imedge_shadow`.
 

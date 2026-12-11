@@ -25,12 +25,6 @@ skimmed. The design revision drops what prevented nothing
   does not read, so that a typo stops the self-test instead of dropping a case unseen. Two reviews
   of ticket 02 of the revision of 2026-11-18 found such cases, and four readers of the project
   skipped a line they did not read until NUC v0.12.1.
-- **PHP-hub work in commits of its own** — a change to `crates/imedge-adapter-php-hub/`,
-  `crates/imedge-php-schema/`, or `crates/imedge-adapter-php-mysql/`, or to their test data, stands
-  in commits apart from generic changes, with the crate's scope, such as `adapter-php-hub`, so that
-  the history shows what serves only the PHP hub and can be replaced
-  ([ARC-php-schema-in-shared-crate](adr/ARC-php-schema-in-shared-crate.md), its follow-up). A
-  ticket that needs both commits the generic part first. Decided by the maintainer on 2026-11-21.
 - **Pure utility crates** — `serde`, `sha1`, `thiserror`, `toml`, `uuid`: the only crates the
   domain crate and the application crate depend on besides each other. They compute and perform
   no I/O, so domain tests stay exact and fast. `toml` joined to read the scenario definitions the

@@ -17,7 +17,10 @@
 //! hub's own metric store, which `--php-store` names in shadow operation, are left out and
 //! reported: no node's stream holds them, and the Rust hub writes its own from Icinga. The
 //! database does not tell that store from a node's, so without the option the import would place
-//! its files under an edge node.
+//! its files under an edge node. The command therefore refuses an import that names no use: it
+//! takes `--php-store`, `--no-php-store`, which says the PHP hub has no store of its own, or
+//! `--ends-mysql-mode`. The switch's own import calls this function with neither option, since
+//! the PHP hub's store is then the hub's own (ticket 01 of revision-2026-12-10).
 //!
 //! The import that ends the MySQL mode (DAT-mysql-mode-ends-with-rest §10) is told so by the
 //! operator, `ends_mysql_mode`, and reads the configuration of the hub in MySQL mode as its

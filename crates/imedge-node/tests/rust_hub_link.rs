@@ -199,7 +199,7 @@ fn stop(mut child: Running) {
 // Ticket 02 of takeover-hardening: the node's key of its hub link must be the node's alone. A
 // key of mode 0640, which its group may read, refuses the start, and the refusal names the file,
 // its mode, and the mode the node needs.
-// Verifies: SEC-mtls-node-identity-roles
+// Verifies: SEC-mtls-node-identity-roles, Q-7
 #[test]
 fn the_node_refuses_to_start_on_a_key_of_its_hub_link_that_its_group_may_read() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -217,6 +217,40 @@ fn the_node_refuses_to_start_on_a_key_of_its_hub_link_that_its_group_may_read() 
             "{} is open to its group or others (mode 0640)",
             key.display()
         )) && log.contains("such as with mode 0600"),
+        "{log}"
+    );
+}
+
+// The pending key of a renewal is a node key of the hub link too: one of mode 0640, which its
+// group may read, refuses the start, and the refusal names the file and its mode. It is not the
+// key of the certificate, so the start does not take it up first.
+// Verifies: API-node-renews-over-hub-link, Q-7
+#[test]
+fn the_node_refuses_to_start_on_a_pending_key_of_its_hub_link_that_its_group_may_read() {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let dir = temp_dir("open-pending-key");
+    let ca = TestCa::new("hub CA");
+    // No hub listens: the node refuses before it links.
+    let (config, _) = configure(&dir, &ca, "127.0.0.1:9", HUB);
+    let pending = dir.join("hub-node.key.pending");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&pending)
+        .unwrap()
+        .write_all(b"no key of the certificate")
+        .unwrap();
+    std::fs::set_permissions(&pending, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let (ended_well, log) = common::run_until_it_ends(&config);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!ended_well, "the node refuses to start: {log}");
+    assert!(
+        log.contains(&format!(
+            "{} is open to its group or others (mode 0640)",
+            pending.display()
+        )),
         "{log}"
     );
 }

@@ -25,7 +25,10 @@ included, which `crates/imedge-hub/tests/local_socket.rs` leaves out; then the c
 own methods with the hub as the node. The case `peer-link*` needs a peer link of the PHP mesh,
 which the hub does not have, and does not run. It prints each case with its outcome, and the hub's
 cases that fail must be the deviations `HUB_DEVIATIONS` exactly, which the architecture overview
-lists with their reasons.
+lists with their reasons. `imedge-contract` skips a case that names a fixture variable the script
+does not set, such as `largeDeviceAddress`, since the bench holds no device whose table passes
+the bound of an answer; the script prints it as `skip`. The skipped cases must be the expected
+skips `EDGE_SKIPS` exactly, and the hub's none; the script names each other skip and fails.
 
 With --web it serves Icinga Web 2 of `bench/icingaweb2.sh` (installed beforehand into
 `.scratch/icingaweb2`) on that database and on the hub's socket, and drives it over HTTP, as
@@ -115,6 +118,11 @@ HUB_DEVIATIONS = [
     "node.getDbStream: as Icinga Web 2 asks, without a position",
     "node.getDbStream: before +",
     "node.getDbStream: at the first position, only that entry",
+]
+# The edge node's cases a run skips, since the bench sets no variable for them: no simulated
+# device has a table that takes the answer of snmp.scenario past the bound of an answer.
+EDGE_SKIPS = [
+    "snmp.scenario: a table past the bound of an answer",
 ]
 WEB_ERRORS = ('class="autofocus error-message"', "gipfl-widget-hint error", "Fatal error",
               "Uncaught", "Warning: ", "Notice: ", "Deprecated: ")
@@ -277,7 +285,7 @@ def contract(args, socket, variables, methods=None, targeted=False):
     result = subprocess.run(command, capture_output=True, text=True, check=False, cwd=REPO)
     outcomes, current = {}, None
     for line in result.stdout.splitlines():
-        match = re.match(r"^(ok|FAIL|deviates)\s+(.*)$", line)
+        match = re.match(r"^(ok|FAIL|deviates|skip)\s+(.*)$", line)
         if match:
             current = match.group(2)
             outcomes[current] = {"outcome": match.group(1), "failures": []}
@@ -300,20 +308,32 @@ def run_suite(args, socket, edge_store):
                  "device": DEVICE, "silent": SILENT, "credential": CREDENTIAL,
                  "deviceAddress": DEVICE_ADDRESS, "position": position or ""}
     edge = contract(args, socket, edge_vars, targeted=True)
+    # The device too, which a case of the hub's deviations names, so that it fails as it deviates
+    # rather than skips.
     hub_vars = {"node": baseline.HUB_UUID, "name": "rust-hub", "fqdn": host, "file": HUB_FILE,
-                "ds": HUB_DS, "silent": SILENT, "position": "0-0"}
+                "ds": HUB_DS, "device": DEVICE, "silent": SILENT, "position": "0-0"}
     hub = contract(args, socket, hub_vars, methods=HUB_METHODS)
     for side, outcomes in (("edge node", edge), ("hub", hub)):
         for case, outcome in outcomes.items():
             print(f"{side}: {outcome['outcome']:8} {case}", flush=True)
             for failure in outcome["failures"]:
                 print(f"    {failure}", flush=True)
-    edge_failed = [c for c, o in edge.items() if o["outcome"] != "ok"]
-    hub_failed = [c for c, o in hub.items() if o["outcome"] != "ok"]
-    held = position is not None and not edge_failed and hub_failed == HUB_DEVIATIONS
-    print(f"the suite: {len(edge)} cases for the edge node, {len(edge_failed)} failed; "
-          f"{len(hub)} for the hub, {len(hub_failed)} failed, "
-          f"{'the deviations alone' if hub_failed == HUB_DEVIATIONS else 'NOT THE DEVIATIONS'}",
+    edge_failed = [c for c, o in edge.items() if o["outcome"] not in ("ok", "skip")]
+    hub_failed = [c for c, o in hub.items() if o["outcome"] not in ("ok", "skip")]
+    edge_skipped = [c for c, o in edge.items() if o["outcome"] == "skip"]
+    hub_skipped = [c for c, o in hub.items() if o["outcome"] == "skip"]
+    unexpected = [f"edge node: {c}" for c in edge_skipped if c not in EDGE_SKIPS]
+    unexpected += [f"edge node, not skipped: {c}" for c in EDGE_SKIPS if c not in edge_skipped]
+    unexpected += [f"hub: {c}" for c in hub_skipped]
+    for case in unexpected:
+        print(f"AN UNEXPECTED SKIP: {case}", flush=True)
+    held = (position is not None and not edge_failed and hub_failed == HUB_DEVIATIONS
+            and edge_skipped == EDGE_SKIPS and not hub_skipped)
+    print(f"the suite: {len(edge)} cases for the edge node, {len(edge_failed)} failed, "
+          f"{len(edge_skipped)} skipped; {len(hub)} for the hub, {len(hub_failed)} failed, "
+          f"{len(hub_skipped)} skipped; "
+          f"{'the deviations alone' if hub_failed == HUB_DEVIATIONS else 'NOT THE DEVIATIONS'}, "
+          f"{'the expected skips alone' if not unexpected else 'NOT THE EXPECTED SKIPS'}",
           flush=True)
     return {"edge": edge, "hub": hub, "position": position}, held
 

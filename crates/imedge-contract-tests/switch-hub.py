@@ -644,7 +644,9 @@ uuid = "{edge['store']}"
             shutil.rmtree(os.path.join(self.work, "sqlite-state"), ignore_errors=True)
             self.mesh_tenant_column(True)
             try:
-                imported = self.hub_cli(mode, "import", self.php_path)
+                # The PHP hub of php-mesh.py writes no Icinga RRD files, so it has no metric
+                # store of its own.
+                imported = self.hub_cli(mode, "import", self.php_path, "--no-php-store")
             finally:
                 self.mesh_tenant_column(False)
             self.check("sqlite: the shadow hub imports the PHP hub's database",

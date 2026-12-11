@@ -21,7 +21,7 @@ fn a_build_without_the_mysql_mode_refuses_the_import_naming_the_feature() {
          user = \"imedge\"\n",
     )
     .unwrap();
-    let (ok, out) = hub.command(&["import", source.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", source.to_str().unwrap(), "--no-php-store"]);
     assert!(!ok, "{out}");
     assert!(
         out.contains("needs imedge-hub built with the Cargo feature mysql"),

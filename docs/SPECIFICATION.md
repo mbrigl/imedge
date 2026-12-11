@@ -125,13 +125,19 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   in the PHP hub's database, which Icinga Web 2 writes in plain text.
 - **Q-5** — Compatibility: the compatibility contract suite, recorded against the PHP node, passes
   in every release against the Rust edge node until the hub has switched in step 2, and against
-  the hub's local socket in MySQL mode, but for the deviations the hub's tests record, for as long
-  as the MySQL mode exists.
+  the hub's local socket in MySQL mode, for as long as the MySQL mode exists. A case of the suite
+  may record a deviation, with its reason, where the maintainer chose it: against the edge node,
+  where it fixes a defect of the PHP node or where the PHP node's answer would end a peer link,
+  and against the hub. A case whose answer of the PHP node no recording can hold says so and is
+  written from the PHP code it cites.
 - **Q-6** — Scale: an edge node polls 2,000 targets, a hub serves 100 edge nodes and stores 1,000
   changes per second in the central database, an edge node buffers 72 hours of changes while its
   hub is unreachable, and one peer link of an edge node holds at most 64 MiB in a frame it
   receives, 64 MiB of its own messages waiting to be sent, and 64 MiB of the messages it passes on
   for other peers.
+- **Q-7** — Confidentiality of keys: the private key of the hub's CA and every node key are
+  readable by the process that uses them alone; a node and a hub refuse to start on a key file
+  that its group or others may access, naming the file.
 
 ## Non-Goals
 

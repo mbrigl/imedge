@@ -1495,8 +1495,12 @@ golden path and the test pattern an agent copies from are named here.
   another UUID is refused; the build without it refuses, naming the feature. With
   `--php-store <uuid>`, in shadow operation, it leaves out the RRD files of the PHP hub's own
   metric store and reports their count, since the database does not tell that store from a
-  node's; it refuses the hub's own store, `[icinga] store_uuid`, before it reads the source. The
-  switch passes no store, since it names the PHP hub's store as the hub's own first. With
+  node's; it refuses the hub's own store, `[icinga] store_uuid`, before it reads the source. With
+  `--no-php-store` the PHP hub has no store of its own, and the import keeps every file. The
+  command (`main.rs`) refuses, before it reads or writes anything, an import that names none of
+  `--php-store`, `--no-php-store`, and `--ends-mysql-mode`, and `--no-php-store` beside either
+  other. The switch calls the import itself with neither store option, since it names the PHP
+  hub's store as the hub's own first. With
   `--ends-mysql-mode`, the import that ends the MySQL mode, it reads the configuration of the hub
   in MySQL mode as its source, refusing one without `[store] backend = "mysql"` or without the
   mark of the switch, which the switch in MySQL mode writes, and refusing `--php-store` beside
@@ -1817,18 +1821,28 @@ golden path and the test pattern an agent copies from are named here.
   JSON pointer and a kind (`src/matcher.rs`), and variables stand for what belongs to the node under
   test. Stream positions bound the entries an answer may hold, and an error message is pinned up to
   what changes by nature. Where the node sends upstream content, such as the scenario definitions,
-  the case holds a structure written by hand instead of a recording. Where the PHP node answers
-  with an upstream defect, the case holds the correct answer and a `deviation` with why, the
-  PHP node's response, and its own `vary`; a recording keeps both. A run against the PHP node
-  (`--php`) checks such a case against the PHP node's response, outcome, and rules, and reports
-  it as deviating. The PHP node's positive
+  the case holds a structure written by hand instead of a recording. Where the maintainer chose a
+  deviation (Q-5), because the PHP node answers with an upstream defect or because its answer
+  would end a peer link, the case holds the correct answer and a `deviation` with why, the PHP
+  node's response, and its own `vary`; a recording keeps both. Where no recording can hold the PHP
+  node's response, the why says so and cites the PHP code it is written from. A run against the
+  PHP node (`--php`) checks such a case against the PHP node's response, outcome, and rules, and
+  reports it as deviating. The PHP node's positive
   error codes are no such defect while PHP code reads the answers; a test pins them. The case of
   `snmp.scenario` past the bound of an answer needs the variable `largeDeviceAddress`, a target
   whose interface table takes the answer past 16 MiB. The compat adapter's tests give it; the
-  fixtures of the scripts below hold no such agent, so their runs fail that one case.
+  fixtures of the scripts below hold no such agent.
   The program `imedge-contract`
   runs the suite (`run`) or records the answers of a node (`record`); with `--targeted` it sends
-  only the cases that name a target, to a socket that passes them on, such as a hub's.
+  only the cases that name a target, to a socket that passes them on, such as a hub's. It skips a
+  case that names a fixture variable the run does not set, one no `--var` gives and no case
+  captures, and names it as `skip` on a line of its own with the variable below. A skip fails no
+  run, so a hand run of the scripts below reports the case of the bound as not decided.
+  `rust-hub.py` holds the skips it expects, as it holds the hub's deviations, and fails its
+  verdict on any other. The program refuses a `--var` that no case of the whole suite names,
+  before any request, so that a misspelt name fails rather than skips. The
+  suite's tests run without the skip, so a case there fails on a variable they leave unset, and a
+  test holds that their fixture sets every variable a case names.
   `rust-node.py --mesh` joins the Rust node to the PHP hub of `php-mesh.py` for that run.
   `rust-hub.py` runs the Rust hub in MySQL mode on a MariaDB of its own beside a Rust edge node
   on the hub link, runs the whole suite against the hub's socket, walks, scenarios, and discovery
@@ -2080,12 +2094,14 @@ hub's own methods, `inventory.*`, `metricStore.*`, `metrics.*`, `node.*`, and `r
 hub as the node and its own metric store of `[icinga]` as the store. `tests/local_socket.rs` of
 `imedge-hub` runs both but the walks, the scenarios, and the discovery, which need the device of
 the suite's fixture and the responders at port 161; `crates/imedge-contract-tests/rust-hub.py`
-runs the whole suite, and its run of 2026-12-05 gave the outcomes below. The two cases of
-`peer-link*` do not run: they record a peer link of the PHP mesh, which the hub does not have, and
-are deviations by the ticket. The methods themselves, `cases/methods.json`, are those the hub
-answers, and `node.getAvailableMethods` names them.
+runs the whole suite, and its run of 2026-12-05 gave the outcomes below. The case of
+`snmp.scenario` past the bound of an answer came after that run; the script expects it as its one
+skip of the edge node (`EDGE_SKIPS`), since the bench holds no device with such a table. The two
+cases of `peer-link*` do not run: they record a peer link of the PHP mesh, which the hub does not
+have, and are deviations by the ticket. The methods themselves, `cases/methods.json`, are those
+the hub answers, and `node.getAvailableMethods` names them.
 
-**For the edge node, through the hub link: every case passes.**
+**For the edge node, through the hub link, in the run of 2026-12-05: every case passes.**
 
 - `node.getIdentifier`: the node as target; an unknown target.
 - `metrics.getStores`: the node as target; an unknown target.

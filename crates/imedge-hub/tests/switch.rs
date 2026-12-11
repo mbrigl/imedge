@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use common::{HUB, Hub, edge, on_mysql, within};
+use common::{HUB, Hub, edge, files_below, on_mysql, within};
 use imedge_adapter_hub_link::link;
 use imedge_adapter_php_mysql::testing::{CredentialRow, MariaDb, classification, node};
 use imedge_adapter_pki::testing::Holder;
@@ -62,21 +62,6 @@ struct Switch {
     edge_config: PathBuf,
     tmpfiles: PathBuf,
     socket_unit: PathBuf,
-}
-
-/// Each file below `dir` with its content.
-fn files_below(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let kind = std::fs::symlink_metadata(&path).unwrap().file_type();
-        if kind.is_dir() {
-            found.extend(files_below(&path));
-        } else if kind.is_file() {
-            found.insert(path.clone(), std::fs::read(&path).unwrap());
-        }
-    }
-    found
 }
 
 impl Switch {
@@ -765,9 +750,14 @@ fn a_php_hub_that_runs_again_before_the_swap_stops_the_switch_in_sqlite_mode() {
         std::io::Write::write_all(&mut file, b"imedge\n").unwrap();
     }
     switch.name_php();
-    let (ok, said) = switch
-        .hub
-        .command(&["import", &switch.php.display().to_string()]);
+    // The shadow import names --no-php-store though the fixture's PHP hub has its own store,
+    // PHP_STORE: its database holds no RRD file of it, so `--php-store PHP_STORE` would be
+    // refused, and --no-php-store is the only option that imports here.
+    let (ok, said) = switch.hub.command(&[
+        "import",
+        &switch.php.display().to_string(),
+        "--no-php-store",
+    ]);
     assert!(ok, "{said}");
     let config = std::fs::read_to_string(&switch.hub.config).unwrap();
     let database = switch.hub.dir.join("state/inventory.db");
@@ -874,9 +864,11 @@ fn the_switch_in_sqlite_mode_imports_after_the_stop_into_a_database_that_replace
         own.display()
     ));
     std::fs::write(&switch.hub.config, text).unwrap();
-    let (ok, said) = switch
-        .hub
-        .command(&["import", &switch.php.display().to_string()]);
+    let (ok, said) = switch.hub.command(&[
+        "import",
+        &switch.php.display().to_string(),
+        "--no-php-store",
+    ]);
     assert!(ok, "{said}");
     let child = switch.hub.start();
     let (ok, issued) = switch.hub.command(&["token", "issue", "default", "read"]);

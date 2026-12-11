@@ -396,6 +396,296 @@ fn a_node_that_answers_as_recorded_passes() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// The suite up to the case of the bound of an answer, the one case that names
+/// `largeDeviceAddress`, so that a replaying node, which answers the cases by their order, still
+/// meets the request of each case after it skips that last one.
+fn suite_to_the_bound() -> (Suite, usize) {
+    let mut suite = suite();
+    let at = case_at(
+        &suite,
+        "snmp.scenario",
+        "a table past the bound of an answer",
+    );
+    suite.cases.truncate(at + 1);
+    (suite, at)
+}
+
+/// The fixture without `largeDeviceAddress`, as the hand runs of the scripts set it.
+fn fixture_without_the_large_device() -> BTreeMap<String, Value> {
+    let mut fixture = fixture();
+    fixture.remove("largeDeviceAddress");
+    fixture
+}
+
+// Criterion 3 of ticket 10 of revision-2026-12-10: a run that leaves a fixture variable unset
+// skips the cases that name it, names each on a line of its own, and runs the rest.
+#[test]
+fn a_run_that_leaves_a_fixture_variable_unset_skips_the_cases_that_name_it() {
+    let (suite, at) = suite_to_the_bound();
+    let socket = replaying_node(Vec::new());
+    let outcomes = run::run_with(
+        &socket,
+        &suite,
+        &fixture_without_the_large_device(),
+        REPLAY_NOW,
+        Against::Correct,
+        run::Unset::Skip,
+    );
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    assert_eq!(outcomes.len(), suite.cases.len());
+    assert_eq!(
+        outcomes[at].skipped,
+        ["largeDeviceAddress"],
+        "{outcomes:#?}"
+    );
+    assert!(outcomes[at].failures.is_empty(), "{:?}", outcomes[at]);
+    assert!(outcomes[at].answer.is_none(), "a skipped case asks nothing");
+    let others: Vec<_> = outcomes[..at]
+        .iter()
+        .filter(|o| !o.skipped.is_empty() || !o.failures.is_empty())
+        .collect();
+    assert!(others.is_empty(), "{others:#?}");
+    let report = run::report(&outcomes);
+    let skip_lines: Vec<_> = report
+        .lines
+        .iter()
+        .filter(|l| l.starts_with("skip"))
+        .collect();
+    assert_eq!(
+        skip_lines,
+        ["skip  snmp.scenario: a table past the bound of an answer"],
+        "{report:#?}"
+    );
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|l| l.trim() == "the variable 'largeDeviceAddress' is not set in this run"),
+        "{report:#?}"
+    );
+    assert!(!report.failed(), "a skip fails no run: {report:#?}");
+    assert!(
+        report
+            .summary
+            .ends_with("0 failed, 0 deviate as recorded, 1 skipped"),
+        "{}",
+        report.summary
+    );
+}
+
+// Criterion 4 of ticket 10 of revision-2026-12-10: the runs of the tests, which do not skip,
+// fail a case whose fixture variable they leave unset rather than skip it.
+#[test]
+fn a_run_that_does_not_skip_fails_a_case_whose_variable_it_leaves_unset() {
+    let (suite, at) = suite_to_the_bound();
+    let socket = replaying_node(Vec::new());
+    let outcomes = run::run_at(
+        &socket,
+        &suite,
+        &fixture_without_the_large_device(),
+        REPLAY_NOW,
+        Against::Correct,
+    );
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    assert!(outcomes[at].skipped.is_empty(), "{:?}", outcomes[at]);
+    assert!(
+        outcomes[at]
+            .failures
+            .iter()
+            .any(|f| f.contains("'largeDeviceAddress' has no value")),
+        "{:?}",
+        outcomes[at]
+    );
+    assert!(run::report(&outcomes).failed());
+}
+
+// Criterion 3 of ticket 10 of revision-2026-12-10: a run that sets every variable skips none,
+// and every variable a case names is one the fixture sets or a case captures, so that a
+// misspelt name fails here rather than skips in a hand run.
+#[test]
+fn a_run_that_sets_every_variable_skips_none() {
+    let suite = suite();
+    let vars = run::start_vars(&fixture(), REPLAY_NOW);
+    for case in &suite.cases {
+        assert_eq!(
+            run::unset_variables(&suite, case, &vars),
+            Vec::<String>::new(),
+            "{}: {}",
+            case.method,
+            case.name
+        );
+    }
+    let socket = replaying_node(Vec::new());
+    let outcomes = run::run_with(
+        &socket,
+        &suite,
+        &fixture(),
+        REPLAY_NOW,
+        Against::Correct,
+        run::Unset::Skip,
+    );
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    let off: Vec<_> = outcomes
+        .iter()
+        .filter(|o| !o.skipped.is_empty() || !o.failures.is_empty())
+        .collect();
+    assert!(off.is_empty(), "{off:#?}");
+    assert!(run::report(&outcomes).summary.ends_with(", 0 skipped"));
+}
+
+// Ticket 10 of revision-2026-12-10: only a fixture variable a run leaves unset skips; a variable
+// that an earlier case fails to capture fails the cases that name it.
+#[test]
+fn a_variable_an_earlier_case_fails_to_capture_fails_rather_than_skips() {
+    let suite = suite();
+    let identifier = case_at(&suite, "node.getIdentifier", "the local node");
+    let socket = replaying_node(vec![(
+        identifier,
+        json!({"jsonrpc": "2.0", "error": {"code": 0, "message": "no identifier"}}),
+    )]);
+    let outcomes = run::run_with(
+        &socket,
+        &suite,
+        &fixture(),
+        REPLAY_NOW,
+        Against::Correct,
+        run::Unset::Skip,
+    );
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    assert!(
+        outcomes.iter().all(|o| o.skipped.is_empty()),
+        "{outcomes:#?}"
+    );
+    assert!(
+        outcomes
+            .iter()
+            .any(|o| o.failures.iter().any(|f| f.contains("'node' has no value"))),
+        "{outcomes:#?}"
+    );
+}
+
+// Ticket 10 of revision-2026-12-10, as the maintainer decided on 2026-12-11: a fixture variable
+// that no case of the whole suite names is refused, so that a misspelt name fails the run rather
+// than leaves its case to skip; one the suite names passes, a narrowed run's too.
+#[test]
+fn a_fixture_variable_no_case_names_is_refused() {
+    let suite = suite();
+    assert_eq!(run::refuse_unknown_variables(&suite, &fixture()), Ok(()));
+    let mut misspelt = fixture_without_the_large_device();
+    misspelt.insert("largeDeviceAdress".to_owned(), json!("192.0.2.2:161"));
+    let refused = run::refuse_unknown_variables(&suite, &misspelt).unwrap_err();
+    assert!(
+        refused.contains("'largeDeviceAdress'") && refused.contains("no case"),
+        "{refused}"
+    );
+}
+
+// The same refusal at the program: it stops with an error that names the variable before it
+// sends any request, here to a socket that does not exist, whose request would fail the run
+// with another message; a variable a narrowed run leaves unused passes that check.
+#[test]
+fn imedge_contract_refuses_a_fixture_variable_no_case_names_before_any_request() {
+    let socket = std::env::temp_dir().join(format!(
+        "imedge-contract-no-socket-{}/node.sock",
+        std::process::id()
+    ));
+    let run = |vars: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_imedge-contract"));
+        command.args(["run", "--socket"]).arg(&socket);
+        command.args(["--methods", "node.getName"]);
+        for var in vars {
+            command.args(["--var", var]);
+        }
+        command.output().unwrap()
+    };
+    let refused = run(&[
+        "deviceAddress=192.0.2.1:161",
+        "largeDeviceAdress=192.0.2.2:161",
+    ]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("'largeDeviceAdress'"), "{stderr}");
+    assert!(refused.stdout.is_empty(), "no case ran");
+    // `deviceAddress` is named by no case of node.getName, but by the suite: the run goes on
+    // and fails on the socket instead.
+    let narrowed = run(&["deviceAddress=192.0.2.1:161"]);
+    assert_eq!(narrowed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&narrowed.stdout).contains("FAIL  node.getName"));
+}
+
+// Ticket 10 of revision-2026-12-10: a recording that skips a case leaves its recorded response
+// in the case file as it was. The copy's case of the bound loses its deviation first, so that
+// only the skip keeps a recording from writing over it.
+#[test]
+fn a_recording_that_skips_a_case_leaves_its_response_as_written() {
+    let dir = std::env::temp_dir().join(format!(
+        "imedge-contract-record-skip-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(default_dir()).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+    let file = dir.join("snmp.scenario.json");
+    let bound = |text: &str| -> Value {
+        let file: Value = serde_json::from_str(text).unwrap();
+        file["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "a table past the bound of an answer")
+            .unwrap()
+            .clone()
+    };
+    let mut written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for case in written["cases"].as_array_mut().unwrap() {
+        if case["name"] == "a table past the bound of an answer" {
+            case.as_object_mut().unwrap().remove("deviation");
+        }
+    }
+    std::fs::write(&file, serde_json::to_string_pretty(&written).unwrap()).unwrap();
+    let before = bound(&std::fs::read_to_string(&file).unwrap());
+    let mut copy = Suite::load(&dir).unwrap();
+    let at = case_at(
+        &copy,
+        "snmp.scenario",
+        "a table past the bound of an answer",
+    );
+    assert!(copy.cases[at].deviation.is_none());
+    // The cases of the method after the bound stay, so that a skip that dropped the case's slot
+    // would write the next case's answer over it; they get answers out of order, in their own
+    // slots, which the test does not read.
+    let last = copy
+        .cases
+        .iter()
+        .rposition(|c| c.method == "snmp.scenario")
+        .unwrap();
+    assert!(last > at, "a case of snmp.scenario follows the bound");
+    copy.cases.truncate(last + 1);
+    let socket = replaying_node(Vec::new());
+    let outcomes = run::record_with(
+        &socket,
+        &copy,
+        &fixture_without_the_large_device(),
+        REPLAY_NOW,
+        run::Unset::Skip,
+    )
+    .unwrap();
+    assert_eq!(
+        outcomes[at].skipped,
+        ["largeDeviceAddress"],
+        "{:?}",
+        outcomes[at]
+    );
+    let after = bound(&std::fs::read_to_string(&file).unwrap());
+    assert_eq!(before, after);
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Asserts that the case fails when the node answers it with `answer`, as recorded otherwise.
 fn fails_with(suite: &Suite, method: &str, name: &str, answer: Value, what: &str) {
     let at = case_at(suite, method, name);

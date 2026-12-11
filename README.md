@@ -448,10 +448,15 @@ A hub in SQLite mode takes over the inventory of a PHP hub by one import of its 
 ([DAT-central-store-own-schema](docs/adr/DAT-central-store-own-schema.md)), before its first
 start, while the PHP hub, or a Rust hub in MySQL mode, may go on writing it. The program needs
 the Cargo feature `mysql`; a build without it refuses, naming it. The file names the database as
-`[store.mysql]` of a hub in MySQL mode does; the configuration is the hub's in SQLite mode:
+`[store.mysql]` of a hub in MySQL mode does; the configuration is the hub's in SQLite mode. The
+import names its use by one of three options: `--php-store <UUID>` or `--no-php-store` in shadow
+operation, as below, or `--ends-mysql-mode` at the end of the MySQL mode. Without one of them, or
+with `--no-php-store` beside another, it refuses, naming the options, before it reads or writes
+anything:
 
 ```console
-$ imedge-hub import /etc/imedge-hub/php-hub.toml --config /etc/imedge-hub/hub.toml
+$ imedge-hub import /etc/imedge-hub/php-hub.toml --php-store <UUID> \
+    --config /etc/imedge-hub/hub.toml
 ```
 
 The import reads the database on one consistent snapshot and changes nothing in it. It writes
@@ -471,19 +476,21 @@ directory yourself.
 
 In shadow operation, name the PHP hub's own metric store of Icinga performance data with
 `--php-store`, the `uuid` of its `.icinga-metrics/metric-store.json`, as `PHP_STORE` of the
-comparison names it:
+comparison names it. The import then leaves that store's RRD files out and reports their count.
+The Rust hub writes its own files from Icinga, and no node's change stream holds the PHP hub's.
+The database does not tell that store from an edge node's, so the import cannot find it alone:
+where it took no option, it would record the store's files under the edge node whose target names
+their host. It refuses a store of which the database holds no file, and the hub's own store,
+naming the store, and writes nothing then. Where the PHP hub has no metric store of its own, say
+so with `--no-php-store` instead; the import then keeps every file of the database:
 
 ```console
-$ imedge-hub import /etc/imedge-hub/php-hub.toml --php-store <UUID> \
+$ imedge-hub import /etc/imedge-hub/php-hub.toml --no-php-store \
     --config /etc/imedge-hub/hub.toml
 ```
 
-The import then leaves that store's RRD files out and reports their count. The Rust hub writes its
-own files from Icinga, and no node's change stream holds the PHP hub's. The database does not tell
-that store from an edge node's: without the option, the import records its files under the edge
-node whose target names their host. It refuses a store of which the database holds no file, and
-the hub's own store, naming the store, and writes nothing then. The switch needs no option: it
-names the PHP hub's store as the hub's own before its import, which keeps the files.
+The switch needs no option: it names the PHP hub's store as the hub's own before its own import,
+which keeps the files.
 
 The import that ends the MySQL mode
 ([DAT-mysql-mode-ends-with-rest §10](docs/adr/DAT-mysql-mode-ends-with-rest.md)) reads the
@@ -501,7 +508,7 @@ It leaves the configuration in MySQL mode unchanged, for a rollback to that mode
 the import refuses a source without `[store] backend = "mysql"`, and one without the mark of the
 switch, which the switch in MySQL mode writes into that configuration: the configuration of a
 shadow operation lacks it, and its PHP hub may still hold nodes the Rust hub does not know. It
-refuses `--php-store` beside the option. Any other import writes no mark.
+refuses `--php-store` and `--no-php-store` beside the option. Any other import writes no mark.
 The secrets are sealed with the key of the credentials, `keys/credential.key` of the state
 directory, which the import creates where it is missing.
 
@@ -538,7 +545,8 @@ alone beside the PHP hub there, the PHP node's files untouched
      # mariadb -e 'CREATE DATABASE imedge_shadow CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
      # mariadb-dump --single-transaction imedge | mariadb imedge_shadow
      ```
-   - SQLite mode: import the PHP hub's database with `--php-store`, as
+   - SQLite mode: import the PHP hub's database with `--php-store <UUID>`, or with
+     `--no-php-store` where the PHP hub has no metric store of its own, as
      [Importing a PHP hub's database](#importing-a-php-hubs-database) says.
 3. `/etc/imedge-hub/hub.toml`, mode 0640 of root and the group `imedge-hub`: the Rust hub's own
    `[node] uuid`, not the PHP hub's; `[hub-link] listen`; in MySQL mode `[store]` with
@@ -631,7 +639,8 @@ configuration that the Rust hub should hold:
 1. `systemctl stop imedge-hub.service`.
 2. MySQL mode: drop `imedge_shadow`, copy it again as in step 2 of *Set up*, and wait a minute.
    SQLite mode: move the hub's store aside, `inventory.db` with its `-wal` and `-shm` files in
-   `/var/lib/imedge-hub`, and import again; the state directory keeps the hub's CA, so the edge
+   `/var/lib/imedge-hub`, and import again with the same `--php-store <UUID>` or
+   `--no-php-store`; the state directory keeps the hub's CA, so the edge
    nodes need no new certificate.
 3. `systemctl start imedge-hub.service`. Each edge node's stream continues at the position the
    copy or the import holds; the node still keeps those entries for the PHP hub.

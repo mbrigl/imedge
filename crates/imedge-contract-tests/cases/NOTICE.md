@@ -39,5 +39,13 @@ and `snmp.setKnownTargets` to an SNMPv3 credential with a pass phrase under 8 ch
 Mirrors im-edge/inventory-feature@5701d2b: the hub sends `snmp.setKnownTargets`
 only after an `snmp.setCredentials` that succeeded.
 
+The deviation of the case "a table past the bound of an answer" of `snmp.scenario.json` holds the
+PHP node's answer to a scenario of a table past 16 MiB, which no fixture of `../php-node.py` holds,
+written by hand from the PHP code and not recorded:
+Mirrors im-edge/snmp-feature@e264775: the answer of `snmp.scenario` from
+`SnmpApi::scenario`, `SnmpScenarioPoller::runScenarioByName`, and `pollScenarioDefinition`, which
+answer the whole table that `SnmpPoller::getTables` of the library snmp-engine fetches, at the
+commit `458b4e0` its `composer.lock` pins: GETBULK requests until the table ends, up to 10,000.
+
 The repositories of im-edge these files rest on are under the MIT License; their copyright notice
 and licence text stand in [`THIRD-PARTY-NOTICES.md`](../../../THIRD-PARTY-NOTICES.md).
