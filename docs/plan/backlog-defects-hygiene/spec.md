@@ -30,8 +30,8 @@ named a tenth. They fall into three kinds.
   is root's and empty.
 - The two tests hold under load: they order by events, not the clock, and their failure messages
   name the case and the link.
-- The full check fails where a test checks nothing although the tool it needs is installed, and
-  reports each test that checks nothing for a tool the machine lacks.
+- The full check fails where a test checks nothing although every tool it needs is installed,
+  and reports every other test that checks nothing.
 - The hub's tests accept the edge's program wherever cargo finds it fresh.
 - Every test that decides a part of G-4 or G-10 cites it, and the comparison report's heading
   names the rows the import leaves out.
@@ -51,18 +51,19 @@ named a tenth. They fall into three kinds.
 - The renewal over the hub link, the polling of targets the hub ships from its MySQL database,
   and the secrecy of credentials in logs and state stores stay as they are. The two tests that
   failed pin them, and must keep pinning the same criteria.
-- The guard of the hub's tests refuses an edge program older than a file it is built from. The
-  build check builds the edge's program right before the hub's tests, as ticket 06 of the
-  revision of 2026-12-10 made it.
+- The guard of the hub's tests refuses an edge program older than a file it is built from; where
+  the guard comes to ask cargo, cargo's answer replaces that refusal. The build check builds the
+  edge's program right before the hub's tests, as ticket 06 of the revision of 2026-12-10 made
+  it.
 - Tests that need a tool fail in CI where the tool is missing, and print a notice and pass
   elsewhere. The full check keeps that, and reads the notices.
 - The comparison report's other sections, the markers of the tests that already cite G-4 and
   G-10, and the specification stay as they are.
 - The hooks pin check and its self-test are shipped by the template. Only the project's fixture
   changes.
-- The production paths of the ten functions stay as they are; only their visibility changes.
-  `TransitionMode::is_on` and `Registry::by_path` are named by nothing. `reset_variants` is named
-  by its own unit test alone.
+- The production paths of the nine hooks that move stay as they are; only their visibility
+  changes. `TransitionMode::is_on` and `Registry::by_path` are named by nothing.
+  `reset_variants` is named by its own unit test alone.
 
 ## Goals served
 
@@ -110,13 +111,17 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   opened directory is root's and empty.
 - The two flaky tests are fixed by reasoning: the session finds the race by reading and by a
   stress run under load. Each test orders by events, not the clock, and its failure message tells
-  its cases apart. A ticket is done when the stress run under load passes.
+  its cases apart. A ticket is done when the stress run under load passes. The hand-off states
+  the same run on the unfixed tree. Where busy loops do not reproduce the failure, as ticket 01
+  found, a stall or delay the session injects at the suspected step is the evidence: it
+  reproduces the failure on the unfixed tree, and the fixed test passes with it.
 - The guard on the edge's program is first measured: a change of the lockfile for a crate the
   edge does not use, and a touch of the lockfile. Where the guard refuses a fresh program, it
   judges freshness by what cargo itself decides, not by file mtimes. Where it does not, a test
   pins that it accepts.
-- The full check fails where a test prints that it checks nothing while the tool it names is
-  installed. It reports each test that checks nothing for another reason. The project's build
+- The full check fails where a test prints that it checks nothing while every tool its notice
+  names is installed. It reports every other test that checks nothing: a tool missing, or a
+  notice of another kind. The project's build
   check carries this, not the runner the template ships.
 - The tests that decide G-4 and G-10 get their markers. The comparison report's heading names the
   rows the import leaves out. The specification does not change.
@@ -135,13 +140,15 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   that the test's own foreign group stands for, as the tests of the enrollment do. A test of root
   alone runs where `sudo -n` is available and says so where it is not.
 - The flaky tests are decided by a stress run: the test alone, twenty times in a row, while twice
-  as many busy loops as processors run. The hand-off names the run.
-- The guard is tested at its own function with a program and sources in a temporary tree, and by
-  the build check's self-test where its steps change.
+  as many busy loops as processors run. The hand-off names the run on the unfixed and the fixed
+  tree, and the injected stall or delay where the busy loops do not reproduce the failure.
+- The guard that judges by mtimes is tested at its own function with a program and sources in a
+  temporary tree. A guard that asks cargo is tested by a hub test that runs the edge's program
+  after a touch of the lockfile. The build check's self-test holds its steps where they change.
 - The full check's reading of notices is tested by the build check's self-test, with a stand-in
   for cargo that prints the notices.
-- The markers are decided by the traceability check; the heading by the existing unit test of the
-  comparison report.
+- The markers are decided by reading the line `Verifies:` above each test the ticket names; the
+  heading by the existing unit test of the comparison report.
 - The hooks pin fixture is decided by the hooks pin self-test and a hand-made mutant of the check.
 - The hooks for tests are decided by the test hooks sensor, which then lists only the two that
   stay.
