@@ -20,7 +20,9 @@ use common::{Hub, on_mysql};
 use imedge_adapter_php_mysql::testing::{
     CredentialRow, LIFECYCLES, MariaDb, TargetRow, classification, hex, node, tenant,
 };
+use imedge_contract_tests::wire;
 use imedge_link::v1::Assignment;
+use serde_json::json;
 use uuid::Uuid;
 
 const ACME: Uuid = Uuid::from_u128(0xac00_0000_0000_4000_8000_0000_0000_00a1);
@@ -362,18 +364,91 @@ fn health(db: &MariaDb, uuid: Uuid) -> Option<String> {
     .map(|row| row[0].clone())
 }
 
-/// Waits, at most `bound`, until the edge node's change stream has brought the health
-/// `reachable` of the target `uuid` into the database, which it does only once it polled the
-/// target with its credential and the agent answered; returns how long it took.
-fn reachable(db: &MariaDb, uuid: Uuid, bound: Duration, nodes: &[&EdgeNode]) -> Duration {
+/// The health the edge node `edge` holds of the target `uuid`, asked on its local socket; none
+/// where the node does not serve its socket yet or holds no such target.
+fn node_health(edge: &EdgeNode, uuid: Uuid) -> Option<String> {
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "snmp.getKnownTargetsHealth"});
+    let answer = wire::request(
+        &edge.dir.join("node.sock"),
+        &request,
+        Duration::from_secs(30),
+    )
+    .ok()?;
+    Some(answer["result"][uuid.to_string()].as_str()?.to_owned())
+}
+
+/// Where the poll of a target stands, as the database, the edge node, and the node's log tell.
+#[derive(Debug, Clone, PartialEq)]
+enum Polled {
+    /// The database holds the health `reachable`.
+    Reachable,
+    /// The node holds the target reachable; its change stream has not brought that into the
+    /// database yet, which holds the health given.
+    NotInTheDatabase(Option<String>),
+    /// The node's last poll of the target got no answer: it holds the target failing.
+    Failed,
+    /// No poll of the target ended, and one runs past its slot: the node's log says so.
+    StillRuns,
+    /// No poll of the target ended, and none runs past its slot.
+    NotStarted,
+}
+
+impl Polled {
+    /// Where the poll of the target `uuid` of the edge node `edge` stands.
+    fn of(db: &MariaDb, edge: &EdgeNode, uuid: Uuid) -> Polled {
+        let stored = health(db, uuid);
+        if stored.as_deref() == Some("reachable") {
+            return Polled::Reachable;
+        }
+        match node_health(edge, uuid).as_deref() {
+            Some("reachable") => Polled::NotInTheDatabase(stored),
+            Some("failing") => Polled::Failed,
+            _ if edge.log().contains("still runs") => Polled::StillRuns,
+            _ => Polled::NotStarted,
+        }
+    }
+
+    fn case(&self) -> String {
+        match self {
+            Polled::Reachable => "the database holds it reachable".into(),
+            Polled::NotInTheDatabase(stored) => format!(
+                "the health is not yet in the database: the node holds the target reachable, \
+                 the database {stored:?}"
+            ),
+            Polled::Failed => "the poll failed: the node holds the target failing, its last \
+                               poll got no answer"
+                .into(),
+            Polled::StillRuns => "a poll still runs: the node holds the target pending, and its \
+                                  log says the poll of a slot still runs"
+                .into(),
+            Polled::NotStarted => "no poll started: the node holds the target pending or does \
+                                   not know it yet, and its log names no poll that still runs"
+                .into(),
+        }
+    }
+}
+
+/// Waits, at most `bound`, until the change stream of the edge node `edge` has brought the
+/// health `reachable` of its target `uuid` into the database, which it does only once it polled
+/// the target with its credential and the agent answered; returns how long it took. A failure
+/// names where the poll stands, besides the logs of `nodes`.
+fn reachable(
+    db: &MariaDb,
+    uuid: Uuid,
+    bound: Duration,
+    edge: &EdgeNode,
+    nodes: &[&EdgeNode],
+) -> Duration {
     let start = Instant::now();
     loop {
-        if health(db, uuid).as_deref() == Some("reachable") {
+        let polled = Polled::of(db, edge, uuid);
+        if polled == Polled::Reachable {
             return start.elapsed();
         }
         assert!(
             start.elapsed() < bound,
-            "the target {uuid} is not reachable after {bound:?}; the nodes' logs:\n{}",
+            "the target {uuid} is not reachable after {bound:?}: {}; the nodes' logs:\n{}",
+            polled.case(),
             nodes.iter().map(|n| n.log()).collect::<Vec<_>>().join("\n")
         );
         std::thread::sleep(Duration::from_millis(100));
@@ -412,8 +487,8 @@ fn the_edge_nodes_poll_their_targets_from_the_database_and_keep_no_secret() {
         EdgeNode::start(&hub, EDGE_B, "edge-b"),
     ];
     let bound = Duration::from_secs(90);
-    reachable(&db, target(1), bound, &[&edges[0], &edges[1]]);
-    reachable(&db, target(2), bound, &[&edges[0], &edges[1]]);
+    reachable(&db, target(1), bound, &edges[0], &[&edges[0], &edges[1]]);
+    reachable(&db, target(2), bound, &edges[1], &[&edges[0], &edges[1]]);
 
     db.sql(
         Some("imedge"),
@@ -424,7 +499,7 @@ fn the_edge_nodes_poll_their_targets_from_the_database_and_keep_no_secret() {
     // write of the health follow, under the generous bound.
     let applied = edges[0].applied(": 2 targets", Duration::from_secs(COMPARE_INTERVAL + 5));
     eprintln!("the new target was applied {applied:?} after its write");
-    let took = reachable(&db, target(4), bound, &[&edges[0], &edges[1]]);
+    let took = reachable(&db, target(4), bound, &edges[0], &[&edges[0], &edges[1]]);
     eprintln!("the new target was polled {took:?} after its write");
     assert_eq!(health(&db, target(3)), None, "beta's target at acme's node");
 
