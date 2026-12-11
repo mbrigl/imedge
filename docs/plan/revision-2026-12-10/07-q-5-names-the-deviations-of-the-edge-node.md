@@ -40,14 +40,15 @@ the new text and names any clause that would need a superseding ADR. Two files c
 
 ## The maintainer's choice
 
-The draft, taken as it stands on 2026-12-11. The session reads the three ADRs it names against the
-text; where one contradicts it, a `proposed` superseding ADR comes first and the specification
-waits for it.
+The session writes the text into `docs/SPECIFICATION.md` on its branch, and the maintainer's merge
+lands it, as the maintainer said on 2026-12-11. The draft, taken as it stands on 2026-12-11. The
+session reads the three ADRs it names against the text; where one contradicts it, a `proposed`
+superseding ADR comes first and the specification waits for it.
 
 ## Acceptance criteria
 
 - [ ] Given the draft, when the maintainer has decided, then `docs/SPECIFICATION.md` holds the
-      text the maintainer chose, or this file records the decline and its reason.
+      text the maintainer chose.
 - [ ] Given the new text, when `scripts/check-traceability.sh` runs, then every `Verifies:` marker
       of Q-5 still names a test that decides the text, and the new deviation case cites it.
 - [ ] Given an accepted ADR that the new text contradicts, when the session finds it, then a

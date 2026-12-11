@@ -30,28 +30,24 @@ the maintainer decides. Options to put to the maintainer:
 
 ## The maintainer's choice
 
-Option 2, chosen on 2026-12-11: the convention goes, and the record says that the follow-up of
-ARC-php-schema-in-shared-crate is no longer carried.
+Option 2, chosen on 2026-12-11: the convention goes. The maintainer reads the follow-up of
+ARC-php-schema-in-shared-crate that names it as not binding, so no ADR comes first. That accepted
+ADR stays as it is; the commit that drops the entry and its pull request say that the follow-up is
+no longer carried.
 
 ## Acceptance criteria
 
 - [ ] Given the maintainer's choice, when the ticket starts, then the choice stands in this file.
-- [ ] Given option 1, when the check runs over a range with a commit like 555b8a54, then it fails
-      and names the commit and the paths; over a range whose PHP-hub commits stand apart, it
-      passes. Its cases stand in a table.
-- [ ] Given option 1, when `scripts/check-all.sh` runs on a branch, then it runs the check.
-- [ ] Given option 2, when the ticket lands, then the entry is gone from `docs/CONVENTIONS.md`,
-      and nothing cites it.
+- [ ] Given the ticket, when it lands, then the entry is gone from `docs/CONVENTIONS.md`, and
+      nothing cites it but the follow-up of the accepted ARC-php-schema-in-shared-crate, which
+      stays.
 
 ## Read first
 
-- Touches: `docs/CONVENTIONS.md`, and under option 1 a new check under `scripts/` with its table
-  and self-test, two `run` lines in `scripts/check-all.sh` (the check and its self-test), and
-  the two matching steps in `.github/workflows/checks.yml`, which `docs/check-lists` keeps in
-  step.
+- Touches: `docs/CONVENTIONS.md`, and any other document that cites the entry.
 - [ARC-php-schema-in-shared-crate](../../adr/ARC-php-schema-in-shared-crate.md), its
   *Consequences*; [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md).
-- `docs/CONVENTIONS.md`: *PHP-hub work in commits of its own*, *A check's cases are a table*.
+- `docs/CONVENTIONS.md`: *PHP-hub work in commits of its own*.
 
 ## Blocked by
 
@@ -59,7 +55,7 @@ ARC-php-schema-in-shared-crate is no longer carried.
 
 ## Mode
 
-with the human: the maintainer decided the convention, and an ADR names it. After the choice,
-option 1 may run unattended under the conditions of
-[`AGENTS.md` §4](../../../AGENTS.md#4-working-style), with the stop at a check that
-needs a change to a hook the template pins.
+with the human: the maintainer decided the convention, and an ADR names it. After the choice, the
+drop may run unattended under the conditions of
+[`AGENTS.md` §4](../../../AGENTS.md#4-working-style), with the stop at a citation of the entry in
+an accepted ADR other than ARC-php-schema-in-shared-crate.

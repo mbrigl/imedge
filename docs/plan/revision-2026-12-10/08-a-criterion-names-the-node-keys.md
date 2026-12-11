@@ -33,14 +33,15 @@ contradicts the text, a `proposed` superseding ADR comes first.
 
 ## The maintainer's choice
 
-The draft Q-7, taken as it stands on 2026-12-11. The session reads the four ADRs it names against
-the text; where one contradicts it, a `proposed` superseding ADR comes first and the specification
-waits for it.
+The session writes the text into `docs/SPECIFICATION.md` on its branch, and the maintainer's merge
+lands it, as the maintainer said on 2026-12-11. The draft Q-7, taken as it stands on 2026-12-11. The
+session reads the four ADRs it names against the text; where one contradicts it, a `proposed`
+superseding ADR comes first and the specification waits for it.
 
 ## Acceptance criteria
 
 - [ ] Given the draft, when the maintainer has decided, then `docs/SPECIFICATION.md` holds the
-      text the maintainer chose, or this file records the decline and its reason.
+      text the maintainer chose.
 - [ ] Given a new criterion, when the ticket lands, then the tests of the refusals of an open key
       of both roles cite it with a `Verifies:` marker, and `scripts/check-traceability.sh` passes.
 - [ ] Given an accepted ADR that the new text contradicts, when the session finds it, then a
