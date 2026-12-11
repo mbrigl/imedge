@@ -1831,7 +1831,10 @@ golden path and the test pattern an agent copies from are named here.
   only the cases that name a target, to a socket that passes them on, such as a hub's. It skips a
   case that names a fixture variable the run does not set, one no `--var` gives and no case
   captures, and names it as `skip` on a line of its own with the variable below. A skip fails no
-  run, so a hand run of the scripts below reports the case of the bound as not decided. The
+  run, so a hand run of the scripts below reports the case of the bound as not decided.
+  `rust-hub.py` holds the skips it expects, as it holds the hub's deviations, and fails its
+  verdict on any other. The program refuses a `--var` that no case of the whole suite names,
+  before any request, so that a misspelt name fails rather than skips. The
   suite's tests run without the skip, so a case there fails on a variable they leave unset, and a
   test holds that their fixture sets every variable a case names.
   `rust-node.py --mesh` joins the Rust node to the PHP hub of `php-mesh.py` for that run.
