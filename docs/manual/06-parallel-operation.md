@@ -234,7 +234,8 @@ operator switches once the comparisons of the last days show no difference.
 
 **Take the copy or the import again** after much drift: stop the hub, drop and copy
 `imedge_shadow` again (MySQL), or move `inventory.db` with its `-wal` and `-shm` files aside and
-import again (SQLite; the CA stays), start the hub. **Stop the shadow operation**:
+import again with the same `--php-store <UUID>` or `--no-php-store` as in step 2 (SQLite; the CA
+stays), start the hub. **Stop the shadow operation**:
 `systemctl disable --now imedge-hub-compare.timer imedge-hub.service`, remove `[hub-link]` from
 each edge node and restart it, drop `imedge_shadow`.
 
