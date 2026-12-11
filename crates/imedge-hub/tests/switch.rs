@@ -751,8 +751,8 @@ fn a_php_hub_that_runs_again_before_the_swap_stops_the_switch_in_sqlite_mode() {
     }
     switch.name_php();
     // The shadow import names --no-php-store though the fixture's PHP hub has its own store,
-    // PHP_STORE: its database holds no RRD file, so --php-store would leave nothing out, and the
-    // test asks only that the refused switch leaves the shadow store as the import wrote it.
+    // PHP_STORE: its database holds no RRD file of it, so `--php-store PHP_STORE` would be
+    // refused, and --no-php-store is the only option that imports here.
     let (ok, said) = switch.hub.command(&[
         "import",
         &switch.php.display().to_string(),
