@@ -131,19 +131,25 @@ enum Command {
     /// names, as the configuration of a hub in MySQL mode names it, and written whole or not at
     /// all, each secret of a credential sealed. The command never writes to that database, and it
     /// refuses while a hub runs on its store; it needs imedge-hub built with the Cargo feature
-    /// mysql. In shadow operation, --php-store names the PHP hub's own metric store, whose files
-    /// it leaves out and reports. At the end of the MySQL mode, --ends-mysql-mode has it write the
-    /// mark of the switch into the configuration of the hub in SQLite mode.
+    /// mysql. The import names its use by one of three options, and refuses, writing nothing,
+    /// without one or with two of them. In shadow operation, --php-store names the PHP hub's own
+    /// metric store, whose files it leaves out and reports, or --no-php-store says that the PHP
+    /// hub has none. At the end of the MySQL mode, --ends-mysql-mode has it write the mark of the
+    /// switch into the configuration of the hub in SQLite mode.
     Import {
         /// The file whose section [store.mysql] names the PHP hub's database.
         source: PathBuf,
         /// The UUID of the PHP hub's own metric store of Icinga performance data, the `uuid` of
         /// its `.icinga-metrics/metric-store.json`: the import leaves its files out and reports
         /// them, since the Rust hub writes its own. The database does not tell that store from a
-        /// node's, so without it the import places its files under an edge node. The import
-        /// refuses a store of which the database holds no file.
+        /// node's, so without it the import would place its files under an edge node. The
+        /// import refuses a store of which the database holds no file.
         #[arg(long)]
         php_store: Option<uuid::Uuid>,
+        /// The PHP hub of SOURCE has no metric store of its own, so the import keeps every file
+        /// of the database, under the node that wrote it or as the hub's own.
+        #[arg(long)]
+        no_php_store: bool,
         /// The import ends the MySQL mode (DAT-mysql-mode-ends-with-rest §10): SOURCE is the
         /// configuration of the hub in MySQL mode, which the import leaves unchanged, and the
         /// import writes the mark of the switch, [hub] switched = true, into the configuration of
@@ -518,6 +524,38 @@ fn compare(args: &CompareArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses an import that names no use, or `--no-php-store` beside another use, before the
+/// import reads or writes anything. The switch's own import calls the import itself and passes
+/// none of the three. The pair of `--php-store` and `--ends-mysql-mode` the import refuses.
+fn import_use(php_store: bool, no_php_store: bool, ends_mysql_mode: bool) -> Result<(), String> {
+    if no_php_store && php_store {
+        return Err(
+            "--no-php-store and --php-store exclude each other: --no-php-store says the \
+             PHP hub has no metric store of its own, and --php-store names it"
+                .to_owned(),
+        );
+    }
+    if no_php_store && ends_mysql_mode {
+        return Err(
+            "--no-php-store and --ends-mysql-mode exclude each other: --no-php-store \
+             names an import of shadow operation from a PHP hub's database, which the end of the \
+             MySQL mode is not"
+                .to_owned(),
+        );
+    }
+    if !(php_store || no_php_store || ends_mysql_mode) {
+        return Err(
+            "the import names neither --php-store <uuid> nor --no-php-store nor \
+             --ends-mysql-mode, and writes nothing: in shadow operation, name the PHP hub's own \
+             metric store with --php-store <uuid>, the uuid of its \
+             .icinga-metrics/metric-store.json, or say with --no-php-store that it has none; at \
+             the end of the MySQL mode, name --ends-mysql-mode"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -535,9 +573,11 @@ fn run(command: Command) -> Result<(), String> {
         Command::Import {
             source,
             php_store,
+            no_php_store,
             ends_mysql_mode,
             config: path,
         } => {
+            import_use(php_store.is_some(), no_php_store, ends_mysql_mode)?;
             let config = HubConfig::load(&path).map_err(|e| e.to_string())?;
             let asked = imedge_hub::import::Asked {
                 source: &source,

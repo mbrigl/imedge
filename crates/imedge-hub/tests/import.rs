@@ -600,7 +600,7 @@ fn the_command_imports_a_php_hubs_database_and_reports_what_it_keeps_otherwise()
     let hub = hub("import-whole");
     let source = source(&hub, &db, "php");
 
-    let (ok, out) = hub.command(&["import", source.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", source.to_str().unwrap(), "--no-php-store"]);
     assert!(ok, "{out}");
     assert_eq!(held_by(&db, "php"), before, "the source is unchanged");
 
@@ -1302,7 +1302,7 @@ fn the_import_refuses_what_the_store_cannot_keep_and_writes_nothing() {
     // The command writes nothing then.
     let hub = hub("import-refused");
     let source = source(&hub, &db, "rack_twice");
-    let (ok, out) = hub.command(&["import", source.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", source.to_str().unwrap(), "--no-php-store"]);
     assert!(!ok, "{out}");
     assert!(out.contains("the import writes nothing"), "{out}");
     let nodes = hub.inventory(|inventory| inventory.nodes().unwrap());
@@ -1375,6 +1375,11 @@ fn files_of(hub: &Hub, store: Uuid) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
 // is refused, naming the store, and the import writes nothing. The import of shadow operation
 // leaves the hub's configuration as it was, without the mark of the switch; with
 // --ends-mysql-mode, it is refused.
+// Ticket 01 of docs/plan/revision-2026-12-10/, criteria 2 and 3: an import that names neither
+// --php-store nor --no-php-store nor --ends-mysql-mode is refused, naming the options, and writes
+// nothing; so is --no-php-store beside either of the other two, naming both. The switch's own
+// import, which calls the import as the switch does, with neither, keeps the PHP hub's files as
+// the hub's own.
 // Verifies: DAT-central-store-own-schema, G-4, SEC-tokens-name-node-until-switch
 #[test]
 fn the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out() {
@@ -1387,6 +1392,35 @@ fn the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out() {
     let shadow = hub("import-php-store");
     let source = source(&shadow, &db, "php");
     let source = source.to_str().unwrap();
+    let untouched = common::files_below(&shadow.dir);
+    let (ok, out) = shadow.command(&["import", source]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("names neither --php-store <uuid> nor --no-php-store"),
+        "{out}"
+    );
+    for (one, other) in [
+        (
+            ["--no-php-store", "--php-store", &php_store].as_slice(),
+            "--php-store",
+        ),
+        (
+            ["--no-php-store", "--ends-mysql-mode"].as_slice(),
+            "--ends-mysql-mode",
+        ),
+    ] {
+        let (ok, out) = shadow.command(&[["import", source].as_slice(), one].concat());
+        assert!(!ok, "{out}");
+        assert!(
+            out.contains(&format!("--no-php-store and {other} exclude each other")),
+            "{out}"
+        );
+    }
+    assert_eq!(
+        common::files_below(&shadow.dir),
+        untouched,
+        "a refused import writes nothing"
+    );
     for (wrong, named) in [
         (OTHER, "holds no RRD file"),
         (OWN_STORE, "own metric store"),
@@ -1432,8 +1466,17 @@ fn the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out() {
     config.push_str(&format!("[icinga]\nstore_uuid = \"{PHP_STORE}\"\n"));
     std::fs::write(&switched.config, config).unwrap();
     let source = self::source(&switched, &db, "php");
-    let (ok, out) = switched.command(&["import", source.to_str().unwrap()]);
-    assert!(ok, "{out}");
+    let config = imedge_hub::config::HubConfig::load(&switched.config).unwrap();
+    imedge_hub::import::import(
+        &config,
+        &switched.config,
+        imedge_hub::import::Asked {
+            source: &source,
+            php_store: None,
+            ends_mysql_mode: false,
+        },
+    )
+    .unwrap();
     let (records, own) = files_of(&switched, PHP_STORE);
     assert!(records.is_empty(), "records of an edge node: {records:?}");
     assert_eq!(own, php_files().iter().map(|f| f.uuid).collect());
@@ -1462,7 +1505,7 @@ fn an_import_into_a_database_that_holds_inventory_is_refused() {
     let hub = hub("import-twice");
     let first = source(&hub, &db, "first");
     let second = source(&hub, &db, "second");
-    let (ok, out) = hub.command(&["import", first.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", first.to_str().unwrap(), "--no-php-store"]);
     assert!(ok, "{out}");
     let held = || {
         hub.inventory(|inventory| {
@@ -1474,7 +1517,7 @@ fn an_import_into_a_database_that_holds_inventory_is_refused() {
         })
     };
     let before = held();
-    let (ok, out) = hub.command(&["import", second.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", second.to_str().unwrap(), "--no-php-store"]);
     assert!(!ok, "{out}");
     assert!(
         out.contains("holds inventory already (2 rows of tenants, 3 rows of nodes"),
@@ -1484,7 +1527,7 @@ fn an_import_into_a_database_that_holds_inventory_is_refused() {
     // The store is checked before the source is read: a source that cannot be read is refused
     // for the inventory the store holds.
     let absent = source(&hub, &db, "absent");
-    let (ok, out) = hub.command(&["import", absent.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", absent.to_str().unwrap(), "--no-php-store"]);
     assert!(!ok, "{out}");
     assert!(out.contains("holds inventory already"), "{out}");
 }
@@ -1762,7 +1805,7 @@ fn the_import_keeps_the_hub_able_to_start() {
     db.sql(Some("clash"), &node(other_hub, None, "HUB-01"));
     let clashing = hub("import-clash");
     let clash = source(&clashing, &db, "clash");
-    let (ok, out) = clashing.command(&["import", clash.to_str().unwrap()]);
+    let (ok, out) = clashing.command(&["import", clash.to_str().unwrap(), "--no-php-store"]);
     assert!(!ok, "{out}");
     assert!(
         out.contains(&format!(
@@ -1788,7 +1831,7 @@ fn the_import_keeps_the_hub_able_to_start() {
     hub.terminate(child);
     assert_eq!(hub.receive(), "STOPPING=1\n");
     let source = source(&hub, &db, "own");
-    let (ok, out) = hub.command(&["import", source.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", source.to_str().unwrap(), "--no-php-store"]);
     assert!(ok, "{out}");
     // The hub's own row takes no tenant, as the hub records itself at its start.
     assert!(
@@ -2119,7 +2162,7 @@ async fn the_nodes_of_two_tenants_receive_their_own_targets_and_credentials_from
     db.sql(Some("php"), &fixture());
     let hub = hub("import-distribution");
     let source = source(&hub, &db, "php");
-    let (ok, out) = hub.command(&["import", source.to_str().unwrap()]);
+    let (ok, out) = hub.command(&["import", source.to_str().unwrap(), "--no-php-store"]);
     assert!(ok, "{out}");
     let child = hub.start();
 
