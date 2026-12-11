@@ -79,23 +79,32 @@ impl Agent {
     /// Asks the last endpoint until it answers, with the last community: snmpsim opens its
     /// endpoints in order before it serves any.
     fn wait_until_it_answers(&self) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let answered = output(
-                Command::new("snmpget")
-                    .args(["-v2c", "-c", &self.communities[self.communities.len() - 1]])
-                    .args(["-t", "1", "-r", "0"])
-                    .arg(self.endpoints[self.endpoints.len() - 1].to_string())
-                    .arg("1.3.6.1.2.1.1.1.0"),
-            )
-            .status
-            .success();
-            if answered {
-                return;
-            }
+        let last = self.endpoints[self.endpoints.len() - 1];
+        let community = &self.communities[self.communities.len() - 1];
+        self.until_answers(last, community, Duration::from_secs(60));
+    }
+
+    /// Whether the agent answers a get at `endpoint` with `community` within a second.
+    pub fn answers(&self, endpoint: SocketAddr, community: &str) -> bool {
+        output(
+            Command::new("snmpget")
+                .args(["-v2c", "-c", community])
+                .args(["-t", "1", "-r", "0"])
+                .arg(endpoint.to_string())
+                .arg("1.3.6.1.2.1.1.1.0"),
+        )
+        .status
+        .success()
+    }
+
+    /// Asks the agent at `endpoint` with `community` until it answers; fails after `guard`, the
+    /// guard against a hang.
+    pub fn until_answers(&self, endpoint: SocketAddr, community: &str, guard: Duration) {
+        let start = Instant::now();
+        while !self.answers(endpoint, community) {
             assert!(
-                Instant::now() < deadline,
-                "snmpsim did not answer; its log is in {}",
+                start.elapsed() < guard,
+                "snmpsim did not answer at {endpoint} within {guard:?}; its log is in {}",
                 self.dir.display()
             );
         }

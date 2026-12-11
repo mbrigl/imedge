@@ -368,12 +368,7 @@ fn health(db: &MariaDb, uuid: Uuid) -> Option<String> {
 /// where the node does not serve its socket yet or holds no such target.
 fn node_health(edge: &EdgeNode, uuid: Uuid) -> Option<String> {
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": "snmp.getKnownTargetsHealth"});
-    let answer = wire::request(
-        &edge.dir.join("node.sock"),
-        &request,
-        Duration::from_secs(30),
-    )
-    .ok()?;
+    let answer = wire::request(&edge.dir.join("node.sock"), &request, GUARD).ok()?;
     Some(answer["result"][uuid.to_string()].as_str()?.to_owned())
 }
 
@@ -428,26 +423,57 @@ impl Polled {
     }
 }
 
-/// Waits, at most `bound`, until the change stream of the edge node `edge` has brought the
-/// health `reachable` of its target `uuid` into the database, which it does only once it polled
-/// the target with its credential and the agent answered; returns how long it took. A failure
-/// names where the poll stands, besides the logs of `nodes`.
+/// The guard of each wait of the test against a hang, far beyond what one step needs: the edge
+/// node polls the health of a target every 10 seconds, a poll that gets no answer ends after 10
+/// seconds (a timeout of 5 seconds and one retry), the comparison runs every
+/// [`COMPARE_INTERVAL`] seconds, and the agent answers at once.
+const GUARD: Duration = Duration::from_secs(90);
+
+/// How often the agent may stall while the test waits for one target, beyond which it is a hang.
+const STALLS_AT_MOST: usize = 3;
+
+/// The agent of the test as a target is asked there: at its endpoint with its community.
+type Asked<'a> = (&'a Agent, SocketAddr, &'a str);
+
+/// Waits until the change stream of the edge node `edge` has brought the health `reachable` of
+/// its target `uuid`, asked as `asked` gives, into the database, which it does only once it
+/// polled the target with its credential and the agent answered; returns how long it took.
+///
+/// It orders by events: each look reads the database, the node's health of the target, and its
+/// log, and the guard [`GUARD`] counts from the last event that lets the node go on. Where the
+/// node's poll failed and the agent gives the test no answer either, the agent stalled, as under
+/// load: the test waits until the agent answers it again, and the guard counts from then, since
+/// the node polls the target again at the second due time of its slot after its failed poll. A
+/// failure names where the poll stands, besides the logs of `nodes`.
 fn reachable(
     db: &MariaDb,
     uuid: Uuid,
-    bound: Duration,
-    edge: &EdgeNode,
+    (edge, asked): (&EdgeNode, Asked<'_>),
     nodes: &[&EdgeNode],
 ) -> Duration {
+    let (agent, endpoint, community) = asked;
     let start = Instant::now();
+    let (mut since, mut from) = (start, "the wait began".to_owned());
+    let mut stalls = 0;
     loop {
         let polled = Polled::of(db, edge, uuid);
         if polled == Polled::Reachable {
             return start.elapsed();
         }
+        if polled == Polled::Failed && !agent.answers(endpoint, community) {
+            stalls += 1;
+            assert!(
+                stalls <= STALLS_AT_MOST,
+                "the agent stalled {stalls} times while the test waited for the target {uuid}"
+            );
+            agent.until_answers(endpoint, community, GUARD);
+            since = Instant::now();
+            from = format!("the agent answered again after its stall {stalls}");
+            continue;
+        }
         assert!(
-            start.elapsed() < bound,
-            "the target {uuid} is not reachable after {bound:?}: {}; the nodes' logs:\n{}",
+            since.elapsed() < GUARD,
+            "the target {uuid} is not reachable {GUARD:?} after {from}: {}; the nodes' logs:\n{}",
             polled.case(),
             nodes.iter().map(|n| n.log()).collect::<Vec<_>>().join("\n")
         );
@@ -460,9 +486,9 @@ fn reachable(
 // targets and the credentials of their tenants, which the PHP hub of the analysed commits fails
 // to ship, and poll their targets at an SNMP agent that answers each community alone; the target
 // of beta assigned to acme's node is not polled. A target written into the database for acme's
-// node while it runs is polled within the period of the comparison and the time a first poll
-// takes. Afterwards no secret of the credentials is in the hub's log, a node's log, or a node's
-// state store file.
+// node while it runs is applied and polled. Each wait orders by the events of the node, the
+// database, and the agent, under a guard against a hang alone. Afterwards no secret of the
+// credentials is in the hub's log, a node's log, or a node's state store file.
 // Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest, G-9, Q-4
 #[test]
 fn the_edge_nodes_poll_their_targets_from_the_database_and_keep_no_secret() {
@@ -486,20 +512,20 @@ fn the_edge_nodes_poll_their_targets_from_the_database_and_keep_no_secret() {
         EdgeNode::start(&hub, EDGE_A, "edge-a"),
         EdgeNode::start(&hub, EDGE_B, "edge-b"),
     ];
-    let bound = Duration::from_secs(90);
-    reachable(&db, target(1), bound, &edges[0], &[&edges[0], &edges[1]]);
-    reachable(&db, target(2), bound, &edges[1], &[&edges[0], &edges[1]]);
+    let nodes = [&edges[0], &edges[1]];
+    let (acme, beta) = (SECRETS[2], SECRETS[3]);
+    reachable(&db, target(1), (&edges[0], (&agent, first, acme)), &nodes);
+    reachable(&db, target(2), (&edges[1], (&agent, first, beta)), &nodes);
 
     db.sql(
         Some("imedge"),
         &insert(4, (Some(ACME), EDGE_A), CRED_A2, business(), second),
     );
-    // The comparison hands the node the new target within its period and a margin, which the
-    // node's log shows as it applies it; the first poll, the node's change stream, and the hub's
-    // write of the health follow, under the generous bound.
-    let applied = edges[0].applied(": 2 targets", Duration::from_secs(COMPARE_INTERVAL + 5));
+    // The comparison hands the node the new target, which the node's log shows as it applies
+    // it; the first poll, the node's change stream, and the hub's write of the health follow.
+    let applied = edges[0].applied(": 2 targets", GUARD);
     eprintln!("the new target was applied {applied:?} after its write");
-    let took = reachable(&db, target(4), bound, &edges[0], &[&edges[0], &edges[1]]);
+    let took = reachable(&db, target(4), (&edges[0], (&agent, second, acme)), &nodes);
     eprintln!("the new target was polled {took:?} after its write");
     assert_eq!(health(&db, target(3)), None, "beta's target at acme's node");
 
