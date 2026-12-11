@@ -388,8 +388,8 @@ fn serving(rpc: CompatRpc, name: &str, test: impl FnOnce(&PathBuf)) {
 
 // Ticket 12, criterion 1: every case of the namespace `snmp` passes, the fixed defects of the
 // PHP node by their deviations. The case "a table past the bound of an answer" is a deviation of
-// the edge node whose answer of the PHP node no recording holds; its reason says so (Q-5, ticket
-// 07 of revision-2026-12-10).
+// the edge node whose answer of the PHP node no recording holds; its reason says so and cites the
+// PHP code the answer is written from (Q-5, ticket 07 of revision-2026-12-10).
 // Verifies: API-icinga-via-compat-adapter, API-mixed-operation-compatible, Q-5
 #[test]
 fn every_snmp_case_passes_as_the_compatibility_contract_records() {
@@ -402,12 +402,19 @@ fn every_snmp_case_passes_as_the_compatibility_contract_records() {
         .find(|c| c.name == "a table past the bound of an answer")
         .and_then(|c| c.deviation.as_ref())
         .expect("the deviation of the edge node past the bound of an answer");
-    assert!(
-        past_the_bound.why.contains("written by hand")
-            && past_the_bound.why.contains("not recorded"),
-        "{}",
-        past_the_bound.why
-    );
+    for cited in [
+        "not recorded",
+        "im-edge/snmp-feature@e264775",
+        "SnmpScenarioPoller::runScenarioByName",
+        "im-edge/snmp-engine@458b4e0",
+        "SnmpPoller::getTables",
+    ] {
+        assert!(
+            past_the_bound.why.contains(cited),
+            "{cited}: {}",
+            past_the_bound.why
+        );
+    }
     let methods: std::collections::BTreeSet<&str> =
         suite.cases.iter().map(|c| c.method.as_str()).collect();
     assert_eq!(methods.len(), 12, "{methods:?}");
