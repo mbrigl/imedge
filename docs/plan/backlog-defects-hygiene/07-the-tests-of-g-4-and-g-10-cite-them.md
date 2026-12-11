@@ -24,12 +24,18 @@ heading names what it holds, and the specification does not change:
 
 ## Acceptance criteria
 
-- [ ] Given the traceability check, when it runs, then it lists the unit test above and the trap
-      tests of the hub under G-4 and G-10 respectively, and passes.
+- [ ] Given `crates/imedge-app/src/compare.rs`, when the line `Verifies:` above
+      `a_row_the_import_left_out_is_a_known_difference_and_a_file_it_placed_is_not` is read,
+      then it names G-4.
+- [ ] Given `crates/imedge-hub/tests/traps.rs`, when the line `Verifies:` above each test that
+      decides the forwarding to the Icinga API or the read over REST is read, then it names G-10;
+      the hand-off lists those tests, and the review reads each against G-10.
+- [ ] Given the traceability check, when it runs, then it passes.
 - [ ] Given a report with a row the import left out, when it is written as Markdown, then its
       section is headed "Rows the import leaves out", and the unit test asserts that heading.
-- [ ] Given the manual's chapter on parallel operation, when it lists the report's sections, then
-      it names that section by its new heading.
+- [ ] Given the manual's chapter on parallel operation and the README's section on the
+      comparison, when they name the report's sections, then they name that section by its new
+      heading, and neither calls it *Known differences*.
 - [ ] Given `docs/SPECIFICATION.md`, when the ticket lands, then it is unchanged.
 
 ## Read first
@@ -37,12 +43,14 @@ heading names what it holds, and the specification does not change:
 - Touches: `crates/imedge-app/src/compare.rs` (the unit test above, `Report::to_markdown`),
   `crates/imedge-hub/tests/compare.rs` (the comments above the markers at lines 158 and 263),
   `crates/imedge-hub/tests/traps.rs` (the markers from line 529),
-  `docs/manual/06-parallel-operation.md` (the list of the report's sections).
+  `docs/manual/06-parallel-operation.md` (the list of the report's sections), `README.md` (the
+  sentence "listed apart, as *Known differences*" near line 607).
 - [NUC-decisions-cite-tests](../../adr/NUC-decisions-cite-tests.md),
   [DAT-central-store-own-schema](../../adr/DAT-central-store-own-schema.md),
   [API-hub-link-drops-deleted-nodes](../../adr/API-hub-link-drops-deleted-nodes.md).
 - `docs/SPECIFICATION.md` G-4 and G-10; `docs/GLOSSARY.md` *Known difference*.
-- The seam: the traceability check and the existing unit test of the report.
+- The seam: the lines `Verifies:` as read, the traceability check, and the existing unit test of
+  the report.
 
 ## Blocked by
 
@@ -52,7 +60,8 @@ heading names what it holds, and the specification does not change:
 
 unattended:
 
-- The traceability check and the unit test decide the criteria.
+- Reading the markers, the traceability check, and the unit test decide the criteria; the
+  review reads criterion 2 test by test.
 - The scope is markers, a comment, one heading, and the manual's line; a wrong result costs one
   revert.
 - It touches no specification and nothing that

@@ -55,5 +55,6 @@ unattended:
   under the cap of clause 6.
 - A wrong result shows as a red hooks pin self-test, or a mutant that still passes; the revert
   undoes it.
-- Stop: when a case needs a step the self-test does not know, the session records a template
-  finding in the backlog and hands off.
+- Stop: when a case needs a step the self-test does not know, the session records a finding in
+  the backlog and hands off. The project's `scripts/test-check-hooks.sh` already differs from the
+  template's, so the finding names whether the step is missing from the template's lines.

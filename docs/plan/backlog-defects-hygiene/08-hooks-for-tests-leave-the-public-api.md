@@ -33,24 +33,28 @@ that gains the feature declares it as `crates/imedge-adapter-pki` does.
 
 - [ ] Given the tree, when `scripts/sensor-test-hooks.sh` runs, then it lists `Binding::shares`
       and `record_metric_file` and no other function.
-- [ ] Given a build of each composition crate without the feature `testing`, when it compiles,
-      then none of the nine hooks is in its API, and the build check's step "Composition crates
-      apart" passes.
+- [ ] Given the build of each role without the feature `testing`, when the build check's steps
+      "Build", "Composition crates apart", and "Tests of each role" run, then they pass: the roles
+      still build without the hooks.
 - [ ] Given the tests that called the hooks, when they run, then they pass unchanged in what they
-      assert.
+      assert; `cargo test -p imedge-adapter-php-hub` among them, whose unit tests in `src/stream.rs`
+      call `ChangeStream::identifying`.
 
 ## Read first
 
 - Touches: the source files named above; `Cargo.toml` of `imedge-adapter-icinga`,
   `imedge-adapter-rrd`, `imedge-adapter-snmp`, `imedge-adapter-sqlite`, `imedge-app`,
-  `imedge-domain`, `imedge-node`, and `imedge-hub`; the tests that call the hooks:
+  `imedge-domain`, `imedge-node`, `imedge-hub`, and `imedge-adapter-php-hub` (its
+  dev-dependency on `imedge-app` with `testing`); the tests that call the hooks:
   `crates/imedge-adapter-icinga/tests/stream.rs`, `crates/imedge-adapter-icinga/tests/spool.rs`,
   `crates/imedge-adapter-rrd/tests/store.rs`, `crates/imedge-adapter-snmp/tests/agent.rs`,
   `crates/imedge-adapter-sqlite/tests/credentials.rs`, `crates/imedge-hub/tests/credentials.rs`,
   `crates/imedge-domain/tests/profiles.rs`, `crates/imedge-domain/tests/definitions.rs`, and the
   tests of `crates/imedge-node/tests/` that call `identifying` (`golden_stream.rs`,
   `compat_over_links.rs`, `shadow_streams.rs`, `rrd_files.rs`, `switched_rows.rs`,
-  `follow_and_accept.rs`).
+  `follow_and_accept.rs`), the unit tests of `crates/imedge-adapter-php-hub/src/stream.rs` (from
+  line 335), and the unit tests of `crates/imedge-app/src/calls.rs`, which need only the hook's
+  `cfg(any(test, feature = "testing"))`.
 - [ARC-hexagonal-ports-adapters](../../adr/ARC-hexagonal-ports-adapters.md),
   [ARC-roles-by-composition](../../adr/ARC-roles-by-composition.md),
   [SEC-hub-credential-key-in-file](../../adr/SEC-hub-credential-key-in-file.md) (the credential
@@ -58,8 +62,9 @@ that gains the feature declares it as `crates/imedge-adapter-pki` does.
 - `docs/CONVENTIONS.md`: *A hook for tests stays out of the public API*.
 - The golden path: `TestCa` behind the feature `testing` of `crates/imedge-adapter-pki`.
 - The seam: the test hooks sensor and the crates' own tests.
-- Order: after ticket 01, both touch `crates/imedge-node/tests/`; after ticket 02, both touch
-  `crates/imedge-hub/`; after ticket 06, the notices of `crates/imedge-adapter-rrd/tests/store.rs`.
+- Order: after ticket 01, both change the tests of `imedge-node`; after ticket 02, both change
+  the tests of `imedge-hub`; after ticket 06, the notices of
+  `crates/imedge-adapter-rrd/tests/store.rs`.
 
 ## Blocked by
 

@@ -23,13 +23,17 @@ its link to this ticket.
       a service user, then the key, and the directory it made, belong to the service user.
 - [ ] Given a signed certificate and the hub's CA, when `certificate --hub-link` and `trust
       --hub-link` run for a service user, then the files they write belong to the service user.
-- [ ] Given a directory of the key that the service user cannot write to, when one of the three
-      commands runs for it, then it refuses before it writes, naming the directory, as the
-      enrollment does.
+- [ ] Given the directory a command writes to that the service user cannot write to, when that
+      command runs for it, then it refuses before it writes, naming the directory, as the
+      enrollment does: for `csr --hub-link` the directory of `[hub-link] key`, for `certificate
+      --hub-link` that of `[hub-link] certificate`, for `trust --hub-link` that of `[hub-link]
+      ca`. Each of the three has a case.
 - [ ] Given a run as a user that is not root, when the three commands run, then they write as
       today, and the tests of `crates/imedge-node/tests/hub_link_certificates.rs` pass unchanged.
-- [ ] Given the manual, when the ticket lands, then no page links to this ticket, and the
-      documentation check passes.
+- [ ] Given the manual, when the ticket lands, then no page links to this ticket, the table
+      *Files and permissions* names `imedge csr --hub-link` among the writers of `hub-node.key`
+      and, where the table lists the hub link's certificate and CA, `certificate --hub-link` and
+      `trust --hub-link` among their writers, and the documentation check passes.
 
 ## Read first
 
@@ -39,8 +43,8 @@ its link to this ticket.
   `crates/imedge-node/src/service_user.rs` (`hand_over`, `ServiceUser::may`),
   `crates/imedge-node/src/enrollment.rs` (the walk the commands share),
   `crates/imedge-node/tests/hub_link_certificates.rs`, `docs/manual/07-reference.md` (the rows
-  `csr`, `certificate`, `trust`), `docs/manual/04-constellation-c.md` (the by-hand way and its
-  link to this ticket).
+  `csr`, `certificate`, `trust`, and the table *Files and permissions* from line 165),
+  `docs/manual/04-constellation-c.md` (the by-hand way and its link to this ticket).
 - [SEC-enrollment-on-hub-link-port](../../adr/SEC-enrollment-on-hub-link-port.md),
   [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md),
   [API-node-renews-over-hub-link](../../adr/API-node-renews-over-hub-link.md).
