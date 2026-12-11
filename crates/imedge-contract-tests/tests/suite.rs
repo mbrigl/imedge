@@ -655,7 +655,16 @@ fn a_recording_that_skips_a_case_leaves_its_response_as_written() {
         "a table past the bound of an answer",
     );
     assert!(copy.cases[at].deviation.is_none());
-    copy.cases.truncate(at + 1);
+    // The cases of the method after the bound stay, so that a skip that dropped the case's slot
+    // would write the next case's answer over it; they get answers out of order, in their own
+    // slots, which the test does not read.
+    let last = copy
+        .cases
+        .iter()
+        .rposition(|c| c.method == "snmp.scenario")
+        .unwrap();
+    assert!(last > at, "a case of snmp.scenario follows the bound");
+    copy.cases.truncate(last + 1);
     let socket = replaying_node(Vec::new());
     let outcomes = run::record_with(
         &socket,
