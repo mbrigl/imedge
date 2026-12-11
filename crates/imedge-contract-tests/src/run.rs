@@ -1,7 +1,7 @@
 //! Runs the cases against a socket in their order, and records the answers of a node into the
 //! case files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::thread;
@@ -30,6 +30,17 @@ pub enum Against {
     Php,
 }
 
+/// What a run does with a case that names a fixture variable the run does not set: one that
+/// neither the fixture sets nor a case of the suite captures from an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unset {
+    /// The case fails on the variable, as in the runs of the tests, which set every one.
+    Fail,
+    /// The case is skipped and names the variables, as in a hand run of a script whose fixture
+    /// holds no target for some cases, so that the run reports what it did not decide.
+    Skip,
+}
+
 /// The result of one case.
 #[derive(Debug)]
 pub struct Outcomes {
@@ -41,6 +52,105 @@ pub struct Outcomes {
     /// The PHP node answered as the case's deviation records: the case passed on the PHP
     /// node's answer, not on the correct one.
     pub deviates: bool,
+    /// The fixture variables the case names and the run does not set, where the run skipped
+    /// the case for them; empty where the case ran.
+    pub skipped: Vec<String>,
+}
+
+/// The fixture variables a case names that `vars` does not set: each variable of the case that
+/// `vars` leaves without a value and no case of the suite captures. A variable a case captures
+/// is no fixture variable: a case that names it fails where the capture failed.
+pub fn unset_variables(suite: &Suite, case: &Case, vars: &BTreeMap<String, Value>) -> Vec<String> {
+    let captured: BTreeSet<&str> = suite
+        .cases
+        .iter()
+        .flat_map(|c| c.capture.iter().map(|(name, _)| name.as_str()))
+        .collect();
+    case.variables()
+        .into_iter()
+        .filter(|name| !vars.contains_key(name) && !captured.contains(name.as_str()))
+        .collect()
+}
+
+/// The skipped outcome of a case, if `unset` skips and the case names unset fixture variables.
+fn skip(
+    suite: &Suite,
+    case: &Case,
+    vars: &BTreeMap<String, Value>,
+    unset: Unset,
+) -> Option<Outcomes> {
+    let names = match unset {
+        Unset::Fail => return None,
+        Unset::Skip => unset_variables(suite, case, vars),
+    };
+    (!names.is_empty()).then(|| Outcomes {
+        case: label(case),
+        answer: None,
+        failures: Vec::new(),
+        deviates: false,
+        skipped: names,
+    })
+}
+
+fn label(case: &Case) -> String {
+    format!("{}: {}", case.method, case.name)
+}
+
+/// The report of a run: a line for each case, each failure, and each variable a skipped case
+/// names, and a summary.
+#[derive(Debug)]
+pub struct Report {
+    pub lines: Vec<String>,
+    pub summary: String,
+    failed: usize,
+}
+
+impl Report {
+    /// Whether a case failed; a skipped case fails no run.
+    pub fn failed(&self) -> bool {
+        self.failed > 0
+    }
+}
+
+/// The report of the outcomes of a run: `ok`, `FAIL`, `deviates`, or `skip`, and the case, each
+/// on a line of its own, and under a failed case its failures and the answer, under a skipped
+/// one the variables the run does not set.
+pub fn report(outcomes: &[Outcomes]) -> Report {
+    let (mut lines, mut failed, mut deviating, mut skipped) = (Vec::new(), 0, 0, 0);
+    for outcome in outcomes {
+        if !outcome.skipped.is_empty() {
+            skipped += 1;
+            lines.push(format!("skip  {}", outcome.case));
+            for name in &outcome.skipped {
+                lines.push(format!(
+                    "        the variable '{name}' is not set in this run"
+                ));
+            }
+        } else if outcome.deviates {
+            deviating += 1;
+            lines.push(format!("deviates {}", outcome.case));
+        } else if outcome.failures.is_empty() {
+            lines.push(format!("ok    {}", outcome.case));
+        } else {
+            failed += 1;
+            lines.push(format!("FAIL  {}", outcome.case));
+            for failure in &outcome.failures {
+                lines.push(format!("        {failure}"));
+            }
+            if let Some(answer) = &outcome.answer {
+                lines.push(format!("        answer: {answer}"));
+            }
+        }
+    }
+    let summary = format!(
+        "{} cases, {failed} failed, {deviating} deviate as recorded, {skipped} skipped",
+        outcomes.len()
+    );
+    Report {
+        lines,
+        summary,
+        failed,
+    }
 }
 
 fn without_id(mut answer: Value) -> Value {
@@ -162,7 +272,8 @@ pub fn run(socket: &Path, suite: &Suite, fixture: &BTreeMap<String, Value>) -> V
 }
 
 /// Runs every case of the suite as `run` does, with `now` as the time of the start, and a case
-/// with a deviation checked as `against` says.
+/// with a deviation checked as `against` says. A case that names a fixture variable the run does
+/// not set fails.
 pub fn run_at(
     socket: &Path,
     suite: &Suite,
@@ -170,12 +281,28 @@ pub fn run_at(
     now: u64,
     against: Against,
 ) -> Vec<Outcomes> {
+    run_with(socket, suite, fixture, now, against, Unset::Fail)
+}
+
+/// Runs every case of the suite as `run_at` does, and a case that names a fixture variable the
+/// run does not set as `unset` says.
+pub fn run_with(
+    socket: &Path,
+    suite: &Suite,
+    fixture: &BTreeMap<String, Value>,
+    now: u64,
+    against: Against,
+    unset: Unset,
+) -> Vec<Outcomes> {
     let mut vars = start_vars(fixture, now);
     suite
         .cases
         .iter()
         .map(|case| {
-            let label = format!("{}: {}", case.method, case.name);
+            if let Some(skipped) = skip(suite, case, &vars, unset) {
+                return skipped;
+            }
+            let label = label(case);
             match ask(socket, case, &vars) {
                 Ok(answer) => {
                     let mut failures = capture(case, &answer, &mut vars);
@@ -187,6 +314,7 @@ pub fn run_at(
                         answer: Some(answer),
                         failures,
                         deviates,
+                        skipped: Vec::new(),
                     }
                 }
                 Err(why) => Outcomes {
@@ -194,6 +322,7 @@ pub fn run_at(
                     answer: None,
                     failures: vec![why],
                     deviates: false,
+                    skipped: Vec::new(),
                 },
             }
         })
@@ -224,10 +353,30 @@ pub fn record_at(
     fixture: &BTreeMap<String, Value>,
     now: u64,
 ) -> Result<Vec<Outcomes>, String> {
+    record_with(socket, suite, fixture, now, Unset::Fail)
+}
+
+/// Records as `record_at` does, and a case that names a fixture variable the run does not set as
+/// `unset` says: a skipped case keeps its recorded response.
+///
+/// # Errors
+/// When a request fails or a case file cannot be written.
+pub fn record_with(
+    socket: &Path,
+    suite: &Suite,
+    fixture: &BTreeMap<String, Value>,
+    now: u64,
+    unset: Unset,
+) -> Result<Vec<Outcomes>, String> {
     let mut vars = start_vars(fixture, now);
     let mut answers: BTreeMap<String, Vec<Option<Value>>> = BTreeMap::new();
     let mut outcomes = Vec::new();
     for case in &suite.cases {
+        if let Some(skipped) = skip(suite, case, &vars, unset) {
+            answers.entry(case.method.clone()).or_default().push(None);
+            outcomes.push(skipped);
+            continue;
+        }
         let answer = ask(socket, case, &vars).map_err(|e| format!("{}: {e}", case.name))?;
         let failures = capture(case, &answer, &mut vars);
         let rules = case.rules(&vars)?;
@@ -250,10 +399,11 @@ pub fn record_at(
             .or_default()
             .push(recorded);
         outcomes.push(Outcomes {
-            case: format!("{}: {}", case.method, case.name),
+            case: label(case),
             answer: Some(answer),
             failures,
             deviates: false,
+            skipped: Vec::new(),
         });
     }
     for (method, recorded) in answers {

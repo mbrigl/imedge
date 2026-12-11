@@ -7,6 +7,11 @@
 //! `deviates` where it gets it. With `--targeted` only the cases whose request names a target
 //! run, for a socket that passes them on to the node under test, such as a hub's. `record`
 //! writes the answers into the case files instead.
+//!
+//! A case that names a fixture variable the run does not set, one that no `--var` gives and no
+//! case captures, is skipped: the run reports it as `skip`, with the variable on the line below,
+//! and counts it in the summary. A skipped case fails no run, so the exit status stays 0 where
+//! no case failed; a run that sets every variable skips none.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
@@ -63,35 +68,25 @@ fn main_result() -> Result<ExitCode, String> {
         suite = suite.targeted();
     }
     let outcomes = match mode.as_str() {
-        "run" => run::run_at(&socket, &suite, &vars, run::now(), against),
-        "record" => run::record(&socket, &suite, &vars)?,
+        "run" => run::run_with(
+            &socket,
+            &suite,
+            &vars,
+            run::now(),
+            against,
+            run::Unset::Skip,
+        ),
+        "record" => run::record_with(&socket, &suite, &vars, run::now(), run::Unset::Skip)?,
         _ => return Err(USAGE.to_owned()),
     };
-    let (mut failed, mut deviating) = (0, 0);
-    for outcome in &outcomes {
-        if outcome.deviates {
-            deviating += 1;
-            println!("deviates {}", outcome.case);
-        } else if outcome.failures.is_empty() {
-            println!("ok    {}", outcome.case);
-        } else {
-            failed += 1;
-            println!("FAIL  {}", outcome.case);
-            for failure in &outcome.failures {
-                println!("        {failure}");
-            }
-            if let Some(answer) = &outcome.answer {
-                println!("        answer: {answer}");
-            }
-        }
+    let report = run::report(&outcomes);
+    for line in &report.lines {
+        println!("{line}");
     }
-    println!(
-        "{} cases, {failed} failed, {deviating} deviate as recorded",
-        outcomes.len()
-    );
-    Ok(if failed == 0 {
-        ExitCode::SUCCESS
-    } else {
+    println!("{}", report.summary);
+    Ok(if report.failed() {
         ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     })
 }

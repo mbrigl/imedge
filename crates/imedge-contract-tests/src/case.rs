@@ -7,7 +7,7 @@
 //! `${name}` inside a longer string or an object key for its text. A variable comes from the
 //! fixture (`--var name=value`) or from an earlier answer (`capture`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -92,6 +92,29 @@ impl Case {
     /// On a variable without a value, or a pointer or kind the matcher does not know.
     pub fn rules(&self, vars: &BTreeMap<String, Value>) -> Result<Vec<Rule>, String> {
         rules_of(&self.vary, vars)
+    }
+
+    /// The names of the variables the case names: in its request and its response, in what it
+    /// waits for and compares by kind, and in its deviation.
+    pub fn variables(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        names_in_value(&self.request, &mut names);
+        names_in_value(&self.response, &mut names);
+        for (pointer, kind) in &self.vary {
+            names_in(pointer, &mut names);
+            names_in(kind, &mut names);
+        }
+        for (pointer, _) in &self.until {
+            names_in(pointer, &mut names);
+        }
+        if let Some(deviation) = &self.deviation {
+            names_in_value(&deviation.php, &mut names);
+            for (pointer, kind) in &deviation.vary {
+                names_in(pointer, &mut names);
+                names_in(kind, &mut names);
+            }
+        }
+        names
     }
 }
 
@@ -351,6 +374,33 @@ fn text_of(value: &Value) -> String {
     }
 }
 
+/// Adds the name of each `${name}` in a text, as `interpolate` finds them.
+fn names_in(text: &str, names: &mut BTreeSet<String>) {
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        let Some(len) = rest[start + 2..].find('}') else {
+            break;
+        };
+        names.insert(rest[start + 2..start + 2 + len].to_owned());
+        rest = &rest[start + 3 + len..];
+    }
+}
+
+/// Adds the names of the variables in the strings and keys of a value.
+fn names_in_value(value: &Value, names: &mut BTreeSet<String>) {
+    match value {
+        Value::String(text) => names_in(text, names),
+        Value::Array(list) => list.iter().for_each(|v| names_in_value(v, names)),
+        Value::Object(map) => {
+            for (key, v) in map {
+                names_in(key, names);
+                names_in_value(v, names);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Replaces each `${name}` in a text by the text of the variable.
 ///
 /// # Errors
@@ -438,6 +488,28 @@ mod tests {
                    "6f1e0b3c-2d6a-4f0e-9a51-7c1d1b0e5a10": 1})
         );
         assert!(substitute(&json!("${none}"), &vars()).is_err());
+    }
+
+    #[test]
+    fn names_the_variables_of_a_case() {
+        let case = case_of(
+            "snmp.scenario",
+            &json!({"name": "n", "outcome": "success",
+                    "request": {"method": "snmp.scenario", "target": "${node}",
+                                "params": {"${key}": "at ${address} of ${device}"}},
+                    "response": {"result": "${answer}"},
+                    "vary": {"/result/${place}": "${kind}"},
+                    "until": {"/result/${ready}": true},
+                    "deviation": {"why": "w", "php": {"result": "${php}"}}}),
+        )
+        .unwrap();
+        let names: Vec<_> = case.variables().into_iter().collect();
+        assert_eq!(
+            names,
+            [
+                "address", "answer", "device", "key", "kind", "node", "php", "place", "ready"
+            ]
+        );
     }
 
     #[test]
