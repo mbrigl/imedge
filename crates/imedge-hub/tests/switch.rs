@@ -750,6 +750,9 @@ fn a_php_hub_that_runs_again_before_the_swap_stops_the_switch_in_sqlite_mode() {
         std::io::Write::write_all(&mut file, b"imedge\n").unwrap();
     }
     switch.name_php();
+    // The shadow import names --no-php-store though the fixture's PHP hub has its own store,
+    // PHP_STORE: its database holds no RRD file, so --php-store would leave nothing out, and the
+    // test asks only that the refused switch leaves the shadow store as the import wrote it.
     let (ok, said) = switch.hub.command(&[
         "import",
         &switch.php.display().to_string(),

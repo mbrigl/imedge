@@ -1821,11 +1821,13 @@ golden path and the test pattern an agent copies from are named here.
   JSON pointer and a kind (`src/matcher.rs`), and variables stand for what belongs to the node under
   test. Stream positions bound the entries an answer may hold, and an error message is pinned up to
   what changes by nature. Where the node sends upstream content, such as the scenario definitions,
-  the case holds a structure written by hand instead of a recording. Where the PHP node answers
-  with an upstream defect, the case holds the correct answer and a `deviation` with why, the
-  PHP node's response, and its own `vary`; a recording keeps both. A run against the PHP node
-  (`--php`) checks such a case against the PHP node's response, outcome, and rules, and reports
-  it as deviating. The PHP node's positive
+  the case holds a structure written by hand instead of a recording. Where the maintainer chose a
+  deviation (Q-5), because the PHP node answers with an upstream defect or because its answer
+  would end a peer link, the case holds the correct answer and a `deviation` with why, the PHP
+  node's response, and its own `vary`; a recording keeps both. Where no recording can hold the PHP
+  node's response, the why says so and cites the PHP code it is written from. A run against the
+  PHP node (`--php`) checks such a case against the PHP node's response, outcome, and rules, and
+  reports it as deviating. The PHP node's positive
   error codes are no such defect while PHP code reads the answers; a test pins them. The case of
   `snmp.scenario` past the bound of an answer needs the variable `largeDeviceAddress`, a target
   whose interface table takes the answer past 16 MiB. The compat adapter's tests give it; the
@@ -2092,12 +2094,14 @@ hub's own methods, `inventory.*`, `metricStore.*`, `metrics.*`, `node.*`, and `r
 hub as the node and its own metric store of `[icinga]` as the store. `tests/local_socket.rs` of
 `imedge-hub` runs both but the walks, the scenarios, and the discovery, which need the device of
 the suite's fixture and the responders at port 161; `crates/imedge-contract-tests/rust-hub.py`
-runs the whole suite, and its run of 2026-12-05 gave the outcomes below. The two cases of
-`peer-link*` do not run: they record a peer link of the PHP mesh, which the hub does not have, and
-are deviations by the ticket. The methods themselves, `cases/methods.json`, are those the hub
-answers, and `node.getAvailableMethods` names them.
+runs the whole suite, and its run of 2026-12-05 gave the outcomes below. The case of
+`snmp.scenario` past the bound of an answer came after that run; the script expects it as its one
+skip of the edge node (`EDGE_SKIPS`), since the bench holds no device with such a table. The two
+cases of `peer-link*` do not run: they record a peer link of the PHP mesh, which the hub does not
+have, and are deviations by the ticket. The methods themselves, `cases/methods.json`, are those
+the hub answers, and `node.getAvailableMethods` names them.
 
-**For the edge node, through the hub link: every case passes.**
+**For the edge node, through the hub link, in the run of 2026-12-05: every case passes.**
 
 - `node.getIdentifier`: the node as target; an unknown target.
 - `metrics.getStores`: the node as target; an unknown target.
