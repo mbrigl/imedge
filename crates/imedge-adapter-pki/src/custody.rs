@@ -884,7 +884,11 @@ mod tests {
             let refused = ca.own_certificate(HUB, now).unwrap_err().to_string();
             assert!(refused.contains(&key.display().to_string()), "{refused}");
             assert!(refused.contains(&format!("mode {open:04o}")), "{refused}");
-            assert_eq!(std::fs::read(&key).unwrap(), kept, "the hub replaced the key");
+            assert_eq!(
+                std::fs::read(&key).unwrap(),
+                kept,
+                "the hub replaced the key"
+            );
             assert_eq!(mode(&key), open);
         }
         let _ = std::fs::remove_dir_all(&state);
