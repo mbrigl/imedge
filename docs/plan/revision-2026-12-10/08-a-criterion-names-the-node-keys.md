@@ -63,3 +63,67 @@ superseding ADR comes first and the specification waits for it.
 ## Mode
 
 with the human: the specification is the maintainer's, and only the maintainer changes it.
+
+## Where it stands (2026-12-11)
+
+The session stopped before it changed `docs/SPECIFICATION.md`. The code contradicts the draft Q-7
+at the hub's REST key, and the fix needs more than markers.
+
+**The ADRs read against the draft.** None of the four contradicts it.
+
+- [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md) decides no key file
+  or mode; [SEC-mtls-node-identity-roles §7](../../adr/SEC-mtls-node-identity-roles.md) makes new
+  keys ECDSA P-256. It agrees with the draft.
+- [SEC-hub-ca-one-online-key §3](../../adr/SEC-hub-ca-one-online-key.md) gives `keys/` the mode
+  0700 and `keys/ca.key` the mode 0600, and the hub refuses more;
+  [SEC-hub-ca-one-online-key §9](../../adr/SEC-hub-ca-one-online-key.md) names the files;
+  [SEC-hub-ca-one-online-key §22](../../adr/SEC-hub-ca-one-online-key.md) gives `keys/node.key`
+  the same modes. The draft holds, and the ADR is stricter: it also refuses an
+  open directory and a foreign owner.
+- [SEC-rest-over-tls-in-hub §2](../../adr/SEC-rest-over-tls-in-hub.md) decides the files of the
+  REST certificate and key, and no clause of it decides a mode of the key. No accepted ADR lets
+  a group read the REST
+  key; only `docs/manual/07-reference.md` documents "root with group `imedge-hub` 0640".
+- [SEC-hub-credential-key-in-file §3](../../adr/SEC-hub-credential-key-in-file.md) gives
+  `keys/credential.key` the mode 0600, and the hub refuses more;
+  [SEC-hub-credential-key-in-file §10](../../adr/SEC-hub-credential-key-in-file.md) names the
+  file. The
+  credential key is neither the CA key nor a node key, so the first clause of the draft does not
+  name it. Its refusal still meets the second clause, and Q-4 covers what it protects.
+
+**The refusals in the code.**
+
+| Key | Who refuses | Refused on | Names the file | Test |
+| --- | --- | --- | --- | --- |
+| peer link key | edge node, `node_alone` of `crates/imedge-node/src/certificates.rs` | mode & 0o077 | yes | `peer_links.rs` (0644) |
+| hub link key | edge node, same | mode & 0o077 | yes | `rust_hub_link.rs` (0640) |
+| key of a renewal | edge node, `node_alone` in `renewal.rs` | mode & 0o077 | yes | — |
+| `keys/ca.key`, `keys/node.key`, `keys/` | hub, `guarded` of `crates/imedge-adapter-pki/src/custody.rs` | mode & 0o077, or another owner | yes | `custody.rs` (0644, dir 0750) |
+| `keys/credential.key` | hub, `guarded` of `crates/imedge-adapter-sqlite/src/seal.rs` | mode & 0o077, or another owner | yes | `imedge-adapter-sqlite/tests/credentials.rs` (0644, 0640, 0604) |
+| REST key | hub, `key_refusal` of `crates/imedge-hub/src/composition.rs` | mode & 0o037; group read where the file's owner is neither root nor the hub's user | yes | `composition.rs`, `imedge-hub/tests/rest.rs` |
+
+**The contradiction.** The draft lets a group read a key only "where an accepted ADR lets a group
+that root owns read a key". Two things in the code do not fit it:
+
+1. No accepted ADR lets the group read the REST key. Read literally, the draft has the hub refuse
+   a REST key of mode 0640, which `key_refusal` accepts.
+2. `key_refusal` also accepts mode 0640 where the hub's user owns the file, not root alone.
+   `the_hub_refuses_a_rest_key_open_to_others_and_names_its_files` of
+   `crates/imedge-hub/tests/rest.rs` starts the hub on such a key and asserts it serves HTTPS.
+   A group has no owner, either: the code checks the owner of the file, not of its group.
+
+Whether the REST key is a node key at all is open too. The glossary defines no node key, and the
+REST certificate is not a node certificate, though the hub's CA may issue it.
+
+**The choices for the maintainer.**
+
+- A `proposed` ADR beside SEC-rest-over-tls-in-hub decides the modes of the REST key: mode 0600,
+  or 0640 where root owns the file. The code then narrows `key_refusal` to root, and the test of
+  `rest.rs` changes with it. Q-7 lands as drafted.
+- The same ADR keeps the code: mode 0640 where root or the hub's user owns the file. Q-7 then
+  says "where an accepted ADR lets the group read a key that root or the process's user owns".
+- Q-7 names the CA key and the node keys alone, and leaves the REST key to its ADR; the clause
+  of the exception drops.
+
+The `Verifies: Q-7` markers wait for the text, since `scripts/check-traceability.sh` fails on a
+criterion the specification does not hold.
