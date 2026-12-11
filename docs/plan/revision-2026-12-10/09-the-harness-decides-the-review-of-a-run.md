@@ -35,11 +35,15 @@ Options to put to the maintainer, by the `propose-adr` skill:
    credentials, tenant isolation, the contract, data migration) get their own review; the rest
    share the review of the branch.
 
+## The maintainer's choice
+
+Option 3, chosen on 2026-12-11: a `proposed` ADR supersedes OPS-claude-code-human-merges with a
+split. Tickets that clause 8 names get their own review; the rest share the review of the branch.
+
 ## Acceptance criteria
 
-- [ ] Given the options, when the maintainer has chosen, then either this file records option 1
-      and its reason, or a `proposed` ADR that supersedes OPS-claude-code-human-merges stands with
-      its index row, by the `propose-adr` skill.
+- [ ] Given the maintainer's choice, when the ticket lands, then a `proposed` ADR that supersedes
+      OPS-claude-code-human-merges stands with its index row, by the `propose-adr` skill.
 - [ ] Given a `proposed` ADR, when `scripts/check-docs.sh` and `scripts/sensor-plain-rules.sh
       --require` run, then both pass.
 - [ ] Given the maintainer's acceptance, when the ADR flips, then the old ADR flips to superseded

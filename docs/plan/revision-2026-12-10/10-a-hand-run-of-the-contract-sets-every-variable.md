@@ -20,6 +20,11 @@ The maintainer chooses one of:
 3. The case moves out of the shared suite into the compat adapter's tests, and the contract keeps
    the deviation as a note.
 
+## The maintainer's choice
+
+Option 2, chosen on 2026-12-11: the runner of the suite skips a case whose variable a run does not
+set, and names each skipped case on a line of its own.
+
 ## Acceptance criteria
 
 - [ ] Given the maintainer's choice, when the ticket starts, then the choice stands in this file.
@@ -33,7 +38,7 @@ The maintainer chooses one of:
 ## Read first
 
 - Touches: `crates/imedge-contract-tests/` (its runner, `rust-node.py`, `php-node.py`,
-  `rust-hub.py`, the case file), and `bench/` where option 1 adds a device.
+  `rust-hub.py`, the case file).
 - [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md); Q-5 of
   `docs/SPECIFICATION.md`; ticket 07 of this revision.
 - The paragraph on `imedge-contract-tests` of `docs/ARCHITECTURE.md`.
@@ -48,5 +53,5 @@ The maintainer chooses one of:
 with the human: the maintainer chooses between a new simulated device, a skip in the contract's
 runner, and moving the case; each changes what Q-5's run decides. After the choice, the rest may
 run unattended under the conditions of
-[`AGENTS.md` §4](../../../AGENTS.md#4-working-style), with the stop at a device that needs more
-than 1 GB of memory to serve.
+[`AGENTS.md` §4](../../../AGENTS.md#4-working-style), with the stop at a change to a case's answer
+or to a test of the suite beyond the skip.

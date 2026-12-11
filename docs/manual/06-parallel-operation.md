@@ -305,8 +305,7 @@ Until the acceptance each edge node keeps its peer link to the PHP hub, the tran
 every entry of its change stream above the PHP hub's position, past 72 hours. Accept within 7 days
 of the switch. A node keeps at most 500,000 entries of its stream, so a node that writes more than
 about 70,000 entries a day must be accepted within `500,000 / entries per day` days; its health
-report does not show that fill yet
-([backlog](../backlog/health-report-without-the-fill-of-the-state-store.md)).
+report does not show that fill yet.
 
 1. Reissue each certificate `imedge-hub certificates` lists without UUID and roles, then remove
    `php-ca/` from the state directory, so that the overview lists none; an edge node whose

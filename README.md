@@ -604,8 +604,7 @@ alone beside the PHP hub there, the PHP node's files untouched
   node from a read at which its positions agreed; a note names the node. A node still at
   different positions then is a difference, and so are its rows. At the same position both
   hubs hold the rows of the same entries, unless the PHP hub writes old entries anew, as it does
-  after a node's row is created again while its Redis keeps the node's stream
-  ([backlog](docs/backlog/php-hub-writes-its-redis-copy-of-a-stream-anew-after-a-reset.md)).
+  after a node's row is created again while its Redis keeps the node's stream.
 - Edge nodes linked to the PHP hub alone, such as those not yet enrolled at the Rust hub, show
   each row the PHP hub wrote for their targets since the copy as a difference. Until every edge
   node is linked to both hubs, name those that are with `--node <UUID>`, repeated, in
@@ -751,8 +750,7 @@ stream above the PHP hub's position, past 72 hours
 within 7 days of the switch. A node keeps at most 500,000 entries of its stream; a node that writes
 more than about 70,000 entries a day reaches that sooner and trims entries the PHP hub would need,
 so accept before `500,000 / entries per day` days have passed for it. Its health report does not
-show that fill yet ([backlog](docs/backlog/health-report-without-the-fill-of-the-state-store.md)); a
-node with many targets and frequent changes counts as such a node.
+show that fill yet; a node with many targets and frequent changes counts as such a node.
 
 **Accept**, once the Rust hub serves every node:
 

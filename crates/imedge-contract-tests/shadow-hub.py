@@ -43,8 +43,7 @@ script runs the comparison again every 20 s while a run still ends at different 
 at most `--settle` seconds, and at the same position a difference fails. The script records each
 run that ended at different positions in `report.json`. Before it starts, the script removes the
 rows of an earlier run from the PHP hub's database and the PHP hub's copy of the node's stream
-from its Redis, which the PHP hub would otherwise write into its database anew
-(`docs/backlog/php-hub-writes-its-redis-copy-of-a-stream-anew-after-a-reset.md`); a target
+from its Redis, which the PHP hub would otherwise write into its database anew; a target
 written into the PHP hub's database after the copy, as Icinga Web 2 writes one, in a lifecycle
 that neither monitors nor discovers it, is reported as configuration drift alone; each run keeps
 its report.
@@ -159,8 +158,7 @@ class Php:
         writes its database from that copy, from the position `datanode` stores. Kept, the copy
         holds an earlier run's entries, all above the position `0-0` of the new `datanode` row:
         the PHP hub writes them anew, the rows of polls the new node has not made yet, which the
-        Rust hub lacks until the node writes the same rows again
-        (`docs/backlog/php-hub-writes-its-redis-copy-of-a-stream-anew-after-a-reset.md`)."""
+        Rust hub lacks until the node writes the same rows again."""
         subprocess.run(["redis-cli", "-s", self.redis, "DEL", f"db-stream-{NODE}"],
                        check=True, capture_output=True)
         statements = ["SET FOREIGN_KEY_CHECKS = 0"]

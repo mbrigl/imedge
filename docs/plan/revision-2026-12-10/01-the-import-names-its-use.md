@@ -36,13 +36,18 @@ put to the maintainer:
 3. Nothing more: the guard of round 2 stands, and the README alone tells the operator to name
    `--php-store` in shadow operation.
 
+## The maintainer's choice
+
+Option 1, chosen on 2026-12-11: the import refuses a source that is neither an end of the MySQL
+mode nor named with `--php-store`, unless the operator says the source's PHP hub has no store of
+its own.
+
 ## Acceptance criteria
 
 - [ ] Given the maintainer's choice among the options, when the ticket starts, then the choice
       stands in this file before any code changes.
 - [ ] Given an import of shadow operation without the option the chosen form requires, when it
-      runs, then it refuses, names what is missing, and writes nothing (options 1 and 2; under
-      option 3 this criterion falls away).
+      runs, then it refuses, names what is missing, and writes nothing.
 - [ ] Given the switch in SQLite mode, when it imports, then its result is as before, the PHP
       hub's files kept as the hub's own.
 - [ ] Given the tests `the_import_of_shadow_operation_leaves_the_php_hubs_own_files_out` and
