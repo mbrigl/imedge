@@ -135,6 +135,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   hub is unreachable, and one peer link of an edge node holds at most 64 MiB in a frame it
   receives, 64 MiB of its own messages waiting to be sent, and 64 MiB of the messages it passes on
   for other peers.
+- **Q-7** — Confidentiality of keys: the private key of the hub's CA and every node key are
+  readable by the process that uses them alone; a node and a hub refuse to start on a key file
+  that its group or others may access, naming the file.
 
 ## Non-Goals
 
