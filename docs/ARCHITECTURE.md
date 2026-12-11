@@ -1825,10 +1825,15 @@ golden path and the test pattern an agent copies from are named here.
   error codes are no such defect while PHP code reads the answers; a test pins them. The case of
   `snmp.scenario` past the bound of an answer needs the variable `largeDeviceAddress`, a target
   whose interface table takes the answer past 16 MiB. The compat adapter's tests give it; the
-  fixtures of the scripts below hold no such agent, so their runs fail that one case.
+  fixtures of the scripts below hold no such agent.
   The program `imedge-contract`
   runs the suite (`run`) or records the answers of a node (`record`); with `--targeted` it sends
-  only the cases that name a target, to a socket that passes them on, such as a hub's.
+  only the cases that name a target, to a socket that passes them on, such as a hub's. It skips a
+  case that names a fixture variable the run does not set, one no `--var` gives and no case
+  captures, and names it as `skip` on a line of its own with the variable below. A skip fails no
+  run, so a hand run of the scripts below reports the case of the bound as not decided. The
+  suite's tests run without the skip, so a case there fails on a variable they leave unset, and a
+  test holds that their fixture sets every variable a case names.
   `rust-node.py --mesh` joins the Rust node to the PHP hub of `php-mesh.py` for that run.
   `rust-hub.py` runs the Rust hub in MySQL mode on a MariaDB of its own beside a Rust edge node
   on the hub link, runs the whole suite against the hub's socket, walks, scenarios, and discovery
