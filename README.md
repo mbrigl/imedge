@@ -639,7 +639,8 @@ configuration that the Rust hub should hold:
 1. `systemctl stop imedge-hub.service`.
 2. MySQL mode: drop `imedge_shadow`, copy it again as in step 2 of *Set up*, and wait a minute.
    SQLite mode: move the hub's store aside, `inventory.db` with its `-wal` and `-shm` files in
-   `/var/lib/imedge-hub`, and import again; the state directory keeps the hub's CA, so the edge
+   `/var/lib/imedge-hub`, and import again with the same `--php-store <UUID>` or
+   `--no-php-store`; the state directory keeps the hub's CA, so the edge
    nodes need no new certificate.
 3. `systemctl start imedge-hub.service`. Each edge node's stream continues at the position the
    copy or the import holds; the node still keeps those entries for the PHP hub.

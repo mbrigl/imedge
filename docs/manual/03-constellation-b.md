@@ -336,7 +336,7 @@ hub host:
    `[store] backend = "mysql"`, and one without the mark of the switch, which the switch in MySQL
    mode wrote: in shadow operation the PHP hub still holds nodes the hub does not know. It
    refuses `--php-store` and `--no-php-store` beside `--ends-mysql-mode`, and an import without
-   any of the three, which writes nothing.
+   any of the three. None of these refusals writes anything.
 4. Start the hub: `systemctl start imedge-hub`.
 
 This repository has no runbook yet for the socket unit, the tmpfiles override, and the edge node

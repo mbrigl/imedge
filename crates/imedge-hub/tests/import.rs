@@ -2262,8 +2262,9 @@ fn live_split(
 }
 
 // Criterion 9 of ticket 20 of the hub against a real PHP hub, by hand: `php-mesh.py` runs the PHP
-// hub and its edge node on the sample walk, `imedge-hub import` imports the PHP hub's database
-// into the state directory `IMEDGE_IMPORT_LIVE_STATE`, and once the PHP hub is stopped, so that
+// hub and its edge node on the sample walk, `imedge-hub import --no-php-store` imports the PHP
+// hub's database, whose PHP hub writes no Icinga RRD files, into the state directory
+// `IMEDGE_IMPORT_LIVE_STATE`, and once the PHP hub is stopped, so that
 // the repository of the MySQL mode takes its lock, this test reads both through the repository
 // ports: the same nodes at the same stream positions, the same inventory records, and for each
 // node the same targets with their tenants, addresses, and credentials. The database is
