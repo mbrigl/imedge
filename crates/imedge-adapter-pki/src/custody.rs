@@ -806,7 +806,9 @@ mod tests {
         std::fs::write(&certificate, &kept.1).unwrap();
         HubCa::open(&state).unwrap();
         chmod(&key, 0o644);
-        assert!(refusal(&state).contains("mode 0644"));
+        let refused = refusal(&state);
+        assert!(refused.contains("mode 0644"), "{refused}");
+        assert!(refused.contains(&key.display().to_string()), "{refused}");
         chmod(&key, 0o600);
         chmod(&state.join(KEY_DIRECTORY), 0o750);
         assert!(refusal(&state).contains("mode 0750"));
@@ -863,6 +865,28 @@ mod tests {
         let refused = refusal(&state);
         assert!(refused.contains(&ca.fingerprint()), "{refused}");
         assert!(!refused.contains("interrupted"), "{refused}");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    // The hub's own node key in keys/node.key, open to its group or to others, refuses the hub's
+    // own certificate, naming the file and its mode, and the hub neither keeps nor replaces it.
+    // Verifies: SEC-hub-ca-one-online-key, Q-7
+    #[test]
+    fn an_open_node_key_of_the_hub_is_refused_naming_the_file() {
+        let state = state("open-node-key");
+        let (ca, _) = HubCa::open(&state).unwrap();
+        let now = SystemTime::now();
+        ca.own_certificate(HUB, now).unwrap();
+        let key = state.join(KEY_DIRECTORY).join(NODE_KEY);
+        let kept = std::fs::read(&key).unwrap();
+        for open in [0o640, 0o604] {
+            chmod(&key, open);
+            let refused = ca.own_certificate(HUB, now).unwrap_err().to_string();
+            assert!(refused.contains(&key.display().to_string()), "{refused}");
+            assert!(refused.contains(&format!("mode {open:04o}")), "{refused}");
+            assert_eq!(std::fs::read(&key).unwrap(), kept, "the hub replaced the key");
+            assert_eq!(mode(&key), open);
+        }
         let _ = std::fs::remove_dir_all(&state);
     }
 
