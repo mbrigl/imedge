@@ -1495,8 +1495,12 @@ golden path and the test pattern an agent copies from are named here.
   another UUID is refused; the build without it refuses, naming the feature. With
   `--php-store <uuid>`, in shadow operation, it leaves out the RRD files of the PHP hub's own
   metric store and reports their count, since the database does not tell that store from a
-  node's; it refuses the hub's own store, `[icinga] store_uuid`, before it reads the source. The
-  switch passes no store, since it names the PHP hub's store as the hub's own first. With
+  node's; it refuses the hub's own store, `[icinga] store_uuid`, before it reads the source. With
+  `--no-php-store` the PHP hub has no store of its own, and the import keeps every file. The
+  command (`main.rs`) refuses, before it reads or writes anything, an import that names none of
+  `--php-store`, `--no-php-store`, and `--ends-mysql-mode`, and `--no-php-store` beside either
+  other. The switch calls the import itself with neither store option, since it names the PHP
+  hub's store as the hub's own first. With
   `--ends-mysql-mode`, the import that ends the MySQL mode, it reads the configuration of the hub
   in MySQL mode as its source, refusing one without `[store] backend = "mysql"` or without the
   mark of the switch, which the switch in MySQL mode writes, and refusing `--php-store` beside
