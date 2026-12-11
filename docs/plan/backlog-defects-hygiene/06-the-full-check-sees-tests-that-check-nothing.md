@@ -47,13 +47,13 @@ carries it:
   [NUC-template-learns-from-projects](../../adr/NUC-template-learns-from-projects.md) (the
   runner is the template's).
 - The golden path: how the build check's self-test stands in for cargo today.
+- Order: after ticket 02, the notices of `crates/imedge-hub/tests/common/processes.rs`; after ticket
+  05, both touch `scripts/check-build.sh`.
 
 ## Blocked by
 
-- docs/plan/backlog-defects-hygiene/02-the-database-poll-test-holds-under-load.md (the notices
-  of `crates/imedge-hub/tests/common/processes.rs`)
-- docs/plan/backlog-defects-hygiene/05-the-edge-guard-takes-what-cargo-finds-fresh.md (both
-  touch `scripts/check-build.sh`)
+- docs/plan/backlog-defects-hygiene/02-the-database-poll-test-holds-under-load.md
+- docs/plan/backlog-defects-hygiene/05-the-edge-guard-takes-what-cargo-finds-fresh.md
 
 ## Mode
 

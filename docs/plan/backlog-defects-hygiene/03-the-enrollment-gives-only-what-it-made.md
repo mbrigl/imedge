@@ -36,11 +36,11 @@ write to it, as it refuses a directory `imedge` cannot write to today.
   user, the test's foreign group standing for `imedge`'s.
 - The seam: the walk's unit tests, where the swap between the passes is a step the test takes;
   the library's enrollment for the end-to-end case.
+- Order: after ticket 01, the renewal uses the enrollment's `durable` and `sync_directory`.
 
 ## Blocked by
 
-- docs/plan/backlog-defects-hygiene/01-the-renewal-test-holds-under-load.md (the renewal uses
-  the enrollment's `durable` and `sync_directory`)
+- docs/plan/backlog-defects-hygiene/01-the-renewal-test-holds-under-load.md
 
 ## Mode
 

@@ -53,11 +53,11 @@ comment says which of the two holds.
   child keeps*.
 - The seam: the guard's function with a program and sources in a temporary tree; the hub tests
   that run the edge's program, such as those of `crates/imedge-hub/tests/switch.rs`.
+- Order: after ticket 02, both touch `crates/imedge-hub/tests/common/`.
 
 ## Blocked by
 
-- docs/plan/backlog-defects-hygiene/02-the-database-poll-test-holds-under-load.md (both touch
-  `crates/imedge-hub/tests/common/`)
+- docs/plan/backlog-defects-hygiene/02-the-database-poll-test-holds-under-load.md
 
 ## Mode
 

@@ -48,13 +48,13 @@ its link to this ticket.
   `crates/imedge-node/tests/enroll.rs` that enroll for a service user through the library.
 - The seam: the library's functions of the three commands, called with a service user that the
   test's foreign group stands for.
+- Order: after ticket 01, the renewal uses `certificates.rs`; after ticket 03, the walk the commands
+  share.
 
 ## Blocked by
 
-- docs/plan/backlog-defects-hygiene/01-the-renewal-test-holds-under-load.md (the renewal uses
-  `certificates.rs`)
-- docs/plan/backlog-defects-hygiene/03-the-enrollment-gives-only-what-it-made.md (the walk the
-  commands share)
+- docs/plan/backlog-defects-hygiene/01-the-renewal-test-holds-under-load.md
+- docs/plan/backlog-defects-hygiene/03-the-enrollment-gives-only-what-it-made.md
 
 ## Mode
 

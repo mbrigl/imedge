@@ -58,15 +58,14 @@ that gains the feature declares it as `crates/imedge-adapter-pki` does.
 - `docs/CONVENTIONS.md`: *A hook for tests stays out of the public API*.
 - The golden path: `TestCa` behind the feature `testing` of `crates/imedge-adapter-pki`.
 - The seam: the test hooks sensor and the crates' own tests.
+- Order: after ticket 01, both touch `crates/imedge-node/tests/`; after ticket 02, both touch
+  `crates/imedge-hub/`; after ticket 06, the notices of `crates/imedge-adapter-rrd/tests/store.rs`.
 
 ## Blocked by
 
-- docs/plan/backlog-defects-hygiene/01-the-renewal-test-holds-under-load.md (both touch
-  `crates/imedge-node/tests/`)
-- docs/plan/backlog-defects-hygiene/02-the-database-poll-test-holds-under-load.md (both touch
-  `crates/imedge-hub/`)
-- docs/plan/backlog-defects-hygiene/06-the-full-check-sees-tests-that-check-nothing.md (the
-  notices of `crates/imedge-adapter-rrd/tests/store.rs`)
+- docs/plan/backlog-defects-hygiene/01-the-renewal-test-holds-under-load.md
+- docs/plan/backlog-defects-hygiene/02-the-database-poll-test-holds-under-load.md
+- docs/plan/backlog-defects-hygiene/06-the-full-check-sees-tests-that-check-nothing.md
 
 ## Mode
 
