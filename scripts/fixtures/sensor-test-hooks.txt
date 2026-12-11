@@ -1,0 +1,67 @@
+# The cases of scripts/sensor-test-hooks.sh, read by scripts/test-sensor-test-hooks.sh; the sensor
+# itself reads no table.
+#
+# A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
+# any other line of no kind below and names it. Every other line has fields separated by ' | ':
+#
+#   pass | <field> | <name> | <tree>
+#
+# The sensor fails on nothing, so every case passes. The field is '-' or a key and its subjects,
+# as table_holds of scripts/lib/selftest.sh reads it. The tree is a list of steps separated by
+# ' ;; ', run in order in a new repository:
+#
+#   copy <dir>                the files git tracks under <dir> of this repository, as they stand
+#   uncfg <file> <name>       drops the line '#[cfg(feature = "testing")]' among the attributes
+#                             and doc comments above 'pub fn <name>' in the file; a file without
+#                             it stops the self-test
+#   untracked <path> <line>   appends the line to the file and does not add it
+#   <path> <line>             appends the line to the file, which git adds
+#
+# In the field, '{fn:<name>}' stands for '<file>:<line>' of the one 'pub fn <name>' under
+# crates/*/src/ of the case's tree. A step of no kind above, or a '{fn:<name>}' that names no one
+# function, is refused.
+#
+# The rule stands in the header of scripts/sensor-test-hooks.sh.
+
+# Criterion 1 of ticket 04 of revision-2026-12-10: the hook that ticket 08 of takeover-hardening
+# made public, in a copy of this repository's crates.
+pass | hooks/public:tests @ {fn:with_answers_share} @ with_answers_share | in a copy of the crates, the mesh's hook without its cfg is listed | copy crates ;; uncfg crates/imedge-adapter-php-hub/src/link.rs with_answers_share
+pass | !hooks/public:tests @ with_answers_share | in a copy of the crates, the mesh's hook behind its cfg is not listed | copy crates
+
+# What a test names.
+pass | hooks/public:tests @ crates/a/src/lib.rs:1 @ hook | a public function that only a test under tests/ names is listed | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/tests/t.rs fn t() { a::hook() }
+pass | hooks/public:unnamed @ crates/a/src/lib.rs:1 @ hook | a public function that nothing names is listed | crates/a/src/lib.rs pub fn hook() {}
+pass | !hooks/public:unnamed @ hook | a public function that a test names is not called unnamed | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/tests/t.rs fn t() { a::hook() }
+pass | hooks/public:tests @ crates/a/src/lib.rs:1 @ hook | a public function that only src/testing.rs names is listed | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/src/testing.rs pub fn helper() { crate::hook() }
+pass | hooks/public:tests @ crates/a/src/lib.rs:5 @ hook | a name in a cfg(test) module is a test's, and the guard ends with the module | crates/a/src/lib.rs #[cfg(test)] ;; crates/a/src/lib.rs mod tests { ;; crates/a/src/lib.rs     fn t() { super::hook() } ;; crates/a/src/lib.rs } ;; crates/a/src/lib.rs pub fn hook() {}
+pass | hooks/public:tests @ crates/a/src/lib.rs:2 @ hook | a name in an item under cfg(feature = "testing") is a test's | crates/a/src/lib.rs #[cfg(feature = "testing")] fn helper() { hook() } ;; crates/a/src/lib.rs pub fn hook() {}
+pass | hooks/public:tests @ crates/a/src/lib.rs:7 @ hook | a guarded function whose parameters run over lines keeps its guard to its end | crates/a/src/lib.rs #[cfg(feature = "testing")] ;; crates/a/src/lib.rs pub fn helper( ;; crates/a/src/lib.rs     x: u8, ;; crates/a/src/lib.rs ) -> u8 { ;; crates/a/src/lib.rs     hook() ;; crates/a/src/lib.rs } ;; crates/a/src/lib.rs pub fn hook() -> u8 { 1 }
+pass | hooks/public:unnamed @ crates/a/src/lib.rs:1 @ hook | a name in a comment is no use | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/src/lib.rs // hook() is for tests ;; crates/a/src/lib.rs /// See hook. ;; crates/a/src/lib.rs fn run() { /* hook() */ }
+pass | hooks/public:unnamed @ crates/a/src/lib.rs:1 @ hook | a name in a string is no use | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/src/lib.rs fn run() -> &'static str { "hook" }
+pass | hooks/public:unnamed @ crates/a/src/lib.rs:4 @ hook | a string over two lines is blanked, its brace and the name in it | crates/a/src/lib.rs fn run() -> &'static str { ;; crates/a/src/lib.rs     "a { ;; crates/a/src/lib.rs     hook" } ;; crates/a/src/lib.rs pub fn hook() {}
+pass | hooks/public:tests @ crates/a/src/lib.rs:8 @ hook | a brace in a string, a raw string, or a character does not end a guard | crates/a/src/lib.rs #[cfg(test)] ;; crates/a/src/lib.rs mod tests { ;; crates/a/src/lib.rs     fn t() { ;; crates/a/src/lib.rs         let s = ("}}", r#"}"#, '}'); ;; crates/a/src/lib.rs         super::hook() ;; crates/a/src/lib.rs     } ;; crates/a/src/lib.rs } ;; crates/a/src/lib.rs pub fn hook() {}
+pass | hooks/public:unnamed @ crates/a/src/lib.rs:1 @ hook | a longer name that holds it is no use | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/src/lib.rs fn run() { hook_two() }
+pass | hooks/public:unnamed @ crates/a/src/lib.rs:1 @ hook | a name in a file git does not track is no use | crates/a/src/lib.rs pub fn hook() {} ;; untracked crates/b/src/lib.rs fn run() { a::hook() }
+pass | hooks/public:unnamed @ crates/a/src/lib.rs:1 @ hook | an async public function is read | crates/a/src/lib.rs pub async fn hook() {}
+pass | hooks/sensor:counted @ 2 @ 3 @ 1 | the count names the functions listed, those read, and those nothing names | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/src/lib.rs pub fn run() {} ;; crates/a/src/lib.rs pub fn idle() {} ;; crates/b/src/lib.rs fn main() { a::run() } ;; crates/a/tests/t.rs fn t() { a::hook() }
+
+# What a production path names.
+pass | !hooks/public:tests @ hook | a public function that another crate's src/ calls is not listed | crates/a/src/lib.rs pub fn hook() {} ;; crates/b/src/lib.rs fn run() { a::hook() } ;; crates/a/tests/t.rs fn t() { a::hook() }
+pass | !hooks/public:tests @ hook | a public function that its own crate's src/ calls is not listed | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/src/run.rs fn run() { crate::hook() }
+pass | !hooks/public:tests @ hook | a name under benches/ is a use | crates/a/src/lib.rs pub fn hook() {} ;; crates/a/benches/b.rs fn b() { a::hook() }
+pass | !hooks/public:tests @ hook | a name under cfg(not(test)) is a use | crates/a/src/lib.rs #[cfg(not(test))] ;; crates/a/src/lib.rs fn run() { hook() } ;; crates/a/src/lib.rs pub fn hook() {}
+pass | !hooks/public:tests @ hook | a name under a feature "test-utils" is a use | crates/a/src/lib.rs #[cfg(feature = "test-utils")] ;; crates/a/src/lib.rs fn run() { hook() } ;; crates/a/src/lib.rs pub fn hook() {} ;; crates/a/tests/t.rs fn t() { a::hook() }
+pass | !hooks/public:tests @ hook | a guarded item over lines ends its guard at its last ';' | crates/a/src/lib.rs #[cfg(test)] ;; crates/a/src/lib.rs const X: [u8; 2] = [ ;; crates/a/src/lib.rs     1, ;; crates/a/src/lib.rs ]; ;; crates/a/src/lib.rs fn run() { hook() } ;; crates/a/src/lib.rs pub fn hook() {} ;; crates/a/tests/t.rs fn t() { a::hook() }
+pass | !hooks/public:tests @ hook | a guarded field ends its guard at its comma | crates/a/src/lib.rs pub struct S { ;; crates/a/src/lib.rs     #[cfg(test)] ;; crates/a/src/lib.rs     x: u8, ;; crates/a/src/lib.rs } ;; crates/a/src/lib.rs fn run() { hook() } ;; crates/a/src/lib.rs pub fn hook() {}
+
+# Where the convention puts a hook, and what is no public API.
+pass | !hooks/public:tests @ hook | a public function under cfg(feature = "testing") is not listed | crates/a/src/lib.rs #[cfg(feature = "testing")] ;; crates/a/src/lib.rs pub fn hook() {}
+pass | !hooks/public:tests @ hook | doc comments and attributes between the cfg and the function keep it | crates/a/src/lib.rs #[cfg(feature = "testing")] ;; crates/a/src/lib.rs /// A hook. ;; crates/a/src/lib.rs #[must_use] ;; crates/a/src/lib.rs pub fn hook() -> u8 { 1 }
+pass | !hooks/public:tests @ hook | a public function in an impl under cfg(feature = "testing") is not listed | crates/a/src/lib.rs pub struct S; ;; crates/a/src/lib.rs #[cfg(feature = "testing")] ;; crates/a/src/lib.rs impl S { ;; crates/a/src/lib.rs     pub fn hook() {} ;; crates/a/src/lib.rs }
+pass | !hooks/public:unnamed @ hook | a guarded impl whose where clause runs over lines keeps its guard to its end | crates/a/src/lib.rs pub struct S<T>(T); ;; crates/a/src/lib.rs #[cfg(feature = "testing")] ;; crates/a/src/lib.rs impl<T> S<T> ;; crates/a/src/lib.rs where ;; crates/a/src/lib.rs     T: Clone, ;; crates/a/src/lib.rs { ;; crates/a/src/lib.rs     pub fn hook(&self) {} ;; crates/a/src/lib.rs }
+pass | !hooks/public:tests @ hook | a public function under cfg(any(test, feature = "testing")) is not listed | crates/a/src/lib.rs #[cfg(any(test, feature = "testing"))] ;; crates/a/src/lib.rs pub fn hook() {}
+pass | !hooks/public:tests @ hook | a public function in a cfg(test) module is not listed | crates/a/src/lib.rs #[cfg(test)] ;; crates/a/src/lib.rs mod tests { ;; crates/a/src/lib.rs     pub fn hook() {} ;; crates/a/src/lib.rs }
+pass | !hooks/public:tests @ hook | a public function of a file under #![cfg(test)] is not listed | crates/a/src/t.rs #![cfg(test)] ;; crates/a/src/t.rs pub fn hook() {}
+pass | !hooks/public:tests @ hook | a public function in src/testing.rs is not listed | crates/a/src/testing.rs pub fn hook() {}
+pass | !hooks/public:tests @ hook | a public function under tests/ is not read | crates/a/tests/common.rs pub fn hook() {}
+pass | !hooks/public:tests @ hook | a function public to its crate alone is not read | crates/a/src/lib.rs pub(crate) fn hook() {}

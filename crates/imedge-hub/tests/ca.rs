@@ -233,6 +233,17 @@ async fn the_hub_renews_its_own_certificate_with_a_new_key_past_two_thirds() {
         (Some(HUB), Roles::of(&OWN_ROLES))
     );
     assert!(ca.signed(&renewed));
+    // The hub writes the files of the new certificate before it presents it: a handshake between
+    // the two still gets the old one, which is still valid. The test waits for the hub to present
+    // the new one, not for the file, and then for each handshake after to present it too.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while presented(&hub).await != renewed {
+        assert!(
+            Instant::now() < deadline,
+            "presented within 30 seconds of its file"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(presented(&hub).await, renewed, "presented from then on");
     let log = stop(&hub, child);
     assert!(

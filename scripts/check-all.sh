@@ -213,6 +213,10 @@ run "Width self-test" scripts/test-check-width.sh
 run "Width" scripts/check-width.sh
 run "Workflow shell self-test" scripts/test-check-workflow-shell.sh
 run "Workflow shell" scripts/check-workflow-shell.sh
+run "Cited commits self-test" scripts/test-check-cited-commits.sh
+run "Cited commits" scripts/check-cited-commits.sh
+run "ADR Applies to paths self-test" scripts/test-check-adr-applies-paths.sh
+run "ADR Applies to paths" scripts/check-adr-applies-paths.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh
@@ -231,6 +235,8 @@ run "Backlog sensor self-test" scripts/test-sensor-backlog.sh
 run "Backlog sensor" scripts/sensor-backlog.sh
 run "Action references sensor self-test" scripts/test-sensor-action-refs.sh
 run "Action references sensor" scripts/sensor-action-refs.sh
+run "Test hooks sensor self-test" scripts/test-sensor-test-hooks.sh
+run "Test hooks sensor" scripts/sensor-test-hooks.sh
 run "Review binding sensor self-test" scripts/test-sensor-review-binding.sh
 run "Review binding sensor" scripts/sensor-review-binding.sh
 # The repository settings sensor reads GitHub and runs on a human's instruction

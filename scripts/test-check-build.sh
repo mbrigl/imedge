@@ -40,6 +40,8 @@
 # build leaves its file empty, a test without a gate runs in no such build, and the edge and the
 # hub alone build every test. Their cargo compiles nothing, but for one case: the stale test of
 # ticket 14 of the hub, put back, fails the step in the edge's build without its feature php-hub.
+# Their cargo also logs each command of one run, which holds that each cargo test of the hub alone
+# follows a build of the edge's program with its default features, the program the hub's tests run.
 #
 # The cases of scripts/fixtures/check-build-log.txt hold that a failing step keeps its whole output
 # in a log under .scratch/ that the last line names, that a run that passes leaves none, and that
@@ -470,6 +472,7 @@ done < "$TABLE"
 mkdir -p "$work/roles-bin"
 cat > "$work/roles-bin/cargo" << FAKE
 #!/usr/bin/env bash
+[[ -z "\${FAKE_LOG:-}" ]] || echo "\$*" >> "\$FAKE_LOG"
 case "\$1" in
   test)
     [[ -z "\${FAKE_REAL_TEST:-}" || " \$* " != *" \$FAKE_REAL_TEST "* ]] || exec "$real_cargo" "\$@"
@@ -575,6 +578,30 @@ while IFS= read -r line; do
   echo "FAIL: $name (expected exit 1 at '$label' with '$field'; got $rc)" >&2
   while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
 done < "$TABLE"
+
+# Each cargo test of the hub alone follows a build of the edge's program with its default
+# features, and no other build of the edge between: the hub's tests run that program from the one
+# place every build of the edge puts its program (ticket 06 of revision-2026-12-10). The log names
+# each cargo command of a run of the workspace as it stands, in order.
+: > "$work/roles-log"
+out="$(PATH="$work/roles-bin:$path" FAKE_LOG="$work/roles-log" bash "$CHECK" --root "$roles" 2>&1)"
+order="$(awk '
+  $1 != "build" && $1 != "test" { next }
+  / --workspace / { edge = 1; next }
+  / -p imedge-node / { edge = ($0 == "build -p imedge-node --locked"); next }
+  $1 == "test" && / -p imedge-hub / && !edge { print; bad = 1 }
+  END { exit bad }' "$work/roles-log")"
+rc=$?
+if ((rc == 0)) && [[ "$out" == *"[build/roles:edge]"* ]] && grep -q -- '-p imedge-hub' "$work/roles-log"; then
+  passed=$((passed + 1))
+else
+  failed=$((failed + 1))
+  echo "FAIL: the hub's tests of each role follow a build of the edge's program; not so before:" >&2
+  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$order" >&2
+  [[ "$out" == *"[build/roles:edge]"* ]] || echo "    no line ends in [build/roles:edge]" >&2
+  grep -q -- '-p imedge-hub' "$work/roles-log" || echo "    no cargo command of imedge-hub ran" >&2
+  while IFS= read -r l; do printf '    | %s\n' "$l"; done <<< "$out" >&2
+fi
 
 # The cases of scripts/fixtures/check-build-log.txt hold the log of a failing step and the step
 # Tests, which names every failing test. Their cargo fails the commands FAKE_FAIL names, hands the

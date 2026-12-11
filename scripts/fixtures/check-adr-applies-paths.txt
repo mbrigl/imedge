@@ -1,0 +1,58 @@
+# The cases of scripts/check-adr-applies-paths.sh, read by scripts/test-check-adr-applies-paths.sh;
+# the check itself reads no table.
+#
+# A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
+# any other line of no kind below and names it. Every other line has fields separated by ' | ':
+#
+#   pass | <field> | <name> | <args> | <main> | <work>
+#   fail | <field> | <name> | <args> | <main> | <work>
+#
+# The field is '-' or a key and its subjects, as table_holds of scripts/lib/selftest.sh reads it.
+# The args are '-' for none, or the base and head the check is given, separated by a space. Main
+# is a list of steps separated by '; ', run in a new repository on 'main' and committed; work is
+# such a list run on the branch 'work' made from it and committed, but for an untracked file; '-'
+# is no step. The check runs on the branch 'work':
+#
+#   adr <id> <applies to>        writes docs/adr/<id>.md, an accepted ADR with that Applies to,
+#                                and adds it
+#   status <id> <status>         rewrites the status of the ADR <id> and adds it
+#   delete <id>                  deletes the ADR <id>
+#   untracked <id> <applies to>  writes the ADR <id> as adr does and does not add it
+#   file <path> <line>           writes the line into the file and adds it
+#
+# In every field a colon after two to five capital letters and before a letter or a digit is a
+# hyphen, so that no fixture reads as a reference to an ADR of this repository.
+#
+# The rule stands in the header of scripts/check-adr-applies-paths.sh.
+
+# The criteria of ticket 05 of revision-2026-12-10.
+fail | adrs/applies-path:bare @ FIX:new-one @ deny.toml | a new ADR names a file bare | - | file README.md x | adr FIX:new-one deny.toml and the build script
+pass | !adrs/applies-path:bare | a new ADR names a file in backticks | - | file README.md x | adr FIX:new-one `deny.toml` and the build script
+pass | - | an accepted ADR the change leaves unchanged names a path bare | - | adr FIX:old-one deny.toml and Cargo.lock | adr FIX:new-one `deny.toml`; file README.md x
+
+# What counts as a path outside backticks.
+fail | adrs/applies-path:bare @ FIX:new-one @ crates/ | a directory with a slash | - | - | adr FIX:new-one all crates under crates/
+fail | adrs/applies-path:bare @ FIX:new-one @ /run/x/node.sock | an absolute path of the host | - | - | adr FIX:new-one the local socket /run/x/node.sock
+fail | adrs/applies-path:bare @ FIX:new-one @ Makefile | a file the tree tracks, without extension | - | file Makefile all: | adr FIX:new-one the targets of Makefile
+pass | - | a word that names no file the tree tracks | - | - | adr FIX:new-one the targets of Makefile
+fail | adrs/applies-path:bare @ FIX:new-one @ Cargo.lock | the bare path of an item beside a quoted one | - | - | adr FIX:new-one `deny.toml`, the bans of Cargo.lock, and `vendor/`
+fail | !adrs/applies-path:bare @ deny.toml | no finding for the quoted path beside a bare one | - | - | adr FIX:new-one `deny.toml`, the bans of Cargo.lock, and `vendor/`
+fail | adrs/applies-path:bare @ FIX:new-one @ rust-toolchain.toml | a bare path in brackets at the end | - | - | adr FIX:new-one the pinned toolchain (rust-toolchain.toml).
+pass | - | a code span that holds the word and | - | - | adr FIX:new-one the `a and b/c` span
+fail | adrs/applies-path:bare @ FIX:new-one @ deny.toml | a bare path in emphasis | - | - | adr FIX:new-one the bans of *deny.toml*
+fail | adrs/applies-path:bare @ FIX:new-one @ Cargo.lock | a bare path in strong emphasis | - | - | adr FIX:new-one the entries of **Cargo.lock**
+pass | - | rule keys and paths in backticks | - | - | adr FIX:new-one the rules `docs/a`, `docs/b`, and `docs/c` of `scripts/check-docs.sh`
+pass | - | an abbreviation, a version, and a word of the prose | - | - | adr FIX:new-one every check, e.g. the lint, on bash 4.4 or later
+fail | adrs/applies-path:bare @ FIX:new-one @ notes.md | an untracked ADR in the working tree | - | - | untracked FIX:new-one notes.md
+
+# Which ADRs the check reads.
+fail | adrs/applies-path:bare @ FIX:old-one @ Cargo.toml | an accepted ADR whose Applies to the change changes | - | adr FIX:old-one the workspace | adr FIX:old-one the workspace and Cargo.toml
+pass | - | an ADR whose status alone the change flips | - | adr FIX:old-one deny.toml | status FIX:old-one superseded
+pass | - | an ADR the change deletes | - | adr FIX:old-one deny.toml | delete FIX:old-one
+pass | - | a NUC ADR, which the template ships | - | - | adr NUC:new-one deny.toml
+pass | - | the ADR template, which is no ADR | - | - | file docs/adr/template.md - **Applies to:** deny.toml
+pass | - | a file in a directory below docs/adr/ | - | - | file docs/adr/old/FIX-new-one.md - **Applies to:** deny.toml
+
+# A base and a head given.
+fail | adrs/applies-path:bare @ FIX:new-one @ deny.toml | a head given ends the change there | main work | - | adr FIX:new-one deny.toml
+pass | - | a head without the ADR | main main | - | adr FIX:new-one deny.toml

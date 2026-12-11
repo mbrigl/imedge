@@ -114,6 +114,17 @@ jobs:
         run: bash scripts/test-check-workflow-shell.sh
       - name: Check that every step of the workflows runs with pipefail
         run: bash scripts/check-workflow-shell.sh
+      - name: Self-test the check of the commits the documents cite
+        run: bash scripts/test-check-cited-commits.sh
+      - name: Check that every commit a document cites is an ancestor of HEAD
+        run: bash scripts/check-cited-commits.sh
+      - name: Self-test the check of the paths an ADR's Applies to names
+        run: bash scripts/test-check-adr-applies-paths.sh
+      # The base is the pull request's base branch, or the previous tip on a push to main.
+      - name: Check that a changed ADR's Applies to names each path in backticks
+        run: bash scripts/check-adr-applies-paths.sh "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
   traceability:
     runs-on: ubuntu-latest
@@ -185,6 +196,10 @@ jobs:
         run: bash scripts/test-sensor-action-refs.sh
       - name: Report the forms of the action references the workflows use
         run: bash scripts/sensor-action-refs.sh
+      - name: Self-test the test hooks sensor
+        run: bash scripts/test-sensor-test-hooks.sh
+      - name: Report the public functions under crates/*/src/ that only tests name
+        run: bash scripts/sensor-test-hooks.sh
       - name: Self-test the review binding sensor
         run: bash scripts/test-sensor-review-binding.sh
       # The repository settings sensor itself runs on a human's instruction
