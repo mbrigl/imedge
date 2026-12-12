@@ -852,7 +852,9 @@ impl SqliteInventory {
         self.on_writer(async |c| resources::credential_secrets(c, &self.key, id).await)
     }
 
-    /// The id of the key of the credentials.
+    /// The id of the key of the credentials; a hook for tests, which only the feature `testing`
+    /// brings, so that no release build of the hub offers it (SEC-hub-credential-key-in-file).
+    #[cfg(feature = "testing")]
     pub fn credential_key(&self) -> KeyId {
         self.key.id()
     }

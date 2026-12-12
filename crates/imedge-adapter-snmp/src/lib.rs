@@ -143,12 +143,16 @@ impl SnmpCollector {
         })
     }
 
-    /// How many clients the adapter keeps, one per target, credential, and patience.
+    /// How many clients the adapter keeps, one per target, credential, and patience; a hook for
+    /// tests, which only the feature `testing` brings.
+    #[cfg(feature = "testing")]
     pub fn cached_clients(&self) -> usize {
         self.inner.clients.len()
     }
 
-    /// How many clients the adapter built since it opened.
+    /// How many clients the adapter built since it opened; a hook for tests, which only the
+    /// feature `testing` brings.
+    #[cfg(feature = "testing")]
     pub fn built_clients(&self) -> usize {
         self.inner.builds.load(Ordering::Relaxed)
     }

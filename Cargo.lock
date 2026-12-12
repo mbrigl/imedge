@@ -1170,6 +1170,7 @@ dependencies = [
 name = "imedge-adapter-icinga"
 version = "0.1.0"
 dependencies = [
+ "imedge-adapter-icinga",
  "imedge-adapter-pki",
  "imedge-adapter-rrd",
  "imedge-app",
@@ -1283,6 +1284,7 @@ dependencies = [
 name = "imedge-adapter-rrd"
 version = "0.1.0"
 dependencies = [
+ "imedge-adapter-rrd",
  "imedge-app",
  "imedge-domain",
  "nix",
@@ -1298,6 +1300,7 @@ version = "0.1.0"
 dependencies = [
  "async-snmp",
  "bytes",
+ "imedge-adapter-snmp",
  "imedge-app",
  "imedge-domain",
  "serde_json",
@@ -1314,6 +1317,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "getrandom 0.4.3",
+ "imedge-adapter-sqlite",
  "imedge-app",
  "imedge-domain",
  "serde",
@@ -1387,6 +1391,7 @@ dependencies = [
 name = "imedge-domain"
 version = "0.1.0"
 dependencies = [
+ "imedge-domain",
  "serde",
  "serde_json",
  "sha1",

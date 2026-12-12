@@ -83,6 +83,8 @@ impl ClientCache {
         }
     }
 
+    /// How many clients the cache keeps; for the tests alone, as `SnmpCollector::cached_clients`.
+    #[cfg(any(test, feature = "testing"))]
     pub fn len(&self) -> usize {
         lock(&self.entries).len()
     }

@@ -17,7 +17,13 @@ serde_json.workspace = true
 sha1 = "0.11"
 uuid.workspace = true
 
+[features]
+# The hook for tests, `RrdStore::rrdcached_pid`, for the tests alone; a build without it offers
+# none.
+testing = []
+
 [dev-dependencies]
+imedge-adapter-rrd = { workspace = true, features = ["testing"] }
 imedge-domain.workspace = true
 
 [lints]

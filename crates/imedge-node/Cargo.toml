@@ -69,6 +69,8 @@ uuid.workspace = true
 [dev-dependencies]
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
 imedge-adapter-store = { workspace = true, features = ["testing"] }
+# The change stream that names the targets with an identity of their own.
+imedge-app = { workspace = true, features = ["testing"] }
 imedge-contract-tests.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # The messages of the enrollment, which the hub of a test reads and answers itself.

@@ -277,7 +277,9 @@ impl StreamReceiver {
         }
     }
 
-    /// The receiver, logging each line through `log` instead of standard error.
+    /// The receiver, logging each line through `log` instead of standard error; a hook for tests,
+    /// which only the feature `testing` brings.
+    #[cfg(feature = "testing")]
     #[must_use]
     pub fn with_log(mut self, log: Log) -> Self {
         self.log = log;

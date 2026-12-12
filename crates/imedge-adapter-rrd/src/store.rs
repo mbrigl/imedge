@@ -237,7 +237,9 @@ impl RrdStore {
         &self.info
     }
 
-    /// The process of the store's rrdcached, where the store started it.
+    /// The process of the store's rrdcached, where the store started it; a hook for tests, which
+    /// only the feature `testing` brings.
+    #[cfg(feature = "testing")]
     pub fn rrdcached_pid(&self) -> Option<u32> {
         lock(&self.daemon).as_ref().map(Daemon::id)
     }

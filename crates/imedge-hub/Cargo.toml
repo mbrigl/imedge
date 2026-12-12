@@ -76,6 +76,9 @@ imedge-adapter-hub-link.workspace = true
 # hub reads; a dev-dependency, as the edge's adapter above.
 imedge-adapter-store = { workspace = true, features = ["testing"] }
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
+# The id of the key of the credentials, which the tests compare; a dev-dependency, so that the
+# program of the hub offers no such hook (SEC-hub-credential-key-in-file).
+imedge-adapter-sqlite = { workspace = true, features = ["testing"] }
 # The change sources of the benchmark, whose test links them to the hub's program.
 imedge-hub-load.workspace = true
 bytes.workspace = true

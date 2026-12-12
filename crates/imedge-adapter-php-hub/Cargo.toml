@@ -29,6 +29,9 @@ testing = []
 
 [dev-dependencies]
 imedge-adapter-php-hub = { workspace = true, features = ["testing"] }
+# The change stream that names the targets with an identity of their own, for the unit tests of
+# `stream.rs`.
+imedge-app = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
