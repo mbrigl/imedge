@@ -74,6 +74,8 @@
 #                                   SocketGroup=<group>, and 'SocketMode = <mode>', blanks around
 #                                   its '=', each on a line, then the text
 #   exits <program> <code>          the stand-in does nothing but exit with the code
+#   ends <program> <word> <code>    where one of its arguments is the word, the stand-in exits
+#                                   with the code and does nothing else
 #   say <program> <word> <text>     where one of its arguments is the word, the stand-in prints the
 #                                   text on its standard output, nothing for '-', and exits 0
 #   refuse <program> <word> <text>  where one of its arguments is the word, it prints the text on
@@ -202,6 +204,9 @@ set @no-edge | absent etc/sysctl.d/60-imedge-ping.conf | no edge file /etc/sysct
 pass | install/check:passed | dnf: the edge, then the hub, in a container | check | manager dnf | logged dnf -y install systemd util-linux shadow-utils procps-ng; logged dnf -y install rrdtool; @family; @on-dnf
 pass | install/check:passed | apt-get: the edge, then the hub, in a container | check | manager apt-get | logged apt-get install -y -q --no-install-recommends systemd util-linux passwd procps; logged apt-get install -y -q --no-install-recommends rrdtool rrdcached; @family; @off-dnf; mode usr/sbin/policy-rc.d 755
 pass | install/check:passed | zypper: the edge, then the hub, in a container | check | manager zypper | logged zypper --non-interactive install systemd util-linux shadow procps; logged zypper --non-interactive install rrdtool rrdtool-cached; @family; @off-dnf
+# zypper exits 106 where it skipped a repository it could not refresh, and installed the packages
+# from the others; it exits 104 where it found no package of a name.
+pass | install/check:passed | zypper that skipped a repository, 106: the prerequisites installed | check | manager zypper; ends zypper procps 106 | holds install/prerequisites:skipped @ zypper; logged zypper --non-interactive install rrdtool rrdtool-cached
 
 # --- the accounts and the home a host has already --------------------------------------------
 
@@ -273,6 +278,7 @@ fail | packaging/php-node:installed @ imedge-node | the PHP hub's host without -
 # --- the failures -------------------------------------------------------------------------
 
 fail | install/prerequisites:manager | no package manager | check | drop dnf | -
+fail | install/prerequisites:failed @ zypper | zypper that found no package, 104 | check | manager zypper; ends zypper procps 104 | !logged rrdtool
 fail | install/script:edge | a package without rrdcached: nothing installed | check | manager zypper rrdtool | holds packaging/packages:missing @ zypper @ rrdcached; absent usr/bin/imedge
 fail | install/units:refused @ imedge.service | a unit systemd-analyze refuses | check | manager apt-get; exits systemd-analyze 1 | -
 fail | install/script:edge | an entry systemd-tmpfiles refuses | check | manager apt-get; exits systemd-tmpfiles 65 | -
