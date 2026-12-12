@@ -25,7 +25,8 @@
 #   1. rrdtool and rrdcached from the distribution's packages, which the node runs for its metric
 #      stores: 'dnf install rrdtool', 'apt-get install rrdtool rrdcached', or
 #      'zypper install rrdtool rrdtool-cached'; it fails when either program is not on the PATH
-#      afterwards;
+#      afterwards, and when the package manager fails, but for zypper's 106, a repository it
+#      skipped;
 #   2. the service user imedge with a group of its name and the home /var/lib/imedge, mode 0750,
 #      where neither exists yet; a host of a PHP node has both, and keeps them as they are; a
 #      group imedge without the user gets the user, and the user without the group gets the group;
@@ -170,7 +171,13 @@ elif command -v apt-get > /dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends rrdtool rrdcached
 elif command -v zypper > /dev/null; then
   family=zypper
-  zypper --non-interactive install rrdtool rrdtool-cached
+  # zypper exits 106 where it skipped a repository it could not refresh and installed the packages
+  # from the others; whether the programs are there, the check below decides.
+  zypper --non-interactive install rrdtool rrdtool-cached || {
+    code=$?
+    ((code == 106)) || exit "$code"
+    echo "install.sh: zypper skipped a repository it could not refresh [packaging/packages:skipped]"
+  }
 else
   fail "found neither dnf, apt-get, nor zypper; install rrdtool and rrdcached by hand and the rest as this script does [packaging/packages:manager]"
 fi
