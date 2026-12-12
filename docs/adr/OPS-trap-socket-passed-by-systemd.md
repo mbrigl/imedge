@@ -10,9 +10,9 @@
 
 This ADR restates
 [OPS-trap-port-by-socket-activation](OPS-trap-port-by-socket-activation.md), accepted on
-2026-12-04, with one change. That ADR counts the local changes of the vendored async-snmp as two:
-its clause 5 lets the copy go once a release makes "both changes" unneeded, and its *Negative*
-consequences and *Enforcement* say "two". On 2026-12-12 the maintainer accepted
+2026-12-04, with two changes to its decision. That ADR counts the local changes of the vendored
+async-snmp as two: its clause 5 lets the copy go once a release makes "both changes" unneeded,
+and its *Negative* consequences and *Enforcement* say "two". On 2026-12-12 the maintainer accepted
 [OPS-snmp-client-sockets-without-reuseaddr](OPS-snmp-client-sockets-without-reuseaddr.md). It adds
 a third change, and its clause 3 widens clause 5 of the old ADR to all three. An accepted ADR is
 immutable
@@ -20,8 +20,9 @@ immutable
 reader of the old ADR alone still reads two. The design revision of 2026-12-12 proposes this
 restatement. Its clause 5 counts no changes. It names `vendor/NOTICE.md` as the list of the local
 changes, so that a further change does not leave this ADR stale again. Clause 3 gains a pointer
-to the clear of `SO_REUSEADDR` that the newer ADR decides. The rest of the decision is the old
-one, word for word, and the context below is the old one's.
+to the clear of `SO_REUSEADDR` that the newer ADR decides. The *Negative* consequences and the
+*Enforcement* follow clause 5, and two alternatives are added. The rest of the decision is the
+old one, word for word, and the context below is the old one's.
 
 An edge node receives the SNMP traps and informs of its targets (G-10), by default on UDP port
 162. A port below 1024 needs `CAP_NET_BIND_SERVICE`. The unit `packaging/imedge.service` grants no
@@ -78,7 +79,7 @@ socket.
    - The taken socket must be close-on-exec, so that no child of the node inherits it.
    - The node must close every other socket systemd passes it.
    - The node must bind `[traps] listen` itself only where systemd passes no socket named `traps`.
-   - The node clears `SO_REUSEADDR` on the taken socket, as
+   - The node must clear `SO_REUSEADDR` on the taken socket, as
      [OPS-snmp-client-sockets-without-reuseaddr §4](OPS-snmp-client-sockets-without-reuseaddr.md)
      decides.
 4. **One socket.**
