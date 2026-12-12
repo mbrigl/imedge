@@ -10,7 +10,7 @@ the MIT License or the Apache License 2.0, at the choice of the recipient, whose
 it. Its authors do not endorse this project.
 
 The workspace builds it through `[patch.crates-io]` in place of the release
-([OPS-async-snmp-patched-locally](../docs/adr/OPS-async-snmp-patched-locally.md)). Two changes
+([OPS-async-snmp-patched-locally](../docs/adr/OPS-async-snmp-patched-locally.md)). Three changes
 differ from the release, each marked by comments that begin `Local patch of imedge-rs`:
 
 - `decode_scoped_pdu` in `src/message/v3.rs` accepts up to 8 octets of DES and 3DES padding after
@@ -23,6 +23,16 @@ differ from the release, each marked by comments that begin `Local patch of imed
   that the receiver of traps keeps one socket, the one systemd passes the node among them;
   - `snmpv3_traps_reach_the_same_address_once_the_targets_name_their_user` in
     `crates/imedge-adapter-snmp/tests/traps.rs` tests it; the copy has no unit test of its own
+    for it;
+- `UdpTransportBuilder::build` in `src/transport/udp.rs` binds its socket without
+  `SO_REUSEADDR`, and the comment of `bind_udp_socket` in `src/util.rs` says that this copy binds
+  no socket with it
+  ([OPS-snmp-client-sockets-without-reuseaddr](../docs/adr/OPS-snmp-client-sockets-without-reuseaddr.md)),
+  so that no other socket shares a port of the adapter's client sockets and receives their
+  answers; it covers the agent's sender of notifications too, which binds through
+  `UdpTransport::bind`;
+  - `no_other_socket_takes_a_port_of_the_adapter_and_a_get_through_it_is_answered` in
+    `crates/imedge-adapter-snmp/tests/sockets.rs` tests it; the copy has no unit test of its own
     for it.
 
 Two parts of the package are left out, which no build of the workspace reads:
@@ -31,7 +41,10 @@ Two parts of the package are left out, which no build of the workspace reads:
 - `tests/containers/`, the image of net-snmp for upstream's interoperability test.
 
 The first change goes once a release of async-snmp accepts a whole block of padding, the second
-once a release takes a socket the caller bound; the copy goes with the last of them. The draft
-of the upstream issue, with the patch, stands in
-[`async-snmp-upstream-issue.md`](async-snmp-upstream-issue.md); the maintainer decides whether
-and when to send it.
+once a release takes a socket the caller bound, and the third once a release binds client sockets
+without `SO_REUSEADDR`, or once the adapter hands its own sockets to a release that takes them.
+The copy goes with the last of them. The draft of the upstream issue of the first change, with
+its patch, stands in [`async-snmp-upstream-issue.md`](async-snmp-upstream-issue.md); the note on
+the third, what it changes and why, in
+[`async-snmp-upstream-issue-so-reuseaddr.md`](async-snmp-upstream-issue-so-reuseaddr.md). The
+maintainer decides whether and when to send the reports.
