@@ -585,6 +585,35 @@ mod tests {
         );
     }
 
+    // Ticket 12, the maintainer's decision of 2026-11-22: the chosen variant is pinned in the
+    // state store, and a later plan after a restart keeps it whatever the probe answers.
+    // Verifies: ARC-protocol-neutral-scenarios
+    #[test]
+    fn a_chosen_variant_stays_after_a_restart_whatever_the_probe_answers() {
+        let port = Arc::new(Swapped(Mutex::new(router(true))));
+        let store = Arc::new(MemoryStore::default());
+        let known = vec![known(ROUTER, "192.0.2.1:161")];
+        plans(&port, &store, ScenarioChoice::Profiles)
+            .plan(&known)
+            .unwrap();
+        assert!(
+            store
+                .pinned_variants(ROUTER)
+                .unwrap()
+                .contains(&"interface-traffic".to_owned())
+        );
+        // The device now answers only its 32-bit counters; a node started anew keeps 64 bits.
+        *port.0.lock().unwrap() = router(false);
+        let restarted = plans(&port, &store, ScenarioChoice::Profiles);
+        restarted.plan(&known).unwrap();
+        let planned = scenarios_of(&restarted, "192.0.2.1:161");
+        assert!(
+            planned.contains(&"interface-traffic".to_owned()),
+            "{planned:?}"
+        );
+        assert!(!planned.contains(&"interface-traffic-32".to_owned()));
+    }
+
     // Ticket 12, the maintainer's decision of 2026-11-22: the switch limits a node to the
     // scenarios of the PHP node, those of `generic`, over a pinned variant, which stays stored.
     // Verifies: ARC-protocol-neutral-scenarios
