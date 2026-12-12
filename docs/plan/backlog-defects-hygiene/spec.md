@@ -151,6 +151,9 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
 - The enrollment and the hub link commands are tested through the library with a service user
   that the test's own foreign group stands for, as the tests of the enrollment do. A test of root
   alone runs where `sudo -n` is available and says so where it is not.
+  - That test of root alone was not built: tickets 03 and 04 ran no test as real root. The
+    maintainer accepted the gap on 2026-12-12. A test that set the uid of root would widen a
+    path of security for tests alone. The hand-offs of tickets 03 and 04 name the gap.
 - The flaky tests are decided by a stress run: the test alone, twenty times in a row, while twice
   as many busy loops as processors run. The hand-off names the run on the unfixed and the fixed
   tree, and the injected stall or delay where the busy loops do not reproduce the failure.
@@ -190,5 +193,11 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
 - New: `OPS-snmp-client-sockets-without-reuseaddr`, proposed, the third local change of the
   vendored async-snmp; ticket 11 builds it once the maintainer accepts it. It widens
   `OPS-async-snmp-patched-locally` as `OPS-trap-port-by-socket-activation` did.
+  - Its clause 3 also widens clause 5 of `OPS-trap-port-by-socket-activation`: the removal of the
+    copy waits for three changes. That accepted ADR still says "both changes" in clause 5 and
+    "the two local changes" in its Enforcement. No ticket edits it; the design revision takes it
+    up.
+  - It gained clause 4 for ticket 12, while still proposed: `passed_udp_socket` clears
+    `SO_REUSEADDR` on the trap socket systemd passes.
 - Every other decision follows the convention or the ADR in force that the entry names, and the
   maintainer decided the rest on 2026-12-11.
