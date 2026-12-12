@@ -68,11 +68,11 @@ The socket that systemd passes for traps
 - Clearing the option on a bound socket ends that: a later bind with the option then fails with
   `EADDRINUSE`, measured on 2026-12-12.
 
-Clearing the option does not end a share that began before it: a socket that bound the port with
-the option while systemd held it keeps receiving the IPv4 datagrams sent to the port while it stays
-open, and the passed socket receives none of them. Measured on 2026-12-12 in the review of ticket
-12 of `docs/plan/backlog-defects-hygiene/`. The maintainer decided on 2026-12-12 that the node
-clears the option on the passed socket and accepts that gap.
+Clearing the option does not end a share that began before it. A socket that bound the port with
+the option while systemd held it keeps receiving the datagrams sent to the port while it stays
+open, of both families where it binds both. The passed socket receives none of those. Measured on
+2026-12-12. The maintainer decided on 2026-12-12 that the node clears the option on the passed
+socket and accepts that gap.
 
 async-snmp 0.18.1 offers no option to bind a client socket without `SO_REUSEADDR`. It accepts no
 socket the caller bound for `UdpHandle`. The copy under `vendor/async-snmp/` may differ from the
@@ -192,8 +192,8 @@ passes it.
 - Negative / trade-offs: the copy differs from upstream in three places. A bind that names a fixed
   client port in use fails with `EADDRINUSE` instead of sharing it; the adapter binds port 0 only.
   The node clears `SO_REUSEADDR` on the trap socket only once it takes it. Where the port is
-  moved to 1024 or above, a socket that shared the port before the take keeps receiving the IPv4
-  traps sent to it, communities included, while it stays open; the node does not see those traps.
+  moved to 1024 or above, a socket that shared the port before the take keeps receiving the traps
+  sent to it, communities included, while it stays open; the node does not see those traps.
   The maintainer accepted that gap on 2026-12-12. On port 162 no unprivileged process can bind.
 - Follow-ups:
   - the move to a release of async-snmp that takes a bound client socket, together with the other
