@@ -84,6 +84,22 @@ impl Agent {
         self.until_answers(last, community, Duration::from_secs(60));
     }
 
+    /// Stops the agent (SIGSTOP), as a process the kernel does not schedule under load: it
+    /// answers nothing until [`Agent::resume`].
+    pub fn pause(&self) {
+        self.signal("-STOP");
+    }
+
+    /// Continues the agent that [`Agent::pause`] stopped (SIGCONT).
+    pub fn resume(&self) {
+        self.signal("-CONT");
+    }
+
+    fn signal(&self, signal: &str) {
+        let sent = output(Command::new("kill").args([signal, &self.child.id().to_string()]));
+        assert!(sent.status.success(), "kill {signal} of snmpsim");
+    }
+
     /// Whether the agent answers a get at `endpoint` with `community` within a second.
     pub fn answers(&self, endpoint: SocketAddr, community: &str) -> bool {
         output(
