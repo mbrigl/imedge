@@ -1,6 +1,6 @@
 # OPS-snmp-client-sockets-without-reuseaddr: The vendored async-snmp binds its client sockets without SO_REUSEADDR
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-12
 - **Deciders:** Project maintainer
 - **Applies to:** the third local change of `vendor/async-snmp/`, the option `SO_REUSEADDR` of the UDP sockets that `UdpTransportBuilder::build` binds, every UDP socket that `imedge-adapter-snmp` binds or takes, and the option on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
