@@ -151,9 +151,12 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
 - The enrollment and the hub link commands are tested through the library with a service user
   that the test's own foreign group stands for, as the tests of the enrollment do. A test of root
   alone runs where `sudo -n` is available and says so where it is not.
-  - That test of root alone was not built: tickets 03 and 04 ran no test as real root. The
-    maintainer accepted the gap on 2026-12-12. A test that set the uid of root would widen a
-    path of security for tests alone. The hand-offs of tickets 03 and 04 name the gap.
+  - That test of root alone was not built, and no test runs as real root.
+  - Ticket 03 left it out: cargo or a test binary run as root would leave root's files in the
+    shared target directory. The comparisons that decide do not depend on being root.
+  - Ticket 04 left the root clause of `read_key_given` untested by the dispatcher's decision. A
+    uid of root that a test could set would widen a path of security for tests alone.
+  - The hand-offs of tickets 03 and 04 name the gap.
 - The flaky tests are decided by a stress run: the test alone, twenty times in a row, while twice
   as many busy loops as processors run. The hand-off names the run on the unfixed and the fixed
   tree, and the injected stall or delay where the busy loops do not reproduce the failure.
