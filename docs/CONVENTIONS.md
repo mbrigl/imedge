@@ -92,7 +92,11 @@ skimmed. The design revision drops what prevented nothing
   `common::within` of the hub's tests or the retry of `Hub::inventory`, set far beyond the time
   the step needs. The tests of tickets 08, 09, 31, and 36 failed under load or were sent back
   for waiting on a clock. In December 2026 a hub test that took one reply as the last event, and a
-  self-test that asserted a run ended within two seconds, each failed in CI under load.
+  self-test that asserted a run ended within two seconds, each failed in CI under load. A stress
+  run proves a fix of a flaky test only where it fails on the unfixed tree. Where load alone does
+  not make it fail, a stall or a collision injected at the suspected step is the evidence. In
+  tickets 01 and 02 of backlog-defects-hygiene, twenty runs beside busy loops passed on the unfixed
+  tree, and only an injected stall and an injected socket on the port showed the cause.
 - **A test process forks while it holds nothing a child keeps** — a child that another thread of the
   test process forks holds a copy of every descriptor until it runs its program. So a test starts
   its processes through a guard its crate's tests share, where the crate has one, as
@@ -115,6 +119,14 @@ skimmed. The design revision drops what prevented nothing
   mesh-hardening put the caller off the loop it tested, and three reviews of ticket 05 found seeds
   whose cost the tests never wrote. Ticket 06 of takeover-hardening tested that a peer link stays
   up through the local socket, not through a peer link, and its review named it.
+- **Root decides on the descriptor it opened** — a command run as root that gives a file or a
+  directory to another user, changes its mode, or reads it for that user decides on the
+  descriptor it opened. It never decides on a name, or on what an earlier step did by that name,
+  since a user who can write to the parent may swap the entry between the two. It gives a file
+  away only after it has read the file as what it must be. The first review of ticket 03 of
+  backlog-defects-hygiene found a directory given away on the flag of the `mkdirat` that made a
+  directory by that name; the first review of ticket 04 found a key given away before it was
+  parsed as a key.
 - **A hook for tests stays out of the public API** — a hook that only tests call stands behind a
   feature `testing` of its crate or in a test-support module, never in the public API, so that
   production code cannot call it. A build without the feature offers no hook, as `TestCa` of
