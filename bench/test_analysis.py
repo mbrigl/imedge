@@ -899,7 +899,11 @@ class RustNode(unittest.TestCase):
 
 
 # The recorded window of 2026-12-01 (boot 52c51372), trimmed from its reports: the PHP node's
-# ingest alone (`--only ingest`, 23:14:34) and the Rust hub at 4ca4748 (23:14:50), back to back.
+# ingest alone (`--only ingest`, 23:14:34) and the Rust hub (23:14:50), back to back. The hub was
+# built from the commit "fix(bench): each change source links from a loopback address of its own",
+# which a rebase rewrote before it merged; bc9847e6 of ticket 05 of the hub folds it in on main.
+# The program's name in the evidence of RECORDED_HUB carries the short SHA of the rewritten commit,
+# which no branch holds, as the run wrote it.
 # RECORDED_LOAD is the `load` of the hub's report: its `lag_by_second` (600 samples), its `usage`,
 # and 99 of its 100 positions are left out; every value kept is as the run wrote it.
 RECORDED_BOOT = {"boot_id": "52c51372-dd46-4c93-bfa6-b5eef5358815",
