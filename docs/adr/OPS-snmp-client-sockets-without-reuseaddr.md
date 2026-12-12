@@ -183,8 +183,12 @@ release makes the patch unneeded.
   client port in use fails with `EADDRINUSE` instead of sharing it; the adapter binds port 0 only.
   The socket systemd passes for traps keeps `SO_REUSEADDR`; on a port from 1024 up another local
   process can share it until a decision clears the option.
-- Follow-ups: the move to a release of async-snmp that takes a bound client socket, together with
-  the other two changes; the upstream report of the option.
+- Follow-ups:
+  - the move to a release of async-snmp that takes a bound client socket, together with the other
+    two changes;
+  - the upstream report of the option;
+  - the socket systemd passes for traps: ticket 12 of `docs/plan/backlog-defects-hygiene/` has
+    the node clear `SO_REUSEADDR` on it, by the maintainer's decision of 2026-12-12.
 
 ## Enforcement
 
