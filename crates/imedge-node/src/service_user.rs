@@ -1,7 +1,8 @@
 //! The service user, which runs the node, and the hand-over of what a command run as root wrote
-//! for it: the migration of a PHP node (`migrate_php`) and the enrollment at the Rust hub
-//! ([`crate::enrollment`]), whose key and certificate the node renews as that user
-//! (API-node-renews-over-hub-link).
+//! for it: the migration of a PHP node (`migrate_php`), and the enrollment at the Rust hub
+//! ([`crate::enrollment`]) and the commands `csr`, `certificate`, and `trust` with `--hub-link`
+//! through its walk ([`crate::certificates`]), whose key and certificate the node renews as that
+//! user (API-node-renews-over-hub-link).
 //!
 //! Such a command runs as root in directories the service user owns, which could swap a file or
 //! a directory there for a link to one of root's. So [`hand_over`] opens each directory on the

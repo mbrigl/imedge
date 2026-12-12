@@ -264,11 +264,33 @@ pub(crate) fn replace_at(
         Ok(()) | Err(Errno::ENOENT) => {}
         Err(e) => return Err(failed(&e)),
     }
+    let written = write_new_at(dir, staged, path, content, mode, owner)
+        .and_then(|()| renameat(dir, staged, dir, name).map_err(|e| failed(&e)))
+        .and_then(|()| fsync(dir).map_err(|e| failed(&e)));
+    if written.is_err() {
+        let _ = unlinkat(dir, staged, UnlinkatFlags::NoRemoveDir);
+    }
+    written
+}
+
+/// Writes the new entry `name` of the directory `dir`, which is `path`, as a file of `content`
+/// and mode `mode`, of the user and group `owner` where one is named, given before a byte of it
+/// is written, and synced. It refuses an entry that exists, a link among them, and follows none;
+/// where it fails after it made the file, it removes it.
+pub(crate) fn write_new_at(
+    dir: &OwnedFd,
+    name: &OsStr,
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+    owner: Option<(u32, u32)>,
+) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
     let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW;
     let mut file = File::from(
         openat(
             dir,
-            staged,
+            name,
             flags | OFlag::O_CLOEXEC,
             Mode::from_bits_truncate(mode),
         )
@@ -283,11 +305,9 @@ pub(crate) fn replace_at(
             file.write_all(content)
                 .and_then(|()| file.sync_all())
                 .map_err(|e| failed(&e))
-        })
-        .and_then(|()| renameat(dir, staged, dir, name).map_err(|e| failed(&e)))
-        .and_then(|()| fsync(dir).map_err(|e| failed(&e)));
+        });
     if written.is_err() {
-        let _ = unlinkat(dir, staged, UnlinkatFlags::NoRemoveDir);
+        let _ = unlinkat(dir, name, UnlinkatFlags::NoRemoveDir);
     }
     written
 }

@@ -299,64 +299,22 @@ impl Files {
         self.opened(owner, &missing)
     }
 
-    /// The first pass: where `owner` is named, the service user that renews the files as root
-    /// runs the command, it checks each directory without making one. The service user must
-    /// enter each directory on the way, and write to the directories of the key and the
-    /// certificate where they exist. Returns those of the two that are missing.
+    /// The first pass, [`missing_directories`]: the service user must write to the directories
+    /// of the key and the certificate, which it renews, and enter that of the CA certificate.
     fn missing(&self, owner: Option<ServiceUser>) -> Result<Vec<PathBuf>, String> {
-        let mut missing = Vec::new();
-        for (file, renewed) in [
-            (&self.ca, false),
-            (&self.certificate, true),
-            (&self.key, true),
-        ] {
-            let dir = directory_of(file)?;
-            match walk_checked(&dir, false, owner)? {
-                Some(opened) => {
-                    if let (true, Some(owner)) = (renewed, owner) {
-                        owner.may(&dir, &opened, Access::Write, &give_hint(owner, &dir))?;
-                    }
-                }
-                None if renewed => missing.push(dir),
-                None => {}
-            }
-        }
-        Ok(missing)
+        missing_directories(
+            &[
+                (&self.ca, Access::Enter),
+                (&self.certificate, Access::Write),
+                (&self.key, Access::Write),
+            ],
+            owner,
+        )
     }
 
-    /// The second pass: it makes the directories missing, of root and mode 0755, and gives each
-    /// of `missing` to the service user `owner` where the directory it opened there is root's
-    /// and empty, of mode 0755, as each one it made is. It decides on the opened directory
-    /// alone: the service user could have put one of root's that holds files in that place
-    /// since the first pass, or since the walk made it there. That one stays as it is, and the
-    /// pass refuses it where the service user cannot write to it.
+    /// The second pass, [`open_at`] for each file.
     fn opened(&self, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Result<Opened, String> {
-        let at = |file: &Path| -> Result<At, String> {
-            let path = directory_of(file)?;
-            let dir = walk_checked(&path, true, owner)?
-                .ok_or_else(|| format!("cannot open {}", path.display()))?;
-            if let (true, Some(owner)) = (missing.contains(&path), owner) {
-                if roots_and_empty(&dir, &path, nix::unistd::geteuid().as_raw())? {
-                    nix::sys::stat::fchmod(&dir, nix::sys::stat::Mode::from_bits_truncate(0o755))
-                        .map_err(|e| format!("{} cannot be given its mode: {e}", path.display()))?;
-                    std::os::unix::fs::fchown(&dir, Some(owner.uid), Some(owner.gid)).map_err(
-                        |e| format!("cannot give {} to the service user: {e}", path.display()),
-                    )?;
-                } else {
-                    owner.may(&path, &dir, Access::Write, &give_hint(owner, &path))?;
-                }
-            }
-            let name = file
-                .file_name()
-                .ok_or_else(|| format!("{} names no file", file.display()))?
-                .to_owned();
-            Ok(At {
-                dir,
-                name,
-                path: file.to_owned(),
-            })
-        };
-        let key = at(&self.key)?;
+        let key = open_at(&self.key, owner, missing)?;
         let pending = At {
             dir: key
                 .dir
@@ -366,12 +324,80 @@ impl Files {
             path: self.pending(),
         };
         Ok(Opened {
-            ca: at(&self.ca)?,
-            certificate: at(&self.certificate)?,
+            ca: open_at(&self.ca, owner, missing)?,
+            certificate: open_at(&self.certificate, owner, missing)?,
             key,
             pending,
         })
     }
+}
+
+/// Opens the directory of the file `file` of the hub link that the command `csr`,
+/// `certificate`, or `trust` with `--hub-link` writes as root for the service user `owner`, in
+/// the two passes of the enrollment: the service user must enter each directory on the way and
+/// write to that of the file, which is made and given to it where it is missing.
+///
+/// # Errors
+/// Before anything is made, where the service user cannot enter a directory on the way or write
+/// to the directory of the file, naming it, or where a link or a `..` lies on the way.
+pub(crate) fn open_given(file: &Path, owner: ServiceUser) -> Result<At, String> {
+    let missing = missing_directories(&[(file, Access::Write)], Some(owner))?;
+    open_at(file, Some(owner), &missing)
+}
+
+/// The first pass: where `owner` is named, the service user that gets the files as root runs the
+/// command, it checks the directory of each of `files` without making one. The service user must
+/// enter each directory on the way, and have the access each file names to its directory where
+/// that exists. Returns the directories missing of the files it must write to.
+fn missing_directories(
+    files: &[(&Path, Access)],
+    owner: Option<ServiceUser>,
+) -> Result<Vec<PathBuf>, String> {
+    let mut missing = Vec::new();
+    for &(file, access) in files {
+        let dir = directory_of(file)?;
+        match walk_checked(&dir, false, owner)? {
+            Some(opened) => {
+                if let (Access::Write, Some(owner)) = (access, owner) {
+                    owner.may(&dir, &opened, Access::Write, &give_hint(owner, &dir))?;
+                }
+            }
+            None if access == Access::Write => missing.push(dir),
+            None => {}
+        }
+    }
+    Ok(missing)
+}
+
+/// The second pass, for the file `file`: it makes the directories missing, of root and mode
+/// 0755, and gives the directory of `file`, where it is one of `missing`, to the service user
+/// `owner` where the directory it opened there is root's and empty, of mode 0755, as each one it
+/// made is. It decides on the opened directory alone: the service user could have put one of
+/// root's that holds files in that place since the first pass, or since the walk made it there.
+/// That one stays as it is, and the pass refuses it where the service user cannot write to it.
+fn open_at(file: &Path, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Result<At, String> {
+    let path = directory_of(file)?;
+    let dir = walk_checked(&path, true, owner)?
+        .ok_or_else(|| format!("cannot open {}", path.display()))?;
+    if let (true, Some(owner)) = (missing.contains(&path), owner) {
+        if roots_and_empty(&dir, &path, nix::unistd::geteuid().as_raw())? {
+            nix::sys::stat::fchmod(&dir, nix::sys::stat::Mode::from_bits_truncate(0o755))
+                .map_err(|e| format!("{} cannot be given its mode: {e}", path.display()))?;
+            std::os::unix::fs::fchown(&dir, Some(owner.uid), Some(owner.gid))
+                .map_err(|e| format!("cannot give {} to the service user: {e}", path.display()))?;
+        } else {
+            owner.may(&path, &dir, Access::Write, &give_hint(owner, &path))?;
+        }
+    }
+    let name = file
+        .file_name()
+        .ok_or_else(|| format!("{} names no file", file.display()))?
+        .to_owned();
+    Ok(At {
+        dir,
+        name,
+        path: file.to_owned(),
+    })
 }
 
 /// What the operator does where the service user cannot write to the directory `dir`.
@@ -428,7 +454,7 @@ const KEY_AT_MOST: u64 = 64 * 1024;
 
 /// A file of the hub link: the directory it lies in, opened from `/` with no link followed, its
 /// name there, and its path for the messages.
-struct At {
+pub(crate) struct At {
     dir: OwnedFd,
     name: OsString,
     path: PathBuf,
@@ -437,7 +463,12 @@ struct At {
 impl At {
     /// Replaces the file by `content` of mode `mode` through its directory, of the service user
     /// `owner` where one is named.
-    fn replace(&self, content: &[u8], mode: u32, owner: Option<ServiceUser>) -> Result<(), String> {
+    pub(crate) fn replace(
+        &self,
+        content: &[u8],
+        mode: u32,
+        owner: Option<ServiceUser>,
+    ) -> Result<(), String> {
         no_follow::replace_at(
             &self.dir,
             &self.name,
@@ -446,6 +477,55 @@ impl At {
             mode,
             owner.map(|o| (o.uid, o.gid)),
         )
+    }
+
+    /// Writes the file, which must not exist, as `content` of mode `mode` through its directory,
+    /// of the service user `owner` where one is named, and syncs the directory. A file that
+    /// exists stays as it is, and one it made but could not write whole is removed.
+    pub(crate) fn write_new(
+        &self,
+        content: &[u8],
+        mode: u32,
+        owner: Option<ServiceUser>,
+    ) -> Result<(), String> {
+        let owner = owner.map(|o| (o.uid, o.gid));
+        no_follow::write_new_at(&self.dir, &self.name, &self.path, content, mode, owner)?;
+        nix::unistd::fsync(&self.dir)
+            .map_err(|e| format!("cannot write {}: {e}", self.path.display()))
+    }
+
+    /// The text of the file where it exists, given first to the service user `owner` where one
+    /// is named; `None` where it does not exist. It reads [`KEY_AT_MOST`] bytes at most, and
+    /// refuses a link, an entry that is no regular file, a file with a second hard link, and,
+    /// with `owner`, a file of a user that is neither root nor the service user.
+    pub(crate) fn read_given(&self, owner: Option<ServiceUser>) -> Result<Option<String>, String> {
+        let Some(file) = no_follow::open_file_at(&self.dir, &self.name, &self.path)? else {
+            return Ok(None);
+        };
+        if let Some(owner) = owner {
+            let uid = file
+                .metadata()
+                .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?
+                .uid();
+            if uid != 0 && uid != owner.uid {
+                return Err(format!(
+                    "{} is owned by the user {uid}, neither by root, which runs the command, nor \
+                     by the service user",
+                    self.path.display()
+                ));
+            }
+            std::os::unix::fs::fchown(&file, Some(owner.uid), Some(owner.gid)).map_err(|e| {
+                format!(
+                    "cannot give {} to the service user: {e}",
+                    self.path.display()
+                )
+            })?;
+        }
+        let mut text = String::new();
+        #[allow(clippy::disallowed_methods, reason = "bounded to KEY_AT_MOST by take")]
+        std::io::Read::read_to_string(&mut std::io::Read::take(file, KEY_AT_MOST), &mut text)
+            .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
+        Ok(Some(text))
     }
 }
 
@@ -463,32 +543,7 @@ impl Opened {
     /// and true; or a new key, kept as the pending key of mode 0600 before it is used, and false.
     fn pending_key(&self, owner: Option<ServiceUser>) -> Result<(String, bool), String> {
         let pending = &self.pending;
-        if let Some(file) = no_follow::open_file_at(&pending.dir, &pending.name, &pending.path)? {
-            if let Some(owner) = owner {
-                let uid = file
-                    .metadata()
-                    .map_err(|e| format!("cannot read {}: {e}", pending.path.display()))?
-                    .uid();
-                if uid != 0 && uid != owner.uid {
-                    return Err(format!(
-                        "{} is owned by the user {uid}, neither by root, which runs the command, \
-                         nor by the service user",
-                        pending.path.display()
-                    ));
-                }
-                std::os::unix::fs::fchown(&file, Some(owner.uid), Some(owner.gid)).map_err(
-                    |e| {
-                        format!(
-                            "cannot give {} to the service user: {e}",
-                            pending.path.display()
-                        )
-                    },
-                )?;
-            }
-            let mut key = String::new();
-            #[allow(clippy::disallowed_methods, reason = "bounded to KEY_AT_MOST by take")]
-            std::io::Read::read_to_string(&mut std::io::Read::take(file, KEY_AT_MOST), &mut key)
-                .map_err(|e| format!("cannot read {}: {e}", pending.path.display()))?;
+        if let Some(key) = pending.read_given(owner)? {
             return Ok((key, true));
         }
         let key = new_key().map_err(|e| e.to_string())?;

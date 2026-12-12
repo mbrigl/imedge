@@ -19,9 +19,9 @@ command prints its full help with `--help`.
 | `init` | `--name` (host name), `--role` (`edge`), `--output`, `--group` (`imedge`) | Writes the configuration of a new node with a new UUID; standard output without `--output`; never replaces a file; mode 0640 with the group |
 | `import-php` | `--home` (`/var/lib/imedge`), `--env-file` (repeatable; `/etc/default/imedge`, `/etc/sysconfig/imedge`), `--role`, `--beside-hub`, `--output`, `--group` | Translates a PHP node's configuration; refuses a field it has no place for and a PHP node with the inventory feature |
 | `migrate-php` | as `import-php`, and `--peer ADDRESS=UUID` (repeatable), `--pki` (`<home>/pki`), `--redis-server` (`redis-server`), `--hub-position <ms>-<seq>`, `--hub-mysql`, `--hub-mysql-option` (repeatable), `--hub-database` (`imedge`), `--force`, `--owner` (`imedge`) | Switches a stopped PHP edge node to this node ([chapter 6](06-parallel-operation.md#switching-an-edge-node)) |
-| `csr` | `--hub-link`, `--config` | Prints the node's certificate signing request, making the key first; of the peer links, or of `[hub-link]` |
-| `certificate` | `--cert <PEM>`, `--hub-link`, `--config` | Stores the signed certificate |
-| `trust` | `--ca-cert <PEM>`, `--hub-link`, `--config` | Trusts a CA certificate and prints the SHA-256 fingerprint of each; with `--hub-link` the one CA of the hub link |
+| `csr` | `--hub-link`, `--config` | Prints the node's certificate signing request, making the key first; of the peer links, or of `[hub-link]`; with `--hub-link` run as root, gives the key, and its directory where it made it, to `imedge`, as `enroll` does |
+| `certificate` | `--cert <PEM>`, `--hub-link`, `--config` | Stores the signed certificate; with `--hub-link` run as root, gives it, and its directory where it made it, to `imedge`, as `enroll` does |
+| `trust` | `--ca-cert <PEM>`, `--hub-link`, `--config` | Trusts a CA certificate and prints the SHA-256 fingerprint of each; with `--hub-link` the one CA of the hub link, run as root given with its directory where it made it to `imedge`, as `enroll` does |
 | `enroll` | `--address host:port`, `--pki` (`/var/lib/imedge/pki`), `--config` | Enrolls at the Rust hub with the token on standard input ([Constellation C](04-constellation-c.md#enrollment)) |
 | `hub follow <UUID>` | `--config` | Follows the Rust hub of `[hub-link]` or the PHP hub of `[mesh.peers]`; writes `followed-hub`; a running node takes it at once |
 | `hub accept` | `--config` | Accepts the followed Rust hub; writes `accepted-hub`; refused while the node follows the PHP hub |
@@ -166,7 +166,9 @@ The node's keys are written with hyphens (`followed-hub`), the hub's with unders
 | `/etc/imedge/node.toml` | the writer, `imedge`, 0640 | `imedge init`, `import-php`, `migrate-php`; `enroll`, `hub follow`, `hub accept` change it in place |
 | `/var/lib/imedge` | `imedge`, 0750 | `install.sh` |
 | `/var/lib/imedge/pki` | `imedge`, 0750 | `install.sh` (as `imedge`) |
-| `/var/lib/imedge/pki/hub-node.key`, `.pending` | `imedge`, 0600 | `imedge enroll`, the renewal |
+| `/var/lib/imedge/pki/hub-node.key`, `.pending` | `imedge`, 0600 | `imedge enroll`, `imedge csr --hub-link` (the key), the renewal |
+| `/var/lib/imedge/pki/hub-node.pem` | `imedge`, 0644 | `imedge enroll`, `imedge certificate --hub-link`, the renewal |
+| `/var/lib/imedge/pki/hub-ca.pem` | `imedge`, 0644 | `imedge enroll`, `imedge trust --hub-link` |
 | `/var/lib/imedge/pki/node.key` | `imedge`, 0600 | `imedge csr`, `migrate-php` |
 | `/var/lib/imedge/state.redb` | `imedge` | the node |
 | `/var/lib/imedge-rollback/` | root, 0700 | the operator, before `dnf remove`; the rollback |

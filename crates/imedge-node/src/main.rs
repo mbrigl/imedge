@@ -268,13 +268,19 @@ macro_rules! mesh {
 }
 
 /// The commands `csr`, `certificate`, and `trust`, for the peer links of the PHP mesh or, with
-/// `--hub-link`, for the hub link.
+/// `--hub-link`, for the hub link, whose files they give to the service user where they run as
+/// root, as `enroll` does.
 fn certificate_command(command: Command) -> Result<(), String> {
+    let owner = || {
+        owner_as(nix::unistd::geteuid().as_raw(), &|path| {
+            std::fs::read_to_string(path)
+        })
+    };
     match command {
         Command::Csr { hub_link, config } => {
             let config = load(&config)?;
             let request = if hub_link {
-                certificates::hub_link_csr(&config)?
+                certificates::hub_link_csr(&config, owner()?)?
             } else {
                 mesh!(peer_links::csr(&config))?
             };
@@ -288,7 +294,7 @@ fn certificate_command(command: Command) -> Result<(), String> {
         } => {
             let config = load(&config)?;
             if hub_link {
-                certificates::store_hub_link_certificate(&config, &cert)?;
+                certificates::store_hub_link_certificate(&config, &cert, owner()?)?;
             } else {
                 mesh!(peer_links::store_certificate(&config, &cert))?;
             }
@@ -302,7 +308,7 @@ fn certificate_command(command: Command) -> Result<(), String> {
         } => {
             let config = load(&config)?;
             let fingerprints = if hub_link {
-                vec![certificates::trust_hub_ca(&config, &ca_cert)?]
+                vec![certificates::trust_hub_ca(&config, &ca_cert, owner()?)?]
             } else {
                 mesh!(peer_links::trust(&config, &ca_cert))?
             };
