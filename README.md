@@ -351,8 +351,9 @@ the token's fingerprint, so another node of that CA cannot play the hub and lear
 writes its key, its certificate, and the CA certificate where `[hub-link]` names them, or into
 `/var/lib/imedge/pki` (`--pki`), adding the section `[hub-link]` with the hub's address and UUID
 where the configuration has none. Run as root, it gives the pending key, the key, the certificates,
-and the directories of the key and the certificate where it made them to the service user
-`imedge`, which renews them. Before it sends the token, it refuses where that user or its group
+and the directories of the key and the certificate where it made them, or where it found one
+missing and then opened one of root's that is empty, to the service user `imedge`, which renews
+them. Before it sends the token, it refuses where that user or its group
 does not exist, where `imedge` cannot enter a directory on the way, and where a directory of the
 key or the certificate exists and `imedge` cannot write to it, naming the `chown` that fixes it.
 It also refuses a symbolic link on the way to those directories, run as root or not, such as a
