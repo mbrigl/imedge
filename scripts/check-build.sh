@@ -454,8 +454,9 @@ TOOL_DIRS=(/usr/sbin /sbin)
 # the step's log get it without the sections of the tests that passed, as cargo test prints it
 # without the option: from a line "successes:" up to the next "failures:" or "test result:". Once a
 # binary's "failures:" is seen, nothing more of it is hidden, so a failing test that prints
-# "successes:" keeps all its output on the terminal. Then each line of a test's output that ends in "this test checks nothing"
-# is read (notices). With --no-run, no test runs, and there is nothing to read.
+# "successes:" keeps all its output on the terminal. Then each line of a test's output that ends
+# in "this test checks nothing" is read (notices). With --no-run, no test runs, and there is
+# nothing to read.
 cargo_test() {
   local start rc
   if [[ " $* " == *" --no-run "* ]]; then
