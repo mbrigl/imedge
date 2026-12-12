@@ -46,8 +46,9 @@ misses the stamp, as today.
 
 - Touches: `scripts/check-build.sh` (`RELEASE_INPUTS`, `release_digest`, `static_release`, and
   its header), `scripts/test-check-build.sh` (the release cases), `docs/ARCHITECTURE.md` (part
-  *Build script*), `docs/backlog/check-build-is-its-own-release-input.md` (deleted by the commit
-  that filed this ticket; git history keeps it).
+  *Build script*).
+- The backlog entry `check-build-is-its-own-release-input`, deleted by the commit that filed this
+  ticket: `git show ac0916e3^:docs/backlog/check-build-is-its-own-release-input.md`.
 - [NUC-checks-are-bash](../../adr/NUC-checks-are-bash.md) and
   [OPS-cargo-tests-name-all-failures](../../adr/OPS-cargo-tests-name-all-failures.md): header,
   *Decision*, *Enforcement*.

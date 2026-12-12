@@ -1,4 +1,4 @@
-# Ticket: Root gives files to the service user by one walk that an ADR decides
+# Ticket: An ADR decides how root gives files to the service user
 
 ## What to build
 
@@ -28,42 +28,46 @@ of that more than once:
   became tickets 03 and 04.
 - The backlog entry `enroll-second-pass-does-not-check-write-access-again`, filed by
   backlog-defects-hygiene, records one more.
-- The two meanings of root of ticket 04 (`read_key_given` compares with 0, `roots_and_empty` with
-  `geteuid()`) stand by decision 19 of that plan; this ticket does not reopen that decision. It
-  states it in the ADR.
 
-The convention *Root decides on the descriptor it opened* of `docs/CONVENTIONS.md`, added by the
-design revision of 2026-12-12, holds the lesson as prose. This ticket proposes an ADR through the
-`propose-adr` skill that decides the walk: which commands give, what they give (only what the
-walk made, or a directory of root's that is empty), on which descriptor they decide, and what
-they refuse. Once the maintainer accepts it, the session moves the walk into one module that the
-three commands share, and `hand_over` gives through it, or the ADR says why the migration keeps
-its own.
+This ticket proposes an ADR through the `propose-adr` skill, its interrogation of the maintainer
+included. The ADR decides:
+
+- which commands give files to the service user;
+- what they give: only what the walk made, or a directory of root's that is empty;
+- that each give, change of mode, and read for that user decides on the descriptor the walk
+  opened;
+- what they refuse;
+- whether the migration gives through the same walk, or why it keeps its own;
+- how root is recognised. Ticket 04 of backlog-defects-hygiene left two comparisons:
+  `read_key_given` compares with 0, and `roots_and_empty` with `geteuid()`. Decision 19 of that
+  plan accepted only that the root clause of `read_key_given` stays untested, rather than a uid
+  of root that a test could set. It did not decide that both comparisons stay. The ADR may unify
+  them, within that decision.
+
+Ticket 04 of this plan moves the code once the ADR is accepted. This ticket changes no code.
 
 ## Acceptance criteria
 
+- [ ] Given the interrogation of the `propose-adr` skill, when the maintainer has answered, then a
+      `proposed` ADR stands under `docs/adr/` with its index row, in commits of ADRs only, and
+      the hand-off quotes the maintainer's answers that shaped it.
 - [ ] Given the proposed ADR, when the maintainer has decided it, then it is accepted or rejected
-      by them, and its *Enforcement* names the tests that cite it.
-- [ ] Given the accepted ADR, when the walk has moved, then one module of `crates/imedge-node/src/`
-      holds the give, and `enrollment.rs`, `certificates.rs`, and `migrate_php.rs` call it; the
-      hand-off names each function that moved or went.
-- [ ] Given the tests of the enrollment, of the hub link certificates, and of the migration, when
-      the move lands, then each passes unchanged, or the hand-off names the reason for each one
-      that changed.
-- [ ] Given a mutant that gives a directory on a name instead of the opened descriptor, when the
-      tests run, then one of them fails; the hand-off names the mutant and the test.
+      by them, and the hand-off names the decision. On a rejection, ticket 04 is deleted unworked
+      in the same change, with the reason in its commit message.
+- [ ] Given the ADR, when `scripts/check-docs.sh`, `scripts/check-adr-applies-paths.sh`, and
+      `scripts/sensor-plain-rules.sh --require` run, then each passes.
 
 ## Read first
 
-- Touches: `crates/imedge-node/src/enrollment.rs`, `certificates.rs`, `migrate_php.rs`,
-  `no_follow.rs`, `service_user.rs`, `main.rs`, their tests `crates/imedge-node/tests/` and
-  `crates/imedge-hub/tests/enrollment.rs`, and `docs/ARCHITECTURE.md` (the node's composition).
-- [SEC-enrollment-on-hub-link-port](../../adr/SEC-enrollment-on-hub-link-port.md),
+- Touches: `docs/adr/` (the new ADR and `README.md`).
+- The code it decides on, read only: `crates/imedge-node/src/enrollment.rs`, `certificates.rs`,
+  `migrate_php.rs`, `no_follow.rs`, `service_user.rs`, `main.rs`.
+- [SEC-tokens-name-node-until-switch](../../adr/SEC-tokens-name-node-until-switch.md),
   [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md), and
   [API-node-renews-over-hub-link](../../adr/API-node-renews-over-hub-link.md): header, *Decision*,
   *Enforcement*.
 - `docs/CONVENTIONS.md`: *Root decides on the descriptor it opened*, *A test of a defence builds
-  the attack*.
+  the attack*, *A hook for tests stays out of the public API*.
 - The hand-offs of tickets 03 and 04 of backlog-defects-hygiene, in the pull request of that plan
   (#23): why no test runs as real root.
 
@@ -73,9 +77,7 @@ its own.
 
 ## Mode
 
-with the human: the ticket needs a decision no ADR covers
+with the human: the ticket takes a decision no ADR covers
 ([OPS-claude-code-human-merges §10](../../adr/OPS-claude-code-human-merges.md)), and the
 maintainer decides ADRs
-([OPS-claude-code-human-merges §12](../../adr/OPS-claude-code-human-merges.md)). The move after
-the acceptance touches node keys and certificates, so its review checks it against the threats of
-the specification ([OPS-claude-code-human-merges §9](../../adr/OPS-claude-code-human-merges.md)).
+([OPS-claude-code-human-merges §12](../../adr/OPS-claude-code-human-merges.md)).
