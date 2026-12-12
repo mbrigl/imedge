@@ -604,7 +604,7 @@ alone beside the PHP hub there, the PHP node's files untouched
   files are left out on both sides, which hides each difference among them, so take the UUID
   from that file of the PHP hub's Icinga store directory. In SQLite mode the rows the
   PHP hub holds alone that the import leaves out, by the import's own rule, are listed apart, as
-  *Known differences*, and fail no run.
+  *Rows the import leaves out*, and fail no run.
   Each hub writes the rows of a node's entries and the node's position in one transaction, and
   the report names both positions of each node. While one hub has written an entry of a node
   that the other has not yet, the two stand at different positions of its stream: the comparison

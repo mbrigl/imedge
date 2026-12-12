@@ -219,14 +219,14 @@ differences it lists:
 
 - *Configuration drift*: targets, discovery candidates, and credentials written into the PHP hub's
   database after the copy or the import; a secret shows as `(secret)`;
-- *Known differences*, SQLite mode: rows the PHP hub holds that the import leaves out by its own
-  rule;
+- *Rows the import leaves out*, SQLite mode: rows the PHP hub holds that the import leaves out by
+  its own rule, one of the known differences of G-4;
 - notes, such as a node read again until its positions agreed, or a metric store whose files only
   the PHP hub holds.
 
-A run with a difference fails, so `systemctl --failed` shows it; drift and known differences fail
-no run. A node neither hub knows fails the run. Until every edge node is linked to both hubs, put
-`--node <UUID>` for each linked one into `COMPARE_OPTIONS`.
+A run with a difference fails, so `systemctl --failed` shows it; drift and the rows the import
+leaves out fail no run. A node neither hub knows fails the run. Until every edge node is linked to
+both hubs, put `--node <UUID>` for each linked one into `COMPARE_OPTIONS`.
 
 **Acceptance criterion of the shadow operation.** Criterion G-4: both hubs hold the same inventory
 records, targets, and tenants ([specification](../SPECIFICATION.md#goals--success-criteria)). The

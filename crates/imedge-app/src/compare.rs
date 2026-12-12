@@ -1109,8 +1109,8 @@ impl Report {
     }
 
     /// The report as Markdown: a summary with the nodes and their positions, the differences of
-    /// G-4, the known differences, then the configuration drift, each grouped by target, table,
-    /// and column.
+    /// G-4, the rows the import leaves out, then the configuration drift, each grouped by target,
+    /// table, and column.
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "# Comparison of the PHP hub and the Rust hub\n");
@@ -1161,8 +1161,8 @@ impl Report {
         if !self.known.is_empty() {
             let _ = writeln!(
                 out,
-                "\n## Known differences\n\nRows of targets the PHP hub's database ties to no \
-                 node, which the import leaves out; no difference of G-4.\n"
+                "\n## Rows the import leaves out\n\nRows of targets the PHP hub's database ties \
+                 to no node, which the import leaves out; no difference of G-4.\n"
             );
             grouped(&mut out, &self.known);
         }
@@ -1577,6 +1577,7 @@ mod tests {
     // import leaves out, by its own rule, is a known difference in SQLite mode and fails no run;
     // in MySQL mode it stays a difference. A file of the same unplaced device that the import
     // places, by its node or its store, and the Rust hub then lost, is a difference.
+    // Verifies: G-4
     #[test]
     fn a_row_the_import_left_out_is_a_known_difference_and_a_file_it_placed_is_not() {
         let mut php = fake("noc@example.com", "public", 161);
@@ -1587,7 +1588,11 @@ mod tests {
         assert!(!report.differs(), "{:?}", report.differences);
         assert_eq!(report.known.len(), 1);
         assert_eq!(report.known[0].target, DEVICE.to_string());
-        assert!(report.to_markdown().contains("## Known differences"));
+        assert!(
+            report
+                .to_markdown()
+                .contains("\n## Rows the import leaves out\n")
+        );
         let report = compared_with(&php, &rust, &[], &[], Some(&BTreeSet::new())).unwrap();
         assert_eq!((report.differences.len(), report.known.len()), (1, 0));
         let report = compared_with(&php, &rust, &[], &[], None).unwrap();
