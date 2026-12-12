@@ -98,6 +98,5 @@ frontier sensor reads no status of an ADR. The change that accepts the ADR turns
 - A wrong result shows as the new test red, or as a test of the adapter or the hub red where a
   socket of async-snmp needed the option; the revert undoes it.
 - Stop: the session hands off when a UDP socket of async-snmp or the adapter turns out to need
-  `SO_REUSEADDR`, when
-  the patch needs a change beyond the ADR's clause 1, or when the test cannot learn the adapter's
-  ports without a public function for tests alone after two attempts.
+  `SO_REUSEADDR`, when the patch needs a change beyond the ADR's clause 1, or when the test
+  cannot learn the adapter's ports without a public function for tests alone after two attempts.

@@ -32,6 +32,8 @@ named a tenth. They fall into three kinds.
   name the case and the link.
 - No other socket takes a port of the SNMP adapter, so an edge node gets the answers to its
   polls on a busy host.
+- No other socket shares the trap port that systemd passes the edge node, on a port from 1024 up
+  too.
 - The full check fails where a test checks nothing although every tool it needs is installed,
   and reports every other test that checks nothing.
 - The hub's tests accept the edge's program wherever cargo finds it fresh.
@@ -116,6 +118,9 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   answers. The maintainer decided on 2026-12-12 that the vendored copy binds them without the
   option, by a new ADR and a ticket of their own. Ticket 02 resumes once that ticket lands. An
   upstream report is drafted for the maintainer to send.
+- systemd passes the trap socket with `SO_REUSEADDR` set, and no setting of the socket unit turns
+  it off. The maintainer decided on 2026-12-12 that the node clears the option on the passed
+  socket once it has taken it, by a ticket of its own.
 - The two flaky tests are fixed by reasoning: the session finds the race by reading and by a
   stress run under load. Each test orders by events, not the clock, and its failure message tells
   its cases apart. A ticket is done when the stress run under load passes. The hand-off states
@@ -151,6 +156,8 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   tree, and the injected stall or delay where the busy loops do not reproduce the failure.
 - The sockets of the SNMP adapter are tested at the adapter: a socket with `SO_REUSEADDR` fails to
   bind the port of each of its sockets, and a get through the adapter is answered.
+- The trap socket is tested at the systemd adapter's take, with a stand-in for systemd that
+  passes a socket with `SO_REUSEADDR` set: a socket with the option then fails to bind its port.
 - The guard that judges by mtimes is tested at its own function with a program and sources in a
   temporary tree. A guard that asks cargo is tested by a hub test that runs the edge's program
   after a touch of the lockfile. The build check's self-test holds its steps where they change.
