@@ -308,7 +308,7 @@ impl Profiles {
 /// Checks the profile `text` of the file named `name`, as the build does with every file under
 /// `profiles/`, without the checks against the other files; a hook for tests, which only the
 /// feature `testing` brings.
-#[cfg(any(test, feature = "testing"))]
+#[cfg(feature = "testing")]
 pub fn check_profile(name: &str, text: &str) -> Result<(), ProfileError> {
     definition::parse(name, text).map(|_| ())
 }
