@@ -3,25 +3,30 @@
 //! UDP socket named `traps` at 4, and a Unix datagram socket named `more` at 5, sets `LISTEN_FDS`,
 //! `LISTEN_FDNAMES`, and `LISTEN_PID` to its own process, and executes this test binary, which
 //! takes the socket `traps` and starts a shell as a node starts rrdtool. The shell finds neither
-//! the variables nor any of the sockets.
+//! the variables nor any of the sockets. The wrapper binds `traps` with `SO_REUSEADDR`, as systemd
+//! binds every socket of a socket unit; the taken socket no longer carries it.
 //!
 //! The test needs `python3` and `sh` on the `PATH`, which the Dev Container and CI have.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+use std::net::{Ipv6Addr, SocketAddr};
 use std::process::Command;
+
+use socket2::{Domain, Protocol, Socket, Type};
 
 /// The variable that tells this test binary it runs as the activated process.
 const ACTIVATED: &str = "IMEDGE_TEST_ACTIVATED";
 
 /// Executes the program after the port with a TCP listener at file descriptor 3, named `other`, a
-/// UDP socket bound to `127.0.0.1:<port>` at 4, named `traps`, and an unbound Unix datagram
-/// socket at 5, named `more`.
+/// UDP socket bound to `127.0.0.1:<port>` with `SO_REUSEADDR` at 4, named `traps`, and an unbound
+/// Unix datagram socket at 5, named `more`.
 const SOCKET_ACTIVATION: &str = "\
 import os, socket, sys
 other = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 other.bind(('127.0.0.1', 0))
 other.listen()
 traps = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+traps.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 traps.bind(('127.0.0.1', int(sys.argv[1])))
 more = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 passed = [os.dup(s.fileno()) for s in (other, traps, more)]
@@ -33,8 +38,10 @@ env = dict(os.environ, LISTEN_FDS='3', LISTEN_FDNAMES='other:traps:more',
 os.execve(sys.argv[2], sys.argv[2:], env)
 ";
 
-/// The activated process: takes the socket, says its address, and runs a shell that prints the
-/// variables of socket activation it got and which of the file descriptors 3 to 5 are open in it.
+/// The activated process: takes the socket, says its address, whether it carries `SO_REUSEADDR`,
+/// and how a dual-stack UDP socket with `SO_REUSEADDR` fares that binds its port. It then runs a
+/// shell that prints the variables of socket activation it got and which of the file descriptors 3
+/// to 5 are open in it.
 #[test]
 fn activated() {
     if std::env::var_os(ACTIVATED).is_none() {
@@ -43,7 +50,16 @@ fn activated() {
     let socket = imedge_adapter_systemd::passed_udp_socket("traps")
         .unwrap()
         .expect("the passed socket");
-    println!("taken {}", socket.local_addr().unwrap());
+    let address = socket.local_addr().unwrap();
+    println!("taken {address}");
+    println!(
+        "SO_REUSEADDR {}",
+        socket2::SockRef::from(&socket).reuse_address().unwrap()
+    );
+    match bind_shared(address.port()) {
+        Ok(_shared) => println!("shared bind succeeded"),
+        Err(error) => println!("shared bind failed: {:?}", error.kind()),
+    }
     let shell = Command::new("sh")
         .args([
             "-c",
@@ -60,6 +76,25 @@ fn activated() {
 // Verifies: OPS-trap-port-by-socket-activation
 #[test]
 fn the_node_takes_the_passed_socket_and_its_children_inherit_neither_it_nor_its_variables() {
+    let (address, stdout) = run_activated();
+    assert!(stdout.contains(&format!("taken {address}")), "{stdout}");
+    assert!(!stdout.contains("LISTEN_FDS="), "{stdout}");
+    assert!(!stdout.contains("LISTEN_PID="), "{stdout}");
+    assert!(!stdout.contains(" open"), "{stdout}");
+}
+
+/// Binds a dual-stack UDP socket with `SO_REUSEADDR` to `port`, as another local process could.
+fn bind_shared(port: u16) -> std::io::Result<Socket> {
+    let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_only_v6(false)?;
+    socket.set_reuse_address(true)?;
+    socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
+    Ok(socket)
+}
+
+/// Runs the stand-in for systemd on a free port of `127.0.0.1` with the activated process, and
+/// returns the port and what the activated process printed.
+fn run_activated() -> (std::net::SocketAddr, String) {
     let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let address = free.local_addr().unwrap();
     drop(free);
@@ -70,16 +105,28 @@ fn the_node_takes_the_passed_socket_and_its_children_inherit_neither_it_nor_its_
         .env(ACTIVATED, "1")
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success(),
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    (address, stdout)
+}
+
+// Ticket 12 of backlog-defects-hygiene: systemd binds the trap socket with SO_REUSEADDR, which
+// would let another local socket with the option share a port that needs no privilege and
+// receive the traps.
+// Verifies: OPS-trap-port-by-socket-activation
+#[test]
+fn no_other_socket_shares_the_port_of_the_passed_trap_socket() {
+    let (address, stdout) = run_activated();
     assert!(stdout.contains(&format!("taken {address}")), "{stdout}");
-    assert!(!stdout.contains("LISTEN_FDS="), "{stdout}");
-    assert!(!stdout.contains("LISTEN_PID="), "{stdout}");
-    assert!(!stdout.contains(" open"), "{stdout}");
+    assert!(stdout.contains("SO_REUSEADDR false\n"), "{stdout}");
+    assert!(
+        stdout.contains("shared bind failed: AddrInUse\n"),
+        "{stdout}"
+    );
 }
 
 /// Executes the program after the path with a UDP socket at file descriptor 3, named `traps`, and
