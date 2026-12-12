@@ -309,7 +309,8 @@ fn certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_servic
 // Ticket 04 of the backlog plan: run as root, each of `csr`, `certificate`, and `trust` with
 // `--hub-link` refuses, before it writes, the directory of its file of `[hub-link]` where the
 // service user cannot write to it, naming the directory and the chown, as `imedge enroll` does:
-// the node could not renew there. Here the directory is the test user's, of mode 0550.
+// the node could not renew there. Review 1, lesser 4: the CA's directory is named for the CA.
+// Here the directory is the test user's, of mode 0550.
 // Verifies: API-node-renews-over-hub-link
 #[test]
 fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_write_to() {
@@ -354,12 +355,58 @@ fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_writ
     assert_eq!(why, refusal(&dir.join("certificates")));
     let why =
         certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), Some(owner)).unwrap_err();
-    assert_eq!(why, refusal(&dir.join("ca")));
+    // The CA's directory is named for the CA, which the node keeps there and does not renew.
+    let ca = dir.join("ca");
+    assert_eq!(
+        why,
+        format!(
+            "{ca} is owned by {uid}:{gid} with mode 550, which the service user ({uid}:{gid}) \
+             cannot write to; the CA certificate of the hub link is kept there as that user's, \
+             as `imedge enroll` keeps it: give it the directory, as `chown {uid}:{gid} {ca}`, \
+             or name another as [hub-link] ca",
+            ca = ca.display(),
+            uid = owner.uid,
+            gid = owner.gid
+        )
+    );
 
     for name in ["ca", "certificates", "keys"] {
         let listed = std::fs::read_dir(dir.join(name)).unwrap().count();
         assert_eq!(listed, 0, "nothing was written in {name}");
         std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o750)).unwrap();
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Review 1 of ticket 04 of the backlog plan, lesser 2: run as root, `csr --hub-link` reads a file
+// of root's at the key's name, and parses it as a key, before it gives it to the service user. A
+// file that holds no key, such as another file of root's the service user renamed there, is
+// refused, naming it, and stays root's. The test's own group stands for root's.
+// Verifies: API-node-renews-over-hub-link
+#[test]
+fn csr_for_the_hub_link_as_root_refuses_a_file_that_is_no_key_and_keeps_its_owner() {
+    let (dir, config) = edge_with(
+        "csr-no-key",
+        "hub-ca.pem",
+        "hub-node.pem",
+        "hub/hub-node.key",
+    );
+    let Some(owner) = service_user(&dir) else {
+        return;
+    };
+    let own = common::own_group(&dir).1;
+    let key = dir.join("hub/hub-node.key");
+    std::fs::create_dir(dir.join("hub")).unwrap();
+    std::fs::write(&key, "root's file, no key").unwrap();
+    let why = certificates::hub_link_csr(&config, Some(owner)).unwrap_err();
+    assert!(
+        why.starts_with(&format!(
+            "{} holds no key the node can use: ",
+            key.display()
+        )) && why.ends_with("; remove it to make a new one"),
+        "{why}"
+    );
+    assert_eq!(gid(&key), own, "not given");
+    assert_eq!(read(&key), "root's file, no key");
     std::fs::remove_dir_all(&dir).unwrap();
 }

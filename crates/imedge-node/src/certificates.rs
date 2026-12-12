@@ -24,7 +24,7 @@ use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, certificates, new_key};
 
 use crate::config::{Config, HubLinkSection};
-use crate::enrollment::open_given;
+use crate::enrollment::{Kept, key_serves, open_given};
 use crate::service_user::ServiceUser;
 
 fn section(config: &Config) -> Result<&HubLinkSection, String> {
@@ -47,8 +47,16 @@ fn section(config: &Config) -> Result<&HubLinkSection, String> {
 pub fn hub_link_csr(config: &Config, owner: Option<ServiceUser>) -> Result<String, String> {
     let section = section(config)?;
     if let Some(owner) = owner {
-        let at = open_given(&section.key, owner)?;
-        let key = match at.read_given(Some(owner))? {
+        let at = open_given(&section.key, owner, Kept::Renewed)?;
+        let serves = |key: &str| {
+            key_serves(key).map_err(|e| {
+                format!(
+                    "{} holds no key the node can use: {e}; remove it to make a new one",
+                    section.key.display()
+                )
+            })
+        };
+        let key = match at.read_key_given(Some(owner), &serves)? {
             Some(key) => key,
             None => {
                 let key = new_key().map_err(|e| e.to_string())?;
@@ -92,9 +100,11 @@ pub fn store_hub_link_certificate(
         ));
     }
     match owner {
-        Some(owner) => {
-            open_given(&section.certificate, owner)?.replace(pem.as_bytes(), 0o644, Some(owner))
-        }
+        Some(owner) => open_given(&section.certificate, owner, Kept::Renewed)?.replace(
+            pem.as_bytes(),
+            0o644,
+            Some(owner),
+        ),
         None => replace(&section.certificate, pem.as_bytes(), 0o644),
     }
 }
@@ -119,9 +129,11 @@ pub fn trust_hub_ca(
     };
     let content = format!("{}\n", pem.trim());
     match owner {
-        Some(owner) => {
-            open_given(&section.ca, owner)?.replace(content.as_bytes(), 0o644, Some(owner))?
-        }
+        Some(owner) => open_given(&section.ca, owner, Kept::HubCa)?.replace(
+            content.as_bytes(),
+            0o644,
+            Some(owner),
+        )?,
         None => replace(&section.ca, content.as_bytes(), 0o644)?,
     }
     Ok(fingerprint(ca))

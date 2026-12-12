@@ -309,12 +309,13 @@ impl Files {
                 (&self.key, Access::Write),
             ],
             owner,
+            Kept::Renewed,
         )
     }
 
     /// The second pass, [`open_at`] for each file.
     fn opened(&self, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Result<Opened, String> {
-        let key = open_at(&self.key, owner, missing)?;
+        let key = open_at(&self.key, owner, missing, Kept::Renewed)?;
         let pending = At {
             dir: key
                 .dir
@@ -324,8 +325,8 @@ impl Files {
             path: self.pending(),
         };
         Ok(Opened {
-            ca: open_at(&self.ca, owner, missing)?,
-            certificate: open_at(&self.certificate, owner, missing)?,
+            ca: open_at(&self.ca, owner, missing, Kept::Renewed)?,
+            certificate: open_at(&self.certificate, owner, missing, Kept::Renewed)?,
             key,
             pending,
         })
@@ -340,9 +341,45 @@ impl Files {
 /// # Errors
 /// Before anything is made, where the service user cannot enter a directory on the way or write
 /// to the directory of the file, naming it, or where a link or a `..` lies on the way.
-pub(crate) fn open_given(file: &Path, owner: ServiceUser) -> Result<At, String> {
-    let missing = missing_directories(&[(file, Access::Write)], Some(owner))?;
-    open_at(file, Some(owner), &missing)
+pub(crate) fn open_given(file: &Path, owner: ServiceUser, kept: Kept) -> Result<At, String> {
+    let missing = missing_directories(&[(file, Access::Write)], Some(owner), kept)?;
+    open_at(file, Some(owner), &missing, kept)
+}
+
+/// What the service user does with the files in a directory it must write to, which the refusal
+/// of that directory names.
+#[derive(Clone, Copy)]
+pub(crate) enum Kept {
+    /// It renews the node's key and certificate of the hub link there: the enrollment, and
+    /// `csr` and `certificate` with `--hub-link`.
+    Renewed,
+    /// It owns the CA certificate of the hub link there, as the enrollment leaves it: `trust
+    /// --hub-link`.
+    HubCa,
+}
+
+impl Kept {
+    /// What the operator does where the service user `owner` cannot write to the directory
+    /// `dir`.
+    fn hint(self, owner: ServiceUser, dir: &Path) -> String {
+        let (why, elsewhere) = match self {
+            Kept::Renewed => (
+                "the node renews its certificate of the hub link there as that user",
+                "in [hub-link] or with --pki",
+            ),
+            Kept::HubCa => (
+                "the CA certificate of the hub link is kept there as that user's, as `imedge \
+                 enroll` keeps it",
+                "as [hub-link] ca",
+            ),
+        };
+        format!(
+            "{why}: give it the directory, as `chown {}:{} {}`, or name another {elsewhere}",
+            owner.uid,
+            owner.gid,
+            dir.display()
+        )
+    }
 }
 
 /// The first pass: where `owner` is named, the service user that gets the files as root runs the
@@ -352,6 +389,7 @@ pub(crate) fn open_given(file: &Path, owner: ServiceUser) -> Result<At, String> 
 fn missing_directories(
     files: &[(&Path, Access)],
     owner: Option<ServiceUser>,
+    kept: Kept,
 ) -> Result<Vec<PathBuf>, String> {
     let mut missing = Vec::new();
     for &(file, access) in files {
@@ -359,7 +397,7 @@ fn missing_directories(
         match walk_checked(&dir, false, owner)? {
             Some(opened) => {
                 if let (Access::Write, Some(owner)) = (access, owner) {
-                    owner.may(&dir, &opened, Access::Write, &give_hint(owner, &dir))?;
+                    owner.may(&dir, &opened, Access::Write, &kept.hint(owner, &dir))?;
                 }
             }
             None if access == Access::Write => missing.push(dir),
@@ -375,7 +413,12 @@ fn missing_directories(
 /// made is. It decides on the opened directory alone: the service user could have put one of
 /// root's that holds files in that place since the first pass, or since the walk made it there.
 /// That one stays as it is, and the pass refuses it where the service user cannot write to it.
-fn open_at(file: &Path, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Result<At, String> {
+fn open_at(
+    file: &Path,
+    owner: Option<ServiceUser>,
+    missing: &[PathBuf],
+    kept: Kept,
+) -> Result<At, String> {
     let path = directory_of(file)?;
     let dir = walk_checked(&path, true, owner)?
         .ok_or_else(|| format!("cannot open {}", path.display()))?;
@@ -386,7 +429,7 @@ fn open_at(file: &Path, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Resu
             std::os::unix::fs::fchown(&dir, Some(owner.uid), Some(owner.gid))
                 .map_err(|e| format!("cannot give {} to the service user: {e}", path.display()))?;
         } else {
-            owner.may(&path, &dir, Access::Write, &give_hint(owner, &path))?;
+            owner.may(&path, &dir, Access::Write, &kept.hint(owner, &path))?;
         }
     }
     let name = file
@@ -398,17 +441,6 @@ fn open_at(file: &Path, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Resu
         name,
         path: file.to_owned(),
     })
-}
-
-/// What the operator does where the service user cannot write to the directory `dir`.
-fn give_hint(owner: ServiceUser, dir: &Path) -> String {
-    format!(
-        "the node renews its certificate of the hub link there as that user: give it the \
-         directory, as `chown {}:{} {}`, or name another in [hub-link] or with --pki",
-        owner.uid,
-        owner.gid,
-        dir.display()
-    )
 }
 
 /// Whether the directory `dir`, which is `path`, is of the user `root` and holds no entry.
@@ -447,6 +479,14 @@ fn walk_checked(
         None => Ok(()),
     };
     no_follow::walk_visiting(&no_follow::names(dir)?, create, &mut enter)
+}
+
+/// Whether `key` is a key the node can make its certificate signing request of, a PKCS#8 P-256
+/// key: a file that holds another text is not given to the service user.
+pub(crate) fn key_serves(key: &str) -> Result<(), String> {
+    certificate_request(key, Uuid::nil())
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// The most bytes of a pending key the command reads, far above a PEM key of P-256 or RSA-4096.
@@ -494,11 +534,16 @@ impl At {
             .map_err(|e| format!("cannot write {}: {e}", self.path.display()))
     }
 
-    /// The text of the file where it exists, given first to the service user `owner` where one
-    /// is named; `None` where it does not exist. It reads [`KEY_AT_MOST`] bytes at most, and
-    /// refuses a link, an entry that is no regular file, a file with a second hard link, and,
-    /// with `owner`, a file of a user that is neither root nor the service user.
-    pub(crate) fn read_given(&self, owner: Option<ServiceUser>) -> Result<Option<String>, String> {
+    /// The key in the file where it exists, given to the service user `owner` where one is
+    /// named once `serves` took it; `None` where it does not exist. It reads [`KEY_AT_MOST`]
+    /// bytes at most, and refuses a link, an entry that is no regular file, a file with a second
+    /// hard link, with `owner` a file of a user that is neither root nor the service user, and
+    /// a file whose text `serves` refuses, which then stays its owner's.
+    pub(crate) fn read_key_given(
+        &self,
+        owner: Option<ServiceUser>,
+        serves: &dyn Fn(&str) -> Result<(), String>,
+    ) -> Result<Option<String>, String> {
         let Some(file) = no_follow::open_file_at(&self.dir, &self.name, &self.path)? else {
             return Ok(None);
         };
@@ -514,6 +559,13 @@ impl At {
                     self.path.display()
                 ));
             }
+        }
+        let mut text = String::new();
+        #[allow(clippy::disallowed_methods, reason = "bounded to KEY_AT_MOST by take")]
+        std::io::Read::read_to_string(&mut std::io::Read::take(&file, KEY_AT_MOST), &mut text)
+            .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
+        serves(&text)?;
+        if let Some(owner) = owner {
             std::os::unix::fs::fchown(&file, Some(owner.uid), Some(owner.gid)).map_err(|e| {
                 format!(
                     "cannot give {} to the service user: {e}",
@@ -521,10 +573,6 @@ impl At {
                 )
             })?;
         }
-        let mut text = String::new();
-        #[allow(clippy::disallowed_methods, reason = "bounded to KEY_AT_MOST by take")]
-        std::io::Read::read_to_string(&mut std::io::Read::take(file, KEY_AT_MOST), &mut text)
-            .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
         Ok(Some(text))
     }
 }
@@ -543,7 +591,15 @@ impl Opened {
     /// and true; or a new key, kept as the pending key of mode 0600 before it is used, and false.
     fn pending_key(&self, owner: Option<ServiceUser>) -> Result<(String, bool), String> {
         let pending = &self.pending;
-        if let Some(key) = pending.read_given(owner)? {
+        let serves = |key: &str| {
+            key_serves(key).map_err(|e| {
+                format!(
+                    "the pending key {} does not serve: {e}; remove it to make a new one",
+                    pending.path.display()
+                )
+            })
+        };
+        if let Some(key) = pending.read_key_given(owner, &serves)? {
             return Ok((key, true));
         }
         let key = new_key().map_err(|e| e.to_string())?;
@@ -863,6 +919,33 @@ mod tests {
         let before = std::fs::read_to_string(&path).unwrap();
         assert!(add_section(&path, "192.0.2.31:5670", hub, &files).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Review 1 of ticket 04 of the backlog plan, lesser 2, in the shared hand-over: run as root,
+    // the enrollment reads a pending key of root's, and parses it as a key, before it gives it
+    // to the service user. A file that holds no key is refused, naming it, and stays root's.
+    // Verifies: SEC-tokens-name-node-until-switch
+    #[test]
+    fn the_enrollment_gives_no_pending_file_that_is_no_key() {
+        let Some(owner) = service_user() else {
+            return;
+        };
+        let dir = scratch("pending-no-key");
+        let pki = dir.join("hub");
+        std::fs::create_dir(&pki).unwrap();
+        let pending = pki.join("hub-node.key.pending");
+        create(&pending, "root's file, no key");
+        let opened = Files::in_directory(&pki).open(Some(owner)).unwrap();
+        let why = opened.pending_key(Some(owner)).unwrap_err();
+        assert!(
+            why.starts_with(&format!(
+                "the pending key {} does not serve: ",
+                pending.display()
+            )) && why.ends_with("; remove it to make a new one"),
+            "{why}"
+        );
+        assert_eq!(gid(&pending), nix::unistd::getegid().as_raw(), "not given");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
