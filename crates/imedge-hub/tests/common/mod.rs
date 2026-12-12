@@ -590,105 +590,105 @@ pub fn restore_key(from: &Path, to: &Path) {
     .unwrap();
 }
 
-/// The edge's program `imedge`, which the workspace builds beside `imedge-hub`. The hub's crate
-/// does not depend on the edge's, so cargo neither builds nor rebuilds it for a test; the test
-/// finds it by its place, and refuses it as [`edge_refusal`] says.
-pub fn edge_program() -> std::path::PathBuf {
-    let program = std::path::Path::new(env!("CARGO_BIN_EXE_imedge-hub")).with_file_name("imedge");
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    if let Some(refusal) = edge_refusal(&program, &crates) {
-        panic!("{refusal}");
-    }
-    program
-}
-
-/// Why the edge's program at `program` is unfit for a test, naming `cargo build -p imedge-node`,
-/// which builds it: it is missing, or older than a file it is built from. Those are the
-/// workspace's `Cargo.toml` and `Cargo.lock` beside the directory `crates`, and the sources,
-/// manifest, and build script of `imedge-node` and of each crate of the workspace it depends on
-/// ([`edge_crates`]). None where it is fit.
-pub fn edge_refusal(program: &Path, crates: &Path) -> Option<String> {
-    let built = match std::fs::metadata(program).and_then(|m| m.modified()) {
-        Ok(built) => built,
-        Err(e) => {
-            return Some(format!(
-                "{}: {e}; build it first with `cargo build -p imedge-node`",
-                program.display()
-            ));
-        }
-    };
-    let workspace = crates.join("..");
-    let mut sources = vec![workspace.join("Cargo.toml"), workspace.join("Cargo.lock")];
-    for name in edge_crates(crates) {
-        let dir = crates.join(&name);
-        sources.extend([
-            dir.join("src"),
-            dir.join("Cargo.toml"),
-            dir.join("build.rs"),
-        ]);
-    }
-    sources.iter().find_map(|source| {
-        newer_than(source, built).map(|newer| {
-            format!(
-                "{} is older than {}; build it first with `cargo build -p imedge-node`",
-                program.display(),
-                newer.display()
-            )
+/// The edge's program `imedge`, as cargo builds it for `cargo build -p imedge-node`. The hub's
+/// crate does not depend on the edge's, so cargo neither builds nor rebuilds it for a test. The
+/// first call of a test process runs that build once ([`build_edge`]), and every call returns the
+/// executable cargo named: cargo, not a file's mtime, decides whether the program is fresh.
+///
+/// Cargo links each build of the edge to the one place `target/debug/imedge`. A run of
+/// `cargo test --workspace` builds it there with the features the workspace unifies, the features
+/// of dev-dependencies included. This build links it again with the edge's own features, so the
+/// steps of one run may run different programs from that place.
+pub fn edge_program() -> PathBuf {
+    static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PROGRAM
+        .get_or_init(|| {
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            build_edge(&workspace)
+                .unwrap_or_else(|refusal| panic!("{refusal}"))
+                .0
         })
-    })
+        .clone()
 }
 
-/// `imedge-node` and every crate of the workspace under `crates` it depends on, directly or not,
-/// by its manifests: each line of a section of dependencies, but not of dev-dependencies, that
-/// names a crate whose directory lies under `crates`.
-pub fn edge_crates(crates: &Path) -> Vec<String> {
-    let mut found = vec!["imedge-node".to_owned()];
-    let mut next = 0;
-    while let Some(name) = found.get(next).cloned() {
-        next += 1;
-        let manifest = std::fs::read_to_string(crates.join(&name).join("Cargo.toml")).unwrap();
-        let mut in_dependencies = false;
-        for line in manifest.lines().map(str::trim) {
-            if line.starts_with('[') {
-                in_dependencies = line.ends_with("dependencies]") && !line.contains("dev-");
-                continue;
-            }
-            let dependency = line
-                .split(|c: char| c == '.' || c == '=' || c.is_whitespace())
-                .next()
-                .unwrap_or_default();
-            if in_dependencies
-                && !dependency.is_empty()
-                && crates.join(dependency).join("Cargo.toml").is_file()
-                && !found.iter().any(|f| f == dependency)
-            {
-                found.push(dependency.to_owned());
-            }
-        }
-    }
-    found
-}
+/// The variables cargo sets for the crates it builds and the tests it runs, besides those that
+/// start with `CARGO_PKG_` or `CARGO_BIN_EXE_`. None of them is a setting of cargo, so the build
+/// of [`build_edge`] runs without them.
+const SET_FOR_A_TEST: [&str; 8] = [
+    "CARGO_MANIFEST_DIR",
+    "CARGO_MANIFEST_PATH",
+    "CARGO_CRATE_NAME",
+    "CARGO_BIN_NAME",
+    "CARGO_PRIMARY_PACKAGE",
+    "CARGO_TARGET_TMPDIR",
+    "CARGO_RUSTC_CURRENT_DIR",
+    "OUT_DIR",
+];
 
-/// The file `path`, or a file under the directory `path`, changed after `time`, if any; none
-/// where nothing is at `path`.
-fn newer_than(path: &std::path::Path, time: std::time::SystemTime) -> Option<std::path::PathBuf> {
-    if path.is_file() {
-        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
-        return (modified > time).then(|| path.to_owned());
-    }
-    for entry in std::fs::read_dir(path).ok()?.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(newer) = newer_than(&path, time) {
-                return Some(newer);
-            }
-        } else if entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|modified| modified > time)
+/// Runs `cargo build -p imedge-node --locked --message-format=json` in the workspace `workspace`
+/// and returns the executable of `imedge` that cargo names, and whether cargo found it fresh. The
+/// cargo is the one that runs the test, by the variable `CARGO` that cargo sets for a test
+/// process, so that no other toolchain builds the program. Where cargo fails or names no such
+/// executable, the error holds what cargo printed and names `cargo build -p imedge-node`.
+///
+/// The build runs without the variables cargo sets for the test process ([`SET_FOR_A_TEST`]).
+/// Build scripts, such as ring's, ask cargo to rerun where `CARGO_PKG_NAME` or
+/// `CARGO_MANIFEST_DIR` changed, and cargo compares its own environment: with the test's values,
+/// each build rebuilt ring and the edge, and the next build of the workspace rebuilt them back.
+pub fn build_edge(workspace: &Path) -> Result<(PathBuf, bool), String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
+    let mut command = Command::new(&cargo);
+    command
+        .args([
+            "build",
+            "-p",
+            "imedge-node",
+            "--locked",
+            "--message-format=json",
+        ])
+        .current_dir(workspace);
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if SET_FOR_A_TEST.contains(&text.as_ref())
+            || text.starts_with("CARGO_PKG_")
+            || text.starts_with("CARGO_BIN_EXE_")
         {
-            return Some(path);
+            command.env_remove(&name);
         }
     }
-    None
+    let ran = output(&mut command);
+    let stdout = String::from_utf8_lossy(&ran.stdout);
+    let mut executable = None;
+    let mut errors = String::new();
+    for line in stdout.lines() {
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match message["reason"].as_str() {
+            Some("compiler-artifact")
+                if message["target"]["name"] == "imedge"
+                    && message["target"]["kind"]
+                        .as_array()
+                        .is_some_and(|kinds| kinds.iter().any(|k| k == "bin")) =>
+            {
+                executable = message["executable"]
+                    .as_str()
+                    .map(|program| (PathBuf::from(program), message["fresh"] == true));
+            }
+            Some("compiler-message") if message["message"]["level"] == "error" => {
+                errors.push_str(message["message"]["rendered"].as_str().unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+    match executable {
+        Some(built) if ran.status.success() => Ok(built),
+        _ => Err(format!(
+            "{} build -p imedge-node --locked failed ({}); build the edge's program with \
+             `cargo build -p imedge-node`:\n{errors}{}",
+            Path::new(&cargo).display(),
+            ran.status,
+            String::from_utf8_lossy(&ran.stderr)
+        )),
+    }
 }
