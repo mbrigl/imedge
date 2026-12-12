@@ -202,8 +202,9 @@ pub(crate) async fn bind_udp_socket(
     // prevent port hijacking.
     //
     // Local patch of imedge-rs (vendor/async-snmp), not upstream: this copy
-    // binds no socket with it, client sockets included; see
-    // `UdpTransportBuilder::build` in src/transport/udp.rs.
+    // binds no socket with it outside the unit tests of this function,
+    // client sockets included; see `UdpTransportBuilder::build` in
+    // src/transport/udp.rs.
     if reuse_address {
         socket.set_reuse_address(true)?;
     }

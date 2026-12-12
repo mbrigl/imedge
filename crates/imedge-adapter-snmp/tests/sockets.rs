@@ -13,7 +13,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::sync::Arc;
@@ -41,8 +41,8 @@ fn socket_inodes() -> BTreeSet<u64> {
 }
 
 /// The local port of each UDP socket of the network namespace, by inode, IPv6 and IPv4.
-fn udp_ports() -> Vec<(u64, u16)> {
-    let mut ports = Vec::new();
+fn udp_ports() -> BTreeMap<u64, u16> {
+    let mut ports = BTreeMap::new();
     for table in ["/proc/self/net/udp6", "/proc/self/net/udp"] {
         let Ok(text) = fs::read_to_string(table) else {
             continue;
@@ -53,32 +53,70 @@ fn udp_ports() -> Vec<(u64, u16)> {
                 continue;
             };
             let port = local.rsplit(':').next().unwrap();
-            ports.push((
+            ports.insert(
                 inode.parse().unwrap(),
                 u16::from_str_radix(port, 16).unwrap(),
-            ));
+            );
         }
     }
     ports
 }
 
+/// The tables of the namespace other than UDP that name one of `inodes`, with the inode.
+fn other_tables(inodes: &BTreeSet<u64>) -> Vec<(&'static str, u64)> {
+    // The inode stands in column 9 of the tables of TCP and raw sockets, in column 6 of unix.
+    let tables = [
+        ("tcp", 9),
+        ("tcp6", 9),
+        ("raw", 9),
+        ("raw6", 9),
+        ("udplite", 9),
+        ("udplite6", 9),
+        ("unix", 6),
+    ];
+    let mut named = Vec::new();
+    for (table, column) in tables {
+        let Ok(text) = fs::read_to_string(format!("/proc/self/net/{table}")) else {
+            continue;
+        };
+        for line in text.lines().skip(1) {
+            let inode = line
+                .split_whitespace()
+                .nth(column)
+                .and_then(|i| i.parse().ok());
+            if let Some(inode) = inode.filter(|i| inodes.contains(i)) {
+                named.push((table, inode));
+            }
+        }
+    }
+    named
+}
+
 /// The port of each socket this process holds open beyond `before`, which must all be UDP.
 ///
 /// A read of the tables of the namespace may miss a line while other processes bind or close
-/// sockets, so the function reads them again until it finds every new socket, at most 50 times.
+/// sockets, so the function reads them again until it finds every new socket by its inode, at
+/// most 50 times.
 fn new_udp_ports(before: &BTreeSet<u64>) -> Vec<u16> {
     let new: BTreeSet<u64> = socket_inodes().difference(before).copied().collect();
-    let mut found = Vec::new();
+    let mut found = BTreeMap::new();
     for _ in 0..50 {
-        found = udp_ports()
-            .into_iter()
-            .filter(|(inode, _)| new.contains(inode))
-            .collect();
-        if found.len() == new.len() {
-            return found.into_iter().map(|(_, port)| port).collect();
+        found = udp_ports();
+        found.retain(|inode, _| new.contains(inode));
+        if found.keys().eq(new.iter()) {
+            return found.into_values().collect();
         }
     }
-    panic!("of the new sockets {new:?}, the UDP tables name only {found:?}");
+    let missing: BTreeSet<u64> = new
+        .difference(&found.keys().copied().collect())
+        .copied()
+        .collect();
+    let other = other_tables(&missing);
+    assert!(
+        other.is_empty(),
+        "the adapter opened sockets that are not UDP, by table and inode: {other:?}"
+    );
+    panic!("in 50 reads, the UDP tables never named the new sockets {missing:?}; found {found:?}");
 }
 
 /// Binds a dual-stack UDP socket to `port` with `SO_REUSEADDR`, and with `SO_REUSEPORT` where
