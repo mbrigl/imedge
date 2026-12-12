@@ -284,7 +284,8 @@ golden path and the test pattern an agent copies from are named here.
   through the port `RrdFiles` of each side, which it has flush the Rust hub's files before it reads
   them and never the PHP hub's. It reads both sides again while a node's positions differ, settles
   each node's rows on the last read at which they agreed, and reports the differences of G-4, the
-  known differences, and the configuration drift (`Report`, with its Markdown). `switch.rs` is the
+  rows the import leaves out, a known difference of G-4, and the configuration drift (`Report`,
+  with its Markdown). `switch.rs` is the
   switch of the PHP hub to the hub that `imedge-hub switch` runs: the order of its steps, the undo
   of each, and its refusals, with the list of what each failure leaves before its code. It takes the
   services of the host through the port `ServiceControl` (`ServiceAction`: the stop, start,

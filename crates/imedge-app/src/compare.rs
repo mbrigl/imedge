@@ -21,8 +21,9 @@
 //!   or that one hub holds alone, compared exactly, since both hubs write the same entries; and
 //!   the points of the paired RRD files whose values differ beyond the tolerance, which applies
 //!   to them alone;
-//! - the known differences apart: the rows the PHP hub holds alone that the import into the
-//!   SQLite mode leaves out, by the import's own rule, since no node's stream holds them;
+//! - the rows the import leaves out apart: the rows the PHP hub holds alone that the import into
+//!   the SQLite mode leaves out, by the import's own rule, since no node's stream holds them, a
+//!   known difference of G-4;
 //! - the configuration drift apart: the targets, discovery candidates, and credentials each hub
 //!   hands an edge node, which Icinga Web 2 writes into the PHP hub's database alone, so that one
 //!   written after the copy or the import is an expected drift and no difference of G-4.
@@ -121,7 +122,8 @@ pub struct Report {
     pub compared: BTreeMap<String, usize>,
     /// The differences of G-4.
     pub differences: Vec<Difference>,
-    /// The known differences: the rows the PHP hub holds alone that the import leaves out.
+    /// The rows the import leaves out: the rows the PHP hub holds alone that the import leaves
+    /// out, a known difference of G-4.
     pub known: Vec<Difference>,
     /// The configuration drift: what Icinga Web 2 wrote into the PHP hub's database alone.
     pub drift: Vec<Difference>,

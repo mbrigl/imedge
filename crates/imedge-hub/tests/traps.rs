@@ -827,7 +827,8 @@ async fn while_icinga_is_down_the_hub_reads_no_further_and_forwards_every_trap_o
 
 // Finding 5 of the review of ticket 13 of the hub: the hub drops a trap older than 72 hours from
 // its store at its start and every ten minutes, also where its node sends no further trap, and
-// keeps a newer one.
+// keeps a newer one; REST lists the newer trap alone, the recent traps of G-10, which the test
+// cites for that read.
 // Verifies: API-hub-link-drops-deleted-nodes, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_trap_older_than_72_hours_is_dropped_while_its_node_sends_none() {
