@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-12
 - **Deciders:** Project maintainer
-- **Applies to:** the third local change of `vendor/async-snmp/`, the option `SO_REUSEADDR` of the UDP sockets that `UdpTransportBuilder::build` binds, and every UDP socket that `imedge-adapter-snmp` binds or takes
+- **Applies to:** the third local change of `vendor/async-snmp/`, the option `SO_REUSEADDR` of the UDP sockets that `UdpTransportBuilder::build` binds, every UDP socket that `imedge-adapter-snmp` binds or takes, and the option on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
 
 ## Context
 
@@ -68,7 +68,11 @@ The socket that systemd passes for traps
 - Clearing the option on a bound socket ends that: a later bind with the option then fails with
   `EADDRINUSE`, measured on 2026-12-12.
 
-Whether the node clears `SO_REUSEADDR` on the passed socket is open; this ADR does not decide it.
+Clearing the option does not end a share that began before it: a socket that bound the port with
+the option while systemd held it keeps receiving the IPv4 datagrams sent to the port while it stays
+open, and the passed socket receives none of them. Measured on 2026-12-12 in the review of ticket
+12 of `docs/plan/backlog-defects-hygiene/`. The maintainer decided on 2026-12-12 that the node
+clears the option on the passed socket and accepts that gap.
 
 async-snmp 0.18.1 offers no option to bind a client socket without `SO_REUSEADDR`. It accepts no
 socket the caller bound for `UdpHandle`. The copy under `vendor/async-snmp/` may differ from the
@@ -89,7 +93,8 @@ may let the second change go too. That was read in its source, not built or test
 ## Decision
 
 We will bind the client sockets of the vendored async-snmp without `SO_REUSEADDR` until a
-release makes the patch unneeded.
+release makes the patch unneeded. The node will clear the option on the trap socket that systemd
+passes it.
 
 1. **The third change to async-snmp.**
    - `UdpTransportBuilder::build` in `vendor/async-snmp/src/transport/udp.rs` must bind its
@@ -122,12 +127,17 @@ release makes the patch unneeded.
    - The maintainer must remove the copy and the patch entry of
      [OPS-async-snmp-patched-locally §6](OPS-async-snmp-patched-locally.md) only once a release
      makes all three changes unneeded.
+4. **The trap socket systemd passes.**
+   - `passed_udp_socket` of `imedge-adapter-systemd` must clear `SO_REUSEADDR` on the UDP socket
+     it takes, before it hands the socket to the node.
+   - A failure to clear the option must fail the take, as a socket of the wrong type does.
+   - The socket the node binds itself for `[traps] listen` binds without the option, as clause 2
+     asks.
 
 **Out of scope:**
 
 - the upstream report, which the maintainer decides;
 - the move to async-snmp 0.19.1 or later;
-- whether the node clears `SO_REUSEADDR` on the socket systemd passes for traps;
 - the TCP sockets of the workspace.
 
 ## Latitude
@@ -181,14 +191,14 @@ release makes the patch unneeded.
   Ticket 02's stress run under parallel load can decide its test again.
 - Negative / trade-offs: the copy differs from upstream in three places. A bind that names a fixed
   client port in use fails with `EADDRINUSE` instead of sharing it; the adapter binds port 0 only.
-  The socket systemd passes for traps keeps `SO_REUSEADDR`; on a port from 1024 up another local
-  process can share it until a decision clears the option.
+  The node clears `SO_REUSEADDR` on the trap socket only once it takes it. Where the port is
+  moved to 1024 or above, a socket that shared the port before the take keeps receiving the IPv4
+  traps sent to it, communities included, while it stays open; the node does not see those traps.
+  The maintainer accepted that gap on 2026-12-12. On port 162 no unprivileged process can bind.
 - Follow-ups:
   - the move to a release of async-snmp that takes a bound client socket, together with the other
     two changes;
-  - the upstream report of the option;
-  - the socket systemd passes for traps: ticket 12 of `docs/plan/backlog-defects-hygiene/` has
-    the node clear `SO_REUSEADDR` on it, by the maintainer's decision of 2026-12-12.
+  - the upstream report of the option.
 
 ## Enforcement
 
@@ -198,6 +208,13 @@ port of each of the adapter's client sockets it binds two dual-stack UDP sockets
 `SO_REUSEADDR`, and one with `SO_REUSEADDR` and `SO_REUSEPORT`. It requires each such bind to
 fail. It then requires a get through the adapter to be answered by a stand-in agent. It fails
 without the patch.
+
+`no_other_socket_shares_the_port_of_the_passed_trap_socket` in
+`crates/imedge-adapter-systemd/tests/activation.rs` cites this ADR for clause 4. A stand-in for
+systemd passes a UDP socket named `traps` bound with `SO_REUSEADDR`. After the take, the test
+requires the option off and a dual-stack bind with the option on the port to fail with
+`EADDRINUSE`. It fails without the clear. A failure to clear the option cannot be caused from
+outside the process; the review checks that path by reading.
 
 **Not mechanically decidable:** that the copy differs from the package only by the three local
 changes is review, as for [OPS-async-snmp-patched-locally](OPS-async-snmp-patched-locally.md).
