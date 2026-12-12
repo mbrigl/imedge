@@ -80,11 +80,10 @@ data of this project. The maintainer decides whether and when to send it.
 
 ## Mode
 
-with the human, for the acceptance of its ADR alone: the maintainer decides
+unattended, by the maintainer's decision of 2026-12-12: the maintainer accepted
 [OPS-snmp-client-sockets-without-reuseaddr](../../adr/OPS-snmp-client-sockets-without-reuseaddr.md)
-([OPS-claude-code-human-merges §12](../../adr/OPS-claude-code-human-merges.md)), and the
-frontier sensor reads no status of an ADR. The change that accepts the ADR turns this line to
-"unattended". From then on the work runs unattended:
+([OPS-claude-code-human-merges §12](../../adr/OPS-claude-code-human-merges.md)) and flips its
+status line and index row before the pull request. The work runs unattended:
 
 - The new test decides criteria 1 and 2; the comparison with the package decides criterion 3;
   the review reads criterion 4; the full check decides criterion 5.
