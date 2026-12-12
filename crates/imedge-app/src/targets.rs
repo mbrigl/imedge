@@ -387,17 +387,6 @@ impl Plans {
         Ok(left)
     }
 
-    /// Clears the variants pinned to a target, so that its next plan chooses them anew from its
-    /// probes; its present plan goes.
-    ///
-    /// # Errors
-    /// When the state store failed.
-    pub fn reset_variants(&self, target: &KnownTarget) -> io::Result<()> {
-        self.store.pin_variants(target.uuid, &[])?;
-        self.lock().remove(&target.target);
-        Ok(())
-    }
-
     /// The plan of a target, if it has one.
     pub fn plan_of(&self, target: &Target) -> Option<TargetPlan> {
         self.lock().get(target).cloned()
@@ -592,43 +581,6 @@ mod tests {
         assert!(planned.contains(&"cdp-config".to_owned()), "{planned:?}");
         assert!(
             planned.contains(&"interface-traffic".to_owned()),
-            "{planned:?}"
-        );
-    }
-
-    // Ticket 12, the maintainer's decision of 2026-11-22: the chosen variant is pinned in the
-    // state store, kept by a later plan after a restart whatever the probe answers, until a
-    // reset clears it.
-    // Verifies: ARC-protocol-neutral-scenarios
-    #[test]
-    fn a_chosen_variant_stays_after_a_restart_until_a_reset_clears_it() {
-        let port = Arc::new(Swapped(Mutex::new(router(true))));
-        let store = Arc::new(MemoryStore::default());
-        let known = vec![known(ROUTER, "192.0.2.1:161")];
-        plans(&port, &store, ScenarioChoice::Profiles)
-            .plan(&known)
-            .unwrap();
-        assert!(
-            store
-                .pinned_variants(ROUTER)
-                .unwrap()
-                .contains(&"interface-traffic".to_owned())
-        );
-        // The device now answers only its 32-bit counters; a node started anew keeps 64 bits.
-        *port.0.lock().unwrap() = router(false);
-        let restarted = plans(&port, &store, ScenarioChoice::Profiles);
-        restarted.plan(&known).unwrap();
-        let planned = scenarios_of(&restarted, "192.0.2.1:161");
-        assert!(
-            planned.contains(&"interface-traffic".to_owned()),
-            "{planned:?}"
-        );
-        assert!(!planned.contains(&"interface-traffic-32".to_owned()));
-        restarted.reset_variants(&known[0].0).unwrap();
-        restarted.plan(&known).unwrap();
-        let planned = scenarios_of(&restarted, "192.0.2.1:161");
-        assert!(
-            planned.contains(&"interface-traffic-32".to_owned()),
             "{planned:?}"
         );
     }

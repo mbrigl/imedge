@@ -106,10 +106,6 @@ impl TransitionMode {
     pub fn new(on: bool) -> Self {
         Self { on }
     }
-
-    pub fn is_on(self) -> bool {
-        self.on
-    }
 }
 
 impl IdentityPolicy for TransitionMode {
