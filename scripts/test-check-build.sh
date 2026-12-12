@@ -21,8 +21,9 @@
 # default hub. A third cargo passes every step up to the static release and builds the comparison of
 # the shadow operation as a dynamically linked program, which fails that step. The same cargo,
 # on a copy that is a git repository, holds that a run without --static-release builds the release
-# binaries only after a change to a file they depend on, and names the step it skipped. The
-# workspace as it stands passes in the run of check-build.sh itself.
+# binaries only after a change to a file they depend on, or to a line of the copy's build script
+# that the step runs, and names the step it skipped. The workspace as it stands passes in the run
+# of check-build.sh itself.
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
 # and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
@@ -310,12 +311,13 @@ fixture "$dir"
 
 # release_case <name> <built|skipped|failed> [args...] — the build script, run on the copy with
 # the self-test's cargo and the arguments, builds the release binaries and passes, skips them and
-# says so, or fails at the step.
+# says so, or fails at the step. It runs the copy's own build script, whose release step the
+# digest reads from the script that runs.
 release_case() {
   local name="$1" want="$2" out rc got
   shift 2
   out="$(PATH="$work/static-bin:$path" CARGO_TARGET_DIR="$own_target/release" \
-    bash "$CHECK" --root "$dir" "$@" 2>&1)"; rc=$?
+    bash "$dir/scripts/check-build.sh" --root "$dir" "$@" 2>&1)"; rc=$?
   got="rc $rc"
   if ((rc == 0)) && [[ "$out" == *"$built"* && "$out" != *"$release_key"* ]]; then
     got=built
@@ -335,6 +337,18 @@ release_case() {
   while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
 }
 
+# edit_check <sed script> — the copy's build script, edited by the script; the self-test stops
+# where the edit changes nothing, so that no case runs on a script it did not change.
+edit_check() {
+  local file="$dir/scripts/check-build.sh"
+  sed "$1" "$file" > "$file.tmp" || exit 1
+  if cmp -s "$file" "$file.tmp"; then
+    echo "test-check-build: the edit '$1' changes nothing in $file" >&2
+    exit 1
+  fi
+  cat "$file.tmp" > "$file" && rm "$file.tmp"
+}
+
 release_case "the first run builds the release binaries" built
 release_case "a run with nothing changed skips them and names what it skipped" skipped
 echo "// A change of the self-test, to no dependency." >> "$dir/crates/imedge-domain/src/lib.rs"
@@ -349,8 +363,27 @@ echo "// A build script of the self-test." > "$dir/crates/imedge-wire/build.rs"
 release_case "a new build script builds them" built
 echo "# A change of the self-test." >> "$dir/rust-toolchain.toml"
 release_case "a change to the toolchain builds them" built
+# The digest reads the release step's functions and settings from the build script, not the
+# whole file (revision 2026-12-12, ticket 02): an edit elsewhere in it keeps the stamp.
 echo "# A change of the self-test." >> "$dir/scripts/check-build.sh"
-release_case "a change to the build script builds them" built
+release_case "a new comment in the build script skips them" skipped
+edit_check 's/^echo "Build, tests, lints, and dependency gates passed\.".*/echo "Passed."/'
+release_case "a changed line of the build script outside the release step skips them" skipped
+edit_check 's/^RELEASE_BINARIES=(/RELEASE_BINARIES=(imedge-node:imedge-self-test /'
+release_case "a change to the list of release binaries builds them" built
+release_case "the run after that pass skips them again, the build script as changed" skipped
+edit_check 's/cargo build --release --locked/& --quiet/'
+release_case "a change to the build command of the release step builds them" built
+edit_check '/^export PROTOC=/a export RUSTFLAGS="-C target-cpu=native"'
+release_case "a new export in the build script builds them" built
+CFLAGS_x86_64_unknown_linux_musl=-O1 \
+  release_case "a variable of the build in the environment builds them" built
+release_case "the run after it, without the variable, builds them again" built
+TARGET_CFLAGS=-O1 release_case "a variable of cc for the target in the environment builds them" \
+  built
+release_case "the run after that, without the variable, builds them again" built
+RUST_BACKTRACE=1 HOSTNAME=self-test \
+  release_case "a variable of no build in the environment skips them" skipped
 echo "# A change of the self-test." >> "$dir/crates/imedge-hub/Cargo.toml"
 FAKE_DYNAMIC=imedge-hub release_case "a change to a Cargo.toml builds them, and fails" failed
 release_case "the run after a failed one builds them again" built

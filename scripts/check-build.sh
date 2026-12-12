@@ -79,13 +79,21 @@
 # dependencies: the gates of steps 3 to 4b decide most of it from the dependency graph in seconds.
 # Its check that no release binary offers node.wait moves with the code; a local run that skips
 # the step leaves that to CI. CI runs the step on every run, with --static-release. A run without
-# the option, as scripts/check-all.sh makes it, builds the release binaries only when a file they
-# depend on differs from the one of the step's last pass in the same target directory: a
-# Cargo.toml, Cargo.lock, a build.rs, a file under .cargo/, rust-toolchain.toml, or this script.
-# A stamp in the target directory holds the digest of those files, which git tracks or would
-# track, at that pass. A run that skips the step says so on a line that ends in
-# [build/release:skipped]. A root that is no git repository has no such list, and its run builds
-# every time.
+# the option, as scripts/check-all.sh makes it, builds the release binaries only when what they
+# depend on differs from what it was at the step's last pass in the same target directory: a
+# Cargo.toml, Cargo.lock, a build.rs, a file under .cargo/, rust-toolchain.toml, what of this
+# script the step runs, or the variables of the build in the environment. What of this script the
+# step runs is its functions and the settings they read, whose names RELEASE_FUNCTIONS and
+# RELEASE_SETTINGS list by hand: a function or a setting the step comes to read joins its list.
+# The variables of the build are every exported variable whose name RELEASE_ENVIRONMENT matches,
+# the exports of this script and those the run inherits alike, such as RUSTFLAGS,
+# CFLAGS_<target>, or the TARGET_ and HOST_ forms cc reads, such as TARGET_CFLAGS; a variable no
+# build reads, such as RUST_BACKTRACE or HOSTNAME, is left out. Their names are sorted bytewise
+# (LC_ALL=C), so that a run under another locale finds the same digest. An edit elsewhere in this
+# script, a comment included, keeps the stamp. A stamp in the target directory holds the digest of
+# those files, which git tracks or would track, of those definitions, and of those variables, at
+# that pass. A run that skips the step says so on a line that ends in [build/release:skipped]. A
+# root that is no git repository has no such list, and its run builds every time.
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
 # Verifies: OPS-hub-link-crates-chosen, DAT-mysql-mode-ends-with-rest
@@ -161,10 +169,18 @@ MYSQL_CRATES=(sqlx-mysql mysql mysql_async mysql_common imedge-adapter-php-mysql
 # The target directory of the release build of the hub with its feature mysql, apart from the
 # default build's, so that the release binary of the hub stays the one without the feature.
 MYSQL_TARGET_DIR="${CARGO_TARGET_DIR:-target}/mysql"
-# The files the static release step depends on, as pathspecs of git (see the header), and the
+# The files the static release step depends on, as pathspecs of git (see the header); the
+# functions and the settings of this script it runs, kept by hand, whose definitions its digest
+# takes in place of the whole script; the names of the exported variables a build reads, those of
+# cargo, rustc, and cc, its TARGET_ and HOST_ forms among them, as a regular expression; and the
 # stamp of its last pass.
 RELEASE_INPUTS=(':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' ':(glob)**/build.rs' .cargo
-  rust-toolchain.toml scripts/check-build.sh)
+  rust-toolchain.toml)
+RELEASE_FUNCTIONS=(release_digest static_release static_binary)
+RELEASE_SETTINGS=(RELEASE_INPUTS RELEASE_FUNCTIONS RELEASE_SETTINGS RELEASE_ENVIRONMENT
+  RELEASE_TARGETS RELEASE_BINARIES HUB_CRATE MYSQL_TARGET_DIR)
+RELEASE_ENVIRONMENT='^(CARGO|RUSTC|RUSTFLAGS|RUSTDOCFLAGS|RUSTUP_TOOLCHAIN|CC|CXX|CFLAGS'
+RELEASE_ENVIRONMENT+='|CXXFLAGS|AR|LIBSQLITE3_|PROTOC|TARGET_|HOST_)'
 RELEASE_STAMP="${CARGO_TARGET_DIR:-target}/check-build-static-release.stamp"
 
 # The log of the last step that failed, the file each step writes its output to as it runs, and
@@ -555,14 +571,23 @@ gated_tests() {
   for name in "${names[@]}" "$@"; do echo "--test=$name"; done | awk '!seen[$0]++'
 }
 
-# release_digest — the digest of the files the static release step depends on, each path with
-# its content; prints nothing when the root is no git repository.
+# release_digest — the digest of what the static release step depends on: the files of
+# RELEASE_INPUTS, each path with its content; the definitions of RELEASE_FUNCTIONS and
+# RELEASE_SETTINGS as bash prints them, without comments; and each exported variable whose name
+# RELEASE_ENVIRONMENT matches, by name. Prints nothing when the root is no git repository.
 release_digest() {
-  local files
+  local files name
   files="$(git ls-files -co --exclude-standard -- "${RELEASE_INPUTS[@]}" 2> /dev/null)" || return 0
-  sort -u <<< "$files" | while IFS= read -r file; do
-    [[ -f "$file" ]] && printf '%s %s\n' "$file" "$(sha256sum < "$file")"
-  done | sha256sum | cut -d' ' -f1
+  {
+    sort -u <<< "$files" | while IFS= read -r file; do
+      [[ -f "$file" ]] && printf '%s %s\n' "$file" "$(sha256sum < "$file")"
+    done
+    declare -f "${RELEASE_FUNCTIONS[@]}"
+    declare -p "${RELEASE_SETTINGS[@]}"
+    for name in $(compgen -e | LC_ALL=C sort); do
+      [[ ! "$name" =~ $RELEASE_ENVIRONMENT ]] || declare -p "$name"
+    done
+  } | sha256sum | cut -d' ' -f1
 }
 
 # static_release — each release binary an installation runs, for each musl target, and the hub
@@ -576,8 +601,9 @@ static_release() {
   if ((!always_release)) && [[ -n "$digest" ]] \
     && [[ "$(cat "$RELEASE_STAMP" 2> /dev/null)" == "$digest" ]]; then
     echo "check-build: skipped the static release binaries for x86_64 and aarch64, the hub" \
-      "with its feature mysql among them: no file they depend on changed since they last passed" \
-      "in ${CARGO_TARGET_DIR:-target}; CI builds them on every run, and --static-release builds" \
+      "with its feature mysql among them: no file they depend on, no definition of this script" \
+      "the step runs, and no variable of the build changed since they last passed in" \
+      "${CARGO_TARGET_DIR:-target}; CI builds them on every run, and --static-release builds" \
       "them here [build/release:skipped]"
     return 0
   fi

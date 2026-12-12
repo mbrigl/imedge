@@ -1768,11 +1768,13 @@ golden path and the test pattern an agent copies from are named here.
   of the target directory
   ([DAT-mysql-mode-ends-with-rest §1, §2](adr/DAT-mysql-mode-ends-with-rest.md)). CI builds the
   static release binaries on every run (`--static-release`). A local run builds them only when a
-  file they depend on changed since the step last passed in the same target directory, and says
-  on a line ending in `[build/release:skipped]` when it skips them. Every `cargo test` of the
-  script runs with `--no-fail-fast`, so that a red run names every failing test. Each step's
-  output, stderr included, goes through `tee`; a step that fails leaves it whole in
-  `.scratch/check-build-failure.log`, which the last line names with the key
+  file they depend on, a function or setting of the script the step runs, or an exported
+  variable a build reads changed since the step last passed in the same target directory, and
+  says on a line ending in
+  `[build/release:skipped]` when it skips them; an edit elsewhere in the script keeps its stamp.
+  Every `cargo test` of the script runs with `--no-fail-fast`, so that a red run names every
+  failing test. Each step's output, stderr included, goes through `tee`; a step that fails leaves
+  it whole in `.scratch/check-build-failure.log`, which the last line names with the key
   `[build/step:failed]`, and a run that passes leaves the log of an earlier failure as it is.
   A test that needs a tool and finds it missing prints "<tool> is not installed: this test checks
   nothing", or names two or three tools as "<tool> or <tool>" and "<tool>, <tool>, or <tool>",
