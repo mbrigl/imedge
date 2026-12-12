@@ -1752,6 +1752,13 @@ golden path and the test pattern an agent copies from are named here.
   output, stderr included, goes through `tee`; a step that fails leaves it whole in
   `.scratch/check-build-failure.log`, which the last line names with the key
   `[build/step:failed]`, and a run that passes leaves the log of an earlier failure as it is.
+  A test that needs a tool and finds it missing prints "<tool> is not installed: this test checks
+  nothing", or names two or three tools as "<tool> or <tool>" and "<tool>, <tool>, or <tool>",
+  and passes outside CI. The steps Tests and Tests of each role run libtest with `--show-output`
+  and keep that output in `.scratch/check-build-tests.log`, not on the terminal. A notice whose
+  tools all lie on the `PATH` or under `/usr/sbin` or `/sbin` fails the step on a line ending in
+  `[build/tests:unchecked]`; every other line that ends in "this test checks nothing" is reported
+  on a line ending in `[build/tests:nothing]`.
 - **Mutation testing** — [`scripts/sensor-mutants.sh`](../scripts/sensor-mutants.sh) runs
   cargo-mutants on the functions a range of commits changed and lists the mutants the tests did
   not catch; it reports and never fails. `.github/workflows/mutants.yml` runs it weekly on the past

@@ -5,14 +5,17 @@
 #
 #   <the step the run stops at> | <what the output holds> | <name> | <change>
 #
-# The step is 'tests' for the step Tests, 'clippy' for the step Lints (clippy), or 'pass' for a
-# run in which every step passes. The self-test's cargo passes every step without compiling, but
-# for the step Tests: it hands that cargo test to cargo, for the crate checkbuild-fail of the copy
-# in place of the workspace, with every other argument the script gives. A run that stops at a
+# The step is 'tests' for the step Tests, 'roles' for the step Tests of each role, 'clippy' for
+# the step Lints (clippy), or 'pass' for a run in which every step passes. The self-test's cargo
+# passes every step without compiling, but for the step Tests: it hands that cargo test to cargo,
+# for the crate checkbuild-fail of the copy in place of the workspace, with every other argument
+# the script gives. A run that stops at a
 # step exits 1, its last line ends in the key build/step:failed and names the log
 # .scratch/check-build-failure.log of the copy, and that log holds the step's whole output: every
 # line from the line '==> <label>' up to the line of its seconds. A run that passes exits 0, leaves
-# no file of the script under .scratch/ but that log, and leaves that log as it found it. The second
+# no file of the script under .scratch/ but that log and the log of its tests,
+# .scratch/check-build-tests.log, and leaves the first as it found it. The output of a test that
+# printed and passed lies in the log of the tests and not on the terminal. The second
 # field is '<key>', then ' @ <subject>' for each datum the line names, read as by table_holds of
 # scripts/lib/selftest.sh; a field that starts with '!' holds where no such line holds.
 #
@@ -24,8 +27,29 @@
 #                  test fails_in_<binary> fails; the log holds that test, named as failed
 #   fail <command> the self-test's cargo fails the cargo command, such as clippy, with a line on
 #                  stderr that the log holds
+#   prints <binary> <line>
+#                  the crate checkbuild-fail holds the test binary tests/<binary>.rs, whose one
+#                  test prints_in_<binary> prints the line on stderr and passes
+#   role <binary> <line>
+#                  the self-test's cargo prints, for each cargo test of the step Tests of each
+#                  role, what cargo and libtest print for a test prints_in_<binary> of the binary
+#                  <binary> that printed the line and passed
+#
+# The key build/tests:unchecked is the line that names a test whose notice names tools that are
+# all installed, and those tools; build/tests:nothing the line that reports any other test that
+# checks nothing, with its notice in double quotes. The tool bash is installed wherever the checks
+# run, as are env and ls; no-such-tool-of-the-self-test is installed nowhere.
 #
 pass | !build/step:failed | a run in which every step passes leaves no log of a failure | -
 tests | build/step:failed @ .scratch/check-build-failure.log | two test binaries that each fail name both failing tests, kept in the log | test first; test second
 clippy | build/step:failed @ .scratch/check-build-failure.log | a step that fails keeps what it writes on stderr in the log | fail clippy
 pass | !build/step:failed | a run that passes after a failed one keeps the log of that failure | -
+tests | build/tests:unchecked @ prints_in_have @ bash | a test that checks nothing though the tool its notice names is installed fails the step | prints have bash is not installed: this test checks nothing
+pass | build/tests:nothing @ prints_in_half @ "bash or no-such-tool-of-the-self-test is not installed: this test checks nothing" | a test whose notice names a tool that is missing beside one that is installed is reported | prints half bash or no-such-tool-of-the-self-test is not installed: this test checks nothing
+tests | build/tests:unchecked @ prints_in_both @ bash @ env | a test that checks nothing though both tools its notice names are installed fails the step | prints both bash or env is not installed: this test checks nothing
+tests | build/tests:unchecked @ prints_in_three @ env @ bash @ ls | a notice of three tools, all installed, fails the step | prints three env, bash, or ls is not installed: this test checks nothing
+pass | build/tests:nothing @ prints_in_lacks @ "no-such-tool-of-the-self-test is not installed: this test checks nothing" | a test whose tool is missing is reported | prints lacks no-such-tool-of-the-self-test is not installed: this test checks nothing
+pass | build/tests:nothing @ prints_in_sudo @ "sudo -n is not available: this test checks nothing" | a notice of another kind is reported | prints sudo sudo -n is not available: this test checks nothing
+pass | !build/tests:nothing | a test that prints no notice is not reported | prints quiet a line of the self-test that is no notice
+roles | build/tests:unchecked @ prints_in_edge @ edge @ bash | a test of a role's build that checks nothing though its tool is installed fails the step Tests of each role | role edge bash is not installed: this test checks nothing
+pass | build/tests:nothing @ prints_in_lean @ lean @ "no-such-tool-of-the-self-test is not installed: this test checks nothing" | a test of a role's build whose tool is missing is reported | role lean no-such-tool-of-the-self-test is not installed: this test checks nothing
