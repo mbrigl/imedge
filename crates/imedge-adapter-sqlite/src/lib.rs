@@ -853,7 +853,8 @@ impl SqliteInventory {
     }
 
     /// The id of the key of the credentials; a hook for tests, which only the feature `testing`
-    /// brings, so that no release build of the hub offers it (SEC-hub-credential-key-in-file).
+    /// brings, so that no release build of the hub offers it (docs/CONVENTIONS.md, A hook for
+    /// tests stays out of the public API).
     #[cfg(feature = "testing")]
     pub fn credential_key(&self) -> KeyId {
         self.key.id()
