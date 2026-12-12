@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-12
 - **Deciders:** Project maintainer
-- **Applies to:** the third local change of vendor/async-snmp, the option `SO_REUSEADDR` of the UDP sockets that `UdpTransportBuilder::build` binds, and every UDP socket that `imedge-adapter-snmp` binds or takes
+- **Applies to:** the third local change of `vendor/async-snmp/`, the option `SO_REUSEADDR` of the UDP sockets that `UdpTransportBuilder::build` binds, and every UDP socket that `imedge-adapter-snmp` binds or takes
 
 ## Context
 
@@ -31,14 +31,44 @@ agent answered them, but the answers reached the other process. Every poll of th
 out while the other socket lived. One stress run of 20 failed so. An injected socket with
 `SO_REUSEADDR` on each port of the node reproduced it. The same holds on a host where the edge
 node shares the port range with any other program that binds this way. The stolen answers are
-lost to the node. They also reach the other process. An answer of SNMP v1 or v2c carries the
-community in plain text (Q-4). Whether a process of another user can take the port so was not
-tested here.
+lost to the node, and they reach the other process.
 
-The agent and the notification receiver of async-snmp already bind without the option. The
-adapter's own sockets bind without it: the trap receiver's socket of
-[OPS-trap-port-by-socket-activation](OPS-trap-port-by-socket-activation.md), the socket systemd
-passes for it, and the socket of discovery. No socket of the workspace needs `SO_REUSEADDR`.
+A process may also take such a port on purpose:
+
+- Any local user reads the ports of the node's sockets from `/proc/net/udp6`.
+- A second socket with `SO_REUSEADDR` binds such a port and from then on receives every answer to
+  it. The injection of ticket 02 did so as the same user.
+- Linux checks a UDP bind in `udp_lib_lport_inuse` of `net/ipv4/udp.c`. It compares the users of
+  the two sockets only for `SO_REUSEPORT`. So a process of another, unprivileged user can likely
+  take the port too. That case was not tested here.
+
+An answer of SNMP v1 or v2c carries the community and the data in plain text. So does an answer
+of SNMPv3 without privacy (Q-4). An answer of SNMPv3 with privacy stays encrypted.
+
+The listening sockets of the agent and the notification receiver of async-snmp already bind
+without the option. The agent's sender of notifications binds through `UdpTransport::bind` in
+`src/agent/notification.rs`, so the patch covers it as it covers the adapter's client sockets.
+The adapter binds its own UDP sockets without the option: the trap receiver's socket where the
+node binds `[traps] listen` itself, and the socket of discovery. No UDP socket of the workspace
+needs `SO_REUSEADDR`. The TCP listeners of the workspace carry it from
+`std::net::TcpListener::bind`; this ADR leaves them alone.
+
+The socket that systemd passes for traps
+([OPS-trap-port-by-socket-activation](OPS-trap-port-by-socket-activation.md)) carries
+`SO_REUSEADDR`:
+
+- systemd sets the option on every socket it binds for a socket unit, in `socket_address_listen`
+  of `src/shared/socket-label.c`.
+- `systemd.socket(5)` offers `ReusePort=`, off by default, and no setting that turns
+  `SO_REUSEADDR` off.
+- On port 162 a process needs `CAP_NET_BIND_SERVICE` to bind at all, since
+  `net.ipv4.ip_unprivileged_port_start` is 1024 by default.
+- A drop-in that moves the port to 1024 or above, as the unit's own example of 1162 does, lets
+  any local process with `SO_REUSEADDR` share the port. The later socket then receives the traps.
+- Clearing the option on a bound socket ends that: a later bind with the option then fails with
+  `EADDRINUSE`, measured on 2026-12-12.
+
+Whether the node clears `SO_REUSEADDR` on the passed socket is open; this ADR does not decide it.
 
 async-snmp 0.18.1 offers no option to bind a client socket without `SO_REUSEADDR`. It accepts no
 socket the caller bound for `UdpHandle`. The copy under `vendor/async-snmp/` may differ from the
@@ -53,7 +83,8 @@ The release 0.19.1 still binds client sockets with `SO_REUSEADDR`
 (`UdpEndpointBuilder::prepare`). It adds `UdpEndpointBuilder::from_socket`, which takes a socket
 the caller bound. So 0.19.1 would let the adapter bind its own sockets without the option. The
 move to it changes the adapter's interface to async-snmp and needs the DES patch ported. It still
-needs the copy.
+needs the copy for that patch. 0.19.1 also has `NotificationReceiverBuilder::from_socket`, which
+may let the second change go too. That was read in its source, not built or tested.
 
 ## Decision
 
@@ -63,8 +94,10 @@ release makes the patch unneeded.
 1. **The third change to async-snmp.**
    - `UdpTransportBuilder::build` in `vendor/async-snmp/src/transport/udp.rs` must bind its
      socket without `SO_REUSEADDR`.
-   - The change must leave the bind of the agent's and the notification receiver's sockets as
+   - The change must leave the listening sockets of the agent and the notification receiver as
      they are.
+   - The change also covers the agent's sender of notifications, which binds through
+     `UdpTransport::bind`.
    - The change must carry the comment `Local patch of imedge-rs`, as
      [OPS-async-snmp-patched-locally §4](OPS-async-snmp-patched-locally.md) asks.
    - The comment in `bind_udp_socket` that names client sockets as the place for the option must
@@ -77,6 +110,9 @@ release makes the patch unneeded.
      [OPS-async-snmp-patched-locally §3](OPS-async-snmp-patched-locally.md) a second time. The
      copy differs from the package in the limit of `decode_scoped_pdu`, in
      `NotificationReceiverBuilder::socket`, and in this bind.
+   - This change widens
+     [OPS-trap-port-by-socket-activation §5](OPS-trap-port-by-socket-activation.md) too: the
+     removal of the copy waits for all three changes, not for two.
    - The maintainer must remove this change once a release binds client sockets without
      `SO_REUSEADDR`.
    - The maintainer may instead remove it once the adapter hands its own sockets to a release
@@ -87,25 +123,32 @@ release makes the patch unneeded.
      [OPS-async-snmp-patched-locally §6](OPS-async-snmp-patched-locally.md) only once a release
      makes all three changes unneeded.
 
-**Out of scope:** the upstream report, which the maintainer decides; the move to async-snmp 0.19.1
-or later.
+**Out of scope:**
+
+- the upstream report, which the maintainer decides;
+- the move to async-snmp 0.19.1 or later;
+- whether the node clears `SO_REUSEADDR` on the socket systemd passes for traps;
+- the TCP sockets of the workspace.
 
 ## Latitude
 
 - The patch may pass `false` at the call of `bind_udp_socket`, or may add an option of the
-  builder whose default is off. Either needs no ADR, as long as no socket of the workspace binds
-  with `SO_REUSEADDR`.
+  builder whose default is off. Either needs no ADR, as long as no UDP socket that async-snmp or
+  the adapter binds sets `SO_REUSEADDR`.
 - The copy may gain a unit test of the bind. The test of the adapter decides this ADR.
 
 ## Alternatives considered
 
 - **Leave the option and retry on a timeout with a fresh socket** — the node loses its answers
   until it notices, and another process still receives them, communities included.
+- **Clear the option on each client socket after its bind** — 0.18.1 gives the adapter no access
+  to the socket of a `UdpTransport`, so it needs a patch of the copy too. It also comes too late
+  for a bind that already shared a port: both sockets carried the option at the bind.
 - **Bind each client socket in the adapter and hand it to async-snmp** — async-snmp 0.18.1 takes
   no bound socket for `UdpHandle`; adding that is a larger patch than the bind.
 - **Move to async-snmp 0.19.1 and use `UdpEndpointBuilder::from_socket`** — it removes this patch
   but changes the adapter's interface to async-snmp, needs the DES patch ported, and keeps the
-  copy. It is a move of its own under
+  copy for it. It is a move of its own under
   [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md), not a fix of this defect.
 - **Fixed ports per socket from the configuration** — an operator has to keep a port range free,
   and a fixed port with `SO_REUSEADDR` can still be shared.
@@ -121,7 +164,11 @@ or later.
   `UdpTransportBuilder::build`.
 - async-snmp 0.19.1 and its main branch of 2026-12-06, `src/transport/udp.rs`:
   `UdpEndpointBuilder::prepare` still passes `true`; `UdpEndpointBuilder::from_socket` takes a
-  bound socket.
+  bound socket. 0.19.1, `src/notification/mod.rs`: `NotificationReceiverBuilder::from_socket`.
+- Linux, `net/ipv4/udp.c`, `udp_lib_lport_inuse`: the users are compared only for
+  `SO_REUSEPORT`.
+- systemd, `src/shared/socket-label.c`, `socket_address_listen`, which sets `SO_REUSEADDR`
+  unconditionally; `systemd.socket(5)`, `ReusePort=`.
 - The measurement above, a script of Python that binds 3000 dual-stack UDP sockets with the
   option to port 0 and counts the ports handed out twice.
 - The hand-off of ticket 02 of `docs/plan/backlog-defects-hygiene/` and its injection `steal.py`.
@@ -129,20 +176,26 @@ or later.
 ## Consequences
 
 - Positive: no other socket shares a port of the adapter, so the node gets the answers to its
-  polls (G-2), on a busy host too, and no other process receives a community meant for it (Q-4).
+  polls (G-2), on a busy host too. No other process takes a client port of the node, by chance
+  or on purpose, and reads its answers, communities included (Q-4).
   Ticket 02's stress run under parallel load can decide its test again.
 - Negative / trade-offs: the copy differs from upstream in three places. A bind that names a fixed
   client port in use fails with `EADDRINUSE` instead of sharing it; the adapter binds port 0 only.
+  The socket systemd passes for traps keeps `SO_REUSEADDR`; on a port from 1024 up another local
+  process can share it until a decision clears the option.
 - Follow-ups: the move to a release of async-snmp that takes a bound client socket, together with
   the other two changes; the upstream report of the option.
 
 ## Enforcement
 
-`no_other_socket_takes_a_port_of_the_adapter_and_its_gets_are_answered` in
-`crates/imedge-adapter-snmp/tests/sockets.rs` will cite this ADR. It opens the adapter and
-binds a dual-stack UDP socket with `SO_REUSEADDR` on the port of each of the adapter's sockets. It
-requires each such bind to fail. It then requires a get through the adapter to be answered by a
-stand-in agent. It fails without the patch.
+`no_other_socket_takes_a_port_of_the_adapter_and_a_get_through_it_is_answered` in
+`crates/imedge-adapter-snmp/tests/sockets.rs` will cite this ADR. It opens the adapter. On the
+port of each of the adapter's client sockets it binds two dual-stack UDP sockets: one with
+`SO_REUSEADDR`, and one with `SO_REUSEADDR` and `SO_REUSEPORT`. It requires each such bind to
+fail. It then requires a get through the adapter to be answered by a stand-in agent. It fails
+without the patch.
 
 **Not mechanically decidable:** that the copy differs from the package only by the three local
 changes is review, as for [OPS-async-snmp-patched-locally](OPS-async-snmp-patched-locally.md).
+The socket of discovery binds for IPv4 alone and only for a sweep. The test does not reach it.
+That it sets neither option is review.
