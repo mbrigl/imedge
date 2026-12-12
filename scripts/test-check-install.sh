@@ -223,6 +223,9 @@ step() {
     refuse)
       read -r a b c <<< "$rest"
       answer "$d" "$a" "$b" "$c" 'cat @ >&2; exit 1' ;;
+    ends)
+      read -r a b c <<< "$rest"
+      answer "$d" "$a" "$b" - "exit $c" ;;
     drop) program_at "$d" "$rest"; rm "$AT" ;;
     php-node)
       stand_in "$d/bin" rpm 'case "$*" in "-q imedge-node") exit 0 ;; esac; exit 1'
@@ -293,6 +296,7 @@ step_shape() {
     manager) ((n >= 1)) && [[ "${w[1]}" =~ ^(dnf|apt-get|zypper)$ ]] ;;
     exists) ((n == 2)) && [[ "${w[1]}" =~ ^(user|group)$ ]] ;;
     member | dir | link | exits) ((n == 2)) ;;
+    ends) ((n == 3)) ;;
     range | file) ((n >= 1)) ;;
     socket-unit) ((n >= 2)) ;;
     say | refuse) ((n >= 3)) ;;
