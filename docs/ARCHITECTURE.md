@@ -365,7 +365,11 @@ golden path and the test pattern an agent copies from are named here.
   (`sd_listen_fds(3)`) by its name, through the crate `listenfd`, only where `LISTEN_PID` names
   the node, close-on-exec, and before any thread starts, since it removes `LISTEN_PID` and
   `LISTEN_FDS` from the environment
-  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). Every further
+  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). It clears
+  `SO_REUSEADDR`, which systemd sets on every socket it binds, on the socket it takes, and fails
+  the take where it cannot, so that no later socket binds the trap port beside it
+  ([OPS-snmp-client-sockets-without-reuseaddr §4](adr/OPS-snmp-client-sockets-without-reuseaddr.md)).
+  Every further
   adapter is a
   crate `imedge-adapter-<name>` of its own and depends on `imedge-app`, never on another adapter.
 - **`imedge-adapter-tcp`**, **`imedge-adapter-icmp`** — the poll collectors of the edge role:
@@ -375,8 +379,14 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-adapter-snmp`** — `SnmpPort` on async-snmp with its RustCrypto backend, for v1, v2c,
   and SNMPv3 with every authentication and privacy protocol of G-2
   ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds
-  async-snmp from a copy under `vendor/async-snmp/` that accepts a whole block of DES and 3DES
-  padding ([OPS-async-snmp-patched-locally](adr/OPS-async-snmp-patched-locally.md)). It owns a
+  async-snmp from a copy under `vendor/async-snmp/` with three local changes: it accepts a whole
+  block of DES and 3DES padding
+  ([OPS-async-snmp-patched-locally](adr/OPS-async-snmp-patched-locally.md)), its notification
+  receiver is built on a socket it is given (below), and it binds its client sockets without
+  `SO_REUSEADDR`, so that no other socket shares their ports and receives their answers
+  ([OPS-snmp-client-sockets-without-reuseaddr](adr/OPS-snmp-client-sockets-without-reuseaddr.md)).
+  The adapter sets neither `SO_REUSEADDR` nor `SO_REUSEPORT` on a UDP socket it binds or takes. It
+  owns a
   tokio runtime and shares one UDP socket per core across all targets; a collector-wide limit
   caps the targets in flight. It keeps three bounded caches: the engine of each address, the
   master keys of each credential, and a client per target and credential that keeps the
@@ -1040,7 +1050,9 @@ golden path and the test pattern an agent copies from are named here.
   certificate commands the command line keeps from the PHP node: `csr`, which makes the key where it
   has none, `certificate`, which stores a certificate of this node alone, and `trust`, which refuses
   a second CA while the transition mode is on and `transition-ca` is not set, and prints the SHA-256
-  fingerprint of each CA it adds. `enrollment.rs` serves the command `enroll`, in any build: it
+  fingerprint of each CA it adds. With `--hub-link`, run as root, the three give the files they
+  write to the service user `imedge` and refuse a directory that user cannot write to, through the
+  walk of `enroll`. `enrollment.rs` serves the command `enroll`, in any build: it
   reads the token from standard input and enrolls at the address `--address` or `[hub-link]` names,
   trusting the CA of the token's fingerprint and the hub of the token's UUID alone, which
   `[hub-link]` must name where it exists. It refuses files of `[hub-link]` that are those of
@@ -1055,8 +1067,10 @@ golden path and the test pattern an agent copies from are named here.
   and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory swapped
   for a link meanwhile leads no write elsewhere. Run as root, it gives the pending key, before it
   sends the request, and then the certificates to the service user `imedge`, through each file it
-  opened, with the directories of the key and the certificate where it made them, so that the
-  renewal replaces them as that user; before it writes anything, it refuses a directory on the way
+  opened, so that the renewal replaces them as that user. It gives that user a directory of the key
+  or the certificate too where its check found the directory missing and the one it then opens
+  there is root's and empty, as one it made is; one of root's that holds files stays as it is.
+  Before it writes anything, it refuses a directory on the way
   that user cannot enter, and such a directory that exists where that user cannot write to it
   (`ServiceUser::may`, as the migration refuses a store). `renewal.rs` is the composition's
   `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it makes the new key
@@ -1651,8 +1665,10 @@ golden path and the test pattern an agent copies from are named here.
   token naming it, and the tenant and the name must fit the inventory; a used token serves a
   repeat of its key and node alone. The token is checked before the request is read. A thread
   deletes the expired rows of the token file each minute. `tests/enrollment.rs` runs the hub as a
-  process against nodes of the test, and against the edge's program `imedge`, which it finds
-  beside its own; `tests/renewal.rs` runs the renewal so against `imedge` and peers of the test.
+  process against nodes of the test, and against the edge's program `imedge`, which the tests
+  build once per test process by `cargo build -p imedge-node` and take where cargo names its
+  executable, so that cargo decides whether the program is fresh (`common::edge_program`);
+  `tests/renewal.rs` runs the renewal so against `imedge` and peers of the test.
   It starts the `Ingest` of the change streams
   over the
   store, and the `TrapForwarding` of the trap streams over the store, which sends the traps to the
@@ -1739,9 +1755,14 @@ golden path and the test pattern an agent copies from are named here.
   features change: the unit tests, the integration tests whose code, comments, or strings name
   the feature, and a short named list, as `role_tests` says; its self-test holds the lists to the
   table `scripts/fixtures/check-build-roles.txt`. Before the builds of `imedge-hub`, the step
-  builds `imedge-node` with its defaults (`cargo build -p imedge-node`). Every build of the edge
-  with integration tests puts its program at `target/debug/imedge`, which the hub's tests run, and
-  that build puts there the program they test. A gate on `cargo tree` fails where `imedge-hub`
+  builds `imedge-node` with its defaults (`cargo build -p imedge-node`), so that a failed build of
+  the edge shows on a line of its own; the hub's tests run that build themselves and take the
+  program cargo names. Every build of the edge links its program to `target/debug/imedge`, so the
+  steps of one run may run different programs from that place. The crates `imedge-app` and
+  `imedge-domain` and the adapters compat, icinga, php-hub, php-mysql, pki, rrd, snmp, sqlite, and
+  store each have a feature `testing` that brings items for tests alone. A gate of it only adds an
+  item and changes no item the program runs, so the program behaves alike with the feature and
+  without it. A gate on `cargo tree` fails where `imedge-hub`
   without that feature reaches a MySQL client, `imedge-adapter-php-mysql`, or
   `imedge-php-schema`, and the static release builds the hub with the feature too, under `mysql/`
   of the target directory
