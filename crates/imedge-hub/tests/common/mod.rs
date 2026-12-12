@@ -599,6 +599,9 @@ pub fn restore_key(from: &Path, to: &Path) {
 /// `cargo test --workspace` builds it there with the features the workspace unifies, the features
 /// of dev-dependencies included. This build links it again with the edge's own features, so the
 /// steps of one run may run different programs from that place.
+///
+/// The build starts through [`FORKS`], which is no reentrant lock: a test must not call this for
+/// the first time while it holds that lock, as inside the closure of [`Hub::inventory`].
 pub fn edge_program() -> PathBuf {
     static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PROGRAM
@@ -611,32 +614,28 @@ pub fn edge_program() -> PathBuf {
         .clone()
 }
 
-/// The variables cargo sets for the crates it builds and the tests it runs, besides those that
-/// start with `CARGO_PKG_` or `CARGO_BIN_EXE_`. None of them is a setting of cargo, so the build
-/// of [`build_edge`] runs without them.
-const SET_FOR_A_TEST: [&str; 8] = [
-    "CARGO_MANIFEST_DIR",
-    "CARGO_MANIFEST_PATH",
-    "CARGO_CRATE_NAME",
-    "CARGO_BIN_NAME",
-    "CARGO_PRIMARY_PACKAGE",
-    "CARGO_TARGET_TMPDIR",
-    "CARGO_RUSTC_CURRENT_DIR",
-    "OUT_DIR",
-];
+/// The variables cargo 1.100 sets for a test of `imedge-hub` that name its package, besides those
+/// that start with `CARGO_PKG_` or `CARGO_BIN_EXE_`, as a probe of a test's environment showed.
+/// None of them is a setting of cargo, so the build of [`build_edge`] runs without them.
+const SET_FOR_A_TEST: [&str; 2] = ["CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH"];
 
 /// Runs `cargo build -p imedge-node --locked --message-format=json` in the workspace `workspace`
 /// and returns the executable of `imedge` that cargo names, and whether cargo found it fresh. The
 /// cargo is the one that runs the test, by the variable `CARGO` that cargo sets for a test
 /// process, so that no other toolchain builds the program. Where cargo fails or names no such
-/// executable, the error holds what cargo printed and names `cargo build -p imedge-node`.
+/// executable, or where `CARGO` is not set, the error holds what cargo printed and names
+/// `cargo build -p imedge-node`.
 ///
 /// The build runs without the variables cargo sets for the test process ([`SET_FOR_A_TEST`]).
 /// Build scripts, such as ring's, ask cargo to rerun where `CARGO_PKG_NAME` or
 /// `CARGO_MANIFEST_DIR` changed, and cargo compares its own environment: with the test's values,
 /// each build rebuilt ring and the edge, and the next build of the workspace rebuilt them back.
 pub fn build_edge(workspace: &Path) -> Result<(PathBuf, bool), String> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
+    let Some(cargo) = std::env::var_os("CARGO") else {
+        return Err("CARGO is not set: run the hub's tests with cargo, after \
+                    `cargo build -p imedge-node`"
+            .to_owned());
+    };
     let mut command = Command::new(&cargo);
     command
         .args([

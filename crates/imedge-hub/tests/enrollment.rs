@@ -781,12 +781,14 @@ fn the_edge_program_is_the_build_cargo_finds_fresh() {
 }
 
 // Ticket 05 of backlog-defects-hygiene, criterion 3: where cargo fails, the guard holds cargo's
-// error and names the build of the edge's program. A directory without a workspace fails cargo.
+// error and names the build of the edge's program. A directory whose own manifest cargo cannot
+// read fails cargo, wherever the directory lies: cargo reads the nearest manifest first.
 #[test]
 fn the_edge_program_is_refused_with_cargos_error_where_cargo_fails() {
     let root = std::env::temp_dir().join(format!("imedge-hub-edge-refusal-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let refusal = common::build_edge(&root).expect_err("no workspace, no program");
+    std::fs::write(root.join("Cargo.toml"), "[package\n").unwrap();
+    let refusal = common::build_edge(&root).expect_err("no manifest cargo reads, no program");
     std::fs::remove_dir_all(&root).unwrap();
     assert!(refusal.contains("Cargo.toml"), "{refusal}");
     assert!(

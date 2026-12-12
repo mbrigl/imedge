@@ -421,12 +421,9 @@ role_tests() {
 }
 
 # edge_program — the edge's program target/debug/imedge with its default features, which the
-# hub's tests run. The hub's tests ask cargo for it themselves and take what cargo finds fresh
-# (ticket 05 of backlog-defects-hygiene): cargo links each build of the edge to that one place and
-# keeps the mtime of the build that made it, so a guard on mtimes refused a fresh program after a
-# change of Cargo.lock or of a manifest that left the edge's build as it was. This step builds it
-# before them all the same, so that a failed build of the edge shows here, on its own line, and
-# not as a panic of each hub test that runs the program. The line ends in [build/roles:edge].
+# hub's tests run. The hub's tests ask cargo for it themselves and take what cargo finds fresh.
+# This step builds it before them, so that a failed build of the edge shows here, on its own line,
+# and not as a panic of each hub test that runs the program. The line ends in [build/roles:edge].
 edge_program() {
   echo "check-build: cargo build -p $EDGE_CRATE for the hub's tests [build/roles:edge]"
   cargo build -p "$EDGE_CRATE" --locked
