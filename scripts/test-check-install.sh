@@ -225,7 +225,8 @@ step() {
       answer "$d" "$a" "$b" "$c" 'cat @ >&2; exit 1' ;;
     ends)
       read -r a b c <<< "$rest"
-      answer "$d" "$a" "$b" - "exit $c" ;;
+      program_at "$d" "$a"
+      printf 'for a in "$@"; do if [ "$a" = "%s" ]; then exit %s; fi; done\n' "$b" "$c" >> "$AT" ;;
     drop) program_at "$d" "$rest"; rm "$AT" ;;
     php-node)
       stand_in "$d/bin" rpm 'case "$*" in "-q imedge-node") exit 0 ;; esac; exit 1'
