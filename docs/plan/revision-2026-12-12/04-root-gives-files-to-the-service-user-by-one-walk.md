@@ -10,8 +10,8 @@ migration keeps its own as the ADR says. Today the give is spread over `enrollme
 `certificates.rs`, `migrate_php.rs` (`service_user::hand_over`), `no_follow.rs`,
 `service_user.rs`, and `main.rs`; ticket 03 names the functions.
 
-Where the maintainer rejects the ADR, this ticket is deleted unworked, in the change that records
-the rejection.
+Ticket 03 closes once the maintainer has decided its ADR. Where the maintainer rejects the ADR,
+this ticket is deleted unworked, in the change that records the rejection.
 
 The convention *Root decides on the descriptor it opened* of `docs/CONVENTIONS.md` states the
 lesson that the ADR then decides. In the same change, the session replaces the entry by a link to
@@ -53,8 +53,7 @@ rule stands in one place.
 
 ## Blocked by
 
-- docs/plan/revision-2026-12-12/03-an-adr-decides-how-root-gives-files-to-the-service-user.md,
-  closed by the acceptance of its ADR.
+- docs/plan/revision-2026-12-12/03-an-adr-decides-how-root-gives-files-to-the-service-user.md
 
 ## Mode
 
