@@ -35,7 +35,7 @@ pub fn available() -> bool {
             std::env::var_os("CI").is_none(),
             "rrdcached or rrdtool is not installed, and CI must run the tests of the metric store"
         );
-        eprintln!("rrdcached or rrdtool is not installed: this test stores nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
     }
     found
 }

@@ -70,7 +70,7 @@ fn available() -> bool {
             std::env::var_os("CI").is_none(),
             "{SENDER} must be installed in CI"
         );
-        eprintln!("{SENDER} is not installed; the trap test of the program sends nothing");
+        eprintln!("{SENDER} is not installed: this test checks nothing");
     }
     found
 }

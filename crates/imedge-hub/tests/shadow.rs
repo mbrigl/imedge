@@ -31,7 +31,7 @@ fn available() -> bool {
             std::env::var_os("CI").is_none(),
             "CI must run the shadow hub's ingest"
         );
-        eprintln!("rrdcached or rrdtool is not installed: this test stores nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
     }
     found
 }

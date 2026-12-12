@@ -526,7 +526,7 @@ fn insert(row: &Row) -> String {
 fn each_planted_difference_of_the_rrd_series_is_reported_by_target_table_and_column() {
     if !runs(Command::new("rrdtool").arg("--version")) {
         assert!(std::env::var_os("CI").is_none(), "CI must have rrdtool");
-        eprintln!("rrdtool is not installed: this test compares nothing");
+        eprintln!("rrdtool is not installed: this test checks nothing");
         return;
     }
     let Some(db) = MariaDb::start("compare-rrd") else {
@@ -787,7 +787,7 @@ fn the_series_are_compared_up_to_the_settle_window_and_a_file_that_stopped_is_a_
     if !runs(Command::new("rrdcached").arg("-h")) || !runs(Command::new("rrdtool").arg("--version"))
     {
         assert!(std::env::var_os("CI").is_none(), "CI must have rrdtool");
-        eprintln!("rrdcached or rrdtool is not installed: this test compares nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
         return;
     }
     let Some(db) = MariaDb::start("compare-cached") else {

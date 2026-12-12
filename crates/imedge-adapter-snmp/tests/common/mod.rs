@@ -203,7 +203,7 @@ impl Simulator {
                 std::env::var_os("CI").is_none(),
                 "{RESPONDER} is not installed, and CI must run the simulator test {name}"
             );
-            eprintln!("{RESPONDER} is not installed; the simulator test {name} queries nothing");
+            eprintln!("{RESPONDER} is not installed: this test checks nothing");
             return None;
         }
         let decrypts = pysnmp_decrypts();

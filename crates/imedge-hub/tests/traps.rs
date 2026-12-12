@@ -55,7 +55,7 @@ fn available() -> bool {
             std::env::var_os("CI").is_none(),
             "CI must run the forwarding of traps"
         );
-        eprintln!("rrdcached or rrdtool is not installed: this test forwards nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
     }
     found
 }

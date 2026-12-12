@@ -268,7 +268,7 @@ async fn a_token_reads_the_measurements_graphs_and_jobs_of_its_node_over_the_hub
             std::env::var_os("CI").is_none(),
             "CI must run the calls of the hub"
         );
-        eprintln!("rrdcached or rrdtool is not installed: this test calls nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
         return;
     }
     let mut hub = Hub::new("calls");
@@ -608,7 +608,7 @@ async fn the_node_answers_the_typed_actions_of_its_tenant_over_the_hub() {
             std::env::var_os("CI").is_none(),
             "CI must run the calls of the hub"
         );
-        eprintln!("rrdcached or rrdtool is not installed: this test calls nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
         return;
     }
     let mut hub = Hub::new("actions");
