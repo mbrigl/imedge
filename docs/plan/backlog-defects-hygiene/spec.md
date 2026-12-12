@@ -168,7 +168,7 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   (`hub-mysql-mode-throughput-never-measured`).
 - Any change to the files the template ships, the full check's runner and the hooks pin check
   among them; a finding there goes to the template.
-- A change of the specification, or of an ADR but the one below.
+- A change of the specification, or of an ADR other than the one the ADR impact names.
 - The move to a newer release of async-snmp.
 - The extension of the check of cited commits to files outside `docs/`.
 
