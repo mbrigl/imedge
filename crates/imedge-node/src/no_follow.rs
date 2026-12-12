@@ -59,13 +59,26 @@ pub(crate) fn walk_visiting(
     create: bool,
     visit: &mut dyn FnMut(&Path, &OwnedFd) -> Result<(), String>,
 ) -> Result<Option<OwnedFd>, String> {
+    Ok(walk_making(names, create, visit)?.map(|(dir, _)| dir))
+}
+
+/// [`walk_visiting`], which also says whether it made the last directory itself: true where its
+/// own `mkdirat` made it, false where the directory was there, even where it was missing a
+/// moment before, as when another process put it there between two walks.
+pub(crate) fn walk_making(
+    names: &[OsString],
+    create: bool,
+    visit: &mut dyn FnMut(&Path, &OwnedFd) -> Result<(), String>,
+) -> Result<Option<(OwnedFd, bool)>, String> {
     let mut dir = OwnedFd::from(File::open("/").map_err(|e| format!("cannot open /: {e}"))?);
+    let mut made = false;
     let mut walked = PathBuf::from("/");
     visit(&walked, &dir)?;
     let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW;
     for name in names {
         walked.push(name);
         let at = |e: String| format!("{} {e}", walked.display());
+        made = false;
         dir = match openat(
             &dir,
             name.as_os_str(),
@@ -74,7 +87,7 @@ pub(crate) fn walk_visiting(
         ) {
             Ok(next) => next,
             Err(Errno::ENOENT) if create => {
-                let made = match mkdirat(&dir, name.as_os_str(), DIRECTORY_MODE) {
+                made = match mkdirat(&dir, name.as_os_str(), DIRECTORY_MODE) {
                     Ok(()) => true,
                     Err(Errno::EEXIST) => false,
                     Err(e) => return Err(at(format!("cannot be made: {e}"))),
@@ -92,7 +105,25 @@ pub(crate) fn walk_visiting(
         };
         visit(&walked, &dir)?;
     }
-    Ok(Some(dir))
+    Ok(Some((dir, made)))
+}
+
+/// Whether the directory `dir` holds no entry besides `.` and `..`.
+pub(crate) fn is_empty(dir: &OwnedFd) -> Result<bool, Errno> {
+    let mut listing = Dir::openat(
+        dir,
+        ".",
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?;
+    for entry in listing.iter() {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name != b"." && name != b".." {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// [`walk_visiting`] without a visit.
@@ -299,6 +330,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    // The backlog entry enroll-gives-a-directory-it-did-not-make: the walk says it made the last
+    // directory only where its own mkdirat made it, not where the directory was there already,
+    // and says whether it is empty.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn the_walk_says_whether_it_made_the_last_directory() {
+        let dir = scratch("making");
+        let path = names(&dir.join("a/b")).unwrap();
+        let made = |create| {
+            walk_making(&path, create, &mut |_, _| Ok(()))
+                .unwrap()
+                .map(|(opened, made)| (is_empty(&opened).unwrap(), made))
+        };
+        assert_eq!(made(false), None);
+        assert_eq!(made(true), Some((true, true)), "made");
+        assert_eq!(made(true), Some((true, false)), "there already");
+        std::fs::write(dir.join("a/b/file"), "x").unwrap();
+        assert_eq!(made(false), Some((false, false)), "holds a file");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // The re-review of 2026-11-29, finding 1: the service user puts a link to a file of root's,
