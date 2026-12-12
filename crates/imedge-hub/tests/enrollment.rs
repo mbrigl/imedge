@@ -759,83 +759,40 @@ async fn the_edges_program_enrolls_at_the_hubs_program_and_repeats_a_lost_run() 
     assert_no_token(&log, &second);
 }
 
-// The review of ticket 18 of the hub: the refusal of a stale edge program looks at every crate of
-// the workspace the program is built from, found from the manifests, and at no crate it is not.
+// Ticket 05 of backlog-defects-hygiene, criterion 4: the guard of the edge's program asks the
+// cargo that runs the test to build the edge, and returns a program that runs and that a second
+// build finds fresh. Run after a touch of `Cargo.lock` or an edit of a source of `imedge-node`, it
+// decides criteria 2 and 3: cargo, not a file's mtime, decides whether the program is fresh. It
+// changes no file of the workspace.
 #[test]
-fn the_edge_program_is_checked_against_every_crate_it_is_built_from() {
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let found = common::edge_crates(&crates);
-    for name in [
-        "imedge-node",
-        "imedge-domain",
-        "imedge-app",
-        "imedge-adapter-pki",
-        "imedge-adapter-hub-link",
-        "imedge-link",
-        "imedge-adapter-tcp",
-        "imedge-adapter-icmp",
-        "imedge-adapter-rrd",
-        "imedge-adapter-compat",
-        "imedge-adapter-systemd",
-        "imedge-adapter-snmp",
-        "imedge-adapter-store",
-    ] {
-        assert!(found.iter().any(|f| f == name), "{name}: {found:?}");
-    }
-    for name in [
-        "imedge-hub",
-        "imedge-adapter-php-mysql",
-        "imedge-adapter-sqlite",
-    ] {
-        assert!(!found.iter().any(|f| f == name), "{name}: {found:?}");
-    }
+fn the_edge_program_is_the_build_cargo_finds_fresh() {
+    let program = common::edge_program();
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let again = common::build_edge(&workspace).unwrap_or_else(|refusal| panic!("{refusal}"));
+    assert_eq!(again, (program.clone(), true));
+    let ran = common::output(std::process::Command::new(&program).arg("--help"));
+    assert!(
+        ran.status.success(),
+        "{}: {}{}",
+        program.display(),
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }
 
-// Ticket 06 of revision-2026-12-10, criterion 3: the refusal of a stale edge program stands where
-// a source the program is built from changed after the build, and names the build that renews it.
+// Ticket 05 of backlog-defects-hygiene, criterion 3: where cargo fails, the guard holds cargo's
+// error and names the build of the edge's program. A directory whose own manifest cargo cannot
+// read fails cargo, wherever the directory lies: cargo reads the nearest manifest first.
 #[test]
-fn the_edge_program_is_refused_where_a_source_changed_after_its_build() {
+fn the_edge_program_is_refused_with_cargos_error_where_cargo_fails() {
     let root = std::env::temp_dir().join(format!("imedge-hub-edge-refusal-{}", std::process::id()));
-    // A run that failed before its end left its directory; this one starts without it.
-    let _ = std::fs::remove_dir_all(&root);
-    let crates = root.join("crates");
-    let node = crates.join("imedge-node");
-    std::fs::create_dir_all(node.join("src")).unwrap();
-    let program = root.join("imedge");
-    let at = |path: &std::path::Path, seconds: u64| {
-        let time = std::time::UNIX_EPOCH + Duration::from_secs(seconds);
-        std::fs::File::options()
-            .write(true)
-            .open(path)
-            .unwrap()
-            .set_modified(time)
-            .unwrap();
-    };
-    for (path, text) in [
-        (root.join("Cargo.toml"), "[workspace]\n"),
-        (root.join("Cargo.lock"), "version = 4\n"),
-        (
-            node.join("Cargo.toml"),
-            "[package]\nname = \"imedge-node\"\n",
-        ),
-        (node.join("src/main.rs"), "fn main() {}\n"),
-    ] {
-        std::fs::write(&path, text).unwrap();
-        at(&path, 1_000);
-    }
-
-    let missing = common::edge_refusal(&program, &crates).expect("a missing program is refused");
-    assert!(missing.contains("cargo build -p imedge-node"), "{missing}");
-
-    std::fs::write(&program, "").unwrap();
-    at(&program, 2_000);
-    assert_eq!(common::edge_refusal(&program, &crates), None);
-
-    let source = node.join("src/main.rs");
-    std::fs::write(&source, "fn main() { println!(); }\n").unwrap();
-    at(&source, 3_000);
-    let stale = common::edge_refusal(&program, &crates).expect("a stale program is refused");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[package\n").unwrap();
+    let refusal = common::build_edge(&root).expect_err("no manifest cargo reads, no program");
     std::fs::remove_dir_all(&root).unwrap();
-    assert!(stale.contains("src/main.rs"), "{stale}");
-    assert!(stale.contains("cargo build -p imedge-node"), "{stale}");
+    assert!(refusal.contains("Cargo.toml"), "{refusal}");
+    assert!(
+        refusal.contains("`cargo build -p imedge-node`"),
+        "{refusal}"
+    );
 }

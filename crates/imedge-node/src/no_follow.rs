@@ -21,8 +21,8 @@ use std::path::{Component, Path, PathBuf};
 use nix::dir::Dir;
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, openat, renameat};
-use nix::sys::stat::{Mode, SFlag, fchmod, fstatat, mkdirat};
-use nix::unistd::{UnlinkatFlags, fsync, unlinkat};
+use nix::sys::stat::{Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
+use nix::unistd::{UnlinkatFlags, fsync, geteuid, unlinkat};
 
 /// The names of `path`, made absolute, below `/`. A `..` would lead from a directory opened
 /// without following a link to its real parent, wherever that lies, so it is refused.
@@ -59,6 +59,17 @@ pub(crate) fn walk_visiting(
     create: bool,
     visit: &mut dyn FnMut(&Path, &OwnedFd) -> Result<(), String>,
 ) -> Result<Option<OwnedFd>, String> {
+    walk_making(names, create, visit, &mut |_, _| ())
+}
+
+/// [`walk_visiting`], which calls `made` with the parent and the name of each directory it made,
+/// before it opens that directory by its name; a test swaps the directory there.
+fn walk_making(
+    names: &[OsString],
+    create: bool,
+    visit: &mut dyn FnMut(&Path, &OwnedFd) -> Result<(), String>,
+    made: &mut dyn FnMut(&OwnedFd, &OsStr),
+) -> Result<Option<OwnedFd>, String> {
     let mut dir = OwnedFd::from(File::open("/").map_err(|e| format!("cannot open /: {e}"))?);
     let mut walked = PathBuf::from("/");
     visit(&walked, &dir)?;
@@ -74,14 +85,23 @@ pub(crate) fn walk_visiting(
         ) {
             Ok(next) => next,
             Err(Errno::ENOENT) if create => {
-                let made = match mkdirat(&dir, name.as_os_str(), DIRECTORY_MODE) {
+                let making = match mkdirat(&dir, name.as_os_str(), DIRECTORY_MODE) {
                     Ok(()) => true,
                     Err(Errno::EEXIST) => false,
                     Err(e) => return Err(at(format!("cannot be made: {e}"))),
                 };
+                if making {
+                    made(&dir, name);
+                }
                 let next = open(&dir, name, flags).map_err(at)?;
-                // Whatever the umask, so that the service user can pass through.
-                if made {
+                // Whatever the umask, so that the service user can pass through. The name is
+                // opened again after mkdirat, so another process may have put a directory of its
+                // own or of root's there: only a directory of this process's user that holds no
+                // entry gets the mode, the one mkdirat made among them.
+                if making
+                    && owned_and_empty(&next, geteuid().as_raw())
+                        .map_err(|e| at(format!("cannot be read: {e}")))?
+                {
                     fchmod(&next, DIRECTORY_MODE)
                         .map_err(|e| at(format!("cannot be given its mode: {e}")))?;
                 }
@@ -93,6 +113,26 @@ pub(crate) fn walk_visiting(
         visit(&walked, &dir)?;
     }
     Ok(Some(dir))
+}
+
+/// Whether the directory `dir` is of the user `uid` and holds no entry besides `.` and `..`.
+pub(crate) fn owned_and_empty(dir: &OwnedFd, uid: u32) -> Result<bool, Errno> {
+    if fstat(dir)?.st_uid != uid {
+        return Ok(false);
+    }
+    let mut listing = Dir::openat(
+        dir,
+        ".",
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?;
+    for entry in listing.iter() {
+        let name = entry?.file_name().to_bytes().to_owned();
+        if name != b"." && name != b".." {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// [`walk_visiting`] without a visit.
@@ -224,11 +264,33 @@ pub(crate) fn replace_at(
         Ok(()) | Err(Errno::ENOENT) => {}
         Err(e) => return Err(failed(&e)),
     }
+    let written = write_new_at(dir, staged, path, content, mode, owner)
+        .and_then(|()| renameat(dir, staged, dir, name).map_err(|e| failed(&e)))
+        .and_then(|()| fsync(dir).map_err(|e| failed(&e)));
+    if written.is_err() {
+        let _ = unlinkat(dir, staged, UnlinkatFlags::NoRemoveDir);
+    }
+    written
+}
+
+/// Writes the new entry `name` of the directory `dir`, which is `path`, as a file of `content`
+/// and mode `mode`, of the user and group `owner` where one is named, given before a byte of it
+/// is written, and synced. It refuses an entry that exists, a link among them, and follows none;
+/// where it fails after it made the file, it removes it.
+pub(crate) fn write_new_at(
+    dir: &OwnedFd,
+    name: &OsStr,
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+    owner: Option<(u32, u32)>,
+) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
     let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW;
     let mut file = File::from(
         openat(
             dir,
-            staged,
+            name,
             flags | OFlag::O_CLOEXEC,
             Mode::from_bits_truncate(mode),
         )
@@ -243,11 +305,9 @@ pub(crate) fn replace_at(
             file.write_all(content)
                 .and_then(|()| file.sync_all())
                 .map_err(|e| failed(&e))
-        })
-        .and_then(|()| renameat(dir, staged, dir, name).map_err(|e| failed(&e)))
-        .and_then(|()| fsync(dir).map_err(|e| failed(&e)));
+        });
     if written.is_err() {
-        let _ = unlinkat(dir, staged, UnlinkatFlags::NoRemoveDir);
+        let _ = unlinkat(dir, name, UnlinkatFlags::NoRemoveDir);
     }
     written
 }
@@ -299,6 +359,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    // Review 1 of the fix of enroll-gives-a-directory-it-did-not-make: the walk opens a
+    // directory it made again by its name, so another process may swap one of its own there
+    // first. A directory that holds files keeps its mode; the walk gives its mode only to an
+    // empty one of its user's, as the one it made.
+    // Verifies: SEC-tokens-name-node-until-switch
+    #[test]
+    fn a_directory_swapped_in_after_the_walk_made_one_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = scratch("swapped-made");
+        let full = dir.join("full");
+        std::fs::create_dir(&full).unwrap();
+        std::fs::write(full.join("root's file"), "root's").unwrap();
+        std::fs::set_permissions(&full, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let mut swap = |parent: &OwnedFd, name: &OsStr| {
+            renameat(parent, name, parent, "made").unwrap();
+            renameat(parent, "full", parent, name).unwrap();
+        };
+        let opened = walk_making(
+            &names(&dir.join("pki")).unwrap(),
+            true,
+            &mut |_, _| Ok(()),
+            &mut swap,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!owned_and_empty(&opened, geteuid().as_raw()).unwrap());
+        assert_eq!(
+            mode(&dir.join("pki")),
+            0o700,
+            "the swapped directory keeps its mode"
+        );
+        assert!(dir.join("pki/root's file").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The fix of enroll-gives-a-directory-it-did-not-make: a directory counts as one the walk
+    // may give its mode, or the enrollment may give away, only where it is of the given user and
+    // holds no entry.
+    // Verifies: SEC-tokens-name-node-until-switch
+    #[test]
+    fn a_directory_is_owned_and_empty_only_of_its_user_and_without_entries() {
+        let dir = scratch("owned-empty");
+        let opened = walk(&names(&dir).unwrap(), false).unwrap().unwrap();
+        let own = geteuid().as_raw();
+        assert!(owned_and_empty(&opened, own).unwrap());
+        assert!(!owned_and_empty(&opened, own + 1).unwrap());
+        std::fs::write(dir.join("file"), "x").unwrap();
+        assert!(!owned_and_empty(&opened, own).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // The re-review of 2026-11-29, finding 1: the service user puts a link to a file of root's,

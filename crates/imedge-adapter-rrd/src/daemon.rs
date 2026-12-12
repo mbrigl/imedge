@@ -161,6 +161,7 @@ impl Daemon {
         }
     }
 
+    #[cfg(feature = "testing")]
     pub fn id(&self) -> u32 {
         self.child.id()
     }

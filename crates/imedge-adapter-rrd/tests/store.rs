@@ -543,7 +543,7 @@ fn a_stores_rrdcached_has_no_terminal_and_no_environment_of_the_node() {
     }
     let script = std::path::Path::new("/usr/bin/script");
     if !script.is_file() {
-        eprintln!("no script(1) to make a terminal with: this test checks nothing");
+        eprintln!("script is not installed: this test checks nothing");
         return;
     }
     let dir = directory("terminal");

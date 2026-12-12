@@ -38,5 +38,14 @@ sha2 = { version = "0.11", default-features = false }
 sha1 = { version = "0.11", default-features = false }
 getrandom = { version = "0.4", default-features = false }
 
+[features]
+# The hook for tests, `credential_key`, for the tests of this crate and the hub's alone; no
+# release build of the hub turns it on (docs/CONVENTIONS.md, A hook for tests stays out of the
+# public API).
+testing = []
+
+[dev-dependencies]
+imedge-adapter-sqlite = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

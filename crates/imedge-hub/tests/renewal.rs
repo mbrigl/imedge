@@ -84,6 +84,8 @@ fn recorded(hub: &Hub, node: Uuid) -> Option<String> {
 fn a_node_renews_over_its_hub_link_and_links_again_with_the_renewed_certificate() {
     let hub = Hub::new("renewal");
     let child = hub.start();
+    // The guard may build the edge's program first; the certificate's 25 seconds start after it.
+    common::edge_program();
     let now = SystemTime::now();
     let expires = now + Duration::from_secs(25);
     let roles = [Role::Peer, Role::Control];

@@ -147,7 +147,9 @@ impl MariaDb {
                 std::env::var_os("CI").is_none(),
                 "MariaDB is not installed, and CI must run the tests of the MySQL mode"
             );
-            eprintln!("MariaDB is not installed: this test checks nothing");
+            eprintln!(
+                "mariadbd, mariadb-install-db, or mariadb is not installed: this test checks nothing"
+            );
             return None;
         };
         sweep();

@@ -46,7 +46,10 @@
 # The cases of scripts/fixtures/check-build-log.txt hold that a failing step keeps its whole output
 # in a log under .scratch/ that the last line names, that a run that passes leaves none, and that
 # the step Tests names every failing test: their cargo compiles and runs the tests of one crate of
-# the copy alone, in place of the workspace's.
+# the copy alone, in place of the workspace's. They hold too that a test that checks nothing fails
+# the step where every tool its notice names is installed, and is reported otherwise (decision 10
+# of 2026-12-11): a test of that crate prints a notice and passes, or, for the step Tests of each
+# role, their cargo prints the output libtest prints for such a test.
 #
 # Verifies: SEC-no-system-libraries, OPS-cargo-tests-name-all-failures, Q-2
 # Verifies: SEC-collectors-only-read
@@ -604,15 +607,30 @@ else
 fi
 
 # The cases of scripts/fixtures/check-build-log.txt hold the log of a failing step and the step
-# Tests, which names every failing test. Their cargo fails the commands FAKE_FAIL names, hands the
-# cargo test of the step Tests to cargo for the crate checkbuild-fail alone, and passes the rest as
-# the cargo of the static release cases does.
+# Tests, which names every failing test, and the notices of tests that check nothing. Their cargo
+# fails the commands FAKE_FAIL names, hands the cargo test of the step Tests to cargo for the crate
+# checkbuild-fail alone, and passes the rest as the cargo of the static release cases does. Where
+# FAKE_ROLE_NOTICE holds '<package> <line>', each cargo test of that package that runs tests prints
+# what cargo and libtest print for a test prints_in_<package> of a binary <package> that printed
+# the line and passed: its output only with libtest's --show-output, as libtest does.
 mkdir -p "$work/log-bin"
 cat > "$work/log-bin/cargo" << FAKE
 #!/usr/bin/env bash
 if [[ " \${FAKE_FAIL:-} " == *" \$1 "* ]]; then
   echo "the self-test fails cargo \$1" >&2
   exit 1
+fi
+binary="\${FAKE_ROLE_NOTICE%% *}" notice="\${FAKE_ROLE_NOTICE#* }"
+if [[ "\$1" == test && -n "\${FAKE_ROLE_NOTICE:-}" && " \$* " == *" -p \$binary "* \\
+  && " \$* " != *" --no-run "* ]]; then
+  echo "     Running tests/\$binary.rs (target/debug/deps/\$binary-0123456789abcdef)" >&2
+  printf '\nrunning 1 test\ntest prints_in_%s ... ok\n\n' "\$binary"
+  if [[ " \$* " == *" --show-output "* ]]; then
+    printf 'successes:\n\n---- prints_in_%s stdout ----\n%s\n\n\n' "\$binary" "\$notice"
+    printf 'successes:\n    prints_in_%s\n\n' "\$binary"
+  fi
+  echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+  exit 0
 fi
 if [[ "\$1" == test && " \$* " == *" --workspace "* ]]; then
   args=()
@@ -632,6 +650,7 @@ printf '%s\n' '[package]' 'name = "checkbuild-fail"' 'version = "1.0.0"' 'editio
 echo "//! A crate of the self-test." > "$logs/crates/checkbuild-fail/src/lib.rs"
 (cd "$logs" && cargo update --workspace --offline --quiet)
 failure_log="$logs/.scratch/check-build-failure.log"
+tests_log="$logs/.scratch/check-build-tests.log"
 
 TABLE="$ROOT/scripts/fixtures/check-build-log.txt"
 while IFS= read -r line; do
@@ -641,37 +660,78 @@ while IFS= read -r line; do
     || { echo "fixture table: '$name' has more than four fields" >&2; exit 2; }
   case "$stop" in
     tests) label="Tests" want=1 ;;
+    roles) label="Tests of each role" want=1 ;;
     clippy) label="Lints (clippy)" want=1 ;;
     pass) label="" want=0 ;;
     *) echo "fixture table: '$name' stops at no step '$stop'" >&2; exit 2 ;;
   esac
   rm -rf "$logs/crates/checkbuild-fail/tests"
-  fail="" binaries=()
+  fail="" binaries=() printing=() failing=() role="" run_path="$work/log-bin:$path"
   if [[ "$change" != - ]]; then
     while IFS=' ' read -r kind what rest; do
-      [[ -n "$what" && -z "$rest" ]] \
-        || { echo "fixture table: no step '$kind $what $rest'" >&2; exit 2; }
+      # prints, fails, and role take a line, the other steps none
+      takes=""
+      [[ "$kind" != prints && "$kind" != fails && "$kind" != role ]] || takes=line
+      if [[ -z "$what" || ( -n "$takes" && -z "$rest" ) || ( -z "$takes" && -n "$rest" ) ]]; then
+        echo "fixture table: no step '$kind $what $rest'" >&2
+        exit 2
+      fi
       case "$kind" in
         test)
           mkdir -p "$logs/crates/checkbuild-fail/tests"
           printf '//! A test of the self-test.\n\n#[test]\nfn fails_in_%s() {\n    panic!();\n}\n' \
             "$what" > "$logs/crates/checkbuild-fail/tests/$what.rs"
           binaries+=("$what") ;;
+        prints)
+          mkdir -p "$logs/crates/checkbuild-fail/tests"
+          printf '//! A test of the self-test.\n\n#[test]\nfn prints_in_%s() {\n    eprintln!("%s");\n}\n' \
+            "$what" "$rest" > "$logs/crates/checkbuild-fail/tests/$what.rs"
+          printing+=("$what") ;;
+        fails)
+          mkdir -p "$logs/crates/checkbuild-fail/tests"
+          printf '//! A test of the self-test.\n\n#[test]\nfn fails_in_%s() {\n    println!("%s");\n    panic!("the panic of fails_in_%s");\n}\n' \
+            "$what" "$rest" "$what" > "$logs/crates/checkbuild-fail/tests/$what.rs"
+          binaries+=("$what") failing+=("$what") ;;
+        role) role="$what $rest" printing+=("$what") ;;
         fail) fail+=" $what" ;;
+        path)
+          [[ "$what" == sbin-less ]] \
+            || { echo "fixture table: no path '$what' in '$name'" >&2; exit 2; }
+          run_path="$work/log-bin:$(tr : '\n' <<< "$path" | grep -v sbin | paste -sd:)"
+          # The case needs a tool of /usr/sbin alone, which no other directory of the PATH holds.
+          if [[ ! -x /usr/sbin/nologin ]] || PATH="$run_path" type -P nologin > /dev/null; then
+            echo "self-test: '$name' needs /usr/sbin/nologin and no other nologin" >&2
+            exit 2
+          fi
+          ;;
         *) echo "fixture table: no step '$kind' in '$name'" >&2; exit 2 ;;
       esac
     done <<< "${change//; /$'\n'}"
   fi
   before="$(cat "$failure_log" 2> /dev/null)"
-  out="$(PATH="$work/log-bin:$path" FAKE_FAIL="$fail" bash "$CHECK" --root "$logs" 2>&1)"; rc=$?
+  out="$(PATH="$run_path" FAKE_FAIL="$fail" FAKE_ROLE_NOTICE="$role" \
+    bash "$CHECK" --root "$logs" 2>&1)"; rc=$?
   # what is wrong with the run, or nothing where the case holds
   wrong=""
   ((rc == want)) || wrong="exit $rc"
   table_holds "$out" "$field" || wrong+=" no '$field'"
+  # All the output of a failing test stays on the terminal, its panic too.
+  for binary in "${failing[@]}"; do
+    grep -qF -- "the panic of fails_in_$binary" <<< "$out" \
+      || wrong+=" no panic of fails_in_$binary on the terminal"
+  done
+  # The output of a test that passed lies in the log of the run's tests, not on the terminal.
+  for binary in "${printing[@]}"; do
+    grep -qx -- "---- prints_in_$binary stdout ----" "$tests_log" 2> /dev/null \
+      || wrong+=" no output of prints_in_$binary in the log of the tests"
+    ! grep -qx -- "---- prints_in_$binary stdout ----" <<< "$out" \
+      || wrong+=" the output of prints_in_$binary on the terminal"
+  done
   if ((want == 0)); then
     [[ "$(cat "$failure_log" 2> /dev/null)" == "$before" ]] || wrong+=" a changed log"
     for file in "$logs"/.scratch/check-build*; do
-      [[ ! -e "$file" || "$file" == "$failure_log" ]] || wrong+=" a file ${file##*/}"
+      [[ ! -e "$file" || "$file" == "$failure_log" || "$file" == "$tests_log" ]] \
+        || wrong+=" a file ${file##*/}"
     done
   else
     [[ "${out##*$'\n'}" == "check-build: $label failed"*"$failure_log [build/step:failed]" ]] \

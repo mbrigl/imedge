@@ -292,58 +292,30 @@ impl Files {
         Ok(())
     }
 
-    /// Opens the directory of each file from `/`, none through a link or a `..`. Where `owner`
-    /// is named, the service user that renews the files as root runs the command, it first
-    /// checks each directory without making one: the service user must enter each directory on
-    /// the way, and write to the directories of the key and the certificate where they exist.
-    /// It then makes those missing, of root and mode 0755, and gives the directories of the key
-    /// and the certificate among them to the service user.
+    /// Opens the directory of each file from `/`, none through a link or a `..`, in two passes:
+    /// [`Files::missing`] and [`Files::opened`].
     fn open(&self, owner: Option<ServiceUser>) -> Result<Opened, String> {
-        let mut missing = Vec::new();
-        for (file, renewed) in [
-            (&self.ca, false),
-            (&self.certificate, true),
-            (&self.key, true),
-        ] {
-            let dir = directory_of(file)?;
-            match walk_checked(&dir, false, owner)? {
-                Some(opened) => {
-                    if let (true, Some(owner)) = (renewed, owner) {
-                        let chown = format!(
-                            "the node renews its certificate of the hub link there as that \
-                             user: give it the directory, as `chown {}:{} {}`, or name another \
-                             in [hub-link] or with --pki",
-                            owner.uid,
-                            owner.gid,
-                            dir.display()
-                        );
-                        owner.may(&dir, &opened, Access::Write, &chown)?;
-                    }
-                }
-                None if renewed => missing.push(dir),
-                None => {}
-            }
-        }
-        let at = |file: &Path| -> Result<At, String> {
-            let path = directory_of(file)?;
-            let dir = walk_checked(&path, true, owner)?
-                .ok_or_else(|| format!("cannot open {}", path.display()))?;
-            if let (true, Some(owner)) = (missing.contains(&path), owner) {
-                std::os::unix::fs::fchown(&dir, Some(owner.uid), Some(owner.gid)).map_err(|e| {
-                    format!("cannot give {} to the service user: {e}", path.display())
-                })?;
-            }
-            let name = file
-                .file_name()
-                .ok_or_else(|| format!("{} names no file", file.display()))?
-                .to_owned();
-            Ok(At {
-                dir,
-                name,
-                path: file.to_owned(),
-            })
-        };
-        let key = at(&self.key)?;
+        let missing = self.missing(owner)?;
+        self.opened(owner, &missing)
+    }
+
+    /// The first pass, [`missing_directories`]: the service user must write to the directories
+    /// of the key and the certificate, which it renews, and enter that of the CA certificate.
+    fn missing(&self, owner: Option<ServiceUser>) -> Result<Vec<PathBuf>, String> {
+        missing_directories(
+            &[
+                (&self.ca, Access::Enter),
+                (&self.certificate, Access::Write),
+                (&self.key, Access::Write),
+            ],
+            owner,
+            Kept::Renewed,
+        )
+    }
+
+    /// The second pass, [`open_at`] for each file.
+    fn opened(&self, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Result<Opened, String> {
+        let key = open_at(&self.key, owner, missing, Kept::Renewed)?;
         let pending = At {
             dir: key
                 .dir
@@ -353,12 +325,129 @@ impl Files {
             path: self.pending(),
         };
         Ok(Opened {
-            ca: at(&self.ca)?,
-            certificate: at(&self.certificate)?,
+            ca: open_at(&self.ca, owner, missing, Kept::Renewed)?,
+            certificate: open_at(&self.certificate, owner, missing, Kept::Renewed)?,
             key,
             pending,
         })
     }
+}
+
+/// Opens the directory of the file `file` of the hub link that the command `csr`,
+/// `certificate`, or `trust` with `--hub-link` writes as root for the service user `owner`, in
+/// the two passes of the enrollment: the service user must enter each directory on the way and
+/// write to that of the file, which is made and given to it where it is missing.
+///
+/// # Errors
+/// Before anything is made, where the service user cannot enter a directory on the way or write
+/// to the directory of the file, naming it, or where a link or a `..` lies on the way.
+pub(crate) fn open_given(file: &Path, owner: ServiceUser, kept: Kept) -> Result<At, String> {
+    let missing = missing_directories(&[(file, Access::Write)], Some(owner), kept)?;
+    open_at(file, Some(owner), &missing, kept)
+}
+
+/// What the service user does with the files in a directory it must write to, which the refusal
+/// of that directory names.
+#[derive(Clone, Copy)]
+pub(crate) enum Kept {
+    /// It renews the node's key and certificate of the hub link there: the enrollment, and
+    /// `csr` and `certificate` with `--hub-link`.
+    Renewed,
+    /// It owns the CA certificate of the hub link there, as the enrollment leaves it: `trust
+    /// --hub-link`.
+    HubCa,
+}
+
+impl Kept {
+    /// What the operator does where the service user `owner` cannot write to the directory
+    /// `dir`.
+    fn hint(self, owner: ServiceUser, dir: &Path) -> String {
+        let (why, elsewhere) = match self {
+            Kept::Renewed => (
+                "the node renews its certificate of the hub link there as that user",
+                "in [hub-link] or with --pki",
+            ),
+            Kept::HubCa => (
+                "the CA certificate of the hub link is kept there as that user's, as `imedge \
+                 enroll` keeps it",
+                "as [hub-link] ca",
+            ),
+        };
+        format!(
+            "{why}: give it the directory, as `chown {}:{} {}`, or name another {elsewhere}",
+            owner.uid,
+            owner.gid,
+            dir.display()
+        )
+    }
+}
+
+/// The first pass: where `owner` is named, the service user that gets the files as root runs the
+/// command, it checks the directory of each of `files` without making one. The service user must
+/// enter each directory on the way, and have the access each file names to its directory where
+/// that exists. Returns the directories missing of the files it must write to.
+fn missing_directories(
+    files: &[(&Path, Access)],
+    owner: Option<ServiceUser>,
+    kept: Kept,
+) -> Result<Vec<PathBuf>, String> {
+    let mut missing = Vec::new();
+    for &(file, access) in files {
+        let dir = directory_of(file)?;
+        match walk_checked(&dir, false, owner)? {
+            Some(opened) => {
+                if let (Access::Write, Some(owner)) = (access, owner) {
+                    owner.may(&dir, &opened, Access::Write, &kept.hint(owner, &dir))?;
+                }
+            }
+            None if access == Access::Write => missing.push(dir),
+            None => {}
+        }
+    }
+    Ok(missing)
+}
+
+/// The second pass, for the file `file`: it makes the directories missing, of root and mode
+/// 0755, and gives the directory of `file`, where it is one of `missing`, to the service user
+/// `owner` where the directory it opened there is root's and empty, of mode 0755, as each one it
+/// made is. It decides on the opened directory alone: the service user could have put one of
+/// root's that holds files in that place since the first pass, or since the walk made it there.
+/// That one stays as it is, and the pass refuses it where the service user cannot write to it.
+fn open_at(
+    file: &Path,
+    owner: Option<ServiceUser>,
+    missing: &[PathBuf],
+    kept: Kept,
+) -> Result<At, String> {
+    let path = directory_of(file)?;
+    let dir = walk_checked(&path, true, owner)?
+        .ok_or_else(|| format!("cannot open {}", path.display()))?;
+    if let (true, Some(owner)) = (missing.contains(&path), owner) {
+        if roots_and_empty(&dir, &path, nix::unistd::geteuid().as_raw())? {
+            nix::sys::stat::fchmod(&dir, nix::sys::stat::Mode::from_bits_truncate(0o755))
+                .map_err(|e| format!("{} cannot be given its mode: {e}", path.display()))?;
+            std::os::unix::fs::fchown(&dir, Some(owner.uid), Some(owner.gid))
+                .map_err(|e| format!("cannot give {} to the service user: {e}", path.display()))?;
+        } else {
+            owner.may(&path, &dir, Access::Write, &kept.hint(owner, &path))?;
+        }
+    }
+    let name = file
+        .file_name()
+        .ok_or_else(|| format!("{} names no file", file.display()))?
+        .to_owned();
+    Ok(At {
+        dir,
+        name,
+        path: file.to_owned(),
+    })
+}
+
+/// Whether the directory `dir`, which is `path`, is of the user `root` and holds no entry.
+/// The walk names the user that runs the command, root where it gives files away.
+fn roots_and_empty(dir: &OwnedFd, path: &Path, root: u32) -> Result<bool, String> {
+    no_follow::owned_and_empty(dir, root)
+        .map_err(|e| format!("{} cannot be read: {e}", path.display()))
 }
 
 /// The directory of `file`, the working directory for a bare name.
@@ -392,12 +481,20 @@ fn walk_checked(
     no_follow::walk_visiting(&no_follow::names(dir)?, create, &mut enter)
 }
 
+/// Whether `key` is a key the node can make its certificate signing request of, a PKCS#8 P-256
+/// key: a file that holds another text is not given to the service user.
+pub(crate) fn key_serves(key: &str) -> Result<(), String> {
+    certificate_request(key, Uuid::nil())
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 /// The most bytes of a pending key the command reads, far above a PEM key of P-256 or RSA-4096.
 const KEY_AT_MOST: u64 = 64 * 1024;
 
 /// A file of the hub link: the directory it lies in, opened from `/` with no link followed, its
 /// name there, and its path for the messages.
-struct At {
+pub(crate) struct At {
     dir: OwnedFd,
     name: OsString,
     path: PathBuf,
@@ -406,7 +503,12 @@ struct At {
 impl At {
     /// Replaces the file by `content` of mode `mode` through its directory, of the service user
     /// `owner` where one is named.
-    fn replace(&self, content: &[u8], mode: u32, owner: Option<ServiceUser>) -> Result<(), String> {
+    pub(crate) fn replace(
+        &self,
+        content: &[u8],
+        mode: u32,
+        owner: Option<ServiceUser>,
+    ) -> Result<(), String> {
         no_follow::replace_at(
             &self.dir,
             &self.name,
@@ -415,6 +517,63 @@ impl At {
             mode,
             owner.map(|o| (o.uid, o.gid)),
         )
+    }
+
+    /// Writes the file, which must not exist, as `content` of mode `mode` through its directory,
+    /// of the service user `owner` where one is named, and syncs the directory. A file that
+    /// exists stays as it is, and one it made but could not write whole is removed.
+    pub(crate) fn write_new(
+        &self,
+        content: &[u8],
+        mode: u32,
+        owner: Option<ServiceUser>,
+    ) -> Result<(), String> {
+        let owner = owner.map(|o| (o.uid, o.gid));
+        no_follow::write_new_at(&self.dir, &self.name, &self.path, content, mode, owner)?;
+        nix::unistd::fsync(&self.dir)
+            .map_err(|e| format!("cannot write {}: {e}", self.path.display()))
+    }
+
+    /// The key in the file where it exists, given to the service user `owner` where one is
+    /// named once `serves` took it; `None` where it does not exist. It reads [`KEY_AT_MOST`]
+    /// bytes at most, and refuses a link, an entry that is no regular file, a file with a second
+    /// hard link, with `owner` a file of a user that is neither root nor the service user, and
+    /// a file whose text `serves` refuses, which then stays its owner's.
+    pub(crate) fn read_key_given(
+        &self,
+        owner: Option<ServiceUser>,
+        serves: &dyn Fn(&str) -> Result<(), String>,
+    ) -> Result<Option<String>, String> {
+        let Some(file) = no_follow::open_file_at(&self.dir, &self.name, &self.path)? else {
+            return Ok(None);
+        };
+        if let Some(owner) = owner {
+            let uid = file
+                .metadata()
+                .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?
+                .uid();
+            if uid != 0 && uid != owner.uid {
+                return Err(format!(
+                    "{} is owned by the user {uid}, neither by root, which runs the command, nor \
+                     by the service user",
+                    self.path.display()
+                ));
+            }
+        }
+        let mut text = String::new();
+        #[allow(clippy::disallowed_methods, reason = "bounded to KEY_AT_MOST by take")]
+        std::io::Read::read_to_string(&mut std::io::Read::take(&file, KEY_AT_MOST), &mut text)
+            .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
+        serves(&text)?;
+        if let Some(owner) = owner {
+            std::os::unix::fs::fchown(&file, Some(owner.uid), Some(owner.gid)).map_err(|e| {
+                format!(
+                    "cannot give {} to the service user: {e}",
+                    self.path.display()
+                )
+            })?;
+        }
+        Ok(Some(text))
     }
 }
 
@@ -432,32 +591,15 @@ impl Opened {
     /// and true; or a new key, kept as the pending key of mode 0600 before it is used, and false.
     fn pending_key(&self, owner: Option<ServiceUser>) -> Result<(String, bool), String> {
         let pending = &self.pending;
-        if let Some(file) = no_follow::open_file_at(&pending.dir, &pending.name, &pending.path)? {
-            if let Some(owner) = owner {
-                let uid = file
-                    .metadata()
-                    .map_err(|e| format!("cannot read {}: {e}", pending.path.display()))?
-                    .uid();
-                if uid != 0 && uid != owner.uid {
-                    return Err(format!(
-                        "{} is owned by the user {uid}, neither by root, which runs the command, \
-                         nor by the service user",
-                        pending.path.display()
-                    ));
-                }
-                std::os::unix::fs::fchown(&file, Some(owner.uid), Some(owner.gid)).map_err(
-                    |e| {
-                        format!(
-                            "cannot give {} to the service user: {e}",
-                            pending.path.display()
-                        )
-                    },
-                )?;
-            }
-            let mut key = String::new();
-            #[allow(clippy::disallowed_methods, reason = "bounded to KEY_AT_MOST by take")]
-            std::io::Read::read_to_string(&mut std::io::Read::take(file, KEY_AT_MOST), &mut key)
-                .map_err(|e| format!("cannot read {}: {e}", pending.path.display()))?;
+        let serves = |key: &str| {
+            key_serves(key).map_err(|e| {
+                format!(
+                    "the pending key {} does not serve: {e}; remove it to make a new one",
+                    pending.path.display()
+                )
+            })
+        };
+        if let Some(key) = pending.read_key_given(owner, &serves)? {
             return Ok((key, true));
         }
         let key = new_key().map_err(|e| e.to_string())?;
@@ -570,6 +712,182 @@ mod tests {
         write_new(path, content.as_bytes(), 0o640).unwrap();
     }
 
+    /// A scratch directory of the test's user, which stands for root.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("imedge-enroll-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The service user of the test: the test's user with a group of it besides its own, which
+    /// a directory of the test's user may be given to without root. `None`, and a notice, where
+    /// it has no such group.
+    fn service_user() -> Option<ServiceUser> {
+        let own = nix::unistd::getegid();
+        let group = nix::unistd::getgroups()
+            .unwrap()
+            .into_iter()
+            .find(|group| *group != own && group.as_raw() != 0);
+        if group.is_none() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "the user of CI must have a group besides its own"
+            );
+            eprintln!(
+                "the user of the test has no group besides its own: this test checks nothing"
+            );
+        }
+        group.map(|group| ServiceUser {
+            uid: nix::unistd::geteuid().as_raw(),
+            gid: group.as_raw(),
+        })
+    }
+
+    fn gid(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().gid()
+    }
+
+    /// Puts a directory of the test's user, which stands for root's, of mode 0755 at `path`, as
+    /// the service user renames one inside its own tree into that place: with a file where
+    /// `holding`.
+    fn put_roots_directory(path: &Path, holding: bool) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut elsewhere = path.as_os_str().to_owned();
+        elsewhere.push(".elsewhere");
+        let elsewhere = PathBuf::from(elsewhere);
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if holding {
+            create(&elsewhere.join("root's file"), "root's");
+        }
+        std::fs::rename(&elsewhere, path).unwrap();
+    }
+
+    // The backlog entry enroll-gives-a-directory-it-did-not-make: run as root, the enrollment
+    // gives the service user a directory of the key that it found missing and made itself.
+    // Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
+    #[test]
+    fn the_walk_gives_a_directory_it_made() {
+        let Some(owner) = service_user() else {
+            return;
+        };
+        let dir = scratch("made");
+        let files = Files::in_directory(&dir.join("hub"));
+        let missing = files.missing(Some(owner)).unwrap();
+        assert!(
+            missing.iter().all(|path| *path == dir.join("hub")),
+            "{missing:?}"
+        );
+        files.opened(Some(owner), &missing).unwrap();
+        assert_eq!(gid(&dir.join("hub")), owner.gid, "given");
+        assert_eq!(gid(&dir), nix::unistd::getegid().as_raw(), "kept");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The backlog entry enroll-gives-a-directory-it-did-not-make: a directory of root's that holds
+    // a file, which the service user put in the place of a missing one between the two passes,
+    // stays root's; the walk refuses it, naming it, where the service user cannot write to it.
+    // Verifies: SEC-tokens-name-node-until-switch
+    #[test]
+    fn the_walk_keeps_a_directory_of_roots_put_in_place_between_the_passes() {
+        let Some(owner) = service_user() else {
+            return;
+        };
+        let own = nix::unistd::getegid().as_raw();
+        let dir = scratch("put-full");
+        let pki = dir.join("hub");
+        let files = Files::in_directory(&pki);
+        let missing = files.missing(Some(owner)).unwrap();
+        put_roots_directory(&pki, true);
+        files.opened(Some(owner), &missing).unwrap();
+        assert_eq!(
+            gid(&pki),
+            own,
+            "a directory the walk did not make stays as it is"
+        );
+
+        // A service user that cannot write to it: another user of the test's group.
+        let dir2 = scratch("put-full-closed");
+        let pki2 = dir2.join("hub");
+        let files2 = Files::in_directory(&pki2);
+        let other = ServiceUser {
+            uid: owner.uid + 1,
+            gid: own,
+        };
+        let missing2 = files2.missing(Some(other)).unwrap();
+        assert!(missing2.iter().all(|path| *path == pki2), "{missing2:?}");
+        put_roots_directory(&pki2, true);
+        let why = files2
+            .opened(Some(other), &missing2)
+            .err()
+            .expect("refused");
+        assert_eq!(
+            why,
+            format!(
+                "{pki} is owned by {uid}:{own} with mode 755, which the service user \
+                 ({other}:{own}) cannot write to; the node renews its certificate of the hub \
+                 link there as that user: give it the directory, as `chown {other}:{own} \
+                 {pki}`, or name another in [hub-link] or with --pki",
+                pki = pki2.display(),
+                uid = owner.uid,
+                other = other.uid,
+            )
+        );
+        let stat = std::fs::metadata(&pki2).unwrap();
+        assert_eq!((stat.uid(), stat.gid()), (owner.uid, own), "not given away");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&dir2).unwrap();
+    }
+
+    // The backlog entry enroll-gives-a-directory-it-did-not-make: an empty directory of root's in
+    // the place of a missing one is given as one the walk made, since it holds nothing of root's;
+    // review 1 of its fix: of mode 0755, as one the walk made, where others could write to it.
+    // Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
+    #[test]
+    fn the_walk_gives_an_empty_directory_of_roots_put_in_place_between_the_passes() {
+        let Some(owner) = service_user() else {
+            return;
+        };
+        let dir = scratch("put-empty");
+        let pki = dir.join("hub");
+        let files = Files::in_directory(&pki);
+        let missing = files.missing(Some(owner)).unwrap();
+        put_roots_directory(&pki, false);
+        files.opened(Some(owner), &missing).unwrap();
+        assert_eq!(gid(&pki), owner.gid, "given");
+
+        // One that others may write to is given of mode 0755, as one the walk makes.
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir2 = scratch("put-empty-open");
+        let pki2 = dir2.join("hub");
+        let files2 = Files::in_directory(&pki2);
+        let missing2 = files2.missing(Some(owner)).unwrap();
+        put_roots_directory(&pki2, false);
+        std::fs::set_permissions(&pki2, std::fs::Permissions::from_mode(0o777)).unwrap();
+        files2.opened(Some(owner), &missing2).unwrap();
+        let mode = std::fs::metadata(&pki2).unwrap().permissions().mode() & 0o7777;
+        assert_eq!((gid(&pki2), mode), (owner.gid, 0o755), "given of mode 0755");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&dir2).unwrap();
+    }
+
+    // The backlog entry enroll-gives-a-directory-it-did-not-make: an empty directory counts as
+    // root's only where root owns it; one of another user stays as it is. The test's user stands
+    // for that other user where the test names another user as root.
+    // Verifies: API-node-renews-over-hub-link
+    #[test]
+    fn an_empty_directory_of_another_user_is_not_roots() {
+        let dir = scratch("other-user");
+        let opened = no_follow::walk(&no_follow::names(&dir).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        let own = nix::unistd::geteuid().as_raw();
+        assert!(roots_and_empty(&opened, &dir, own).unwrap());
+        assert!(!roots_and_empty(&opened, &dir, own + 1).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     // The section [hub-link] that an enrollment adds names the hub's address, its UUID, and the
     // files, and the configuration loads with it; the rest of the file stays as it was.
     // Verifies: SEC-tokens-name-node-until-switch
@@ -601,6 +919,33 @@ mod tests {
         let before = std::fs::read_to_string(&path).unwrap();
         assert!(add_section(&path, "192.0.2.31:5670", hub, &files).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Review 1 of ticket 04 of the backlog plan, lesser 2, in the shared hand-over: run as root,
+    // the enrollment reads a pending key of root's, and parses it as a key, before it gives it
+    // to the service user. A file that holds no key is refused, naming it, and stays root's.
+    // Verifies: SEC-tokens-name-node-until-switch
+    #[test]
+    fn the_enrollment_gives_no_pending_file_that_is_no_key() {
+        let Some(owner) = service_user() else {
+            return;
+        };
+        let dir = scratch("pending-no-key");
+        let pki = dir.join("hub");
+        std::fs::create_dir(&pki).unwrap();
+        let pending = pki.join("hub-node.key.pending");
+        create(&pending, "root's file, no key");
+        let opened = Files::in_directory(&pki).open(Some(owner)).unwrap();
+        let why = opened.pending_key(Some(owner)).unwrap_err();
+        assert!(
+            why.starts_with(&format!(
+                "the pending key {} does not serve: ",
+                pending.display()
+            )) && why.ends_with("; remove it to make a new one"),
+            "{why}"
+        );
+        assert_eq!(gid(&pending), nix::unistd::getegid().as_raw(), "not given");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

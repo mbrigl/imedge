@@ -220,8 +220,8 @@ fn a_directory_set_aside_that_cannot_be_opened_deletes_no_file() {
     if std::fs::read_dir(&aside).is_ok() {
         std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o755)).unwrap();
         eprintln!(
-            "skipped: mode 000 does not stop this process (root, or CAP_DAC_OVERRIDE), so no \
-             open of the directory set aside fails"
+            "mode 000 does not stop this process (root, or CAP_DAC_OVERRIDE), so no open of the \
+             directory set aside fails: this test checks nothing"
         );
         return;
     }

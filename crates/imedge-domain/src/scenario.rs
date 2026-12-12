@@ -423,7 +423,8 @@ pub fn defined() -> impl Iterator<Item = &'static str> {
 }
 
 /// Checks the definition `text` of the scenario `name`, as the build does with every file under
-/// `scenarios/`.
+/// `scenarios/`; a hook for tests, which only the feature `testing` brings.
+#[cfg(feature = "testing")]
 pub fn check_definition(name: &str, text: &str) -> Result<(), DefinitionError> {
     definition::parse(name, text).map(|_| ())
 }

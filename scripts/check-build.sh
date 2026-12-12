@@ -38,7 +38,10 @@
 #   6. cargo build --workspace --locked
 #   7. cargo test --workspace --locked         the tests, the structural test of the shape too,
 #      --no-fail-fast                          past a failing test binary, so that the step names
-#                                              every failing test; so do the tests of step 8
+#                                              every failing test; so do the tests of step 8. A
+#                                              test that checks nothing fails the step where the
+#                                              tools its notice names are installed, and is
+#                                              reported otherwise (see cargo_test)
 #   8. cargo test per role                     each composition crate alone, with the features
 #                                              of its own build rather than the workspace's: the
 #                                              edge with the support of the PHP hub, the edge
@@ -65,7 +68,8 @@
 # it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
 # The step that fails leaves its whole output in .scratch/check-build-failure.log, which git
 # ignores, and the run's last line names that log: the git hooks print the output of a check only
-# to a terminal, which a session may cut.
+# to a terminal, which a session may cut. The output of the run's cargo tests, with what each test
+# that passed printed, lies in .scratch/check-build-tests.log, which git ignores too.
 #
 # The static release step decides Q-2 for the release binaries. The bundled SQLite is compiled
 # without the loading of extensions everywhere, by LIBSQLITE3_FLAGS in .cargo/config.toml; the
@@ -163,10 +167,13 @@ RELEASE_INPUTS=(':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' ':(glob)**/build.r
   rust-toolchain.toml scripts/check-build.sh)
 RELEASE_STAMP="${CARGO_TARGET_DIR:-target}/check-build-static-release.stamp"
 
-# The log of the last step that failed, and the file each step writes its output to as it runs.
+# The log of the last step that failed, the file each step writes its output to as it runs, and
+# the log of the run's cargo tests with the output of the tests that passed (cargo_test).
 FAILURE_LOG="$ROOT/.scratch/check-build-failure.log"
+TESTS_LOG="$ROOT/.scratch/check-build-tests.log"
 if ! mkdir -p "$ROOT/.scratch" \
-  || ! step_log="$(mktemp "$ROOT/.scratch/check-build-step.XXXXXX")"; then
+  || ! step_log="$(mktemp "$ROOT/.scratch/check-build-step.XXXXXX")" \
+  || ! : > "$TESTS_LOG"; then
   echo "check-build: cannot write the log of a step under $ROOT/.scratch" >&2
   exit 1
 fi
@@ -417,26 +424,109 @@ role_tests() {
   # The build variable moves the OID of the roles extension; the PKI adapter's tests read it back
   # under that base. A target directory of its own keeps the default build's crates as they are.
   IMEDGE_ROLES_OID_BASE=1.2.3.4 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/roles-base" \
-    cargo test -p imedge-adapter-pki --locked --no-fail-fast --features testing || return 1
+    cargo_test -p imedge-adapter-pki --features testing || return 1
 }
 
 # edge_program — the edge's program target/debug/imedge with its default features, which the
-# hub's tests run. Cargo puts the program of every build of the edge with integration tests at
-# that one place, by a hard link, also where it finds the build fresh: the mtime is that of the
-# build that made it. Before this build, the last one was the edge's without php-hub, which holds
-# none of the PHP hub's adapter. After a rebase gave a source of that adapter a new mtime, that
-# build stayed fresh and put back its older program, and the hub's tests refused it (ticket 06 of
-# revision-2026-12-10). The line ends in [build/roles:edge].
+# hub's tests run. The hub's tests ask cargo for it themselves and take what cargo finds fresh.
+# This step builds it before them, so that a failed build of the edge shows here, on its own line,
+# and not as a panic of each hub test that runs the program. The line ends in [build/roles:edge].
 edge_program() {
   echo "check-build: cargo build -p $EDGE_CRATE for the hub's tests [build/roles:edge]"
   cargo build -p "$EDGE_CRATE" --locked
 }
 
-# role_test <args...> — cargo test with the arguments, named first on a line that ends in
+# role_test <args...> — cargo_test with the arguments, named first on a line that ends in
 # [build/roles:tests], so that a run shows what each build of a role runs.
 role_test() {
   echo "check-build: cargo test $* [build/roles:tests]"
-  cargo test --locked --no-fail-fast "$@"
+  cargo_test "$@"
+}
+
+# The directories where a tool a notice names is looked for besides the PATH: those of the system's
+# programs, which the PATH of a user may leave out, as Debian's leaves out mariadbd's.
+TOOL_DIRS=(/usr/sbin /sbin)
+
+# cargo_test <args...> — cargo test --locked --no-fail-fast with the arguments, with libtest's
+# --show-output, which prints what each test that passed printed. A test that needs a tool and
+# finds it missing prints a notice and passes outside CI, and cargo shows the output of a passing
+# test to nobody (decision 10 of 2026-12-11). The whole output goes to TESTS_LOG; the terminal and
+# the step's log get it without the sections of the tests that passed, as cargo test prints it
+# without the option: from a line "successes:" up to the next "failures:" or "test result:". Once a
+# binary's "failures:" is seen, nothing more of it is hidden, so a failing test that prints
+# "successes:" keeps all its output on the terminal. Then each line of a test's output that ends
+# in "this test checks nothing" is read (notices). With --no-run, no test runs, and there is
+# nothing to read.
+cargo_test() {
+  local start rc
+  if [[ " $* " == *" --no-run "* ]]; then
+    cargo test --locked --no-fail-fast "$@"
+    return
+  fi
+  start="$(wc -l < "$TESTS_LOG")"
+  cargo test --locked --no-fail-fast "$@" -- --show-output 2>&1 | tee -a "$TESTS_LOG" \
+    | awk '/^ +Running / { failing = 0 }
+      hide && (/^failures:$/ || /^test result: /) { hide = 0 }
+      /^failures:$/ { failing = 1 }
+      !failing && /^successes:$/ { hide = 1; next }
+      !hide { print; fflush() }'
+  rc="${PIPESTATUS[0]}"
+  tail -n "+$((start + 1))" "$TESTS_LOG" | notices || rc=1
+  return "$rc"
+}
+
+# notices — reads the output of cargo test with --show-output on stdin, and each line of a test's
+# output that ends in "this test checks nothing", the notice of a test that checks nothing. A notice
+# "<tool> is not installed: …", "<tool> or <tool> is not installed: …", or "<tool>, <tool>, or
+# <tool> is not installed: …" names the tools the test needs, every one of them. Where each lies on
+# the PATH or in TOOL_DIRS, the test's own lookup missed one: a line names the test and the tools
+# and ends in [build/tests:unchecked], and notices fails. Every other notice, a tool missing or a
+# notice of another kind, such as one of `sudo -n`, a line reports by test and notice, ending in
+# [build/tests:nothing]. A test is named by its name and its binary, the file of the line of cargo
+# "Running …" before it without its hash; a notice before the first test header of a binary, which
+# libtest did not capture, is named "a test" of that binary. Libtest prints nothing of a doc test
+# that passed, so a doc test's notice is out of reach.
+notices() {
+  local line binary="" test="a test" tools tool dir found failed=0 here
+  local -a names
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^\ +Running\ .*\(([^()]*)\)$ ]]; then
+      binary="${BASH_REMATCH[1]##*/}" binary="${binary%-*}" test="a test"
+      continue
+    fi
+    if [[ "$line" =~ ^----\ (.+)\ stdout\ ----$ ]]; then
+      test="the test ${BASH_REMATCH[1]}"
+      continue
+    fi
+    [[ "$line" == *"this test checks nothing" ]] || continue
+    names=()
+    if [[ "$line" =~ ^(.+)\ is\ not\ installed:\  ]]; then
+      tools="${BASH_REMATCH[1]//, or /,}" tools="${tools//, /,}" tools="${tools// or /,}"
+      IFS=, read -ra names <<< "$tools"
+      for tool in "${names[@]}"; do
+        [[ "$tool" =~ ^[A-Za-z0-9._+-]+$ ]] || { names=(); break; }
+      done
+    fi
+    found=$((${#names[@]} > 0))
+    for tool in "${names[@]}"; do
+      here=0
+      while IFS= read -r -d: dir; do
+        [[ -n "$dir" && -f "$dir/$tool" && -x "$dir/$tool" ]] && { here=1; break; }
+      done <<< "$PATH:$(IFS=:; echo "${TOOL_DIRS[*]}"):"
+      ((here)) || { found=0; break; }
+    done
+    if ((found)); then
+      tools="${names[*]}"
+      echo "check-build: $test of ${binary:-a test binary} prints \"$line\", but" \
+        "every tool it names is installed: ${tools// /, }; its own lookup missed one" \
+        "[build/tests:unchecked]" >&2
+      failed=1
+    else
+      echo "check-build: $test of ${binary:-a test binary} checks nothing: \"$line\"" \
+        "[build/tests:nothing]"
+    fi
+  done
+  return "$failed"
 }
 
 # gated_tests <crate> <feature> <on|off> [name...] — the integration tests of the crate whose code
@@ -537,7 +627,7 @@ step "Composition crates apart" roles_apart
 step "The hub without its feature mysql holds no MySQL client" hub_without_mysql
 step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked
-step "Tests" cargo test --workspace --locked --no-fail-fast
+step "Tests" cargo_test --workspace
 step "Tests of each role" role_tests
 step "Static release binaries" static_release
 echo "Build, tests, lints, and dependency gates passed."

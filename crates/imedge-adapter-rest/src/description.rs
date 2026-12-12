@@ -387,10 +387,6 @@ impl Registry {
     pub fn get(&self, name: &str) -> Option<&Description> {
         self.types.iter().find(|d| d.name == name)
     }
-
-    pub fn by_path(&self, path: &str) -> Option<&Description> {
-        self.types.iter().find(|d| d.path == path)
-    }
 }
 
 /// The name under which a read shows whether the write-only field `field` is set.

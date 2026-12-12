@@ -406,7 +406,7 @@ fn the_redis_server_of_a_dump_has_no_terminal_and_no_environment_of_the_caller()
     };
     let script = Path::new("/usr/bin/script");
     if !script.is_file() {
-        eprintln!("no script(1) to make a terminal with: this test checks nothing");
+        eprintln!("script is not installed: this test checks nothing");
         return;
     }
     let home = directory("terminal");

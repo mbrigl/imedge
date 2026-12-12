@@ -19,8 +19,8 @@ uuid.workspace = true
 serde_json.workspace = true
 
 [features]
-# The hooks for tests, `MetricQueue::measurements`, for the tests of the crates that build on this
-# one; a build without it offers none of them.
+# The hooks for tests, `MetricQueue::measurements` and `ChangeStream::identifying`, for the tests
+# of the crates that build on this one; a build without it offers none of them.
 testing = []
 
 [lints]

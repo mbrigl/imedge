@@ -19,7 +19,13 @@ uuid.workspace = true
 serde.workspace = true
 toml.workspace = true
 
+[features]
+# The hooks for tests, `profile::check_profile` and `scenario::check_definition`, for the tests
+# alone; a build without it offers none of them.
+testing = []
+
 [dev-dependencies]
+imedge-domain = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 
 [lints]

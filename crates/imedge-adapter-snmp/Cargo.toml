@@ -16,7 +16,13 @@ socket2.workspace = true
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
+[features]
+# The hooks for tests, `cached_clients` and `built_clients` of `SnmpCollector`, for the tests
+# alone; a build without it offers none of them.
+testing = []
+
 [dev-dependencies]
+imedge-adapter-snmp = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 uuid.workspace = true
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto", "agent"] }

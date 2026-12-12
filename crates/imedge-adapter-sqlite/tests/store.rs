@@ -315,7 +315,9 @@ fn a_lock_file_root_creates_for_the_stopped_copy_is_the_hub_users() {
     store.put_node(&node(4)).unwrap();
     drop(store);
     if std::fs::metadata(&dir).unwrap().uid() != 0 {
-        eprintln!("skipped: only root creates a lock file for another user; run the test as root");
+        eprintln!(
+            "only root creates a lock file for another user, so run the test as root: this test checks nothing"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         return;
     }

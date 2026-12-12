@@ -52,7 +52,7 @@ fn available() -> bool {
             std::env::var_os("CI").is_none(),
             "CI must run the Icinga ingest of the hub"
         );
-        eprintln!("rrdcached or rrdtool is not installed: this test stores nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
     }
     found
 }

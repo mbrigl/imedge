@@ -277,7 +277,9 @@ impl ChangeStream {
     }
 
     /// The change stream where `targets` are the targets with an identity of their own, given by
-    /// whoever handed the node its targets; the others are named by a UUID the node derived.
+    /// whoever handed the node its targets; the others are named by a UUID the node derived. A
+    /// hook for tests, which only the feature `testing` brings.
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn identifying(mut self, targets: impl IntoIterator<Item = Uuid>) -> Self {
         self.identified = targets.into_iter().collect();

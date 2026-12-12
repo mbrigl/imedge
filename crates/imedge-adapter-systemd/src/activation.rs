@@ -13,7 +13,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixListener;
 
 use listenfd::ListenFd;
-use socket2::{Domain, Type};
+use socket2::{Domain, SockRef, Type};
 
 /// The families and types of socket a passed descriptor other than the chosen one is closed as.
 /// `listenfd` takes a descriptor only as a socket of the family and type it checks; an IPv4
@@ -29,10 +29,23 @@ const CLOSED_TYPES: [Type; 4] = [Type::STREAM, Type::DGRAM, Type::SEQPACKET, Typ
 /// once, before it starts a thread. `LISTEN_FDNAMES` stays, which `sd_listen_fds(3)` ignores
 /// without the other two.
 ///
+/// It clears `SO_REUSEADDR` on the socket it takes. systemd sets the option on every socket it
+/// binds for a socket unit, and `systemd.socket(5)` has no setting that turns it off. On a port
+/// that needs no privilege, such as one a drop-in moves the trap port to, any local socket with the
+/// option could otherwise bind the same port and receive the traps, communities included. Once
+/// cleared, such a bind fails with `EADDRINUSE` (OPS-snmp-client-sockets-without-reuseaddr §4).
+/// A socket that shared the port before the take keeps receiving the traps while it stays open, a
+/// gap the maintainer accepted.
+///
 /// # Errors
-/// When the passed socket of that name is no UDP socket.
+/// When the passed socket of that name is no UDP socket, or the option cannot be cleared on it.
+/// The socket is then closed.
 pub fn passed_udp_socket(name: &str) -> io::Result<Option<UdpSocket>> {
-    passed(name, ListenFd::take_udp_socket)
+    let socket = passed(name, ListenFd::take_udp_socket)?;
+    if let Some(socket) = &socket {
+        SockRef::from(socket).set_reuse_address(false)?;
+    }
+    Ok(socket)
 }
 
 /// Takes the listening Unix stream socket named `name` that systemd passed this process, if any,

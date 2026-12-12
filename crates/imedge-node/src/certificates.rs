@@ -6,6 +6,14 @@
 //! The node reads its key of `[mesh]` and of `[hub-link]` only where its group and others have
 //! no access to it, as the commands, the enrollment, the renewal, and the migration write it
 //! ([`node_credentials`]).
+//!
+//! Run as root, the commands with `--hub-link` do as the enrollment does, through its walk and its
+//! hand-over (`crate::enrollment`): each opens the directory of the file it writes from `/`, none
+//! through a link, refuses before it writes where the service user cannot enter a directory on
+//! the way or write to that directory, naming it, makes it where it is missing and gives it to the
+//! service user where the one it opened is root's and empty, and writes the file through it as
+//! the service user's, which runs the node and renews the files (API-node-renews-over-hub-link).
+//! Run as another user, they write as that user, through the path.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -16,6 +24,8 @@ use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, certificates, new_key};
 
 use crate::config::{Config, HubLinkSection};
+use crate::enrollment::{Kept, key_serves, open_given};
+use crate::service_user::ServiceUser;
 
 fn section(config: &Config) -> Result<&HubLinkSection, String> {
     config.hub_link.as_ref().ok_or_else(|| {
@@ -27,11 +37,35 @@ fn section(config: &Config) -> Result<&HubLinkSection, String> {
 
 /// The certificate signing request of the node for the hub link, which the hub's CA signs
 /// (`imedge-hub ca sign`). It makes the key of `[hub-link]` first where its file does not exist.
+/// With the service user `owner`, as root runs it, the key and the directory it made for it are
+/// that user's, and a key that exists is given to it.
 ///
 /// # Errors
-/// When the section is missing, or the key cannot be made, written, or read.
-pub fn hub_link_csr(config: &Config) -> Result<String, String> {
+/// When the section is missing, or the key cannot be made, written, or read; with `owner`, also
+/// where the service user cannot enter a directory on the way or write to the key's directory,
+/// before anything is written, and where the key is of a user that is neither root nor `owner`.
+pub fn hub_link_csr(config: &Config, owner: Option<ServiceUser>) -> Result<String, String> {
     let section = section(config)?;
+    if let Some(owner) = owner {
+        let at = open_given(&section.key, owner, Kept::Renewed)?;
+        let serves = |key: &str| {
+            key_serves(key).map_err(|e| {
+                format!(
+                    "{} holds no key the node can use: {e}; remove it to make a new one",
+                    section.key.display()
+                )
+            })
+        };
+        let key = match at.read_key_given(Some(owner), &serves)? {
+            Some(key) => key,
+            None => {
+                let key = new_key().map_err(|e| e.to_string())?;
+                at.write_new(key.as_bytes(), 0o600, Some(owner))?;
+                key
+            }
+        };
+        return certificate_request(&key, config.node.uuid).map_err(|e| e.to_string());
+    }
     if !section.key.exists() {
         let key = new_key().map_err(|e| e.to_string())?;
         write_new(&section.key, key.as_bytes(), 0o600)?;
@@ -46,8 +80,15 @@ pub fn hub_link_csr(config: &Config) -> Result<String, String> {
 ///
 /// # Errors
 /// When the section is missing, the document holds no certificate, the certificate does not
-/// carry this node's UUID as its URI, or it cannot be written.
-pub fn store_hub_link_certificate(config: &Config, pem: &str) -> Result<(), String> {
+/// carry this node's UUID as its URI, or it cannot be written; with the service user `owner`, as
+/// root runs it, also where that user cannot enter a directory on the way or write to the
+/// certificate's directory, before anything is written. With `owner`, the certificate and the
+/// directory made for it are that user's.
+pub fn store_hub_link_certificate(
+    config: &Config,
+    pem: &str,
+    owner: Option<ServiceUser>,
+) -> Result<(), String> {
     let section = section(config)?;
     let chain = certificates(pem.as_bytes(), "the certificate").map_err(|e| e.to_string())?;
     let names = read_names(&chain[0]).map_err(|e| e.to_string())?;
@@ -58,7 +99,14 @@ pub fn store_hub_link_certificate(config: &Config, pem: &str) -> Result<(), Stri
             config.node.uuid, names.node
         ));
     }
-    replace(&section.certificate, pem.as_bytes(), 0o644)
+    match owner {
+        Some(owner) => open_given(&section.certificate, owner, Kept::Renewed)?.replace(
+            pem.as_bytes(),
+            0o644,
+            Some(owner),
+        ),
+        None => replace(&section.certificate, pem.as_bytes(), 0o644),
+    }
 }
 
 /// Makes the CA certificate `pem` the one CA of the hub link, by which the node pins the hub's
@@ -66,14 +114,28 @@ pub fn store_hub_link_certificate(config: &Config, pem: &str) -> Result<(), Stri
 ///
 /// # Errors
 /// When the section is missing, the document holds no certificate or more than one, or the file
-/// cannot be written.
-pub fn trust_hub_ca(config: &Config, pem: &str) -> Result<String, String> {
+/// cannot be written; with the service user `owner`, as root runs it, also where that user cannot
+/// enter a directory on the way or write to the CA's directory, before anything is written.
+/// With `owner`, the CA certificate and the directory made for it are that user's.
+pub fn trust_hub_ca(
+    config: &Config,
+    pem: &str,
+    owner: Option<ServiceUser>,
+) -> Result<String, String> {
     let section = section(config)?;
     let found = certificates(pem.as_bytes(), "the CA certificate").map_err(|e| e.to_string())?;
     let [ca] = found.as_slice() else {
         return Err("the hub link trusts the one CA of the hub: give one certificate".into());
     };
-    replace(&section.ca, format!("{}\n", pem.trim()).as_bytes(), 0o644)?;
+    let content = format!("{}\n", pem.trim());
+    match owner {
+        Some(owner) => open_given(&section.ca, owner, Kept::HubCa)?.replace(
+            content.as_bytes(),
+            0o644,
+            Some(owner),
+        )?,
+        None => replace(&section.ca, content.as_bytes(), 0o644)?,
+    }
     Ok(fingerprint(ca))
 }
 

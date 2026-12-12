@@ -25,7 +25,13 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 uuid.workspace = true
 
+[features]
+# The hooks for tests, `with_log` of the stream's and the spool's receivers, for the tests alone;
+# a build without it offers none of them.
+testing = []
+
 [dev-dependencies]
+imedge-adapter-icinga = { workspace = true, features = ["testing"] }
 # The CA of the test double of the Icinga API, and the double's TLS.
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"] }

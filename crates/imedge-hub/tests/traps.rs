@@ -55,7 +55,7 @@ fn available() -> bool {
             std::env::var_os("CI").is_none(),
             "CI must run the forwarding of traps"
         );
-        eprintln!("rrdcached or rrdtool is not installed: this test forwards nothing");
+        eprintln!("rrdcached or rrdtool is not installed: this test checks nothing");
     }
     found
 }
@@ -526,7 +526,7 @@ async fn listed(address: &str, token: &str, target: Uuid) -> (u16, Json) {
 // with 404 and does not hold up the next one. The tenant's token lists the target's traps newest
 // first; another tenant's token sees none of them; the OpenAPI document names the traps and no
 // Icinga term.
-// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
+// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_trap_reaches_icinga_once_and_its_tenant_lists_the_traps_of_its_target_newest_first() {
     if !available() {
@@ -620,7 +620,7 @@ async fn a_trap_reaches_icinga_once_and_its_tenant_lists_the_traps_of_its_target
 // the hub forwards each once it is up, the store holding none twice. Killed after the API took a
 // trap and before the hub recorded its position, the hub sends the same identifier again after
 // its restart, and REST lists the trap once.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-drops-deleted-nodes, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_traps_kept_while_the_hub_is_away_reach_icinga_and_a_killed_hub_sends_one_again() {
     if !available() {
@@ -765,7 +765,7 @@ async fn a_hub_the_node_does_not_follow_is_refused_its_traps_and_the_node_keeps_
 // hub tries the first trap again and reads the trap stream after no position above the last trap
 // the API took, so it holds one answer; once the API is back, every trap kept meanwhile reaches
 // it.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-drops-deleted-nodes, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn while_icinga_is_down_the_hub_reads_no_further_and_forwards_every_trap_once_it_is_back() {
     if !available() {
@@ -827,8 +827,9 @@ async fn while_icinga_is_down_the_hub_reads_no_further_and_forwards_every_trap_o
 
 // Finding 5 of the review of ticket 13 of the hub: the hub drops a trap older than 72 hours from
 // its store at its start and every ten minutes, also where its node sends no further trap, and
-// keeps a newer one.
-// Verifies: API-hub-link-drops-deleted-nodes
+// keeps a newer one; REST lists the newer trap alone, the recent traps of G-10, which the test
+// cites for that read.
+// Verifies: API-hub-link-drops-deleted-nodes, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_trap_older_than_72_hours_is_dropped_while_its_node_sends_none() {
     if !available() {
@@ -888,7 +889,7 @@ fn following(reader: Reader) -> Following {
 // hub, which has no call for them, and refuses the Rust hub its trap stream. Once `imedge hub
 // follow` names the Rust hub, the node offers the traps it kept, and the hub forwards each at
 // least once to the Icinga API, with the stable identifier of the node UUID and its position.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-drops-deleted-nodes, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_traps_kept_while_the_node_followed_the_php_hub_reach_icinga_once_it_follows_the_hub() {
     if !available() {

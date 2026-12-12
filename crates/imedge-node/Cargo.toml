@@ -69,6 +69,8 @@ uuid.workspace = true
 [dev-dependencies]
 imedge-adapter-pki = { workspace = true, features = ["testing"] }
 imedge-adapter-store = { workspace = true, features = ["testing"] }
+# The change stream that names the targets with an identity of their own.
+imedge-app = { workspace = true, features = ["testing"] }
 imedge-contract-tests.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # The messages of the enrollment, which the hub of a test reads and answers itself.
@@ -76,7 +78,7 @@ prost = "0.14"
 serde_json.workspace = true
 # A target port that refuses a connection and stays held: a socket bound but not listening.
 socket2.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util.workspace = true
 

@@ -194,7 +194,7 @@ impl Rig {
                 std::env::var_os("CI").is_none(),
                 "{SENDER} must be installed in CI"
             );
-            eprintln!("{SENDER} is not installed; the trap test {name} sends nothing");
+            eprintln!("{SENDER} is not installed: this test checks nothing");
             return None;
         }
         let dir = scratch(&format!("traps-{name}"));
@@ -677,7 +677,7 @@ fn a_build_that_keeps_failing_raises_the_engines_boots_once() {
 #[test]
 fn an_ipv4_inform_reaches_a_receiver_listening_on_the_ipv6_wildcard() {
     if std::net::UdpSocket::bind("[::1]:0").is_err() {
-        eprintln!("this host has no IPv6 loopback; the dual-stack test sends nothing");
+        eprintln!("this host has no IPv6 loopback: this test checks nothing");
         return;
     }
     let Some(rig) = Rig::start_with("dual-stack", true, "[::]:0") else {

@@ -459,11 +459,20 @@ impl UdpTransportBuilder {
             Error::Config(format!("invalid bind address: {}", self.bind_addr).into())
         })?;
 
+        // Local patch of imedge-rs (vendor/async-snmp), not upstream: 0.18.1
+        // passed `true` and bound every client socket with SO_REUSEADDR. On
+        // Linux an ephemeral bind with that option may be handed a port that
+        // another socket with it holds, and any local process may bind such a
+        // port on purpose; the later socket then receives every answer to it,
+        // communities included. A UDP socket keeps no state after its close,
+        // so a restart gains nothing from the option. The note on the upstream
+        // report stands in vendor/async-snmp-upstream-issue-so-reuseaddr.md;
+        // the patch goes once a release binds client sockets without it.
         let socket = bind_udp_socket(
             bind_addr,
             self.recv_buffer_size,
             self.send_buffer_size,
-            true,
+            false,
         )
         .await
         .map_err(|e| Error::Network {
