@@ -55,6 +55,8 @@ fail | hooks/pin:foreign @ .githooks/nuc.blobs @ ../pre-push | a list that pins 
 fail | hooks/pin:absent @ .githooks/nuc.blobs | no blob list | rm .githooks/nuc.blobs
 # git stores a file checked out with CRLF under core.autocrlf as LF, so the blob it hashes holds.
 pass | hooks/check:passed | a hook checked out with CRLF under core.autocrlf passes as git stores it | autocrlf .githooks/pre-commit
+# The check reads the blob list as it is checked out, and strips the carriage return of each line.
+pass | hooks/check:passed | a blob list checked out with CRLF under core.autocrlf passes | autocrlf .githooks/nuc.blobs
 
 # --- nuc.toml (NUC-hooks-run-nuc §3) -----------------------------------------------------------
 
@@ -66,5 +68,6 @@ pass | hooks/check:passed | further rules besides the hook/ rules | write nuc.to
 pass | hooks/check:passed | a minimum of a newer major | write nuc.toml minimum = "<next major>"\nrules = [<rules>]\n
 fail | hooks/toml:rule @ nuc.toml @ hook/push-checks | a rules list that lacks a hook/ rule | write nuc.toml minimum = "<release>"\nrules = [<rules but hook/push-checks>]\n
 fail | hooks/toml:rule @ nuc.toml @ hook/push-checks | a hook/ rule only in a comment after a rule | write nuc.toml minimum = "<release>"\nrules = [\n<rules but hook/push-checks>, # "hook/push-checks",\n]\n
-pass | hooks/check:passed | a '#' inside a string starts no comment | write nuc.toml minimum = "<release>"\nrules = [<rules>, "docs/x#y"] # a comment\n
+# The string stands before the hook/ rules, so that a reader cutting at every '#' loses them.
+pass | hooks/check:passed | a '#' inside a string starts no comment | write nuc.toml minimum = "<release>"\nrules = ["docs/x#y", <rules>] # a comment\n
 fail | hooks/toml:rule @ nuc.toml @ hook/push-checks | a hook/ rule only in a comment of the rules list | write nuc.toml minimum = "<release>"\nrules = [\n  # "hook/push-checks",\n<rules but hook/push-checks>\n]\n
