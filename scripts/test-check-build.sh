@@ -610,9 +610,9 @@ fi
 # Tests, which names every failing test, and the notices of tests that check nothing. Their cargo
 # fails the commands FAKE_FAIL names, hands the cargo test of the step Tests to cargo for the crate
 # checkbuild-fail alone, and passes the rest as the cargo of the static release cases does. Where
-# FAKE_ROLE_NOTICE holds '<binary> <line>', each cargo test of a single package that runs tests
-# prints what cargo and libtest print for a test prints_in_<binary> of the binary <binary> that
-# printed the line and passed: its output only with libtest's --show-output, as libtest does.
+# FAKE_ROLE_NOTICE holds '<package> <line>', each cargo test of that package that runs tests prints
+# what cargo and libtest print for a test prints_in_<package> of a binary <package> that printed
+# the line and passed: its output only with libtest's --show-output, as libtest does.
 mkdir -p "$work/log-bin"
 cat > "$work/log-bin/cargo" << FAKE
 #!/usr/bin/env bash
@@ -620,9 +620,9 @@ if [[ " \${FAKE_FAIL:-} " == *" \$1 "* ]]; then
   echo "the self-test fails cargo \$1" >&2
   exit 1
 fi
-if [[ "\$1" == test && -n "\${FAKE_ROLE_NOTICE:-}" && " \$* " == *" -p "* \\
+binary="\${FAKE_ROLE_NOTICE%% *}" notice="\${FAKE_ROLE_NOTICE#* }"
+if [[ "\$1" == test && -n "\${FAKE_ROLE_NOTICE:-}" && " \$* " == *" -p \$binary "* \\
   && " \$* " != *" --no-run "* ]]; then
-  binary="\${FAKE_ROLE_NOTICE%% *}" notice="\${FAKE_ROLE_NOTICE#* }"
   echo "     Running tests/\$binary.rs (target/debug/deps/\$binary-0123456789abcdef)" >&2
   printf '\nrunning 1 test\ntest prints_in_%s ... ok\n\n' "\$binary"
   if [[ " \$* " == *" --show-output "* ]]; then
