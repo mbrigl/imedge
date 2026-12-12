@@ -30,6 +30,8 @@ named a tenth. They fall into three kinds.
   is root's and empty.
 - The two tests hold under load: they order by events, not the clock, and their failure messages
   name the case and the link.
+- No other socket takes a port of the SNMP adapter, so an edge node gets the answers to its
+  polls on a busy host.
 - The full check fails where a test checks nothing although every tool it needs is installed,
   and reports every other test that checks nothing.
 - The hub's tests accept the edge's program wherever cargo finds it fresh.
@@ -109,6 +111,11 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   copy of it.
 - The enrollment's walk gives a directory away only where the walk itself made it, or where the
   opened directory is root's and empty.
+- Ticket 02 found that the SNMP adapter's client sockets share their ports: async-snmp binds them
+  with `SO_REUSEADDR`, and an ephemeral bind of another such socket may take the port and its
+  answers. The maintainer decided on 2026-12-12 that the vendored copy binds them without the
+  option, by a new ADR and a ticket of their own. Ticket 02 resumes once that ticket lands. An
+  upstream report is drafted for the maintainer to send.
 - The two flaky tests are fixed by reasoning: the session finds the race by reading and by a
   stress run under load. Each test orders by events, not the clock, and its failure message tells
   its cases apart. A ticket is done when the stress run under load passes. The hand-off states
@@ -142,6 +149,8 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
 - The flaky tests are decided by a stress run: the test alone, twenty times in a row, while twice
   as many busy loops as processors run. The hand-off names the run on the unfixed and the fixed
   tree, and the injected stall or delay where the busy loops do not reproduce the failure.
+- The sockets of the SNMP adapter are tested at the adapter: a socket with `SO_REUSEADDR` fails to
+  bind the port of each of its sockets, and a get through the adapter is answered.
 - The guard that judges by mtimes is tested at its own function with a program and sources in a
   temporary tree. A guard that asks cargo is tested by a hub test that runs the edge's program
   after a touch of the lockfile. The build check's self-test holds its steps where they change.
@@ -159,7 +168,8 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   (`hub-mysql-mode-throughput-never-measured`).
 - Any change to the files the template ships, the full check's runner and the hooks pin check
   among them; a finding there goes to the template.
-- A change of the specification or of an ADR.
+- A change of the specification, or of an ADR but the one below.
+- The move to a newer release of async-snmp.
 - The extension of the check of cited commits to files outside `docs/`.
 
 ## ADR impact
@@ -170,5 +180,8 @@ The maintainer decided each open choice on 2026-12-11; the tickets carry no open
   `OPS-cargo-tests-name-all-failures` for the build check; `NUC-decisions-cite-tests` for the
   markers; `NUC-template-learns-from-projects` for the template's files;
   `OPS-claude-code-human-merges` for the run.
-- No new ADR: each decision follows the convention or the ADR in force that the entry names, and
-  the maintainer decided the rest on 2026-12-11.
+- New: `OPS-snmp-client-sockets-without-reuseaddr`, proposed, the third local change of the
+  vendored async-snmp; ticket 11 builds it once the maintainer accepts it. It widens
+  `OPS-async-snmp-patched-locally` as `OPS-trap-port-by-socket-activation` did.
+- Every other decision follows the convention or the ADR in force that the entry names, and the
+  maintainer decided the rest on 2026-12-11.

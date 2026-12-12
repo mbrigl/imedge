@@ -58,7 +58,7 @@ it; it is not kept in the tree unless a test of its own holds it.
 
 ## Blocked by
 
-- None (can start immediately)
+- docs/plan/backlog-defects-hygiene/11-the-snmp-adapter-shares-no-port.md
 
 ## Mode
 
@@ -124,6 +124,12 @@ choices for the maintainer: a new ADR that lets the copy bind client sockets wit
 0.18 does not accept for `UdpHandle`. The test of its own then: two sockets of the adapter
 cannot be handed the port of another `SO_REUSEADDR` socket, or a node whose port another socket
 binds still gets its answers.
+
+**The decision.** The maintainer decided on 2026-12-12 for the first choice: the proposed
+[OPS-snmp-client-sockets-without-reuseaddr](../../adr/OPS-snmp-client-sockets-without-reuseaddr.md)
+and ticket 11, which builds the patch and its test. This ticket resumes once ticket 11 lands. The
+session that resumes it runs the stress run of the test file again under parallel load, with the
+injection `steal.py`, and finishes the hand-off.
 
 The scripts (not in the tree): `stall.sh` and `steal.py` under
 `/tmp/claude-1000/s/146609348032/scratchpad/t02/`; the hand-off draft is
