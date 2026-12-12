@@ -55,7 +55,8 @@
 #
 #   install/image          --image: no release binaries (release), the container failed (failed)
 #   install/prerequisites  1: no package manager (manager), its install failed (failed), no
-#                          policy-rc.d (policy)
+#                          policy-rc.d (policy); the note that zypper skipped a repository it
+#                          could not refresh (skipped)
 #   install/run            2: the note of the run without --hub (edge) and with it (hub)
 #   install/script         2: install.sh failed without --hub (edge) or with it (hub), no web
 #                          server's user of the check (user)
@@ -166,7 +167,14 @@ elif command -v apt-get > /dev/null; then
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd util-linux passwd procps; } \
     || fail "apt-get could not install the prerequisites [install/prerequisites:failed]"
 elif command -v zypper > /dev/null; then
-  zypper --non-interactive install systemd util-linux shadow procps || fail "zypper could not install the prerequisites [install/prerequisites:failed]"
+  # zypper exits 106 where it skipped a repository it could not refresh and installed the packages
+  # from the others; a package it found in none, it refuses with another code.
+  zypper --non-interactive install systemd util-linux shadow procps
+  case $? in
+    0) ;;
+    106) echo "check-install: zypper skipped a repository it could not refresh and installed the prerequisites from the others [install/prerequisites:skipped]" ;;
+    *) fail "zypper could not install the prerequisites [install/prerequisites:failed]" ;;
+  esac
 else
   fail "found neither dnf, apt-get, nor zypper [install/prerequisites:manager]"
 fi
