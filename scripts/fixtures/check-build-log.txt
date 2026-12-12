@@ -30,13 +30,19 @@
 #   prints <binary> <line>
 #                  the crate checkbuild-fail holds the test binary tests/<binary>.rs, whose one
 #                  test prints_in_<binary> prints the line on stderr and passes
+#   fails <binary> <line>
+#                  the crate checkbuild-fail holds the test binary tests/<binary>.rs, whose one
+#                  test fails_in_<binary> prints the line on stdout and then fails with the panic
+#                  "the panic of fails_in_<binary>", which the terminal shows
+#   path sbin-less the run's PATH holds no directory whose path holds "sbin"; the case needs
+#                  /usr/sbin/nologin, and no nologin on that PATH
 #   role <package> <line>
 #                  the self-test's cargo prints, for each cargo test of the package in the step
 #                  Tests of each role, what cargo and libtest print for a test
 #                  prints_in_<package> of a binary <package> that printed the line and passed
 #
 # The key build/tests:unchecked is the line that names a test whose notice names tools that are
-# all installed, and those tools; build/tests:nothing the line that reports any other test that
+# all installed, the notice in double quotes, and after it those tools; build/tests:nothing the line that reports any other test that
 # checks nothing, with its notice in double quotes. The tool bash is installed wherever the checks
 # run, as are env and ls; no-such-tool-of-the-self-test is installed nowhere.
 #
@@ -44,12 +50,14 @@ pass | !build/step:failed | a run in which every step passes leaves no log of a 
 tests | build/step:failed @ .scratch/check-build-failure.log | two test binaries that each fail name both failing tests, kept in the log | test first; test second
 clippy | build/step:failed @ .scratch/check-build-failure.log | a step that fails keeps what it writes on stderr in the log | fail clippy
 pass | !build/step:failed | a run that passes after a failed one keeps the log of that failure | -
-tests | build/tests:unchecked @ prints_in_have @ bash | a test that checks nothing though the tool its notice names is installed fails the step | prints have bash is not installed: this test checks nothing
+tests | build/tests:unchecked @ prints_in_have @ "bash is not installed: this test checks nothing" @ bash | a test that checks nothing though the tool its notice names is installed fails the step | prints have bash is not installed: this test checks nothing
 pass | build/tests:nothing @ prints_in_half @ "bash or no-such-tool-of-the-self-test is not installed: this test checks nothing" | a test whose notice names a tool that is missing beside one that is installed is reported | prints half bash or no-such-tool-of-the-self-test is not installed: this test checks nothing
-tests | build/tests:unchecked @ prints_in_both @ bash @ env | a test that checks nothing though both tools its notice names are installed fails the step | prints both bash or env is not installed: this test checks nothing
-tests | build/tests:unchecked @ prints_in_three @ env @ bash @ ls | a notice of three tools, all installed, fails the step | prints three env, bash, or ls is not installed: this test checks nothing
+tests | build/tests:unchecked @ prints_in_both @ "bash or env is not installed: this test checks nothing" @ bash @ env | a test that checks nothing though both tools its notice names are installed fails the step | prints both bash or env is not installed: this test checks nothing
+tests | build/tests:unchecked @ prints_in_three @ "env, bash, or ls is not installed: this test checks nothing" @ env @ bash @ ls | a notice of three tools, all installed, fails the step | prints three env, bash, or ls is not installed: this test checks nothing
 pass | build/tests:nothing @ prints_in_lacks @ "no-such-tool-of-the-self-test is not installed: this test checks nothing" | a test whose tool is missing is reported | prints lacks no-such-tool-of-the-self-test is not installed: this test checks nothing
 pass | build/tests:nothing @ prints_in_sudo @ "sudo -n is not available: this test checks nothing" | a notice of another kind is reported | prints sudo sudo -n is not available: this test checks nothing
 pass | !build/tests:nothing | a test that prints no notice is not reported | prints quiet a line of the self-test that is no notice
-roles | build/tests:unchecked @ prints_in_imedge-hub @ imedge-hub @ bash | a test of the hub's build alone that checks nothing though its tool is installed fails the step Tests of each role | role imedge-hub bash is not installed: this test checks nothing
+roles | build/tests:unchecked @ prints_in_imedge-hub @ imedge-hub @ "bash is not installed: this test checks nothing" @ bash | a test of the hub's build alone that checks nothing though its tool is installed fails the step Tests of each role | role imedge-hub bash is not installed: this test checks nothing
 pass | build/tests:nothing @ prints_in_imedge-adapter-pki @ imedge-adapter-pki @ "no-such-tool-of-the-self-test is not installed: this test checks nothing" | a test of the PKI adapter under another base whose tool is missing is reported | role imedge-adapter-pki no-such-tool-of-the-self-test is not installed: this test checks nothing
+tests | build/tests:unchecked @ prints_in_sbin @ "nologin is not installed: this test checks nothing" @ nologin | a tool under /usr/sbin alone counts as installed though the PATH leaves that directory out | path sbin-less; prints sbin nologin is not installed: this test checks nothing
+tests | build/step:failed @ .scratch/check-build-failure.log | a failing test that prints a line successes: keeps its whole output on the terminal | fails succ successes:

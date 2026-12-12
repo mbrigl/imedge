@@ -452,7 +452,9 @@ TOOL_DIRS=(/usr/sbin /sbin)
 # finds it missing prints a notice and passes outside CI, and cargo shows the output of a passing
 # test to nobody (decision 10 of 2026-12-11). The whole output goes to TESTS_LOG; the terminal and
 # the step's log get it without the sections of the tests that passed, as cargo test prints it
-# without the option. Then each line of a test's output that ends in "this test checks nothing"
+# without the option: from a line "successes:" up to the next "failures:" or "test result:". Once a
+# binary's "failures:" is seen, nothing more of it is hidden, so a failing test that prints
+# "successes:" keeps all its output on the terminal. Then each line of a test's output that ends in "this test checks nothing"
 # is read (notices). With --no-run, no test runs, and there is nothing to read.
 cargo_test() {
   local start rc
@@ -462,8 +464,10 @@ cargo_test() {
   fi
   start="$(wc -l < "$TESTS_LOG")"
   cargo test --locked --no-fail-fast "$@" -- --show-output 2>&1 | tee -a "$TESTS_LOG" \
-    | awk '/^successes:$/ { hide = 1; next }
+    | awk '/^ +Running / { failing = 0 }
       hide && (/^failures:$/ || /^test result: /) { hide = 0 }
+      /^failures:$/ { failing = 1 }
+      !failing && /^successes:$/ { hide = 1; next }
       !hide { print; fflush() }'
   rc="${PIPESTATUS[0]}"
   tail -n "+$((start + 1))" "$TESTS_LOG" | notices || rc=1
@@ -478,21 +482,19 @@ cargo_test() {
 # and ends in [build/tests:unchecked], and notices fails. Every other notice, a tool missing or a
 # notice of another kind, such as one of `sudo -n`, a line reports by test and notice, ending in
 # [build/tests:nothing]. A test is named by its name and its binary, the file of the line of cargo
-# "Running …" before it without its hash, or "doc-tests" for the doc tests.
+# "Running …" before it without its hash; a notice before the first test header of a binary, which
+# libtest did not capture, is named "a test" of that binary. Libtest prints nothing of a doc test
+# that passed, so a doc test's notice is out of reach.
 notices() {
-  local line binary="" test="" tools tool dir found failed=0 here
+  local line binary="" test="a test" tools tool dir found failed=0 here
   local -a names
   while IFS= read -r line; do
     if [[ "$line" =~ ^\ +Running\ .*\(([^()]*)\)$ ]]; then
-      binary="${BASH_REMATCH[1]##*/}" binary="${binary%-*}"
-      continue
-    fi
-    if [[ "$line" =~ ^\ +Doc-tests\ (.+)$ ]]; then
-      binary="doc-tests ${BASH_REMATCH[1]}"
+      binary="${BASH_REMATCH[1]##*/}" binary="${binary%-*}" test="a test"
       continue
     fi
     if [[ "$line" =~ ^----\ (.+)\ stdout\ ----$ ]]; then
-      test="${BASH_REMATCH[1]}"
+      test="the test ${BASH_REMATCH[1]}"
       continue
     fi
     [[ "$line" == *"this test checks nothing" ]] || continue
@@ -514,12 +516,12 @@ notices() {
     done
     if ((found)); then
       tools="${names[*]}"
-      echo "check-build: the test $test of ${binary:-a test binary} prints \"$line\", but" \
+      echo "check-build: $test of ${binary:-a test binary} prints \"$line\", but" \
         "every tool it names is installed: ${tools// /, }; its own lookup missed one" \
         "[build/tests:unchecked]" >&2
       failed=1
     else
-      echo "check-build: the test $test of ${binary:-a test binary} checks nothing: \"$line\"" \
+      echo "check-build: $test of ${binary:-a test binary} checks nothing: \"$line\"" \
         "[build/tests:nothing]"
     fi
   done

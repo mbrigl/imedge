@@ -666,12 +666,12 @@ while IFS= read -r line; do
     *) echo "fixture table: '$name' stops at no step '$stop'" >&2; exit 2 ;;
   esac
   rm -rf "$logs/crates/checkbuild-fail/tests"
-  fail="" binaries=() printing=() role=""
+  fail="" binaries=() printing=() failing=() role="" run_path="$work/log-bin:$path"
   if [[ "$change" != - ]]; then
     while IFS=' ' read -r kind what rest; do
-      # prints and role take a line, the other steps none
+      # prints, fails, and role take a line, the other steps none
       takes=""
-      [[ "$kind" != prints && "$kind" != role ]] || takes=line
+      [[ "$kind" != prints && "$kind" != fails && "$kind" != role ]] || takes=line
       if [[ -z "$what" || ( -n "$takes" && -z "$rest" ) || ( -z "$takes" && -n "$rest" ) ]]; then
         echo "fixture table: no step '$kind $what $rest'" >&2
         exit 2
@@ -687,19 +687,39 @@ while IFS= read -r line; do
           printf '//! A test of the self-test.\n\n#[test]\nfn prints_in_%s() {\n    eprintln!("%s");\n}\n' \
             "$what" "$rest" > "$logs/crates/checkbuild-fail/tests/$what.rs"
           printing+=("$what") ;;
+        fails)
+          mkdir -p "$logs/crates/checkbuild-fail/tests"
+          printf '//! A test of the self-test.\n\n#[test]\nfn fails_in_%s() {\n    println!("%s");\n    panic!("the panic of fails_in_%s");\n}\n' \
+            "$what" "$rest" "$what" > "$logs/crates/checkbuild-fail/tests/$what.rs"
+          binaries+=("$what") failing+=("$what") ;;
         role) role="$what $rest" printing+=("$what") ;;
         fail) fail+=" $what" ;;
+        path)
+          [[ "$what" == sbin-less ]] \
+            || { echo "fixture table: no path '$what' in '$name'" >&2; exit 2; }
+          run_path="$work/log-bin:$(tr : '\n' <<< "$path" | grep -v sbin | paste -sd:)"
+          # The case needs a tool of /usr/sbin alone, which no other directory of the PATH holds.
+          if [[ ! -x /usr/sbin/nologin ]] || PATH="$run_path" type -P nologin > /dev/null; then
+            echo "self-test: '$name' needs /usr/sbin/nologin and no other nologin" >&2
+            exit 2
+          fi
+          ;;
         *) echo "fixture table: no step '$kind' in '$name'" >&2; exit 2 ;;
       esac
     done <<< "${change//; /$'\n'}"
   fi
   before="$(cat "$failure_log" 2> /dev/null)"
-  out="$(PATH="$work/log-bin:$path" FAKE_FAIL="$fail" FAKE_ROLE_NOTICE="$role" \
+  out="$(PATH="$run_path" FAKE_FAIL="$fail" FAKE_ROLE_NOTICE="$role" \
     bash "$CHECK" --root "$logs" 2>&1)"; rc=$?
   # what is wrong with the run, or nothing where the case holds
   wrong=""
   ((rc == want)) || wrong="exit $rc"
   table_holds "$out" "$field" || wrong+=" no '$field'"
+  # All the output of a failing test stays on the terminal, its panic too.
+  for binary in "${failing[@]}"; do
+    grep -qF -- "the panic of fails_in_$binary" <<< "$out" \
+      || wrong+=" no panic of fails_in_$binary on the terminal"
+  done
   # The output of a test that passed lies in the log of the run's tests, not on the terminal.
   for binary in "${printing[@]}"; do
     grep -qx -- "---- prints_in_$binary stdout ----" "$tests_log" 2> /dev/null \
