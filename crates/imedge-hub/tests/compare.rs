@@ -154,7 +154,9 @@ fn found(report: &Value, section: &str) -> Vec<(String, String, String)> {
 // start. Both hubs read the same edge node's stream, and the comparison, beside both running
 // hubs, finds no difference. A target Icinga Web 2 writes into the PHP hub's database after the
 // copy is drift, apart from the differences of G-4; a changed column and a row one hub lacks are
-// differences, each by its target, table, and column, and the command fails.
+// differences, each by its target, table, and column, and the command fails. The Rust hub records
+// itself on the copy, which the PHP hub's database lacks, and the comparison finds no difference
+// in it: it decides the exception of G-4 for the Rust hub's record of its own node.
 // Verifies: DAT-mysql-mode-ends-with-rest, ARC-roles-by-composition, G-4
 #[test]
 fn two_hubs_in_mysql_mode_fed_the_same_stream_differ_in_nothing_but_a_planted_change() {
@@ -259,7 +261,9 @@ fn two_hubs_in_mysql_mode_fed_the_same_stream_differ_in_nothing_but_a_planted_ch
 // Criterion 4 of ticket 21 of the hub: the Rust hub in shadow operation runs in SQLite mode on
 // the import of the PHP hub's database, taken while the PHP hub runs and holds half the edge
 // node's stream; both then read the stream on to its end, each from its own position, and the
-// comparison finds no difference.
+// comparison finds no difference. The Rust hub records itself in its store, which the PHP hub's
+// database lacks, and the comparison finds no difference in it: it decides the exception of G-4
+// for the Rust hub's record of its own node.
 // Verifies: DAT-central-store-own-schema, G-4
 #[test]
 fn a_hub_in_sqlite_mode_on_the_import_fed_the_same_stream_differs_in_nothing() {
