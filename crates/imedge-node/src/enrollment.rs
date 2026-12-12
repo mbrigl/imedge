@@ -312,7 +312,7 @@ impl Files {
         ] {
             let dir = directory_of(file)?;
             match walk_checked(&dir, false, owner)? {
-                Some((opened, _)) => {
+                Some(opened) => {
                     if let (true, Some(owner)) = (renewed, owner) {
                         owner.may(&dir, &opened, Access::Write, &give_hint(owner, &dir))?;
                     }
@@ -325,17 +325,20 @@ impl Files {
     }
 
     /// The second pass: it makes the directories missing, of root and mode 0755, and gives each
-    /// of `missing` to the service user `owner` where it made it, or where the directory it
-    /// opened there is root's and empty. The service user could have put one of root's that
-    /// holds files in that place since the first pass; that one stays as it is, and the pass
-    /// refuses it where the service user cannot write to it.
+    /// of `missing` to the service user `owner` where the directory it opened there is root's
+    /// and empty, of mode 0755, as each one it made is. It decides on the opened directory
+    /// alone: the service user could have put one of root's that holds files in that place
+    /// since the first pass, or since the walk made it there. That one stays as it is, and the
+    /// pass refuses it where the service user cannot write to it.
     fn opened(&self, owner: Option<ServiceUser>, missing: &[PathBuf]) -> Result<Opened, String> {
         let at = |file: &Path| -> Result<At, String> {
             let path = directory_of(file)?;
-            let (dir, made) = walk_checked(&path, true, owner)?
+            let dir = walk_checked(&path, true, owner)?
                 .ok_or_else(|| format!("cannot open {}", path.display()))?;
             if let (true, Some(owner)) = (missing.contains(&path), owner) {
-                if made || roots_and_empty(&dir, &path, nix::unistd::geteuid().as_raw())? {
+                if roots_and_empty(&dir, &path, nix::unistd::geteuid().as_raw())? {
+                    nix::sys::stat::fchmod(&dir, nix::sys::stat::Mode::from_bits_truncate(0o755))
+                        .map_err(|e| format!("{} cannot be given its mode: {e}", path.display()))?;
                     std::os::unix::fs::fchown(&dir, Some(owner.uid), Some(owner.gid)).map_err(
                         |e| format!("cannot give {} to the service user: {e}", path.display()),
                     )?;
@@ -385,12 +388,8 @@ fn give_hint(owner: ServiceUser, dir: &Path) -> String {
 /// Whether the directory `dir`, which is `path`, is of the user `root` and holds no entry.
 /// The walk names the user that runs the command, root where it gives files away.
 fn roots_and_empty(dir: &OwnedFd, path: &Path, root: u32) -> Result<bool, String> {
-    let stat = nix::sys::stat::fstat(dir)
-        .map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
-    if stat.st_uid != root {
-        return Ok(false);
-    }
-    no_follow::is_empty(dir).map_err(|e| format!("{} cannot be read: {e}", path.display()))
+    no_follow::owned_and_empty(dir, root)
+        .map_err(|e| format!("{} cannot be read: {e}", path.display()))
 }
 
 /// The directory of `file`, the working directory for a bare name.
@@ -406,12 +405,11 @@ fn directory_of(file: &Path) -> Result<PathBuf, String> {
 /// Opens the directory `dir` from `/`, none through a link, and with `create` makes each one
 /// missing; with the service user `owner`, it refuses a directory on the way and `dir` itself
 /// where that user cannot enter it, since the node reads the files below it as that user.
-/// Returns it with whether this walk made it.
 fn walk_checked(
     dir: &Path,
     create: bool,
     owner: Option<ServiceUser>,
-) -> Result<Option<(OwnedFd, bool)>, String> {
+) -> Result<Option<OwnedFd>, String> {
     let mut enter = |path: &Path, opened: &OwnedFd| match owner {
         Some(owner) => owner.may(
             path,
@@ -422,7 +420,7 @@ fn walk_checked(
         ),
         None => Ok(()),
     };
-    no_follow::walk_making(&no_follow::names(dir)?, create, &mut enter)
+    no_follow::walk_visiting(&no_follow::names(dir)?, create, &mut enter)
 }
 
 /// The most bytes of a pending key the command reads, far above a PEM key of P-256 or RSA-4096.
@@ -657,7 +655,7 @@ mod tests {
 
     // The backlog entry enroll-gives-a-directory-it-did-not-make: run as root, the enrollment
     // gives the service user a directory of the key that it found missing and made itself.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
     #[test]
     fn the_walk_gives_a_directory_it_made() {
         let Some(owner) = service_user() else {
@@ -732,8 +730,9 @@ mod tests {
     }
 
     // The backlog entry enroll-gives-a-directory-it-did-not-make: an empty directory of root's in
-    // the place of a missing one is given as one the walk made, since it holds nothing of root's.
-    // Verifies: API-node-renews-over-hub-link
+    // the place of a missing one is given as one the walk made, since it holds nothing of root's;
+    // review 1 of its fix: of mode 0755, as one the walk made, where others could write to it.
+    // Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
     #[test]
     fn the_walk_gives_an_empty_directory_of_roots_put_in_place_between_the_passes() {
         let Some(owner) = service_user() else {
@@ -746,7 +745,20 @@ mod tests {
         put_roots_directory(&pki, false);
         files.opened(Some(owner), &missing).unwrap();
         assert_eq!(gid(&pki), owner.gid, "given");
+
+        // One that others may write to is given of mode 0755, as one the walk makes.
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir2 = scratch("put-empty-open");
+        let pki2 = dir2.join("hub");
+        let files2 = Files::in_directory(&pki2);
+        let missing2 = files2.missing(Some(owner)).unwrap();
+        put_roots_directory(&pki2, false);
+        std::fs::set_permissions(&pki2, std::fs::Permissions::from_mode(0o777)).unwrap();
+        files2.opened(Some(owner), &missing2).unwrap();
+        let mode = std::fs::metadata(&pki2).unwrap().permissions().mode() & 0o7777;
+        assert_eq!((gid(&pki2), mode), (owner.gid, 0o755), "given of mode 0755");
         std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&dir2).unwrap();
     }
 
     // The backlog entry enroll-gives-a-directory-it-did-not-make: an empty directory counts as

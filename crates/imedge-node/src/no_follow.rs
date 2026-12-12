@@ -21,8 +21,8 @@ use std::path::{Component, Path, PathBuf};
 use nix::dir::Dir;
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, openat, renameat};
-use nix::sys::stat::{Mode, SFlag, fchmod, fstatat, mkdirat};
-use nix::unistd::{UnlinkatFlags, fsync, unlinkat};
+use nix::sys::stat::{Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
+use nix::unistd::{UnlinkatFlags, fsync, geteuid, unlinkat};
 
 /// The names of `path`, made absolute, below `/`. A `..` would lead from a directory opened
 /// without following a link to its real parent, wherever that lies, so it is refused.
@@ -59,26 +59,24 @@ pub(crate) fn walk_visiting(
     create: bool,
     visit: &mut dyn FnMut(&Path, &OwnedFd) -> Result<(), String>,
 ) -> Result<Option<OwnedFd>, String> {
-    Ok(walk_making(names, create, visit)?.map(|(dir, _)| dir))
+    walk_making(names, create, visit, &mut |_, _| ())
 }
 
-/// [`walk_visiting`], which also says whether it made the last directory itself: true where its
-/// own `mkdirat` made it, false where the directory was there, even where it was missing a
-/// moment before, as when another process put it there between two walks.
-pub(crate) fn walk_making(
+/// [`walk_visiting`], which calls `made` with the parent and the name of each directory it made,
+/// before it opens that directory by its name; a test swaps the directory there.
+fn walk_making(
     names: &[OsString],
     create: bool,
     visit: &mut dyn FnMut(&Path, &OwnedFd) -> Result<(), String>,
-) -> Result<Option<(OwnedFd, bool)>, String> {
+    made: &mut dyn FnMut(&OwnedFd, &OsStr),
+) -> Result<Option<OwnedFd>, String> {
     let mut dir = OwnedFd::from(File::open("/").map_err(|e| format!("cannot open /: {e}"))?);
-    let mut made = false;
     let mut walked = PathBuf::from("/");
     visit(&walked, &dir)?;
     let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW;
     for name in names {
         walked.push(name);
         let at = |e: String| format!("{} {e}", walked.display());
-        made = false;
         dir = match openat(
             &dir,
             name.as_os_str(),
@@ -87,14 +85,23 @@ pub(crate) fn walk_making(
         ) {
             Ok(next) => next,
             Err(Errno::ENOENT) if create => {
-                made = match mkdirat(&dir, name.as_os_str(), DIRECTORY_MODE) {
+                let making = match mkdirat(&dir, name.as_os_str(), DIRECTORY_MODE) {
                     Ok(()) => true,
                     Err(Errno::EEXIST) => false,
                     Err(e) => return Err(at(format!("cannot be made: {e}"))),
                 };
+                if making {
+                    made(&dir, name);
+                }
                 let next = open(&dir, name, flags).map_err(at)?;
-                // Whatever the umask, so that the service user can pass through.
-                if made {
+                // Whatever the umask, so that the service user can pass through. The name is
+                // opened again after mkdirat, so another process may have put a directory of its
+                // own or of root's there: only a directory of this process's user that holds no
+                // entry gets the mode, the one mkdirat made among them.
+                if making
+                    && owned_and_empty(&next, geteuid().as_raw())
+                        .map_err(|e| at(format!("cannot be read: {e}")))?
+                {
                     fchmod(&next, DIRECTORY_MODE)
                         .map_err(|e| at(format!("cannot be given its mode: {e}")))?;
                 }
@@ -105,11 +112,14 @@ pub(crate) fn walk_making(
         };
         visit(&walked, &dir)?;
     }
-    Ok(Some((dir, made)))
+    Ok(Some(dir))
 }
 
-/// Whether the directory `dir` holds no entry besides `.` and `..`.
-pub(crate) fn is_empty(dir: &OwnedFd) -> Result<bool, Errno> {
+/// Whether the directory `dir` is of the user `uid` and holds no entry besides `.` and `..`.
+pub(crate) fn owned_and_empty(dir: &OwnedFd, uid: u32) -> Result<bool, Errno> {
+    if fstat(dir)?.st_uid != uid {
+        return Ok(false);
+    }
     let mut listing = Dir::openat(
         dir,
         ".",
@@ -117,8 +127,7 @@ pub(crate) fn is_empty(dir: &OwnedFd) -> Result<bool, Errno> {
         Mode::empty(),
     )?;
     for entry in listing.iter() {
-        let entry = entry?;
-        let name = entry.file_name().to_bytes();
+        let name = entry?.file_name().to_bytes().to_owned();
         if name != b"." && name != b".." {
             return Ok(false);
         }
@@ -332,24 +341,55 @@ mod tests {
         dir
     }
 
-    // The backlog entry enroll-gives-a-directory-it-did-not-make: the walk says it made the last
-    // directory only where its own mkdirat made it, not where the directory was there already,
-    // and says whether it is empty.
-    // Verifies: API-node-renews-over-hub-link
+    // Review 1 of the fix of enroll-gives-a-directory-it-did-not-make: the walk opens a
+    // directory it made again by its name, so another process may swap one of its own there
+    // first. A directory that holds files keeps its mode; the walk gives its mode only to an
+    // empty one of its user's, as the one it made.
+    // Verifies: SEC-tokens-name-node-until-switch
     #[test]
-    fn the_walk_says_whether_it_made_the_last_directory() {
-        let dir = scratch("making");
-        let path = names(&dir.join("a/b")).unwrap();
-        let made = |create| {
-            walk_making(&path, create, &mut |_, _| Ok(()))
-                .unwrap()
-                .map(|(opened, made)| (is_empty(&opened).unwrap(), made))
+    fn a_directory_swapped_in_after_the_walk_made_one_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = scratch("swapped-made");
+        let full = dir.join("full");
+        std::fs::create_dir(&full).unwrap();
+        std::fs::write(full.join("root's file"), "root's").unwrap();
+        std::fs::set_permissions(&full, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let mut swap = |parent: &OwnedFd, name: &OsStr| {
+            renameat(parent, name, parent, "made").unwrap();
+            renameat(parent, "full", parent, name).unwrap();
         };
-        assert_eq!(made(false), None);
-        assert_eq!(made(true), Some((true, true)), "made");
-        assert_eq!(made(true), Some((true, false)), "there already");
-        std::fs::write(dir.join("a/b/file"), "x").unwrap();
-        assert_eq!(made(false), Some((false, false)), "holds a file");
+        let opened = walk_making(
+            &names(&dir.join("pki")).unwrap(),
+            true,
+            &mut |_, _| Ok(()),
+            &mut swap,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!owned_and_empty(&opened, geteuid().as_raw()).unwrap());
+        assert_eq!(
+            mode(&dir.join("pki")),
+            0o700,
+            "the swapped directory keeps its mode"
+        );
+        assert!(dir.join("pki/root's file").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The fix of enroll-gives-a-directory-it-did-not-make: a directory counts as one the walk
+    // may give its mode, or the enrollment may give away, only where it is of the given user and
+    // holds no entry.
+    // Verifies: SEC-tokens-name-node-until-switch
+    #[test]
+    fn a_directory_is_owned_and_empty_only_of_its_user_and_without_entries() {
+        let dir = scratch("owned-empty");
+        let opened = walk(&names(&dir).unwrap(), false).unwrap().unwrap();
+        let own = geteuid().as_raw();
+        assert!(owned_and_empty(&opened, own).unwrap());
+        assert!(!owned_and_empty(&opened, own + 1).unwrap());
+        std::fs::write(dir.join("file"), "x").unwrap();
+        assert!(!owned_and_empty(&opened, own).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
