@@ -618,7 +618,7 @@ fn a_forgotten_target_loses_every_record_with_an_entry_each() {
     assert!(store.forget_target(derived).unwrap().is_empty());
 }
 
-// Ticket 12: a pinned variant stays across a restart until a reset clears it.
+// Ticket 12: a pinned variant stays across a restart until a write of no variants clears it.
 #[test]
 fn the_pinned_variants_of_a_target_stay_until_they_are_cleared() {
     let dir = dir("pins");
