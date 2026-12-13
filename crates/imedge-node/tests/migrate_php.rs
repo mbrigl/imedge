@@ -29,6 +29,9 @@ use imedge_app::ports::StateStore;
 use imedge_domain::metric_file;
 use imedge_domain::{FieldValue, InventoryRecord, RecordUpdate, StreamPosition};
 use imedge_node::config::Config;
+use imedge_node::import_php::ImportOptions;
+use imedge_node::migrate_php::{self, HubSource, MigrateOptions, Owners};
+use imedge_node::service_user::ServiceUser;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -289,7 +292,7 @@ fn migrate(node: &PhpNode, extra: &[&str]) -> std::process::Output {
 
 /// Migrates `node` with `args`, which say themselves how the migration learns the hub's
 /// position. The test's user and its group stand in for the service user `imedge` and its group,
-/// which the test cannot give a file to; `args` may name another group.
+/// which the test cannot give a file to; `args` may name another user or group.
 fn migrate_naming(node: &PhpNode, args: &[&str]) -> std::process::Output {
     let (group, _) = common::own_group(&node.dir);
     let (user, _) = common::own_user(&node.dir);
@@ -297,6 +300,11 @@ fn migrate_naming(node: &PhpNode, args: &[&str]) -> std::process::Output {
         Vec::new()
     } else {
         vec!["--group", &group]
+    };
+    let user = if args.contains(&"--owner") {
+        Vec::new()
+    } else {
+        vec!["--owner", &user]
     };
     common::output(
         Command::new(env!("CARGO_BIN_EXE_imedge"))
@@ -307,7 +315,7 @@ fn migrate_naming(node: &PhpNode, args: &[&str]) -> std::process::Output {
             .arg(node.dir.join("sysconfig"))
             .arg("--output")
             .arg(node.dir.join("node.toml"))
-            .args(["--owner", &user])
+            .args(user)
             .args(group)
             .args(args),
     )
@@ -327,45 +335,136 @@ fn handed(node: &PhpNode) -> Vec<PathBuf> {
 
 // The review of 2026-11-29: the runbook had root run chown -R on files in directories of the
 // service user, which could swap a directory for a link and so get a directory of root's. The
-// migration gives what it wrote to the service user itself, here a group of the test's user
-// other than its own where it has one, since only root can give a file to another user.
-// Verifies: OPS-edges-switch-one-by-one
+// migration gives what its walk made to the service user itself (SEC-root-gives-what-it-made
+// §7): the key, the certificate, and the CA certificate, and their directory, the state store,
+// and each store's inventory, and the directories of rrdcached it made. The test runs the
+// migration by the library, the test's user standing for root, which it passes as root's uid,
+// and for the service user, with a group of the test's user other than its own, since only root
+// can give a file to another user; rrdcached and the Redis server run as the test's user.
+// Verifies: OPS-edges-switch-one-by-one, SEC-root-gives-what-it-made
 #[test]
 fn the_migration_gives_what_it_wrote_to_the_service_user() {
     if !available() {
         return;
     }
-    let node = php_node(
-        "owners",
-        StreamPosition {
-            ms: now_ms(),
-            seq: 0,
-        },
-    );
-    let (group, gid) = common::other_group(&node.dir).unwrap_or_else(|| {
+    let last = StreamPosition {
+        ms: now_ms(),
+        seq: 0,
+    };
+    let node = php_node("owners", last);
+    let Some((_, gid)) = common::other_group(&node.dir) else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "the user of CI must have a group besides its own"
+        );
         eprintln!("the test's user has a single group: the owners it sets cannot be seen");
-        common::own_group(&node.dir)
-    });
-    let peer = format!("{HUB_ADDRESS}={HUB}");
-    let output = migrate(&node, &["--peer", &peer, "--group", &group]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    let handed = handed(&node);
-    assert!(
-        stderr.contains(&format!(
-            "{} files and directories the migration wrote",
-            handed.len()
-        )),
-        "{stderr}"
-    );
-    for path in &handed {
-        let meta = std::fs::symlink_metadata(path).unwrap();
+        std::fs::remove_dir_all(&node.dir).unwrap();
+        return;
+    };
+    let (_, uid) = common::own_user(&node.dir);
+    let options = MigrateOptions {
+        import: ImportOptions {
+            env_files: vec![node.dir.join("sysconfig")],
+            role: None,
+            beside_hub: false,
+        },
+        peers: [(HUB_ADDRESS.to_owned(), HUB)].into(),
+        pki: node.home.join("pki"),
+        redis_server: program("redis-server").unwrap(),
+        hub: HubSource::Named(last),
+        force: false,
+    };
+    let config = migrate_php::configuration(&node.home, &options).unwrap();
+    let service = ServiceUser { uid, gid };
+    let owners = Owners {
+        root: uid,
+        service,
+        given: Some(service),
+        helpers: None,
+    };
+    let migrated = migrate_php::migrate(&node.home, &config, &options, owners);
+    assert!(migrated.is_ok(), "{migrated:?}");
+    for path in handed(&node) {
+        let meta = std::fs::symlink_metadata(&path).unwrap();
         assert_eq!(meta.gid(), gid, "{}", path.display());
     }
     // The journal the PHP node's store lacked is made for its rrdcached, and given to the
     // service user before rrdcached starts in it.
     let journal = Layout::of_store(&node.store).journal();
     assert_eq!(std::fs::metadata(&journal).unwrap().gid(), gid);
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// SEC-root-gives-what-it-made §2: run by another user than root, the migration gives nothing,
+// but it checks the access of the user of `--owner` all the same, and refuses a metric store
+// that user cannot write to before it writes anything, naming the store. Here the store is the
+// test user's, of mode 0755, and `--owner` another uid of its group.
+// Verifies: SEC-root-gives-what-it-made
+#[test]
+fn a_migration_by_another_user_refuses_a_store_the_owner_cannot_write_to_before_any_write() {
+    if !available() {
+        return;
+    }
+    let node = php_node(
+        "owner-closed",
+        StreamPosition {
+            ms: now_ms(),
+            seq: 0,
+        },
+    );
+    let (_, uid) = common::own_user(&node.dir);
+    let other = (uid + 1).to_string();
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let output = migrate(&node, &["--peer", &peer, "--owner", &other]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{} is owned by", node.store.display()))
+            && stderr.contains(&format!("which the service user ({other}:"))
+            && stderr.contains("cannot write to"),
+        "{stderr}"
+    );
+    assert!(!node.dir.join("node.toml").exists());
+    for path in handed(&node) {
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    assert!(!Layout::of_store(&node.store).journal().exists());
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// SEC-root-gives-what-it-made §5, §7: a link the service user puts in place of a metric store,
+// to a store elsewhere, is refused before anything is written, and nothing is written where it
+// leads.
+// Verifies: SEC-root-gives-what-it-made
+#[test]
+fn a_link_in_place_of_a_metric_store_is_refused_before_anything_is_written() {
+    if !available() {
+        return;
+    }
+    let node = php_node(
+        "store-link",
+        StreamPosition {
+            ms: now_ms(),
+            seq: 0,
+        },
+    );
+    let elsewhere = node.dir.join("elsewhere");
+    std::fs::rename(&node.store, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &node.store).unwrap();
+    let before = files(&elsewhere);
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let output = migrate(&node, &["--peer", &peer]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{} is a symbolic link", node.store.display())),
+        "{stderr}"
+    );
+    assert!(!node.dir.join("node.toml").exists());
+    for path in handed(&node) {
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    assert_eq!(files(&elsewhere), before, "written through the link");
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 

@@ -4,12 +4,17 @@
 //! that starts again writes into the files it created.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::fd::AsFd;
 use std::path::Path;
 
 use imedge_app::text::printable;
+use nix::errno::Errno;
+use nix::fcntl::{OFlag, openat, renameat};
+use nix::sys::stat::{Mode, SFlag, fstat};
+use nix::unistd::{UnlinkatFlags, unlinkat};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -43,16 +48,6 @@ enum Line {
     Deleted { deleted: String },
 }
 
-/// Where [`Inventory::open`] lets go of a path between two calls, so that another process, such
-/// as the service user's, may put a link there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
-    /// The temporary copy is removed and not made yet.
-    CopyRemoved,
-    /// The copy is renamed to the inventory, which is not opened for appending yet.
-    Renamed,
-}
-
 /// The inventory of one metric store.
 pub struct Inventory {
     file: File,
@@ -61,23 +56,49 @@ pub struct Inventory {
 
 impl Inventory {
     /// Opens the inventory at `path`, creating it where it does not exist, and rewrites it with
-    /// the files it holds now. It follows no link in place of the file or of its temporary copy:
-    /// the migration runs as root in the store of the service user, which could put one there
-    /// (OPS-edges-switch-one-by-one §2).
+    /// the files it holds now, through its directory opened by its path ([`Inventory::open_in`]).
     pub fn open(path: &Path) -> io::Result<Self> {
-        Inventory::open_between(path, &mut |_| {})
+        let dir = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+        let dir = nix::fcntl::open(dir, flags, Mode::empty())?;
+        Inventory::open_in(&dir, path)
     }
 
-    /// [`Inventory::open`], calling `between` at each [`Step`], where another process may act.
-    fn open_between(path: &Path, between: &mut dyn FnMut(Step)) -> io::Result<Self> {
+    /// Opens the inventory `path`, the entry of the directory `dir` by its last name, as
+    /// [`Inventory::open`] does, and reads and writes it and its temporary copy through `dir`
+    /// alone. It follows no link in place of the file or of its copy: the migration runs as root
+    /// in the store of the service user, which could put one there, or swap the store's path for
+    /// a link (OPS-edges-switch-one-by-one §2, SEC-root-gives-what-it-made §7).
+    pub fn open_in(dir: &impl AsFd, path: &Path) -> io::Result<Self> {
+        let name = path.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} names no file", path.display()),
+            )
+        })?;
+        let compacted = path.with_extension("tmp");
+        let compacted = compacted.file_name().unwrap_or(name);
+        let open = |name: &OsStr, flags: OFlag, mode: u32| {
+            openat(
+                dir,
+                name,
+                flags | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                Mode::from_bits_truncate(mode),
+            )
+            .map(File::from)
+            .map_err(io::Error::from)
+        };
         let mut entries = HashMap::new();
-        let nofollow = nix::libc::O_NOFOLLOW;
-        match OpenOptions::new()
-            .read(true)
-            .custom_flags(nofollow)
-            .open(path)
-        {
+        // Non-blocking, so that a FIFO in its place cannot hold the open; it is refused below.
+        match open(name, OFlag::O_RDONLY | OFlag::O_NONBLOCK, 0) {
             Ok(file) => {
+                // A second hard link is no matter here: the read parses lines alone, and the
+                // rewrite below renames a new file into the name, so the other name is never
+                // written, as a store copied with `cp -al` keeps it.
+                regular(&file, path)?;
                 // No outside input: the node alone writes this file, and rewrites it below with
                 // one line per file of the store, so it holds those and the changes since.
                 #[allow(
@@ -118,29 +139,28 @@ impl Inventory {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
-        let compacted = path.with_extension("tmp");
         {
             // A copy left behind is removed, a link too, and the new one is made afresh.
-            match fs::remove_file(&compacted) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
+            match unlinkat(dir, compacted, UnlinkatFlags::NoRemoveDir) {
+                Ok(()) | Err(Errno::ENOENT) => {}
+                Err(e) => return Err(e.into()),
             }
-            between(Step::CopyRemoved);
-            let mut out = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&compacted)?;
+            let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL;
+            let mut out = open(compacted, flags, 0o666)?;
             for entry in entries.values() {
                 out.write_all(to_line(&Line::Written(entry.clone()))?.as_bytes())?;
             }
             out.sync_all()?;
         }
-        fs::rename(&compacted, path)?;
-        between(Step::Renamed);
-        let file = OpenOptions::new()
-            .append(true)
-            .custom_flags(nofollow)
-            .open(path)?;
+        renameat(dir, compacted, dir, name)?;
+        let file = open(
+            name,
+            OFlag::O_WRONLY | OFlag::O_APPEND | OFlag::O_NONBLOCK,
+            0,
+        )?;
+        // Another process may have put an entry in the copy's place between the rename and the
+        // open: only the regular file of a single link it made is appended to.
+        regular_and_single(&file, path)?;
         Ok(Inventory { file, entries })
     }
 
@@ -217,6 +237,33 @@ impl Inventory {
     }
 }
 
+/// The refusal of the inventory `path` for `why`.
+fn refused(path: &Path, why: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        printable(&format!("{} {why}", path.display())),
+    )
+}
+
+/// Refuses `file`, opened as the inventory `path`, where it is no regular file, so that the
+/// migration, run as root in the service user's store, waits on no FIFO; returns its status.
+fn regular(file: &File, path: &Path) -> io::Result<nix::sys::stat::FileStat> {
+    let stat = fstat(file)?;
+    if stat.st_mode & SFlag::S_IFMT.bits() != SFlag::S_IFREG.bits() {
+        return Err(refused(path, "is no regular file"));
+    }
+    Ok(stat)
+}
+
+/// Refuses `file`, opened as the inventory `path` to append to, where it is no regular file or
+/// has a second hard link, so that the migration writes into no file another name holds.
+fn regular_and_single(file: &File, path: &Path) -> io::Result<()> {
+    if regular(file, path)?.st_nlink != 1 {
+        return Err(refused(path, "has a second hard link"));
+    }
+    Ok(())
+}
+
 /// The line with its newline, so that one write appends it whole.
 fn to_line(line: &Line) -> io::Result<String> {
     let mut text = serde_json::to_string(line).map_err(io::Error::other)?;
@@ -236,6 +283,8 @@ fn dropped_warning(path: &Path, number: usize, error: &serde_json::Error) -> Str
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{self, OpenOptions};
+
     use super::*;
 
     // Review 6 of 2026-11-29, should-fix 1, its "other output in the migration path": the
@@ -329,38 +378,33 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // The re-review of 2026-11-29, finding 8: the service user may put a link in place of the
-    // temporary copy after it was removed, or in place of the inventory after the copy was
-    // renamed to it. The copy is made new, and the inventory opened without following a link,
-    // so the file a link names keeps its content.
-    // Verifies: OPS-edges-switch-one-by-one
+    // The reviews of rounds 1 and 2 of ticket 04 of the revision of 2026-12-12: the service user
+    // may put a FIFO in place of the inventory, which the inventory refuses before it reads, and
+    // a FIFO does not hold its open. A second hard link, as a store copied with `cp -al` holds,
+    // is read, and the other name keeps its content, since the inventory is rewritten as a new
+    // file renamed into its name.
+    // Verifies: OPS-edges-switch-one-by-one, SEC-root-gives-what-it-made
     #[test]
-    fn a_link_put_in_place_while_the_inventory_opens_is_not_followed() {
+    fn a_fifo_in_place_of_the_inventory_is_refused_and_a_second_hard_link_keeps_its_content() {
         let dir =
-            std::env::temp_dir().join(format!("imedge-inventory-race-{}", std::process::id()));
+            std::env::temp_dir().join(format!("imedge-inventory-kind-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("inventory.jsonl");
+        nix::unistd::mkfifo(&path, Mode::from_bits_truncate(0o600)).unwrap();
+        let why = Inventory::open(&path).err().expect("a FIFO is refused");
+        assert!(why.to_string().contains("is no regular file"), "{why}");
+        fs::remove_file(&path).unwrap();
         let elsewhere = dir.join("elsewhere");
-        fs::write(&elsewhere, "kept\n").unwrap();
-        for at in [Step::CopyRemoved, Step::Renamed] {
-            let mut plant = |step| {
-                if step == at {
-                    let link = match step {
-                        Step::CopyRemoved => path.with_extension("tmp"),
-                        Step::Renamed => path.clone(),
-                    };
-                    let _ = fs::remove_file(&link);
-                    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-                }
-            };
-            if let Ok(mut inventory) = Inventory::open_between(&path, &mut plant) {
-                let _ = inventory.insert(entry(1));
-            }
-            assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "kept\n", "{at:?}");
-            let _ = fs::remove_file(path.with_extension("tmp"));
-            let _ = fs::remove_file(&path);
-        }
+        let line = to_line(&Line::Written(entry(1))).unwrap();
+        fs::write(&elsewhere, &line).unwrap();
+        fs::hard_link(&elsewhere, &path).unwrap();
+        let mut inventory = Inventory::open(&path).unwrap();
+        assert_eq!(inventory.len(), 1);
+        inventory.insert(entry(2)).unwrap();
+        drop(inventory);
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), line);
+        assert_eq!(Inventory::open(&path).unwrap().len(), 2);
         fs::remove_dir_all(&dir).unwrap();
     }
 

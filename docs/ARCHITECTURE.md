@@ -365,7 +365,7 @@ golden path and the test pattern an agent copies from are named here.
   (`sd_listen_fds(3)`) by its name, through the crate `listenfd`, only where `LISTEN_PID` names
   the node, close-on-exec, and before any thread starts, since it removes `LISTEN_PID` and
   `LISTEN_FDS` from the environment
-  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). It clears
+  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). It clears
   `SO_REUSEADDR`, which systemd sets on every socket it binds, on the socket it takes, and fails
   the take where it cannot, so that no later socket binds the trap port beside it
   ([OPS-snmp-client-sockets-without-reuseaddr §4](adr/OPS-snmp-client-sockets-without-reuseaddr.md)).
@@ -415,7 +415,7 @@ golden path and the test pattern an agent copies from are named here.
   async-snmp checks an SNMPv3 message with the keys of its user, which it holds by user name, so
   the receiver of async-snmp is built anew on a duplicate of that socket when the SNMPv3 users of
   the targets change. It never binds again, and a datagram sent meanwhile waits in the socket
-  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md), the second
+  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md), the second
   local change of `vendor/async-snmp`). A lasting failure of that build is logged once a minute.
   Where two credentials share a user name with other keys, the credential of the lowest UUID is
   checked and the others' traps are refused, which the log names by credential UUID. The node is the
@@ -1034,7 +1034,7 @@ golden path and the test pattern an agent copies from are named here.
   it. Port 162 comes from the socket unit `packaging/imedge-traps.socket`, which systemd binds and
   passes to the service by the name `traps`; the installation leaves it disabled, and the operator
   moves the port by a drop-in of the socket unit
-  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). While it
+  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). While it
   listens, a trap starts the service again, so the node stops only with the socket unit first.
   `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
   CAs, the PHP hub's CA among them (`transition-ca`, or the only trusted CA; several CAs without it,
@@ -1065,27 +1065,28 @@ golden path and the test pattern an agent copies from are named here.
   does not load. It renames the pending key into the key's place last, so a rerun finishes a run
   stopped at any point. It opens each directory from `/` with no link followed and reads, writes,
   and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory swapped
-  for a link meanwhile leads no write elsewhere. Run as root, it gives the pending key, before it
-  sends the request, and then the certificates to the service user `imedge`, through each file it
-  opened, so that the renewal replaces them as that user. It gives that user a directory of the key
-  or the certificate too where its check found the directory missing and the one it then opens
-  there is root's and empty, as one it made is; one of root's that holds files stays as it is.
-  Before it writes anything, it refuses a directory on the way
-  that user cannot enter, and such a directory that exists where that user cannot write to it
-  (`ServiceUser::may`, as the migration refuses a store). `renewal.rs` is the composition's
-  `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it makes the new key
-  and writes it as the pending key before its first request, asks with that key until a renewal
-  keeps a certificate of it, also after a restart, keeps a renewed certificate only where the CA of
-  `[hub-link]` issued it for the node's UUID, the new key, and the current roles, valid now within
-  the CA's `CLOCK_SKEW` and outlasting the current one, and writes the certificate and the key in
-  the enrollment's order. `hub_link.rs` first takes up a pending key that holds the certificate's
-  key where the key does not (`finish_pending`), as a renewal stopped between its last two writes
-  leaves it. The command `rpc`, as the PHP node's, calls a method of the running node, or through it
-  of another node, over the local socket, or over one `--socket` names without reading the
-  configuration. The composition root builds the node's `NodeInfo` once and hands it to the compat
-  RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries its access class
-  (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone; `PeerRole`, over a
-  link to every peer of the peer role; or `OwnHubs`, over a link to the peers of `[mesh.peers]`
+  for a link meanwhile leads no write elsewhere. Run as root, it gives the service user `imedge`
+  only what its walk made, through the walk module `no_follow` (SEC-root-gives-what-it-made): the
+  pending key and the certificates, so that the renewal replaces them as that user, and the
+  directory of a file where it made it, of mode 0755, or where it finds any directory of root's
+  there empty, whose mode it keeps; a directory further out stays root's. It refuses a pending key
+  of root's and an existing key of root's, naming the `chown`, and sends a pending key of the
+  service user's again. Before it writes anything, it refuses a
+  directory on the way that user cannot enter, and one it writes to that that user cannot write
+  to, and it checks that again on the descriptor it writes through. `renewal.rs` is the
+  composition's `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it
+  makes the new key and writes it as the pending key before its first request, asks with that key
+  until a renewal keeps a certificate of it, also after a restart, keeps a renewed certificate only
+  where the CA of `[hub-link]` issued it for the node's UUID, the new key, and the current roles,
+  valid now within the CA's `CLOCK_SKEW` and outlasting the current one, and writes the certificate
+  and the key in the enrollment's order. `hub_link.rs` first takes up a pending key that holds the
+  certificate's key where the key does not (`finish_pending`), as a renewal stopped between its last
+  two writes leaves it. The command `rpc`, as the PHP node's, calls a method of the running node, or
+  through it of another node, over the local socket, or over one `--socket` names without reading
+  the configuration. The composition root builds the node's `NodeInfo` once and hands it to the
+  compat RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries its access
+  class (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone; `PeerRole`, over
+  a link to every peer of the peer role; or `OwnHubs`, over a link to the peers of `[mesh.peers]`
   alone. The compat RPC declares the classes of its methods in their tables (`CompatRpc::classes`),
   the PHP-hub adapter those of its own (`link::classes`), and the composition root keeps no list.
   `serve_compat` wraps the compat RPC's handlers of the methods that are not `Local`, over `node`,
@@ -2336,12 +2337,14 @@ user where the migration runs as root, and a store's map names only files of the
 creates the files it writes with `O_CREAT|O_EXCL|O_NOFOLLOW`; the state store opens the file so
 created (`RedbStateStore::open_file`). Each store's rrdcached runs as the service user where the
 migration runs as root (`RunAs` of the RRD adapter, std's `CommandExt::uid` and `gid`), in
-directories the migration made for it and gave to that user first (`ready_store`), so its journal
-and RRD files are the service user's. Once the stores' rrdcached have stopped and the configuration
-is written, `service_user::hand_over` gives what the migration wrote as root to the service user the
-same way, changing the owner of the descriptor it opened, so a link the service user puts in a
-directory of its own leads it nowhere. The inventory below each store, rrdcached's socket, and
-`--output` are still opened by path. Text of the service user's choosing that reaches root's
+directories the migration's walk made for it and gave to that user first (`ready_store`), so
+its journal and RRD files are the service user's. The migration gives the service user only what
+its walk made, through the walk module `no_follow` and the descriptor it opened
+(SEC-root-gives-what-it-made): the key, the certificate, the CA certificate, the state store, a
+dump reader's private directory and its copy (`NodeFiles::private_dir`), and each store's
+inventory, which the RRD adapter writes through the store's descriptor
+(`composition::open_metric_stores_through`, `RrdMetricStores::open_through`). rrdcached's socket
+and `--output` are still opened by path. Text of the service user's choosing that reaches root's
 terminal, such as a refused file name, a Redis reply in an error, or rrdcached's messages, goes
 through `imedge_app::text::printable`, which writes out every control character but a newline
 and a tab. The configuration is the exception: TOML keeps the C1 controls as they are, and

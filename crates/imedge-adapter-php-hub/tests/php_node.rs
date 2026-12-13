@@ -259,7 +259,31 @@ fn the_rows_the_php_node_wrote_to_the_hub_are_read_from_the_dump() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-/// Opens files as [`Following`] does, and has the Redis server run as `user`.
+/// Makes the directory `name` below `base`, of mode 0700, and the empty file `file` in it, both
+/// given to the user `uid` and the group `gid`, as the migration's walk makes them; the test's
+/// own user may give its file only to a group of its own.
+fn made_for(
+    base: &Path,
+    name: &str,
+    file: &str,
+    (uid, gid): (u32, u32),
+) -> std::io::Result<(PathBuf, std::fs::File)> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = base.join(name);
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let copy = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join(file))?;
+    std::os::unix::fs::fchown(&copy, Some(uid), Some(gid))?;
+    std::os::unix::fs::chown(&dir, Some(uid), Some(gid))?;
+    Ok((dir, copy))
+}
+
+/// Opens files as [`Following`] does, and has the Redis server run as `user`, in a directory it
+/// makes for that user (SEC-root-gives-what-it-made §7).
 struct AsUser(u32, u32);
 
 impl php_node::NodeFiles for AsUser {
@@ -276,6 +300,16 @@ impl php_node::NodeFiles for AsUser {
 
     fn dump_reader(&self) -> Option<(u32, u32)> {
         Some((self.0, self.1))
+    }
+
+    fn private_dir(
+        &self,
+        base: &Path,
+        names: &mut dyn Iterator<Item = std::io::Result<String>>,
+        file: &str,
+    ) -> std::io::Result<Option<(PathBuf, std::fs::File)>> {
+        let name = names.next().unwrap()?;
+        made_for(base, &name, file, (self.0, self.1)).map(Some)
     }
 }
 
@@ -475,4 +509,166 @@ fn the_reader_inside_a_terminal() {
     let position =
         php_node::last_stream_position(Path::new(&home), NODE, Path::new(&program), &Following);
     assert!(position.unwrap().is_some());
+}
+
+/// Opens files as [`Following`] does, names a user for the Redis server, and makes no directory
+/// for it.
+struct UserWithoutDirectory;
+
+impl php_node::NodeFiles for UserWithoutDirectory {
+    fn open(&self, path: &Path) -> std::io::Result<Option<std::fs::File>> {
+        Following.open(path)
+    }
+
+    fn list(
+        &self,
+        path: &Path,
+    ) -> std::io::Result<Option<Vec<(std::ffi::OsString, php_node::EntryKind)>>> {
+        Following.list(path)
+    }
+
+    fn dump_reader(&self) -> Option<(u32, u32)> {
+        Some(own_ids())
+    }
+}
+
+/// The test's own user and group.
+fn own_ids() -> (u32, u32) {
+    use std::os::unix::fs::MetadataExt;
+    let me = std::fs::metadata("/proc/self").unwrap();
+    (me.uid(), me.gid())
+}
+
+// SEC-root-gives-what-it-made §7: the dump reader gives nothing. A caller that has the Redis
+// server run as another user must make the private directory and the copy that user's through
+// its walk; one that names a user and returns no directory is refused, before a copy is made.
+// Verifies: SEC-root-gives-what-it-made
+#[test]
+fn a_reader_that_names_a_user_and_makes_no_directory_is_refused() {
+    let Some(program) = redis_server() else {
+        return;
+    };
+    let home = directory("no-directory");
+    let stream = format!("db-stream-{NODE}");
+    dump(
+        &program,
+        &home,
+        &[&["XADD", &stream, "1795290000000-0", "table", "a"]],
+    );
+    let refused =
+        php_node::last_stream_position(&home, NODE, &program, &UserWithoutDirectory).unwrap_err();
+    assert_eq!(
+        refused.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("gives no file away"),
+        "{refused}"
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Opens files as [`Following`] does, and returns a directory it made below `base`, whatever
+/// the reader names as its base, keeping a handle of the file of the copy.
+struct OwnDirectory {
+    base: PathBuf,
+    copy: std::sync::Mutex<Option<std::fs::File>>,
+}
+
+impl php_node::NodeFiles for OwnDirectory {
+    fn open(&self, path: &Path) -> std::io::Result<Option<std::fs::File>> {
+        Following.open(path)
+    }
+
+    fn list(
+        &self,
+        path: &Path,
+    ) -> std::io::Result<Option<Vec<(std::ffi::OsString, php_node::EntryKind)>>> {
+        Following.list(path)
+    }
+
+    fn private_dir(
+        &self,
+        _base: &Path,
+        names: &mut dyn Iterator<Item = std::io::Result<String>>,
+        file: &str,
+    ) -> std::io::Result<Option<(PathBuf, std::fs::File)>> {
+        let name = names.next().unwrap()?;
+        let (dir, copy) = made_for(&self.base, &name, file, own_ids())?;
+        *self.copy.lock().unwrap() = Some(copy.try_clone()?);
+        Ok(Some((dir, copy)))
+    }
+}
+
+// SEC-root-gives-what-it-made §7: where its caller returns a private directory, the dump reader
+// writes its copy into the caller's file and makes no directory of its own. The reader runs in a
+// process of its own (the inner test below) whose temporary directory does not exist, where it
+// could make none.
+// Verifies: SEC-root-gives-what-it-made
+#[test]
+fn a_reader_given_a_directory_copies_into_its_file_and_makes_none() {
+    let Some(program) = redis_server() else {
+        return;
+    };
+    let home = directory("given-directory");
+    let stream = format!("db-stream-{NODE}");
+    dump(
+        &program,
+        &home,
+        &[&["XADD", &stream, "1795290000000-0", "table", "a"]],
+    );
+    let me = std::env::current_exe().unwrap();
+    let status = Command::new(me)
+        .args([
+            "--exact",
+            "the_reader_given_a_directory",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("IMEDGE_GIVEN_HOME", &home)
+        .env("IMEDGE_GIVEN_PROGRAM", &program)
+        .env("TMPDIR", home.join("no-temporary-directory"))
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "the reader failed with the given directory"
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("copied")).unwrap(),
+        std::fs::metadata(home.join("redis/dump.rdb"))
+            .unwrap()
+            .len()
+            .to_string(),
+        "the copy went into the caller's file"
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// The reader of the test above; without its variables, it does nothing.
+#[test]
+fn the_reader_given_a_directory() {
+    use std::io::{Read, Seek};
+    let (Some(home), Some(program)) = (
+        std::env::var_os("IMEDGE_GIVEN_HOME"),
+        std::env::var_os("IMEDGE_GIVEN_PROGRAM"),
+    ) else {
+        return;
+    };
+    let home = PathBuf::from(home);
+    assert!(!std::env::temp_dir().exists());
+    let files = OwnDirectory {
+        base: home.clone(),
+        copy: std::sync::Mutex::new(None),
+    };
+    let position = php_node::last_stream_position(&home, NODE, Path::new(&program), &files);
+    assert!(position.unwrap().is_some());
+    let mut copy = files.copy.lock().unwrap().take().unwrap();
+    copy.rewind().unwrap();
+    let mut copied = Vec::new();
+    copy.read_to_end(&mut copied).unwrap();
+    assert_eq!(copied, std::fs::read(home.join("redis/dump.rdb")).unwrap());
+    std::fs::write(home.join("copied"), copied.len().to_string()).unwrap();
 }

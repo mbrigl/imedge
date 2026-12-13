@@ -191,9 +191,12 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   operators' networks, per tenant; the availability of monitored devices, operational technology
   among them.
 - **Actors and trust boundaries:** a holder of a valid node certificate (boundary: the mesh); a
-  local user on a node (boundary: the local socket and its file permissions); a REST client of
-  another tenant (boundary: the management interface); an attacker on the network between nodes
-  (boundary: mTLS).
+  local user on a node (boundaries: the local socket and its file permissions, and the UDP ports
+  of the node, which no other socket shares); a compromised edge node running as its user
+  `imedge` (boundary: what a command run as root gives that user, and, on a host that also runs
+  the hub, the hub's sockets and files, which belong to the hub's user `imedge-hub`); a REST
+  client of another tenant (boundary: the management interface); an attacker on the network
+  between nodes (boundary: mTLS).
 - The system shall never execute code that a remote procedure call names or delivers.
 - The system shall never send a write operation to a monitored device.
 - The system shall never accept a peer without a certificate of a trusted CA.

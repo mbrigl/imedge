@@ -568,7 +568,7 @@ fn a_trap_from_an_address_that_is_no_target_is_dropped_and_counted() {
 // v3 trap sent to the address the receiver started on are kept for their target, and the inform is
 // acknowledged: the receiver takes the new users on the socket it holds, binding no other, and its
 // engine restarts with the next boots.
-// Verifies: G-10, OPS-trap-port-by-socket-activation
+// Verifies: G-10, OPS-trap-socket-passed-by-systemd
 #[test]
 fn snmpv3_traps_reach_the_same_address_once_the_targets_name_their_user() {
     let Some(rig) = Rig::start_with("users-later", false, "127.0.0.1:0") else {

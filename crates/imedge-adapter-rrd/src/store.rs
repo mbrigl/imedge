@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -213,9 +214,35 @@ impl RrdStore {
         run_as: Option<RunAs>,
         rrdtool: Rrdtool,
     ) -> io::Result<Self> {
-        let layout = Layout::of_store(&info.path);
         fs::create_dir_all(&info.path)?;
         let inventory = Inventory::open(&info.path.join(INVENTORY_FILE))?;
+        RrdStore::with_inventory(info, inventory, rrdcached, run_as, rrdtool)
+    }
+
+    /// Opens the store as [`RrdStore::open`] does, but through `dir`, the store's directory as a
+    /// walk opened it: it makes no directory, and opens and writes its inventory through `dir`
+    /// alone, so that a link swapped in place of the store's path leads it nowhere
+    /// (SEC-root-gives-what-it-made §7). The migration, run as root, opens a store so.
+    pub fn open_through(
+        info: MetricStoreInfo,
+        dir: &OwnedFd,
+        rrdcached: Option<&Path>,
+        run_as: Option<RunAs>,
+        rrdtool: Rrdtool,
+    ) -> io::Result<Self> {
+        let inventory = Inventory::open_in(dir, &info.path.join(INVENTORY_FILE))?;
+        RrdStore::with_inventory(info, inventory, rrdcached, run_as, rrdtool)
+    }
+
+    /// The store of `info` with its `inventory`, its rrdcached started as [`RrdStore::open`] says.
+    fn with_inventory(
+        info: MetricStoreInfo,
+        inventory: Inventory,
+        rrdcached: Option<&Path>,
+        run_as: Option<RunAs>,
+        rrdtool: Rrdtool,
+    ) -> io::Result<Self> {
+        let layout = Layout::of_store(&info.path);
         let daemon = rrdcached
             .map(|program| Daemon::start(program, &layout, run_as))
             .transpose()?;

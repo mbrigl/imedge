@@ -1,7 +1,7 @@
 //! The sockets systemd passes a service by socket activation, by the protocol of
 //! `sd_listen_fds(3)`: `LISTEN_PID` names the process, `LISTEN_FDS` counts the sockets from file
 //! descriptor 3 on, and `LISTEN_FDNAMES` names them, `:` between two names
-//! (OPS-trap-port-by-socket-activation). `listenfd` takes a socket without unsafe code in this
+//! (OPS-trap-socket-passed-by-systemd). `listenfd` takes a socket without unsafe code in this
 //! project, marks it close-on-exec, and removes `LISTEN_PID` and `LISTEN_FDS` from the
 //! environment, so that no child of the node, such as rrdcached or rrdtool, takes them for its
 //! own. Every other socket passed to the node is closed, so that no child inherits it either.
@@ -122,7 +122,7 @@ fn chosen(count: usize, names: Option<&str>, name: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
-    // Verifies: OPS-trap-port-by-socket-activation
+    // Verifies: OPS-trap-socket-passed-by-systemd
     #[test]
     fn the_socket_of_its_name_is_taken_only_when_systemd_passed_it_to_this_process() {
         assert!(ours(Some("42"), 42));

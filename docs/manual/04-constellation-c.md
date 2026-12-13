@@ -357,7 +357,7 @@ interface above is what the hub serves, tested by `crates/imedge-hub/tests/calls
 ## Traps
 
 An edge node listens for SNMP traps and informs of its targets where its configuration holds
-`[traps]` ([OPS-trap-port-by-socket-activation](../adr/OPS-trap-port-by-socket-activation.md)).
+`[traps]` ([OPS-trap-socket-passed-by-systemd](../adr/OPS-trap-socket-passed-by-systemd.md)).
 Port 162 comes from the socket unit `imedge-traps.socket`, which systemd binds and passes to the
 node, so the service needs no capability:
 

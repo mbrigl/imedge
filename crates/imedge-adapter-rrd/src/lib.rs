@@ -17,6 +17,7 @@ mod rrdtool;
 mod store;
 
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -74,12 +75,44 @@ impl RrdMetricStores {
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
             })
             .collect::<io::Result<Vec<_>>>()?;
+        Ok(RrdMetricStores::of(opened, measurements))
+    }
+
+    /// Opens each store as [`RrdMetricStores::open`] does, but through the descriptor of its
+    /// directory that a walk opened ([`RrdStore::open_through`]): each store and its inventory
+    /// are opened and written through that descriptor, never by the store's path
+    /// (SEC-root-gives-what-it-made §7).
+    pub fn open_through(
+        stores: Vec<(MetricStoreInfo, OwnedFd)>,
+        measurements: Option<Uuid>,
+        settings: &Settings,
+    ) -> io::Result<Self> {
+        let opened = stores
+            .into_iter()
+            .map(|(info, dir)| {
+                let path = info.path.clone();
+                RrdStore::open_through(
+                    info,
+                    &dir,
+                    settings.rrdcached.as_deref(),
+                    settings.rrdcached_as,
+                    settings.rrdtool.clone(),
+                )
+                .map(Arc::new)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        Ok(RrdMetricStores::of(opened, measurements))
+    }
+
+    /// The stores `opened`, the measurements of the node going to the one `measurements` names.
+    fn of(opened: Vec<Arc<RrdStore>>, measurements: Option<Uuid>) -> Self {
         let measurements =
             measurements.and_then(|uuid| opened.iter().position(|s| s.info().uuid == uuid));
-        Ok(RrdMetricStores {
+        RrdMetricStores {
             stores: opened,
             measurements,
-        })
+        }
     }
 
     /// Whether a store takes the measurements of the node.

@@ -59,10 +59,10 @@ fn the_service_holds_no_capability_and_is_hardened() {
     assert_eq!(unit_value(&unit, "PrivateTmp"), Some("yes"));
 }
 
-// OPS-trap-port-by-socket-activation: the port of traps comes from the socket unit, which systemd
+// OPS-trap-socket-passed-by-systemd: the port of traps comes from the socket unit, which systemd
 // binds and passes to the service by the name the node takes; the service itself still holds no
 // capability, CAP_NET_BIND_SERVICE neither, which rrdcached and rrdtool would inherit.
-// Verifies: OPS-trap-port-by-socket-activation
+// Verifies: OPS-trap-socket-passed-by-systemd
 #[test]
 fn the_trap_port_comes_from_a_socket_unit_and_the_service_binds_no_privileged_port() {
     let socket = packaging("imedge-traps.socket");
@@ -354,7 +354,7 @@ fn default_rollback_with(
 // disables and stops the socket unit before the service, moves it aside with the Rust node's
 // files, and has systemd forget it before the PHP node starts; without the unit, it stops the
 // service alone.
-// Verifies: OPS-edges-switch-one-by-one, OPS-trap-port-by-socket-activation
+// Verifies: OPS-edges-switch-one-by-one, OPS-trap-socket-passed-by-systemd
 #[test]
 fn the_rollback_stops_the_socket_unit_of_traps_before_the_node_and_moves_it_aside() {
     for installed in [true, false] {

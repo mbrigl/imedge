@@ -15,7 +15,7 @@
 //! bound itself. For SNMPv3, async-snmp checks a message with the keys of its user, which it holds
 //! by user name. Whenever the users of the targets change, the notification receiver of
 //! async-snmp is therefore built anew on a duplicate of that socket, never on a new bind
-//! (the local patch of `vendor/async-snmp`, OPS-trap-port-by-socket-activation). The datagrams that
+//! (the local patch of `vendor/async-snmp`, OPS-trap-socket-passed-by-systemd). The datagrams that
 //! arrive while it is built wait in the socket's buffer. The node is authoritative for an SNMPv3
 //! inform: its engine ID and boots live in `<state dir>/snmp-trap-engine`, and the boots grow with
 //! every start and every new build after a receiver was built, so that the engine's time never

@@ -7,13 +7,15 @@
 //! no access to it, as the commands, the enrollment, the renewal, and the migration write it
 //! ([`node_credentials`]).
 //!
-//! Run as root, the commands with `--hub-link` do as the enrollment does, through its walk and its
-//! hand-over (`crate::enrollment`): each opens the directory of the file it writes from `/`, none
-//! through a link, refuses before it writes where the service user cannot enter a directory on
-//! the way or write to that directory, naming it, makes it where it is missing and gives it to the
-//! service user where the one it opened is root's and empty, and writes the file through it as
-//! the service user's, which runs the node and renews the files (API-node-renews-over-hub-link).
-//! Run as another user, they write as that user, through the path.
+//! Run as root, the commands with `--hub-link` do as the enrollment does, through the walk of
+//! `crate::no_follow` (SEC-root-gives-what-it-made): each opens the directory of the file it
+//! writes from `/`, none through a link, refuses before it writes where the service user cannot
+//! enter a directory on the way or write to that directory, naming it, makes it where it is
+//! missing and gives it to the service user where the one it opened is root's and empty, and
+//! writes the file through it as the service user's, which runs the node and renews the files
+//! (API-node-renews-over-hub-link). A key that exists stays its owner's: the service user's is
+//! read, and one of root's or of a third user is refused. Run as another user, they write as that
+//! user, through the path.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -24,7 +26,8 @@ use imedge_adapter_pki::names::read_names;
 use imedge_adapter_pki::{NodeCredentials, certificate_request, certificates, new_key};
 
 use crate::config::{Config, HubLinkSection};
-use crate::enrollment::{Kept, key_serves, open_given};
+use crate::enrollment::key_serves;
+use crate::no_follow::{Kept, Walker, check, open_given};
 use crate::service_user::ServiceUser;
 
 fn section(config: &Config) -> Result<&HubLinkSection, String> {
@@ -37,17 +40,22 @@ fn section(config: &Config) -> Result<&HubLinkSection, String> {
 
 /// The certificate signing request of the node for the hub link, which the hub's CA signs
 /// (`imedge-hub ca sign`). It makes the key of `[hub-link]` first where its file does not exist.
-/// With the service user `owner`, as root runs it, the key and the directory it made for it are
-/// that user's, and a key that exists is given to it.
+/// With the service user `owner`, as root, of the uid `root`, runs it, the key and the directory
+/// it made for it are that user's, and a key that exists must be that user's.
 ///
 /// # Errors
 /// When the section is missing, or the key cannot be made, written, or read; with `owner`, also
 /// where the service user cannot enter a directory on the way or write to the key's directory,
-/// before anything is written, and where the key is of a user that is neither root nor `owner`.
-pub fn hub_link_csr(config: &Config, owner: Option<ServiceUser>) -> Result<String, String> {
+/// before anything is written, and where the key is root's or of a user that is neither root nor
+/// `owner`.
+pub fn hub_link_csr(
+    config: &Config,
+    root: u32,
+    owner: Option<ServiceUser>,
+) -> Result<String, String> {
     let section = section(config)?;
-    if let Some(owner) = owner {
-        let at = open_given(&section.key, owner, Kept::Renewed)?;
+    if owner.is_some() {
+        let at = given(&section.key, root, owner, Kept::Renewed)?;
         let serves = |key: &str| {
             key_serves(key).map_err(|e| {
                 format!(
@@ -56,11 +64,11 @@ pub fn hub_link_csr(config: &Config, owner: Option<ServiceUser>) -> Result<Strin
                 )
             })
         };
-        let key = match at.read_key_given(Some(owner), &serves)? {
+        let key = match at.read_key(&serves)? {
             Some(key) => key,
             None => {
                 let key = new_key().map_err(|e| e.to_string())?;
-                at.write_new(key.as_bytes(), 0o600, Some(owner))?;
+                at.write_new(key.as_bytes(), 0o600)?;
                 key
             }
         };
@@ -75,6 +83,19 @@ pub fn hub_link_csr(config: &Config, owner: Option<ServiceUser>) -> Result<Strin
     certificate_request(&key, config.node.uuid).map_err(|e| e.to_string())
 }
 
+/// The file `file` of the hub link, its directory opened by the walk in two passes for the
+/// service user `owner`, as root, of the uid `root`, runs the command.
+fn given(
+    file: &Path,
+    root: u32,
+    owner: Option<ServiceUser>,
+    kept: Kept,
+) -> Result<crate::no_follow::At, String> {
+    let walker = Walker::giving(root, owner);
+    check(&[file], walker, kept)?;
+    open_given(file, walker, kept)
+}
+
 /// Stores the node's certificate of the hub's CA as the certificate of `[hub-link]`, once it
 /// names this node as its URI; the node's certificate of the PHP hub's CA stays beside it.
 ///
@@ -82,11 +103,12 @@ pub fn hub_link_csr(config: &Config, owner: Option<ServiceUser>) -> Result<Strin
 /// When the section is missing, the document holds no certificate, the certificate does not
 /// carry this node's UUID as its URI, or it cannot be written; with the service user `owner`, as
 /// root runs it, also where that user cannot enter a directory on the way or write to the
-/// certificate's directory, before anything is written. With `owner`, the certificate and the
-/// directory made for it are that user's.
+/// certificate's directory, before anything is written. With `owner`, as root, of the uid `root`,
+/// runs it, the certificate and the directory made for it are that user's.
 pub fn store_hub_link_certificate(
     config: &Config,
     pem: &str,
+    root: u32,
     owner: Option<ServiceUser>,
 ) -> Result<(), String> {
     let section = section(config)?;
@@ -100,11 +122,9 @@ pub fn store_hub_link_certificate(
         ));
     }
     match owner {
-        Some(owner) => open_given(&section.certificate, owner, Kept::Renewed)?.replace(
-            pem.as_bytes(),
-            0o644,
-            Some(owner),
-        ),
+        Some(_) => {
+            given(&section.certificate, root, owner, Kept::Renewed)?.replace(pem.as_bytes(), 0o644)
+        }
         None => replace(&section.certificate, pem.as_bytes(), 0o644),
     }
 }
@@ -116,10 +136,12 @@ pub fn store_hub_link_certificate(
 /// When the section is missing, the document holds no certificate or more than one, or the file
 /// cannot be written; with the service user `owner`, as root runs it, also where that user cannot
 /// enter a directory on the way or write to the CA's directory, before anything is written.
-/// With `owner`, the CA certificate and the directory made for it are that user's.
+/// With `owner`, as root, of the uid `root`, runs it, the CA certificate and the directory made
+/// for it are that user's.
 pub fn trust_hub_ca(
     config: &Config,
     pem: &str,
+    root: u32,
     owner: Option<ServiceUser>,
 ) -> Result<String, String> {
     let section = section(config)?;
@@ -129,11 +151,9 @@ pub fn trust_hub_ca(
     };
     let content = format!("{}\n", pem.trim());
     match owner {
-        Some(owner) => open_given(&section.ca, owner, Kept::HubCa)?.replace(
-            content.as_bytes(),
-            0o644,
-            Some(owner),
-        )?,
+        Some(_) => {
+            given(&section.ca, root, owner, Kept::HubCa)?.replace(content.as_bytes(), 0o644)?
+        }
         None => replace(&section.ca, content.as_bytes(), 0o644)?,
     }
     Ok(fingerprint(ca))

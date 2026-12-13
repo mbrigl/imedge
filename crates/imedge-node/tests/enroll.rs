@@ -586,6 +586,12 @@ async fn a_run_that_does_not_end_leaves_its_key_for_the_next_run() {
     std::fs::remove_dir_all(&dir3).unwrap();
 }
 
+/// The uid that stands for root's: the test's own, which owns what the test makes as root owns
+/// what the command makes.
+fn root() -> u32 {
+    nix::unistd::geteuid().as_raw()
+}
+
 /// A group of this process besides its own, which a file of its user may be given to without
 /// root; it stands for the service user's group. `None`, and a notice, where it has none.
 fn other_group() -> Option<u32> {
@@ -605,12 +611,13 @@ fn other_group() -> Option<u32> {
 }
 
 /// Enrolls the node of `config` at `address` with the files in `pki` by the library, as the
-/// command run as root does with the service user `owner`.
+/// command run as root does with the service user `owner`, the uid `root` standing for root's.
 async fn enroll_for(
     config: &Path,
     address: &str,
     pki: &Path,
     token: &str,
+    root: u32,
     owner: ServiceUser,
 ) -> Result<imedge_node::enrollment::Enrolled, String> {
     let (config, address, pki, token) = (
@@ -623,6 +630,7 @@ async fn enroll_for(
         let destination = Destination {
             address: Some(&address),
             pki: Some(&pki),
+            root,
             owner: Some(owner),
         };
         imedge_node::enrollment::enroll(&config, &token, &destination)
@@ -636,10 +644,14 @@ async fn enroll_for(
 // that user: the directory of the key where it made it, the pending key, and with it the key,
 // the certificate, and the CA certificate. A directory it made further out stays as it was
 // made. A user that is not root may give a file of its own to a group it holds alone, so a
-// group of the test's user stands for the service user's here.
+// group of the test's user stands for the service user's here. SEC-root-gives-what-it-made §5:
+// a pending key an earlier run left as root's is refused, naming the chown, before the token is
+// sent; one of the service user's is sent again, and stays its owner's.
 // Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
+// Verifies: SEC-root-gives-what-it-made
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_gives_its_files_to_the_service_user() {
+    use std::os::unix::fs::PermissionsExt as _;
     let Some(group) = other_group() else {
         return;
     };
@@ -651,7 +663,7 @@ async fn an_enrollment_as_root_gives_its_files_to_the_service_user() {
         uid: nix::unistd::geteuid().as_raw(),
         gid: group,
     };
-    let enrolled = enroll_for(&config, &address, &pki, &token(&ca), owner).await;
+    let enrolled = enroll_for(&config, &address, &pki, &token(&ca), root(), owner).await;
     assert!(enrolled.is_ok(), "{enrolled:?}");
     assert_eq!(received.lock().unwrap().len(), 1);
     let own = nix::unistd::getegid().as_raw();
@@ -668,15 +680,55 @@ async fn an_enrollment_as_root_gives_its_files_to_the_service_user() {
         assert_eq!(gid(&kept), own, "{}", kept.display());
     }
 
-    // A pending key an earlier run left, as one of root's before this change, is given too.
+    // A pending key an earlier run left as root's, before this change, is refused before the
+    // token is sent. The test's user stands for root, and another uid of the test's group for the
+    // service user, which may write to the key's directory, so that the refusal is the key's.
     let (dir2, config2) = edge("owner-pending", false);
     let pki2 = dir2.join("hub");
     std::fs::create_dir_all(&pki2).unwrap();
+    std::fs::set_permissions(&pki2, std::fs::Permissions::from_mode(0o770)).unwrap();
     let pending = pki2.join("hub-node.key.pending");
-    std::fs::write(&pending, imedge_adapter_pki::new_key().unwrap()).unwrap();
-    let enrolled = enroll_for(&config2, &address, &pki2, &token(&ca), owner).await;
+    let key = imedge_adapter_pki::new_key().unwrap();
+    std::fs::write(&pending, &key).unwrap();
+    let service = ServiceUser {
+        uid: owner.uid + 1,
+        gid: own,
+    };
+    let why = enroll_for(&config2, &address, &pki2, &token(&ca), root(), service)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{pending} is root's; a command run as root gives the service user no file it did \
+             not make: give it to that user, as `chown {uid}:{own} {pending}`",
+            pending = pending.display(),
+            uid = service.uid,
+        )
+    );
+    assert_eq!(
+        received.lock().unwrap().len(),
+        1,
+        "no request reached the hub"
+    );
+    assert_eq!(
+        (std::fs::read_to_string(&pending).unwrap(), gid(&pending)),
+        (key, own)
+    );
+
+    // A pending key of the service user's is sent again. Another uid stands for root.
+    let enrolled = enroll_for(&config2, &address, &pki2, &token(&ca), root() + 1, owner).await;
     assert!(enrolled.as_ref().is_ok_and(|e| e.repeated), "{enrolled:?}");
-    assert_eq!(gid(&pki2.join("hub-node.key")), group);
+    assert_eq!(
+        gid(&pki2.join("hub-node.key")),
+        own,
+        "the key stays its owner's"
+    );
+    assert_eq!(
+        gid(&pki2.join("hub-node.pem")),
+        group,
+        "the certificate is given"
+    );
     assert_eq!(gid(&pki2), own, "a directory that was there stays as it is");
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&dir2).unwrap();
@@ -698,12 +750,14 @@ async fn a_service_user_the_files_cannot_be_given_to_stops_the_enrollment_before
     let (address, received) = hub(ca.clone(), Fake::HONEST).await;
     let pki = dir.join("hub");
     std::fs::create_dir(&pki).unwrap();
+    // A file of its own, so that the walk does not give the directory, an empty one of root's.
+    std::fs::write(pki.join("kept"), "").unwrap();
     std::fs::set_permissions(&pki, std::fs::Permissions::from_mode(0o770)).unwrap();
     let owner = ServiceUser {
         uid: nix::unistd::geteuid().as_raw() + 1,
         gid: nix::unistd::getegid().as_raw(),
     };
-    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+    let why = enroll_for(&config, &address, &pki, &token(&ca), root(), owner)
         .await
         .unwrap_err();
     assert!(
@@ -719,9 +773,9 @@ async fn a_service_user_the_files_cannot_be_given_to_stops_the_enrollment_before
 }
 
 // Review round 2 of the fix of decision 43: run as root, the enrollment refuses a pending key of
-// a third user, neither root nor the service user, before it gives it away or sends it. The test
-// runs as such a third user to the service user it names.
-// Verifies: SEC-tokens-name-node-until-switch
+// a third user, neither root nor the service user, before it sends it. The test runs as such a
+// third user to the service user and the root it names.
+// Verifies: SEC-tokens-name-node-until-switch, SEC-root-gives-what-it-made
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -742,7 +796,7 @@ async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
         uid: own + 1,
         gid: nix::unistd::getegid().as_raw(),
     };
-    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+    let why = enroll_for(&config, &address, &pki, &token(&ca), own + 2, owner)
         .await
         .unwrap_err();
     assert_eq!(
@@ -783,6 +837,7 @@ fn hub_link(config: &Path, address: &str, dir: &Path, certificates: &str, keys: 
 // user cannot write to, as the migration refuses a store, naming the chown; the renewal would
 // fail there later and quietly. Here the directory is the test user's, of mode 0550.
 // Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
+// Verifies: SEC-root-gives-what-it-made
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write_to() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -804,7 +859,7 @@ async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write
     let (dir, config) = edge("closed-pki", false);
     let pki = dir.join("hub");
     closed(&pki);
-    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+    let why = enroll_for(&config, &address, &pki, &token(&ca), root(), owner)
         .await
         .unwrap_err();
     assert_eq!(
@@ -825,7 +880,7 @@ async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write
     let (dir2, config2) = edge("closed-certificates", false);
     hub_link(&config2, &address, &dir2, "certificates", "keys");
     closed(&dir2.join("certificates"));
-    let why = enroll_for(&config2, &address, &dir2, &token(&ca), owner)
+    let why = enroll_for(&config2, &address, &dir2, &token(&ca), root(), owner)
         .await
         .unwrap_err();
     assert!(
@@ -838,17 +893,46 @@ async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write
     assert!(!dir2.join("keys").exists(), "nothing was written");
     opened(&dir2.join("certificates"));
 
+    // The directory of the CA certificate apart from those of the key and the certificate: its
+    // refusal names what the service user keeps there (review round 1 of ticket 04 of the
+    // revision of 2026-12-12, finding 7).
+    let (dir3, config3) = edge("closed-ca", false);
+    hub_link(&config3, &address, &dir3, "certificates", "keys");
+    std::fs::create_dir_all(dir3.join("certificates")).unwrap();
+    std::fs::create_dir_all(dir3.join("keys")).unwrap();
+    closed(&dir3);
+    let why = enroll_for(&config3, &address, &dir3, &token(&ca), root(), owner).await;
+    opened(&dir3);
+    let why = why.unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{dir} is owned by {uid}:{gid} with mode 550, which the service user ({uid}:{gid}) \
+             cannot write to; the CA certificate of the hub link is kept there as that user's, \
+             as `imedge enroll` keeps it: give it the directory, as `chown {uid}:{gid} {dir}`, \
+             or name another as [hub-link] ca",
+            dir = dir3.display(),
+            uid = owner.uid,
+            gid = owner.gid
+        )
+    );
+    assert!(
+        !dir3.join("keys/hub-node.key.pending").exists(),
+        "nothing was written"
+    );
+
     assert!(
         received.lock().unwrap().is_empty(),
         "no request reached the hub"
     );
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&dir2).unwrap();
+    std::fs::remove_dir_all(&dir3).unwrap();
 }
 
 // Finding 5 of that review, the other half: a directory of the certificate apart from that of
 // the key, which the run makes, goes to the service user with the directory of the key.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_gives_each_directory_it_made_for_the_renewal() {
     let Some(group) = other_group() else {
@@ -862,7 +946,7 @@ async fn an_enrollment_as_root_gives_each_directory_it_made_for_the_renewal() {
         uid: nix::unistd::geteuid().as_raw(),
         gid: group,
     };
-    let enrolled = enroll_for(&config, &address, &dir, &token(&ca), owner).await;
+    let enrolled = enroll_for(&config, &address, &dir, &token(&ca), root(), owner).await;
     assert!(enrolled.is_ok(), "{enrolled:?}");
     let gid = |path: &Path| std::fs::metadata(path).unwrap().gid();
     for given in [
@@ -883,6 +967,7 @@ async fn an_enrollment_as_root_gives_each_directory_it_made_for_the_renewal() {
 // leads no write elsewhere: the files land in the directory the run opened, wherever it was
 // moved, and nothing in the link's target.
 // Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
+// Verifies: SEC-root-gives-what-it-made
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_directory_swapped_for_a_link_during_the_enrollment_leads_no_write_elsewhere() {
     let (dir, config) = edge("swapped", false);
@@ -902,7 +987,7 @@ async fn a_directory_swapped_for_a_link_during_the_enrollment_leads_no_write_els
         uid: nix::unistd::geteuid().as_raw(),
         gid: nix::unistd::getegid().as_raw(),
     };
-    let enrolled = enroll_for(&config, &address, &pki, &token(&ca), owner).await;
+    let enrolled = enroll_for(&config, &address, &pki, &token(&ca), root(), owner).await;
     assert!(enrolled.is_ok(), "{enrolled:?}");
     assert_eq!(received.lock().unwrap().len(), 1);
     assert_eq!(
@@ -921,7 +1006,7 @@ async fn a_directory_swapped_for_a_link_during_the_enrollment_leads_no_write_els
 // directory on the way to the files of the hub link that the service user cannot enter, as the
 // migration refuses one on the way to a store: the node could not reach its key. Here the way
 // is the test user's directory of mode 0700, and the service user another user of its group.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_way_the_service_user_cannot_enter() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -942,7 +1027,7 @@ async fn an_enrollment_as_root_refuses_a_way_the_service_user_cannot_enter() {
         uid: nix::unistd::geteuid().as_raw() + 1,
         gid: nix::unistd::getegid().as_raw(),
     };
-    let why = enroll_for(&config, &address, &pki, &token(&ca), owner)
+    let why = enroll_for(&config, &address, &pki, &token(&ca), root(), owner)
         .await
         .unwrap_err();
     assert_eq!(

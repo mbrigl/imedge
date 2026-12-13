@@ -404,12 +404,12 @@ env = dict(os.environ, LISTEN_FDS='1', LISTEN_FDNAMES='traps', LISTEN_PID=str(os
 os.execve(sys.argv[2], sys.argv[2:], env)
 ";
 
-// OPS-trap-port-by-socket-activation: under systemd, imedge-traps.socket binds the trap port and
+// OPS-trap-socket-passed-by-systemd: under systemd, imedge-traps.socket binds the trap port and
 // passes it to the node, which receives on it and binds no address of its own: the address of
 // `listen` is held by the test, so a bind of it would fail the start. The node keeps a trap and
 // acknowledges an inform sent to the passed socket. That its children inherit neither the socket
 // nor LISTEN_FDS and LISTEN_PID is `tests/activation.rs` of the systemd adapter.
-// Verifies: G-10, OPS-trap-port-by-socket-activation
+// Verifies: G-10, OPS-trap-socket-passed-by-systemd
 #[tokio::test]
 async fn a_node_receives_traps_on_the_socket_systemd_passes_and_binds_none_itself() {
     if !available() {

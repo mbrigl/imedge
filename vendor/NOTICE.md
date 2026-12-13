@@ -19,7 +19,7 @@ differ from the release, each marked by comments that begin `Local patch of imed
     `des_family_accepts_a_whole_padding_block` tests every padding from 1 to 8 octets;
 - `NotificationReceiverBuilder::socket` in `src/notification/mod.rs` hands `build` a UDP socket
   the caller bound, which it takes instead of binding one
-  ([OPS-trap-port-by-socket-activation](../docs/adr/OPS-trap-port-by-socket-activation.md)), so
+  ([OPS-trap-socket-passed-by-systemd](../docs/adr/OPS-trap-socket-passed-by-systemd.md)), so
   that the receiver of traps keeps one socket, the one systemd passes the node among them;
   - `snmpv3_traps_reach_the_same_address_once_the_targets_name_their_user` in
     `crates/imedge-adapter-snmp/tests/traps.rs` tests it; the copy has no unit test of its own
