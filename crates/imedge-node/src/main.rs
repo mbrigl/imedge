@@ -574,6 +574,10 @@ fn import_node(
     euid: u32,
     egid: u32,
 ) -> Result<(), String> {
+    // The walker the import makes of this result, `Walker::giving`, has root itself stand for the
+    // service user, with `gives: true` where the run is root's. It serves the import's reads
+    // alone, which refuse a directory every user may write to. No give may ever reach it: it would
+    // hand root's files to root, not to the service user.
     let Ok(as_root) = given_as(euid, || {
         Ok::<_, std::convert::Infallible>(ServiceUser {
             uid: euid,
