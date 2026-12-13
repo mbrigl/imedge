@@ -39,6 +39,11 @@
 //!   nor the PHP-hub adapter, and each adapter is wired by its role's composition crate alone;
 //!   their sources and schema name no table, method, routing message, or peer type of the PHP
 //!   hub, and no position in the form of a Redis stream ID (API-hub-link-drops-deleted-nodes §11).
+//! - No code of the `src/` of the edge's program but `main.rs` reads the effective uid, and none
+//!   but the walk's module `no_follow.rs` gives a file to another user or changes its mode, but
+//!   three calls named that keep a file's own owner or mode (SEC-root-gives-what-it-made §2, §3).
+//!   The search reads the code outside the tests as the search for a process does, and finds the
+//!   calls by their names as whole words; a call reached by another name escapes it.
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -1445,8 +1450,25 @@ fn starts_a_process(code: &str) -> bool {
 /// directory of a `lib.rs`, `main.rs`, or `mod.rs`, or in that of the declaring file's stem, is
 /// a test.
 fn process_violations(files: &[(String, String)]) -> Vec<String> {
-    let mut tests = BTreeSet::new();
     let mut found = Vec::new();
+    for (path, code) in production_files(files) {
+        if starts_a_process(&code) {
+            found.push(format!(
+                "{path} starts a process outside its tests, which only an adapter may \
+                 (ARC-composition-roots-only-wire §9)"
+            ));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Each source file of `files`, path and text, that is no test, with its code outside its tests,
+/// as [`production_code`] gives it. A file that a `#[cfg(test)]` declaration of `mod <name>;`
+/// names, in the directory of a `lib.rs`, `main.rs`, or `mod.rs`, or in that of the declaring
+/// file's stem, is a test.
+fn production_files(files: &[(String, String)]) -> Vec<(&String, String)> {
+    let mut tests = BTreeSet::new();
     let read: Vec<(&String, String)> = files
         .iter()
         .map(|(path, text)| {
@@ -1466,16 +1488,9 @@ fn process_violations(files: &[(String, String)]) -> Vec<String> {
             (path, code)
         })
         .collect();
-    for (path, code) in read {
-        if !tests.contains(path) && starts_a_process(&code) {
-            found.push(format!(
-                "{path} starts a process outside its tests, which only an adapter may \
-                 (ARC-composition-roots-only-wire §9)"
-            ));
-        }
-    }
-    found.sort();
-    found
+    read.into_iter()
+        .filter(|(path, _)| !tests.contains(*path))
+        .collect()
 }
 
 /// The source files under `src/` of each composition crate, path and text.
@@ -1569,6 +1584,203 @@ fn a_composition_crate_that_starts_a_process_is_found() {
              (ARC-composition-roots-only-wire §9)",
             "src/tokio.rs starts a process outside its tests, which only an adapter may \
              (ARC-composition-roots-only-wire §9)",
+        ]
+    );
+}
+
+/// The calls that give a file to another user or change its mode, which only the walk's module
+/// of the edge's program may make (SEC-root-gives-what-it-made §3).
+const GIVES: [&str; 7] = [
+    "fchown",
+    "fchownat",
+    "chown",
+    "lchown",
+    "fchmod",
+    "fchmodat",
+    "set_permissions",
+];
+
+/// The walk's module of the edge's program, which holds every give (SEC-root-gives-what-it-made
+/// §3).
+const WALK_MODULE: &str = "src/no_follow.rs";
+
+/// The calls of [`GIVES`] outside the walk's module that keep a file's own owner or mode, each by
+/// its file, its function, and its call: `write_output` of `main.rs` keeps the configuration
+/// root's and gives its group, and `replace` of `hub_command.rs` keeps a file's own owner and mode.
+const KEEPS: [(&str, &str, &str); 3] = [
+    ("src/main.rs", "write_output", "fchown"),
+    ("src/hub_command.rs", "replace", "fchown"),
+    ("src/hub_command.rs", "replace", "set_permissions"),
+];
+
+/// Where the word `word` stands whole in `code`.
+fn words_at(code: &str, word: &str) -> Vec<usize> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(word)
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            !code[..at].chars().next_back().is_some_and(ident)
+                && !code[at + word.len()..].chars().next().is_some_and(ident)
+        })
+        .collect()
+}
+
+/// The span of the body of the function `name` in `code`, from its `fn` to its closing brace.
+fn function_span(code: &str, name: &str) -> Option<(usize, usize)> {
+    let start = words_at(code, "fn")
+        .into_iter()
+        .find(|&at| code[at + 2..].trim_start().starts_with(name))?;
+    let open = start + code[start..].find('{')?;
+    let mut depth = 0usize;
+    for (offset, c) in code[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start, open + offset));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Each call of the edge's program against SEC-root-gives-what-it-made in `files`, path and text
+/// of its `src/`: a read of the effective uid outside `main.rs` (§2), and a give or a change of
+/// mode of [`GIVES`] outside the walk's module (§3), but the calls [`KEEPS`] names.
+fn give_violations(files: &[(String, String)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, code) in production_files(files) {
+        let is = |file: &str| path.ends_with(file);
+        if !is("src/main.rs") {
+            let compact: String = code.split_whitespace().collect();
+            if !words_at(&code, "geteuid").is_empty() || compact.contains("Uid::effective") {
+                found.push(format!(
+                    "{path} reads the effective uid, which main.rs alone reads \
+                     (SEC-root-gives-what-it-made §2)"
+                ));
+            }
+        }
+        if is(WALK_MODULE) {
+            continue;
+        }
+        for call in GIVES {
+            let kept: Vec<(usize, usize)> = KEEPS
+                .iter()
+                .filter(|(file, _, kept)| is(file) && *kept == call)
+                .filter_map(|(_, function, _)| function_span(&code, function))
+                .collect();
+            let mut calls = words_at(&code, call);
+            for (start, end) in kept {
+                if let Some(at) = calls.iter().position(|&at| at > start && at < end) {
+                    calls.remove(at);
+                }
+            }
+            if !calls.is_empty() {
+                found.push(format!(
+                    "{path} calls {call} outside the walk's module, which holds every give and \
+                     change of mode (SEC-root-gives-what-it-made §3)"
+                ));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The source files under `src/` of the edge's program, path and text.
+fn edge_sources() -> Vec<(String, String)> {
+    composition_sources()
+        .into_iter()
+        .filter(|(path, _)| path.contains("/crates/imedge-node/src/"))
+        .collect()
+}
+
+// SEC-root-gives-what-it-made §2, §3: no code of the edge's program but main.rs reads the
+// effective uid, and none but the walk's module gives a file to another user or changes its
+// mode, but the three calls that keep a file's own owner or mode.
+// Verifies: SEC-root-gives-what-it-made
+#[test]
+fn only_main_reads_the_effective_uid_and_only_the_walk_gives() {
+    let files = edge_sources();
+    for file in ["src/main.rs", WALK_MODULE, "src/hub_command.rs"] {
+        assert!(
+            files.iter().any(|(path, _)| path.ends_with(file)),
+            "{file} is read"
+        );
+    }
+    assert_eq!(give_violations(&files), Vec::<String>::new());
+}
+
+// SEC-root-gives-what-it-made §2, §3: a read of the effective uid outside main.rs, and a give or
+// a change of mode outside the walk's module, are found and the file named; a call in the tests,
+// a comment, a string, the walk's module, and the three calls kept by name are not; a second
+// such call in a function that keeps one is, as the fchown of main.rs's write_output beside the
+// kept one, and so is one in another function of a file that keeps one, as hub_command.rs's.
+// Verifies: SEC-root-gives-what-it-made
+#[test]
+fn a_read_of_the_effective_uid_or_a_give_outside_their_place_is_found() {
+    let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
+    let files = [
+        file(
+            "src/enrollment.rs",
+            "fn root() -> u32 { nix::unistd::geteuid().as_raw() }",
+        ),
+        file(
+            "src/renewal.rs",
+            "fn root() -> u32 { nix::unistd::Uid :: effective().as_raw() }",
+        ),
+        file(
+            "src/migrate_php.rs",
+            "fn give(f: &File) { std::os::unix::fs::fchown(f, Some(1), None).unwrap(); }",
+        ),
+        file(
+            "src/certificates.rs",
+            "use nix::sys::stat::fchmod;\nfn mode() {}",
+        ),
+        file(
+            "src/tested.rs",
+            "fn id() {}\n#[cfg(test)]\nmod tests {\n    fn t() { nix::unistd::geteuid(); \
+             std::os::unix::fs::chown(\"x\", None, None).unwrap(); }\n}\n",
+        ),
+        file(
+            "src/said.rs",
+            "// geteuid and fchown\nconst S: &str = \"set_permissions\";\nfn fchowned() {}",
+        ),
+        file(
+            WALK_MODULE,
+            "fn give(f: &File) { std::os::unix::fs::fchown(f, None, None).unwrap(); \
+             nix::sys::stat::fchmod(f, m).unwrap(); }",
+        ),
+        file(
+            "src/main.rs",
+            "fn run() { let euid = nix::unistd::geteuid(); }\nfn write_output() { \
+             std::os::unix::fs::fchown(&file, None, Some(gid)); \
+             std::os::unix::fs::fchown(&other, Some(1), None); }",
+        ),
+        file(
+            "src/hub_command.rs",
+            "fn replace() { std::os::unix::fs::fchown(&f, None, None)?; \
+             f.set_permissions(p)?; }\nfn other() { f.set_permissions(p)?; }",
+        ),
+    ];
+    assert_eq!(
+        give_violations(&files),
+        [
+            "src/certificates.rs calls fchmod outside the walk's module, which holds every give \
+             and change of mode (SEC-root-gives-what-it-made §3)",
+            "src/enrollment.rs reads the effective uid, which main.rs alone reads \
+             (SEC-root-gives-what-it-made §2)",
+            "src/hub_command.rs calls set_permissions outside the walk's module, which holds \
+             every give and change of mode (SEC-root-gives-what-it-made §3)",
+            "src/main.rs calls fchown outside the walk's module, which holds every give and \
+             change of mode (SEC-root-gives-what-it-made §3)",
+            "src/migrate_php.rs calls fchown outside the walk's module, which holds every give \
+             and change of mode (SEC-root-gives-what-it-made §3)",
+            "src/renewal.rs reads the effective uid, which main.rs alone reads \
+             (SEC-root-gives-what-it-made §2)",
         ]
     );
 }
