@@ -73,7 +73,7 @@ fn activated() {
 
 // The second review of ticket 12 of the hub, nit 5: the sockets passed besides `traps` are
 // closed, so that rrdcached and rrdtool inherit none of them.
-// Verifies: OPS-trap-port-by-socket-activation
+// Verifies: OPS-trap-socket-passed-by-systemd
 #[test]
 fn the_node_takes_the_passed_socket_and_its_children_inherit_neither_it_nor_its_variables() {
     let (address, stdout) = run_activated();
@@ -117,7 +117,7 @@ fn run_activated() -> (std::net::SocketAddr, String) {
 // Ticket 12 of backlog-defects-hygiene: systemd binds the trap socket with SO_REUSEADDR, which
 // would let another local socket with the option share a port that needs no privilege and
 // receive the traps.
-// Verifies: OPS-snmp-client-sockets-without-reuseaddr, OPS-trap-port-by-socket-activation
+// Verifies: OPS-snmp-client-sockets-without-reuseaddr, OPS-trap-socket-passed-by-systemd
 #[test]
 fn no_other_socket_shares_the_port_of_the_passed_trap_socket() {
     let (address, stdout) = run_activated();

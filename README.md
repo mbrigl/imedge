@@ -251,7 +251,7 @@ configuration holds the section `[traps]`, and keeps the most recent of each tar
 default and none older than 72 hours. Port 162 comes from the socket unit `imedge-traps.socket`,
 which the installation puts beside the service and leaves disabled. systemd binds the port and
 passes it to the node, so the service needs neither a capability nor a redirect of the firewall
-([OPS-trap-port-by-socket-activation](docs/adr/OPS-trap-port-by-socket-activation.md)):
+([OPS-trap-socket-passed-by-systemd](docs/adr/OPS-trap-socket-passed-by-systemd.md)):
 
 ```toml
 [traps]

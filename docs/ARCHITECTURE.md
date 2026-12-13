@@ -365,7 +365,7 @@ golden path and the test pattern an agent copies from are named here.
   (`sd_listen_fds(3)`) by its name, through the crate `listenfd`, only where `LISTEN_PID` names
   the node, close-on-exec, and before any thread starts, since it removes `LISTEN_PID` and
   `LISTEN_FDS` from the environment
-  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). It clears
+  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). It clears
   `SO_REUSEADDR`, which systemd sets on every socket it binds, on the socket it takes, and fails
   the take where it cannot, so that no later socket binds the trap port beside it
   ([OPS-snmp-client-sockets-without-reuseaddr §4](adr/OPS-snmp-client-sockets-without-reuseaddr.md)).
@@ -415,7 +415,7 @@ golden path and the test pattern an agent copies from are named here.
   async-snmp checks an SNMPv3 message with the keys of its user, which it holds by user name, so
   the receiver of async-snmp is built anew on a duplicate of that socket when the SNMPv3 users of
   the targets change. It never binds again, and a datagram sent meanwhile waits in the socket
-  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md), the second
+  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md), the second
   local change of `vendor/async-snmp`). A lasting failure of that build is logged once a minute.
   Where two credentials share a user name with other keys, the credential of the lowest UUID is
   checked and the others' traps are refused, which the log names by credential UUID. The node is the
@@ -1034,7 +1034,7 @@ golden path and the test pattern an agent copies from are named here.
   it. Port 162 comes from the socket unit `packaging/imedge-traps.socket`, which systemd binds and
   passes to the service by the name `traps`; the installation leaves it disabled, and the operator
   moves the port by a drop-in of the socket unit
-  ([OPS-trap-port-by-socket-activation](adr/OPS-trap-port-by-socket-activation.md)). While it
+  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). While it
   listens, a trap starts the service again, so the node stops only with the socket unit first.
   `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
   CAs, the PHP hub's CA among them (`transition-ca`, or the only trusted CA; several CAs without it,
