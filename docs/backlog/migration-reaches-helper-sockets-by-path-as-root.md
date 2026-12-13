@@ -1,7 +1,9 @@
-# The migration reaches the sockets of rrdcached and of its Redis servers by path as root
+# The migration reaches by path as root the sockets of rrdcached and of the Redis servers it reads the PHP node's dumps with
 
-**Observed.** `imedge migrate-php` runs as root. It starts rrdcached and a Redis server for each
-dump as the service user `imedge`, and then connects to their sockets by path:
+**Observed.** `imedge migrate-php` runs as root. It starts rrdcached and, to read each Redis dump
+of the PHP node, a short-lived Redis server, both as the service user `imedge`, and then connects
+to their sockets by path. The node itself runs no Redis (DAT-embedded-store-replaces-redis); only
+the migration does, once:
 
 - `Daemon::start`, `RrdStore::adopt`, and `report_unreported` connect to
   `<store>/rrdcached/rrdcached.sock`, in a directory `imedge` owns;
