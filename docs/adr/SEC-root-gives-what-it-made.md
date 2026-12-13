@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-13
 - **Deciders:** Project maintainer
-- **Applies to:** the commands of the edge's program that run as root and give files to the service user `imedge`, which are `enroll`, `csr`, `certificate`, and `trust` with `--hub-link`, and `migrate-php`; `enrollment.rs`, `certificates.rs`, `migrate_php.rs`, `no_follow.rs`, `service_user.rs`, and `owner_as` of `main.rs` in `crates/imedge-node/src/`; `open_metric_stores` of `composition.rs` there; the opening of a metric store and the writing of its inventory in `crates/imedge-adapter-rrd/` where the migration runs; and the private directory of a dump reader and its copy of a dump in `crates/imedge-adapter-php-hub/src/php_node.rs`
+- **Applies to:** the commands of the edge's program that run as root and give files to the service user `imedge`, which are `enroll`, `csr`, `certificate`, and `trust` with `--hub-link`, and `migrate-php`; `enrollment.rs`, `certificates.rs`, `migrate_php.rs`, `no_follow.rs`, `service_user.rs`, and `owner_as` of `main.rs` in `crates/imedge-node/src/`; `open_metric_stores_through` of `composition.rs` there, which only the migration calls; the opening of a metric store and the writing of its inventory in `crates/imedge-adapter-rrd/` where the migration runs; and the private directory of a dump reader and its copy of a dump in `crates/imedge-adapter-php-hub/src/php_node.rs`
 
 ## Context
 
