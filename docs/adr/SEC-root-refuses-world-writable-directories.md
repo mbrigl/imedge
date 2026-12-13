@@ -1,6 +1,6 @@
 # SEC-root-refuses-world-writable-directories: A command run as root refuses a directory that every user may write to without the sticky bit
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-13
 - **Deciders:** Project maintainer
 - **Applies to:** the walks of `crates/imedge-node/src/no_follow.rs` through which the commands of SEC-root-gives-what-it-made write or give as root, which are `check`, `open_given`, `open_directory_at`, and `make_private`; the reads `read_file` and `list` there where the migration or `import-php` reads the PHP node's files as root; the walk of `ready_store`, the `NodeFiles` of the migration, `NoFollow`, and `configuration` in `crates/imedge-node/src/migrate_php.rs`; `import` and its reads in `crates/imedge-node/src/import_php.rs`; and `import_node` of `crates/imedge-node/src/main.rs`
