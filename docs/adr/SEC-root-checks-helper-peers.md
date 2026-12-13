@@ -1,6 +1,6 @@
 # SEC-root-checks-helper-peers: An adapter sends a helper it started no command before the peer of its socket shows the helper's process
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-13
 - **Deciders:** Project maintainer
 - **Applies to:** the connections to the socket of an rrdcached that a metric store started, in `daemon.rs`, `rrdcached.rs`, and `store.rs` of `crates/imedge-adapter-rrd/src/`; the connection of a dump reader to the socket of its Redis server, `DumpReader::start` of `crates/imedge-adapter-php-hub/src/php_node.rs`; and the program the migration starts as a dump's Redis server, `bench/redis-server-shim` among them
