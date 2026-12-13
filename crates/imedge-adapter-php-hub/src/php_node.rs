@@ -6,18 +6,19 @@
 //! of its own, started on a copy of the dump, so that the PHP node and its data stay untouched.
 //!
 //! Each reader opens the PHP node's files through the [`NodeFiles`] its caller passes. The
-//! migration runs as root in directories the PHP node's user owns, so it passes one that follows
-//! no link and has the Redis server run as that user ([`NodeFiles::dump_reader`]). The server
-//! loads a copy of at most [`DUMP_AT_MOST`] bytes, with `--sanitize-dump-payload yes` from Redis
-//! 6.2 on. [`Following`] opens the files by their paths, as `std::fs` does, and runs the server
-//! as the caller. Either way the server runs through util-linux `setsid`, without the caller's
-//! terminal, and with no environment but `PATH`. Its replies are bounded: each read waits
-//! `REPLY_TIMEOUT` at most, but a reply as a whole has no time bound; a reply holds
-//! `REPLY_AT_MOST` bytes at most as sent, each line and value spending its length and each
-//! element of an array one byte more. An element thus spends four bytes at least but takes some
-//! 32 bytes of memory, and both an array and a value read as it comes may take twice their size
-//! in capacity, since their buffers grow by doubling. These leave a server of the service user a
-//! way to slow or burden the migration, not more.
+//! migration runs as root in directories the PHP node's user owns, so it passes one that follows no
+//! link and has the Redis server run as that user ([`NodeFiles::dump_reader`]), in a private
+//! directory it made for that user through its walk ([`NodeFiles::private_dir`]); the reader gives
+//! nothing (SEC-root-gives-what-it-made §7). The server loads a copy of at most [`DUMP_AT_MOST`]
+//! bytes, with `--sanitize-dump-payload yes` from Redis 6.2 on. [`Following`] opens the files by
+//! their paths, as `std::fs` does, and runs the server as the caller. Either way the server runs
+//! through util-linux `setsid`, without the caller's terminal, and with no environment but `PATH`.
+//! Its replies are bounded: each read waits `REPLY_TIMEOUT` at most, but a reply as a whole has no
+//! time bound; a reply holds `REPLY_AT_MOST` bytes at most as sent, each line and value spending
+//! its length and each element of an array one byte more. An element thus spends four bytes at
+//! least but takes some 32 bytes of memory, and both an array and a value read as it comes may take
+//! twice their size in capacity, since their buffers grow by doubling. These leave a server of the
+//! service user a way to slow or burden the migration, not more.
 //!
 //! Mirrors im-edge/node@65f829b: the directories `ssl/` and `trust/` of the
 //! node's configuration directory, the directory and dump of its Redis, and the name of its change
@@ -90,6 +91,25 @@ pub trait NodeFiles {
     /// that user's process alone.
     fn dump_reader(&self) -> Option<(u32, u32)> {
         None
+    }
+
+    /// A new private directory below `base`, under the first of `names` that nothing holds yet,
+    /// and the empty file `file` in it, which the reader copies a dump into; `None`, the default,
+    /// has the reader make its directory itself. A caller that names a user in
+    /// [`NodeFiles::dump_reader`] must return one: the directory and the file must be that
+    /// user's before a byte is written, and the reader gives nothing
+    /// (SEC-root-gives-what-it-made §7).
+    ///
+    /// # Errors
+    /// When no directory or file can be made, or the implementation refuses it.
+    fn private_dir(
+        &self,
+        base: &Path,
+        names: &mut dyn Iterator<Item = io::Result<String>>,
+        file: &str,
+    ) -> io::Result<Option<(PathBuf, File)>> {
+        let _ = (base, names, file);
+        Ok(None)
     }
 }
 
@@ -646,32 +666,50 @@ impl DumpReader {
             .open(dump)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dump.display())))?;
         opened
-            .map(|from| DumpReader::start(program, from, dump, files.dump_reader()))
+            .map(|from| DumpReader::start(program, from, dump, files))
             .transpose()
     }
 
-    /// A server started on a copy of `from`, the dump `dump`, as the user and group `user` where
-    /// given. The private directory and the copy are made first, and then given to that user,
-    /// which the server needs to write its socket there.
-    fn start(
-        program: &Path,
-        from: File,
-        dump: &Path,
-        user: Option<(u32, u32)>,
-    ) -> io::Result<Self> {
-        let (dir, opened) = private_dir(&std::env::temp_dir(), &mut random_names())?;
+    /// A server started on a copy of `from`, the dump `dump`, as the user and group that
+    /// [`NodeFiles::dump_reader`] of `files` names, where it names one. The copy goes into the
+    /// file of the private directory that [`NodeFiles::private_dir`] returns, which the server
+    /// needs to write its socket in, and which that user must own already; the reader gives
+    /// nothing. Where `files` returns none, the reader makes its own directory, which a server of
+    /// another user could not write in, so it refuses a `files` that names a user.
+    fn start(program: &Path, from: File, dump: &Path, files: &dyn NodeFiles) -> io::Result<Self> {
+        let user = files.dump_reader();
+        let base = std::env::temp_dir();
+        let (dir, mut to) = match files.private_dir(&base, &mut random_names(), DUMP)? {
+            Some(given) => given,
+            None if user.is_some() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "the Redis server of {} is to run as another user, but no directory of \
+                         that user's was made for its copy; the reader gives no file away",
+                        dump.display()
+                    ),
+                ));
+            }
+            None => {
+                let (dir, _opened) = private_dir(&base, &mut random_names())?;
+                let to = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(dir.join(DUMP));
+                match to {
+                    Ok(to) => (dir, to),
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(&dir);
+                        return Err(e);
+                    }
+                }
+            }
+        };
         let started = (|| {
-            let mut to = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(dir.join(DUMP))?;
             let size = from.metadata()?.len();
             copy_dump(from, size, &mut to, dump, DUMP_AT_MOST)?;
-            if let Some((uid, gid)) = user {
-                std::os::unix::fs::fchown(&to, Some(uid), Some(gid))?;
-                std::os::unix::fs::fchown(&opened, Some(uid), Some(gid))?;
-            }
             let socket = dir.join("redis.sock");
             // Redis checks each value of the dump deeply as it loads it, from 6.2 on.
             let sanitize = sanitizes(&version_of(program));

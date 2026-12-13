@@ -199,6 +199,12 @@ fn service_user(dir: &Path) -> Option<ServiceUser> {
     })
 }
 
+/// The uid that stands for root's: the test's own, which owns what the test makes as root owns
+/// what the command makes.
+fn root() -> u32 {
+    nix::unistd::geteuid().as_raw()
+}
+
 fn gid(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().gid()
 }
@@ -210,9 +216,11 @@ fn mode(path: &Path) -> u32 {
 // Ticket 04 of the backlog plan (hub-link-csr-as-root-writes-a-key-the-node-cannot-read): run as
 // root, `csr --hub-link` gives the key of `[hub-link]` it makes, and the directory it made for
 // it, to the service user, which runs the node and renews the key, as `imedge enroll` does. A
-// directory it made further out stays as it was made. A key that exists, of root's as an
-// earlier run left it, is given and kept; one of a third user is refused.
+// directory it made further out stays as it was made. SEC-root-gives-what-it-made §4, §5: a key
+// that exists stays its owner's; the service user's is read, and one of root's, as an earlier
+// release left it, or of a third user is refused.
 // Verifies: API-node-renews-over-hub-link, SEC-mtls-node-identity-roles
+// Verifies: SEC-root-gives-what-it-made
 #[test]
 fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_user() {
     let (dir, config) = edge_with("csr-owner", "hub-ca.pem", "hub-node.pem", "var/hub/key.pem");
@@ -221,7 +229,7 @@ fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_u
     };
     let own = common::own_group(&dir).1;
     let key = dir.join("var/hub/key.pem");
-    let request = certificates::hub_link_csr(&config, Some(owner)).unwrap();
+    let request = certificates::hub_link_csr(&config, root(), Some(owner)).unwrap();
     for given in [dir.join("var/hub"), key.clone()] {
         assert_eq!(gid(&given), owner.gid, "{}", given.display());
     }
@@ -232,23 +240,44 @@ fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_u
         .issue(&request, Roles::of(&[Role::Peer]))
         .expect("the request is of the key");
 
-    // A key that exists stays, and a run gives it.
+    // A key of root's is refused, naming the chown, and stays root's. The test's user stands for
+    // root, and another uid of the test's group for the service user, which may write to the
+    // key's directory.
     let made = read(&key);
+    std::fs::set_permissions(dir.join("var/hub"), std::fs::Permissions::from_mode(0o770)).unwrap();
+    std::os::unix::fs::chown(dir.join("var/hub"), None, Some(own)).unwrap();
     std::os::unix::fs::chown(&key, None, Some(own)).unwrap();
-    let again = certificates::hub_link_csr(&config, Some(owner)).unwrap();
-    assert_eq!(read(&key), made, "the key stays");
-    assert_eq!(gid(&key), owner.gid, "a key of root's is given");
+    let service = ServiceUser {
+        uid: owner.uid + 1,
+        gid: own,
+    };
+    let why = certificates::hub_link_csr(&config, root(), Some(service)).unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{key} is root's; a command run as root gives the service user no file it did not \
+             make: give it to that user, as `chown {uid}:{own} {key}`",
+            key = key.display(),
+            uid = service.uid,
+        )
+    );
+    assert_eq!((read(&key), gid(&key)), (made.clone(), own), "not given");
+
+    // A key of the service user's stays, and a run reads it. Another uid stands for root.
+    let again = certificates::hub_link_csr(&config, root() + 2, Some(owner)).unwrap();
     assert_eq!(again, request);
+    assert_eq!(
+        (read(&key), gid(&key)),
+        (made, own),
+        "the key stays its owner's"
+    );
 
     // A key of a third user, neither root nor the service user, is refused and stays its own.
     let third = ServiceUser {
         uid: owner.uid + 1,
         gid: own,
     };
-    std::fs::set_permissions(dir.join("var/hub"), std::fs::Permissions::from_mode(0o770)).unwrap();
-    std::os::unix::fs::chown(dir.join("var/hub"), None, Some(own)).unwrap();
-    std::os::unix::fs::chown(&key, None, Some(own)).unwrap();
-    let why = certificates::hub_link_csr(&config, Some(third)).unwrap_err();
+    let why = certificates::hub_link_csr(&config, root() + 2, Some(third)).unwrap_err();
     assert_eq!(
         why,
         format!(
@@ -265,7 +294,7 @@ fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_u
 // Ticket 04 of the backlog plan: run as root, `certificate --hub-link` and `trust --hub-link`
 // give the certificate and the CA certificate they write, and the directories they made for
 // them, to the service user, which reads them as it runs the node and renews the certificate.
-// Verifies: API-node-renews-over-hub-link, SEC-hub-ca-one-online-key
+// Verifies: API-node-renews-over-hub-link, SEC-hub-ca-one-online-key, SEC-root-gives-what-it-made
 #[test]
 fn certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_service_user() {
     let (dir, config) = edge_with(
@@ -278,11 +307,13 @@ fn certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_servic
         return;
     };
     let hub_ca = CertificateAuthority::create("IMEdge hub CA").unwrap();
-    let request = certificates::hub_link_csr(&config, None).unwrap();
+    let request = certificates::hub_link_csr(&config, root(), None).unwrap();
     let own = hub_ca.issue(&request, Roles::of(&[Role::Peer])).unwrap();
-    certificates::store_hub_link_certificate(&config, &own.certificate, Some(owner)).unwrap();
+    certificates::store_hub_link_certificate(&config, &own.certificate, root(), Some(owner))
+        .unwrap();
     let fingerprint =
-        certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), Some(owner)).unwrap();
+        certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), root(), Some(owner))
+            .unwrap();
     assert_eq!(fingerprint, hub_ca.fingerprint());
     for given in [
         "certificates",
@@ -301,7 +332,7 @@ fn certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_servic
     // A second run replaces each file by one of the service user's again.
     std::fs::remove_file(dir.join("ca/hub-ca.pem")).unwrap();
     std::fs::write(dir.join("ca/hub-ca.pem"), "an old CA").unwrap();
-    certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), Some(owner)).unwrap();
+    certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), root(), Some(owner)).unwrap();
     assert_eq!(gid(&dir.join("ca/hub-ca.pem")), owner.gid);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -310,8 +341,9 @@ fn certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_servic
 // `--hub-link` refuses, before it writes, the directory of its file of `[hub-link]` where the
 // service user cannot write to it, naming the directory and the chown, as `imedge enroll` does:
 // the node could not renew there. Review 1, lesser 4: the CA's directory is named for the CA.
-// Here the directory is the test user's, of mode 0550.
-// Verifies: API-node-renews-over-hub-link
+// Here the directory is the test user's, of mode 0550, which the walk would give with its mode
+// kept (SEC-root-gives-what-it-made §4).
+// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
 #[test]
 fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_write_to() {
     let (dir, config) = edge_with(
@@ -348,13 +380,14 @@ fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_writ
         )
         .unwrap();
 
-    let why = certificates::hub_link_csr(&config, Some(owner)).unwrap_err();
+    let why = certificates::hub_link_csr(&config, root(), Some(owner)).unwrap_err();
     assert_eq!(why, refusal(&dir.join("keys")));
-    let why = certificates::store_hub_link_certificate(&config, &issued.certificate, Some(owner))
-        .unwrap_err();
-    assert_eq!(why, refusal(&dir.join("certificates")));
     let why =
-        certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), Some(owner)).unwrap_err();
+        certificates::store_hub_link_certificate(&config, &issued.certificate, root(), Some(owner))
+            .unwrap_err();
+    assert_eq!(why, refusal(&dir.join("certificates")));
+    let why = certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), root(), Some(owner))
+        .unwrap_err();
     // The CA's directory is named for the CA, which the node keeps there and does not renew.
     let ca = dir.join("ca");
     assert_eq!(
@@ -378,11 +411,11 @@ fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_writ
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// Review 1 of ticket 04 of the backlog plan, lesser 2: run as root, `csr --hub-link` reads a file
-// of root's at the key's name, and parses it as a key, before it gives it to the service user. A
-// file that holds no key, such as another file of root's the service user renamed there, is
-// refused, naming it, and stays root's. The test's own group stands for root's.
-// Verifies: API-node-renews-over-hub-link
+// Review 1 of ticket 04 of the backlog plan, lesser 2: run as root, `csr --hub-link` parses a
+// file at the key's name as a key before it uses it. A file that holds no key is refused, naming
+// it, and stays its owner's (SEC-root-gives-what-it-made §6). The test's own group stands for the
+// owner's.
+// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
 #[test]
 fn csr_for_the_hub_link_as_root_refuses_a_file_that_is_no_key_and_keeps_its_owner() {
     let (dir, config) = edge_with(
@@ -398,7 +431,7 @@ fn csr_for_the_hub_link_as_root_refuses_a_file_that_is_no_key_and_keeps_its_owne
     let key = dir.join("hub/hub-node.key");
     std::fs::create_dir(dir.join("hub")).unwrap();
     std::fs::write(&key, "root's file, no key").unwrap();
-    let why = certificates::hub_link_csr(&config, Some(owner)).unwrap_err();
+    let why = certificates::hub_link_csr(&config, root(), Some(owner)).unwrap_err();
     assert!(
         why.starts_with(&format!(
             "{} holds no key the node can use: ",

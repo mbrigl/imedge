@@ -887,6 +887,48 @@ pub(crate) fn open_metric_stores(
     config: &Config,
     rrdcached_as: Option<RunAs>,
 ) -> Result<RrdMetricStores, NodeError> {
+    let (infos, measurements, settings) = metric_stores(config, rrdcached_as)?;
+    RrdMetricStores::open(infos, measurements, &settings)
+        .map_err(|e| NodeError::MetricStores(e.to_string()))
+}
+
+/// The metric stores of the configuration as [`open_metric_stores`] opens them, but each through
+/// the descriptor of its directory in `dirs`, by its path, that the migration's walk opened
+/// (SEC-root-gives-what-it-made §7). Only the migration calls it.
+#[cfg(feature = "php-hub")]
+pub(crate) fn open_metric_stores_through(
+    config: &Config,
+    rrdcached_as: Option<RunAs>,
+    mut dirs: std::collections::BTreeMap<std::path::PathBuf, std::os::fd::OwnedFd>,
+) -> Result<RrdMetricStores, NodeError> {
+    let (infos, measurements, settings) = metric_stores(config, rrdcached_as)?;
+    let through = infos
+        .into_iter()
+        .map(|info: MetricStoreInfo| match dirs.remove(&info.path) {
+            Some(dir) => Ok((info, dir)),
+            None => Err(NodeError::MetricStores(format!(
+                "{}: the walk opened no directory of the store",
+                info.path.display()
+            ))),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    RrdMetricStores::open_through(through, measurements, &settings)
+        .map_err(|e| NodeError::MetricStores(e.to_string()))
+}
+
+/// The stores of the configuration, the one the measurements go to, and the settings of their
+/// rrdcached, started as the user `rrdcached_as` where given, and of rrdtool.
+fn metric_stores(
+    config: &Config,
+    rrdcached_as: Option<RunAs>,
+) -> Result<
+    (
+        Vec<MetricStoreInfo>,
+        Option<uuid::Uuid>,
+        imedge_adapter_rrd::Settings,
+    ),
+    NodeError,
+> {
     let entries = config
         .metric_store_entries()
         .map_err(NodeError::MetricStores)?;
@@ -908,8 +950,7 @@ pub(crate) fn open_metric_stores(
             timezone: config.rrd.timezone.clone(),
         },
     };
-    RrdMetricStores::open(infos, measurements, &settings)
-        .map_err(|e| NodeError::MetricStores(e.to_string()))
+    Ok((infos, measurements, settings))
 }
 
 /// Reports every `interval` what the node polled and stored since it started, a line to the

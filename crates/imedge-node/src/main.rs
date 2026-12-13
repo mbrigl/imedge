@@ -19,7 +19,7 @@ use imedge_app::text::printable;
 use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::service_user::ServiceUser;
+use imedge_node::service_user::{ServiceUser, given_as};
 use imedge_node::{certificates, composition, hub_command, import_php};
 #[cfg(feature = "php-hub")]
 use imedge_node::{migrate_php, peer_links};
@@ -269,18 +269,14 @@ macro_rules! mesh {
 
 /// The commands `csr`, `certificate`, and `trust`, for the peer links of the PHP mesh or, with
 /// `--hub-link`, for the hub link, whose files they give to the service user where they run as
-/// root, as `enroll` does.
-fn certificate_command(command: Command) -> Result<(), String> {
-    let owner = || {
-        owner_as(nix::unistd::geteuid().as_raw(), &|path| {
-            std::fs::read_to_string(path)
-        })
-    };
+/// root, their effective uid `euid` being 0, as `enroll` does.
+fn certificate_command(command: Command, euid: u32) -> Result<(), String> {
+    let owner = || owner_as(euid, &|path| std::fs::read_to_string(path));
     match command {
         Command::Csr { hub_link, config } => {
             let config = load(&config)?;
             let request = if hub_link {
-                certificates::hub_link_csr(&config, owner()?)?
+                certificates::hub_link_csr(&config, euid, owner()?)?
             } else {
                 mesh!(peer_links::csr(&config))?
             };
@@ -294,7 +290,7 @@ fn certificate_command(command: Command) -> Result<(), String> {
         } => {
             let config = load(&config)?;
             if hub_link {
-                certificates::store_hub_link_certificate(&config, &cert, owner()?)?;
+                certificates::store_hub_link_certificate(&config, &cert, euid, owner()?)?;
             } else {
                 mesh!(peer_links::store_certificate(&config, &cert))?;
             }
@@ -308,7 +304,12 @@ fn certificate_command(command: Command) -> Result<(), String> {
         } => {
             let config = load(&config)?;
             let fingerprints = if hub_link {
-                vec![certificates::trust_hub_ca(&config, &ca_cert, owner()?)?]
+                vec![certificates::trust_hub_ca(
+                    &config,
+                    &ca_cert,
+                    euid,
+                    owner()?,
+                )?]
             } else {
                 mesh!(peer_links::trust(&config, &ca_cert))?
             };
@@ -323,22 +324,23 @@ fn certificate_command(command: Command) -> Result<(), String> {
 }
 
 /// The command `enroll`: reads the token from standard input, never from the command line, so
-/// that no list of processes and no shell history holds it.
+/// that no list of processes and no shell history holds it. Run as root, its effective uid `euid`
+/// being 0, it gives its files to the service user.
 fn enroll(
     config: &std::path::Path,
     address: Option<&str>,
     pki: Option<&std::path::Path>,
+    euid: u32,
 ) -> Result<(), String> {
     let mut token = String::new();
     std::io::stdin()
         .read_line(&mut token)
         .map_err(|e| format!("cannot read the token from standard input: {e}"))?;
-    let owner = owner_as(nix::unistd::geteuid().as_raw(), &|path| {
-        std::fs::read_to_string(path)
-    })?;
+    let owner = owner_as(euid, &|path| std::fs::read_to_string(path))?;
     let destination = imedge_node::enrollment::Destination {
         address,
         pki,
+        root: euid,
         owner,
     };
     let enrolled = imedge_node::enrollment::enroll(config, &token, &destination);
@@ -362,15 +364,17 @@ fn enroll(
 }
 
 /// The service user imedge of the group imedge, which gets the files a command writes where it
-/// runs as root (`euid` 0), as `read` reads /etc/passwd and /etc/group; none otherwise, where
-/// the files stay the command's user's.
+/// runs as root (`euid` 0, [`given_as`]), as `read` reads /etc/passwd and /etc/group; none
+/// otherwise, where the files stay the command's user's and neither table is read.
 fn owner_as(
     euid: u32,
     read: &dyn Fn(&str) -> std::io::Result<String>,
 ) -> Result<Option<ServiceUser>, String> {
-    if euid != 0 {
-        return Ok(None);
-    }
+    given_as(euid, || service_user(read))
+}
+
+/// The service user imedge of the group imedge, as `read` reads /etc/passwd and /etc/group.
+fn service_user(read: &dyn Fn(&str) -> std::io::Result<String>) -> Result<ServiceUser, String> {
     let table = |path: &str| read(path).map_err(|e| format!("cannot read {path}: {e}"));
     let missing = |what: &str| {
         format!(
@@ -380,7 +384,7 @@ fn owner_as(
     };
     let uid = id_of(&table("/etc/passwd")?, SERVICE_USER).ok_or_else(|| missing("user"))?;
     let gid = id_of(&table("/etc/group")?, SERVICE_GROUP).ok_or_else(|| missing("group"))?;
-    Ok(Some(ServiceUser { uid, gid }))
+    Ok(ServiceUser { uid, gid })
 }
 
 /// The commands `hub follow` and `hub accept`.
@@ -419,6 +423,9 @@ fn main() -> ExitCode {
 }
 
 fn run(command: Command) -> Result<(), String> {
+    // The one read of the effective uid; a command run as root gives its files to the service
+    // user (SEC-root-gives-what-it-made §2).
+    let euid = nix::unistd::geteuid().as_raw();
     match command {
         Command::Run { config } => run_node(&config),
         Command::Init { name, role, output } => {
@@ -480,15 +487,15 @@ fn run(command: Command) -> Result<(), String> {
                 )?,
                 force,
             };
-            migrate(&home, &options, &owner, &output)
+            migrate(&home, &options, &owner, &output, euid)
         }
         Command::Enroll {
             address,
             pki,
             config,
-        } => enroll(&config, address.as_deref(), pki.as_deref()),
+        } => enroll(&config, address.as_deref(), pki.as_deref(), euid),
         command @ (Command::Csr { .. } | Command::Certificate { .. } | Command::Trust { .. }) => {
-            certificate_command(command)
+            certificate_command(command, euid)
         }
         Command::Hub { command } => hub_command(command),
         Command::Rpc {
@@ -557,15 +564,21 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
 
 #[cfg(feature = "php-hub")]
 /// Migrates the PHP node under `home`, checking the configuration before anything is written
-/// and writing it last, once its key, certificate, CA, state store, and RRD files are in place;
-/// then gives what it wrote to the service user `owner` and the group of `output`.
+/// and writing it last, once its key, certificate, CA, state store, and RRD files are in place.
+/// Run as root, its effective uid `euid` being 0, it gives what its walk made to the service user
+/// `owner` and the group of `output` ([`migration_gives_to`]); run as another user, it gives
+/// nothing, and still refuses a directory that user cannot enter or write to.
 fn migrate(
     home: &Path,
     options: &migrate_php::MigrateOptions,
     owner: &str,
     output: &Output,
+    euid: u32,
 ) -> Result<(), String> {
-    let (uid, gid) = (user_id(owner)?, group_id(&output.group)?);
+    let service = ServiceUser {
+        uid: user_id(owner)?,
+        gid: group_id(&output.group)?,
+    };
     let config = migrate_php::configuration(home, options)?;
     let text = config.to_toml();
     let named = output
@@ -576,8 +589,14 @@ fn migrate(
         return Err(format!("{} exists; it is never replaced", named.display()));
     }
     Config::parse(&text, &named).map_err(|e| e.to_string())?;
-    let service = ServiceUser { uid, gid };
-    let migrated = migrate_php::migrate(home, &config, options, service)?;
+    let given = migration_gives_to(euid, service);
+    let owners = migrate_php::Owners {
+        root: euid,
+        service,
+        given,
+        helpers: given.map(|ServiceUser { uid, gid }| imedge_adapter_rrd::RunAs { uid, gid }),
+    };
+    let migrated = migrate_php::migrate(home, &config, options, owners)?;
     write_output(output, &text)?;
     for warning in &migrated.warnings {
         eprintln!("<4>imedge: {}", printable(warning));
@@ -597,19 +616,26 @@ fn migrate(
             printable(&store.display().to_string())
         );
     }
-    let given = imedge_node::service_user::hand_over(&migrated.handed, uid, gid).map_err(|why| {
-        format!(
-            "the migration is complete, but these files it wrote were not given to \
-             {owner}:{group}. Before you start the node, find out who put each of these in place, and give what \
-             the migration wrote there to {owner}:{group} by hand:\n{why}",
-            group = output.group
-        )
-    })?;
-    eprintln!(
-        "imedge: {given} files and directories the migration wrote belong to {owner}:{}",
-        output.group
-    );
+    match given {
+        Some(_) => eprintln!(
+            "imedge: what the migration made belongs to {owner}:{}",
+            output.group
+        ),
+        None => eprintln!(
+            "imedge: run as another user than root, the migration gave nothing to {owner}:{}; \
+             what it made stays yours",
+            output.group
+        ),
+    }
     Ok(())
+}
+
+#[cfg(feature = "php-hub")]
+/// The service user the migration gives what it made to: `service`, where it runs as root, its
+/// effective uid `euid` being 0; none otherwise ([`given_as`]).
+fn migration_gives_to(euid: u32, service: ServiceUser) -> Option<ServiceUser> {
+    let Ok(given) = given_as(euid, || Ok::<_, std::convert::Infallible>(service));
+    given
 }
 
 #[cfg(feature = "php-hub")]
@@ -746,8 +772,9 @@ mod tests {
 
     // Decision 43 of the hub's pull request: run as root, `imedge enroll` gives its files to
     // the service user imedge of the group imedge, and refuses where either does not exist; run
-    // as another user, it gives them to nobody and reads neither file.
-    // Verifies: API-node-renews-over-hub-link
+    // as another user, it gives them to nobody and reads neither file. SEC-root-gives-what-it-made
+    // §2: `migrate-php` gives what it made to the user of `--owner` where the uid is 0 alone.
+    // Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
     #[test]
     fn the_files_of_a_command_run_as_root_go_to_the_service_user() {
         let tables = |passwd: &'static str, group: &'static str| {
@@ -777,6 +804,14 @@ mod tests {
             "the group imedge does not exist; run as root, the command gives the files it writes \
              to the service user, which packaging/install.sh makes"
         );
+        #[cfg(feature = "php-hub")]
+        {
+            let service = ServiceUser { uid: 981, gid: 975 };
+            assert_eq!(super::migration_gives_to(0, service), Some(service));
+            for euid in [981, 1000] {
+                assert_eq!(super::migration_gives_to(euid, service), None, "{euid}");
+            }
+        }
     }
 
     // A build without the PHP hub's support offers none of the commands of the PHP mesh: no
