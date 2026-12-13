@@ -178,12 +178,19 @@ impl Owners {
 /// The configuration of the PHP node under `home` as this node's, with the section `[mesh]`
 /// for the PHP node's certificate in `options.pki` and its peers, and the state store in the
 /// home directory, which is the node's default with the PHP node's home; nothing is written yet.
+/// The import reads as the migration of `owners` runs: as root, it refuses a directory every user
+/// may write to without the sticky bit (SEC-root-refuses-world-writable-directories).
 ///
 /// # Errors
 /// When the import refuses the configuration, a connection has no peer of `options.peers` or a
 /// peer names no connection, or the PHP node's certificate, key, or CA is missing or not one.
-pub fn configuration(home: &Path, options: &MigrateOptions) -> Result<Config, String> {
-    let mut config = import_php::import(home, &options.import).map_err(|e| e.to_string())?;
+pub fn configuration(
+    home: &Path,
+    options: &MigrateOptions,
+    owners: Owners,
+) -> Result<Config, String> {
+    let mut config = import_php::import(home, &options.import, owners.root, owners.given)
+        .map_err(|e| e.to_string())?;
     if let Some(address) = options
         .peers
         .keys()
@@ -359,8 +366,11 @@ const FOR_RRDCACHED: &str = "rrdcached runs as that user in the metric store. Gi
 /// `service`, and returns the store's directory as the walk opened it. It opens the store from
 /// `/` and rrdcached's directories below it, none through a link or a `..`, and refuses a
 /// directory on the way the service user cannot enter, and a store or directory of rrdcached it
-/// cannot write to. With `make`, it makes a directory of rrdcached that is missing and gives it to
-/// the service user where `walker` gives; without, a missing one passes and nothing changes.
+/// cannot write to; where `walker` gives, it refuses a directory every user may write to without
+/// the sticky bit, on the way, the store, or one of rrdcached
+/// (SEC-root-refuses-world-writable-directories). With `make`, it makes a directory of rrdcached
+/// that is missing and gives it to the service user where `walker` gives; without, a missing one
+/// passes and nothing changes.
 fn ready_store(
     store: &Path,
     service: ServiceUser,
@@ -368,6 +378,7 @@ fn ready_store(
     make: bool,
 ) -> Result<OwnedFd, String> {
     let mut on_the_way = |path: &Path, dir: &OwnedFd| {
+        walker.may_write_below(dir, path)?;
         if path == store {
             Ok(())
         } else {
@@ -387,13 +398,23 @@ fn ready_store(
 }
 
 /// Opens the PHP node's files from `/`, none through a link ([`no_follow::read_file`],
-/// [`no_follow::list`]), for the readers of [`php_node`], and has the Redis server of each dump
-/// run as `helpers`, in a private directory the walk made and gave to `given`, the service user
-/// where the migration runs as root.
+/// [`no_follow::list`]), and, where the migration runs as root, through no directory every user
+/// may write to without the sticky bit, for the readers of [`php_node`]. It has the Redis server
+/// of each dump run as `helpers`, in a private directory the walk made and gave to `given`, the
+/// service user where the migration runs as root.
 struct NoFollow {
     root: u32,
     given: Option<ServiceUser>,
     helpers: Option<RunAs>,
+}
+
+impl NoFollow {
+    /// The walk of the migration's reads, which give nothing: where the migration runs as root,
+    /// they refuse a directory every user may write to without the sticky bit
+    /// (SEC-root-refuses-world-writable-directories §2).
+    fn walker(&self) -> Walker {
+        Walker::giving(self.root, self.given)
+    }
 }
 
 impl NodeFiles for NoFollow {
@@ -402,11 +423,11 @@ impl NodeFiles for NoFollow {
     }
 
     fn open(&self, path: &Path) -> io::Result<Option<File>> {
-        no_follow::read_file(path)
+        no_follow::read_file(path, self.walker())
     }
 
     fn list(&self, path: &Path) -> io::Result<Option<Vec<(OsString, EntryKind)>>> {
-        Ok(no_follow::list(path)?.map(|listed| {
+        Ok(no_follow::list(path, self.walker())?.map(|listed| {
             listed
                 .into_iter()
                 .map(|(name, kind)| {
@@ -880,6 +901,37 @@ mod tests {
         assert!(!layout.journal().exists(), "nothing was made");
         ready_store(&store, owner, ungiven(owner), false).unwrap();
         assert!(!layout.journal().exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-refuses-world-writable-directories §2: run as root, the migration refuses a
+    // metric store of mode 0777, and a store below a directory of that mode, in the first pass
+    // and the second, naming the directory and the chmod; nothing is made in it. The sticky bit
+    // passes.
+    // Verifies: SEC-root-refuses-world-writable-directories
+    #[test]
+    fn a_metric_store_every_user_may_write_to_is_refused_before_the_migration_writes() {
+        let (dir, owner) = scratch("every-user");
+        let walker = Walker::giving(owner.uid, Some(owner));
+        let open = dir.join("open");
+        let store = open.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let layout = Layout::of_store(&store);
+        for refused in [&store, &open] {
+            std::fs::set_permissions(refused, std::fs::Permissions::from_mode(0o777)).unwrap();
+            for make in [false, true] {
+                let why = ready_store(&store, owner, walker, make).unwrap_err();
+                assert!(
+                    why.starts_with(&format!("{} has the mode 777", refused.display()))
+                        && why.contains(&format!("`chmod o-w {}`", refused.display())),
+                    "{why}"
+                );
+            }
+            assert!(!layout.base.exists(), "nothing was made");
+            std::fs::set_permissions(refused, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        }
+        ready_store(&store, owner, walker, true).unwrap();
+        assert!(layout.journal().is_dir());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

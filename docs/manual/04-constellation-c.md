@@ -237,9 +237,10 @@ that minute.
 The by-hand way, `imedge csr --hub-link`, `imedge-hub ca sign --roles <roles> <request>`,
 `imedge certificate --hub-link`, and `imedge trust --hub-link`, also exists. Run as root, its
 commands give the files they write to `imedge` and refuse a directory `imedge` cannot write to,
-as `imedge enroll` does. A certificate that `imedge-hub ca sign` issues for a node's UUID
-replaces the CA's record of it, so the node's certificate of the hub link cannot renew. Prefer
-the enrollment.
+as `imedge enroll` does. They also refuse a directory every user may write to without the sticky
+bit, such as one of mode 0777 for `hub-ca.pem`, naming it and the `chmod`. A certificate that
+`imedge-hub ca sign` issues for a node's UUID replaces the CA's record of it, so the node's
+certificate of the hub link cannot renew. Prefer the enrollment.
 
 ## Configuration of an edge node
 
@@ -280,6 +281,10 @@ per-target = 1000               # traps kept per target (default 1000)
 # rrdtool = "/usr/bin/rrdtool"
 # locale = "C.UTF-8"
 ```
+
+`rrdcached` must name a program that serves in the process the node starts, as rrdcached with
+its option `-g` does; a program that forks or daemonizes, such as a wrapper that does not `exec`
+rrdcached, is refused.
 
 [Constellation A](02-constellation-a.md#configuration) explains `allowed-networks`; in
 Constellation C the hub's REST tokens decide who names a target, and the setting still bounds

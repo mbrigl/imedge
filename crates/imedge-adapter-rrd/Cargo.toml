@@ -10,10 +10,11 @@ publish.workspace = true
 [dependencies]
 imedge-domain.workspace = true
 imedge-app.workspace = true
-# SIGTERM to the store's rrdcached without unsafe code, and the inventory written through the
-# store's directory as it was opened (SEC-root-gives-what-it-made §7); async-snmp already brings
-# nix.
-nix = { version = "0.31", default-features = false, features = ["fs", "signal"] }
+# SIGTERM to the store's rrdcached without unsafe code, the inventory written through the
+# store's directory as it was opened (SEC-root-gives-what-it-made §7), and the peer of
+# rrdcached's socket (SO_PEERCRED, SEC-root-checks-helper-peers); async-snmp already
+# brings nix.
+nix = { version = "0.31", default-features = false, features = ["fs", "signal", "socket"] }
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11"

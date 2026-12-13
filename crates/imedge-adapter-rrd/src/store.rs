@@ -171,6 +171,9 @@ pub struct RrdStore {
     pub counters: StoreCounters,
     /// The store's own rrdcached, until the store stops it.
     daemon: Mutex<Option<Daemon>>,
+    /// The process of the rrdcached the store started, kept once it stopped; none where the
+    /// store uses an rrdcached that already answered.
+    served_by: Option<u32>,
     /// Where the store reports the files it creates and deletes, once the composition root
     /// gave it.
     records: OnceLock<Arc<MetricFileRecords>>,
@@ -254,6 +257,7 @@ impl RrdStore {
             inventory: Mutex::new(inventory),
             scheduled: Mutex::new(Vec::new()),
             counters: StoreCounters::default(),
+            served_by: daemon.as_ref().map(Daemon::id),
             daemon: Mutex::new(daemon),
             records: OnceLock::new(),
             reporting: Mutex::new(()),
@@ -262,6 +266,26 @@ impl RrdStore {
 
     pub fn info(&self) -> &MetricStoreInfo {
         &self.info
+    }
+
+    /// A connection to the store's rrdcached. Where the store started it, each connection is
+    /// refused before its first command unless the peer of the socket is that process, which
+    /// the store has not reaped yet, so its id is no other process's
+    /// (SEC-root-checks-helper-peers). Once the store stopped it, none is made. The lock of the
+    /// rrdcached is held until the peer is checked, so that no stop reaps it in between.
+    fn connect(&self) -> io::Result<RrdCached> {
+        let daemon = lock(&self.daemon);
+        if self.served_by.is_some() && daemon.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                format!(
+                    "the store {} stopped its rrdcached and reaches none on {}",
+                    self.info.name,
+                    self.layout.socket().display()
+                ),
+            ));
+        }
+        RrdCached::connect(&self.layout.socket(), self.served_by)
     }
 
     /// The process of the store's rrdcached, where the store started it; a hook for tests, which
@@ -275,6 +299,9 @@ impl RrdStore {
     /// rrdcached from then on. The node stops its stores so as it stops, since a store may still
     /// be held, such as by a peer link's methods, when the node's threads have ended.
     pub fn stop(&self) {
+        // The kept connection goes too, so that the next command connects anew, which a stopped
+        // store refuses.
+        *lock(&self.connection) = None;
         let daemon = lock(&self.daemon).take();
         drop(daemon);
     }
@@ -296,7 +323,7 @@ impl RrdStore {
     fn write_grouped(&self, updates: &[Update<'_>], files_at_most: usize) -> io::Result<Vec<Sent>> {
         let mut connection = lock(&self.connection);
         if connection.is_none() {
-            *connection = Some(RrdCached::connect(&self.layout.socket())?);
+            *connection = Some(self.connect()?);
         }
         let client = connection.as_mut().expect("connected above");
         match self.write_updates(client, updates, files_at_most) {
@@ -557,7 +584,7 @@ impl RrdStore {
         if taken.is_empty() {
             return Ok(0);
         }
-        let mut client = RrdCached::connect(&self.layout.socket())?;
+        let mut client = self.connect()?;
         let mut files = Vec::with_capacity(taken.len());
         for entry in &taken {
             files.extend(self.describe(&mut client, entry)?);
@@ -610,7 +637,7 @@ impl RrdStore {
         if unreported.is_empty() {
             return Ok(0);
         }
-        let mut client = RrdCached::connect(&self.layout.socket())?;
+        let mut client = self.connect()?;
         let mut reported = 0;
         for chunk in unreported.chunks(REPORTED_AT_ONCE) {
             reported += self.report(records, &mut client, chunk)?;
@@ -703,7 +730,7 @@ impl RrdStore {
     /// The answer of rrdcached to one command on a connection of its own; a connection that
     /// fails is an error.
     fn ask(&self, verb: &str, line: &str) -> Result<Answer, ManagementError> {
-        RrdCached::connect(&self.layout.socket())
+        self.connect()
             .and_then(|mut client| client.command(line))
             .map_err(|e| ManagementError::Refused(format!("{verb}: {e}")))
     }
@@ -1122,7 +1149,7 @@ impl PerformanceStore for RrdStore {
         else {
             return Ok(None);
         };
-        let mut client = RrdCached::connect(&self.layout.socket())?;
+        let mut client = self.connect()?;
         self.describe(&mut client, &entry)
     }
 

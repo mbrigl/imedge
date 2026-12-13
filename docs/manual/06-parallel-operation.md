@@ -95,7 +95,9 @@ On the PHP edge node, as root
 1. Note the hub's node UUID: `imedge rpc --command node.getUuid` on the hub.
 2. Keep Redis installed for the migration: `dnf mark install redis` (dnf 4) or
    `dnf mark user redis` (dnf 5); on a system with `valkey`, mark that and pass
-   `--redis-server /usr/bin/valkey-server` later.
+   `--redis-server /usr/bin/valkey-server` later. The program `--redis-server` names must serve
+   in the process the migration starts; one that forks or daemonizes, such as a wrapper that does
+   not `exec` the server, is refused.
 3. Let the hub catch up: the PHP node's last position, `last-generated-id` of
    `redis-cli -s /var/lib/imedge/redis/redis.sock XINFO STREAM db-stream-<node UUID>`, equals the
    hub's `datanode.db_stream_position` of the node.

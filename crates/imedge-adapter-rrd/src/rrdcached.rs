@@ -29,7 +29,19 @@ pub struct RrdCached {
 }
 
 impl RrdCached {
-    pub fn connect(socket: &Path) -> io::Result<Self> {
+    /// A connection to the rrdcached on `socket`. Where `served_by` names the process of an
+    /// rrdcached the node started, the connection is refused before its first command unless
+    /// that process is the peer of the socket ([`RrdCached::served_by`]).
+    pub fn connect(socket: &Path, served_by: Option<u32>) -> io::Result<Self> {
+        let client = RrdCached::open(socket)?;
+        match served_by {
+            Some(pid) => client.served_by(socket, pid),
+            None => Ok(client),
+        }
+    }
+
+    /// A connection to whatever listens on `socket`, not checked yet.
+    pub(crate) fn open(socket: &Path) -> io::Result<Self> {
         let stream = UnixStream::connect(socket)?;
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
@@ -37,6 +49,32 @@ impl RrdCached {
             reader: BufReader::new(stream.try_clone()?),
             writer: stream,
         })
+    }
+
+    /// The connection, where the peer of `socket` is the process `pid`, the rrdcached the node
+    /// started; refused otherwise, before a command was sent
+    /// (SEC-root-checks-helper-peers). The kernel took the peer's process when it
+    /// listened (`SO_PEERCRED`), so a socket that another process put in place of rrdcached's
+    /// names that process.
+    ///
+    /// # Errors
+    /// `PermissionDenied`, naming both processes, where the peer is another process.
+    pub(crate) fn served_by(self, socket: &Path, pid: u32) -> io::Result<Self> {
+        let peer =
+            nix::sys::socket::getsockopt(&self.writer, nix::sys::socket::sockopt::PeerCredentials)
+                .map_err(io::Error::from)?
+                .pid();
+        if i64::from(peer) == i64::from(pid) {
+            return Ok(self);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "the process {peer} listens on {}, not the rrdcached {pid} the node started; the \
+                 node sends it nothing",
+                socket.display()
+            ),
+        ))
     }
 
     /// Sends one command and reads its answer.

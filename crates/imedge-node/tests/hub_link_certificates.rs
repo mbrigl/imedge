@@ -411,6 +411,50 @@ fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_writ
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// SEC-root-refuses-world-writable-directories, and the example of the backlog entry
+// root-writes-in-directories-others-may-write-to: run as root, `trust --hub-link` refuses to
+// write `hub-ca.pem` into a directory of mode 0777, where any local user could replace it with a
+// CA of their own; it names the directory and the chmod, and writes nothing there. With the
+// sticky bit, as `/tmp` has it, it writes the CA.
+// Verifies: SEC-root-refuses-world-writable-directories
+#[test]
+fn trust_for_the_hub_link_as_root_refuses_a_directory_every_user_may_write_to() {
+    let (dir, config) = edge_with(
+        "every-user",
+        "ca/hub-ca.pem",
+        "hub-node.pem",
+        "hub-node.key",
+    );
+    let Some(owner) = service_user(&dir) else {
+        return;
+    };
+    let ca = dir.join("ca");
+    std::fs::create_dir(&ca).unwrap();
+    std::fs::set_permissions(&ca, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let hub_ca = CertificateAuthority::create("IMEdge hub CA").unwrap();
+    let why = certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), root(), Some(owner))
+        .unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{ca} has the mode 777, which lets every user write to it without the sticky bit, so \
+             any local user could replace what a command run as root writes below it: run \
+             `chmod o-w {ca}`, or `chmod +t {ca}` where every user must write to it",
+            ca = ca.display()
+        )
+    );
+    assert_eq!(
+        std::fs::read_dir(&ca).unwrap().count(),
+        0,
+        "nothing was written"
+    );
+
+    std::fs::set_permissions(&ca, std::fs::Permissions::from_mode(0o1777)).unwrap();
+    certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), root(), Some(owner)).unwrap();
+    assert_eq!(gid(&ca.join("hub-ca.pem")), owner.gid);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // Review 1 of ticket 04 of the backlog plan, lesser 2: run as root, `csr --hub-link` parses a
 // file at the key's name as a key before it uses it. A file that holds no key is refused, naming
 // it, and stays its owner's (SEC-root-gives-what-it-made §6). The test's own group stands for the

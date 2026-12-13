@@ -7,8 +7,9 @@
 # which Redis printed up to version 6. Redis 7 and later, Debian trixie's 8 among them, print
 # "Ready to accept connections unix" instead, and the node then waits forever: its metric
 # stores never start. This shim runs the real server, diverted to /usr/bin/redis-server.distrib
-# by bench/setup.sh, passes its output on unchanged, and adds the old line after the new one. It
-# changes nothing else: the arguments, the signals, and the exit code are those of the server.
+# by bench/setup.sh, in the shim's own process, passes its output on unchanged, and adds the old
+# line after the new one. It changes nothing else: the process, the arguments, the signals, and
+# the exit code are those of the server.
 
 set -uo pipefail
 
@@ -18,19 +19,14 @@ if [[ $# -ge 1 && -f "$1" ]]; then
   socket="$(awk '$1 == "unixsocket" { print $2 }' "$1")"
 fi
 
-"$real" "$@" > >(
+# The server takes the shim's own process (exec), so it listens in the process its caller
+# started: the migration refuses a Redis server whose peer on the socket is another process
+# (SEC-root-checks-helper-peers), and the signals reach the server itself.
+exec "$real" "$@" > >(
   while IFS= read -r line; do
     printf '%s\n' "$line"
     if [[ -n "$socket" && "$line" == *"Ready to accept connections unix"* ]]; then
       printf 'The server is now ready to accept connections at %s\n' "$socket"
     fi
   done
-) &
-server=$!
-trap 'kill -TERM "$server" 2>/dev/null' TERM INT HUP QUIT
-while true; do
-  wait "$server"
-  status=$?
-  # wait returns above 128 when a trapped signal interrupts it; the server may still run.
-  kill -0 "$server" 2>/dev/null || exit "$status"
-done
+)

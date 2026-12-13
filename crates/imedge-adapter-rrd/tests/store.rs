@@ -910,3 +910,139 @@ fn settings_without_programs() -> imedge_adapter_rrd::Settings {
         },
     }
 }
+
+/// Asserts that a process connected to `listener` at least once and sent nothing on any
+/// connection before it closed it.
+fn nothing_was_sent(listener: &std::os::unix::net::UnixListener) {
+    use std::io::Read;
+    listener.set_nonblocking(true).unwrap();
+    let mut connections = 0;
+    while let Ok((mut stream, _)) = listener.accept() {
+        connections += 1;
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut sent = Vec::new();
+        stream.read_to_end(&mut sent).unwrap();
+        assert!(sent.is_empty(), "sent {:?}", String::from_utf8_lossy(&sent));
+    }
+    assert!(connections > 0, "nothing connected");
+}
+
+// SEC-root-checks-helper-peers, the maintainer's decision D29 of 2026-12-13: after each
+// connect to the socket of an rrdcached the store started, the store checks the peer of the
+// socket (SO_PEERCRED). A socket of another process in place of rrdcached's, here the test's
+// own, is sent no command: neither a write nor a management call reaches it, and each refusal
+// names the process. Once rrdcached's own socket is back, the store writes again. Once the store
+// stopped its rrdcached, it connects nowhere.
+// Verifies: SEC-root-checks-helper-peers
+#[test]
+fn a_socket_of_another_process_in_place_of_rrdcacheds_is_sent_no_command() {
+    if !available() {
+        return;
+    }
+    let dir = directory("peer");
+    let stores = open(&dir);
+    let layout = imedge_adapter_rrd::Layout::of_store(&dir);
+    let kept = layout.base.join("kept.sock");
+    std::fs::rename(layout.socket(), &kept).unwrap();
+    let other = std::os::unix::net::UnixListener::bind(layout.socket()).unwrap();
+    let error = stores.write(&traffic(T + 1, 1000.0)).unwrap_err();
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{error}"
+    );
+    let pid = std::process::id().to_string();
+    assert!(
+        error.to_string().contains("not the rrdcached") && error.to_string().contains(&pid),
+        "{error}"
+    );
+    let why = refused(stores.pending(STORE, "00/00000000000000000000000000000000.rrd"));
+    assert!(why.contains("not the rrdcached"), "{why}");
+    nothing_was_sent(&other);
+    drop(other);
+    std::fs::remove_file(layout.socket()).unwrap();
+    std::fs::rename(&kept, layout.socket()).unwrap();
+    stores.write(&traffic(T + 1, 1000.0)).unwrap();
+    assert_eq!(files(&dir).len(), 1);
+    // Once the store stopped its rrdcached, whose id another process may then take, it connects
+    // to no socket there: neither a write nor a management call, each of which connects anew.
+    stores.stop();
+    let _ = std::fs::remove_file(layout.socket());
+    let other = std::os::unix::net::UnixListener::bind(layout.socket()).unwrap();
+    other.set_nonblocking(true).unwrap();
+    let error = stores.write(&traffic(T + 2, 2000.0)).unwrap_err();
+    assert!(
+        error.to_string().contains("stopped its rrdcached"),
+        "{error}"
+    );
+    let why = refused(stores.pending(STORE, "00/00000000000000000000000000000000.rrd"));
+    assert!(why.contains("stopped its rrdcached"), "{why}");
+    assert!(other.accept().is_err(), "the stopped store connected");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A stand-in for rrdcached in `record`, which writes down there its arguments, one per line,
+/// and then sleeps in its own process without listening anywhere.
+fn rrdcached_that_never_listens(record: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = record.join("rrdcached");
+    let d = record.display();
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {d}/args.new\nmv {d}/args.new {d}/args\nexec sleep 60\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+// SEC-root-checks-helper-peers, at the start: the store waits for the rrdcached it
+// started to answer on its socket. Another process that listens there first, here the test's
+// own, while the started program listens nowhere, is sent no PING: the start is refused.
+// Verifies: SEC-root-checks-helper-peers
+#[test]
+fn a_socket_of_another_process_is_refused_at_the_start_of_rrdcached() {
+    if !available() {
+        return;
+    }
+    let dir = directory("peer-start");
+    let record = dir.join("record");
+    std::fs::create_dir_all(&record).unwrap();
+    let settings = imedge_adapter_rrd::Settings {
+        rrdcached: Some(rrdcached_that_never_listens(&record)),
+        ..settings()
+    };
+    let info = imedge_app::management::MetricStoreInfo {
+        uuid: STORE,
+        name: "snmp".into(),
+        path: dir.join("store"),
+    };
+    let opening = std::thread::spawn(move || {
+        imedge_adapter_rrd::RrdMetricStores::open(vec![info], Some(STORE), &settings)
+            .err()
+            .expect("the start is refused")
+    });
+    let began = std::time::Instant::now();
+    let socket = loop {
+        if let Ok(args) = std::fs::read_to_string(record.join("args"))
+            && let Some(socket) = args.lines().find_map(|line| line.strip_prefix("unix:"))
+        {
+            break std::path::PathBuf::from(socket);
+        }
+        assert!(began.elapsed().as_secs() < 30, "the program did not start");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let other = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let error = opening.join().unwrap();
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{error}"
+    );
+    assert!(error.to_string().contains("not the rrdcached"), "{error}");
+    nothing_was_sent(&other);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

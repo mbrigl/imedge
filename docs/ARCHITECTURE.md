@@ -431,15 +431,18 @@ golden path and the test pattern an agent copies from are named here.
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
   rrdcached with the directories and options of the PHP metric store (`daemon.rs`), so it takes
   over a PHP store's files and journal in place. `rrdcached.rs` is the client of the rrdcached
-  protocol, written here; `store.rs` groups a batch into one update per measured instance and
-  second, creates the file of a new instance with `CREATE -O` in the layout of `layout.rs` (the
-  PHP node's file names, data source names and types, step, start, and fifteen RRAs), and sends
-  the updates as one `BATCH`, counting what rrdcached refuses. `inventory.rs` keeps which file
-  holds which instance in `<store>/imedge-rrd-inventory.jsonl`, so a restarted node writes into
-  its files; a file whose inventory line was lost is found again by its name, a UUID derived from
-  the instance. `rrdtool.rs` runs rrdtool once per command for graphs, exports, and summaries,
-  with the command's words, split as rrdtool's pipe mode splits a line, as its arguments, in the
-  data directory with the configured locale and time zone, and only the verbs a call allows.
+  protocol, written here. Where the store started its rrdcached, each connection, the wait of
+  `Daemon::start` among them, reads the peer of the socket (`SO_PEERCRED`, nix's `getsockopt`) and
+  sends nothing where another process listens there, and a store that stopped its rrdcached connects
+  nowhere (SEC-root-checks-helper-peers); `store.rs` groups a batch into one update per measured
+  instance and second, creates the file of a new instance with `CREATE -O` in the layout of
+  `layout.rs` (the PHP node's file names, data source names and types, step, start, and fifteen
+  RRAs), and sends the updates as one `BATCH`, counting what rrdcached refuses. `inventory.rs` keeps
+  which file holds which instance in `<store>/imedge-rrd-inventory.jsonl`, so a restarted node
+  writes into its files; a file whose inventory line was lost is found again by its name, a UUID
+  derived from the instance. `rrdtool.rs` runs rrdtool once per command for graphs, exports, and
+  summaries, with the command's words, split as rrdtool's pipe mode splits a line, as its arguments,
+  in the data directory with the configured locale and time zone, and only the verbs a call allows.
   `files.rs` holds `RrdFileReader`, the port `RrdFiles` of the hub's comparison of the shadow
   operation: it runs `rrdtool last` and `rrdtool fetch` on a file in the C locale, and
   `rrdtool flushcached` through the rrdcached of its socket, where it is given one; the reader of
@@ -1073,7 +1076,9 @@ golden path and the test pattern an agent copies from are named here.
   of root's and an existing key of root's, naming the `chown`, and sends a pending key of the
   service user's again. Before it writes anything, it refuses a
   directory on the way that user cannot enter, and one it writes to that that user cannot write
-  to, and it checks that again on the descriptor it writes through. `renewal.rs` is the
+  to, and it checks that again on the descriptor it writes through. It refuses a directory of its
+  walk that every user may write to without the sticky bit, naming the `chmod`, in both passes
+  (SEC-root-refuses-world-writable-directories). `renewal.rs` is the
   composition's `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it
   makes the new key and writes it as the pending key before its first request, asks with that key
   until a renewal keeps a certificate of it, also after a restart, keeps a renewed certificate only
@@ -2301,8 +2306,10 @@ The configuration comes from `imedge init`, which the operator runs on a new hos
 under `.imedge/features-enabled/`, the settings under `.imedge/feature/`, each registered metric
 store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the PHP features and
 metric stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`,
-until the ticket of each reads them. Both commands write a new file of mode 0640 owned by the group
-`imedge`, which the service runs as.
+until the ticket of each reads them. Run as root, `import-php` refuses a directory of the PHP
+node that every user may write to without the sticky bit, and so does the import step of
+`migrate-php` (SEC-root-refuses-world-writable-directories). Both commands write a new file of mode
+0640 owned by the group `imedge`, which the service runs as.
 
 `imedge migrate-php` switches a stopped PHP edge node to this node
 ([OPS-edges-switch-one-by-one](adr/OPS-edges-switch-one-by-one.md)): the import above, plus
@@ -2343,13 +2350,22 @@ its walk made, through the walk module `no_follow` and the descriptor it opened
 (SEC-root-gives-what-it-made): the key, the certificate, the CA certificate, the state store, a
 dump reader's private directory and its copy (`NodeFiles::private_dir`), and each store's
 inventory, which the RRD adapter writes through the store's descriptor
-(`composition::open_metric_stores_through`, `RrdMetricStores::open_through`). rrdcached's socket
-and `--output` are still opened by path. Text of the service user's choosing that reaches root's
-terminal, such as a refused file name, a Redis reply in an error, or rrdcached's messages, goes
-through `imedge_app::text::printable`, which writes out every control character but a newline
-and a tab. The configuration is the exception: TOML keeps the C1 controls as they are, and
-escaping them would change a literal string, so the README has it written to `--output`, not to
-root's terminal. The migration reads and checks everything first and writes only then, so a
+(`composition::open_metric_stores_through`, `RrdMetricStores::open_through`). Run as root, it
+refuses a directory of its walk that every user may write to without the sticky bit, a store,
+rrdcached's directories, and the directories of the PHP node's files it reads among them
+(SEC-root-refuses-world-writable-directories). rrdcached's socket, a dump's Redis socket,
+and `--output` are still opened by path. After each connect to the socket of rrdcached or of a
+dump's Redis server, the adapter that started it sends nothing until the peer of the socket
+(`SO_PEERCRED`) shows the process it started; a socket the service user put there is refused
+before the first command, and a dump reader sends it no `SHUTDOWN` (SEC-root-checks-helper-peers).
+Both run in the process that util-linux `setsid` was started in, rrdcached with `-g`; the Dev
+Container's `redis-server`, `bench/redis-server-shim`, `exec`s the real server for this. Text
+of the service user's choosing that reaches root's terminal, such as a refused file name, a
+Redis reply in an error, or rrdcached's messages, goes through `imedge_app::text::printable`,
+which writes out every control character but a newline and a tab. The configuration is the
+exception: TOML keeps the C1 controls as they are, and escaping them would change a literal
+string, so the README has it written to `--output`, not to root's terminal.
+The migration reads and checks everything first and writes only then, so a
 failed run leaves nothing a rerun trips over; it writes none of the PHP node's files, so
 `packaging/imedge-rollback-php.sh` (installed as `imedge-rollback-php`) takes a node back by
 installing again the PHP packages the switch recorded, moving the Rust node's own files aside, and

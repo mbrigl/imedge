@@ -125,13 +125,14 @@ $ systemctl start imedge
 ```
 
 The import reads `node.json`, the enabled PHP features and their settings, the registered metric
-stores, and `IMEDGE_SOCKET` of the unit's environment files. It refuses a field it has no place
-for. The program `imedge` runs the role edge alone; the hub is the program `imedge-hub`. So the
-import refuses a PHP node with the inventory feature, enabled or holding settings, whose database
-credentials belong to a hub, and `--role` with the role hub or all-in-one; the switch of the hub,
-not built yet, is to import such a node. `--output` writes a new file readable by the group
-`imedge` of the service; `--group` names another. `imedge run` reports readiness to systemd and
-stops on SIGTERM.
+stores, and `IMEDGE_SOCKET` of the unit's environment files. It refuses a field it has no place for.
+Run as root, it refuses a directory on the way to a file it reads, or one it lists, that every user
+may write to without the sticky bit, naming it and the `chmod`. The program `imedge` runs the role
+edge alone; the hub is the program `imedge-hub`. So the import refuses a PHP node with the inventory
+feature, enabled or holding settings, whose database credentials belong to a hub, and `--role` with
+the role hub or all-in-one; the switch of the hub, not built yet, is to import such a node.
+`--output` writes a new file readable by the group `imedge` of the service; `--group` names another.
+`imedge run` reports readiness to systemd and stops on SIGTERM.
 
 ### Installing the node
 
@@ -356,6 +357,9 @@ missing and then opened one of root's that is empty, to the service user `imedge
 them. Before it sends the token, it refuses where that user or its group
 does not exist, where `imedge` cannot enter a directory on the way, and where a directory of the
 key or the certificate exists and `imedge` cannot write to it, naming the `chown` that fixes it.
+Run as root, it also refuses a directory on the way or of the key or the certificate that every
+user may write to without the sticky bit, naming it and the `chmod o-w` or `chmod +t` that fixes
+it.
 It also refuses a symbolic link on the way to those directories, run as root or not, such as a
 `/var/lib/imedge` linked to another disk, since `imedge` could swap such a link while root
 writes there: name the real path with `--pki`, or in `[hub-link]`. Its certificates of
@@ -958,6 +962,8 @@ metric store of its own, and a daily comparison holds both against each other:
    program `--redis-server` names, before it writes anything. The migration and the node start
    `redis-server` and rrdcached through `setsid` of util-linux (`/usr/bin/setsid` or
    `/bin/setsid`), which every distribution this runbook names installs; without it they refuse.
+   Each must serve in the process started: a `--redis-server` or an `[rrd] rrdcached` program
+   that forks or daemonizes, such as a wrapper that does not `exec` the server, is refused.
 3. Let the hub catch up: the Rust node's change stream starts above the last position the hub
    stored for the node, and an entry of the PHP node above it never reaches the hub. Compare the
    PHP node's last position, `last-generated-id` of
@@ -1030,6 +1036,10 @@ metric store of its own, and a daily comparison holds both against each other:
      to `imedge` first. It refuses a link in place of one of them, a store or rrdcached directory
      `imedge` cannot write to, and a directory on the way that `imedge` cannot enter, before it
      writes anything.
+
+   Run as root, it refuses each directory on these ways, each store, and rrdcached's directories
+   where every user may write to them without the sticky bit, naming the directory and the
+   `chmod o-w` or `chmod +t` that fixes it, before it writes anything.
 
    Last, it gives what it wrote as root to the service user and its group, `imedge` (`--owner`,
    `--group`, by name or number): the directory `pki` where it made it, the key, certificate, and

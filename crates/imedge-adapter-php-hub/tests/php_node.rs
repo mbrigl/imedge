@@ -89,7 +89,10 @@ fn send(writer: &mut UnixStream, words: &[&str]) {
     writer.write_all(request.as_bytes()).unwrap();
 }
 
+// The reader reaches the Redis server it started, which listens in the process it started, so
+// it passes the check of the peer (SEC-root-checks-helper-peers).
 // Verifies: OPS-edges-switch-one-by-one, API-mixed-operation-compatible
+// Verifies: SEC-root-checks-helper-peers
 #[test]
 fn the_last_position_of_the_change_stream_is_read_from_the_dump() {
     let Some(program) = redis_server() else {
@@ -671,4 +674,89 @@ fn the_reader_given_a_directory() {
     copy.read_to_end(&mut copied).unwrap();
     assert_eq!(copied, std::fs::read(home.join("redis/dump.rdb")).unwrap());
     std::fs::write(home.join("copied"), copied.len().to_string()).unwrap();
+}
+
+/// A stand-in for redis-server in `record`, which answers `--version` as `real` does, writes
+/// down there its arguments, one per line, and then sleeps in its own process without listening
+/// anywhere.
+fn server_that_never_listens(record: &Path, real: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = record.join("redis-server");
+    let (r, d) = (real.display(), record.display());
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in --version) exec {r} \"$@\";; esac\n\
+             printf '%s\\n' \"$@\" > {d}/args.new\nmv {d}/args.new {d}/args\nexec sleep 60\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+// SEC-root-checks-helper-peers, the maintainer's decision D29 of 2026-12-13: the
+// migration, run as root, reads a dump through the Redis server it started, and checks the peer
+// of the server's socket (SO_PEERCRED) after its connect. Another process that listens there
+// first, here the test's own, while the started program listens nowhere, is sent no command,
+// not even PING or SHUTDOWN: the read is refused, naming the process, and the reader's
+// directory is gone.
+// Verifies: SEC-root-checks-helper-peers
+#[test]
+fn a_socket_of_another_process_in_place_of_the_redis_servers_is_sent_no_command() {
+    use std::io::Read;
+    let Some(real) = redis_server() else {
+        return;
+    };
+    let home = directory("peer");
+    let record = home.join("record");
+    std::fs::create_dir_all(home.join("redis")).unwrap();
+    std::fs::create_dir_all(&record).unwrap();
+    std::fs::write(home.join("redis/dump.rdb"), b"REDIS0011").unwrap();
+    let program = server_that_never_listens(&record, &real);
+    let reading = {
+        let home = home.clone();
+        std::thread::spawn(move || {
+            php_node::last_stream_position(&home, NODE, &program, &Following)
+                .expect_err("the read is refused")
+        })
+    };
+    let began = std::time::Instant::now();
+    let socket = loop {
+        if let Ok(args) = std::fs::read_to_string(record.join("args")) {
+            let args: Vec<&str> = args.lines().collect();
+            if let Some(at) = args.iter().position(|arg| *arg == "--unixsocket") {
+                break PathBuf::from(args[at + 1]);
+            }
+        }
+        assert!(began.elapsed().as_secs() < 30, "the program did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let other = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let error = reading.join().unwrap();
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{error}"
+    );
+    let pid = std::process::id().to_string();
+    assert!(
+        error.to_string().contains("not the Redis server") && error.to_string().contains(&pid),
+        "{error}"
+    );
+    other.set_nonblocking(true).unwrap();
+    let (mut stream, _) = other.accept().expect("the reader connected");
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut sent = Vec::new();
+    stream.read_to_end(&mut sent).unwrap();
+    assert!(sent.is_empty(), "sent {:?}", String::from_utf8_lossy(&sent));
+    assert!(other.accept().is_err(), "the reader connected once");
+    assert!(
+        !socket.parent().unwrap().exists(),
+        "the reader's directory stays"
+    );
+    std::fs::remove_dir_all(&home).unwrap();
 }
