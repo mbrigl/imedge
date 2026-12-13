@@ -1,6 +1,6 @@
 # SEC-root-refuses-third-user-directories: A command run as root refuses a directory of a third local user
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-13
 - **Deciders:** Project maintainer
 - **Applies to:** the walks of `crates/imedge-node/src/no_follow.rs` that SEC-root-refuses-world-writable-directories applies to, which are `check`, `open_given`, `open_directory_at`, `make_private`, `read_file`, and `list`, and their check `Walker::may_pass`, reached through `Walker::may_write_below` and `walk_reading`, with `home_of`; the walk of `ready_store` and `NoFollow` in `crates/imedge-node/src/migrate_php.rs`; `import` and its reads in `crates/imedge-node/src/import_php.rs`; and `import_node` of `crates/imedge-node/src/main.rs`
