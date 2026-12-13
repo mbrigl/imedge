@@ -1,6 +1,6 @@
 # SEC-root-walks-named-paths: A command run as root walks to the files the operator names by path
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-13
 - **Deciders:** Project maintainer
 - **Applies to:** the files the operator names by path to the edge's program, outside the walk of SEC-root-gives-what-it-made: `--output` of `init`, `import-php`, and `migrate-php`, by `write_output` of `crates/imedge-node/src/main.rs` and `crates/imedge-node/src/output.rs`; the configuration that `hub follow` and `hub accept` read and replace, in `crates/imedge-node/src/hub_command.rs`, and their wiring, `init_trusts`, `hub_command`, and `read_table` of `crates/imedge-node/src/main.rs`; the files of `--env-file`, by `read_socket` of `crates/imedge-node/src/import_php.rs`; `read_named`, `check_new_named`, `write_new_named`, `replace_named`, and `Walker::of` of `crates/imedge-node/src/no_follow.rs`; `AsRoot` of `crates/imedge-node/src/service_user.rs`; and the source test of the gives in `crates/imedge-node/tests/architecture.rs`
