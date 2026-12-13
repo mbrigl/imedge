@@ -452,8 +452,8 @@ fn run(command: Command) -> Result<(), String> {
                 role,
                 beside_hub,
             };
-            let config = import_php::import(&home, &options).map_err(|e| e.to_string())?;
-            write_output(&output, &config.to_toml())
+            let egid = nix::unistd::getegid().as_raw();
+            import_node(&home, &options, &output, euid, egid)
         }
         #[cfg(feature = "php-hub")]
         Command::MigratePhp {
@@ -562,6 +562,28 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
     Ok((address.to_owned(), uuid))
 }
 
+/// Imports the PHP node under `home` and writes its configuration to `output`. Run as root, its
+/// effective uid `euid` being 0, the import refuses a directory on the way to a file it reads
+/// that every user may write to without the sticky bit. The import gives nothing, so root itself,
+/// of the group `egid`, stands for the service user that marks a run as root ([`given_as`],
+/// SEC-root-refuses-world-writable-directories §6).
+fn import_node(
+    home: &Path,
+    options: &import_php::ImportOptions,
+    output: &Output,
+    euid: u32,
+    egid: u32,
+) -> Result<(), String> {
+    let Ok(as_root) = given_as(euid, || {
+        Ok::<_, std::convert::Infallible>(ServiceUser {
+            uid: euid,
+            gid: egid,
+        })
+    });
+    let config = import_php::import(home, options, euid, as_root).map_err(|e| e.to_string())?;
+    write_output(output, &config.to_toml())
+}
+
 #[cfg(feature = "php-hub")]
 /// Migrates the PHP node under `home`, checking the configuration before anything is written
 /// and writing it last, once its key, certificate, CA, state store, and RRD files are in place.
@@ -579,7 +601,14 @@ fn migrate(
         uid: user_id(owner)?,
         gid: group_id(&output.group)?,
     };
-    let config = migrate_php::configuration(home, options)?;
+    let given = migration_gives_to(euid, service);
+    let owners = migrate_php::Owners {
+        root: euid,
+        service,
+        given,
+        helpers: given.map(|ServiceUser { uid, gid }| imedge_adapter_rrd::RunAs { uid, gid }),
+    };
+    let config = migrate_php::configuration(home, options, owners)?;
     let text = config.to_toml();
     let named = output
         .output
@@ -589,13 +618,6 @@ fn migrate(
         return Err(format!("{} exists; it is never replaced", named.display()));
     }
     Config::parse(&text, &named).map_err(|e| e.to_string())?;
-    let given = migration_gives_to(euid, service);
-    let owners = migrate_php::Owners {
-        root: euid,
-        service,
-        given,
-        helpers: given.map(|ServiceUser { uid, gid }| imedge_adapter_rrd::RunAs { uid, gid }),
-    };
     let migrated = migrate_php::migrate(home, &config, options, owners)?;
     write_output(output, &text)?;
     for warning in &migrated.warnings {
@@ -755,7 +777,7 @@ fn group_id(name: &str) -> Result<u32, String> {
 mod tests {
     use clap::Parser;
 
-    use super::{Cli, ServiceUser, id_of, owner_as};
+    use super::{Cli, Output, ServiceUser, id_of, import_node, owner_as};
 
     // The review of 2026-11-29: a user or group the files of /etc do not list, such as one of
     // LDAP alone, is named by its number, as chown takes it; a name the files list wins.
@@ -812,6 +834,51 @@ mod tests {
                 assert_eq!(super::migration_gives_to(euid, service), None, "{euid}");
             }
         }
+    }
+
+    // SEC-root-refuses-world-writable-directories §2, §6, and the maintainer's decision D36 of
+    // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, refuses a
+    // directory of the PHP node of mode 0777, here `.imedge/feature`, and writes no
+    // configuration. Run as another user, it reads through it and writes the configuration.
+    // Verifies: SEC-root-refuses-world-writable-directories
+    #[test]
+    fn import_php_as_root_refuses_a_directory_every_user_may_write_to_and_writes_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir =
+            std::env::temp_dir().join(format!("imedge-import-every-user-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let feature = dir.join("home/.imedge/feature");
+        std::fs::create_dir_all(&feature).unwrap();
+        std::fs::write(
+            dir.join("home/.imedge/node.json"),
+            r#"{"config-type": "IMEdge/Node", "config-version": "v1",
+                "uuid": "8d3b1f60-2c4e-4b7a-a1d9-5e6f7a8b9c0d", "name": "n1",
+                "connections": {}, "listeners": {}}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&feature, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let options = imedge_node::import_php::ImportOptions {
+            env_files: Vec::new(),
+            role: None,
+            beside_hub: false,
+        };
+        let written = dir.join("node.toml");
+        let output = Output {
+            output: Some(written.clone()),
+            group: nix::unistd::getegid().as_raw().to_string(),
+        };
+        let own = nix::unistd::geteuid().as_raw();
+        let egid = nix::unistd::getegid().as_raw();
+        let why = import_node(&dir.join("home"), &options, &output, 0, egid).unwrap_err();
+        assert!(
+            why.contains(&format!("{} has the mode 777", feature.display()))
+                && why.contains(&format!("`chmod o-w {}`", feature.display())),
+            "{why}"
+        );
+        assert!(!written.exists(), "no configuration was written");
+        import_node(&dir.join("home"), &options, &output, own, egid).unwrap();
+        assert!(written.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // A build without the PHP hub's support offers none of the commands of the PHP mesh: no

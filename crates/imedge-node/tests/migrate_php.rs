@@ -333,6 +333,37 @@ fn handed(node: &PhpNode) -> Vec<PathBuf> {
     ]
 }
 
+/// Migrates `node` by the library as root, the test's user standing for root, which it passes as
+/// root's uid, and for the service user, with the group `gid`; the hub's position is `last`.
+fn migrate_as_root(
+    node: &PhpNode,
+    last: StreamPosition,
+    gid: u32,
+) -> Result<migrate_php::Migrated, String> {
+    let (_, uid) = common::own_user(&node.dir);
+    let options = MigrateOptions {
+        import: ImportOptions {
+            env_files: vec![node.dir.join("sysconfig")],
+            role: None,
+            beside_hub: false,
+        },
+        peers: [(HUB_ADDRESS.to_owned(), HUB)].into(),
+        pki: node.home.join("pki"),
+        redis_server: program("redis-server").unwrap(),
+        hub: HubSource::Named(last),
+        force: false,
+    };
+    let service = ServiceUser { uid, gid };
+    let owners = Owners {
+        root: uid,
+        service,
+        given: Some(service),
+        helpers: None,
+    };
+    let config = migrate_php::configuration(&node.home, &options, owners)?;
+    migrate_php::migrate(&node.home, &config, &options, owners)
+}
+
 // The review of 2026-11-29: the runbook had root run chown -R on files in directories of the
 // service user, which could swap a directory for a link and so get a directory of root's. The
 // migration gives what its walk made to the service user itself (SEC-root-gives-what-it-made
@@ -361,28 +392,7 @@ fn the_migration_gives_what_it_wrote_to_the_service_user() {
         std::fs::remove_dir_all(&node.dir).unwrap();
         return;
     };
-    let (_, uid) = common::own_user(&node.dir);
-    let options = MigrateOptions {
-        import: ImportOptions {
-            env_files: vec![node.dir.join("sysconfig")],
-            role: None,
-            beside_hub: false,
-        },
-        peers: [(HUB_ADDRESS.to_owned(), HUB)].into(),
-        pki: node.home.join("pki"),
-        redis_server: program("redis-server").unwrap(),
-        hub: HubSource::Named(last),
-        force: false,
-    };
-    let config = migrate_php::configuration(&node.home, &options).unwrap();
-    let service = ServiceUser { uid, gid };
-    let owners = Owners {
-        root: uid,
-        service,
-        given: Some(service),
-        helpers: None,
-    };
-    let migrated = migrate_php::migrate(&node.home, &config, &options, owners);
+    let migrated = migrate_as_root(&node, last, gid);
     assert!(migrated.is_ok(), "{migrated:?}");
     for path in handed(&node) {
         let meta = std::fs::symlink_metadata(&path).unwrap();
@@ -392,6 +402,72 @@ fn the_migration_gives_what_it_wrote_to_the_service_user() {
     // service user before rrdcached starts in it.
     let journal = Layout::of_store(&node.store).journal();
     assert_eq!(std::fs::metadata(&journal).unwrap().gid(), gid);
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+/// Migrates `node` as root with the directory `open` of its home of mode 0777, and asserts that
+/// the migration refuses it, naming it and the chmod, before it writes anything.
+fn refused_before_any_write(node: &PhpNode, last: StreamPosition, open: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(open, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let (_, gid) = common::own_group(&node.dir);
+    let why = migrate_as_root(node, last, gid).err().unwrap();
+    assert!(
+        why.contains(&format!("{} has the mode 777", open.display()))
+            && why.contains(&format!("`chmod o-w {}`", open.display())),
+        "{why}"
+    );
+    for path in handed(node) {
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    assert!(!Layout::of_store(&node.store).journal().exists());
+}
+
+// SEC-root-refuses-world-writable-directories §2, and the maintainer's decisions D33 of
+// 2026-12-13 and review round 2: run as root, the migration reads the PHP node's files through
+// no directory every user may write to without the sticky bit. A local user swapped the CA in
+// the directory of trusted CAs, of mode 0777, which the migration lists and reads; the key's
+// directory of mode 0777 is one it reads from alone. Each is refused, naming the directory and
+// the chmod, before the migration writes anything.
+// Verifies: SEC-root-refuses-world-writable-directories
+#[test]
+fn a_swapped_ca_in_a_directory_every_user_may_write_to_is_refused_before_the_migration_writes() {
+    if !available() {
+        return;
+    }
+    let last = StreamPosition {
+        ms: now_ms(),
+        seq: 0,
+    };
+    let node = php_node("every-user-trust", last);
+    let trust = node.home.join(".imedge/trust");
+    let swapped = TestCa::new("a local user's CA");
+    std::fs::write(trust.join("IMEdge__CA-0123.pem"), swapped.certificate()).unwrap();
+    refused_before_any_write(&node, last, &trust);
+    std::fs::remove_dir_all(&node.dir).unwrap();
+
+    let node = php_node("every-user-key", last);
+    refused_before_any_write(&node, last, &node.home.join(".imedge/ssl/private"));
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
+// SEC-root-refuses-world-writable-directories §2, and the maintainer's decision D36 of
+// 2026-12-13: run as root, the migration's import step reads the PHP node's configuration
+// through no directory every user may write to without the sticky bit either. Here the
+// directory of the features' settings has the mode 0777; it is refused before the migration
+// writes anything.
+// Verifies: SEC-root-refuses-world-writable-directories
+#[test]
+fn a_feature_directory_every_user_may_write_to_is_refused_before_the_migration_writes() {
+    if !available() {
+        return;
+    }
+    let last = StreamPosition {
+        ms: now_ms(),
+        seq: 0,
+    };
+    let node = php_node("every-user-feature", last);
+    refused_before_any_write(&node, last, &node.home.join(".imedge/feature"));
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 

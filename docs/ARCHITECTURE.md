@@ -1073,7 +1073,9 @@ golden path and the test pattern an agent copies from are named here.
   of root's and an existing key of root's, naming the `chown`, and sends a pending key of the
   service user's again. Before it writes anything, it refuses a
   directory on the way that user cannot enter, and one it writes to that that user cannot write
-  to, and it checks that again on the descriptor it writes through. `renewal.rs` is the
+  to, and it checks that again on the descriptor it writes through. It refuses a directory of its
+  walk that every user may write to without the sticky bit, naming the `chmod`, in both passes
+  (SEC-root-refuses-world-writable-directories). `renewal.rs` is the
   composition's `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it
   makes the new key and writes it as the pending key before its first request, asks with that key
   until a renewal keeps a certificate of it, also after a restart, keeps a renewed certificate only
@@ -2301,8 +2303,10 @@ The configuration comes from `imedge init`, which the operator runs on a new hos
 under `.imedge/features-enabled/`, the settings under `.imedge/feature/`, each registered metric
 store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the PHP features and
 metric stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`,
-until the ticket of each reads them. Both commands write a new file of mode 0640 owned by the group
-`imedge`, which the service runs as.
+until the ticket of each reads them. Run as root, `import-php` refuses a directory of the PHP
+node that every user may write to without the sticky bit, and so does the import step of
+`migrate-php` (SEC-root-refuses-world-writable-directories). Both commands write a new file of mode
+0640 owned by the group `imedge`, which the service runs as.
 
 `imedge migrate-php` switches a stopped PHP edge node to this node
 ([OPS-edges-switch-one-by-one](adr/OPS-edges-switch-one-by-one.md)): the import above, plus
@@ -2343,7 +2347,10 @@ its walk made, through the walk module `no_follow` and the descriptor it opened
 (SEC-root-gives-what-it-made): the key, the certificate, the CA certificate, the state store, a
 dump reader's private directory and its copy (`NodeFiles::private_dir`), and each store's
 inventory, which the RRD adapter writes through the store's descriptor
-(`composition::open_metric_stores_through`, `RrdMetricStores::open_through`). rrdcached's socket
+(`composition::open_metric_stores_through`, `RrdMetricStores::open_through`). Run as root, it
+refuses a directory of its walk that every user may write to without the sticky bit, a store,
+rrdcached's directories, and the directories of the PHP node's files it reads among them
+(SEC-root-refuses-world-writable-directories). rrdcached's socket
 and `--output` are still opened by path. Text of the service user's choosing that reaches root's
 terminal, such as a refused file name, a Redis reply in an error, or rrdcached's messages, goes
 through `imedge_app::text::printable`, which writes out every control character but a newline

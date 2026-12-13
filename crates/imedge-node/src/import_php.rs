@@ -33,7 +33,8 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::config::{Config, Feature, HUB_ONLY_FEATURES};
-use crate::no_follow;
+use crate::no_follow::{self, Walker};
+use crate::service_user::ServiceUser;
 
 /// The home directory of the PHP node's user, as its package creates it.
 pub const DEFAULT_HOME: &str = "/var/lib/imedge";
@@ -94,15 +95,28 @@ pub struct ImportOptions {
 pub const EDGE_BESIDE_HUB_SOCKET: &str = "/run/imedge-edge/node.sock";
 
 /// Reads the configuration of the PHP node under `home` into a configuration of this node, an
-/// edge node. It refuses another role, and a PHP node with the duties of a hub.
-pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportError> {
+/// edge node. It refuses another role, and a PHP node with the duties of a hub. `root` is the
+/// command's effective uid, and `as_root` is some where the command runs as root
+/// (`crate::service_user::given_as`): the import then refuses a directory on the way to a file it
+/// reads that every user may write to without the sticky bit
+/// (SEC-root-refuses-world-writable-directories). It gives nothing.
+///
+/// # Errors
+/// Where a file cannot be read or is refused, or holds what the import has no place for.
+pub fn import(
+    home: &Path,
+    options: &ImportOptions,
+    root: u32,
+    as_root: Option<ServiceUser>,
+) -> Result<Config, ImportError> {
+    let reading = Walker::giving(root, as_root);
     if let Some(role) = options.role.filter(|r| *r != NodeRole::Edge) {
         return Err(ImportError::HubDuties {
             cause: format!("--role {role}"),
         });
     }
     let node_path = home.join(NODE_FILE);
-    let mut node = read_object(&node_path)?;
+    let mut node = read_object(&node_path, reading)?;
     check_format(&node_path, &mut node, NODE_TYPE)?;
     let uuid_text = take_string(&node_path, &mut node, "uuid")?;
     let uuid =
@@ -117,7 +131,7 @@ pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportErro
         ));
     }
 
-    let mut features = read_features(home)?;
+    let mut features = read_features(home, reading)?;
     if options.beside_hub {
         features.retain(|name, _| !HUB_ONLY_FEATURES.contains(&name.as_str()));
     } else if let Some(cause) = hub_duty(&features) {
@@ -131,7 +145,7 @@ pub fn import(home: &Path, options: &ImportOptions) -> Result<Config, ImportErro
     } else if let Some(socket) = read_socket(&options.env_files)? {
         config.node.socket = socket;
     }
-    config.metric_stores = read_metric_stores(home, &features)?;
+    config.metric_stores = read_metric_stores(home, &features, reading)?;
     if options.beside_hub {
         leave_out_the_hubs_stores(&mut config.metric_stores, &mut features);
     }
@@ -199,10 +213,10 @@ fn hub_duty(features: &BTreeMap<String, Feature>) -> Option<String> {
     })
 }
 
-fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> {
+fn read_features(home: &Path, reading: Walker) -> Result<BTreeMap<String, Feature>, ImportError> {
     let mut features = BTreeMap::new();
     let enabled_dir = home.join(".imedge/features-enabled");
-    for (name, kind) in list_dir(&enabled_dir)? {
+    for (name, kind) in list_dir(&enabled_dir, reading)? {
         let path = enabled_dir.join(&name);
         if kind != SFlag::S_IFLNK || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(invalid(
@@ -221,12 +235,12 @@ fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> 
         );
     }
     let settings_dir = home.join(".imedge/feature");
-    for (file, _) in list_dir(&settings_dir)? {
+    for (file, _) in list_dir(&settings_dir, reading)? {
         let Some(name) = file.strip_suffix(".json") else {
             continue;
         };
         let path = settings_dir.join(&file);
-        let settings = json_object_to_table(&path, read_object(&path)?)?;
+        let settings = json_object_to_table(&path, read_object(&path, reading)?)?;
         features
             .entry(name.to_owned())
             .or_insert(Feature {
@@ -241,6 +255,7 @@ fn read_features(home: &Path) -> Result<BTreeMap<String, Feature>, ImportError> 
 fn read_metric_stores(
     home: &Path,
     features: &BTreeMap<String, Feature>,
+    reading: Walker,
 ) -> Result<BTreeMap<String, toml::Table>, ImportError> {
     let settings = home.join(".imedge/feature/metrics.json");
     let mut stores = BTreeMap::new();
@@ -285,7 +300,7 @@ fn read_metric_stores(
             ));
         }
         let path = Path::new(dir).join(STORE_FILE);
-        let mut store = read_object(&path)?;
+        let mut store = read_object(&path, reading)?;
         check_format(&path, &mut store, STORE_TYPE)?;
         stores.insert(dir.to_owned(), json_object_to_table(&path, store)?);
     }
@@ -322,8 +337,8 @@ fn read_socket(env_files: &[PathBuf]) -> Result<Option<PathBuf>, ImportError> {
 
 /// The entries of the directory `dir` with their kinds, none where it is missing, listed without
 /// following a link.
-fn list_dir(dir: &Path) -> Result<Vec<(String, SFlag)>, ImportError> {
-    let listed = no_follow::list(dir).map_err(|source| ImportError::Read {
+fn list_dir(dir: &Path, reading: Walker) -> Result<Vec<(String, SFlag)>, ImportError> {
+    let listed = no_follow::list(dir, reading).map_err(|source| ImportError::Read {
         path: dir.to_owned(),
         source,
     })?;
@@ -337,17 +352,19 @@ fn list_dir(dir: &Path) -> Result<Vec<(String, SFlag)>, ImportError> {
 }
 
 /// The JSON object of the file `path`, read without following a link.
-fn read_object(path: &Path) -> Result<Map<String, Value>, ImportError> {
+fn read_object(path: &Path, reading: Walker) -> Result<Map<String, Value>, ImportError> {
     let failed = |source| ImportError::Read {
         path: path.to_owned(),
         source,
     };
-    let mut file = no_follow::read_file(path).map_err(failed)?.ok_or_else(|| {
-        failed(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "No such file or directory",
-        ))
-    })?;
+    let mut file = no_follow::read_file(path, reading)
+        .map_err(failed)?
+        .ok_or_else(|| {
+            failed(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "No such file or directory",
+            ))
+        })?;
     let mut text = String::new();
     #[allow(
         clippy::disallowed_methods,
