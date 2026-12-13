@@ -471,6 +471,64 @@ fn a_feature_directory_every_user_may_write_to_is_refused_before_the_migration_w
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
+// SEC-root-refuses-third-user-directories §2, §4, and the backlog entry
+// root-walks-through-directories-of-a-third-user: run as root, the migration reads the PHP node's
+// files through no directory of a user other than root and the user of `--owner`. Uids other than
+// the test's own stand for root and the service user, so that the test's user owns the PHP node's
+// directories as a third user. The migration refuses the first of them, naming it and its owner,
+// before it writes anything.
+// Verifies: SEC-root-refuses-third-user-directories
+#[test]
+fn a_php_node_below_a_directory_of_a_third_user_is_refused_before_the_migration_writes() {
+    if !available() {
+        return;
+    }
+    let last = StreamPosition {
+        ms: now_ms(),
+        seq: 0,
+    };
+    let node = php_node("third-user", last);
+    let (_, uid) = common::own_user(&node.dir);
+    let (_, gid) = common::own_group(&node.dir);
+    let mine = common::first_own(&node.dir);
+    let options = MigrateOptions {
+        import: ImportOptions {
+            env_files: vec![node.dir.join("sysconfig")],
+            role: None,
+            beside_hub: false,
+        },
+        peers: [(HUB_ADDRESS.to_owned(), HUB)].into(),
+        pki: node.home.join("pki"),
+        redis_server: program("redis-server").unwrap(),
+        hub: HubSource::Named(last),
+        force: false,
+    };
+    let service = ServiceUser { uid: uid + 2, gid };
+    let owners = Owners {
+        root: uid + 1,
+        service,
+        given: Some(service),
+        helpers: None,
+    };
+    let why = migrate_php::configuration(&node.home, &options, owners)
+        .and_then(|config| migrate_php::migrate(&node.home, &config, &options, owners))
+        .err()
+        .unwrap();
+    assert_eq!(
+        why,
+        format!(
+            "cannot read {}: {}",
+            node.home.join(".imedge/node.json").display(),
+            common::third_user(&mine, service.uid)
+        )
+    );
+    for path in handed(&node) {
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    assert!(!Layout::of_store(&node.store).journal().exists());
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
 // SEC-root-gives-what-it-made §2: run by another user than root, the migration gives nothing,
 // but it checks the access of the user of `--owner` all the same, and refuses a metric store
 // that user cannot write to before it writes anything, naming the store. Here the store is the

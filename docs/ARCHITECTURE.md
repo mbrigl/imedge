@@ -1078,7 +1078,9 @@ golden path and the test pattern an agent copies from are named here.
   directory on the way that user cannot enter, and one it writes to that that user cannot write
   to, and it checks that again on the descriptor it writes through. It refuses a directory of its
   walk that every user may write to without the sticky bit, naming the `chmod`, in both passes
-  (SEC-root-refuses-world-writable-directories). `renewal.rs` is the
+  (SEC-root-refuses-world-writable-directories). It refuses one, too, that a user other than root
+  and the service user owns (SEC-root-refuses-third-user-directories).
+  `renewal.rs` is the
   composition's `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it
   makes the new key and writes it as the pending key before its first request, asks with that key
   until a renewal keeps a certificate of it, also after a restart, keeps a renewed certificate only
@@ -2308,7 +2310,11 @@ store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the 
 metric stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`,
 until the ticket of each reads them. Run as root, `import-php` refuses a directory of the PHP
 node that every user may write to without the sticky bit, and so does the import step of
-`migrate-php` (SEC-root-refuses-world-writable-directories). Both commands write a new file of mode
+`migrate-php` (SEC-root-refuses-world-writable-directories). Both refuse one that a user other
+than root and the service user owns (SEC-root-refuses-third-user-directories). `import-php` has
+no service user and gives nothing: its walk, `Walker::reading_from`, trusts the owner of `--home`
+from the home down, which `import_php::home_of` reads with the home's inode from its descriptor,
+and only root outside it. Both commands write a new file of mode
 0640 owned by the group `imedge`, which the service runs as.
 
 `imedge migrate-php` switches a stopped PHP edge node to this node
@@ -2353,11 +2359,13 @@ inventory, which the RRD adapter writes through the store's descriptor
 (`composition::open_metric_stores_through`, `RrdMetricStores::open_through`). Run as root, it
 refuses a directory of its walk that every user may write to without the sticky bit, a store,
 rrdcached's directories, and the directories of the PHP node's files it reads among them
-(SEC-root-refuses-world-writable-directories). rrdcached's socket, a dump's Redis socket,
-and `--output` are still opened by path. After each connect to the socket of rrdcached or of a
-dump's Redis server, the adapter that started it sends nothing until the peer of the socket
-(`SO_PEERCRED`) shows the process it started; a socket the service user put there is refused
-before the first command, and a dump reader sends it no `SHUTDOWN` (SEC-root-checks-helper-peers).
+(SEC-root-refuses-world-writable-directories), and each of them that a user other than root and
+the user of `--owner` owns (SEC-root-refuses-third-user-directories). rrdcached's socket, a
+dump's Redis socket, and `--output` are still opened by path. After each connect to the socket of
+rrdcached or of a dump's Redis server, the adapter that started it sends nothing until the peer of
+the socket (`SO_PEERCRED`) shows the process it started; a socket the service user put there is
+refused before the first command, and a dump reader sends it no `SHUTDOWN`
+(SEC-root-checks-helper-peers).
 Both run in the process that util-linux `setsid` was started in, rrdcached with `-g`; the Dev
 Container's `redis-server`, `bench/redis-server-shim`, `exec`s the real server for this. Text
 of the service user's choosing that reaches root's terminal, such as a refused file name, a

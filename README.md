@@ -127,10 +127,13 @@ $ systemctl start imedge
 The import reads `node.json`, the enabled PHP features and their settings, the registered metric
 stores, and `IMEDGE_SOCKET` of the unit's environment files. It refuses a field it has no place for.
 Run as root, it refuses a directory on the way to a file it reads, or one it lists, that every user
-may write to without the sticky bit, naming it and the `chmod`. The program `imedge` runs the role
-edge alone; the hub is the program `imedge-hub`. So the import refuses a PHP node with the inventory
-feature, enabled or holding settings, whose database credentials belong to a hub, and `--role` with
-the role hub or all-in-one; the switch of the hub, not built yet, is to import such a node.
+may write to without the sticky bit, naming it and the `chmod`. It also refuses a directory above
+`--home` that a user other than root owns, and one from `--home` down that a user other than root
+and the owner of `--home` owns, naming it. A metric store it reads outside `--home` must lie in
+directories of root's, even where `imedge` owns it. The program `imedge` runs the role edge alone;
+the hub is the program `imedge-hub`. So the import refuses a PHP node with the inventory feature,
+enabled or holding settings, whose database credentials belong to a hub, and `--role` with the role
+hub or all-in-one; the switch of the hub, not built yet, is to import such a node.
 `--output` writes a new file readable by the group `imedge` of the service; `--group` names another.
 `imedge run` reports readiness to systemd and stops on SIGTERM.
 
@@ -359,7 +362,9 @@ does not exist, where `imedge` cannot enter a directory on the way, and where a 
 key or the certificate exists and `imedge` cannot write to it, naming the `chown` that fixes it.
 Run as root, it also refuses a directory on the way or of the key or the certificate that every
 user may write to without the sticky bit, naming it and the `chmod o-w` or `chmod +t` that fixes
-it.
+it. It also refuses a directory there that a user other than root and `imedge` owns, such as
+`/home/alice/pki`, naming it: name another path, or give a directory that serves the node alone to
+`imedge`.
 It also refuses a symbolic link on the way to those directories, run as root or not, such as a
 `/var/lib/imedge` linked to another disk, since `imedge` could swap such a link while root
 writes there: name the real path with `--pki`, or in `[hub-link]`. Its certificates of
@@ -1039,7 +1044,10 @@ metric store of its own, and a daily comparison holds both against each other:
 
    Run as root, it refuses each directory on these ways, each store, and rrdcached's directories
    where every user may write to them without the sticky bit, naming the directory and the
-   `chmod o-w` or `chmod +t` that fixes it, before it writes anything.
+   `chmod o-w` or `chmod +t` that fixes it, before it writes anything. It refuses each of them,
+   and each directory of the PHP node's files it reads, that a user other than root and the user
+   of `--owner` owns, naming the directory: name another path, or give a directory that serves
+   the node alone to that user.
 
    Last, it gives what it wrote as root to the service user and its group, `imedge` (`--owner`,
    `--group`, by name or number): the directory `pki` where it made it, the key, certificate, and

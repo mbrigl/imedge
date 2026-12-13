@@ -94,12 +94,37 @@ pub struct ImportOptions {
 /// socket `/run/imedge/node.sock` itself (API-mysql-hub-serves-local-socket §6).
 pub const EDGE_BESIDE_HUB_SOCKET: &str = "/run/imedge-edge/node.sock";
 
+pub use crate::no_follow::Home;
+
+/// Whom the reads of the import trust beside root where the command runs as root
+/// (SEC-root-refuses-third-user-directories §4).
+#[derive(Debug, Clone, Copy)]
+pub enum AsRoot {
+    /// The service user of `--owner`, in every directory: the import step of `migrate-php`.
+    Service(ServiceUser),
+    /// The owner of `--home`, from the home down, every directory above it being root's:
+    /// `import-php`, which has no service user and gives nothing.
+    Home(Home),
+}
+
+/// The PHP node's home `home` as `import-php` run as root trusts it: its owner, which already
+/// controls every file below it, from the home down, and every directory above it root's
+/// (SEC-root-refuses-third-user-directories §4). The home is opened from `/`, none of it through
+/// a link; each read walks from `/` again and checks every directory.
+///
+/// # Errors
+/// Naming the home or a directory on the way that is missing or cannot be opened.
+pub fn home_of(home: &Path) -> Result<Home, String> {
+    no_follow::home_of(home)
+}
+
 /// Reads the configuration of the PHP node under `home` into a configuration of this node, an
 /// edge node. It refuses another role, and a PHP node with the duties of a hub. `root` is the
 /// command's effective uid, and `as_root` is some where the command runs as root
 /// (`crate::service_user::given_as`): the import then refuses a directory on the way to a file it
 /// reads that every user may write to without the sticky bit
-/// (SEC-root-refuses-world-writable-directories). It gives nothing.
+/// (SEC-root-refuses-world-writable-directories), or that a user owns whom `as_root` does not
+/// trust there (SEC-root-refuses-third-user-directories). It gives nothing.
 ///
 /// # Errors
 /// Where a file cannot be read or is refused, or holds what the import has no place for.
@@ -107,9 +132,13 @@ pub fn import(
     home: &Path,
     options: &ImportOptions,
     root: u32,
-    as_root: Option<ServiceUser>,
+    as_root: Option<AsRoot>,
 ) -> Result<Config, ImportError> {
-    let reading = Walker::giving(root, as_root);
+    let reading = match as_root {
+        Some(AsRoot::Service(service)) => Walker::giving(root, Some(service)),
+        Some(AsRoot::Home(trusted)) => Walker::reading_from(root, trusted),
+        None => Walker::giving(root, None),
+    };
     if let Some(role) = options.role.filter(|r| *r != NodeRole::Edge) {
         return Err(ImportError::HubDuties {
             cause: format!("--role {role}"),

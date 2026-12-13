@@ -452,8 +452,7 @@ fn run(command: Command) -> Result<(), String> {
                 role,
                 beside_hub,
             };
-            let egid = nix::unistd::getegid().as_raw();
-            import_node(&home, &options, &output, euid, egid)
+            import_node(&home, &options, &output, euid)
         }
         #[cfg(feature = "php-hub")]
         Command::MigratePhp {
@@ -564,26 +563,18 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
 
 /// Imports the PHP node under `home` and writes its configuration to `output`. Run as root, its
 /// effective uid `euid` being 0, the import refuses a directory on the way to a file it reads
-/// that every user may write to without the sticky bit. The import gives nothing, so root itself,
-/// of the group `egid`, stands for the service user that marks a run as root ([`given_as`],
-/// SEC-root-refuses-world-writable-directories §6).
+/// that every user may write to without the sticky bit, or that a user owns other than root and,
+/// from the home down, the owner of `home`, which already controls its files ([`given_as`],
+/// SEC-root-refuses-world-writable-directories §6, SEC-root-refuses-third-user-directories §4).
+/// Each directory above `home` must be root's. The import gives nothing.
 fn import_node(
     home: &Path,
     options: &import_php::ImportOptions,
     output: &Output,
     euid: u32,
-    egid: u32,
 ) -> Result<(), String> {
-    // The walker the import makes of this result, `Walker::giving`, has root itself stand for the
-    // service user, with `gives: true` where the run is root's. It serves the import's reads
-    // alone, which refuse a directory every user may write to. No give may ever reach it: it would
-    // hand root's files to root, not to the service user.
-    let Ok(as_root) = given_as(euid, || {
-        Ok::<_, std::convert::Infallible>(ServiceUser {
-            uid: euid,
-            gid: egid,
-        })
-    });
+    let as_root = given_as(euid, || import_php::home_of(home))?;
+    let as_root = as_root.map(import_php::AsRoot::Home);
     let config = import_php::import(home, options, euid, as_root).map_err(|e| e.to_string())?;
     write_output(output, &config.to_toml())
 }
@@ -781,6 +772,10 @@ fn group_id(name: &str) -> Result<u32, String> {
 mod tests {
     use clap::Parser;
 
+    use std::path::PathBuf;
+
+    use imedge_node::import_php;
+
     use super::{Cli, Output, ServiceUser, id_of, import_node, owner_as};
 
     // The review of 2026-11-29: a user or group the files of /etc do not list, such as one of
@@ -840,49 +835,178 @@ mod tests {
         }
     }
 
-    // SEC-root-refuses-world-writable-directories §2, §6, and the maintainer's decision D36 of
-    // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, refuses a
-    // directory of the PHP node of mode 0777, here `.imedge/feature`, and writes no
-    // configuration. Run as another user, it reads through it and writes the configuration.
-    // Verifies: SEC-root-refuses-world-writable-directories
-    #[test]
-    fn import_php_as_root_refuses_a_directory_every_user_may_write_to_and_writes_nothing() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir =
-            std::env::temp_dir().join(format!("imedge-import-every-user-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let feature = dir.join("home/.imedge/feature");
-        std::fs::create_dir_all(&feature).unwrap();
+    /// A PHP node's home at `home`, its parent being the system's temporary directory, which
+    /// the owner of `/` owns, and the options and the output, `<home>.toml`, of its import.
+    fn php_home(home: &std::path::Path) -> (import_php::ImportOptions, Output, PathBuf) {
+        let _ = std::fs::remove_dir_all(home);
+        std::fs::create_dir_all(home.join(".imedge/feature")).unwrap();
         std::fs::write(
-            dir.join("home/.imedge/node.json"),
+            home.join(".imedge/node.json"),
             r#"{"config-type": "IMEdge/Node", "config-version": "v1",
                 "uuid": "8d3b1f60-2c4e-4b7a-a1d9-5e6f7a8b9c0d", "name": "n1",
                 "connections": {}, "listeners": {}}"#,
         )
         .unwrap();
-        std::fs::set_permissions(&feature, std::fs::Permissions::from_mode(0o777)).unwrap();
-        let options = imedge_node::import_php::ImportOptions {
+        let options = import_php::ImportOptions {
             env_files: Vec::new(),
             role: None,
             beside_hub: false,
         };
-        let written = dir.join("node.toml");
+        let written = home.with_extension("toml");
+        let _ = std::fs::remove_file(&written);
         let output = Output {
             output: Some(written.clone()),
             group: nix::unistd::getegid().as_raw().to_string(),
         };
+        (options, output, written)
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("imedge-import-{name}-{}", std::process::id()))
+    }
+
+    // SEC-root-refuses-world-writable-directories §2, §6, and the maintainer's decision D36 of
+    // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, refuses a
+    // directory of the PHP node of mode 0777, here `.imedge/feature`, and writes no
+    // configuration. Run as another user, it reads through it and writes the configuration. The
+    // home lies right in the temporary directory, which root owns, since a directory above it of
+    // the test's user would be refused first (SEC-root-refuses-third-user-directories §4).
+    // Verifies: SEC-root-refuses-world-writable-directories
+    #[test]
+    fn import_php_as_root_refuses_a_directory_every_user_may_write_to_and_writes_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = temp("every-user");
+        let (options, output, written) = php_home(&home);
+        let feature = home.join(".imedge/feature");
+        std::fs::set_permissions(&feature, std::fs::Permissions::from_mode(0o777)).unwrap();
         let own = nix::unistd::geteuid().as_raw();
-        let egid = nix::unistd::getegid().as_raw();
-        let why = import_node(&dir.join("home"), &options, &output, 0, egid).unwrap_err();
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
         assert!(
             why.contains(&format!("{} has the mode 777", feature.display()))
                 && why.contains(&format!("`chmod o-w {}`", feature.display())),
             "{why}"
         );
         assert!(!written.exists(), "no configuration was written");
-        import_node(&dir.join("home"), &options, &output, own, egid).unwrap();
+        import_node(&home, &options, &output, own).unwrap();
         assert!(written.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_file(&written).unwrap();
+    }
+
+    // SEC-root-refuses-third-user-directories §4, and the maintainer's decisions D42 and D43 of
+    // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, trusts the
+    // owner of `--home` from the home down, as `/var/lib/imedge` is `imedge`'s below the
+    // directories of root. Here the home is the test's user's, right in the temporary directory,
+    // which root owns: the import reads it and writes the configuration. Where the migration's
+    // service user, another uid, is trusted instead, the test's user is a third user, and the
+    // import refuses the home.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn import_php_as_root_reads_a_home_of_its_owner_and_refuses_a_directory_of_a_third_user() {
+        let home = temp("third-user");
+        let (options, output, written) = php_home(&home);
+        let own = nix::unistd::geteuid().as_raw();
+        assert_ne!(own, 0, "the test runs as another user than root");
+        import_node(&home, &options, &output, 0).unwrap();
+        assert!(written.exists(), "the configuration was written");
+
+        let other = import_php::AsRoot::Service(ServiceUser {
+            uid: own + 1,
+            gid: nix::unistd::getegid().as_raw(),
+        });
+        let why = import_php::import(&home, &options, 0, Some(other))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            why.contains(&format!(
+                "{} is owned by the user {own}, neither by root, which runs the command, nor by \
+                 the service user ({})",
+                home.display(),
+                own + 1
+            )),
+            "{why}"
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_file(&written).unwrap();
+    }
+
+    // SEC-root-refuses-third-user-directories §4, and the maintainer's decision D43 of
+    // 2026-12-13: the owner of `--home` is trusted from the home down alone. A user who owns a
+    // directory above the home could otherwise replace the home with one of their own and so
+    // become its owner. Here the test's user owns the home and the directory above it, and
+    // `import-php` run as root refuses that directory, naming it, and writes nothing.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn import_php_as_root_refuses_a_home_below_a_directory_root_does_not_own() {
+        let above = temp("above");
+        let home = above.join("home");
+        let (options, output, written) = php_home(&home);
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot read {node}: {}",
+                outside_home(&above),
+                node = home.join(".imedge/node.json").display(),
+            )
+        );
+        assert!(!written.exists(), "no configuration was written");
+        std::fs::remove_dir_all(&above).unwrap();
+    }
+
+    /// The refusal of the directory `path` of the test's user outside `--home` by `import-php`
+    /// run as root (SEC-root-refuses-third-user-directories §5).
+    fn outside_home(path: &std::path::Path) -> String {
+        format!(
+            "{path} is owned by the user {own}, not by root, which runs the command, and lies \
+             outside --home, where the import run as root trusts root alone, so that user could \
+             replace what the import reads below it: name a --home whose directories above it \
+             root owns, and keep what the import reads outside --home in directories of root's",
+            path = path.display(),
+            own = nix::unistd::geteuid().as_raw(),
+        )
+    }
+
+    // SEC-root-refuses-third-user-directories §4, §5, the maintainer's decision D43 of
+    // 2026-12-13, and lesser finding 1 of review round 2 of item B: a directory the import reads
+    // outside `--home` and not above it, here a registered metric store, is trusted to root
+    // alone, even where the owner of `--home` owns it. `import-php` run as root refuses the store
+    // of the test's user, which owns the home too, naming it as lying outside `--home`, and
+    // writes nothing. Run as another user, it reads the store.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn import_php_as_root_refuses_a_metric_store_outside_the_home_root_does_not_own() {
+        let home = temp("store-home");
+        let store = temp("store");
+        let (options, output, written) = php_home(&home);
+        std::fs::write(
+            home.join(".imedge/feature/metrics.json"),
+            format!(r#"{{"registered-metric-stores": ["{}"]}}"#, store.display()),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&store);
+        std::fs::create_dir_all(store.join(".icinga-metrics")).unwrap();
+        std::fs::write(
+            store.join(".icinga-metrics/metric-store.json"),
+            r#"{"config-type": "Metrics/Store", "config-version": "v1"}"#,
+        )
+        .unwrap();
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot read {file}: {}",
+                outside_home(&store),
+                file = store.join(".icinga-metrics/metric-store.json").display(),
+            )
+        );
+        assert!(!written.exists(), "no configuration was written");
+        let own = nix::unistd::geteuid().as_raw();
+        import_node(&home, &options, &output, own).unwrap();
+        assert!(written.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_dir_all(&store).unwrap();
+        std::fs::remove_file(&written).unwrap();
     }
 
     // A build without the PHP hub's support offers none of the commands of the PHP mesh: no

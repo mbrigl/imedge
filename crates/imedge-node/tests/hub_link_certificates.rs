@@ -277,16 +277,12 @@ fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_u
         uid: owner.uid + 1,
         gid: own,
     };
+    // The directories of the test's user on the way to the key are the third user's, too, so
+    // the walk refuses the first of them before the key is read
+    // (SEC-root-refuses-third-user-directories). The refusal of the key itself by its owner is
+    // the test of `At::read_key` in no_follow.rs, whose key lies in the temporary directory.
     let why = certificates::hub_link_csr(&config, root() + 2, Some(third)).unwrap_err();
-    assert_eq!(
-        why,
-        format!(
-            "{} is owned by the user {}, neither by root, which runs the command, nor by the \
-             service user",
-            key.display(),
-            owner.uid
-        )
-    );
+    assert_eq!(why, common::third_user(&common::first_own(&key), third.uid));
     assert_eq!(gid(&key), own, "not given");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -452,6 +448,42 @@ fn trust_for_the_hub_link_as_root_refuses_a_directory_every_user_may_write_to() 
     std::fs::set_permissions(&ca, std::fs::Permissions::from_mode(0o1777)).unwrap();
     certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), root(), Some(owner)).unwrap();
     assert_eq!(gid(&ca.join("hub-ca.pem")), owner.gid);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// SEC-root-refuses-third-user-directories, and the example of the backlog entry
+// root-walks-through-directories-of-a-third-user: run as root, `trust --hub-link` refuses to
+// write `hub-ca.pem` below a directory that a user other than root and the service user owns,
+// such as `/home/alice/pki`, where that user could replace it with a CA of their own; it names
+// the directory, its owner, and the `chown`, and writes nothing there. Uids other than the
+// test's own stand for root and the service user, so that the test's user is the third user.
+// Verifies: SEC-root-refuses-third-user-directories
+#[test]
+fn trust_for_the_hub_link_as_root_refuses_a_directory_of_a_third_user() {
+    let (dir, config) = edge_with(
+        "third-user",
+        "pki/hub-ca.pem",
+        "hub-node.pem",
+        "hub-node.key",
+    );
+    let own = root();
+    let pki = dir.join("pki");
+    std::fs::create_dir(&pki).unwrap();
+    let mine = common::first_own(&pki);
+    let service = ServiceUser {
+        uid: own + 2,
+        gid: nix::unistd::getegid().as_raw(),
+    };
+    let hub_ca = CertificateAuthority::create("IMEdge hub CA").unwrap();
+    let why =
+        certificates::trust_hub_ca(&config, &hub_ca.certificate_pem(), own + 1, Some(service))
+            .unwrap_err();
+    assert_eq!(why, common::third_user(&mine, service.uid));
+    assert_eq!(
+        std::fs::read_dir(&pki).unwrap().count(),
+        0,
+        "nothing was written"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -238,7 +238,9 @@ The by-hand way, `imedge csr --hub-link`, `imedge-hub ca sign --roles <roles> <r
 `imedge certificate --hub-link`, and `imedge trust --hub-link`, also exists. Run as root, its
 commands give the files they write to `imedge` and refuse a directory `imedge` cannot write to,
 as `imedge enroll` does. They also refuse a directory every user may write to without the sticky
-bit, such as one of mode 0777 for `hub-ca.pem`, naming it and the `chmod`. A certificate that
+bit, such as one of mode 0777 for `hub-ca.pem`, naming it and the `chmod`. They refuse a directory
+that a user other than root and `imedge` owns, such as `/home/alice/pki`, naming it; name another
+path there. A certificate that
 `imedge-hub ca sign` issues for a node's UUID replaces the CA's record of it, so the node's
 certificate of the hub link cannot renew. Prefer the enrollment.
 

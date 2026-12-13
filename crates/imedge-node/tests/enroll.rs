@@ -799,14 +799,11 @@ async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
     let why = enroll_for(&config, &address, &pki, &token(&ca), own + 2, owner)
         .await
         .unwrap_err();
-    assert_eq!(
-        why,
-        format!(
-            "{} is owned by the user {own}, neither by root, which runs the command, nor by the \
-             service user",
-            pending.display()
-        )
-    );
+    // The directories of the test's user on the way to the key are the third user's, too, so
+    // the walk refuses the first of them before the key is read
+    // (SEC-root-refuses-third-user-directories). The refusal of the key itself by its owner is
+    // the test of `At::read_key` in no_follow.rs, whose key lies in the temporary directory.
+    assert_eq!(why, common::third_user(&common::first_own(&pki), owner.uid));
     assert!(
         received.lock().unwrap().is_empty(),
         "no request reached the hub"
