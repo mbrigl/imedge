@@ -962,6 +962,8 @@ metric store of its own, and a daily comparison holds both against each other:
    program `--redis-server` names, before it writes anything. The migration and the node start
    `redis-server` and rrdcached through `setsid` of util-linux (`/usr/bin/setsid` or
    `/bin/setsid`), which every distribution this runbook names installs; without it they refuse.
+   Each must serve in the process started: a `--redis-server` or an `[rrd] rrdcached` program
+   that forks or daemonizes, such as a wrapper that does not `exec` the server, is refused.
 3. Let the hub catch up: the Rust node's change stream starts above the last position the hub
    stored for the node, and an entry of the PHP node above it never reaches the hub. Compare the
    PHP node's last position, `last-generated-id` of

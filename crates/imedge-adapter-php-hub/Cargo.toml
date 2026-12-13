@@ -13,6 +13,9 @@ imedge-app.workspace = true
 imedge-wire.workspace = true
 imedge-php-schema.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# The peer of the socket of a dump reader's Redis server (SO_PEERCRED) without unsafe code
+# (SEC-root-checks-helper-peers); the RRD adapter already brings nix.
+nix = { version = "0.31", default-features = false, features = ["socket"] }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true

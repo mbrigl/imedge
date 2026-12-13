@@ -142,8 +142,14 @@ impl Daemon {
                     program.display()
                 )));
             }
-            if let Ok(mut client) = RrdCached::connect(&layout.socket())
-                && client.command("PING").is_ok()
+            // Each connection is checked before PING: another process that listens on the socket
+            // first is sent nothing, and the start is refused
+            // (SEC-root-checks-helper-peers).
+            if let Ok(client) = RrdCached::open(&layout.socket())
+                && client
+                    .served_by(&layout.socket(), daemon.child.id())?
+                    .command("PING")
+                    .is_ok()
             {
                 return Ok(daemon);
             }
@@ -161,7 +167,8 @@ impl Daemon {
         }
     }
 
-    #[cfg(feature = "testing")]
+    /// The process of the rrdcached, which listens on its socket: util-linux `setsid` runs it in
+    /// the process the node started, and `-g` keeps it there, in the foreground.
     pub fn id(&self) -> u32 {
         self.child.id()
     }

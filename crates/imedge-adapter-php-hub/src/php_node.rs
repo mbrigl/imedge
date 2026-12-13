@@ -754,6 +754,14 @@ impl DumpReader {
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         };
+        // The one connection of the reader, checked before its first command, so that a socket
+        // another process put there is sent nothing, not even SHUTDOWN by the drop below.
+        if let Err(e) = served_by(&stream, &socket, child.id()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
         let mut reader = DumpReader {
             child,
             dir,
@@ -784,9 +792,37 @@ impl DumpReader {
     }
 }
 
+/// Whether the peer of `stream`, connected to `socket`, is the process `pid`, the Redis server
+/// the reader started, which [`without_terminal`] runs in the process it started; refused
+/// otherwise (SEC-root-checks-helper-peers). The kernel took the peer's process when it
+/// listened (`SO_PEERCRED`), so a socket that another process put in place of the server's names
+/// that process. A wrapper of the program that runs the server in another process is refused,
+/// too.
+///
+/// # Errors
+/// `PermissionDenied`, naming both processes, where the peer is another process.
+fn served_by(stream: &UnixStream, socket: &Path, pid: u32) -> io::Result<()> {
+    let peer = nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)
+        .map_err(io::Error::from)?
+        .pid();
+    if i64::from(peer) == i64::from(pid) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!(
+            "the process {peer} listens on {}, not the Redis server {pid} the reader of the dump \
+             started; the reader sends it nothing",
+            socket.display()
+        ),
+    ))
+}
+
 impl Drop for DumpReader {
-    /// Stops the server by Redis's own command, which reaches it through any wrapper of the
-    /// program, such as the Dev Container's; a server that is still running after that is killed.
+    /// Stops the server by Redis's own command on the connection the reader checked: the server
+    /// runs in the process the reader started, since a wrapper that runs it in another was
+    /// refused at the start (SEC-root-checks-helper-peers). A server that is still running after
+    /// that is killed.
     fn drop(&mut self) {
         let _ = self.command(&["SHUTDOWN", "NOSAVE"]);
         let deadline = Instant::now() + Duration::from_secs(10);

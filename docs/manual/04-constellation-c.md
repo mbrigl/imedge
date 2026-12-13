@@ -282,6 +282,10 @@ per-target = 1000               # traps kept per target (default 1000)
 # locale = "C.UTF-8"
 ```
 
+`rrdcached` must name a program that serves in the process the node starts, as rrdcached with
+its option `-g` does; a program that forks or daemonizes, such as a wrapper that does not `exec`
+rrdcached, is refused.
+
 [Constellation A](02-constellation-a.md#configuration) explains `allowed-networks`; in
 Constellation C the hub's REST tokens decide who names a target, and the setting still bounds
 where a credential goes. The node polls each SNMP target with the scenarios of the device

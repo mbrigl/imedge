@@ -183,3 +183,64 @@ fn a_php_nodes_file_is_written_into_and_reported_to_no_reader_a_second_time() {
     drop(stores);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The connections to `listener` so far, each with what was sent on it before it was closed.
+fn sent_to(listener: &std::os::unix::net::UnixListener) -> Vec<Vec<u8>> {
+    use std::io::Read;
+    listener.set_nonblocking(true).unwrap();
+    let mut sent = Vec::new();
+    while let Ok((mut stream, _)) = listener.accept() {
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).unwrap();
+        sent.push(bytes);
+    }
+    sent
+}
+
+// SEC-root-checks-helper-peers, the maintainer's decision D29 of 2026-12-13: the
+// migration, run as root, takes over the PHP node's files through the rrdcached it started, by
+// adopt and the report of what is unreported. A socket of another process in place of
+// rrdcached's, here the test's own, as the service user may put one in the store it owns, is
+// sent no command by either: each refuses after its connect. Once rrdcached's own socket is
+// back, the file is reported.
+// Verifies: SEC-root-checks-helper-peers
+#[test]
+fn the_takeover_sends_no_command_to_a_socket_of_another_process() {
+    if !available() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("imedge-adopted-peer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let entry = php_file(&dir);
+    let state = Arc::new(RedbStateStore::open(&dir.join("state.redb")).unwrap());
+    let shared: Arc<dyn StateStore> = state.clone();
+    let records = Arc::new(MetricFileRecords::new(
+        shared,
+        HashMap::from([(DEVICE.parse().unwrap(), TARGET)]),
+    ));
+    let stores = open_store(&dir);
+    assert_eq!(stores.report_to(&records).unwrap(), 0);
+    let layout = Layout::of_store(&dir.join("store"));
+    let kept = layout.base.join("kept.sock");
+    std::fs::rename(layout.socket(), &kept).unwrap();
+    let other = std::os::unix::net::UnixListener::bind(layout.socket()).unwrap();
+    let error = stores.stores()[0].adopt(vec![entry.clone()]).unwrap_err();
+    assert!(error.to_string().contains("not the rrdcached"), "{error}");
+    let error = stores.report_unreported().unwrap_err();
+    assert!(error.to_string().contains("not the rrdcached"), "{error}");
+    let sent = sent_to(&other);
+    assert_eq!(sent.len(), 2, "adopt and the report each connected once");
+    assert!(sent.iter().all(Vec::is_empty), "sent {sent:?}");
+    drop(other);
+    std::fs::remove_file(layout.socket()).unwrap();
+    std::fs::rename(&kept, layout.socket()).unwrap();
+    assert_eq!(stores.report_unreported().unwrap(), 1);
+    assert!(!state.after(StreamPosition::ZERO, 100).unwrap().is_empty());
+    drop(stores);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
