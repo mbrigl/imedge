@@ -858,3 +858,55 @@ fn a_first_measurement_on_the_full_hour_is_written() {
     assert!(info.contains("last_update = 1795291200"), "{info}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// SEC-root-gives-what-it-made §7: the migration, run as root, opens each store through the
+// descriptor its walk opened, and the store writes its inventory through that descriptor. Here
+// the store's path is swapped for a link once the directory was opened, as the service user may
+// swap it while root runs: the inventory lands in the directory that was opened, wherever it
+// went, and nothing lands where the link leads. No rrdcached runs, since the store starts none
+// without its program and opening reaches no socket.
+// Verifies: SEC-root-gives-what-it-made
+#[test]
+fn a_store_opened_through_its_descriptor_writes_its_inventory_there() {
+    use std::os::fd::OwnedFd;
+    let dir = directory("through");
+    let store = dir.join("store");
+    std::fs::create_dir(&store).unwrap();
+    let opened = OwnedFd::from(std::fs::File::open(&store).unwrap());
+    let (away, elsewhere) = (dir.join("store.away"), dir.join("elsewhere"));
+    std::fs::rename(&store, &away).unwrap();
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &store).unwrap();
+    let info = imedge_app::management::MetricStoreInfo {
+        uuid: STORE,
+        name: "snmp".into(),
+        path: store.clone(),
+    };
+    let stores = imedge_adapter_rrd::RrdMetricStores::open_through(
+        vec![(info, opened)],
+        None,
+        &settings_without_programs(),
+    )
+    .unwrap();
+    assert!(away.join(imedge_adapter_rrd::INVENTORY_FILE).is_file());
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "nothing was written through the link"
+    );
+    drop(stores);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The settings of a store that runs no program of rrdtool.
+fn settings_without_programs() -> imedge_adapter_rrd::Settings {
+    imedge_adapter_rrd::Settings {
+        rrdcached: None,
+        rrdcached_as: None,
+        rrdtool: imedge_adapter_rrd::Rrdtool {
+            program: "rrdtool".into(),
+            locale: "C".into(),
+            timezone: None,
+        },
+    }
+}
