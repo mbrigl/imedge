@@ -9,16 +9,17 @@
 //!   `accepted-hub` in the table `[node]`; it refuses while the node follows the PHP hub.
 //!
 //! Each command writes the configuration file in place of the old one, atomically, with the old
-//! file's owner, group, and mode, and changes no other line, so that the operator's comments and
-//! layout stay. It checks that the new file loads to the old configuration with that one setting
-//! changed before it writes. Where the node runs, the command asks it on its local socket for its
-//! positions and has it reload the setting after the write ([`crate::hubs`]); where the node
-//! refuses then, the command puts the old file back. Where the node does not run, it reads the
-//! positions from the state store without writing to it, and the node takes the setting at its
-//! start. A command that refuses changes nothing.
+//! file's owner, group, and mode. It reads the file before it acts on it, and writes it, through
+//! the walk of `crate::no_follow`, which follows no link on the way or in the file's place; run as
+//! root, it refuses a directory on the way that another user than root and the service user
+//! `imedge` could replace the file in (SEC-root-walks-named-paths). It changes no other line, so
+//! that the operator's comments and layout stay. It checks that the new file loads to the old
+//! configuration with that one setting changed before it writes. Where the node runs, the command
+//! asks it on its local socket for its positions and has it reload the setting after the write
+//! ([`crate::hubs`]); where the node refuses then, the command puts the old file back. Where the
+//! node does not run, it reads the positions from the state store without writing to it, and the
+//! node takes the setting at its start. A command that refuses changes nothing.
 
-use std::io::Write as _;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use imedge_app::hub_stream::{KeptPositions, Reader};
@@ -27,6 +28,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::config::Config;
+use crate::no_follow::{self, Walker};
+use crate::service_user::ServiceUser;
+
+/// The most bytes of the configuration file the commands read, as `import-php` reads a file of
+/// the PHP node.
+const CONFIG_AT_MOST: u64 = crate::import_php::CONFIG_AT_MOST;
 
 /// The key of the followed hub in the table `[node]`.
 const FOLLOWED_HUB: &str = "followed-hub";
@@ -43,14 +50,25 @@ pub struct Done {
     pub reloaded: bool,
 }
 
-/// Names `hub` as the hub the node of the configuration `path` follows.
+/// Names `hub` as the hub the node of the configuration `path` follows. `root` is the command's
+/// effective uid, and `service` the service user where it runs as root
+/// (`crate::service_user::given_as`), whom the read and the write trust beside root.
 ///
 /// # Errors
 /// When `hub` is neither the hub of `[hub-link]` nor a PHP hub of `[mesh.peers]`, the operator
 /// accepted another hub, an entry above the position the PHP hub stored is gone where `hub` is
 /// the PHP hub, the file cannot be read or written, or the running node refuses the setting.
-pub fn follow(path: &Path, hub: Uuid) -> Result<Done, String> {
-    let (text, config) = read(path)?;
+pub fn follow(
+    path: &Path,
+    hub: Uuid,
+    root: u32,
+    service: Option<ServiceUser>,
+) -> Result<Done, String> {
+    let file = Named {
+        path,
+        walker: Walker::giving(root, service),
+    };
+    let (text, config) = file.read()?;
     if let Some(accepted) = config.node.accepted_hub
         && accepted != hub
     {
@@ -77,16 +95,21 @@ pub fn follow(path: &Path, hub: Uuid) -> Result<Done, String> {
     }
     let mut wanted = config.clone();
     wanted.node.followed_hub = Some(hub);
-    change(path, &text, &config, &wanted, (FOLLOWED_HUB, hub), &node)
+    change(&file, &text, &config, &wanted, (FOLLOWED_HUB, hub), &node)
 }
 
-/// Records that the operator accepted the Rust hub the node of the configuration `path` follows.
+/// Records that the operator accepted the Rust hub the node of the configuration `path` follows,
+/// trusting `service` beside root as [`follow`] does.
 ///
 /// # Errors
 /// When the node follows the PHP hub, or no hub of `[hub-link]`, the file cannot be read or
 /// written, or the running node refuses the setting.
-pub fn accept(path: &Path) -> Result<Done, String> {
-    let (text, config) = read(path)?;
+pub fn accept(path: &Path, root: u32, service: Option<ServiceUser>) -> Result<Done, String> {
+    let file = Named {
+        path,
+        walker: Walker::giving(root, service),
+    };
+    let (text, config) = file.read()?;
     let hub = match config.followed() {
         Some(Reader::Hub(hub)) => hub,
         Some(Reader::PhpHub) => {
@@ -101,7 +124,7 @@ pub fn accept(path: &Path) -> Result<Done, String> {
     let mut wanted = config.clone();
     wanted.node.accepted_hub = Some(hub);
     change(
-        path,
+        &file,
         &text,
         &config,
         &wanted,
@@ -110,27 +133,41 @@ pub fn accept(path: &Path) -> Result<Done, String> {
     )
 }
 
-/// The text of the file `path` and the configuration it loads to.
-fn read(path: &Path) -> Result<(String, Config), String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let config = Config::parse(&text, path).map_err(|e| e.to_string())?;
-    Ok((text, config))
+/// The configuration file a command changes, and the walk it reads and writes it through.
+struct Named<'a> {
+    path: &'a Path,
+    walker: Walker,
 }
 
-/// Writes `key = "hub"` into the table `[node]` of the file `path`, whose text `text` loads to
+impl Named<'_> {
+    /// The text of the file, read through the walk before the command acts on it, and the
+    /// configuration it loads to (SEC-root-walks-named-paths §2).
+    fn read(&self) -> Result<(String, Config), String> {
+        let text = no_follow::read_named(self.path, self.walker, CONFIG_AT_MOST)?;
+        let config = Config::parse(&text, self.path).map_err(|e| e.to_string())?;
+        Ok((text, config))
+    }
+
+    /// Replaces the file by `content` through the walk (SEC-root-walks-named-paths §5).
+    fn replace(&self, content: &str) -> Result<(), String> {
+        no_follow::replace_named(self.path, content.as_bytes(), self.walker)
+    }
+}
+
+/// Writes `key = "hub"` into the table `[node]` of the file `file`, whose text `text` loads to
 /// `config`, once the new text loads to `wanted`; then has a running `node` reload it, and puts
 /// the old text back where the node refuses.
 fn change(
-    path: &Path,
+    file: &Named,
     text: &str,
     config: &Config,
     wanted: &Config,
     (key, hub): (&str, Uuid),
     node: &Node,
 ) -> Result<Done, String> {
+    let path = file.path;
     if wanted == config {
-        let reloaded = node.reload(path, None)?;
+        let reloaded = node.reload(file, None)?;
         return Ok(Done {
             written: false,
             reloaded,
@@ -145,8 +182,8 @@ fn change(
                 path.display()
             )
         })?;
-    replace(path, new.as_bytes())?;
-    let reloaded = node.reload(path, Some(text))?;
+    file.replace(&new)?;
+    let reloaded = node.reload(file, Some(text))?;
     Ok(Done {
         written: true,
         reloaded,
@@ -224,8 +261,8 @@ impl Node {
     }
 
     /// Has a running node reload the settings of its hubs, and says whether one did; puts the
-    /// text `old` back into `path` where the node does not answer that it took them.
-    fn reload(&self, path: &Path, old: Option<&str>) -> Result<bool, String> {
+    /// text `old` back into `file` where the node does not answer that it took them.
+    fn reload(&self, file: &Named, old: Option<&str>) -> Result<bool, String> {
         if self.stored.is_some() {
             return Ok(false);
         }
@@ -234,7 +271,8 @@ impl Node {
             Err(failed) => failed,
         };
         let restored = match old {
-            Some(old) => replace(path, old.as_bytes())
+            Some(old) => file
+                .replace(old)
                 .map(|()| "; the file is as it was".to_owned())
                 .unwrap_or_else(|e| format!("; the old file could not be put back: {e}")),
             None => String::new(),
@@ -339,42 +377,6 @@ fn with_node_setting(text: &str, key: &str, value: &str) -> Option<String> {
     Some(out.concat())
 }
 
-/// Replaces the file `path`, or the file a link at `path` leads to, by `content`: a new file
-/// beside it, of a name this run alone uses, with the old file's owner, group, and mode, synced,
-/// renamed over it, and the directory synced. SELinux labels and ACLs of the old file are not
-/// carried over; the new file gets those of the directory.
-fn replace(path: &Path, content: &[u8]) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
-    let real = std::fs::canonicalize(path).map_err(failed)?;
-    let old = std::fs::metadata(&real).map_err(failed)?;
-    // A name of this run alone, so that two commands at once never take each other's file.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.subsec_nanos());
-    let name = real.file_name().unwrap_or_default().to_string_lossy();
-    let staged = real.with_file_name(format!(".{name}.{}.{nanos:09}.new", std::process::id()));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&staged)
-        .and_then(|mut file| {
-            std::os::unix::fs::fchown(&file, Some(old.uid()), Some(old.gid()))?;
-            file.set_permissions(std::fs::Permissions::from_mode(old.mode() & 0o7777))?;
-            file.write_all(content)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&staged, &real))
-        .and_then(|()| match real.parent() {
-            Some(dir) => std::fs::File::open(dir)?.sync_all(),
-            None => Ok(()),
-        });
-    if written.is_err() {
-        let _ = std::fs::remove_file(&staged);
-    }
-    written.map_err(failed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,20 +418,22 @@ mod tests {
     }
 
     // Ticket 26 of the hub: the command writes the configuration atomically in place of the old
-    // file, with its owner, group, and mode, through a link to it, and leaves no staged file.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // file, with its owner, group, and mode, and leaves no staged file. The maintainer's decision
+    // D38 of 2026-12-13 (SEC-root-walks-named-paths §5): it writes through the walk, and refuses
+    // a link in the file's place, which it followed before, leaving the file as it was.
+    // Verifies: API-hub-link-drops-deleted-nodes, SEC-root-walks-named-paths
     #[test]
     fn the_file_is_replaced_with_its_owner_group_and_mode() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let dir = std::env::temp_dir().join(format!("imedge-hub-command-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("node.toml");
         std::fs::write(&path, NODE).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-        let link = dir.join("link.toml");
-        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let walker = Walker::giving(nix::unistd::geteuid().as_raw(), None);
         let before = std::fs::metadata(&path).unwrap();
-        replace(&link, b"[node]\n").unwrap();
+        no_follow::replace_named(&path, b"[node]\n", walker).unwrap();
         let after = std::fs::metadata(&path).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"[node]\n");
         assert_eq!(after.mode() & 0o7777, 0o640);
@@ -439,8 +443,17 @@ mod tests {
             before.ino(),
             "a new file took the old one's place"
         );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no staged file"
+        );
+        let link = dir.join("link.toml");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let why = no_follow::replace_named(&link, NODE.as_bytes(), walker).unwrap_err();
+        assert!(why.contains("is a symbolic link"), "{why}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"[node]\n");
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
-        assert!(!dir.join("node.toml.new").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

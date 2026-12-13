@@ -566,6 +566,43 @@ fn a_migration_by_another_user_refuses_a_store_the_owner_cannot_write_to_before_
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
+// SEC-root-walks-named-paths §3, §4: the migration checks `--output` before it writes anything.
+// A link in the file's place, here one that leads nowhere yet, is refused as a file that exists,
+// and the migration writes nothing, neither its files nor where the link leads.
+// Verifies: SEC-root-walks-named-paths
+#[test]
+fn a_link_in_place_of_the_output_is_refused_before_the_migration_writes() {
+    if !available() {
+        return;
+    }
+    let node = php_node(
+        "output-link",
+        StreamPosition {
+            ms: now_ms(),
+            seq: 0,
+        },
+    );
+    let output_path = node.dir.join("node.toml");
+    let led_to = node.dir.join("led-to.toml");
+    std::os::unix::fs::symlink(&led_to, &output_path).unwrap();
+    let peer = format!("{HUB_ADDRESS}={HUB}");
+    let output = migrate(&node, &["--peer", &peer]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "{} exists; it is never replaced",
+            output_path.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!led_to.exists(), "nothing where the link leads");
+    for path in handed(&node) {
+        assert!(!path.exists(), "{} was written", path.display());
+    }
+    std::fs::remove_dir_all(&node.dir).unwrap();
+}
+
 // SEC-root-gives-what-it-made §5, §7: a link the service user puts in place of a metric store,
 // to a store elsewhere, is refused before anything is written, and nothing is written where it
 // leads.

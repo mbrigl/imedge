@@ -22,6 +22,11 @@
 //! (SEC-root-refuses-third-user-directories). It reads the mode and the owner from the
 //! descriptor it opened ([`Walker::may_write_below`]).
 //!
+//! The files the operator names by path, `--output`, the configuration of `hub follow` and `hub
+//! accept`, and the files of `--env-file`, go through this walk too ([`write_new_named`],
+//! [`replace_named`], [`read_file`]), with the user each command trusts ([`Walker::of`],
+//! SEC-root-walks-named-paths).
+//!
 //! The Redis dumps read here are loaded by a `redis-server` that the migration runs as the
 //! service user (`migrate_php`), not by root.
 
@@ -39,7 +44,7 @@ use nix::fcntl::{AtFlags, OFlag, openat, renameat};
 use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat, stat};
 use nix::unistd::{UnlinkatFlags, fsync, unlinkat};
 
-use crate::service_user::{Access, ServiceUser};
+use crate::service_user::{Access, AsRoot, ServiceUser};
 
 /// The names of `path`, made absolute, below `/`. A `..` would lead from a directory opened
 /// without following a link to its real parent, wherever that lies, so it is refused.
@@ -450,6 +455,17 @@ impl Walker {
         }
     }
 
+    /// The walk of a command whose effective uid is `root`, which reads and writes the files the
+    /// operator names by path where it runs as root as `as_root` trusts ([`AsRoot`]), and checks
+    /// and gives nothing otherwise (SEC-root-walks-named-paths §2).
+    pub(crate) fn of(root: u32, as_root: Option<AsRoot>) -> Self {
+        match as_root {
+            Some(AsRoot::Service(service)) => Walker::giving(root, Some(service)),
+            Some(AsRoot::Home(home)) => Walker::reading_from(root, home),
+            None => Walker::giving(root, None),
+        }
+    }
+
     /// Whether the walk is of a command run as root, which refuses a directory another user
     /// could replace entries in: one that gives, or one that reads from a home.
     fn holds(self) -> bool {
@@ -616,6 +632,159 @@ pub(crate) fn home_of(path: &Path) -> Result<Home, String> {
         dev: stat.st_dev,
         ino: stat.st_ino,
     })
+}
+
+/// Opens the directory of the file `path` that the operator named, from `/`, each directory by
+/// itself and none through a link, and returns it with the file's name. Where the walk `named`
+/// is a command's run as root, it refuses a directory on the way, the file's own included, as
+/// [`walk_reading`] does (SEC-root-walks-named-paths §2).
+fn named_parent(path: &Path, named: Walker) -> Result<(OwnedFd, OsString), String> {
+    find_parent(path, named)?.ok_or_else(|| {
+        format!(
+            "cannot write {}: its directory does not exist",
+            path.display()
+        )
+    })
+}
+
+/// The text of the file `path` that the operator named, read through the directory the walk
+/// `named` opened, of `at_most` bytes at most. It refuses a link on the way or in the file's
+/// place, an entry that is no regular file, a file with a second hard link, and, where the
+/// command runs as root, a directory as [`walk_reading`] does (SEC-root-walks-named-paths §2).
+pub(crate) fn read_named(path: &Path, named: Walker, at_most: u64) -> Result<String, String> {
+    let missing = || format!("cannot read {}: No such file or directory", path.display());
+    let (dir, name) = find_parent(path, named)?.ok_or_else(missing)?;
+    if kind_at(&dir, &name) == Ok(SFlag::S_IFLNK) {
+        return Err(format!(
+            "{} is a symbolic link; the command follows no link in place of the file it reads: \
+             name the file it leads to",
+            path.display()
+        ));
+    }
+    let file = open_file_at(&dir, &name, path)?.ok_or_else(missing)?;
+    let mut text = String::new();
+    #[allow(clippy::disallowed_methods, reason = "bounded to at_most + 1 by take")]
+    std::io::Read::read_to_string(&mut std::io::Read::take(&file, at_most + 1), &mut text)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if text.len() as u64 > at_most {
+        return Err(format!(
+            "{} holds more than {at_most} bytes",
+            path.display()
+        ));
+    }
+    Ok(text)
+}
+
+/// Refuses the file `path` that the operator named for a new file where it exists, a link
+/// among them, or where its directory is refused as [`named_parent`] refuses it. It writes
+/// nothing: the migration checks `--output` so before it writes anything
+/// (SEC-root-walks-named-paths §4).
+pub(crate) fn check_new_named(path: &Path, named: Walker) -> Result<(), String> {
+    let (dir, name) = named_parent(path, named)?;
+    match kind_at(&dir, &name) {
+        Err(Errno::ENOENT) => Ok(()),
+        Ok(_) => Err(format!("{} exists; it is never replaced", path.display())),
+        Err(e) => Err(format!("cannot write {}: {e}", path.display())),
+    }
+}
+
+/// Writes the new file `path` that the operator named, of `content` and mode `mode`, of the
+/// command's own user and the group `gid`, through the directory [`named_parent`] opened. It
+/// refuses an entry that exists, a link among them, and follows none; where it fails after it
+/// made the file, it removes it. It gives nothing to the service user: the file stays the
+/// command's own (SEC-root-walks-named-paths §3).
+pub(crate) fn write_new_named(
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+    gid: u32,
+    named: Walker,
+) -> Result<(), String> {
+    let (dir, name) = named_parent(path, named)?;
+    let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
+    // O_EXCL fails on any entry there, a link among them, without following it.
+    let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL;
+    let mut file = match openat(
+        &dir,
+        name.as_os_str(),
+        flags | OFlag::O_CLOEXEC,
+        Mode::from_bits_truncate(mode),
+    ) {
+        Ok(file) => File::from(file),
+        Err(Errno::EEXIST) => {
+            return Err(format!(
+                "{} exists, or a link stands in its place: the command writes no file that \
+                 exists and follows no link",
+                path.display()
+            ));
+        }
+        Err(e) => return Err(failed(&e)),
+    };
+    let written = std::os::unix::fs::fchown(&file, None, Some(gid))
+        .map_err(|e| format!("cannot give {} to the group {gid}: {e}", path.display()))
+        .and_then(|()| {
+            file.write_all(content)
+                .and_then(|()| file.sync_all())
+                .map_err(|e| failed(&e))
+        });
+    if written.is_err() {
+        let _ = unlinkat(&dir, name.as_os_str(), UnlinkatFlags::NoRemoveDir);
+    }
+    written
+}
+
+/// Replaces the file `path` that the operator named by `content`, through the directory
+/// [`named_parent`] opened: a new file beside it, of a name this run alone uses, with the old
+/// file's owner, group, and permission bits, synced, renamed over it, and the directory synced.
+/// An error of that last sync is reported although the file was replaced. It refuses
+/// a link in place of the file, and an entry that is no regular file. SELinux labels and ACLs of
+/// the old file are not carried over (SEC-root-walks-named-paths §5).
+pub(crate) fn replace_named(path: &Path, content: &[u8], named: Walker) -> Result<(), String> {
+    let (dir, name) = named_parent(path, named)?;
+    let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
+    let old =
+        fstatat(&dir, name.as_os_str(), AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|e| failed(&e))?;
+    match SFlag::from_bits_truncate(old.st_mode) & SFlag::S_IFMT {
+        SFlag::S_IFREG => {}
+        SFlag::S_IFLNK => {
+            return Err(format!(
+                "{} is a symbolic link; the command follows no link in place of the file it \
+                 replaces: name the file it leads to",
+                path.display()
+            ));
+        }
+        _ => return Err(failed(&"it is no regular file")),
+    }
+    // A name of this run alone, so that two commands at once never take each other's file.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let mut staged = OsString::from(".");
+    staged.push(&name);
+    staged.push(format!(".{}.{nanos:09}.new", std::process::id()));
+    let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW;
+    let mut file = File::from(
+        openat(
+            &dir,
+            staged.as_os_str(),
+            flags | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )
+        .map_err(|e| failed(&e))?,
+    );
+    let written = std::os::unix::fs::fchown(&file, Some(old.st_uid), Some(old.st_gid))
+        .and_then(|()| {
+            // The permission bits alone: a configuration carries no setuid, setgid, or sticky bit.
+            fchmod(&file, Mode::from_bits_truncate(old.st_mode & 0o777)).map_err(io::Error::from)
+        })
+        .and_then(|()| file.write_all(content))
+        .and_then(|()| file.sync_all())
+        .map_err(|e| failed(&e))
+        .and_then(|()| rename_at(&dir, &staged, &name).map_err(|e| failed(&e)));
+    if written.is_err() {
+        let _ = unlinkat(&dir, staged.as_os_str(), UnlinkatFlags::NoRemoveDir);
+    }
+    written
 }
 
 /// What the service user does with the files in a directory the walk gives files in, which the
@@ -2108,6 +2277,256 @@ mod tests {
         }
         assert!(!dir.join("pki/ca.pem.new").exists());
         assert_eq!(std::fs::read(dir.join("shadow")).unwrap(), b"secret");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §1, §2, §3, and the backlog entry
+    // root-writes-by-path-outside-the-walk: the configuration that `--output` names is written
+    // new through the walk. It refuses a file that exists, a link in its place, and a link on the
+    // way, and writes nothing where the link leads. Run as root, it refuses a directory every
+    // user may write to without the sticky bit, and one of a third user. Run as another user, it
+    // passes the former.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_file_named_by_path_is_written_new_through_the_walk() {
+        let dir = scratch("named-new");
+        let as_root = giving(own_group());
+        let file = dir.join("node.toml");
+        // Review round 1 of item A, finding 1: the file gets the group named, here one of the
+        // test's user besides its own.
+        let group = other_group().unwrap_or_else(own_group);
+        write_new_named(&file, b"written", 0o640, group, as_root).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"written");
+        assert_eq!(gid(&file), group);
+        assert_eq!(mode(&file) & !0o640, 0, "no more than 0640");
+        let exists = |path: &Path| {
+            format!(
+                "{} exists, or a link stands in its place: the command writes no file that \
+                 exists and follows no link",
+                path.display()
+            )
+        };
+        let why = write_new_named(&file, b"again", 0o640, own_group(), as_root).unwrap_err();
+        assert_eq!(why, exists(&file));
+        assert_eq!(std::fs::read(&file).unwrap(), b"written", "kept as it was");
+
+        let link = dir.join("link.toml");
+        symlink(dir.join("led-to.toml"), &link).unwrap();
+        let why = write_new_named(&link, b"x", 0o640, own_group(), reading()).unwrap_err();
+        assert_eq!(why, exists(&link));
+        assert!(
+            !dir.join("led-to.toml").exists(),
+            "nothing where the link leads"
+        );
+
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        symlink(&elsewhere, dir.join("etc")).unwrap();
+        let why = write_new_named(
+            &dir.join("etc/node.toml"),
+            b"x",
+            0o640,
+            own_group(),
+            reading(),
+        )
+        .unwrap_err();
+        assert!(why.contains(" is a symbolic link"), "{why}");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+        // Review round 1 of item A, finding 2: a file the call made and failed to give its group,
+        // here root's, which the test's user may not give, is removed.
+        assert!(
+            !nix::unistd::getgroups()
+                .unwrap()
+                .contains(&nix::unistd::Gid::from_raw(0)),
+            "the test's user is no member of root's group"
+        );
+        let ungiven = dir.join("ungiven.toml");
+        let why = write_new_named(&ungiven, b"x", 0o640, 0, reading()).unwrap_err();
+        assert!(
+            why.starts_with(&format!(
+                "cannot give {} to the group 0: ",
+                ungiven.display()
+            )),
+            "{why}"
+        );
+        assert!(!ungiven.exists(), "the file made is removed");
+
+        let why = write_new_named(
+            &dir.join("gone/node.toml"),
+            b"x",
+            0o640,
+            own_group(),
+            as_root,
+        )
+        .unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot write {}: its directory does not exist",
+                dir.join("gone/node.toml").display()
+            )
+        );
+
+        let open = dir.join("open");
+        std::fs::create_dir(&open).unwrap();
+        set_mode(&open, 0o777);
+        let why = write_new_named(&open.join("node.toml"), b"x", 0o640, own_group(), as_root)
+            .unwrap_err();
+        assert_eq!(why, every_user(&open, 0o777));
+        assert!(!open.join("node.toml").exists());
+        write_new_named(&open.join("node.toml"), b"x", 0o640, own_group(), reading()).unwrap();
+
+        let why = write_new_named(
+            &dir.join("third.toml"),
+            b"x",
+            0o640,
+            own_group(),
+            of_others(),
+        )
+        .unwrap_err();
+        assert_eq!(why, third_user(&first_own(&dir)));
+        assert!(!dir.join("third.toml").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §1, §2, §4: before the migration writes anything, the check of
+    // `--output` refuses a file that exists, a link in its place or on the way, and, run as root,
+    // a directory of a third user; it passes a new file and writes nothing.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_new_file_named_by_path_is_checked_before_anything_is_written() {
+        let dir = scratch("named-check");
+        let file = dir.join("node.toml");
+        check_new_named(&file, giving(own_group())).unwrap();
+        assert!(!file.exists(), "nothing was written");
+        std::fs::write(&file, "kept").unwrap();
+        let why = check_new_named(&file, reading()).unwrap_err();
+        assert_eq!(
+            why,
+            format!("{} exists; it is never replaced", file.display())
+        );
+        let link = dir.join("link.toml");
+        symlink(dir.join("led-to.toml"), &link).unwrap();
+        let why = check_new_named(&link, reading()).unwrap_err();
+        assert_eq!(
+            why,
+            format!("{} exists; it is never replaced", link.display())
+        );
+        symlink(&dir, dir.join("etc")).unwrap();
+        let why = check_new_named(&dir.join("etc/new.toml"), reading()).unwrap_err();
+        assert!(why.contains(" is a symbolic link"), "{why}");
+        let why = check_new_named(&dir.join("new.toml"), of_others()).unwrap_err();
+        assert_eq!(why, third_user(&first_own(&dir)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §1, §2, §3, §5, and the backlog entry
+    // root-writes-by-path-outside-the-walk: the configuration that `hub follow` and `hub accept`
+    // change is replaced through the directory the walk opened: a new file beside it with the old
+    // one's owner, group, and mode, renamed over it, which leaves no staged file. A link in the
+    // file's place, which the command followed before, is refused, naming it, and so is a link on
+    // the way. Run as root, a directory every user may write to without the sticky bit, and one
+    // of a third user, are refused; the file stays as it was.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_file_named_by_path_is_replaced_through_the_walk() {
+        let dir = scratch("named-replace");
+        let as_root = giving(own_group());
+        let file = dir.join("node.toml");
+        std::fs::write(&file, "old").unwrap();
+        set_mode(&file, 0o640);
+        // Review round 1 of item A, finding 1: the old file's group, here one of the test's user
+        // besides its own, is kept. Its owner is the test's user, since a give of the owner
+        // needs root.
+        if let Some(group) = other_group() {
+            std::os::unix::fs::chown(&file, None, Some(group)).unwrap();
+        }
+        // Review round 2 of item A, S-2: a setgid bit of the old file, which the test's user may
+        // set on its own file of its own group, is not carried over.
+        set_mode(&file, 0o2640);
+        assert_eq!(mode(&file), 0o2640, "the setgid bit is set");
+        let before = std::fs::metadata(&file).unwrap();
+        replace_named(&file, b"new", as_root).unwrap();
+        let after = std::fs::metadata(&file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(after.permissions().mode() & 0o7777, 0o640);
+        assert_eq!((after.uid(), after.gid()), (before.uid(), before.gid()));
+        assert_ne!(
+            after.ino(),
+            before.ino(),
+            "a new file took the old one's place"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no staged file"
+        );
+
+        let link = dir.join("link.toml");
+        symlink(&file, &link).unwrap();
+        for walker in [as_root, reading()] {
+            let why = replace_named(&link, b"through", walker).unwrap_err();
+            assert_eq!(
+                why,
+                format!(
+                    "{} is a symbolic link; the command follows no link in place of the file it \
+                     replaces: name the file it leads to",
+                    link.display()
+                )
+            );
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), b"new", "kept as it was");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+
+        symlink(&dir, dir.join("etc")).unwrap();
+        let why = replace_named(&dir.join("etc/node.toml"), b"through", reading()).unwrap_err();
+        assert!(why.contains(" is a symbolic link"), "{why}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"new", "kept as it was");
+
+        let why = replace_named(&dir.join("gone.toml"), b"x", reading()).unwrap_err();
+        assert!(why.starts_with("cannot write "), "{why}");
+        assert!(!dir.join("gone.toml").exists());
+
+        let open = dir.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::write(open.join("node.toml"), "old").unwrap();
+        set_mode(&open, 0o777);
+        let why = replace_named(&open.join("node.toml"), b"x", as_root).unwrap_err();
+        assert_eq!(why, every_user(&open, 0o777));
+        assert_eq!(std::fs::read(open.join("node.toml")).unwrap(), b"old");
+        replace_named(&open.join("node.toml"), b"x", reading()).unwrap();
+
+        let why = replace_named(&file, b"third", of_others()).unwrap_err();
+        assert_eq!(why, third_user(&first_own(&dir)));
+        assert_eq!(std::fs::read(&file).unwrap(), b"new", "kept as it was");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §5, and review round 2 of item A, S-1: the read of the
+    // configuration takes `at_most` bytes at most. A longer file is refused, naming it, rather
+    // than read in part; a file of `at_most` bytes is read whole. A link in the file's place is
+    // refused, naming it and the file to name instead.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_file_named_by_path_is_read_through_the_walk_up_to_its_bound() {
+        let dir = scratch("named-read");
+        let file = dir.join("node.toml");
+        std::fs::write(&file, "12345").unwrap();
+        let why = read_named(&file, reading(), 4).unwrap_err();
+        assert_eq!(why, format!("{} holds more than 4 bytes", file.display()));
+        assert_eq!(read_named(&file, reading(), 5).unwrap(), "12345");
+        let link = dir.join("link.toml");
+        symlink(&file, &link).unwrap();
+        let why = read_named(&link, reading(), 5).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "{} is a symbolic link; the command follows no link in place of the file it \
+                 reads: name the file it leads to",
+                link.display()
+            )
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

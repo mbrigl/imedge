@@ -16,15 +16,15 @@ command prints its full help with `--help`.
 | Command | Options | What it does |
 | --- | --- | --- |
 | `run` | `--config` | Runs the node until SIGTERM or SIGINT, reporting readiness to systemd |
-| `init` | `--name` (host name), `--role` (`edge`), `--output`, `--group` (`imedge`) | Writes the configuration of a new node with a new UUID; standard output without `--output`; never replaces a file; mode 0640 with the group |
-| `import-php` | `--home` (`/var/lib/imedge`), `--env-file` (repeatable; `/etc/default/imedge`, `/etc/sysconfig/imedge`), `--role`, `--beside-hub`, `--output`, `--group` | Translates a PHP node's configuration; refuses a field it has no place for and a PHP node with the inventory feature |
-| `migrate-php` | as `import-php`, and `--peer ADDRESS=UUID` (repeatable), `--pki` (`<home>/pki`), `--redis-server` (`redis-server`), `--hub-position <ms>-<seq>`, `--hub-mysql`, `--hub-mysql-option` (repeatable), `--hub-database` (`imedge`), `--force`, `--owner` (`imedge`) | Switches a stopped PHP edge node to this node ([chapter 6](06-parallel-operation.md#switching-an-edge-node)) |
+| `init` | `--name` (host name), `--role` (`edge`), `--output`, `--group` (`imedge`) | Writes the configuration of a new node with a new UUID; standard output without `--output`; never replaces a file; mode 0640 with the group; follows no link to `--output` |
+| `import-php` | `--home` (`/var/lib/imedge`), `--env-file` (repeatable; `/etc/default/imedge`, `/etc/sysconfig/imedge`), `--role`, `--beside-hub`, `--output`, `--group` | Translates a PHP node's configuration; refuses a field it has no place for and a PHP node with the inventory feature; follows no link to `--output` or an `--env-file`, and run as root refuses a directory there that others may replace files in |
+| `migrate-php` | as `import-php`, and `--peer ADDRESS=UUID` (repeatable), `--pki` (`<home>/pki`), `--redis-server` (`redis-server`), `--hub-position <ms>-<seq>`, `--hub-mysql`, `--hub-mysql-option` (repeatable), `--hub-database` (`imedge`), `--force`, `--owner` (`imedge`) | Switches a stopped PHP edge node to this node ([chapter 6](06-parallel-operation.md#switching-an-edge-node)); checks `--output` and `--env-file` as `import-php` does, trusting `--owner`, before it writes anything |
 | `csr` | `--hub-link`, `--config` | Prints the node's certificate signing request, making the key first; of the peer links, or of `[hub-link]`; with `--hub-link` run as root, gives the key, and its directory where it made it, to `imedge`, as `enroll` does |
 | `certificate` | `--cert <PEM>`, `--hub-link`, `--config` | Stores the signed certificate; with `--hub-link` run as root, gives it, and its directory where it made it, to `imedge`, as `enroll` does |
 | `trust` | `--ca-cert <PEM>`, `--hub-link`, `--config` | Trusts a CA certificate and prints the SHA-256 fingerprint of each; with `--hub-link`, trusts the one CA of the hub link and, run as root, gives it, and its directory where it made it, to `imedge`, as `enroll` does |
 | `enroll` | `--address host:port`, `--pki` (`/var/lib/imedge/pki`), `--config` | Enrolls at the Rust hub with the token on standard input ([Constellation C](04-constellation-c.md#enrollment)) |
-| `hub follow <UUID>` | `--config` | Follows the Rust hub of `[hub-link]` or the PHP hub of `[mesh.peers]`; writes `followed-hub`; a running node takes it at once |
-| `hub accept` | `--config` | Accepts the followed Rust hub; writes `accepted-hub`; refused while the node follows the PHP hub |
+| `hub follow <UUID>` | `--config` | Follows the Rust hub of `[hub-link]` or the PHP hub of `[mesh.peers]`; writes `followed-hub`; a running node takes it at once; refuses a link at `--config` or on the way |
+| `hub accept` | `--config` | Accepts the followed Rust hub; writes `accepted-hub`; refused while the node follows the PHP hub; refuses a link at `--config` or on the way |
 | `rpc` | `--command <method>`, `--target <node UUID>`, `--params <JSON>`, `--socket`, `--config` | Calls a method over the local socket, or through it of another node |
 
 ### imedge-hub

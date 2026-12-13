@@ -34,7 +34,6 @@ use uuid::Uuid;
 
 use crate::config::{Config, Feature, HUB_ONLY_FEATURES};
 use crate::no_follow::{self, Walker};
-use crate::service_user::ServiceUser;
 
 /// The home directory of the PHP node's user, as its package creates it.
 pub const DEFAULT_HOME: &str = "/var/lib/imedge";
@@ -96,16 +95,7 @@ pub const EDGE_BESIDE_HUB_SOCKET: &str = "/run/imedge-edge/node.sock";
 
 pub use crate::no_follow::Home;
 
-/// Whom the reads of the import trust beside root where the command runs as root
-/// (SEC-root-refuses-third-user-directories §4).
-#[derive(Debug, Clone, Copy)]
-pub enum AsRoot {
-    /// The service user of `--owner`, in every directory: the import step of `migrate-php`.
-    Service(ServiceUser),
-    /// The owner of `--home`, from the home down, every directory above it being root's:
-    /// `import-php`, which has no service user and gives nothing.
-    Home(Home),
-}
+pub use crate::service_user::AsRoot;
 
 /// The PHP node's home `home` as `import-php` run as root trusts it: its owner, which already
 /// controls every file below it, from the home down, and every directory above it root's
@@ -134,11 +124,7 @@ pub fn import(
     root: u32,
     as_root: Option<AsRoot>,
 ) -> Result<Config, ImportError> {
-    let reading = match as_root {
-        Some(AsRoot::Service(service)) => Walker::giving(root, Some(service)),
-        Some(AsRoot::Home(trusted)) => Walker::reading_from(root, trusted),
-        None => Walker::giving(root, None),
-    };
+    let reading = Walker::of(root, as_root);
     if let Some(role) = options.role.filter(|r| *r != NodeRole::Edge) {
         return Err(ImportError::HubDuties {
             cause: format!("--role {role}"),
@@ -171,7 +157,7 @@ pub fn import(
     config.node.listeners = listeners;
     if options.beside_hub {
         config.node.socket = PathBuf::from(EDGE_BESIDE_HUB_SOCKET);
-    } else if let Some(socket) = read_socket(&options.env_files)? {
+    } else if let Some(socket) = read_socket(&options.env_files, reading)? {
         config.node.socket = socket;
     }
     config.metric_stores = read_metric_stores(home, &features, reading)?;
@@ -336,18 +322,15 @@ fn read_metric_stores(
     Ok(stores)
 }
 
-fn read_socket(env_files: &[PathBuf]) -> Result<Option<PathBuf>, ImportError> {
+/// The local socket that `IMEDGE_SOCKET` of the environment files `env_files` names, the last
+/// one that names it winning. A file that is missing is skipped. Each is read by the walk
+/// `reading` of the import, which follows no link and, run as root, refuses a directory on the way
+/// as the reads of the PHP node's files do (SEC-root-walks-named-paths §2).
+fn read_socket(env_files: &[PathBuf], reading: Walker) -> Result<Option<PathBuf>, ImportError> {
     let mut socket = None;
     for path in env_files {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(source) => {
-                return Err(ImportError::Read {
-                    path: path.clone(),
-                    source,
-                });
-            }
+        let Some(text) = read_text(path, reading)? else {
+            continue;
         };
         for line in text.lines() {
             let line = line.trim();
@@ -380,20 +363,17 @@ fn list_dir(dir: &Path, reading: Walker) -> Result<Vec<(String, SFlag)>, ImportE
     Ok(names)
 }
 
-/// The JSON object of the file `path`, read without following a link.
-fn read_object(path: &Path, reading: Walker) -> Result<Map<String, Value>, ImportError> {
+/// The text of the file `path`, read without following a link, of [`CONFIG_AT_MOST`] bytes at
+/// most; `None` where it or a directory on the way does not exist. Where the walk `reading` is a
+/// command's run as root, it refuses a directory on the way as `no_follow::read_file` does.
+fn read_text(path: &Path, reading: Walker) -> Result<Option<String>, ImportError> {
     let failed = |source| ImportError::Read {
         path: path.to_owned(),
         source,
     };
-    let mut file = no_follow::read_file(path, reading)
-        .map_err(failed)?
-        .ok_or_else(|| {
-            failed(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "No such file or directory",
-            ))
-        })?;
+    let Some(mut file) = no_follow::read_file(path, reading).map_err(failed)? else {
+        return Ok(None);
+    };
     let mut text = String::new();
     #[allow(
         clippy::disallowed_methods,
@@ -408,6 +388,15 @@ fn read_object(path: &Path, reading: Walker) -> Result<Map<String, Value>, Impor
             format!("the file holds more than {CONFIG_AT_MOST} bytes"),
         ));
     }
+    Ok(Some(text))
+}
+
+/// The JSON object of the file `path`, read without following a link.
+fn read_object(path: &Path, reading: Walker) -> Result<Map<String, Value>, ImportError> {
+    let text = read_text(path, reading)?.ok_or_else(|| ImportError::Read {
+        path: path.to_owned(),
+        source: std::io::Error::new(std::io::ErrorKind::NotFound, "No such file or directory"),
+    })?;
     match serde_json::from_str(&text) {
         Ok(Value::Object(object)) => Ok(object),
         Ok(_) => Err(invalid(path, "the file holds no JSON object".into())),

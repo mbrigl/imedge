@@ -583,6 +583,36 @@ fn a_file_of_another_type_is_refused() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("config-type"));
 }
 
+// A missing environment file is skipped, not the end of the list: on a host without
+// /etc/default/imedge, the socket of /etc/sysconfig/imedge still arrives.
+// Verifies: G-8
+#[test]
+fn a_missing_environment_file_is_skipped_and_the_next_one_read() {
+    let fixture = php_node("env-missing");
+    let missing = fixture.dir.join("absent/default");
+    let output = common::output(
+        Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .arg("import-php")
+            .arg("--home")
+            .arg(fixture.dir.join("home"))
+            .arg("--env-file")
+            .arg(&missing)
+            .arg("--env-file")
+            .arg(fixture.dir.join("sysconfig")),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let toml: toml::Table = toml::from_str(&String::from_utf8(output.stdout).unwrap()).unwrap();
+    assert_eq!(
+        toml["node"]["socket"].as_str(),
+        Some("/run/imedge/test.sock"),
+        "the socket of the second file, after a missing first"
+    );
+}
+
 #[test]
 fn an_existing_output_file_is_never_replaced() {
     let fixture = php_node("output");
