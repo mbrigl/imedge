@@ -1,6 +1,6 @@
 # SEC-mesh-commands-refuse-root: The commands of the PHP mesh refuse to run as root
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-14
 - **Deciders:** Project maintainer
 - **Applies to:** `imedge csr`, `imedge certificate`, and `imedge trust` without `--hub-link`: `certificate_command` and `refuse_mesh_as_root` of `crates/imedge-node/src/main.rs`
