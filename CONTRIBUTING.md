@@ -90,7 +90,8 @@ profiles/             # the device profiles, checked against the scenarios when 
                       # builds
 packaging/            # the installation (install.sh) and the files it puts in place: the
                       # systemd units, the tmpfiles entries, and the rollback scripts; and
-                      # release.sh, which builds the release archives of a tag
+                      # release.sh, which builds the release archives of a tag, with the
+                      # licences of the linked crates from notices.py
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it
 lab/                  # a compose lab of the PHP hub, a PHP edge node, and Icinga Web 2, run on

@@ -18,10 +18,14 @@
 #
 # Each archive holds one directory, named as the archive without .tar.gz, with:
 #   bin/                    the program or programs above, mode 0755
-#   packaging/              every file of packaging/ but this script, install.sh among them, the
+#   packaging/              every file of packaging/ but this script and notices.py, the
 #                           scripts mode 0755, the rest 0644; 'packaging/install.sh --release bin'
 #                           installs from the archive, with --hub for a hub archive
 #   LICENSE, THIRD-PARTY-NOTICES.md
+#   licenses/               THIRD-PARTY-LICENSES.md, the licence texts of every crate the programs
+#                           link, from packaging/notices.py, which is no part of an archive; and
+#                           rust-library-COPYRIGHT.html, the notices of the Rust standard library,
+#                           musl, and libunwind, which the toolchain ships
 #   VERSION                 the product and its version, the target, the commit, the major versions
 #                           of the hub link the build speaks (VERSIONS of crates/imedge-link), and
 #                           the base of the roles extension it was built with
@@ -128,15 +132,21 @@ commit="$(git -C "$root" rev-parse HEAD 2> /dev/null || echo unknown)"
 epoch="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct 2> /dev/null || echo 0)}"
 link_versions="$(sed -n 's/^pub const VERSIONS: &\[u32\] = &\[\(.*\)\];$/\1/p' "$root/crates/imedge-link/src/lib.rs")"
 [[ -n "$link_versions" ]] || fail "found no VERSIONS of the hub link in crates/imedge-link/src/lib.rs"
+# The notices of the Rust standard library, musl, and libunwind, which the musl targets link
+# statically: the file the toolchain ships for that purpose.
+library_copyright="$(rustc --print sysroot 2> /dev/null)/share/doc/rust/COPYRIGHT-library.html" \
+  || fail "no rustc, whose toolchain holds the notices of the Rust library"
+[[ -f "$library_copyright" ]] || fail "the toolchain holds no $library_copyright"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
-# pack <name> <program>... — one archive <name>-<version>-<arch>.tar.gz of the programs, each
-# given as <source path>.
+# pack <name> <crates> <program>... — one archive <name>-<version>-<arch>.tar.gz of the programs,
+# each given as <source path>; <crates> names the packages that build them, separated by blanks,
+# each as packaging/notices.py takes it, for the licences of what they link.
 pack() {
-  local name="$1"; shift
+  local name="$1" crates="$2"; shift 2
   local base="$name-$version-$arch" program file
   local dir="$stage/$base"
   install -d -m 0755 "$dir" "$dir/bin" "$dir/packaging"
@@ -145,7 +155,8 @@ pack() {
     install -m 0755 "$program" "$dir/bin/$(basename "$program")"
   done
   for file in "$here"/*; do
-    [[ -f "$file" && "$(basename "$file")" != release.sh ]] || continue
+    [[ -f "$file" && "$(basename "$file")" != release.sh && "$(basename "$file")" != notices.py ]] \
+      || continue
     if [[ "$file" == *.sh ]]; then
       install -m 0755 "$file" "$dir/packaging/"
     else
@@ -153,6 +164,12 @@ pack() {
     fi
   done
   install -m 0644 "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$dir/"
+  install -d -m 0755 "$dir/licenses"
+  # shellcheck disable=SC2086 # the crates, one argument each
+  python3 -I "$here/notices.py" "$target" $crates > "$dir/licenses/THIRD-PARTY-LICENSES.md" \
+    || fail "packaging/notices.py found no licences of $crates"
+  install -m 0644 "$library_copyright" "$dir/licenses/rust-library-COPYRIGHT.html"
+  chmod 0644 "$dir/licenses/THIRD-PARTY-LICENSES.md"
   printf '%s\n' "product $name $version" "target $target" "commit $commit" \
     "hub-link $link_versions" "roles-oid-base $oid_line" > "$dir/VERSION"
   chmod 0644 "$dir/VERSION"
@@ -163,8 +180,9 @@ pack() {
 }
 
 if [[ "$product" == node ]]; then
-  pack imedge-node "$binaries/imedge" "$binaries/imedge-shadow-compare"
+  pack imedge-node "imedge-node imedge-adapter-php-hub" "$binaries/imedge" \
+    "$binaries/imedge-shadow-compare"
 else
-  pack imedge-hub "$binaries/imedge-hub"
-  pack imedge-hub-mysql "$mysql_binaries/imedge-hub"
+  pack imedge-hub imedge-hub "$binaries/imedge-hub"
+  pack imedge-hub-mysql imedge-hub+mysql "$mysql_binaries/imedge-hub"
 fi

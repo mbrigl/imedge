@@ -1774,8 +1774,10 @@ golden path and the test pattern an agent copies from are named here.
   the hub have versions of their own, in `crates/imedge-node/Cargo.toml` and
   `crates/imedge-hub/Cargo.toml`; the tag `node-v<version>` packs `imedge` and
   `imedge-shadow-compare`, the tag `hub-v<version>` the hub without and with the feature `mysql`,
-  each archive per musl target with `packaging/`, the licence, and a `VERSION` that names the hub
-  link versions and the base of the roles extension. `scripts/test-release.sh` is its self-test.
+  each archive per musl target with `packaging/`, the licence, `licenses/` with the licence texts
+  of the linked crates from [`packaging/notices.py`](../packaging/notices.py) and the toolchain's
+  notices of the Rust library and musl, and a `VERSION` that names the hub link versions and the
+  base of the roles extension. `scripts/test-release.sh` is its self-test.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-cargo-tests-name-all-failures](adr/OPS-cargo-tests-name-all-failures.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`

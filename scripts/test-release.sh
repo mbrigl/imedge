@@ -8,7 +8,7 @@
 # decides; that install.sh installs from an archive's directory bin, scripts/test-check-install.sh.
 #
 # Verifies: OPS-node-and-hub-released-apart
-# Inputs: packaging/ crates/imedge-node/Cargo.toml crates/imedge-hub/Cargo.toml crates/imedge-link/src/lib.rs LICENSE THIRD-PARTY-NOTICES.md
+# Inputs: packaging/ Cargo.toml Cargo.lock crates/imedge-node/Cargo.toml crates/imedge-hub/Cargo.toml crates/imedge-link/src/lib.rs LICENSE THIRD-PARTY-NOTICES.md
 #
 # Usage:
 #     scripts/test-release.sh
@@ -33,6 +33,11 @@ sed 's/^version = ".*"$/version = "1.2.3"/' "$ROOT/crates/imedge-node/Cargo.toml
   > "$tree/crates/imedge-node/Cargo.toml"
 sed 's/^version = ".*"$/version = "4.5.6"/' "$ROOT/crates/imedge-hub/Cargo.toml" \
   > "$tree/crates/imedge-hub/Cargo.toml"
+
+# A stand-in of packaging/notices.py, which names its arguments, so that the cases see which
+# crates each archive's notices cover; the real one runs against this repository below.
+printf '%s\n' 'import sys' 'print("notices of " + " ".join(sys.argv[1:]))' \
+  > "$tree/packaging/notices.py"
 
 # The stand-ins of the programs, each a line that names it; the hub with the feature mysql in
 # mysql/.
@@ -62,11 +67,14 @@ node_archive() {
     'rw-r--r-- .* imedge-node-1.2.3-x86_64/packaging/imedge.service$' \
     'rw-r--r-- .* imedge-node-1.2.3-x86_64/LICENSE$' \
     'rw-r--r-- .* imedge-node-1.2.3-x86_64/THIRD-PARTY-NOTICES.md$' \
-    'rw-r--r-- .* imedge-node-1.2.3-x86_64/VERSION$' ' 0/0 '; do
+    'rw-r--r-- .* imedge-node-1.2.3-x86_64/VERSION$' \
+    'rw-r--r-- .* imedge-node-1.2.3-x86_64/licenses/THIRD-PARTY-LICENSES.md$' \
+    'rw-r--r-- .* imedge-node-1.2.3-x86_64/licenses/rust-library-COPYRIGHT.html$' ' 0/0 '; do
     grep -Eq -- "$entry" <<< "$list" || { echo "no entry $entry in:" >&2; echo "$list" >&2; return 1; }
   done
-  if grep -Eq 'release\.sh|bin/imedge-hub' <<< "$list"; then
-    echo "the node's archive holds release.sh or the hub:" >&2; echo "$list" >&2; return 1
+  if grep -Eq 'release\.sh|notices\.py|bin/imedge-hub' <<< "$list"; then
+    echo "the node's archive holds release.sh, notices.py, or the hub:" >&2; echo "$list" >&2
+    return 1
   fi
 }
 
@@ -118,6 +126,66 @@ hub_archives() {
   ! grep -q 'bin/imedge$' <<< "$list" && grep -qx 'product imedge-hub-mysql 4.5.6' <<< "$got"
 }
 
+# notices_of <archive> <directory> <line> — the archive's THIRD-PARTY-LICENSES.md is the line.
+# shellcheck disable=SC2317,SC2329 # run by check
+notices_of() {
+  local got
+  got="$(tar -xzOf "$1" "$2/licenses/THIRD-PARTY-LICENSES.md")"
+  [[ "$got" == "$3" ]] || { echo "$2: '$got'" >&2; return 1; }
+}
+
+# shellcheck disable=SC2317,SC2329 # run by check
+notices_per_archive() {
+  notices_of "$work/node/imedge-node-1.2.3-x86_64.tar.gz" imedge-node-1.2.3-x86_64 \
+    "notices of x86_64-unknown-linux-musl imedge-node imedge-adapter-php-hub" \
+    && notices_of "$work/hub/imedge-hub-4.5.6-aarch64.tar.gz" imedge-hub-4.5.6-aarch64 \
+      "notices of aarch64-unknown-linux-musl imedge-hub" \
+    && notices_of "$work/hub/imedge-hub-mysql-4.5.6-aarch64.tar.gz" \
+      imedge-hub-mysql-4.5.6-aarch64 "notices of aarch64-unknown-linux-musl imedge-hub+mysql"
+}
+
+# The real packaging/notices.py on this repository: the crates of the edge's programs, each with
+# its licence text, and none of the workspace.
+# shellcheck disable=SC2317,SC2329 # run by check
+real_notices() {
+  local got crate
+  got="$(cd "$ROOT" && python3 -I packaging/notices.py x86_64-unknown-linux-musl imedge-node \
+    imedge-adapter-php-hub)" || return 1
+  for crate in 'subtle .*BSD-3-Clause.*LICENSE' 'ring .*LICENSE-BoringSSL' \
+    'async-snmp .*LICENSE-MIT' 'redb .*LICENSE'; do
+    grep -Eq -- "^- $crate" <<< "$got" || { echo "no notice of $crate" >&2; return 1; }
+  done
+  if grep -Eq '^- imedge-' <<< "$got"; then
+    echo "a crate of the workspace is listed" >&2; return 1
+  fi
+  grep -q 'Redistribution and use in source and binary forms' <<< "$got" || return 1
+  # A crate whose licences lie in a directory LICENSES/, as crc-catalog of the hub's SQLite.
+  got="$(cd "$ROOT" && python3 -I packaging/notices.py x86_64-unknown-linux-musl imedge-hub)" \
+    || return 1
+  grep -Eq '^- crc-catalog .*LICENSES/MIT.txt' <<< "$got" \
+    || { echo "no notice of crc-catalog from LICENSES/" >&2; return 1; }
+}
+
+# A workspace whose one program links a crate without a licence file: refused, naming it.
+# shellcheck disable=SC2317,SC2329 # run by check
+no_licence_refused() {
+  local ws="$work/ws" got
+  mkdir -p "$ws/crates/app/src" "$ws/vendor/bare/src"
+  printf '%s\n' '[workspace]' 'members = ["crates/app"]' 'resolver = "2"' > "$ws/Cargo.toml"
+  printf '%s\n' '[package]' 'name = "app"' 'version = "0.1.0"' 'edition = "2021"' \
+    '[dependencies]' 'bare = { path = "../../vendor/bare" }' > "$ws/crates/app/Cargo.toml"
+  printf '%s\n' '[package]' 'name = "bare"' 'version = "0.2.0"' 'edition = "2021"' \
+    'license = "MIT"' > "$ws/vendor/bare/Cargo.toml"
+  echo 'fn main() {}' > "$ws/crates/app/src/main.rs"
+  : > "$ws/vendor/bare/src/lib.rs"
+  (cd "$ws" && cargo generate-lockfile -q --offline) || return 1
+  if got="$(cd "$ws" && python3 -I "$ROOT/packaging/notices.py" x86_64-unknown-linux-musl app 2>&1)"; then
+    echo "taken: $got" >&2; return 1
+  fi
+  grep -q 'the crate bare 0.2.0 (MIT) has no licence file' <<< "$got" \
+    || { echo "$got" >&2; return 1; }
+}
+
 # shellcheck disable=SC2317,SC2329 # run by check
 same_bytes_twice() {
   local out="$work/again" times
@@ -151,6 +219,11 @@ check "VERSION names the product, the version, the target, the commit, and the h
 check "without IMEDGE_ROLES_OID_BASE: a warning, and VERSION names the test base" test_base_warned
 check "with IMEDGE_ROLES_OID_BASE: VERSION names that base, no warning" own_base_recorded
 check "a hub tag: the hub without and with the feature mysql, apart, and no edge program" hub_archives
+check "each archive's notices cover the crates of its programs, the hub's with mysql apart" \
+  notices_per_archive
+check "the real notices name each linked crate with its licence text, a LICENSES/ directory too" \
+  real_notices
+check "a linked crate without a licence file is refused, by name" no_licence_refused
 check "the same commit packs the same bytes twice, each entry at SOURCE_DATE_EPOCH" same_bytes_twice
 check "a tag whose version differs from the crate's is refused" \
   refused 1 "imedge-node has the version '1.2.3'" node-v1.2.4 x86_64-unknown-linux-musl "$work/refused"
