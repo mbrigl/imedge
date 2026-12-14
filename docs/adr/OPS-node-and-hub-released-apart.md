@@ -68,7 +68,12 @@ archives that a workflow drafts.
      the feature `mysql`.
 4. **Content of an archive.**
    - Each archive must hold one directory with `bin/`, the files of `packaging/`, `LICENSE`,
-     `THIRD-PARTY-NOTICES.md`, and `VERSION`.
+     `THIRD-PARTY-NOTICES.md`, `licenses/`, and `VERSION`.
+   - `licenses/THIRD-PARTY-LICENSES.md` must hold the licence files of every crate the archive's
+     programs link, but the crates of the workspace. `packaging/notices.py` writes it.
+   - `packaging/release.sh` must refuse a linked crate without a licence file.
+   - `licenses/rust-library-COPYRIGHT.html` must be the file of the toolchain that notices the
+     Rust standard library, musl, and libunwind.
    - `VERSION` must name:
      - the product and its version, the target, and the commit;
      - the major versions of the hub link the build speaks;
@@ -145,6 +150,8 @@ archives that a workflow drafts.
 - Positive: an operator installs from a downloaded archive, without a toolchain or a copy of the
   repository. A fix of the edge node ships without a new hub (Q-2, and the distributions of the
   specification's constraints).
+- Positive: each archive carries the licence texts of what its programs link, as MIT,
+  BSD-3-Clause, and the other licences of the dependencies ask of a binary copy.
 - Positive: `VERSION` says which base of the roles extension and which hub link a build has, so
   an operator can check that the edge nodes and the hub of an installation fit together.
 - Negative: two versions to keep apart, and a pull request that raises a version before each tag.
@@ -167,6 +174,10 @@ Tests cite this ADR with `Verifies:`.
   - the two archives of a hub tag, without and with the feature `mysql`, and no program of the
     edge in them (clause 3);
   - the checksum beside each archive, and the lines of `VERSION` (clause 4);
+  - the licences of each archive cover the crates of its programs (clause 4);
+  - the licence texts of the crates the edge's programs link, a directory `LICENSES/` of a crate
+    included, and no crate of the workspace (clause 4);
+  - the refusal of a linked crate without a licence file (clause 4);
   - the warning and the test base in `VERSION` without `IMEDGE_ROLES_OID_BASE`, and the base of
     the variable with it (clause 7);
   - the refusal of a tag whose version differs from the crate's (clauses 1 and 2);
