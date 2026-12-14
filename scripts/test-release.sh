@@ -35,9 +35,11 @@ sed 's/^version = ".*"$/version = "4.5.6"/' "$ROOT/crates/imedge-hub/Cargo.toml"
   > "$tree/crates/imedge-hub/Cargo.toml"
 
 # A stand-in of packaging/notices.py, which names its arguments, so that the cases see which
-# crates each archive's notices cover; the real one runs against this repository below.
-printf '%s\n' 'import sys' 'print("notices of " + " ".join(sys.argv[1:]))' \
-  > "$tree/packaging/notices.py"
+# crates each archive's notices cover; the real one runs against this repository below. It refuses
+# to run anywhere but in the tree, whose workspace cargo would read.
+printf '%s\n' 'import os, sys' \
+  "if not os.path.samefile(os.getcwd(), '$tree'): sys.exit('notices.py ran in ' + os.getcwd())" \
+  'print("notices of " + " ".join(sys.argv[1:]))' > "$tree/packaging/notices.py"
 
 # The stand-ins of the programs, each a line that names it; the hub with the feature mysql in
 # mysql/.
@@ -46,11 +48,12 @@ mkdir -p "$bins/mysql"
 for program in imedge imedge-shadow-compare imedge-hub; do echo "$program" > "$bins/$program"; done
 echo "imedge-hub mysql" > "$bins/mysql/imedge-hub"
 
-# release <out> <args>... — the copy of the script with the stand-ins; its output in <out>.log.
+# release <out> <args>... — the copy of the script with the stand-ins, run outside the tree; its
+# output in <out>.log.
 # shellcheck disable=SC2317,SC2329 # run by the cases
 release() {
   local out="$1"; shift
-  bash "$tree/packaging/release.sh" --binaries "$bins" "$@" > "$out.log" 2>&1
+  (cd "$work" && bash "$tree/packaging/release.sh" --binaries "$bins" "$@") > "$out.log" 2>&1
 }
 
 # shellcheck disable=SC2317,SC2329 # run by check
@@ -69,8 +72,16 @@ node_archive() {
     'rw-r--r-- .* imedge-node-1.2.3-x86_64/THIRD-PARTY-NOTICES.md$' \
     'rw-r--r-- .* imedge-node-1.2.3-x86_64/VERSION$' \
     'rw-r--r-- .* imedge-node-1.2.3-x86_64/licenses/THIRD-PARTY-LICENSES.md$' \
-    'rw-r--r-- .* imedge-node-1.2.3-x86_64/licenses/rust-library-COPYRIGHT.html$' ' 0/0 '; do
+    'rw-r--r-- .* imedge-node-1.2.3-x86_64/licenses/rust-library-COPYRIGHT.html$' \
+    'rw-r--r-- .* imedge-node-1.2.3-x86_64/licenses/musl-COPYRIGHT$' \
+    'rw-r--r-- .* imedge-node-1.2.3-x86_64/licenses/libunwind-LICENSE.TXT$' ' 0/0 '; do
     grep -Eq -- "$entry" <<< "$list" || { echo "no entry $entry in:" >&2; echo "$list" >&2; return 1; }
+  done
+  # The licences of musl and libunwind are the texts of packaging/licenses/, byte for byte.
+  local name
+  for name in musl-COPYRIGHT libunwind-LICENSE.TXT; do
+    tar -xzOf "$out/imedge-node-1.2.3-x86_64.tar.gz" "imedge-node-1.2.3-x86_64/licenses/$name" \
+      | cmp -s - "$ROOT/packaging/licenses/$name" || { echo "licenses/$name differs" >&2; return 1; }
   done
   if grep -Eq 'release\.sh|notices\.py|bin/imedge-hub' <<< "$list"; then
     echo "the node's archive holds release.sh, notices.py, or the hub:" >&2; echo "$list" >&2
@@ -213,7 +224,7 @@ refused() {
   fi
 }
 
-check "a node tag: one archive of the edge's programs, packaging, licence, and VERSION" node_archive
+check "a node tag: one archive of the edge's programs, packaging, licences, and VERSION" node_archive
 check "the checksum beside the archive verifies it" checksum_verifies
 check "VERSION names the product, the version, the target, the commit, and the hub link" version_file
 check "without IMEDGE_ROLES_OID_BASE: a warning, and VERSION names the test base" test_base_warned

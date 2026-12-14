@@ -14,9 +14,10 @@ so named, such as LICENSES/. A crate without such a file is
 refused, so that no crate ships without its notice. Each distinct text is printed once, under the
 list of the crates that carry it.
 
-The Rust standard library, the musl C library, and libunwind, which the musl targets link
-statically, are noticed by COPYRIGHT-library.html of the toolchain, which release.sh copies beside
-this file's output.
+The Rust standard library is noticed by COPYRIGHT-library.html of the toolchain; the musl C library
+and libunwind, which the musl targets link statically, by musl-COPYRIGHT and libunwind-LICENSE.TXT
+of packaging/licenses/. release.sh copies them beside this file's output. Run it in the
+repository, whose workspace cargo reads.
 
 Usage:
     packaging/notices.py <target> <program>... > THIRD-PARTY-LICENSES.md
@@ -112,8 +113,9 @@ def main(argv):
     out = sys.stdout
     out.write("# Third-party licences\n\n")
     out.write(f"The licence notices of the crates that {', '.join(programs)} link for {target},"
-              " each text once, under the crates that carry it. The Rust standard library, musl,"
-              " and libunwind are noticed by rust-library-COPYRIGHT.html beside this file.\n")
+              " each text once, under the crates that carry it. The Rust standard library is"
+              " noticed by rust-library-COPYRIGHT.html, musl by musl-COPYRIGHT, and libunwind by"
+              " libunwind-LICENSE.TXT, beside this file.\n")
     for text, owners in sorted(texts.values(), key=lambda entry: entry[1][0]):
         out.write("\n---\n\n")
         out.write("".join(f"- {owner}\n" for owner in owners))

@@ -212,8 +212,9 @@ GitHub carries static archives for x86_64 and aarch64, a `.sha256` file beside e
 
 `<arch>` is `x86_64` or `aarch64`, as `uname -m` prints it. Each archive holds one directory:
 `bin/` with the programs, `packaging/` with `install.sh` and the units, `LICENSE`,
-`THIRD-PARTY-NOTICES.md`, `licenses/` with the licence texts of every crate the programs link and
-the notices of the Rust standard library and musl, and `VERSION`. Download, check, and unpack:
+`THIRD-PARTY-NOTICES.md`, `licenses/` with the licence texts of every crate the programs link,
+the notices of the Rust standard library, and the licences of musl and libunwind, and `VERSION`.
+Download, check, and unpack:
 
 ```console
 $ sha256sum -c imedge-node-1.0.0-x86_64.tar.gz.sha256
