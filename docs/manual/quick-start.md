@@ -48,7 +48,7 @@ On the hub host, install the hub, make a certificate for REST, and write its con
     -subj /CN=hub.example.net -addext subjectAltName=DNS:hub.example.net \
     -keyout /etc/imedge-hub/rest.key -out /etc/imedge-hub/rest.pem
 # chown root:imedge-hub /etc/imedge-hub/rest.key && chmod 0640 /etc/imedge-hub/rest.key
-# uuidgen
+# cat /proc/sys/kernel/random/uuid
 0a4e255a-3b49-4f9c-9458-1bda73ade4cf
 ```
 
@@ -59,7 +59,7 @@ The self-signed certificate is for a trial; in production take one of your own C
 
 ```toml
 [node]
-uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"   # the UUID uuidgen printed
+uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf"   # the UUID printed above
 name = "hub-01"
 role = "hub"
 
@@ -99,7 +99,7 @@ uuid = "4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40"
 
 [metric-stores."/var/lib/imedge/metrics"]
 name = "snmp"
-uuid = "$(uuidgen)"
+uuid = "$(cat /proc/sys/kernel/random/uuid)"
 
 [snmp]
 allowed-networks = ["10.0.0.0/8"]     # where the node may send a credential: your device networks
@@ -149,7 +149,7 @@ its RRD files, each with `metric` and `instance`. More:
 Grafana 11.6 or later reads the hub's REST interface with the data source plugin Infinity:
 
 ```console
-# grafana-cli plugins install yesoreyeram-infinity-datasource
+# grafana cli plugins install yesoreyeram-infinity-datasource
 ```
 
 `/etc/grafana/provisioning/datasources/imedge.yaml`, owned by root with the group `grafana`,
@@ -163,11 +163,27 @@ datasources:
     jsonData:
       auth_method: bearerToken
       allowedHosts:
-        - https://hub.example.net:8443
-      tlsSkipVerify: true          # the trial's self-signed certificate; in production set
-                                   # tlsAuthWithCACert: true, serverName, and tlsCACert
+        - https://hub.example.net:8443       # with the port
+      tlsSkipVerify: true                    # the trial's self-signed certificate
     secureJsonData:
       bearerToken: <read token>
+```
+
+In production, trust the CA of the REST certificate instead of `tlsSkipVerify`:
+
+```yaml
+    jsonData:
+      auth_method: bearerToken
+      allowedHosts:
+        - https://hub.example.net:8443
+      tlsAuthWithCACert: true
+      serverName: hub.example.net            # the name in the REST certificate
+    secureJsonData:
+      bearerToken: <read token>
+      tlsCACert: |
+        -----BEGIN CERTIFICATE-----
+        …
+        -----END CERTIFICATE-----
 ```
 
 Restart Grafana. In a panel, a query of the data source **IMEdge**:
@@ -179,15 +195,18 @@ Restart Grafana. In a panel, a query of the data source **IMEdge**:
     &instance=<instance>&start=${__timeFrom:date:seconds}&end=${__timeTo:date:seconds}
   ```
 
-- Root selector `rows`; a column `time` of the type **Time (UNIX s)**, and a column per value,
-  such as `ifInOctets_average` of the type **Number**. The answer's `columns` name them.
+  The two macros pass the panel's time range in seconds, so the hub answers that range.
+- A backend parser, JSONata, the plugin's default: root selector `rows`; a column `time` of the
+  type **Time (UNIX s)**, and a column per value, such as `loadHundredths_average` of the type
+  **Number**. The answer's `columns` name them; `GET /api/v1/metric-files?target=<target id>`
+  names each metric, instance, and data source.
 - Format **Time series**.
 
-The URL and the answer are what the hub serves
-([Grafana and measurements](04-constellation-c.md#grafana-and-measurements)). **Not verified:**
-the plugin's keys above come from its documentation; this repository has no test with Grafana.
-Should the plugin not take the port in `allowedHosts`, or the parser not read seconds, try the
-entry without the port, or the parser **Frontend**.
+Verified on 2026-12-14 with Grafana 13.4.0 and Infinity 4.1.9 against a hub and an edge node of
+the release archives: both data sources above, the query above with the backend parser, and the
+values of an SNMP agent's `ucd_load`. A data source with neither `tlsSkipVerify` nor the CA's
+certificate fails, as the hub's certificate is not trusted then. More:
+[Grafana and measurements](04-constellation-c.md#grafana-and-measurements).
 
 ## Path 2: Rust edge node, PHP hub and Icinga Web 2
 

@@ -87,7 +87,8 @@ On each edge host, as root, in the unpacked edge node archive:
 ## Configuration of the hub
 
 `/etc/imedge-hub/hub.toml`, mode 0640 of root and the group `imedge-hub`. Write the UUID with
-`uuidgen`; the hub has no `init` command.
+`cat /proc/sys/kernel/random/uuid`, or `uuidgen`, which Debian and Ubuntu ship in the package
+`uuid-runtime`; the hub has no `init` command.
 
 ```toml
 [node]
@@ -371,8 +372,9 @@ the plugin Infinity: the URL `https://hub.example.net:8443/api/v1/measurements`,
 `Authorization: Bearer <read token>`, the rows under `rows`, and `time` as a time in seconds.
 Give Grafana a token of the role `read` of the tenant whose targets it shows. The
 [quick start](quick-start.md#14-grafana) gives a provisioning file of the data source and the
-settings of a query. **Not verified:** this repository contains no test with Grafana; the
-interface above is what the hub serves, tested by `crates/imedge-hub/tests/calls.rs`.
+settings of a query, verified by hand with Grafana 13.4.0 and Infinity 4.1.9. No automated test
+of this repository runs Grafana; the interface above is what the hub serves, tested by
+`crates/imedge-hub/tests/calls.rs`.
 
 ## Traps
 
