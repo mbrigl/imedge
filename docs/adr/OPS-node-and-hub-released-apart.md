@@ -3,7 +3,7 @@
 - **Status:** 🟢 accepted
 - **Date:** 2026-12-14
 - **Deciders:** Project maintainer
-- **Applies to:** the versions of `crates/imedge-node/Cargo.toml` and `crates/imedge-hub/Cargo.toml`, the tags `node-v*` and `hub-v*`, `packaging/release.sh`, `scripts/test-release.sh`, `.github/workflows/release.yml`, and the option `--hub` of `packaging/install.sh`
+- **Applies to:** the versions of `crates/imedge-node/Cargo.toml` and `crates/imedge-hub/Cargo.toml`, the tags `node-v*` and `hub-v*`, `packaging/release.sh`, `packaging/notices.py`, `packaging/licenses/`, `scripts/test-release.sh`, `.github/workflows/release.yml`, and the option `--hub` and the licences of `packaging/install.sh`
 
 ## Context
 
@@ -73,7 +73,9 @@ archives that a workflow drafts.
      programs link, but the crates of the workspace. `packaging/notices.py` writes it.
    - `packaging/release.sh` must refuse a linked crate without a licence file.
    - `licenses/rust-library-COPYRIGHT.html` must be the file of the toolchain that notices the
-     Rust standard library, musl, and libunwind.
+     Rust standard library.
+   - `licenses/musl-COPYRIGHT` and `licenses/libunwind-LICENSE.TXT` must be the licences of musl
+     and libunwind, which the musl targets link statically. `packaging/licenses/` keeps them.
    - `VERSION` must name:
      - the product and its version, the target, and the commit;
      - the major versions of the hub link the build speaks;
@@ -82,6 +84,10 @@ archives that a workflow drafts.
 5. **Installation.**
    - `packaging/install.sh --hub` must install the hub alone, on every host.
    - A host that runs the edge node and the hub must install each from its own archive.
+   - `packaging/install.sh` must install the `licenses/` of a release archive into
+     `/usr/share/doc/imedge/node`, and with `--hub` into `/usr/share/doc/imedge/hub`.
+   - It must replace the files the last installation put there.
+   - It must follow no link in `licenses/`.
 6. **Workflow.**
    - `.github/workflows/release.yml` must run on the push of a tag of clause 2.
    - It must create the release as a draft, with the archives, their checksums, and `SHA256SUMS`.
@@ -175,6 +181,8 @@ Tests cite this ADR with `Verifies:`.
     edge in them (clause 3);
   - the checksum beside each archive, and the lines of `VERSION` (clause 4);
   - the licences of each archive cover the crates of its programs (clause 4);
+  - the licences of musl and libunwind in an archive, byte for byte those of `packaging/licenses/`
+    (clause 4);
   - the licence texts of the crates the edge's programs link, a directory `LICENSES/` of a crate
     included, and no crate of the workspace (clause 4);
   - the refusal of a linked crate without a licence file (clause 4);
@@ -186,7 +194,10 @@ Tests cite this ADR with `Verifies:`.
 - `scripts/test-check-install.sh` runs the cases of `scripts/fixtures/check-install.txt`. They
   assert for clause 5:
   - `install.sh --hub` on a new host installs the hub alone and needs no program of the edge;
-  - `install.sh` without `--hub` refuses the directory of a hub archive.
+  - `install.sh` without `--hub` refuses the directory of a hub archive;
+  - the licences of an edge archive in `/usr/share/doc/imedge/node`, those of the last installation
+    taken away, a directory and a link in `licenses/` not installed;
+  - the licences of a hub archive in `/usr/share/doc/imedge/hub`, the edge's left as they are.
 
 **Not mechanically decidable:** clauses 2, 6, and 7 in the workflow, since it runs only on the
 push of a tag. The review of a change to `.github/workflows/release.yml` holds the draft, the
