@@ -1,7 +1,9 @@
 [package]
 name = "imedge-node"
 description = "The composition crate of the IMEdge edge node: wires the adapters of the role edge"
-version.workspace = true
+# The version of the program, released apart from the hub by the tag node-v<version>
+# (OPS-node-and-hub-released-apart); packaging/release.sh refuses a tag that names another.
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
