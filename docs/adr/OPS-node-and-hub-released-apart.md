@@ -150,6 +150,10 @@ archives that a workflow drafts.
 - Negative: two versions to keep apart, and a pull request that raises a version before each tag.
 - Negative: a host with both programs installs two archives, and `install.sh --hub` no longer
   installs the edge node there.
+- Negative: every archive carries all of `packaging/`, so a hub archive holds the edge's
+  `imedge.tmpfiles` too. `install.sh --hub` never installs it, as
+  [API-mysql-hub-serves-local-socket §5](API-mysql-hub-serves-local-socket.md) asks of the hub's
+  installation.
 - Follow-ups: a base of the roles extension of the maintainer's own, set as the repository
   variable, before the first release for production use. Signatures of the archives, once an
   operator asks for them.
