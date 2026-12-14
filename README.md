@@ -196,7 +196,9 @@ It installs, and its header says each step:
   [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), as the MIT License asks of a copy of the
   work, in `/usr/share/doc/imedge`: Debian and Ubuntu keep a program's licence there, RHEL and SUSE
   under `/usr/share/licenses`, which Debian and Ubuntu do not use, while all of them keep a
-  program's documents under `/usr/share/doc`;
+  program's documents under `/usr/share/doc`; from a release archive also its `licenses/`, the
+  licences of the crates its programs link, in `/usr/share/doc/imedge/node`, or with `--hub` in
+  `/usr/share/doc/imedge/hub`;
 - on RHEL, Alma Linux, and Rocky Linux alone, the comparison of the shadow operation
   `/usr/bin/imedge-shadow-compare` and the rollback `/usr/sbin/imedge-rollback-php`: the switch
   from a PHP node, its rollback, and the comparison run there alone, where the PHP node's packages

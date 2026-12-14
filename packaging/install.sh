@@ -44,6 +44,8 @@
 #      MIT License asks to come with copies of the work; Debian and Ubuntu keep a program's
 #      licence in /usr/share/doc/<name>, RHEL and SUSE under /usr/share/licenses, which Debian and
 #      Ubuntu do not use, while all of them keep a program's documents under /usr/share/doc;
+#      from a release archive also the licences of the crates its programs link, its licenses/,
+#      into /usr/share/doc/imedge/node, or with --hub /usr/share/doc/imedge/hub;
 #   5. the unit /usr/lib/systemd/system/imedge.service and the tmpfiles entry
 #      /usr/lib/tmpfiles.d/imedge.conf, at the paths of the PHP node's package, and the entry
 #      /usr/lib/tmpfiles.d/imedge-edge.conf of the socket directory of an edge node beside a hub
@@ -237,6 +239,20 @@ fi
 # owns no file below /usr/share/doc/imedge.
 install -D -m 0644 "$here/../LICENSE" "$dest/usr/share/doc/imedge/LICENSE"
 install -D -m 0644 "$here/../THIRD-PARTY-NOTICES.md" "$dest/usr/share/doc/imedge/THIRD-PARTY-NOTICES.md"
+# The licences of what the programs link, which a release archive keeps in licenses/ beside bin;
+# a build of the repository has none. The edge and the hub keep a directory each, so that the one
+# archive leaves the other's alone, and a new installation takes away the files of the last.
+licences="$release/../licenses"
+if [[ -d "$licences" ]]; then
+  role=node
+  if ((hub)); then role=hub; fi
+  rm -rf "$dest/usr/share/doc/imedge/$role"
+  for file in "$licences"/*; do
+    if [[ -f "$file" && ! -L "$file" ]]; then
+      install -D -m 0644 "$file" "$dest/usr/share/doc/imedge/$role/${file##*/}"
+    fi
+  done
+fi
 
 if ((hub)); then
   # 9. The hub: its service user, home, configuration directory, program, units, and tmpfiles

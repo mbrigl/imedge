@@ -98,7 +98,8 @@
 #                          nothing ran
 #   mode <path> <mode>     the file has the mode, as 'stat -c %a' prints it
 #   same <file> <path>     the file of packaging/ and the path have the same bytes
-#   copied <file> <path>   the file of the repository and the path have the same bytes
+#   copied <file> <path>   the file of the repository, or the file at an absolute path, and the
+#                          path have the same bytes
 #   absent <path>          nothing is at the path, not even a symbolic link
 #   ping <low> <high>      etc/sysctl.d/60-imedge-ping.conf holds the line
 #                          'net.ipv4.ping_group_range = <low> <high>'
@@ -131,6 +132,7 @@ set @family | copied LICENSE usr/share/doc/imedge/LICENSE | the licence beside i
 set @family | mode usr/share/doc/imedge/LICENSE 644 | the licence's mode
 set @family | copied THIRD-PARTY-NOTICES.md usr/share/doc/imedge/THIRD-PARTY-NOTICES.md | the third-party notices
 set @family | mode usr/share/doc/imedge/THIRD-PARTY-NOTICES.md 644 | the notices' mode
+set @family | absent usr/share/doc/imedge/node | no licences of crates from a build of the repository
 set @family | same imedge.service usr/lib/systemd/system/imedge.service | the unit at the PHP package's path
 set @family | mode usr/lib/systemd/system/imedge.service 644 | the unit's mode
 set @family | same imedge-traps.socket usr/lib/systemd/system/imedge-traps.socket | the socket unit of the traps
@@ -282,6 +284,11 @@ fail | packaging/php-node:installed @ imedge-node | the PHP hub's host without -
 pass | packaging/install:hub | a new host, --hub: the hub alone, no file and no user of the edge | install --hub --web-user imedge-check-web | manager apt-get; exists user imedge-check-web | !logged~ useradd .* imedge; !logged~ groupadd -r imedge; !logged~ .*runuser -u imedge .*; @no-edge; absent usr/bin/imedge; absent var/lib/imedge; !logged~ systemd-tmpfiles .*--prefix /run/imedge(-edge)?; !logged sysctl; copied LICENSE usr/share/doc/imedge/LICENSE; @hub-files; logged groupadd -r imedge-web; holds !packaging/install:edge; holds !packaging/php-node:hub
 pass | packaging/install:hub | a new host, --hub, from a release archive of the hub: no edge release binary needed | install --hub | manager zypper; drop imedge; drop imedge-shadow-compare | mode usr/bin/imedge-hub 755; absent usr/bin/imedge
 fail | packaging/release:absent @ imedge | without --hub, from a release archive of the hub alone: refused | install | manager dnf; drop imedge | absent usr/bin/imedge
+
+# --- the licences of a release archive, its licenses/ beside bin ----------------------------
+
+pass | packaging/install:edge | from a release archive of the edge: its licences in a directory of their own, the last ones taken away | install | manager apt-get; file <release>/../licenses/THIRD-PARTY-LICENSES.md the edge's crates; file <release>/../licenses/rust-library-COPYRIGHT.html the library; dir <release>/../licenses/nested 755; file usr/share/doc/imedge/node/stale.md an earlier archive's | copied <release>/../licenses/THIRD-PARTY-LICENSES.md usr/share/doc/imedge/node/THIRD-PARTY-LICENSES.md; mode usr/share/doc/imedge/node/THIRD-PARTY-LICENSES.md 644; copied <release>/../licenses/rust-library-COPYRIGHT.html usr/share/doc/imedge/node/rust-library-COPYRIGHT.html; absent usr/share/doc/imedge/node/nested; absent usr/share/doc/imedge/node/stale.md; absent usr/share/doc/imedge/hub
+pass | packaging/install:hub | --hub from a release archive of the hub: its licences beside the edge's, which stay | install --hub | manager zypper; drop imedge; drop imedge-shadow-compare; file <release>/../licenses/THIRD-PARTY-LICENSES.md the hub's crates; file usr/share/doc/imedge/node/THIRD-PARTY-LICENSES.md the edge's crates | copied <release>/../licenses/THIRD-PARTY-LICENSES.md usr/share/doc/imedge/hub/THIRD-PARTY-LICENSES.md; mode usr/share/doc/imedge/hub/THIRD-PARTY-LICENSES.md 644; mode usr/share/doc/imedge/node/THIRD-PARTY-LICENSES.md 644; copied LICENSE usr/share/doc/imedge/LICENSE
 
 # --- the failures -------------------------------------------------------------------------
 

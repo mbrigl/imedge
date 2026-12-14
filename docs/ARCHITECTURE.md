@@ -1723,7 +1723,8 @@ golden path and the test pattern an agent copies from are named here.
   node's package without `--hub`, installs rrdtool by dnf, apt, or zypper and the unit and the
   tmpfiles entry at the paths of the PHP node's package under `/usr/lib` on every named
   distribution, and the comparison and the rollback on the dnf family alone, and the repository's
-  `LICENSE` and `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one. Where
+  `LICENSE` and `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one, and from a
+  release archive its `licenses/` in `/usr/share/doc/imedge/node`, or `hub` with `--hub`. Where
   `net.ipv4.ping_group_range` leaves the group `imedge` out, it writes and applies
   `/etc/sysctl.d/60-imedge-ping.conf`, which widens the range to the group, so the ICMP collector
   opens its unprivileged socket. Beside `imedge.conf` it installs

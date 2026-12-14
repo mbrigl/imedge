@@ -72,8 +72,9 @@ this order:
    system-wide `rrdcached` service that the node does not use: `systemctl disable --now rrdcached`.
 2. The user and group `imedge` with the home `/var/lib/imedge` (kept as they are on a host of a
    PHP node), and `/var/lib/imedge/pki`, mode 0750, made by `imedge` itself.
-3. `/etc/imedge`, `/usr/bin/imedge`, the licence under `/usr/share/doc/imedge`; on the RHEL family
-   also `/usr/bin/imedge-shadow-compare` and `/usr/sbin/imedge-rollback-php`.
+3. `/etc/imedge`, `/usr/bin/imedge`, the licence under `/usr/share/doc/imedge`, from a release
+   archive with the licences of the linked crates in `/usr/share/doc/imedge/node`; on the RHEL
+   family also `/usr/bin/imedge-shadow-compare` and `/usr/sbin/imedge-rollback-php`.
 4. `imedge.service`, `imedge-traps.socket` (disabled), and the tmpfiles entries of `/run/imedge`
    and `/run/imedge-edge`, which it creates.
 5. Where `net.ipv4.ping_group_range` leaves the group `imedge` out,

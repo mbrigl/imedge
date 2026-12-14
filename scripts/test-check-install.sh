@@ -253,7 +253,10 @@ fact() {
     '!logged~') ! grep -qxE -- "$rest" "$d/log" 2> /dev/null ;;
     mode) read -r a b <<< "$rest"; at "$d" "$a"; [[ "$(stat -c '%a' "$AT" 2> /dev/null)" == "$b" ]] ;;
     same) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/packaging/$a" "$AT" ;;
-    copied) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/$a" "$AT" ;;
+    copied)
+      read -r a b <<< "$rest"
+      at "$d" "$b"
+      if [[ "$a" == /* ]]; then cmp -s "$a" "$AT"; else cmp -s "$TREE/$a" "$AT"; fi ;;
     absent) at "$d" "$rest"; [[ ! -e "$AT" && ! -L "$AT" ]] ;;
     ping) grep -qxF -- "net.ipv4.ping_group_range = $rest" "$d/dest/etc/sysctl.d/60-imedge-ping.conf" 2> /dev/null ;;
     php-untouched) [[ "$(php_files "$d" 2> /dev/null)" == "$(< "$d/php-files")" ]] ;;
