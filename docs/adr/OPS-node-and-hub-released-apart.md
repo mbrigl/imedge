@@ -188,10 +188,10 @@ Tests cite this ADR with `Verifies:`.
   - `install.sh --hub` on a new host installs the hub alone and needs no program of the edge;
   - `install.sh` without `--hub` refuses the directory of a hub archive.
 
-**Not mechanically decidable:**
+**Not mechanically decidable:** clauses 2, 6, and 7 in the workflow, since it runs only on the
+push of a tag. The review of a change to `.github/workflows/release.yml` holds the draft, the
+pre-release of a build with the test base, and the refusal of a tag off `main`.
 
-- The workflow runs only on the push of a tag. The review of a change to
-  `.github/workflows/release.yml` decides what clauses 2, 6, and 7 ask of it. These are the draft,
-  the pre-release of a build with the test base, and the refusal of a tag off `main`.
-- Clause 8 is the maintainer's call when tagging. A release that drops a major version of the hub
-  link raises its own major version.
+**Not mechanically decidable:** clause 8, since no test knows which change of the hub link breaks
+an older peer. It is the maintainer's call when tagging. A release that drops a major version of
+the hub link raises its own major version.
