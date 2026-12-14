@@ -459,8 +459,25 @@ struct CompareArgs {
     config: PathBuf,
 }
 
+/// Refuses `imedge-hub compare` run as root, its effective uid `euid` being 0: its rrdtool asks
+/// the hub's rrdcached to flush the files it reads, on a socket that the hub's service user
+/// controls (SEC-rrdtool-reaches-rrdcached-without-root §4).
+#[cfg_attr(not(feature = "mysql"), allow(dead_code))]
+fn refuse_root(euid: u32) -> Result<(), String> {
+    if euid == 0 {
+        return Err(
+            "imedge-hub compare runs as the hub's service user, not as root: its rrdtool asks \
+             the hub's rrdcached to flush the files it reads, on a socket that imedge-hub \
+             controls; run it as `runuser -u imedge-hub -- imedge-hub compare ...`, or by \
+             `systemctl start imedge-hub-compare.service`"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(not(feature = "mysql"))]
-fn compare(_: &CompareArgs) -> Result<(), String> {
+fn compare(_: &CompareArgs, _: u32) -> Result<(), String> {
     Err(
         "the comparison of the shadow operation reads the PHP hub's database, so it needs \
          imedge-hub built with the Cargo feature mysql (DAT-mysql-mode-ends-with-rest §1)"
@@ -469,12 +486,14 @@ fn compare(_: &CompareArgs) -> Result<(), String> {
 }
 
 /// Runs the comparison, prints where its report went, and fails where it found a difference of
-/// G-4.
+/// G-4. Run as root, its effective uid `euid` being 0, it is refused before it reads anything
+/// ([`refuse_root`]).
 #[cfg(feature = "mysql")]
-fn compare(args: &CompareArgs) -> Result<(), String> {
+fn compare(args: &CompareArgs, euid: u32) -> Result<(), String> {
     use imedge_domain::series::Tolerance;
     use imedge_hub::compare;
 
+    refuse_root(euid)?;
     let config = HubConfig::load(&args.config).map_err(|e| e.to_string())?;
     let reports = args
         .reports
@@ -589,7 +608,9 @@ fn run(command: Command) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Compare(args) => compare(&args),
+        // The one read of the effective uid of the comparison, which refuses root
+        // (SEC-rrdtool-reaches-rrdcached-without-root §4).
+        Command::Compare(args) => compare(&args, nix::unistd::geteuid().as_raw()),
         Command::Switch(args) => switch(&args),
         Command::MigratePhp(args) => migrate_php(&args),
         Command::CredentialKey {
@@ -1027,4 +1048,50 @@ fn run_hub(path: &Path) -> Result<(), String> {
     composition::run(&config).map_err(|e| e.to_string())?;
     eprintln!("imedge-hub: stopped");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refuse_root;
+
+    // SEC-rrdtool-reaches-rrdcached-without-root §4, the maintainer's decision D54 of 2026-12-14:
+    // `imedge-hub compare` run as root, its effective uid being 0, is refused with a message that
+    // names how to run it as the hub's service user; any other user passes.
+    // Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+    #[test]
+    fn compare_refuses_to_run_as_root() {
+        let refused = refuse_root(0).unwrap_err();
+        assert!(refused.contains("not as root"), "{refused}");
+        assert!(refused.contains("runuser -u imedge-hub --"), "{refused}");
+        assert_eq!(refuse_root(992), Ok(()));
+        assert_eq!(refuse_root(1000), Ok(()));
+    }
+
+    // SEC-rrdtool-reaches-rrdcached-without-root §4: `compare` refuses root before it reads its
+    // configuration, here one that does not exist, whose error would come first otherwise. The
+    // read of the effective uid in `run` passes it in; no test runs as root.
+    // Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+    #[cfg(feature = "mysql")]
+    #[test]
+    fn compare_as_root_is_refused_before_it_reads_the_configuration() {
+        use clap::Parser;
+
+        let cli = super::Cli::try_parse_from([
+            "imedge-hub",
+            "compare",
+            "--config",
+            "/nonexistent/hub.toml",
+            "--php-store",
+            "00000000-0000-0000-0000-000000000001",
+            "/nonexistent/php.toml",
+        ])
+        .unwrap();
+        let super::Command::Compare(args) = cli.command else {
+            panic!("no comparison");
+        };
+        let refused = super::compare(&args, 0).unwrap_err();
+        assert!(refused.contains("runuser -u imedge-hub --"), "{refused}");
+        let other = super::compare(&args, 1000).unwrap_err();
+        assert!(!other.contains("not as root"), "{other}");
+    }
 }

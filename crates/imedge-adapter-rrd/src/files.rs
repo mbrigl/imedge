@@ -1,8 +1,10 @@
 //! The RRD files of a metric store as the comparison of the shadow operation reads them, the
 //! port [`RrdFiles`]: by rrdtool as an external program (OPS-crates-chosen-per-port §5), in the
 //! C locale, whose numbers `imedge_domain::series::parse_fetch` reads. A reader of a store whose
-//! rrdcached may hold values not yet on disk speaks to it to flush a file; one without an
-//! rrdcached never speaks to one, so that it cannot have a store's rrdcached write its files.
+//! rrdcached may hold values not yet on disk speaks to it to flush a file, by `--daemon`; one
+//! without an rrdcached never speaks to one, so that it cannot have a store's rrdcached write its
+//! files. rrdtool inherits no `RRDCACHED_ADDRESS`, so that it reaches no other rrdcached
+//! (SEC-rrdtool-reaches-rrdcached-without-root §1).
 
 use std::ffi::OsStr;
 use std::io;
@@ -23,10 +25,12 @@ pub struct RrdFileReader {
 }
 
 impl RrdFileReader {
-    /// Runs rrdtool with `args` in the C locale and returns what it printed.
+    /// Runs rrdtool with `args` in the C locale, without `RRDCACHED_ADDRESS`, and returns what
+    /// it printed.
     fn run(&self, args: &[&OsStr]) -> io::Result<String> {
         let output = Command::new(&self.rrdtool)
             .env("LC_ALL", "C")
+            .env_remove("RRDCACHED_ADDRESS")
             .args(args)
             .output()
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", self.rrdtool.display())))?;
@@ -45,6 +49,10 @@ impl RrdFileReader {
 }
 
 impl RrdFiles for RrdFileReader {
+    /// Has the rrdcached of `daemon` write the file, by `rrdtool flushcached --daemon`; rrdtool
+    /// checks no peer of that socket. `imedge-hub compare`, the one user of the reader, refuses to
+    /// run as root, so rrdtool reaches the socket as the hub's service user alone, the user whose
+    /// process could listen there (SEC-rrdtool-reaches-rrdcached-without-root §4).
     fn flush(&self, path: &Path) -> io::Result<()> {
         let Some(socket) = &self.daemon else {
             return Ok(());

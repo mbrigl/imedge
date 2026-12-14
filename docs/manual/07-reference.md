@@ -102,7 +102,7 @@ Unknown keys are refused. Paths are absolute.
 | `[metric-stores."<dir>"] name`, `uuid` | required per store | A metric store; other keys of a PHP store are kept |
 | `[[scenarios]] name`, `protocol` (`tcp`, `icmp`), `interval` (seconds), `targets` | none | Scenarios of TCP and ICMP with targets of their own; SNMP targets come from the hub |
 | `[rrd] rrdcached` | `/usr/bin/rrdcached` | |
-| `[rrd] rrdtool` | `/usr/bin/rrdtool` | |
+| `[rrd] rrdtool` | `/usr/bin/rrdtool` | Gets no address of an rrdcached; the node flushes the files of a command's `DEF`s first and refuses a `DEF` other than `DEF:<vname>=<file>:<ds>:<CF>` with `step=`, `start=`, `end=`, `reduce=`, and a file whose name holds a `\` |
 | `[rrd] locale` | `C.UTF-8` | `LC_ALL` of rrdtool |
 | `[rrd] timezone` | the node's | `TZ` of rrdtool |
 | `[mesh] ca` | `/var/lib/imedge/pki/ca.pem` | CAs of the peer links |
@@ -146,7 +146,7 @@ Unknown keys are refused.
 | `[icinga] store_uuid` | derived from the hub's UUID | |
 | `[icinga] spool_directory` | none | SQLite mode only |
 | `[icinga] files_at_most` | 100000 | |
-| `[icinga] rrdcached`, `rrdtool` | `/usr/bin/rrdcached`, `/usr/bin/rrdtool` | |
+| `[icinga] rrdcached`, `rrdtool` | `/usr/bin/rrdcached`, `/usr/bin/rrdtool` | rrdtool gets no address of an rrdcached; as `[rrd] rrdtool`, the hub flushes the files of a command's `DEF`s first and refuses another form of `DEF` and a file whose name holds a `\` |
 | `[icinga] locale` | `C` | |
 | `[icinga] timezone` | the hub's | |
 | `[icinga.api] url`, `user`, `password_file`, `ca` | required in the section | SQLite mode only; `https` |

@@ -144,6 +144,12 @@ owner of `--home`, from `--home` down; so `/etc/imedge` and `/etc/default` must 
 where the user `imedge` or its group does not exist; `migrate-php` trusts the user of `--owner`.
 `imedge run` reports readiness to systemd and stops on SIGTERM.
 
+`rrd.graph` and `rrd.data` of the compat RPC, which Icinga Web 2 sends, carry an rrdtool command.
+The node, and the hub for its own metric store of Icinga performance data, run it on the store's
+files, and rrdtool reaches no rrdcached. The store has rrdcached write each file a `DEF` reads
+first. A `DEF` must be `DEF:<vname>=<file>:<ds>:<CF>`, with the options `step=`, `start=`, `end=`,
+and `reduce=` alone; another form, and a file whose name holds a `\`, is refused.
+
 ### Installing the node
 
 No package installs the node. It runs on the distributions of the specification's constraints,
@@ -631,6 +637,8 @@ alone beside the PHP hub there, the PHP node's files untouched
   ```console
   # runuser -u imedge-hub -- imedge-hub compare --php-store <UUID> /etc/imedge-hub/php.toml
   ```
+  Run as root, the comparison is refused: its rrdtool asks the hub's rrdcached to flush the files
+  it reads, on a socket that `imedge-hub` controls.
   The rows are compared exactly. A note of the report names a metric store whose files the PHP
   hub alone holds, which may be its own store under another UUID than `PHP_STORE`. With `--rrd`
   the run fails where `PHP_STORE` is not the `uuid` of `.icinga-metrics/metric-store.json` in

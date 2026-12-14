@@ -129,3 +129,25 @@ pub fn rrdtool(dir: &Path, args: &[&str]) -> String {
     assert!(output.status.success(), "rrdtool {args:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap()
 }
+
+/// Whether the test runs in a process whose `RRDCACHED_ADDRESS` names an rrdcached where nothing
+/// listens. Where it does not, it runs the test `name` again in such a process, asserts that it
+/// passed there, and answers no.
+pub fn inside_an_environment_that_names_an_rrdcached(name: &str) -> bool {
+    if std::env::var_os("IMEDGE_RRDTOOL_INNER").is_some() {
+        return true;
+    }
+    let dir = directory("rrdtool-outer");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env("IMEDGE_RRDTOOL_INNER", "1")
+        .env(
+            "RRDCACHED_ADDRESS",
+            format!("unix:{}", dir.join("nowhere.sock").display()),
+        )
+        .status()
+        .unwrap();
+    assert!(status.success(), "{name} failed with RRDCACHED_ADDRESS set");
+    std::fs::remove_dir_all(&dir).unwrap();
+    false
+}
