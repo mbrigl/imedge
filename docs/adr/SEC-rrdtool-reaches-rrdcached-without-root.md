@@ -1,6 +1,6 @@
 # SEC-rrdtool-reaches-rrdcached-without-root: rrdtool reaches the socket of an rrdcached only in imedge-hub compare run without root
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-14
 - **Deciders:** Project maintainer
 - **Applies to:** `Rrdtool::run` and `files_read` of `crates/imedge-adapter-rrd/src/rrdtool.rs`; the rrdtool commands of `RrdStore` in `crates/imedge-adapter-rrd/src/store.rs`, which are `rrdtool`, `summarize`, and `run_flushed`; `RrdFileReader::run` and `RrdFileReader::flush` of `crates/imedge-adapter-rrd/src/files.rs`; the `rrdtool fetch` of `crates/imedge-adapter-php-hub/src/bin/imedge-shadow-compare.rs`; and `compare` and `refuse_root` of `crates/imedge-hub/src/main.rs`
