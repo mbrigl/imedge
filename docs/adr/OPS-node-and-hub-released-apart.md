@@ -1,6 +1,6 @@
 # OPS-node-and-hub-released-apart: The edge node and the hub are released apart, each by a tag of its own, as static archives that a workflow drafts
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-14
 - **Deciders:** Project maintainer
 - **Applies to:** the versions of `crates/imedge-node/Cargo.toml` and `crates/imedge-hub/Cargo.toml`, the tags `node-v*` and `hub-v*`, `packaging/release.sh`, `scripts/test-release.sh`, `.github/workflows/release.yml`, and the option `--hub` of `packaging/install.sh`
