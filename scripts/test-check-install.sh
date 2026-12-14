@@ -24,6 +24,7 @@
 # install.sh that reword their messages. Whether the real distributions accept the installation,
 # the install job of CI decides.
 #
+# Verifies: OPS-node-and-hub-released-apart
 # Inputs: scripts/check-install.sh scripts/fixtures/check-install.txt packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
 # Usage:

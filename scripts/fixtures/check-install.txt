@@ -277,6 +277,12 @@ pass | packaging/php-node:hub @ imedge-node | the PHP hub's host, --hub: the hub
 pass | packaging/install:hub | the PHP hub's host, --hub, without the edge's release binaries | install --hub | manager dnf; php-node; drop imedge; drop imedge-shadow-compare | mode usr/bin/imedge-hub 755; php-untouched
 fail | packaging/php-node:installed @ imedge-node | the PHP hub's host without --hub: refused before anything is installed | install --web-user imedge-check-web | manager dnf; php-node | !logged dnf -y install rrdtool; php-untouched; @no-edge; absent usr/share/doc/imedge/LICENSE; absent usr/bin/imedge-hub; absent var/lib/imedge-hub; !logged useradd; !logged groupadd; !logged usermod
 
+# --- the hub alone on a host without the PHP node (OPS-node-and-hub-released-apart §5) -------
+
+pass | packaging/install:hub | a new host, --hub: the hub alone, no file and no user of the edge | install --hub --web-user imedge-check-web | manager apt-get; exists user imedge-check-web | !logged~ useradd .* imedge; !logged~ groupadd -r imedge; !logged~ .*runuser -u imedge .*; @no-edge; absent usr/bin/imedge; absent var/lib/imedge; !logged~ systemd-tmpfiles .*--prefix /run/imedge(-edge)?; !logged sysctl; copied LICENSE usr/share/doc/imedge/LICENSE; @hub-files; logged groupadd -r imedge-web; holds !packaging/install:edge; holds !packaging/php-node:hub
+pass | packaging/install:hub | a new host, --hub, from a release archive of the hub: no edge release binary needed | install --hub | manager zypper; drop imedge; drop imedge-shadow-compare | mode usr/bin/imedge-hub 755; absent usr/bin/imedge
+fail | packaging/release:absent @ imedge | without --hub, from a release archive of the hub alone: refused | install | manager dnf; drop imedge | absent usr/bin/imedge
+
 # --- the failures -------------------------------------------------------------------------
 
 fail | install/prerequisites:manager | no package manager | check | drop dnf | -
