@@ -110,7 +110,7 @@ On the PHP edge node, as root
    # rpm -qa --qf '%{NAME}\n' 'imedge-*' > /var/lib/imedge-rollback/php-packages
    # systemctl disable imedge
    # dnf remove imedge-node
-   # packaging/install.sh
+   # packaging/install.sh --release bin      # in the unpacked edge node archive
    ```
 
 6. Migrate, with the hub's position read again now that the PHP node stopped:

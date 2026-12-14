@@ -82,7 +82,8 @@ Options of `switch`, each `COMMAND` run through `bash -c`:
 | `imedge-shadow-compare` | `--php-node`, `--rust-node`, `--mysql` (program), `--mysql-option` (repeatable), `--database`, `--rrd STORE-UUID=DATA-DIRECTORY` (repeatable), `--rrdtool`, `--period` (86400), `--end`, `--resolution` (300), `--tolerance` (0.01), `--absolute-tolerance`, `--markdown`, `--json` | The comparison of an edge node; exit 0, 1 with differences, 2 when it cannot run |
 | `imedge-rollback-php` | `--config`, `--home`, `--state` (`/var/lib/imedge-rollback`), `--aside`, `--packages`, `--owner`, `--socket-unit`, `--fetch`, `--stop`, `--swap`, `--start` | The rollback of an edge node |
 | `imedge-hub-rollback` | `--config`, `--tmpfiles`, `--socket-unit`, `--store`, `--aside`, `--stop-hub`, `--apply-tmpfiles`, `--give-store`, `--start-php` | The rollback of the hub's switch; a rerun after a failure goes on |
-| `packaging/install.sh` | `--release <dir>`, `--dest <dir>`, `--no-sysctl-apply`, `--web-user <user>`, `--hub` | The installation; exit 0, 1 when a step fails, 2 on an unknown argument |
+| `packaging/install.sh` | `--release <dir>` (`bin` of an archive; by default `target/<arch>-unknown-linux-musl/release`), `--dest <dir>`, `--no-sysctl-apply`, `--web-user <user>`, `--hub` (the hub alone) | The installation of the edge node, or with `--hub` of the hub alone; exit 0, 1 when a step fails, 2 on an unknown argument |
+| `packaging/release.sh` | `--binaries <dir>`, then `<tag>` (`node-v<version>` or `hub-v<version>`), `<target>`, `<out-dir>` | Builds and packs the release archives of a tag in a copy of the repository; reads `IMEDGE_ROLES_OID_BASE`; exit 0, 1 when the build or the version check fails, 2 on a wrong argument |
 
 ## node.toml
 

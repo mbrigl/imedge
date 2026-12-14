@@ -155,23 +155,30 @@ and `reduce=` alone; another form, and a file whose name holds a `\`, is refused
 No package installs the node. It runs on the distributions of the specification's constraints,
 with systemd, on x86_64 and aarch64: RHEL, Alma Linux, and Rocky Linux 8 and 9, Debian 12,
 Ubuntu 22.04 and 24.04, and SUSE Linux Enterprise and openSUSE Leap 15. The binaries are static,
-so only the installation differs between them. As root on the host, in a copy of this repository
-with the two release binaries of [Build, Test & Run](#build-test--run) built for the host's
-architecture, the operator runs [`packaging/install.sh`](packaging/install.sh):
+so only the installation differs between them. The edge node and the hub are released apart, as
+archives for each architecture
+([OPS-node-and-hub-released-apart](docs/adr/OPS-node-and-hub-released-apart.md); the
+[operator manual](docs/manual/README.md) and its [quick start](docs/manual/quick-start.md) say
+which archive goes where). As root on the host, in the unpacked archive
+`imedge-node-<version>-<arch>`, the operator runs [`packaging/install.sh`](packaging/install.sh):
 
 ```console
-# packaging/install.sh
+# packaging/install.sh --release bin
 ```
+
+In a copy of this repository, with the two release binaries of
+[Build, Test & Run](#build-test--run) built for the host's architecture, `packaging/install.sh`
+without `--release` takes them from `target/<arch>-unknown-linux-musl/release`.
 
 On RHEL, Alma Linux, and Rocky Linux it refuses a host where the PHP node's package
 `imedge-node` is installed, whose files have the same paths; the switch removes that package
-first. With `--hub` on such a host, the PHP hub's, it installs the hub alone instead, beside the
-PHP hub, as [Shadow operation of the hub](#shadow-operation-of-the-hub) needs: `rrdtool`, the
+first. With `--hub`, from a hub archive, it installs the hub alone on every host: `rrdtool`, the
 licence, the hub of `--hub` below, and the group of `--web-user`. It writes no file of the edge
-node and leaves the PHP node's user, home, program, service, and tmpfiles entry as its package
-installed them; it needs no release binary but `imedge-hub` there. The package decides this, not
-an option, so the runbooks run `packaging/install.sh --hub` on every hub host, and the script says
-which it did. Once the package is removed, `packaging/install.sh` installs the edge node there too.
+node and needs no release binary but `imedge-hub`. On the PHP hub's host it so leaves the PHP
+node's user, home, program, service, and tmpfiles entry as its package installed them, as
+[Shadow operation of the hub](#shadow-operation-of-the-hub) needs, and says so. A host that runs
+the hub and an edge node installs each from its own archive. Once the package is removed,
+`packaging/install.sh` installs the edge node there too.
 It installs, and its header says each step:
 
 - `rrdtool` and `rrdcached` of the system, which the node runs for its metric stores:
@@ -847,13 +854,13 @@ and an edge node beside it on the same host
 
 1. Before the switch, with the PHP node running, after `packaging/install.sh --hub`, which
    installs the hub alone there, without the edge's program and `/etc/imedge`: the edge's program
-   is the release binary `imedge`, built as in *Installing the node* in the copy of the
-   repository the script ran from (here `/root/imedge`; the directory the script's `--release`
-   names, where it named one), and the directory takes the edge's configuration:
+   is `bin/imedge` of the unpacked edge node archive (here
+   `/root/imedge-node-<version>-x86_64`), or the release binary `imedge` built as in *Installing
+   the node* in a copy of the repository, and the directory takes the edge's configuration:
 
    ```console
    # install -d -m 0755 /etc/imedge
-   # imedge-hub migrate-php --edge-program /root/imedge/target/x86_64-unknown-linux-musl/release/imedge
+   # imedge-hub migrate-php --edge-program /root/imedge-node-<version>-x86_64/bin/imedge
    ```
 
    writes `/etc/imedge-hub/hub.toml`, MySQL mode on the copy `imedge_shadow` of the node's

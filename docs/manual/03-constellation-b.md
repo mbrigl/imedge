@@ -77,21 +77,23 @@ and an edge node beside it ([chapter 6](06-parallel-operation.md#an-all-in-one-p
   server authenticates by the socket.
 - Icinga Web 2 with the module `imedge` on the hub host, and the name of the web server's user,
   such as `apache`, `www-data`, or `wwwrun`.
-- The release binaries `imedge`, `imedge-shadow-compare`, and `imedge-hub` built with the Cargo
-  feature `mysql`. `scripts/check-build.sh` builds the latter into
-  `target/mysql/<arch>-unknown-linux-musl/release/imedge-hub`; copy it beside the other release
-  binaries, where `install.sh` takes it.
+- The archive `imedge-hub-mysql-<version>-<arch>.tar.gz` of a hub release, whose `imedge-hub` has
+  the MySQL mode, and for the edge node beside the hub after the switch the archive
+  `imedge-node-<version>-<arch>.tar.gz`
+  ([overview, *Releases and versions*](01-overview.md#releases-and-versions)). The archive
+  `imedge-hub` without `-mysql` has no MySQL mode and refuses `[store] backend = "mysql"`.
 
 ## Installation
 
-As root on the hub host, in the copy of the repository:
+As root on the hub host, in the unpacked archive:
 
 ```console
-# packaging/install.sh --hub --web-user apache
+# tar -xzf imedge-hub-mysql-<version>-<arch>.tar.gz && cd imedge-hub-mysql-<version>-<arch>
+# packaging/install.sh --release bin --hub --web-user apache
 ```
 
-Besides the edge node's files of [chapter 2](02-constellation-a.md#installation) (none on the PHP
-hub's host, see below), `--hub` installs:
+`--hub` installs the hub alone, never the edge node's files of
+[chapter 2](02-constellation-a.md#installation):
 
 - the user and group `imedge-hub` with the home `/var/lib/imedge-hub`, mode 0700;
 - `/etc/imedge-hub`, mode 0750, of root and the group `imedge-hub`, since the hub's configuration
@@ -109,16 +111,12 @@ The script enables no unit and ships no `imedge-hub.socket`: while the PHP hub r
 
 **Beside the PHP hub's package.** On the RHEL family, where the PHP node's package `imedge-node`
 is installed, as on the PHP hub's host during the shadow operation and until the switch,
-`install.sh --hub` installs the hub alone, beside the PHP hub, and says so:
+`install.sh --hub` says so in a note. None of the PHP node's files is touched: `/usr/bin/imedge`
+and the units stay the PHP package's.
 
-- the user and group `imedge-hub`, `/etc/imedge-hub`, `/usr/bin/imedge-hub`,
-  `/usr/sbin/imedge-hub-rollback`, the three units, the tmpfiles entry of `/run/imedge-hub`, and
-  the group of `--web-user`;
-- no file of the edge node, and none of the PHP node's files is touched: `/usr/bin/imedge` and
-  the units stay the PHP package's.
-
-Without `--hub`, `install.sh` still refuses such a host. Once the package is removed after the
-switch, a run without `--hub` installs the edge node beside the hub.
+Without `--hub`, `install.sh` refuses such a host. Once the package is removed after the switch,
+`packaging/install.sh --release bin` in the unpacked edge node archive installs the edge node
+beside the hub.
 
 ## Configuration
 
@@ -300,12 +298,12 @@ again: revoke those with `imedge-hub enrollment revoke <id>`. After a restore of
 the database to an older state, each node's position in it lies below what the node acknowledged;
 this repository has no runbook or test of that case.
 
-**Upgrade.** Build the new binaries, the hub with the feature `mysql`, and run
-`packaging/install.sh --hub --web-user <user>` again. It replaces the programs and the units under
-`/usr/lib` and keeps `/etc/imedge-hub`, the state directory, and the socket unit and override the
-switch wrote under `/etc`. Then `systemctl restart imedge-hub`; edge nodes link again by
-themselves. While the PHP node's package is installed, before the acceptance and its removal, the
-script refuses, as under [Installation](#installation).
+**Upgrade.** Unpack the archive `imedge-hub-mysql` of the new hub release and run
+`packaging/install.sh --release bin --hub --web-user <user>` in it. It replaces the program and
+the units under `/usr/lib` and keeps `/etc/imedge-hub`, the state directory, and the socket unit
+and override the switch wrote under `/etc`. Then `systemctl restart imedge-hub`; edge nodes link
+again by themselves. The edge node beside the hub upgrades from its own archive, as in
+[chapter 2](02-constellation-a.md#day-2-tasks).
 
 **Rollback** before the acceptance: `imedge-hub-rollback`, then `imedge hub follow <PHP hub UUID>`
 on each edge host ([chapter 6](06-parallel-operation.md#rollback-of-the-hub)). In MySQL mode the

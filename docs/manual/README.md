@@ -13,8 +13,10 @@ they stand in [`AGENTS.md`](../../AGENTS.md).
 
 ## Chapters
 
-1. [Overview](01-overview.md): the parts, what runs where, ports, sockets, users, and files, and a
-   diagram of each constellation.
+0. [Quick start](quick-start.md): from the release archives to a running installation in the
+   fewest steps, Rust alone with Grafana, or beside the PHP hub and Icinga Web 2.
+1. [Overview](01-overview.md): the parts, what runs where, ports, sockets, users, and files, a
+   diagram of each constellation, and the releases of the edge node and the hub.
 2. [Constellation A — the Rust edge node in a PHP mesh](02-constellation-a.md): step 1 of the
    migration; a Rust edge node beside or in place of a PHP edge node, the PHP hub and Icinga
    Web 2 unchanged.

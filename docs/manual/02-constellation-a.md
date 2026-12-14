@@ -47,19 +47,22 @@ There are two ways into this constellation:
   listener that the edge host reaches, its node UUID, and access to its CA for signing.
 - An edge host of a supported distribution with systemd. A host that is to replace a PHP edge
   node in place is of the RHEL family.
-- The release binaries for the host's architecture, built in a copy of this repository
-  ([README, *Build, Test & Run*](../../README.md#build-test--run)): `imedge` and
-  `imedge-shadow-compare`, which `packaging/install.sh` both expects, under
-  `target/<arch>-unknown-linux-musl/release/`. Build every node and hub of an installation with
-  the same `IMEDGE_ROLES_OID_BASE`; a production build names an enterprise number of its own.
+- The archive of an edge node release for the host's architecture,
+  `imedge-node-<version>-<arch>.tar.gz`
+  ([overview, *Releases and versions*](01-overview.md#releases-and-versions)). Every node and hub
+  of an installation must have the same `roles-oid-base` in `VERSION`. Without a release, build
+  the archive in a copy of this repository with `packaging/release.sh`, or build the binaries as
+  [README, *Build, Test & Run*](../../README.md#build-test--run) says and run `install.sh` from
+  that copy without `--release`.
 - Root on the edge host, and the package manager's repositories for `rrdtool` and `rrdcached`.
 
 ## Installation
 
-As root, in the copy of the repository on the edge host:
+As root on the edge host, in the unpacked archive:
 
 ```console
-# packaging/install.sh
+# tar -xzf imedge-node-<version>-<arch>.tar.gz && cd imedge-node-<version>-<arch>
+# packaging/install.sh --release bin
 ```
 
 The script ([README, *Installing the node*](../../README.md#installing-the-node)) installs, in
@@ -78,11 +81,12 @@ this order:
    capability.
 
 On the RHEL family it refuses a host where the PHP node's package `imedge-node` is installed: both
-use the same paths, and the switch removes that package first. With `--hub` on such a host it
-installs the hub alone ([chapter 3](03-constellation-b.md#installation)). It enables no unit.
+use the same paths, and the switch removes that package first. `--hub` installs the hub alone,
+from a hub archive ([chapter 3](03-constellation-b.md#installation)). It enables no unit.
 
-`--release <dir>` names another directory of the binaries. `--no-sysctl-apply` writes the sysctl
-file without applying it, for a container.
+`--release <dir>` names the directory of the binaries: `bin` of the archive, or by default
+`target/<arch>-unknown-linux-musl/release` of a copy of the repository. `--no-sysctl-apply`
+writes the sysctl file without applying it, for a container.
 
 ## Configuration
 
@@ -255,8 +259,9 @@ ends below the position the hub stored for the node. This repository has neither
 test of such a restore, so after one check `db_stream_position` and `db_stream_error` at the hub,
 and treat it as untested.
 
-**Upgrade.** Build the new release binaries, run `packaging/install.sh` again, which replaces the
-program and the units and keeps the configuration and the state, and restart:
+**Upgrade.** Unpack the archive of the new release, run `packaging/install.sh --release bin` in
+it, which replaces the program and the units and keeps the configuration and the state, and
+restart:
 `systemctl restart imedge`. Read the release's notes first: a node that runs a program from
 before `imedge hub follow` and `imedge hub accept` does not know those commands.
 
