@@ -3,7 +3,7 @@
 - **Status:** 🟢 accepted
 - **Date:** 2026-12-14
 - **Deciders:** Project maintainer
-- **Applies to:** the versions of `crates/imedge-node/Cargo.toml` and `crates/imedge-hub/Cargo.toml`, the tags `node-v*` and `hub-v*`, `packaging/release.sh`, `packaging/notices.py`, `packaging/licenses/`, `scripts/test-release.sh`, `.github/workflows/release.yml`, and the option `--hub` and the licences of `packaging/install.sh`
+- **Applies to:** the versions of `crates/imedge-node/Cargo.toml` and `crates/imedge-hub/Cargo.toml`, the tags `node-v*` and `hub-v*`, `packaging/release.sh`, `packaging/notices.py`, `packaging/licenses/`, `scripts/test-release.sh`, `.github/workflows/release.yml`, the option `--hub` of `packaging/install.sh`, and its installation of an archive's `licenses/`
 
 ## Context
 
@@ -183,6 +183,8 @@ Tests cite this ADR with `Verifies:`.
   - the licences of each archive cover the crates of its programs (clause 4);
   - the licences of musl and libunwind in an archive, byte for byte those of `packaging/licenses/`
     (clause 4);
+  - the musl each musl target of the toolchain links, the version whose `COPYRIGHT`
+    `packaging/licenses/` keeps (clause 4);
   - the licence texts of the crates the edge's programs link, a directory `LICENSES/` of a crate
     included, and no crate of the workspace (clause 4);
   - the refusal of a linked crate without a licence file (clause 4);
@@ -202,6 +204,10 @@ Tests cite this ADR with `Verifies:`.
 **Not mechanically decidable:** clauses 2, 6, and 7 in the workflow, since it runs only on the
 push of a tag. The review of a change to `.github/workflows/release.yml` holds the draft, the
 pre-release of a build with the test base, and the refusal of a tag off `main`.
+
+**Not mechanically decidable:** clause 4 for libunwind, since the toolchain of the project ships no
+copy of its licence to compare with. The review of a change to `rust-toolchain.toml` holds that
+`packaging/licenses/libunwind-LICENSE.TXT` is still the licence of the libunwind it links.
 
 **Not mechanically decidable:** clause 8, since no test knows which change of the hub link breaks
 an older peer. It is the maintainer's call when tagging. A release that drops a major version of
