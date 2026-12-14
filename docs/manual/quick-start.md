@@ -146,7 +146,8 @@ its RRD files, each with `metric` and `instance`. More:
 
 ### 1.4 Grafana
 
-Grafana 11.6 or later reads the hub's REST interface with the data source plugin Infinity:
+Grafana reads the hub's REST interface with the data source plugin Infinity, which needs
+Grafana 11.6 or later; the steps below were tried with Grafana 13.4.0:
 
 ```console
 # grafana cli plugins install yesoreyeram-infinity-datasource
@@ -203,9 +204,10 @@ Restart Grafana. In a panel, a query of the data source **IMEdge**:
 - Format **Time series**.
 
 Verified on 2026-12-14 with Grafana 13.4.0 and Infinity 4.1.9 against a hub and an edge node of
-the release archives: both data sources above, the query above with the backend parser, and the
-values of an SNMP agent's `ucd_load`. A data source with neither `tlsSkipVerify` nor the CA's
-certificate fails, as the hub's certificate is not trusted then. More:
+archives that `packaging/release.sh` built locally: both data sources above, the query above
+with the backend parser, and the values of an SNMP agent's `ucd_load`. A data source with
+neither `tlsSkipVerify` nor the CA's certificate fails, as the hub's certificate is not trusted
+then. More:
 [Grafana and measurements](04-constellation-c.md#grafana-and-measurements).
 
 ## Path 2: Rust edge node, PHP hub and Icinga Web 2
