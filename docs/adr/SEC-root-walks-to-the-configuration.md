@@ -1,6 +1,6 @@
 # SEC-root-walks-to-the-configuration: The edge's commands read and rewrite the configuration through the walk
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-14
 - **Deciders:** Project maintainer
 - **Applies to:** the configuration that `--config` names to `enroll`, `csr`, `certificate`, `trust`, and `rpc` without `--socket`: `enroll` and `add_section` of `crates/imedge-node/src/enrollment.rs`; `Config::load_named` and `Config::read_named` of `crates/imedge-node/src/config.rs`; and the wiring `enroll`, `enroll_with`, `certificate_command`, and `rpc_socket` of `crates/imedge-node/src/main.rs`
