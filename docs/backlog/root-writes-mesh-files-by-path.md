@@ -2,9 +2,9 @@
 
 **Observed.** `imedge csr`, `imedge certificate`, and `imedge trust` without `--hub-link` act on
 the files that the section `[mesh]` of the configuration names: the key, the certificate, and
-the trusted CAs. Once they read the configuration through the walk of
-`crates/imedge-node/src/no_follow.rs`, as the backlog entry
-`root-reads-config-by-path-outside-the-walk` proposes, they still reach those files by path:
+the trusted CAs. They read the configuration through the walk of
+`crates/imedge-node/src/no_follow.rs`, as SEC-root-walks-to-the-configuration decides, but they
+still reach those files by path:
 
 - `csr` of `crates/imedge-node/src/peer_links.rs` checks the key by `exists`, makes it by
   `write_new` where it is missing, and reads it by `std::fs::read_to_string`;
@@ -17,8 +17,8 @@ Run as root, each of them follows a link on the way and in the file's place, and
 directory of another user. A local user who may write to a directory on the way, such as the
 service user `imedge` where it owns the directory of the key, could put a link there while root
 runs the command. Root then makes the directories and the key where the link leads, or replaces
-the file it leads to. The README's step 2 of the shadow operation of the hub shows `imedge csr`
-without `runuser`.
+the file it leads to. The README's step 2 of the shadow operation of the hub advises running them
+with `runuser -u imedge --`, but nothing refuses a run as root.
 
 SEC-root-gives-what-it-made leaves these commands out, since they give nothing. This is read from
 the code, not run as root.
