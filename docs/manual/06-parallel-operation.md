@@ -199,6 +199,9 @@ note the [installation gap](03-constellation-b.md#installation) on a host of the
 # runuser -u imedge-hub -- imedge-hub compare --php-store <UUID> /etc/imedge-hub/php.toml
 ```
 
+Run it as `imedge-hub`, as above: run as root, the comparison is refused, since its rrdtool asks the
+hub's rrdcached to flush the files it reads, on a socket that `imedge-hub` controls.
+
 **What is compared.** The nodes, the rows the change streams wrote, and the configuration each hub
 hands the edge nodes, read from the PHP hub's database and the Rust hub's store, each on one
 snapshot, without a write. The rows are compared exactly, entity by entity, and leave out the

@@ -31,10 +31,6 @@ use crate::config::Config;
 use crate::no_follow::{self, Walker};
 use crate::service_user::ServiceUser;
 
-/// The most bytes of the configuration file the commands read, as `import-php` reads a file of
-/// the PHP node.
-const CONFIG_AT_MOST: u64 = crate::import_php::CONFIG_AT_MOST;
-
 /// The key of the followed hub in the table `[node]`.
 const FOLLOWED_HUB: &str = "followed-hub";
 
@@ -143,9 +139,7 @@ impl Named<'_> {
     /// The text of the file, read through the walk before the command acts on it, and the
     /// configuration it loads to (SEC-root-walks-named-paths §2).
     fn read(&self) -> Result<(String, Config), String> {
-        let text = no_follow::read_named(self.path, self.walker, CONFIG_AT_MOST)?;
-        let config = Config::parse(&text, self.path).map_err(|e| e.to_string())?;
-        Ok((text, config))
+        Config::read_named(self.path, self.walker)
     }
 
     /// Replaces the file by `content` through the walk (SEC-root-walks-named-paths §5).

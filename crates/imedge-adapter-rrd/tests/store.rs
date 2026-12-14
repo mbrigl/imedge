@@ -1046,3 +1046,201 @@ fn a_socket_of_another_process_is_refused_at_the_start_of_rrdcached() {
     nothing_was_sent(&other);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// SEC-rrdtool-reaches-rrdcached-without-root, the maintainer's decision D53 of 2026-12-14: rrdtool
+// gets no address of an rrdcached, not even one the node's environment names, here one where
+// nothing listens, which rrdtool would fail on. The store flushes the files a command reads over
+// its own checked connection first: with the test's socket in place of rrdcached's, each command
+// is refused, naming the test's process, and nothing is sent; with rrdcached's socket back,
+// rrdtool reads the values that rrdcached held before the command, and rrdcached holds them no
+// more. The test runs itself again in a process whose environment names that rrdcached.
+// Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+#[test]
+fn rrdtool_reaches_no_rrdcached_and_reads_what_the_store_flushed() {
+    if !available() {
+        return;
+    }
+    if !inside_an_environment_that_names_an_rrdcached(
+        "rrdtool_reaches_no_rrdcached_and_reads_what_the_store_flushed",
+    ) {
+        return;
+    }
+    use imedge_app::management::{GraphRequest, SeriesRequest};
+    let dir = directory("rrdtool-flushed");
+    let stores = open(&dir);
+    for second in 1..=120 {
+        stores
+            .write(&[measurement(
+                "cpu",
+                None,
+                "load",
+                MetricKind::Gauge,
+                T + second,
+                (second % 7) as f64,
+            )])
+            .unwrap();
+    }
+    let file = files(&dir).remove(0);
+    assert_eq!(stores.pending(STORE, &file).unwrap().len(), 120);
+    let (start, end) = (T + 1, T + 120);
+    let export = format!(
+        "xport --start {start} --end {end} -m 60 --json DEF:a={file}:load:AVERAGE XPORT:a:\"in\""
+    );
+    let series = SeriesRequest {
+        file: file.clone(),
+        data_sources: vec!["load".into()],
+        functions: vec!["AVERAGE".into()],
+        start: start as i64,
+        end: end as i64,
+        rows: 100,
+    };
+    let image = GraphRequest {
+        file: file.clone(),
+        data_sources: vec!["load".into()],
+        function: "AVERAGE".into(),
+        start: start as i64,
+        end: end as i64,
+        width: 100,
+        height: 50,
+    };
+    let summary = || {
+        stores.summarize(
+            STORE,
+            std::slice::from_ref(&file),
+            &["load".into()],
+            start as i64,
+            end as i64,
+        )
+    };
+
+    let layout = imedge_adapter_rrd::Layout::of_store(&dir);
+    let kept = layout.base.join("kept.sock");
+    std::fs::rename(layout.socket(), &kept).unwrap();
+    let other = std::os::unix::net::UnixListener::bind(layout.socket()).unwrap();
+    // A command that reads no file connects to nothing, so the socket in place decides nothing.
+    let constant = format!("graph - --start {start} --end {end} HRULE:5#000000");
+    let drawn = stores.graph(STORE, &constant).unwrap().output;
+    assert!(drawn.starts_with(b"\x89PNG"));
+    other.set_nonblocking(true).unwrap();
+    assert!(other.accept().is_err(), "a command without a DEF connected");
+    other.set_nonblocking(false).unwrap();
+    let pid = std::process::id().to_string();
+    let graph =
+        format!("graph - --start {start} --end {end} DEF:a={file}:load:AVERAGE LINE1:a#000000");
+    for why in [
+        refused(stores.graph(STORE, &graph)),
+        refused(stores.export(STORE, &export)),
+        refused(stores.series(STORE, &series)),
+        refused(stores.image(STORE, &image)),
+        refused(summary()),
+    ] {
+        assert!(
+            why.contains("not the rrdcached") && why.contains(&pid),
+            "{why}"
+        );
+    }
+    nothing_was_sent(&other);
+    drop(other);
+    std::fs::remove_file(layout.socket()).unwrap();
+    std::fs::rename(&kept, layout.socket()).unwrap();
+    assert_eq!(stores.pending(STORE, &file).unwrap().len(), 120);
+
+    let exported = String::from_utf8(stores.export(STORE, &export).unwrap().output).unwrap();
+    assert!(exported.contains("6.0000000000e+00"), "{exported}");
+    assert!(stores.pending(STORE, &file).unwrap().is_empty());
+    let summaries = summary().unwrap();
+    assert_eq!(summaries[0].values[0], ("max".to_owned(), 6.0));
+    assert!(
+        stores
+            .graph(STORE, &graph)
+            .unwrap()
+            .output
+            .starts_with(b"\x89PNG")
+    );
+    missing_and_outside_refused(&stores, start, end);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A missing file is flushed as nothing, and rrdtool names it, as the compat RPC's contract asks;
+/// a file outside the data directory is refused by rrdcached's `FLUSH`, and a file whose name
+/// holds a `\`, which rrdcached would read as another file, before the flush.
+fn missing_and_outside_refused(stores: &imedge_adapter_rrd::RrdMetricStores, start: u64, end: u64) {
+    let missing = "00/5b1c3f4e8d2a4c1b9e7f0a1b2c3d4e00.rrd";
+    let why = refused(stores.summarize(STORE, &[missing.into()], &["load".into()], 0, 1));
+    assert!(why.contains("No such file or directory"), "{why}");
+    let outside = format!("xport --start {start} --end {end} DEF:a=../x.rrd:load:AVERAGE XPORT:a");
+    let why = refused(stores.export(STORE, &outside));
+    assert!(
+        why.starts_with("FLUSH: ") && why.contains("Permission denied"),
+        "{why}"
+    );
+    let backslash =
+        format!("xport --start {start} --end {end} DEF:a=0\\1.rrd:load:AVERAGE XPORT:a");
+    let why = refused(stores.export(STORE, &backslash));
+    assert!(why.contains("names a file with a `\\`"), "{why}");
+}
+
+// SEC-rrdtool-reaches-rrdcached-without-root §2, the whole-branch review of 2026-12-14: the store
+// flushes each file a command reads, not only the first, and names it to rrdcached escaped, here
+// a file whose name holds a blank. Both files hold values only in rrdcached before the export,
+// and the export reads them all.
+// Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+#[test]
+fn each_file_an_export_reads_is_flushed_by_its_own_name() {
+    use std::io::{BufRead, Write};
+    if !available() {
+        return;
+    }
+    let dir = directory("two-files");
+    let stores = open(&dir);
+    for second in 1..=120 {
+        stores
+            .write(&[measurement(
+                "cpu",
+                None,
+                "load",
+                MetricKind::Gauge,
+                T + second,
+                (second % 7) as f64,
+            )])
+            .unwrap();
+    }
+    let file = files(&dir).remove(0);
+    let blank = "a b.rrd";
+    rrdtool(
+        &dir,
+        &[
+            "create",
+            blank,
+            "--start",
+            &T.to_string(),
+            "--step",
+            "1",
+            "DS:load:GAUGE:120:U:U",
+            "RRA:AVERAGE:0.5:1:1000",
+        ],
+    );
+    let layout = imedge_adapter_rrd::Layout::of_store(&dir);
+    let socket = std::os::unix::net::UnixStream::connect(layout.socket()).unwrap();
+    let updates: Vec<String> = (1..=120).map(|s| format!("{}:100", T + s)).collect();
+    writeln!(&socket, "UPDATE a\\ b.rrd {}", updates.join(" ")).unwrap();
+    let mut answer = String::new();
+    std::io::BufReader::new(&socket)
+        .read_line(&mut answer)
+        .unwrap();
+    assert!(answer.starts_with("0 "), "{answer}");
+    assert_eq!(stores.pending(STORE, blank).unwrap().len(), 120);
+    assert_eq!(stores.pending(STORE, &file).unwrap().len(), 120);
+
+    let (start, end) = (T + 1, T + 120);
+    let export = format!(
+        "xport --start {start} --end {end} -m 60 --json DEF:a={file}:load:AVERAGE \
+         DEF:b='{blank}':load:AVERAGE XPORT:a:\"a\" XPORT:b:\"b\""
+    );
+    let exported = String::from_utf8(stores.export(STORE, &export).unwrap().output).unwrap();
+    assert!(exported.contains("6.0000000000e+00"), "{exported}");
+    assert!(exported.contains("1.0000000000e+02"), "{exported}");
+    assert!(stores.pending(STORE, &file).unwrap().is_empty());
+    assert!(stores.pending(STORE, blank).unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

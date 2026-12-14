@@ -28,7 +28,7 @@ use crate::info;
 use crate::inventory::{Entry, Instance, Inventory};
 use crate::layout;
 use crate::rrdcached::{Answer, RrdCached, escape};
-use crate::rrdtool::{Rrdtool, quote, words as rrdtool_words};
+use crate::rrdtool::{Rrdtool, files_read, quote, words as rrdtool_words};
 
 /// The file of the inventory, in the directory of the store.
 pub const INVENTORY_FILE: &str = "imedge-rrd-inventory.jsonl";
@@ -69,8 +69,8 @@ const REPORTED_AT_ONCE: usize = 100;
 /// How many files whose deletion failed a store keeps scheduled at most.
 pub const SCHEDULED_AT_MOST: usize = 10_000;
 
-/// Refuses an rrdtool command that could write a file or reach another daemon than the store's
-/// own rrdcached, before rrdtool reads it:
+/// Refuses an rrdtool command that could write a file or reach an rrdcached, before rrdtool reads
+/// it; rrdtool reaches none (SEC-rrdtool-reaches-rrdcached-without-root §1):
 ///
 /// - `graph` and `graphv` write their image to standard output alone: their file is `-`, the
 ///   word right after the verb, which `getopt` takes as the first operand;
@@ -115,8 +115,8 @@ pub fn confined(command: &str) -> Result<(), String> {
 /// Drops each `--daemon` whose address is empty from an rrdtool command: `--daemon ''`,
 /// `--daemon ""`, `--daemon=''`, `--daemon=""`, and `--daemon=`. rrdtool reads the files of such
 /// a command without any rrdcached; Icinga Web 2 asks so for the previews of a file's data
-/// sources. The store's own rrdcached serves the command instead, so it still reaches no daemon
-/// but the store's own. Every other word keeps its place and its blanks. Words split at blanks
+/// sources. rrdtool reaches no rrdcached here in any case: the store flushes the files of the
+/// command before it runs. Every other word keeps its place and its blanks. Words split at blanks
 /// without regard to quotes, so a quoted text such as a `--title` that holds the words
 /// `--daemon ''` loses them too; [`confined`] then judges what is left as rrdtool splits it.
 fn without_empty_daemon(command: &str) -> String {
@@ -814,8 +814,35 @@ impl RrdStore {
         }
         let command = without_empty_daemon(command);
         confined(&command).map_err(ManagementError::Refused)?;
+        self.run_flushed(&command)
+    }
+
+    /// Runs an rrdtool command once the store's rrdcached wrote each file the command reads
+    /// (SEC-rrdtool-reaches-rrdcached-without-root §2): rrdtool reads the files itself and reaches
+    /// no rrdcached. The flushes go over one connection of [`RrdStore::connect`], which checks the
+    /// peer where the store started its rrdcached; a command that reads no file connects nowhere.
+    /// rrdcached's `-B` refuses the flush of a file outside the data directory, as it refused
+    /// rrdtool's read of it; a file that does not exist rrdtool reports itself.
+    fn run_flushed(&self, command: &str) -> Result<RrdtoolOutput, ManagementError> {
+        let files = files_read(command).map_err(ManagementError::Refused)?;
+        if !files.is_empty() {
+            let refused = |e: io::Error| ManagementError::Refused(format!("FLUSH: {e}"));
+            let mut client = self.connect().map_err(refused)?;
+            for file in &files {
+                let line = format!("FLUSH {}", escape(file));
+                match client.command(&line).map_err(refused)? {
+                    // A missing file holds nothing to flush; rrdtool reports it, as the compat
+                    // RPC's contract asks of `rrd.calculate`.
+                    Answer::Refused(why) if why.starts_with("No such file") => {}
+                    Answer::Refused(why) => {
+                        return Err(ManagementError::Refused(format!("FLUSH: {why}")));
+                    }
+                    Answer::Ok { .. } => {}
+                }
+            }
+        }
         self.rrdtool
-            .run(&command, &self.layout.data(), &self.layout.socket())
+            .run(command, &self.layout.data())
             .map_err(|f| ManagementError::Refused(f.0))
     }
 
@@ -919,10 +946,7 @@ impl RrdStore {
                 ));
             }
         }
-        let output = self
-            .rrdtool
-            .run(&command, &self.layout.data(), &self.layout.socket())
-            .map_err(|f| ManagementError::Refused(f.0))?;
+        let output = self.run_flushed(&command)?;
         let mut summaries: Vec<Summary> = Vec::new();
         for line in String::from_utf8_lossy(&output.output).lines() {
             let mut words = line.splitn(3, ' ');

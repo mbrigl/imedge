@@ -443,12 +443,19 @@ golden path and the test pattern an agent copies from are named here.
   derived from the instance. `rrdtool.rs` runs rrdtool once per command for graphs, exports, and
   summaries, with the command's words, split as rrdtool's pipe mode splits a line, as its arguments,
   in the data directory with the configured locale and time zone, and only the verbs a call allows.
+  rrdtool gets no address of an rrdcached, not even `RRDCACHED_ADDRESS` of the node's environment:
+  the store flushes each file the command's `DEF`s read (`files_read`) over its own checked
+  connection first (`run_flushed`), and refuses a `DEF` in a form whose file it cannot tell as
+  rrdtool does, or whose file holds a `\`, which rrdcached reads as an escape
+  (SEC-rrdtool-reaches-rrdcached-without-root).
   `files.rs` holds `RrdFileReader`, the port `RrdFiles` of the hub's comparison of the shadow
   operation: it runs `rrdtool last` and `rrdtool fetch` on a file in the C locale, and
   `rrdtool flushcached` through the rrdcached of its socket, where it is given one; the reader of
-  the PHP hub's files has none, so that it never has the PHP hub's rrdcached write them.
+  the PHP hub's files has none, so that it never has the PHP hub's rrdcached write them. rrdtool
+  checks no peer there, so `imedge-hub compare` refuses to run as root, by the effective uid that
+  the hub's `main.rs` reads.
   `confined` refuses a `graph` or `graphv` whose file is not `-` and any word that names a daemon,
-  so a command writes no file and reaches only the store's own rrdcached; it judges the words
+  so a command writes no file and reaches no rrdcached; it judges the words
   rrdtool runs. Once the composition
   root gives it `MetricFileRecords`, a store reports each file it creates with the facts
   rrdcached's `INFO` gives of it (`info.rs`), deletes the record of a file before its inventory
@@ -1059,7 +1066,9 @@ golden path and the test pattern an agent copies from are named here.
   certificate commands the command line keeps from the PHP node: `csr`, which makes the key where it
   has none, `certificate`, which stores a certificate of this node alone, and `trust`, which refuses
   a second CA while the transition mode is on and `transition-ca` is not set, and prints the SHA-256
-  fingerprint of each CA it adds. With `--hub-link`, run as root, the three give the files they
+  fingerprint of each CA it adds. Without `--hub-link`, `main.rs` refuses the three run as root
+  before they read anything, since they reach the files of `[mesh]` by path
+  (SEC-mesh-commands-refuse-root). With `--hub-link`, run as root, the three give the files they
   write to the service user `imedge` and refuse a directory that user cannot write to, through the
   walk of `enroll`. `enrollment.rs` serves the command `enroll`, in any build: it
   reads the token from standard input and enrolls at the address `--address` or `[hub-link]` names,
@@ -1071,7 +1080,12 @@ golden path and the test pattern an agent copies from are named here.
   certificate carries the node's UUID and new key and that that CA issued it, and writes the CA
   certificate and the certificate, each synced and renamed. Where the configuration has no
   `[hub-link]`, it then adds the section with the hub's UUID, and keeps the file as it was where it
-  does not load. It renames the pending key into the key's place last, so a rerun finishes a run
+  does not load. It reads the configuration before it sends the token, and reads, replaces, reads
+  back, and restores it, through the walk of `no_follow` (`Config::read_named`, `replace_named`),
+  so it follows no link there and keeps the file's owner, group, and permission bits; run as root,
+  it refuses a directory on the way that the two directory rules refuse, trusting `imedge`
+  (SEC-root-walks-to-the-configuration).
+  It renames the pending key into the key's place last, so a rerun finishes a run
   stopped at any point. It opens each directory from `/` with no link followed and reads, writes,
   and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory swapped
   for a link meanwhile leads no write elsewhere. Run as root, it gives the service user `imedge`
@@ -1096,7 +1110,12 @@ golden path and the test pattern an agent copies from are named here.
   certificate's key where the key does not (`finish_pending`), as a renewal stopped between its last
   two writes leaves it. The command `rpc`, as the PHP node's, calls a method of the running node, or
   through it of another node, over the local socket, or over one `--socket` names without reading
-  the configuration. The composition root builds the node's `NodeInfo` once and hands it to the
+  the configuration. Without `--socket`, it reads the configuration through the walk
+  (`Config::load_named`), as `csr`, `certificate`, and `trust` do, with or without `--hub-link`;
+  run as root, `main.rs` looks up `imedge` (`owner_as`) for the walk to trust beside root, for
+  `rpc` and the three with `--hub-link`
+  (SEC-root-walks-to-the-configuration).
+  The composition root builds the node's `NodeInfo` once and hands it to the
   compat RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries its access
   class (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone; `PeerRole`, over
   a link to every peer of the peer role; or `OwnHubs`, over a link to the peers of `[mesh.peers]`
@@ -1541,7 +1560,8 @@ golden path and the test pattern an agent copies from are named here.
   test, run by hand once the
   PHP hub of `php-mesh.py` ingested a walk and stopped, compares that hub's database with its
   import through the repository ports;
-  `imedge-hub compare <file>`, in the build with the feature `mysql` alone, compares in shadow
+  `imedge-hub compare <file>`, in the build with the feature `mysql` alone and refused as root
+  (SEC-rrdtool-reaches-rrdcached-without-root §4), compares in shadow
   operation the PHP hub's database that `[store.mysql]` of the file names with the hub's own
   store (`compare.rs` reads the configuration, wires the adapters, and writes the report; the
   comparison is the use case `compare.rs` of `imedge-app`): it opens both read-only beside the

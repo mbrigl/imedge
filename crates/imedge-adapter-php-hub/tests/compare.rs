@@ -310,7 +310,9 @@ case "$sql" in
 esac
 "#;
 
-// Verifies: OPS-edges-switch-one-by-one
+// SEC-rrdtool-reaches-rrdcached-without-root §1: the program runs with an `RRDCACHED_ADDRESS`
+// where nothing listens; its rrdtool fetch reaches no rrdcached, so no read fails on it.
+// Verifies: OPS-edges-switch-one-by-one, SEC-rrdtool-reaches-rrdcached-without-root
 #[test]
 fn the_program_reports_each_planted_difference_of_the_database_and_the_files() {
     let Some(program) = rrdtool() else {
@@ -327,6 +329,10 @@ fn the_program_reports_each_planted_difference_of_the_database_and_the_files() {
     rrd(&program, &dir.join("rust/bf/rust.rrd"), Some(planted_at));
     let (markdown, json) = (dir.join("report.md"), dir.join("report.json"));
     let output = Command::new(env!("CARGO_BIN_EXE_imedge-shadow-compare"))
+        .env(
+            "RRDCACHED_ADDRESS",
+            format!("unix:{}", dir.join("nowhere.sock").display()),
+        )
         .args(["--php-node", PHP_NODE, "--rust-node", RUST_NODE])
         .arg("--mysql")
         .arg(&mysql)

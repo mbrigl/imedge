@@ -144,6 +144,12 @@ owner of `--home`, from `--home` down; so `/etc/imedge` and `/etc/default` must 
 where the user `imedge` or its group does not exist; `migrate-php` trusts the user of `--owner`.
 `imedge run` reports readiness to systemd and stops on SIGTERM.
 
+`rrd.graph` and `rrd.data` of the compat RPC, which Icinga Web 2 sends, carry an rrdtool command.
+The node, and the hub for its own metric store of Icinga performance data, run it on the store's
+files, and rrdtool reaches no rrdcached. The store has rrdcached write each file a `DEF` reads
+first. A `DEF` must be `DEF:<vname>=<file>:<ds>:<CF>`, with the options `step=`, `start=`, `end=`,
+and `reduce=` alone; another form, and a file whose name holds a `\`, is refused.
+
 ### Installing the node
 
 No package installs the node. It runs on the distributions of the specification's constraints,
@@ -376,7 +382,18 @@ It also refuses a symbolic link on the way to those directories, run as root or 
 `/var/lib/imedge` linked to another disk, since `imedge` could swap such a link while root
 writes there: name the real path with `--pki`, or in `[hub-link]`. Its certificates of
 the PHP hub's CA under `[mesh]` stay as they are, and it refuses `[hub-link]` files that are those
-of `[mesh]`. A token works once. Until the certificate is written, the new key waits in
+of `[mesh]`. It reads the configuration (`--config`) through the same walk before it sends the
+token, and adds `[hub-link]` through it, keeping the file's owner, group, and permission bits, so a
+`node.toml` of mode 0640 and the group `imedge` stays readable to the service. Where `--config`
+names a link, it refuses, naming it: name the file the link leads to. It also refuses a `..` in
+`--config`, a file with a second hard link, and one of more than 1 MiB. Run as root, it refuses a
+directory on the way to the configuration that every user may write to without the sticky bit, or
+that a user other than root and `imedge` owns. `imedge csr`, `certificate`, and `trust`, with or
+without `--hub-link`, and `imedge rpc` without `--socket` read `--config` the same way: they refuse
+a link, a `..`, a file with a second hard link, and one of more than 1 MiB. Run as root, `rpc` and
+the three with `--hub-link` also refuse where the user `imedge` does not exist; the three without
+`--hub-link` refuse to run as root at all, naming `runuser -u imedge`. A token works once. Until
+the certificate is written, the new key waits in
 `<key>.pending`; when a run fails after the hub used the token, such as when its answer is lost, run
 the same command with the same token again: it sends the pending key, and the hub answers with the
 same certificate. A source that draws 10 refusals within a minute, or leaves 10 connections without
@@ -621,6 +638,8 @@ alone beside the PHP hub there, the PHP node's files untouched
   ```console
   # runuser -u imedge-hub -- imedge-hub compare --php-store <UUID> /etc/imedge-hub/php.toml
   ```
+  Run as root, the comparison is refused: its rrdtool asks the hub's rrdcached to flush the files
+  it reads, on a socket that `imedge-hub` controls.
   The rows are compared exactly. A note of the report names a metric store whose files the PHP
   hub alone holds, which may be its own store under another UUID than `PHP_STORE`. With `--rrd`
   the run fails where `PHP_STORE` is not the `uuid` of `.icinga-metrics/metric-store.json` in
@@ -941,7 +960,9 @@ metric store of its own, and a daily comparison holds both against each other:
    that request on the hub, `imedge certificate --cert '<signed>'` and
    `imedge trust --ca-cert '<the hub CA>'` on the node. Name the hub under `connections` of
    `[node]` and its node UUID under `[mesh.peers]`; `imedge rpc --command node.getUuid` on the
-   hub prints it. Start the node with `systemctl enable --now imedge`.
+   hub prints it. Start the node with `systemctl enable --now imedge`. Run `imedge csr`,
+   `imedge certificate`, and `imedge trust` as `imedge`, with `runuser -u imedge --`: they write
+   the files of `[mesh]` by path and refuse to run as root, before they read anything.
 3. In Icinga Web 2 beside the hub, the Rust node appears as a data node under *IMEdge* once it
    is connected. Give it a target of its own for each target of the PHP node, at the same
    address and with the same credential (*Inventory*, *Devices*, *Add*, with the Rust node as

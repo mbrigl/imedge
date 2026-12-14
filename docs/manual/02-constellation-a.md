@@ -165,7 +165,9 @@ The PHP hub's CA signs the node's certificate. The PHP hub's certificates carry 
 UUID nor roles; the Rust node accepts them in its transition mode, as the role peer alone.
 
 1. On the edge host, make the key and the request. Run the commands as `imedge`, so that the key
-   in `/var/lib/imedge/pki` stays readable by the service:
+   in `/var/lib/imedge/pki` stays readable by the service. `imedge csr`, `imedge certificate`, and
+   `imedge trust` refuse to run as root, since they write these files by path, and name the
+   `runuser` command to run instead:
 
    ```console
    # install -d -m 0750 -o imedge -g imedge /var/lib/imedge/enroll

@@ -81,3 +81,50 @@ fn a_file_flushed_through_its_rrdcached_is_read_with_the_values_it_held() {
     drop(stores);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// SEC-rrdtool-reaches-rrdcached-without-root §1, the coordinator's note under D53: the reader's
+// rrdtool gets no address of an rrdcached from its environment, here one where nothing listens,
+// which rrdtool would fail on. `last` and `fetch` read the file on disk; the flush reaches the
+// rrdcached it is given by `--daemon` alone.
+// Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+#[test]
+fn a_reader_gives_rrdtool_no_address_of_an_rrdcached_from_its_environment() {
+    if !available()
+        || !inside_an_environment_that_names_an_rrdcached(
+            "a_reader_gives_rrdtool_no_address_of_an_rrdcached_from_its_environment",
+        )
+    {
+        return;
+    }
+    let dir = directory("files-environment");
+    let stores = open(&dir);
+    let batch: Vec<_> = (1..=4)
+        .map(|m| {
+            measurement(
+                "entity_sensor",
+                Some("20"),
+                "sensorValue",
+                MetricKind::Gauge,
+                T + 60 * m,
+                55.0,
+            )
+        })
+        .collect();
+    stores.write(&batch).unwrap();
+    let layout = Layout::of_store(&dir);
+    let path = layout.data().join(&files(&dir)[0]);
+    let rrdtool = program("rrdtool").unwrap();
+    let on_disk = RrdFileReader {
+        rrdtool: rrdtool.clone(),
+        daemon: None,
+    };
+    assert!(on_disk.last_update(&path).unwrap() < T + 240);
+    on_disk.series(&path, T, T + 240).unwrap();
+    let flushed = RrdFileReader {
+        rrdtool,
+        daemon: Some(layout.socket()),
+    };
+    flushed.flush(&path).unwrap();
+    assert_eq!(flushed.last_update(&path).unwrap(), T + 240);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -228,7 +228,11 @@ by hand ([README, *Enrolling a node*](../../README.md#enrolling-a-node-at-the-ru
 `imedge enroll` refuses before it sends the token: where the user or group `imedge` does not
 exist, where `imedge` cannot enter a directory on the way or write to the directory of the key or
 the certificate, and where a symbolic link lies on the way, such as a `/var/lib/imedge` linked to
-another disk; name the real path with `--pki`. A token works once. Where a run fails after the
+another disk; name the real path with `--pki`. It reads `--config` through the same walk: it
+refuses a link at `--config` or on the way, naming it, a `..` in it, a file with a second hard link
+or of more than 1 MiB, and, run as root, a directory there that
+every user may write to or that a user other than root and `imedge` owns. It adds `[hub-link]` with
+the file's owner, group, and permission bits kept. A token works once. Where a run fails after the
 hub used the token, run the same command with the same token again: the pending key,
 `<key>.pending`, goes again and the hub answers with the same certificate. A source that draws 10
 refusals within a minute, or leaves 10 connections without a request, is refused for the rest of
@@ -240,7 +244,11 @@ commands give the files they write to `imedge` and refuse a directory `imedge` c
 as `imedge enroll` does. They also refuse a directory every user may write to without the sticky
 bit, such as one of mode 0777 for `hub-ca.pem`, naming it and the `chmod`. They refuse a directory
 that a user other than root and `imedge` owns, such as `/home/alice/pki`, naming it; name another
-path there. A certificate that
+path there. These commands, and `imedge rpc` without `--socket`, read `--config` as
+`imedge enroll` does: no link, no `..`, no second hard link, at most 1 MiB, and run as root no
+directory others may replace it in; run as root, they also refuse where the user `imedge` does not
+exist. Without `--hub-link`, for the PHP mesh, the three refuse to run as root
+([chapter 2](02-constellation-a.md#certificates-and-the-mesh-peers)). A certificate that
 `imedge-hub ca sign` issues for a node's UUID replaces the CA's record of it, so the node's
 certificate of the hub link cannot renew. Prefer the enrollment.
 
