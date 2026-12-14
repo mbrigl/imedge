@@ -182,3 +182,32 @@ pub fn other_group(dir: &Path) -> Option<(String, u32)> {
         (fields.get(2) == Some(&gid.to_string().as_str())).then(|| (fields[0].to_owned(), gid))
     })
 }
+
+/// The first directory from `/` to `path` that the test's user owns: the first one that a command
+/// run as root refuses where uids other than the test's own stand for root and the service user
+/// (SEC-root-refuses-third-user-directories). The directories above it are those of the owner of
+/// `/`.
+pub fn first_own(path: &Path) -> std::path::PathBuf {
+    let own = nix::unistd::geteuid().as_raw();
+    let mut ancestors: Vec<&Path> = path.ancestors().collect();
+    ancestors.reverse();
+    ancestors
+        .into_iter()
+        .find(|dir| std::fs::metadata(dir).unwrap().uid() == own)
+        .unwrap()
+        .to_owned()
+}
+
+/// The refusal of the directory `path` of the test's user by a command run as root that gives to
+/// the service user `service` (SEC-root-refuses-third-user-directories §5).
+pub fn third_user(path: &Path, service: u32) -> String {
+    format!(
+        "{path} is owned by the user {own}, neither by root, which runs the command, nor by the \
+         service user ({service}), so that user could replace what a command run as root reads or \
+         writes below it: name a path whose directories root or the service user owns, or, where \
+         this directory serves the command alone, give it to the service user, as \
+         `chown {service} {path}`",
+        path = path.display(),
+        own = nix::unistd::geteuid().as_raw(),
+    )
+}

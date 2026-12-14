@@ -7,7 +7,6 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -19,8 +18,8 @@ use imedge_app::text::printable;
 use imedge_domain::StreamPosition;
 use imedge_domain::{NodeIdentity, NodeRole};
 use imedge_node::config::{self, Config};
-use imedge_node::service_user::{ServiceUser, given_as};
-use imedge_node::{certificates, composition, hub_command, import_php};
+use imedge_node::service_user::{AsRoot, ServiceUser, given_as};
+use imedge_node::{certificates, composition, hub_command, import_php, output};
 #[cfg(feature = "php-hub")]
 use imedge_node::{migrate_php, peer_links};
 
@@ -373,6 +372,25 @@ fn owner_as(
     given_as(euid, || service_user(read))
 }
 
+/// Reads the table `path`, /etc/passwd or /etc/group.
+fn read_table(path: &str) -> std::io::Result<String> {
+    std::fs::read_to_string(path)
+}
+
+/// Whom `init` run as root, its effective uid `euid` being 0, trusts beside root on the way to
+/// `--output`: the service user imedge, as `read` reads /etc/passwd and /etc/group, and only where
+/// `--output` names a file; none otherwise (SEC-root-walks-named-paths §2).
+fn init_trusts(
+    output: &Output,
+    euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+) -> Result<Option<AsRoot>, String> {
+    match output.output {
+        Some(_) => Ok(owner_as(euid, read)?.map(AsRoot::Service)),
+        None => Ok(None),
+    }
+}
+
 /// The service user imedge of the group imedge, as `read` reads /etc/passwd and /etc/group.
 fn service_user(read: &dyn Fn(&str) -> std::io::Result<String>) -> Result<ServiceUser, String> {
     let table = |path: &str| read(path).map_err(|e| format!("cannot read {path}: {e}"));
@@ -387,15 +405,22 @@ fn service_user(read: &dyn Fn(&str) -> std::io::Result<String>) -> Result<Servic
     Ok(ServiceUser { uid, gid })
 }
 
-/// The commands `hub follow` and `hub accept`.
-fn hub_command(command: HubCommand) -> Result<(), String> {
+/// The commands `hub follow` and `hub accept`, which trust the service user imedge beside root
+/// where they run as root, their effective uid `euid` being 0, as `read` reads /etc/passwd and
+/// /etc/group (SEC-root-walks-named-paths §2).
+fn hub_command(
+    command: HubCommand,
+    euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+) -> Result<(), String> {
+    let service = || owner_as(euid, read);
     let (done, what) = match command {
         HubCommand::Follow { hub, config } => (
-            hub_command::follow(&config, hub)?,
+            hub_command::follow(&config, hub, euid, service()?)?,
             format!("follows the hub {hub}"),
         ),
         HubCommand::Accept { config } => (
-            hub_command::accept(&config)?,
+            hub_command::accept(&config, euid, service()?)?,
             "has the Rust hub it follows accepted".to_owned(),
         ),
     };
@@ -438,7 +463,8 @@ fn run(command: Command) -> Result<(), String> {
                 .parse()
                 .map_err(|e| format!("the kernel gave no UUID: {e}"))?;
             let config = Config::new(NodeIdentity { uuid, name }, role);
-            write_output(&output, &config.to_toml())
+            let as_root = init_trusts(&output, euid, &read_table)?;
+            write_output(&output, &config.to_toml(), euid, as_root)
         }
         Command::ImportPhp {
             home,
@@ -452,8 +478,7 @@ fn run(command: Command) -> Result<(), String> {
                 role,
                 beside_hub,
             };
-            let egid = nix::unistd::getegid().as_raw();
-            import_node(&home, &options, &output, euid, egid)
+            import_node(&home, &options, &output, euid)
         }
         #[cfg(feature = "php-hub")]
         Command::MigratePhp {
@@ -497,7 +522,7 @@ fn run(command: Command) -> Result<(), String> {
         command @ (Command::Csr { .. } | Command::Certificate { .. } | Command::Trust { .. }) => {
             certificate_command(command, euid)
         }
-        Command::Hub { command } => hub_command(command),
+        Command::Hub { command } => hub_command(command, euid, &read_table),
         Command::Rpc {
             command,
             target,
@@ -564,28 +589,20 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
 
 /// Imports the PHP node under `home` and writes its configuration to `output`. Run as root, its
 /// effective uid `euid` being 0, the import refuses a directory on the way to a file it reads
-/// that every user may write to without the sticky bit. The import gives nothing, so root itself,
-/// of the group `egid`, stands for the service user that marks a run as root ([`given_as`],
-/// SEC-root-refuses-world-writable-directories §6).
+/// that every user may write to without the sticky bit, or that a user owns other than root and,
+/// from the home down, the owner of `home`, which already controls its files ([`given_as`],
+/// SEC-root-refuses-world-writable-directories §6, SEC-root-refuses-third-user-directories §4).
+/// Each directory above `home` must be root's. The import gives nothing.
 fn import_node(
     home: &Path,
     options: &import_php::ImportOptions,
     output: &Output,
     euid: u32,
-    egid: u32,
 ) -> Result<(), String> {
-    // The walker the import makes of this result, `Walker::giving`, has root itself stand for the
-    // service user, with `gives: true` where the run is root's. It serves the import's reads
-    // alone, which refuse a directory every user may write to. No give may ever reach it: it would
-    // hand root's files to root, not to the service user.
-    let Ok(as_root) = given_as(euid, || {
-        Ok::<_, std::convert::Infallible>(ServiceUser {
-            uid: euid,
-            gid: egid,
-        })
-    });
+    let as_root = given_as(euid, || import_php::home_of(home))?;
+    let as_root = as_root.map(AsRoot::Home);
     let config = import_php::import(home, options, euid, as_root).map_err(|e| e.to_string())?;
-    write_output(output, &config.to_toml())
+    write_output(output, &config.to_toml(), euid, as_root)
 }
 
 #[cfg(feature = "php-hub")]
@@ -618,12 +635,13 @@ fn migrate(
         .output
         .clone()
         .unwrap_or_else(|| PathBuf::from("<standard output>"));
-    if output.output.as_ref().is_some_and(|p| p.exists()) {
-        return Err(format!("{} exists; it is never replaced", named.display()));
+    let as_root = given.map(AsRoot::Service);
+    if let Some(path) = &output.output {
+        imedge_node::output::check(path, euid, as_root)?;
     }
     Config::parse(&text, &named).map_err(|e| e.to_string())?;
     let migrated = migrate_php::migrate(home, &config, options, owners)?;
-    write_output(output, &text)?;
+    write_output(output, &text, euid, as_root)?;
     for warning in &migrated.warnings {
         eprintln!("<4>imedge: {}", printable(warning));
     }
@@ -737,34 +755,23 @@ fn read_trimmed(path: &str) -> Result<String, String> {
 }
 
 /// Writes the configuration to standard output, or to a new file readable by its owner and the
-/// group of the service only, since it may hold credentials.
-fn write_output(output: &Output, text: &str) -> Result<(), String> {
+/// group of the service only, since it may hold credentials. The file is written through the
+/// walk, which follows no link; run as root, its effective uid `euid` being 0, the command
+/// refuses a directory on the way that a user it does not trust, as `as_root` names, could
+/// replace the file in (SEC-root-walks-named-paths).
+fn write_output(
+    output: &Output,
+    text: &str,
+    euid: u32,
+    as_root: Option<AsRoot>,
+) -> Result<(), String> {
     let Some(path) = &output.output else {
         return std::io::stdout()
             .write_all(text.as_bytes())
             .map_err(|e| format!("cannot write the configuration: {e}"));
     };
     let gid = group_id(&output.group)?;
-    let failed = |e: std::io::Error| {
-        format!(
-            "cannot write {} for the group {}: {e}",
-            path.display(),
-            output.group
-        )
-    };
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o640)
-        .open(path)
-        .map_err(failed)?;
-    // A file this call created and could not finish is removed, not left half written.
-    std::os::unix::fs::fchown(&file, None, Some(gid))
-        .and_then(|()| file.write_all(text.as_bytes()))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(path);
-            failed(e)
-        })
+    output::write(path, text, gid, euid, as_root)
 }
 
 /// The id of a group, read from /etc/group, or the gid `name` is, for a group /etc/group does
@@ -781,7 +788,11 @@ fn group_id(name: &str) -> Result<u32, String> {
 mod tests {
     use clap::Parser;
 
-    use super::{Cli, Output, ServiceUser, id_of, import_node, owner_as};
+    use std::path::PathBuf;
+
+    use imedge_node::import_php;
+
+    use super::{AsRoot, Cli, Output, ServiceUser, id_of, import_node, owner_as, write_output};
 
     // The review of 2026-11-29: a user or group the files of /etc do not list, such as one of
     // LDAP alone, is named by its number, as chown takes it; a name the files list wins.
@@ -840,48 +851,428 @@ mod tests {
         }
     }
 
-    // SEC-root-refuses-world-writable-directories §2, §6, and the maintainer's decision D36 of
-    // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, refuses a
-    // directory of the PHP node of mode 0777, here `.imedge/feature`, and writes no
-    // configuration. Run as another user, it reads through it and writes the configuration.
-    // Verifies: SEC-root-refuses-world-writable-directories
-    #[test]
-    fn import_php_as_root_refuses_a_directory_every_user_may_write_to_and_writes_nothing() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir =
-            std::env::temp_dir().join(format!("imedge-import-every-user-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let feature = dir.join("home/.imedge/feature");
-        std::fs::create_dir_all(&feature).unwrap();
+    /// A PHP node's home at `home`, its parent being the system's temporary directory, which
+    /// the owner of `/` owns, and the options and the output, `<home>.toml`, of its import.
+    fn php_home(home: &std::path::Path) -> (import_php::ImportOptions, Output, PathBuf) {
+        let _ = std::fs::remove_dir_all(home);
+        std::fs::create_dir_all(home.join(".imedge/feature")).unwrap();
         std::fs::write(
-            dir.join("home/.imedge/node.json"),
+            home.join(".imedge/node.json"),
             r#"{"config-type": "IMEdge/Node", "config-version": "v1",
                 "uuid": "8d3b1f60-2c4e-4b7a-a1d9-5e6f7a8b9c0d", "name": "n1",
                 "connections": {}, "listeners": {}}"#,
         )
         .unwrap();
-        std::fs::set_permissions(&feature, std::fs::Permissions::from_mode(0o777)).unwrap();
-        let options = imedge_node::import_php::ImportOptions {
+        let options = import_php::ImportOptions {
             env_files: Vec::new(),
             role: None,
             beside_hub: false,
         };
-        let written = dir.join("node.toml");
+        let written = home.with_extension("toml");
+        let _ = std::fs::remove_file(&written);
         let output = Output {
             output: Some(written.clone()),
             group: nix::unistd::getegid().as_raw().to_string(),
         };
+        (options, output, written)
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("imedge-import-{name}-{}", std::process::id()))
+    }
+
+    // SEC-root-refuses-world-writable-directories §2, §6, and the maintainer's decision D36 of
+    // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, refuses a
+    // directory of the PHP node of mode 0777, here `.imedge/feature`, and writes no
+    // configuration. Run as another user, it reads through it and writes the configuration. The
+    // home lies right in the temporary directory, which root owns, since a directory above it of
+    // the test's user would be refused first (SEC-root-refuses-third-user-directories §4).
+    // Verifies: SEC-root-refuses-world-writable-directories
+    #[test]
+    fn import_php_as_root_refuses_a_directory_every_user_may_write_to_and_writes_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = temp("every-user");
+        let (options, output, written) = php_home(&home);
+        let feature = home.join(".imedge/feature");
+        std::fs::set_permissions(&feature, std::fs::Permissions::from_mode(0o777)).unwrap();
         let own = nix::unistd::geteuid().as_raw();
-        let egid = nix::unistd::getegid().as_raw();
-        let why = import_node(&dir.join("home"), &options, &output, 0, egid).unwrap_err();
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
         assert!(
             why.contains(&format!("{} has the mode 777", feature.display()))
                 && why.contains(&format!("`chmod o-w {}`", feature.display())),
             "{why}"
         );
         assert!(!written.exists(), "no configuration was written");
-        import_node(&dir.join("home"), &options, &output, own, egid).unwrap();
+        import_node(&home, &options, &output, own).unwrap();
         assert!(written.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_file(&written).unwrap();
+    }
+
+    // SEC-root-refuses-third-user-directories §4, and the maintainer's decisions D42 and D43 of
+    // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, trusts the
+    // owner of `--home` from the home down, as `/var/lib/imedge` is `imedge`'s below the
+    // directories of root. Here the home is the test's user's, right in the temporary directory,
+    // which root owns: the import reads it and writes the configuration. Where the migration's
+    // service user, another uid, is trusted instead, the test's user is a third user, and the
+    // import refuses the home.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn import_php_as_root_reads_a_home_of_its_owner_and_refuses_a_directory_of_a_third_user() {
+        let home = temp("third-user");
+        let (options, output, written) = php_home(&home);
+        let own = nix::unistd::geteuid().as_raw();
+        assert_ne!(own, 0, "the test runs as another user than root");
+        import_node(&home, &options, &output, 0).unwrap();
+        assert!(written.exists(), "the configuration was written");
+
+        let other = import_php::AsRoot::Service(ServiceUser {
+            uid: own + 1,
+            gid: nix::unistd::getegid().as_raw(),
+        });
+        let why = import_php::import(&home, &options, 0, Some(other))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            why.contains(&format!(
+                "{} is owned by the user {own}, neither by root, which runs the command, nor by \
+                 the service user ({})",
+                home.display(),
+                own + 1
+            )),
+            "{why}"
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_file(&written).unwrap();
+    }
+
+    // SEC-root-refuses-third-user-directories §4, and the maintainer's decision D43 of
+    // 2026-12-13: the owner of `--home` is trusted from the home down alone. A user who owns a
+    // directory above the home could otherwise replace the home with one of their own and so
+    // become its owner. Here the test's user owns the home and the directory above it, and
+    // `import-php` run as root refuses that directory, naming it, and writes nothing.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn import_php_as_root_refuses_a_home_below_a_directory_root_does_not_own() {
+        let above = temp("above");
+        let home = above.join("home");
+        let (options, output, written) = php_home(&home);
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot read {node}: {}",
+                outside_home(&above),
+                node = home.join(".imedge/node.json").display(),
+            )
+        );
+        assert!(!written.exists(), "no configuration was written");
+        std::fs::remove_dir_all(&above).unwrap();
+    }
+
+    /// The refusal of the directory `path` of the test's user outside `--home` by `import-php`
+    /// run as root (SEC-root-refuses-third-user-directories §5).
+    fn outside_home(path: &std::path::Path) -> String {
+        format!(
+            "{path} is owned by the user {own}, not by root, which runs the command, and lies \
+             outside --home, where the import run as root trusts root alone, so that user could \
+             replace what the import reads below it: name a --home whose directories above it \
+             root owns, and keep what the import reads outside --home in directories of root's",
+            path = path.display(),
+            own = nix::unistd::geteuid().as_raw(),
+        )
+    }
+
+    // SEC-root-refuses-third-user-directories §4, §5, the maintainer's decision D43 of
+    // 2026-12-13, and lesser finding 1 of review round 2 of item B: a directory the import reads
+    // outside `--home` and not above it, here a registered metric store, is trusted to root
+    // alone, even where the owner of `--home` owns it. `import-php` run as root refuses the store
+    // of the test's user, which owns the home too, naming it as lying outside `--home`, and
+    // writes nothing. Run as another user, it reads the store.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn import_php_as_root_refuses_a_metric_store_outside_the_home_root_does_not_own() {
+        let home = temp("store-home");
+        let store = temp("store");
+        let (options, output, written) = php_home(&home);
+        std::fs::write(
+            home.join(".imedge/feature/metrics.json"),
+            format!(r#"{{"registered-metric-stores": ["{}"]}}"#, store.display()),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&store);
+        std::fs::create_dir_all(store.join(".icinga-metrics")).unwrap();
+        std::fs::write(
+            store.join(".icinga-metrics/metric-store.json"),
+            r#"{"config-type": "Metrics/Store", "config-version": "v1"}"#,
+        )
+        .unwrap();
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot read {file}: {}",
+                outside_home(&store),
+                file = store.join(".icinga-metrics/metric-store.json").display(),
+            )
+        );
+        assert!(!written.exists(), "no configuration was written");
+        let own = nix::unistd::geteuid().as_raw();
+        import_node(&home, &options, &output, own).unwrap();
+        assert!(written.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_dir_all(&store).unwrap();
+        std::fs::remove_file(&written).unwrap();
+    }
+
+    /// The refusal of the directory `path` of mode 0777 by a command run as root
+    /// (SEC-root-refuses-world-writable-directories §5).
+    fn every_user(path: &std::path::Path) -> String {
+        format!(
+            "{path} has the mode 777, which lets every user write to it without the sticky bit, \
+             so any local user could replace what a command run as root writes below it: run \
+             `chmod o-w {path}`, or `chmod +t {path}` where every user must write to it",
+            path = path.display()
+        )
+    }
+
+    // SEC-root-walks-named-paths §1, §2, and the backlog entry
+    // root-writes-by-path-outside-the-walk: `import-php` reads the environment files of
+    // `--env-file` through the walk. It refuses a link in place of the file, whoever runs it. Run
+    // as root, it refuses a directory of the test's user outside `--home`, where it trusts root
+    // alone, and a directory every user may write to without the sticky bit, and writes no
+    // configuration. Run as another user, it reads the socket the file names.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn import_php_reads_no_env_file_through_a_link_or_a_directory_it_does_not_trust() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = temp("env-home");
+        let env = temp("env");
+        let (mut options, output, written) = php_home(&home);
+        let _ = std::fs::remove_dir_all(&env);
+        std::fs::create_dir(&env).unwrap();
+        std::fs::write(
+            env.join("imedge"),
+            "IMEDGE_SOCKET=/run/imedge-test/node.sock\n",
+        )
+        .unwrap();
+        options.env_files = vec![env.join("imedge")];
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot read {}: {}",
+                env.join("imedge").display(),
+                outside_home(&env)
+            )
+        );
+        assert!(!written.exists(), "no configuration was written");
+
+        std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot read {}: {}",
+                env.join("imedge").display(),
+                every_user(&env)
+            )
+        );
+        assert!(!written.exists(), "no configuration was written");
+        std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let own = nix::unistd::geteuid().as_raw();
+        std::os::unix::fs::symlink(env.join("imedge"), env.join("link")).unwrap();
+        options.env_files = vec![env.join("link")];
+        let why = import_node(&home, &options, &output, own).unwrap_err();
+        assert!(
+            why.contains("is a symbolic link or no regular file"),
+            "{why}"
+        );
+        assert!(!written.exists(), "no configuration was written");
+
+        options.env_files = vec![env.join("imedge")];
+        import_node(&home, &options, &output, own).unwrap();
+        let text = std::fs::read_to_string(&written).unwrap();
+        assert!(text.contains("/run/imedge-test/node.sock"), "{text}");
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_dir_all(&env).unwrap();
+        std::fs::remove_file(&written).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §1, §2, §3, and the backlog entry
+    // root-writes-by-path-outside-the-walk: `--output` is written new through the walk. Run as
+    // root, `init` and `migrate-php` trust root and their service user, and `import-php` root
+    // and, from `--home` down, the owner of `--home`: each refuses a directory of the test's user
+    // where another uid stands for that user, or that lies outside `--home`, and a directory
+    // every user may write to without the sticky bit. A link on the way is refused whoever runs
+    // the command, and an existing file is never replaced.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn the_output_is_written_through_the_walk_and_refused_where_root_does_not_trust_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let own = nix::unistd::geteuid().as_raw();
+        let gid = nix::unistd::getegid().as_raw();
+        let dir = temp("output");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("node.toml");
+        let output = Output {
+            output: Some(file.clone()),
+            group: gid.to_string(),
+        };
+        let other = Some(AsRoot::Service(ServiceUser { uid: own + 2, gid }));
+        let why = write_output(&output, "x", 0, other).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "{path} is owned by the user {own}, neither by root, which runs the command, nor \
+                 by the service user ({service}), so that user could replace what a command run \
+                 as root reads or writes below it: name a path whose directories root or the \
+                 service user owns, or, where this directory serves the command alone, give it to \
+                 the service user, as `chown {service} {path}`",
+                path = dir.display(),
+                service = own + 2
+            )
+        );
+        assert!(!file.exists(), "nothing was written");
+
+        let home = temp("output-home");
+        let (options, _, _) = php_home(&home);
+        let why = import_node(&home, &options, &output, 0).unwrap_err();
+        assert_eq!(why, outside_home(&dir));
+        assert!(!file.exists(), "nothing was written");
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let mine = Some(AsRoot::Service(ServiceUser { uid: own, gid }));
+        let why = write_output(&output, "x", 0, mine).unwrap_err();
+        assert_eq!(why, every_user(&dir));
+        assert!(!file.exists(), "nothing was written");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        std::os::unix::fs::symlink(&dir, dir.join("etc")).unwrap();
+        let through = Output {
+            output: Some(dir.join("etc/node.toml")),
+            group: gid.to_string(),
+        };
+        let why = write_output(&through, "x", own, None).unwrap_err();
+        assert!(why.contains(" is a symbolic link"), "{why}");
+        assert!(!file.exists(), "nothing was written");
+
+        // Review round 1 of item A, finding 1 and nit M3: the file gets the group of `--group`,
+        // here a group of the test's user besides its own, and the mode 0640 alone.
+        let group = other_group().unwrap_or(gid);
+        let grouped = Output {
+            output: Some(file.clone()),
+            group: group.to_string(),
+        };
+        write_output(&grouped, "written", 0, mine).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "written");
+        let meta = std::fs::metadata(&file).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o7777, 0o640);
+        assert_eq!(std::os::unix::fs::MetadataExt::gid(&meta), group);
+        let why = write_output(&output, "again", own, None).unwrap_err();
+        assert!(why.contains("exists"), "{why}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "written");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A group of the test's user besides its own and root's, which it may give a file of its own
+    /// to without root; `None`, and a notice, where it has none, which CI's user must have.
+    fn other_group() -> Option<u32> {
+        let own = nix::unistd::getegid().as_raw();
+        let found = nix::unistd::getgroups()
+            .unwrap()
+            .into_iter()
+            .map(nix::unistd::Gid::as_raw)
+            .find(|group| *group != own && *group != 0);
+        if found.is_none() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "the user of CI must have a group besides its own"
+            );
+            eprintln!("the user of the test has no group besides its own: the group is not told");
+        }
+        found
+    }
+
+    /// /etc/passwd and /etc/group as `passwd` and `group` hold them, for `owner_as`.
+    fn tables(passwd: String, group: String) -> impl Fn(&str) -> std::io::Result<String> {
+        move |path: &str| match path {
+            "/etc/passwd" => Ok(passwd.clone()),
+            "/etc/group" => Ok(group.clone()),
+            _ => Err(std::io::Error::other("no such table")),
+        }
+    }
+
+    // SEC-root-walks-named-paths §2, the maintainer's decision D46 of 2026-12-13, and review
+    // round 1 of item A, S4: `init` run as root trusts the service user imedge, which it reads
+    // from /etc/passwd and /etc/group, on the way to `--output`, and reads neither table where it
+    // writes to standard output or runs as another user.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn init_as_root_trusts_the_service_user_on_the_way_to_its_output() {
+        let read = tables(
+            "root:x:0:0::/root:/bin/sh\nimedge:x:981:981::/var/lib/imedge:/sbin/nologin\n".into(),
+            "root:x:0:\nimedge:x:975:\n".into(),
+        );
+        let file = Output {
+            output: Some(PathBuf::from("/etc/imedge/node.toml")),
+            group: "imedge".into(),
+        };
+        assert_eq!(
+            super::init_trusts(&file, 0, &read),
+            Ok(Some(AsRoot::Service(ServiceUser { uid: 981, gid: 975 })))
+        );
+        let unread = |_: &str| -> std::io::Result<String> { panic!("a table was read") };
+        assert_eq!(super::init_trusts(&file, 1000, &unread), Ok(None));
+        let standard = Output {
+            output: None,
+            group: "imedge".into(),
+        };
+        assert_eq!(super::init_trusts(&standard, 0, &unread), Ok(None));
+    }
+
+    // SEC-root-walks-named-paths §2, the maintainer's decisions D45 and D48 of 2026-12-13, and
+    // review round 1 of item A, S4: `hub follow` and `hub accept` run as root trust the service
+    // user imedge, read from /etc/passwd, beside root. Here another uid is imedge, so the
+    // directory of the test's user that holds `--config` is a third user's: both commands refuse
+    // it before they read the file.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn hub_follow_and_accept_as_root_trust_the_service_user_imedge() {
+        let own = nix::unistd::geteuid().as_raw();
+        let gid = nix::unistd::getegid().as_raw();
+        let imedge = own + 2;
+        let read = tables(
+            format!("root:x:0:0::/root:/bin/sh\nimedge:x:{imedge}:{gid}::/:/sbin/nologin\n"),
+            format!("root:x:0:\nimedge:x:{gid}:\n"),
+        );
+        let dir = temp("hub-command");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let config = dir.join("node.toml");
+        let third = format!(
+            "{path} is owned by the user {own}, neither by root, which runs the command, nor by \
+             the service user ({imedge}), so that user could replace what a command run as root \
+             reads or writes below it: name a path whose directories root or the service user \
+             owns, or, where this directory serves the command alone, give it to the service \
+             user, as `chown {imedge} {path}`",
+            path = dir.display()
+        );
+        let commands = [
+            super::HubCommand::Follow {
+                hub: uuid::Uuid::from_u128(1),
+                config: config.clone(),
+            },
+            super::HubCommand::Accept {
+                config: config.clone(),
+            },
+        ];
+        for command in commands {
+            assert_eq!(super::hub_command(command, 0, &read), Err(third.clone()));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

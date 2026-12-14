@@ -955,3 +955,82 @@ async fn the_accepted_rust_hub_leaves_out_the_php_hub() {
     );
     std::fs::remove_dir_all(&edge.dir).unwrap();
 }
+
+// SEC-root-walks-named-paths §2, §5, and the backlog entry root-writes-by-path-outside-the-walk:
+// `hub follow` and `hub accept` read and replace the configuration through the walk. A link at
+// the path of `--config`, which the command followed before, is refused, naming it, when the
+// command reads the file (D48): before it connects to the socket the file names. Run as root, the
+// command refuses a directory on the way that every user may write to without the sticky bit, or
+// that a user owns other than root and the service user; the file stays as it was. Uids other
+// than the test's own stand for root and the service user, so that the test's user is that third
+// user. The command still writes the file where the walk passes it.
+// Verifies: SEC-root-walks-named-paths
+#[test]
+fn hub_follow_and_accept_write_through_the_walk_and_refuse_a_link_or_a_directory_others_own() {
+    use imedge_node::hub_command;
+    use imedge_node::service_user::ServiceUser;
+    let (mesh_ca, hub_ca) = (TestCa::new("mesh CA"), TestCa::new("hub CA"));
+    let unreached = "127.0.0.1:9";
+    let edge = Edge::new("walk", (&mesh_ca, unreached), (&hub_ca, unreached), "");
+    edge.written();
+    let original = edge.text();
+    let link = edge.dir.join("link.toml");
+    std::os::unix::fs::symlink(&edge.config, &link).unwrap();
+    let socket = std::os::unix::net::UnixListener::bind(edge.dir.join("node.sock")).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let (ok, text) = imedge(&[
+        "hub",
+        "follow",
+        &HUB.to_string(),
+        "--config",
+        link.to_str().unwrap(),
+    ]);
+    assert!(
+        !ok && text.contains(&format!(
+            "{} is a symbolic link; the command follows no link in place of the file it reads: \
+             name the file it leads to",
+            link.display()
+        )),
+        "{text}"
+    );
+    assert_eq!(
+        socket.accept().map(|_| ()).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "the command connected to the node's socket"
+    );
+    drop(socket);
+    std::fs::remove_file(edge.dir.join("node.sock")).unwrap();
+    assert_eq!(edge.text(), original, "the file stays");
+
+    let own = nix::unistd::geteuid().as_raw();
+    let gid = nix::unistd::getegid().as_raw();
+    let service = ServiceUser { uid: own + 2, gid };
+    let mine = common::first_own(&edge.dir);
+    let why = hub_command::follow(&edge.config, HUB, own + 1, Some(service)).unwrap_err();
+    assert_eq!(why, common::third_user(&mine, service.uid));
+    assert_eq!(edge.text(), original, "the file stays");
+
+    std::fs::set_permissions(&edge.dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let as_root = Some(ServiceUser { uid: own, gid });
+    let why = hub_command::follow(&edge.config, HUB, own, as_root).unwrap_err();
+    assert_eq!(
+        why,
+        format!(
+            "{dir} has the mode 777, which lets every user write to it without the sticky bit, \
+             so any local user could replace what a command run as root writes below it: run \
+             `chmod o-w {dir}`, or `chmod +t {dir}` where every user must write to it",
+            dir = edge.dir.display()
+        )
+    );
+    assert_eq!(edge.text(), original, "the file stays");
+    std::fs::set_permissions(&edge.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let done = hub_command::follow(&edge.config, HUB, own, as_root).unwrap();
+    assert!(done.written && !done.reloaded, "{done:?}");
+    let followed = inserted(&original, "\"]\n", &format!("followed-hub = \"{HUB}\"\n"));
+    assert_eq!(edge.text(), followed);
+    let why = hub_command::accept(&edge.config, own + 1, Some(service)).unwrap_err();
+    assert_eq!(why, common::third_user(&mine, service.uid));
+    assert_eq!(edge.text(), followed, "the file stays");
+    std::fs::remove_dir_all(&edge.dir).unwrap();
+}

@@ -17,8 +17,15 @@
 //!
 //! Where it gives, the walk refuses each directory it opens on the way to what it writes or
 //! gives, and below it, that every user may write to without the sticky bit: any local user could
-//! replace an entry there (SEC-root-refuses-world-writable-directories). It reads the mode from
-//! the descriptor it opened ([`Walker::may_write_below`]).
+//! replace an entry there (SEC-root-refuses-world-writable-directories). It refuses one there,
+//! too, that a user other than root and the service user owns, who could replace any entry in it
+//! (SEC-root-refuses-third-user-directories). It reads the mode and the owner from the
+//! descriptor it opened ([`Walker::may_write_below`]).
+//!
+//! The files the operator names by path, `--output`, the configuration of `hub follow` and `hub
+//! accept`, and the files of `--env-file`, go through this walk too ([`write_new_named`],
+//! [`replace_named`], [`read_file`]), with the user each command trusts ([`Walker::of`],
+//! SEC-root-walks-named-paths).
 //!
 //! The Redis dumps read here are loaded by a `redis-server` that the migration runs as the
 //! service user (`migrate_php`), not by root.
@@ -34,10 +41,10 @@ use std::path::{Component, Path, PathBuf};
 use nix::dir::Dir;
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, openat, renameat};
-use nix::sys::stat::{Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
+use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat, stat};
 use nix::unistd::{UnlinkatFlags, fsync, unlinkat};
 
-use crate::service_user::{Access, ServiceUser};
+use crate::service_user::{Access, AsRoot, ServiceUser};
 
 /// The names of `path`, made absolute, below `/`. A `..` would lead from a directory opened
 /// without following a link to its real parent, wherever that lies, so it is refused.
@@ -162,17 +169,24 @@ pub(crate) fn owned_and_empty(dir: &OwnedFd, uid: u32) -> Result<bool, Errno> {
 }
 
 /// [`walk_visiting`] without a visit, and without making a directory.
-#[cfg_attr(not(feature = "php-hub"), allow(dead_code))]
 pub(crate) fn walk(names: &[OsString]) -> Result<Option<OwnedFd>, String> {
     walk_visiting(names, None, &mut |_, _| Ok(()))
 }
 
-/// [`walk`] for a read by the walk `reading` of a command: it refuses a directory on the way that
-/// every user may write to without the sticky bit where the command runs as root
-/// ([`Walker::may_write_below`]).
+/// [`walk`] for a read by the walk `reading` of a command: where the command runs as root, it
+/// refuses a directory on the way that every user may write to without the sticky bit, or that a
+/// user owns whom the walk does not trust there ([`Walker::may_pass`]). For a walk of
+/// [`Walker::reading_from`], the owner of the home is trusted from the directory the walk opened
+/// as the home down (SEC-root-refuses-third-user-directories §4).
 fn walk_reading(names: &[OsString], reading: Walker) -> Result<Option<OwnedFd>, String> {
+    let mut below_home = false;
     walk_visiting(names, None, &mut |path, dir| {
-        reading.may_write_below(dir, path)
+        if !reading.holds() {
+            return Ok(());
+        }
+        let stat = fstat(dir).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+        below_home = below_home || reading.home.is_some_and(|home| home.is(&stat));
+        reading.may_pass(&stat, path, below_home)
     })
 }
 
@@ -388,13 +402,32 @@ pub(crate) fn list(path: &Path, reading: Walker) -> io::Result<Option<Vec<(OsStr
 
 /// How a command walks for the service user (SEC-root-gives-what-it-made): `root`, the uid that
 /// `main.rs` passed down as root's, the command's own effective uid; `service`, the service user
-/// whose access the walk checks; and whether the walk gives that user what it made, which it does
-/// only where the command runs as root (`crate::service_user::given_as`).
+/// whose access the walk checks; whether the walk gives that user what it made, which it does
+/// only where the command runs as root (`crate::service_user::given_as`); and `home`, the home
+/// that a walk of `import-php` run as root reads, which gives nothing ([`Walker::reading_from`]).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Walker {
     pub(crate) root: u32,
     pub(crate) service: Option<ServiceUser>,
     pub(crate) gives: bool,
+    pub(crate) home: Option<Home>,
+}
+
+/// The home of a PHP node that `import-php` run as root reads, as the descriptor the walk opened
+/// showed it: its owner, whom the walk trusts from the home down, and the device and inode that
+/// mark it (SEC-root-refuses-third-user-directories §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Home {
+    uid: u32,
+    dev: nix::libc::dev_t,
+    ino: nix::libc::ino_t,
+}
+
+impl Home {
+    /// Whether `stat` is of the home.
+    fn is(self, stat: &FileStat) -> bool {
+        stat.st_dev == self.dev && stat.st_ino == self.ino
+    }
 }
 
 impl Walker {
@@ -406,7 +439,37 @@ impl Walker {
             root,
             service: given,
             gives: true,
+            home: None,
         }
+    }
+
+    /// The walk of the reads of `import-php` run as root, which gives nothing and checks no
+    /// service user's access: it trusts root, and the owner of `home` from the home down
+    /// (SEC-root-refuses-third-user-directories §4).
+    pub(crate) fn reading_from(root: u32, home: Home) -> Self {
+        Walker {
+            root,
+            service: None,
+            gives: false,
+            home: Some(home),
+        }
+    }
+
+    /// The walk of a command whose effective uid is `root`, which reads and writes the files the
+    /// operator names by path where it runs as root as `as_root` trusts ([`AsRoot`]), and checks
+    /// and gives nothing otherwise (SEC-root-walks-named-paths §2).
+    pub(crate) fn of(root: u32, as_root: Option<AsRoot>) -> Self {
+        match as_root {
+            Some(AsRoot::Service(service)) => Walker::giving(root, Some(service)),
+            Some(AsRoot::Home(home)) => Walker::reading_from(root, home),
+            None => Walker::giving(root, None),
+        }
+    }
+
+    /// Whether the walk is of a command run as root, which refuses a directory another user
+    /// could replace entries in: one that gives, or one that reads from a home.
+    fn holds(self) -> bool {
+        self.given().is_some() || self.home.is_some()
     }
 
     /// The service user the walk gives what it made to.
@@ -443,28 +506,57 @@ impl Walker {
         Ok(())
     }
 
-    /// Refuses the directory `dir`, which is `path`, where the walk gives, as a command run as
-    /// root does, and its mode, read from the descriptor, lets every user write to it without the
-    /// sticky bit: any local user could rename or replace there what the command writes or gives
-    /// below it. The sticky bit, as `/tmp` has it, and a group's write pass
-    /// (SEC-root-refuses-world-writable-directories).
+    /// Refuses the directory `dir`, which is `path`, where the command runs as root and the
+    /// descriptor shows that another user could rename or replace there what the command reads,
+    /// writes, or gives below it ([`Walker::may_pass`]). A walk of [`Walker::reading_from`]
+    /// trusts no owner of a home here.
     pub(crate) fn may_write_below(self, dir: &OwnedFd, path: &Path) -> Result<(), String> {
-        if self.given().is_none() {
+        if !self.holds() {
             return Ok(());
         }
-        let mode = fstat(dir)
-            .map_err(|e| format!("{} cannot be read: {e}", path.display()))?
-            .st_mode
-            & 0o7777;
-        if mode & 0o002 == 0 || mode & 0o1000 != 0 {
+        let stat = fstat(dir).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+        self.may_pass(&stat, path, false)
+    }
+
+    /// Refuses the directory `path` of `stat`, of a walk that [`Walker::holds`], where:
+    ///
+    /// - its mode lets every user write to it without the sticky bit. The sticky bit, as `/tmp`
+    ///   has it, and a group's write pass (SEC-root-refuses-world-writable-directories);
+    /// - a user owns it that is neither root, [`Walker::root`] or the owner of `/`, nor the user
+    ///   the walk trusts there: the service user it gives to, or the owner of its home where
+    ///   `below_home`, the directory being the home or one the walk opened below it
+    ///   (SEC-root-refuses-third-user-directories).
+    fn may_pass(self, stat: &FileStat, path: &Path, below_home: bool) -> Result<(), String> {
+        shut_to_every_user(stat, path)?;
+        let owner = stat.st_uid;
+        let trusted = match (self.given(), self.home) {
+            (Some(given), _) => Some((given.uid, "the service user")),
+            (None, Some(home)) => below_home.then_some((home.uid, "the owner of --home")),
+            (None, None) => return Ok(()),
+        };
+        if owner == self.root
+            || trusted.is_some_and(|(uid, _)| uid == owner)
+            || owner == owner_of_root()?
+        {
             return Ok(());
         }
-        Err(format!(
-            "{path} has the mode {mode:o}, which lets every user write to it without the sticky \
-             bit, so any local user could replace what a command run as root writes below it: \
-             run `chmod o-w {path}`, or `chmod +t {path}` where every user must write to it",
-            path = path.display()
-        ))
+        let path = path.display();
+        Err(match trusted {
+            Some((uid, who)) => format!(
+                "{path} is owned by the user {owner}, neither by root, which runs the command, \
+                 nor by {who} ({uid}), so that user could replace what a command run as root \
+                 reads or writes below it: name a path whose directories root or {who} owns, or, \
+                 where this directory serves the command alone, give it to {who}, as \
+                 `chown {uid} {path}`"
+            ),
+            None => format!(
+                "{path} is owned by the user {owner}, not by root, which runs the command, and \
+                 lies outside --home, where the import run as root trusts root alone, so that \
+                 user could replace what the import reads below it: name a --home whose \
+                 directories above it root owns, and keep what the import reads outside --home \
+                 in directories of root's"
+            ),
+        })
     }
 
     /// Refuses the missing directory `path`, which the second pass would make, where the walk
@@ -499,6 +591,200 @@ impl Walker {
             service.may(path, dir, Access::Write, then)
         }
     }
+}
+
+/// Refuses the directory `path` of `stat` where its mode lets every user write to it without
+/// the sticky bit (SEC-root-refuses-world-writable-directories).
+fn shut_to_every_user(stat: &FileStat, path: &Path) -> Result<(), String> {
+    let mode = stat.st_mode & 0o7777;
+    if mode & 0o002 == 0 || mode & 0o1000 != 0 {
+        return Ok(());
+    }
+    Err(format!(
+        "{path} has the mode {mode:o}, which lets every user write to it without the sticky bit, \
+         so any local user could replace what a command run as root writes below it: run \
+         `chmod o-w {path}`, or `chmod +t {path}` where every user must write to it",
+        path = path.display()
+    ))
+}
+
+/// The owner of `/`, root on a host, whose directories, such as `/tmp`, a walk passes. It is
+/// read from `/`, which only root may replace, so that no uid is compared with 0 here
+/// (SEC-root-refuses-third-user-directories §1, §3).
+fn owner_of_root() -> Result<u32, String> {
+    stat("/")
+        .map(|stat| stat.st_uid)
+        .map_err(|e| format!("cannot read /: {e}"))
+}
+
+/// The home `path` of a PHP node as [`Walker::reading_from`] takes it: opened from `/`, none of it
+/// through a link, its owner and its inode read from the descriptor. It checks no mode and no
+/// owner on the way: each read of the import walks from `/` again and checks every directory
+/// (SEC-root-refuses-third-user-directories §4).
+///
+/// # Errors
+/// Where `path` or a directory on the way is missing or cannot be opened, naming it.
+pub(crate) fn home_of(path: &Path) -> Result<Home, String> {
+    let dir = walk(&names(path)?)?.ok_or_else(|| format!("{} does not exist", path.display()))?;
+    let stat = fstat(&dir).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    Ok(Home {
+        uid: stat.st_uid,
+        dev: stat.st_dev,
+        ino: stat.st_ino,
+    })
+}
+
+/// Opens the directory of the file `path` that the operator named, from `/`, each directory by
+/// itself and none through a link, and returns it with the file's name. Where the walk `named`
+/// is a command's run as root, it refuses a directory on the way, the file's own included, as
+/// [`walk_reading`] does (SEC-root-walks-named-paths §2).
+fn named_parent(path: &Path, named: Walker) -> Result<(OwnedFd, OsString), String> {
+    find_parent(path, named)?.ok_or_else(|| {
+        format!(
+            "cannot write {}: its directory does not exist",
+            path.display()
+        )
+    })
+}
+
+/// The text of the file `path` that the operator named, read through the directory the walk
+/// `named` opened, of `at_most` bytes at most. It refuses a link on the way or in the file's
+/// place, an entry that is no regular file, a file with a second hard link, and, where the
+/// command runs as root, a directory as [`walk_reading`] does (SEC-root-walks-named-paths §2).
+pub(crate) fn read_named(path: &Path, named: Walker, at_most: u64) -> Result<String, String> {
+    let missing = || format!("cannot read {}: No such file or directory", path.display());
+    let (dir, name) = find_parent(path, named)?.ok_or_else(missing)?;
+    if kind_at(&dir, &name) == Ok(SFlag::S_IFLNK) {
+        return Err(format!(
+            "{} is a symbolic link; the command follows no link in place of the file it reads: \
+             name the file it leads to",
+            path.display()
+        ));
+    }
+    let file = open_file_at(&dir, &name, path)?.ok_or_else(missing)?;
+    let mut text = String::new();
+    #[allow(clippy::disallowed_methods, reason = "bounded to at_most + 1 by take")]
+    std::io::Read::read_to_string(&mut std::io::Read::take(&file, at_most + 1), &mut text)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if text.len() as u64 > at_most {
+        return Err(format!(
+            "{} holds more than {at_most} bytes",
+            path.display()
+        ));
+    }
+    Ok(text)
+}
+
+/// Refuses the file `path` that the operator named for a new file where it exists, a link
+/// among them, or where its directory is refused as [`named_parent`] refuses it. It writes
+/// nothing: the migration checks `--output` so before it writes anything
+/// (SEC-root-walks-named-paths §4).
+pub(crate) fn check_new_named(path: &Path, named: Walker) -> Result<(), String> {
+    let (dir, name) = named_parent(path, named)?;
+    match kind_at(&dir, &name) {
+        Err(Errno::ENOENT) => Ok(()),
+        Ok(_) => Err(format!("{} exists; it is never replaced", path.display())),
+        Err(e) => Err(format!("cannot write {}: {e}", path.display())),
+    }
+}
+
+/// Writes the new file `path` that the operator named, of `content` and mode `mode`, of the
+/// command's own user and the group `gid`, through the directory [`named_parent`] opened. It
+/// refuses an entry that exists, a link among them, and follows none; where it fails after it
+/// made the file, it removes it. It gives nothing to the service user: the file stays the
+/// command's own (SEC-root-walks-named-paths §3).
+pub(crate) fn write_new_named(
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+    gid: u32,
+    named: Walker,
+) -> Result<(), String> {
+    let (dir, name) = named_parent(path, named)?;
+    let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
+    // O_EXCL fails on any entry there, a link among them, without following it.
+    let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL;
+    let mut file = match openat(
+        &dir,
+        name.as_os_str(),
+        flags | OFlag::O_CLOEXEC,
+        Mode::from_bits_truncate(mode),
+    ) {
+        Ok(file) => File::from(file),
+        Err(Errno::EEXIST) => {
+            return Err(format!(
+                "{} exists, or a link stands in its place: the command writes no file that \
+                 exists and follows no link",
+                path.display()
+            ));
+        }
+        Err(e) => return Err(failed(&e)),
+    };
+    let written = std::os::unix::fs::fchown(&file, None, Some(gid))
+        .map_err(|e| format!("cannot give {} to the group {gid}: {e}", path.display()))
+        .and_then(|()| {
+            file.write_all(content)
+                .and_then(|()| file.sync_all())
+                .map_err(|e| failed(&e))
+        });
+    if written.is_err() {
+        let _ = unlinkat(&dir, name.as_os_str(), UnlinkatFlags::NoRemoveDir);
+    }
+    written
+}
+
+/// Replaces the file `path` that the operator named by `content`, through the directory
+/// [`named_parent`] opened: a new file beside it, of a name this run alone uses, with the old
+/// file's owner, group, and permission bits, synced, renamed over it, and the directory synced.
+/// An error of that last sync is reported although the file was replaced. It refuses
+/// a link in place of the file, and an entry that is no regular file. SELinux labels and ACLs of
+/// the old file are not carried over (SEC-root-walks-named-paths §5).
+pub(crate) fn replace_named(path: &Path, content: &[u8], named: Walker) -> Result<(), String> {
+    let (dir, name) = named_parent(path, named)?;
+    let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
+    let old =
+        fstatat(&dir, name.as_os_str(), AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|e| failed(&e))?;
+    match SFlag::from_bits_truncate(old.st_mode) & SFlag::S_IFMT {
+        SFlag::S_IFREG => {}
+        SFlag::S_IFLNK => {
+            return Err(format!(
+                "{} is a symbolic link; the command follows no link in place of the file it \
+                 replaces: name the file it leads to",
+                path.display()
+            ));
+        }
+        _ => return Err(failed(&"it is no regular file")),
+    }
+    // A name of this run alone, so that two commands at once never take each other's file.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let mut staged = OsString::from(".");
+    staged.push(&name);
+    staged.push(format!(".{}.{nanos:09}.new", std::process::id()));
+    let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW;
+    let mut file = File::from(
+        openat(
+            &dir,
+            staged.as_os_str(),
+            flags | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )
+        .map_err(|e| failed(&e))?,
+    );
+    let written = std::os::unix::fs::fchown(&file, Some(old.st_uid), Some(old.st_gid))
+        .and_then(|()| {
+            // The permission bits alone: a configuration carries no setuid, setgid, or sticky bit.
+            fchmod(&file, Mode::from_bits_truncate(old.st_mode & 0o777)).map_err(io::Error::from)
+        })
+        .and_then(|()| file.write_all(content))
+        .and_then(|()| file.sync_all())
+        .map_err(|e| failed(&e))
+        .and_then(|()| rename_at(&dir, &staged, &name).map_err(|e| failed(&e)));
+    if written.is_err() {
+        let _ = unlinkat(&dir, staged.as_os_str(), UnlinkatFlags::NoRemoveDir);
+    }
+    written
 }
 
 /// What the service user does with the files in a directory the walk gives files in, which the
@@ -1189,6 +1475,7 @@ mod tests {
             root: own(),
             service: Some(service),
             gives: false,
+            home: None,
         };
         let why = check(&[&key], ungiven(other), Kept::Migrated).unwrap_err();
         assert_eq!(
@@ -1490,11 +1777,155 @@ mod tests {
             root: own(),
             service: Some(mine),
             gives: false,
+            home: None,
         };
         write(&open.join("hub/hub-node.key"), ungiven).unwrap();
         write(&open.join("hub-node.key"), Walker::giving(own(), None)).unwrap();
         let parent = walk(&names(&dir).unwrap()).unwrap().unwrap();
         open_directory_at(&parent, &open, ungiven, true, "then").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The walk of a command run as root where uids other than the test's own stand for root
+    /// and for the service user, so that the test's user is a third user.
+    fn of_others() -> Walker {
+        Walker::giving(
+            own() + 1,
+            Some(ServiceUser {
+                uid: own() + 2,
+                gid: own_group(),
+            }),
+        )
+    }
+
+    /// The first directory from `/` to `path` that the test's user owns: the first one a walk of
+    /// [`of_others`] refuses. The directories above it are those of the owner of `/`.
+    fn first_own(path: &Path) -> PathBuf {
+        let mut ancestors: Vec<&Path> = path.ancestors().collect();
+        ancestors.reverse();
+        ancestors
+            .into_iter()
+            .find(|dir| std::fs::metadata(dir).unwrap().uid() == own())
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The refusal of the directory `path` of the test's user by a walk of [`of_others`]
+    /// (SEC-root-refuses-third-user-directories §5).
+    fn third_user(path: &Path) -> String {
+        third_user_of(path, own() + 2)
+    }
+
+    /// The refusal of the directory `path` of the test's user by a walk of a command run as root
+    /// that gives to the service user `service` (SEC-root-refuses-third-user-directories §5).
+    pub(crate) fn third_user_of(path: &Path, service: u32) -> String {
+        format!(
+            "{path} is owned by the user {uid}, neither by root, which runs the command, nor by \
+             the service user ({service}), so that user could replace what a command run as \
+             root reads or writes below it: name a path whose directories root or the service \
+             user owns, or, where this directory serves the command alone, give it to the \
+             service user, as `chown {service} {path}`",
+            path = path.display(),
+            uid = own(),
+        )
+    }
+
+    // SEC-root-refuses-third-user-directories §1, §2, §5, and the backlog entry
+    // root-walks-through-directories-of-a-third-user: a directory of a third user on the way, or
+    // in the file's place, is refused by the first pass and by the second, which makes nothing
+    // below it. The test's user is that third user; `/tmp` and the directories above the first
+    // one of the test's user are those of the owner of `/`, which pass.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn a_directory_of_a_third_user_is_refused_on_the_way_and_in_place() {
+        let dir = scratch("third-user");
+        let mine = first_own(&dir);
+        assert_ne!(mine, Path::new("/"), "the test's user owns /");
+        // On the way, and in the file's place: the directory of the second key is the first one
+        // of the test's user.
+        for key in [
+            dir.join("hub/hub-node.key"),
+            mine.join("imedge-third-user.key"),
+        ] {
+            let why = check(&[&key], of_others(), Kept::Renewed).unwrap_err();
+            assert_eq!(why, third_user(&mine), "{}", key.display());
+            let why = open_given(&key, of_others(), Kept::Renewed).err().unwrap();
+            assert_eq!(why, third_user(&mine), "{}", key.display());
+        }
+        assert!(!dir.join("hub").exists(), "nothing was made");
+        assert!(
+            !mine.join("imedge-third-user.key").exists(),
+            "nothing was written"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-refuses-third-user-directories §2: below a walk, a directory of rrdcached that a
+    // third user owns is refused with and without making, and so is the base of a dump reader's
+    // private directory; nothing is made.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn the_directories_below_a_walk_are_refused_where_a_third_user_owns_them() {
+        let dir = scratch("third-user-below");
+        let parent = walk(&names(&dir).unwrap()).unwrap().unwrap();
+        let rrd = dir.join("rrd");
+        std::fs::create_dir(&rrd).unwrap();
+        for make in [false, true] {
+            let why = open_directory_at(&parent, &rrd, of_others(), make, "then")
+                .err()
+                .unwrap();
+            assert_eq!(why, third_user(&rrd), "make: {make}");
+        }
+        let mut names = ["private"].into_iter().map(|n| Ok(n.to_owned()));
+        let why =
+            make_private(&rrd, &mut names, OsStr::new("dump.rdb"), 0o700, of_others()).unwrap_err();
+        assert_eq!(why, third_user(&first_own(&rrd)));
+        assert!(!rrd.join("private").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-refuses-third-user-directories §2, §6: where the command runs as root, a read of
+    // a file and a listing refuse a directory of a third user, as the migration and the import
+    // read the PHP node's files. A directory of the walk's root or of its service user passes,
+    // and so does any directory for a command run as another user.
+    // Verifies: SEC-root-refuses-third-user-directories
+    #[test]
+    fn a_read_for_a_command_run_as_root_refuses_a_directory_of_a_third_user() {
+        let dir = scratch("third-user-read");
+        std::fs::create_dir_all(dir.join("trust")).unwrap();
+        std::fs::write(dir.join("trust/ca.pem"), "a CA").unwrap();
+        let mine = first_own(&dir);
+        let why = read_file(&dir.join("trust/ca.pem"), of_others()).unwrap_err();
+        assert_eq!(why.to_string(), third_user(&mine));
+        let why = list(&dir.join("trust"), of_others()).unwrap_err();
+        assert_eq!(why.to_string(), third_user(&mine));
+        let roots = Walker::giving(
+            own(),
+            Some(ServiceUser {
+                uid: own() + 2,
+                gid: own_group(),
+            }),
+        );
+        let service_users = Walker::giving(
+            own() + 1,
+            Some(ServiceUser {
+                uid: own(),
+                gid: own_group(),
+            }),
+        );
+        let ungiven = Walker {
+            gives: false,
+            ..of_others()
+        };
+        for walker in [roots, service_users, ungiven, reading()] {
+            assert!(
+                read_file(&dir.join("trust/ca.pem"), walker)
+                    .unwrap()
+                    .is_some(),
+                "{walker:?}"
+            );
+            assert_eq!(list(&dir.join("trust"), walker).unwrap().unwrap().len(), 1);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1594,9 +2025,35 @@ mod tests {
                 own()
             )
         );
-        let at = open_given(&dir.join("inventory"), walker, Kept::Renewed);
-        let why = at.unwrap().read_key(&|_| Ok(())).unwrap_err();
-        assert!(why.contains("neither by root"), "{why}");
+        // The directory of the key is the third user's, too, so the walk refuses the first
+        // directory of the test's user before the key is read
+        // (SEC-root-refuses-third-user-directories).
+        let why = open_given(&dir.join("inventory"), walker, Kept::Renewed)
+            .err()
+            .unwrap();
+        assert_eq!(why, third_user_of(&first_own(&dir), own() + 1));
+        // A key of the third user in a directory of the owner of `/` with the sticky bit, the
+        // system's temporary directory: the directory passes, and the read refuses the key by
+        // its owner.
+        let shared = std::env::temp_dir();
+        assert_eq!(
+            std::fs::metadata(&shared).unwrap().uid(),
+            std::fs::metadata("/").unwrap().uid(),
+            "the temporary directory is of the owner of /"
+        );
+        let key = shared.join(format!("imedge-third-user-{}.key", std::process::id()));
+        std::fs::write(&key, "a third user's key").unwrap();
+        let read = open_given(&key, walker, Kept::Renewed).and_then(|at| at.read_key(&|_| Ok(())));
+        std::fs::remove_file(&key).unwrap();
+        assert_eq!(
+            read.unwrap_err(),
+            format!(
+                "{} is owned by the user {}, neither by root, which runs the command, nor by \
+                 the service user",
+                key.display(),
+                own()
+            )
+        );
 
         // Root's uid stands for the test's own where the owner does not decide.
         let walker = giving(own_group());
@@ -1820,6 +2277,256 @@ mod tests {
         }
         assert!(!dir.join("pki/ca.pem.new").exists());
         assert_eq!(std::fs::read(dir.join("shadow")).unwrap(), b"secret");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §1, §2, §3, and the backlog entry
+    // root-writes-by-path-outside-the-walk: the configuration that `--output` names is written
+    // new through the walk. It refuses a file that exists, a link in its place, and a link on the
+    // way, and writes nothing where the link leads. Run as root, it refuses a directory every
+    // user may write to without the sticky bit, and one of a third user. Run as another user, it
+    // passes the former.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_file_named_by_path_is_written_new_through_the_walk() {
+        let dir = scratch("named-new");
+        let as_root = giving(own_group());
+        let file = dir.join("node.toml");
+        // Review round 1 of item A, finding 1: the file gets the group named, here one of the
+        // test's user besides its own.
+        let group = other_group().unwrap_or_else(own_group);
+        write_new_named(&file, b"written", 0o640, group, as_root).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"written");
+        assert_eq!(gid(&file), group);
+        assert_eq!(mode(&file) & !0o640, 0, "no more than 0640");
+        let exists = |path: &Path| {
+            format!(
+                "{} exists, or a link stands in its place: the command writes no file that \
+                 exists and follows no link",
+                path.display()
+            )
+        };
+        let why = write_new_named(&file, b"again", 0o640, own_group(), as_root).unwrap_err();
+        assert_eq!(why, exists(&file));
+        assert_eq!(std::fs::read(&file).unwrap(), b"written", "kept as it was");
+
+        let link = dir.join("link.toml");
+        symlink(dir.join("led-to.toml"), &link).unwrap();
+        let why = write_new_named(&link, b"x", 0o640, own_group(), reading()).unwrap_err();
+        assert_eq!(why, exists(&link));
+        assert!(
+            !dir.join("led-to.toml").exists(),
+            "nothing where the link leads"
+        );
+
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        symlink(&elsewhere, dir.join("etc")).unwrap();
+        let why = write_new_named(
+            &dir.join("etc/node.toml"),
+            b"x",
+            0o640,
+            own_group(),
+            reading(),
+        )
+        .unwrap_err();
+        assert!(why.contains(" is a symbolic link"), "{why}");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+        // Review round 1 of item A, finding 2: a file the call made and failed to give its group,
+        // here root's, which the test's user may not give, is removed.
+        assert!(
+            !nix::unistd::getgroups()
+                .unwrap()
+                .contains(&nix::unistd::Gid::from_raw(0)),
+            "the test's user is no member of root's group"
+        );
+        let ungiven = dir.join("ungiven.toml");
+        let why = write_new_named(&ungiven, b"x", 0o640, 0, reading()).unwrap_err();
+        assert!(
+            why.starts_with(&format!(
+                "cannot give {} to the group 0: ",
+                ungiven.display()
+            )),
+            "{why}"
+        );
+        assert!(!ungiven.exists(), "the file made is removed");
+
+        let why = write_new_named(
+            &dir.join("gone/node.toml"),
+            b"x",
+            0o640,
+            own_group(),
+            as_root,
+        )
+        .unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "cannot write {}: its directory does not exist",
+                dir.join("gone/node.toml").display()
+            )
+        );
+
+        let open = dir.join("open");
+        std::fs::create_dir(&open).unwrap();
+        set_mode(&open, 0o777);
+        let why = write_new_named(&open.join("node.toml"), b"x", 0o640, own_group(), as_root)
+            .unwrap_err();
+        assert_eq!(why, every_user(&open, 0o777));
+        assert!(!open.join("node.toml").exists());
+        write_new_named(&open.join("node.toml"), b"x", 0o640, own_group(), reading()).unwrap();
+
+        let why = write_new_named(
+            &dir.join("third.toml"),
+            b"x",
+            0o640,
+            own_group(),
+            of_others(),
+        )
+        .unwrap_err();
+        assert_eq!(why, third_user(&first_own(&dir)));
+        assert!(!dir.join("third.toml").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §1, §2, §4: before the migration writes anything, the check of
+    // `--output` refuses a file that exists, a link in its place or on the way, and, run as root,
+    // a directory of a third user; it passes a new file and writes nothing.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_new_file_named_by_path_is_checked_before_anything_is_written() {
+        let dir = scratch("named-check");
+        let file = dir.join("node.toml");
+        check_new_named(&file, giving(own_group())).unwrap();
+        assert!(!file.exists(), "nothing was written");
+        std::fs::write(&file, "kept").unwrap();
+        let why = check_new_named(&file, reading()).unwrap_err();
+        assert_eq!(
+            why,
+            format!("{} exists; it is never replaced", file.display())
+        );
+        let link = dir.join("link.toml");
+        symlink(dir.join("led-to.toml"), &link).unwrap();
+        let why = check_new_named(&link, reading()).unwrap_err();
+        assert_eq!(
+            why,
+            format!("{} exists; it is never replaced", link.display())
+        );
+        symlink(&dir, dir.join("etc")).unwrap();
+        let why = check_new_named(&dir.join("etc/new.toml"), reading()).unwrap_err();
+        assert!(why.contains(" is a symbolic link"), "{why}");
+        let why = check_new_named(&dir.join("new.toml"), of_others()).unwrap_err();
+        assert_eq!(why, third_user(&first_own(&dir)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §1, §2, §3, §5, and the backlog entry
+    // root-writes-by-path-outside-the-walk: the configuration that `hub follow` and `hub accept`
+    // change is replaced through the directory the walk opened: a new file beside it with the old
+    // one's owner, group, and mode, renamed over it, which leaves no staged file. A link in the
+    // file's place, which the command followed before, is refused, naming it, and so is a link on
+    // the way. Run as root, a directory every user may write to without the sticky bit, and one
+    // of a third user, are refused; the file stays as it was.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_file_named_by_path_is_replaced_through_the_walk() {
+        let dir = scratch("named-replace");
+        let as_root = giving(own_group());
+        let file = dir.join("node.toml");
+        std::fs::write(&file, "old").unwrap();
+        set_mode(&file, 0o640);
+        // Review round 1 of item A, finding 1: the old file's group, here one of the test's user
+        // besides its own, is kept. Its owner is the test's user, since a give of the owner
+        // needs root.
+        if let Some(group) = other_group() {
+            std::os::unix::fs::chown(&file, None, Some(group)).unwrap();
+        }
+        // Review round 2 of item A, S-2: a setgid bit of the old file, which the test's user may
+        // set on its own file of its own group, is not carried over.
+        set_mode(&file, 0o2640);
+        assert_eq!(mode(&file), 0o2640, "the setgid bit is set");
+        let before = std::fs::metadata(&file).unwrap();
+        replace_named(&file, b"new", as_root).unwrap();
+        let after = std::fs::metadata(&file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(after.permissions().mode() & 0o7777, 0o640);
+        assert_eq!((after.uid(), after.gid()), (before.uid(), before.gid()));
+        assert_ne!(
+            after.ino(),
+            before.ino(),
+            "a new file took the old one's place"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no staged file"
+        );
+
+        let link = dir.join("link.toml");
+        symlink(&file, &link).unwrap();
+        for walker in [as_root, reading()] {
+            let why = replace_named(&link, b"through", walker).unwrap_err();
+            assert_eq!(
+                why,
+                format!(
+                    "{} is a symbolic link; the command follows no link in place of the file it \
+                     replaces: name the file it leads to",
+                    link.display()
+                )
+            );
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), b"new", "kept as it was");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+
+        symlink(&dir, dir.join("etc")).unwrap();
+        let why = replace_named(&dir.join("etc/node.toml"), b"through", reading()).unwrap_err();
+        assert!(why.contains(" is a symbolic link"), "{why}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"new", "kept as it was");
+
+        let why = replace_named(&dir.join("gone.toml"), b"x", reading()).unwrap_err();
+        assert!(why.starts_with("cannot write "), "{why}");
+        assert!(!dir.join("gone.toml").exists());
+
+        let open = dir.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::write(open.join("node.toml"), "old").unwrap();
+        set_mode(&open, 0o777);
+        let why = replace_named(&open.join("node.toml"), b"x", as_root).unwrap_err();
+        assert_eq!(why, every_user(&open, 0o777));
+        assert_eq!(std::fs::read(open.join("node.toml")).unwrap(), b"old");
+        replace_named(&open.join("node.toml"), b"x", reading()).unwrap();
+
+        let why = replace_named(&file, b"third", of_others()).unwrap_err();
+        assert_eq!(why, third_user(&first_own(&dir)));
+        assert_eq!(std::fs::read(&file).unwrap(), b"new", "kept as it was");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // SEC-root-walks-named-paths §5, and review round 2 of item A, S-1: the read of the
+    // configuration takes `at_most` bytes at most. A longer file is refused, naming it, rather
+    // than read in part; a file of `at_most` bytes is read whole. A link in the file's place is
+    // refused, naming it and the file to name instead.
+    // Verifies: SEC-root-walks-named-paths
+    #[test]
+    fn a_file_named_by_path_is_read_through_the_walk_up_to_its_bound() {
+        let dir = scratch("named-read");
+        let file = dir.join("node.toml");
+        std::fs::write(&file, "12345").unwrap();
+        let why = read_named(&file, reading(), 4).unwrap_err();
+        assert_eq!(why, format!("{} holds more than 4 bytes", file.display()));
+        assert_eq!(read_named(&file, reading(), 5).unwrap(), "12345");
+        let link = dir.join("link.toml");
+        symlink(&file, &link).unwrap();
+        let why = read_named(&link, reading(), 5).unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "{} is a symbolic link; the command follows no link in place of the file it \
+                 reads: name the file it leads to",
+                link.display()
+            )
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

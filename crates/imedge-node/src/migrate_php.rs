@@ -171,6 +171,7 @@ impl Owners {
             root: self.root,
             service: Some(self.service),
             gives: self.given.is_some(),
+            home: None,
         }
     }
 }
@@ -189,7 +190,8 @@ pub fn configuration(
     options: &MigrateOptions,
     owners: Owners,
 ) -> Result<Config, String> {
-    let mut config = import_php::import(home, &options.import, owners.root, owners.given)
+    let as_root = owners.given.map(import_php::AsRoot::Service);
+    let mut config = import_php::import(home, &options.import, owners.root, as_root)
         .map_err(|e| e.to_string())?;
     if let Some(address) = options
         .peers
@@ -888,6 +890,7 @@ mod tests {
             root: owner.uid,
             service: Some(service),
             gives: false,
+            home: None,
         };
         let why = ready_store(&store, other, ungiven(other), false).unwrap_err();
         assert!(

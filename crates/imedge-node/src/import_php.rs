@@ -34,7 +34,6 @@ use uuid::Uuid;
 
 use crate::config::{Config, Feature, HUB_ONLY_FEATURES};
 use crate::no_follow::{self, Walker};
-use crate::service_user::ServiceUser;
 
 /// The home directory of the PHP node's user, as its package creates it.
 pub const DEFAULT_HOME: &str = "/var/lib/imedge";
@@ -94,12 +93,28 @@ pub struct ImportOptions {
 /// socket `/run/imedge/node.sock` itself (API-mysql-hub-serves-local-socket §6).
 pub const EDGE_BESIDE_HUB_SOCKET: &str = "/run/imedge-edge/node.sock";
 
+pub use crate::no_follow::Home;
+
+pub use crate::service_user::AsRoot;
+
+/// The PHP node's home `home` as `import-php` run as root trusts it: its owner, which already
+/// controls every file below it, from the home down, and every directory above it root's
+/// (SEC-root-refuses-third-user-directories §4). The home is opened from `/`, none of it through
+/// a link; each read walks from `/` again and checks every directory.
+///
+/// # Errors
+/// Naming the home or a directory on the way that is missing or cannot be opened.
+pub fn home_of(home: &Path) -> Result<Home, String> {
+    no_follow::home_of(home)
+}
+
 /// Reads the configuration of the PHP node under `home` into a configuration of this node, an
 /// edge node. It refuses another role, and a PHP node with the duties of a hub. `root` is the
 /// command's effective uid, and `as_root` is some where the command runs as root
 /// (`crate::service_user::given_as`): the import then refuses a directory on the way to a file it
 /// reads that every user may write to without the sticky bit
-/// (SEC-root-refuses-world-writable-directories). It gives nothing.
+/// (SEC-root-refuses-world-writable-directories), or that a user owns whom `as_root` does not
+/// trust there (SEC-root-refuses-third-user-directories). It gives nothing.
 ///
 /// # Errors
 /// Where a file cannot be read or is refused, or holds what the import has no place for.
@@ -107,9 +122,9 @@ pub fn import(
     home: &Path,
     options: &ImportOptions,
     root: u32,
-    as_root: Option<ServiceUser>,
+    as_root: Option<AsRoot>,
 ) -> Result<Config, ImportError> {
-    let reading = Walker::giving(root, as_root);
+    let reading = Walker::of(root, as_root);
     if let Some(role) = options.role.filter(|r| *r != NodeRole::Edge) {
         return Err(ImportError::HubDuties {
             cause: format!("--role {role}"),
@@ -142,7 +157,7 @@ pub fn import(
     config.node.listeners = listeners;
     if options.beside_hub {
         config.node.socket = PathBuf::from(EDGE_BESIDE_HUB_SOCKET);
-    } else if let Some(socket) = read_socket(&options.env_files)? {
+    } else if let Some(socket) = read_socket(&options.env_files, reading)? {
         config.node.socket = socket;
     }
     config.metric_stores = read_metric_stores(home, &features, reading)?;
@@ -307,18 +322,15 @@ fn read_metric_stores(
     Ok(stores)
 }
 
-fn read_socket(env_files: &[PathBuf]) -> Result<Option<PathBuf>, ImportError> {
+/// The local socket that `IMEDGE_SOCKET` of the environment files `env_files` names, the last
+/// one that names it winning. A file that is missing is skipped. Each is read by the walk
+/// `reading` of the import, which follows no link and, run as root, refuses a directory on the way
+/// as the reads of the PHP node's files do (SEC-root-walks-named-paths §2).
+fn read_socket(env_files: &[PathBuf], reading: Walker) -> Result<Option<PathBuf>, ImportError> {
     let mut socket = None;
     for path in env_files {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(source) => {
-                return Err(ImportError::Read {
-                    path: path.clone(),
-                    source,
-                });
-            }
+        let Some(text) = read_text(path, reading)? else {
+            continue;
         };
         for line in text.lines() {
             let line = line.trim();
@@ -351,20 +363,17 @@ fn list_dir(dir: &Path, reading: Walker) -> Result<Vec<(String, SFlag)>, ImportE
     Ok(names)
 }
 
-/// The JSON object of the file `path`, read without following a link.
-fn read_object(path: &Path, reading: Walker) -> Result<Map<String, Value>, ImportError> {
+/// The text of the file `path`, read without following a link, of [`CONFIG_AT_MOST`] bytes at
+/// most; `None` where it or a directory on the way does not exist. Where the walk `reading` is a
+/// command's run as root, it refuses a directory on the way as `no_follow::read_file` does.
+fn read_text(path: &Path, reading: Walker) -> Result<Option<String>, ImportError> {
     let failed = |source| ImportError::Read {
         path: path.to_owned(),
         source,
     };
-    let mut file = no_follow::read_file(path, reading)
-        .map_err(failed)?
-        .ok_or_else(|| {
-            failed(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "No such file or directory",
-            ))
-        })?;
+    let Some(mut file) = no_follow::read_file(path, reading).map_err(failed)? else {
+        return Ok(None);
+    };
     let mut text = String::new();
     #[allow(
         clippy::disallowed_methods,
@@ -379,6 +388,15 @@ fn read_object(path: &Path, reading: Walker) -> Result<Map<String, Value>, Impor
             format!("the file holds more than {CONFIG_AT_MOST} bytes"),
         ));
     }
+    Ok(Some(text))
+}
+
+/// The JSON object of the file `path`, read without following a link.
+fn read_object(path: &Path, reading: Walker) -> Result<Map<String, Value>, ImportError> {
+    let text = read_text(path, reading)?.ok_or_else(|| ImportError::Read {
+        path: path.to_owned(),
+        source: std::io::Error::new(std::io::ErrorKind::NotFound, "No such file or directory"),
+    })?;
     match serde_json::from_str(&text) {
         Ok(Value::Object(object)) => Ok(object),
         Ok(_) => Err(invalid(path, "the file holds no JSON object".into())),

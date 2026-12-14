@@ -40,8 +40,9 @@
 //!   their sources and schema name no table, method, routing message, or peer type of the PHP
 //!   hub, and no position in the form of a Redis stream ID (API-hub-link-drops-deleted-nodes §11).
 //! - No code of the `src/` of the edge's program but `main.rs` reads the effective uid, and none
-//!   but the walk's module `no_follow.rs` gives a file to another user or changes its mode, but
-//!   three calls named that keep a file's own owner or mode (SEC-root-gives-what-it-made §2, §3).
+//!   but the walk's module `no_follow.rs` gives a file to another user or changes its mode, not
+//!   even to keep a file's own owner or mode (SEC-root-gives-what-it-made §2, §3,
+//!   SEC-root-walks-named-paths §6).
 //!   The search reads the code outside the tests as the search for a process does, and finds the
 //!   calls by their names as whole words; a call reached by another name escapes it.
 //!
@@ -1604,15 +1605,6 @@ const GIVES: [&str; 7] = [
 /// §3).
 const WALK_MODULE: &str = "src/no_follow.rs";
 
-/// The calls of [`GIVES`] outside the walk's module that keep a file's own owner or mode, each by
-/// its file, its function, and its call: `write_output` of `main.rs` keeps the configuration
-/// root's and gives its group, and `replace` of `hub_command.rs` keeps a file's own owner and mode.
-const KEEPS: [(&str, &str, &str); 3] = [
-    ("src/main.rs", "write_output", "fchown"),
-    ("src/hub_command.rs", "replace", "fchown"),
-    ("src/hub_command.rs", "replace", "set_permissions"),
-];
-
 /// Where the word `word` stands whole in `code`.
 fn words_at(code: &str, word: &str) -> Vec<usize> {
     let ident = |c: char| c.is_alphanumeric() || c == '_';
@@ -1625,31 +1617,10 @@ fn words_at(code: &str, word: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The span of the body of the function `name` in `code`, from its `fn` to its closing brace.
-fn function_span(code: &str, name: &str) -> Option<(usize, usize)> {
-    let start = words_at(code, "fn")
-        .into_iter()
-        .find(|&at| code[at + 2..].trim_start().starts_with(name))?;
-    let open = start + code[start..].find('{')?;
-    let mut depth = 0usize;
-    for (offset, c) in code[open..].char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((start, open + offset));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Each call of the edge's program against SEC-root-gives-what-it-made in `files`, path and text
 /// of its `src/`: a read of the effective uid outside `main.rs` (§2), and a give or a change of
-/// mode of [`GIVES`] outside the walk's module (§3), but the calls [`KEEPS`] names.
+/// mode of [`GIVES`] outside the walk's module (§3), the writes by path of
+/// SEC-root-walks-named-paths among them.
 fn give_violations(files: &[(String, String)]) -> Vec<String> {
     let mut found = Vec::new();
     for (path, code) in production_files(files) {
@@ -1667,18 +1638,7 @@ fn give_violations(files: &[(String, String)]) -> Vec<String> {
             continue;
         }
         for call in GIVES {
-            let kept: Vec<(usize, usize)> = KEEPS
-                .iter()
-                .filter(|(file, _, kept)| is(file) && *kept == call)
-                .filter_map(|(_, function, _)| function_span(&code, function))
-                .collect();
-            let mut calls = words_at(&code, call);
-            for (start, end) in kept {
-                if let Some(at) = calls.iter().position(|&at| at > start && at < end) {
-                    calls.remove(at);
-                }
-            }
-            if !calls.is_empty() {
+            if !words_at(&code, call).is_empty() {
                 found.push(format!(
                     "{path} calls {call} outside the walk's module, which holds every give and \
                      change of mode (SEC-root-gives-what-it-made §3)"
@@ -1700,8 +1660,9 @@ fn edge_sources() -> Vec<(String, String)> {
 
 // SEC-root-gives-what-it-made §2, §3: no code of the edge's program but main.rs reads the
 // effective uid, and none but the walk's module gives a file to another user or changes its
-// mode, but the three calls that keep a file's own owner or mode.
-// Verifies: SEC-root-gives-what-it-made
+// mode. SEC-root-walks-named-paths §6: the writes by path of `--output`, `hub follow`, and `hub
+// accept` keep their owner and mode in the walk's module too, so no call outside it passes.
+// Verifies: SEC-root-gives-what-it-made, SEC-root-walks-named-paths
 #[test]
 fn only_main_reads_the_effective_uid_and_only_the_walk_gives() {
     let files = edge_sources();
@@ -1716,10 +1677,10 @@ fn only_main_reads_the_effective_uid_and_only_the_walk_gives() {
 
 // SEC-root-gives-what-it-made §2, §3: a read of the effective uid outside main.rs, and a give or
 // a change of mode outside the walk's module, are found and the file named; a call in the tests,
-// a comment, a string, the walk's module, and the three calls kept by name are not; a second
-// such call in a function that keeps one is, as the fchown of main.rs's write_output beside the
-// kept one, and so is one in another function of a file that keeps one, as hub_command.rs's.
-// Verifies: SEC-root-gives-what-it-made
+// a comment, a string, and the walk's module are not. SEC-root-walks-named-paths §6: the calls
+// that main.rs's write_output and hub_command.rs's replace made before are found, since the
+// walk's module now holds them.
+// Verifies: SEC-root-gives-what-it-made, SEC-root-walks-named-paths
 #[test]
 fn a_read_of_the_effective_uid_or_a_give_outside_their_place_is_found() {
     let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
@@ -1773,6 +1734,8 @@ fn a_read_of_the_effective_uid_or_a_give_outside_their_place_is_found() {
              and change of mode (SEC-root-gives-what-it-made §3)",
             "src/enrollment.rs reads the effective uid, which main.rs alone reads \
              (SEC-root-gives-what-it-made §2)",
+            "src/hub_command.rs calls fchown outside the walk's module, which holds every give \
+             and change of mode (SEC-root-gives-what-it-made §3)",
             "src/hub_command.rs calls set_permissions outside the walk's module, which holds \
              every give and change of mode (SEC-root-gives-what-it-made §3)",
             "src/main.rs calls fchown outside the walk's module, which holds every give and \

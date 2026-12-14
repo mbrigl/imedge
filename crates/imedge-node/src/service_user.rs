@@ -20,17 +20,29 @@ pub struct ServiceUser {
     pub gid: u32,
 }
 
-/// The service user that `service` names, where the command runs as root, its effective uid
-/// `euid` being 0; none otherwise, where the command gives nothing and `service` is not asked.
-/// This is the one comparison of a uid with 0 of the edge's program
+/// Whom a command run as root trusts beside root in the directories it walks
+/// (SEC-root-refuses-third-user-directories §4, SEC-root-walks-named-paths §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsRoot {
+    /// A service user, in every directory: the user of `--owner` for `migrate-php`, its import
+    /// step and its `--output` included; the service user `imedge` for `init` and for `hub
+    /// follow` and `hub accept`.
+    Service(ServiceUser),
+    /// The owner of `--home`, from the home down, every other directory being root's:
+    /// `import-php`, its `--env-file` and its `--output` included, which has no service user and
+    /// gives nothing.
+    Home(crate::no_follow::Home),
+}
+
+/// The service user that `service` names, or whom else a command run as root trusts beside root,
+/// such as the owner of the home that `import-php` reads, where the command runs as root, its
+/// effective uid `euid` being 0; none otherwise, where the command gives nothing and `service` is
+/// not asked. This is the one comparison of a uid with 0 of the edge's program
 /// (SEC-root-gives-what-it-made §2).
 ///
 /// # Errors
 /// As `service` fails, which runs only as root.
-pub fn given_as<E>(
-    euid: u32,
-    service: impl FnOnce() -> Result<ServiceUser, E>,
-) -> Result<Option<ServiceUser>, E> {
+pub fn given_as<T, E>(euid: u32, service: impl FnOnce() -> Result<T, E>) -> Result<Option<T>, E> {
     if euid == 0 {
         service().map(Some)
     } else {
