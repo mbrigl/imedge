@@ -19,6 +19,10 @@ set -uo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 
+# The cases decide the base of the roles extension themselves: one the environment sets, as the
+# build job of release.yml does, must not reach them.
+unset IMEDGE_ROLES_OID_BASE
+
 # The tree the copy of the script reads, with the versions 1.2.3 of the node and 4.5.6 of the hub.
 tree="$work/tree"
 mkdir -p "$tree/crates/imedge-node" "$tree/crates/imedge-hub" "$tree/crates/imedge-link/src"
@@ -116,9 +120,16 @@ hub_archives() {
 
 # shellcheck disable=SC2317,SC2329 # run by check
 same_bytes_twice() {
-  local out="$work/again"
+  local out="$work/again" times
   release "$out" hub-v4.5.6 aarch64-unknown-linux-musl "$out" || { cat "$out.log" >&2; return 1; }
-  cmp -s "$out/imedge-hub-4.5.6-aarch64.tar.gz" "$work/hub/imedge-hub-4.5.6-aarch64.tar.gz"
+  cmp -s "$out/imedge-hub-4.5.6-aarch64.tar.gz" "$work/hub/imedge-hub-4.5.6-aarch64.tar.gz" \
+    || return 1
+  # Every entry carries the time of SOURCE_DATE_EPOCH, never the time of the run.
+  out="$work/epoch"
+  SOURCE_DATE_EPOCH=1000000000 release "$out" node-v1.2.3 x86_64-unknown-linux-musl "$out" \
+    || { cat "$out.log" >&2; return 1; }
+  times="$(TZ=UTC tar --full-time -tvzf "$out/imedge-node-1.2.3-x86_64.tar.gz" | awk '{print $4, $5}' | sort -u)"
+  [[ "$times" == "2001-09-09 01:46:40" ]] || { echo "entry times: $times" >&2; return 1; }
 }
 
 # refused <code> <needle> <args>... — the script exits with the code, names the needle, and
@@ -140,7 +151,7 @@ check "VERSION names the product, the version, the target, the commit, and the h
 check "without IMEDGE_ROLES_OID_BASE: a warning, and VERSION names the test base" test_base_warned
 check "with IMEDGE_ROLES_OID_BASE: VERSION names that base, no warning" own_base_recorded
 check "a hub tag: the hub without and with the feature mysql, apart, and no edge program" hub_archives
-check "the same commit packs the same bytes twice" same_bytes_twice
+check "the same commit packs the same bytes twice, each entry at SOURCE_DATE_EPOCH" same_bytes_twice
 check "a tag whose version differs from the crate's is refused" \
   refused 1 "imedge-node has the version '1.2.3'" node-v1.2.4 x86_64-unknown-linux-musl "$work/refused"
 check "a tag of neither program is refused" \

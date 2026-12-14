@@ -104,7 +104,10 @@ if [[ -z "$binaries" ]]; then
   # (OPS-devcontainer-carries-arm64-musl-headers §8).
   export PROTOC=/nonexistent/protoc-is-not-used
   export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-clang}"
-  clang_include="$(clang -print-resource-dir 2> /dev/null)/include"
+  if [[ "$target" == aarch64-* ]]; then
+    command -v clang > /dev/null || fail "no clang, which builds the C code for aarch64"
+  fi
+  clang_include="$(clang -print-resource-dir 2> /dev/null || true)/include"
   export CFLAGS_aarch64_unknown_linux_musl="${CFLAGS_aarch64_unknown_linux_musl:-"-nostdinc -isystem $clang_include -isystem ${AARCH64_MUSL_INCLUDE:-/usr/include/aarch64-linux-musl}"}"
   if [[ "$product" == node ]]; then
     build "$target_dir" -p imedge-node --bin imedge
@@ -136,7 +139,7 @@ pack() {
   local name="$1"; shift
   local base="$name-$version-$arch" program file
   local dir="$stage/$base"
-  install -d -m 0755 "$dir/bin" "$dir/packaging"
+  install -d -m 0755 "$dir" "$dir/bin" "$dir/packaging"
   for program in "$@"; do
     [[ -f "$program" ]] || fail "no program $program; the build made none"
     install -m 0755 "$program" "$dir/bin/$(basename "$program")"
