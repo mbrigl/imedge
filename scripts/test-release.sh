@@ -8,7 +8,7 @@
 # decides; that install.sh installs from an archive's directory bin, scripts/test-check-install.sh.
 #
 # Verifies: OPS-node-and-hub-released-apart
-# Inputs: packaging/ Cargo.toml Cargo.lock crates/imedge-node/Cargo.toml crates/imedge-hub/Cargo.toml crates/imedge-link/src/lib.rs LICENSE THIRD-PARTY-NOTICES.md
+# Inputs: packaging/ rust-toolchain.toml Cargo.toml Cargo.lock crates/imedge-node/Cargo.toml crates/imedge-hub/Cargo.toml crates/imedge-link/src/lib.rs LICENSE THIRD-PARTY-NOTICES.md
 #
 # Usage:
 #     scripts/test-release.sh
@@ -155,6 +155,23 @@ notices_per_archive() {
       imedge-hub-mysql-4.5.6-aarch64 "notices of aarch64-unknown-linux-musl imedge-hub+mysql"
 }
 
+# The version of musl whose COPYRIGHT packaging/licenses/musl-COPYRIGHT is. A toolchain that links
+# another version fails the case below, until that file is taken from the new version's tag and this
+# line names it.
+musl_copyright_version=1.2.5
+
+# shellcheck disable=SC2317,SC2329 # run by check
+musl_of_the_toolchain() {
+  local sysroot target got
+  sysroot="$(rustc --print sysroot)" || return 1
+  for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+    got="$(ar p "$sysroot/lib/rustlib/$target/lib/self-contained/libc.a" version.lo \
+      | strings | grep -xE '[0-9]+\.[0-9]+\.[0-9]+')" || { echo "no musl version in $target" >&2; return 1; }
+    [[ "$got" == "$musl_copyright_version" ]] \
+      || { echo "$target links musl $got, musl-COPYRIGHT is of $musl_copyright_version" >&2; return 1; }
+  done
+}
+
 # The real packaging/notices.py on this repository: the crates of the edge's programs, each with
 # its licence text, and none of the workspace.
 # shellcheck disable=SC2317,SC2329 # run by check
@@ -235,6 +252,8 @@ check "each archive's notices cover the crates of its programs, the hub's with m
 check "the real notices name each linked crate with its licence text, a LICENSES/ directory too" \
   real_notices
 check "a linked crate without a licence file is refused, by name" no_licence_refused
+check "the musl the toolchain links is the version of packaging/licenses/musl-COPYRIGHT" \
+  musl_of_the_toolchain
 check "the same commit packs the same bytes twice, each entry at SOURCE_DATE_EPOCH" same_bytes_twice
 check "a tag whose version differs from the crate's is refused" \
   refused 1 "imedge-node has the version '1.2.3'" node-v1.2.4 x86_64-unknown-linux-musl "$work/refused"
