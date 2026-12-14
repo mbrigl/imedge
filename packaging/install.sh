@@ -69,9 +69,10 @@
 #      (API-mysql-hub-serves-local-socket §1): the service user imedge-hub with a group of its
 #      name and the home /var/lib/imedge-hub, mode 0700, where neither exists yet; the directory
 #      /etc/imedge-hub, mode 0750, of root and the group imedge-hub, since its configuration
-#      holds credentials the edge's user must not read; the program /usr/bin/imedge-hub, the
-#      build with the feature mysql, whose command compare the comparison of the shadow operation
-#      runs and whose command switch the switch from the PHP hub; the rollback of that switch
+#      holds credentials the edge's user must not read; the program /usr/bin/imedge-hub of
+#      --release, from the archive imedge-hub (SQLite mode alone) or imedge-hub-mysql (both
+#      modes), the latter's command compare the comparison of the shadow operation runs and its
+#      command switch the switch from the PHP hub; the rollback of that switch
 #      /usr/sbin/imedge-hub-rollback; the units /usr/lib/systemd/system/imedge-hub.service,
 #      imedge-hub-compare.service, and imedge-hub-compare.timer, which runs the comparison once a
 #      day; and the tmpfiles entry /usr/lib/tmpfiles.d/imedge-hub.conf of /run/imedge-hub, the

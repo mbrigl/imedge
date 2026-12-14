@@ -205,15 +205,18 @@ It installs, and its header says each step:
   socket directory `/run/imedge`, `/usr/lib/tmpfiles.d/imedge.conf`, which it creates;
 - where `net.ipv4.ping_group_range` leaves the group `imedge` out, the file
   `/etc/sysctl.d/60-imedge-ping.conf`, which admits it, applied at once (see ICMP below);
-- on a hub host, with `--hub`, the hub: its service user `imedge-hub`, its group, and its home
-  `/var/lib/imedge-hub` with mode 0700; `/etc/imedge-hub`, mode 0750, of root and the group
-  `imedge-hub`; the program `/usr/bin/imedge-hub`, the build with the Cargo feature `mysql`
-  (`target/mysql/<arch>-unknown-linux-musl/release/imedge-hub` of `scripts/check-build.sh`, copied
-  beside the other release binaries); the service `imedge-hub.service`, which runs it as
-  `imedge-hub` with the state directory `/var/lib/imedge-hub`; the tmpfiles entry of its admin
-  socket's directory `/run/imedge-hub`; and the comparison of the shadow operation,
-  `imedge-hub-compare.service` with its daily timer `imedge-hub-compare.timer`. It enables none
-  of them and ships no `imedge-hub.socket`, so the hub serves no `/run/imedge/node.sock`
+- with `--hub`, in place of every item above but `rrdtool` and the licence, the hub alone: its
+  service user `imedge-hub`, its group, and its home `/var/lib/imedge-hub` with mode 0700;
+  `/etc/imedge-hub`, mode 0750, of root and the group `imedge-hub`; the program
+  `/usr/bin/imedge-hub` of the archive, `imedge-hub` for the SQLite mode alone or
+  `imedge-hub-mysql` for both modes (in a copy of the repository the build with the Cargo feature
+  `mysql`, `target/mysql/<arch>-unknown-linux-musl/release/imedge-hub` of
+  `scripts/check-build.sh`, copied beside the other release binaries); the service
+  `imedge-hub.service`, which runs it as `imedge-hub` with the state directory
+  `/var/lib/imedge-hub`; the tmpfiles entry of its admin socket's directory `/run/imedge-hub`;
+  and the comparison of the shadow operation, `imedge-hub-compare.service` with its daily timer
+  `imedge-hub-compare.timer`. It enables none of them and ships no `imedge-hub.socket`, so the
+  hub serves no `/run/imedge/node.sock`
   ([Shadow operation of the hub](#shadow-operation-of-the-hub)).
 
 The install job of CI runs the script in a container of each distribution, on x86_64, and checks
