@@ -23,7 +23,9 @@
 //!
 //! The command opens the directory of each file from `/`, one directory at a time with
 //! `O_NOFOLLOW` and no `..` (`crate::no_follow`), and reads, writes, and renames the files through
-//! the directories it opened, none through a link. Run as root, it works in directories the
+//! the directories it opened, none through a link. It reads the configuration so before it sends
+//! the request, and adds the section `[hub-link]` so, with the old file's owner, group, and
+//! permission bits (SEC-root-walks-to-the-configuration). Run as root, it works in directories the
 //! service user owns, which could swap a directory for a link while the request travels: the
 //! writes still land in the directory the command opened.
 //!
@@ -54,8 +56,8 @@ use imedge_link::enroll::v1::EnrollRequest;
 use imedge_link::enroll::v1::enroll_refusal::Reason;
 use uuid::Uuid;
 
-use crate::config::{Config, DEFAULT_PKI_DIR};
-use crate::no_follow::{At, Kept, Walker, check, open_given};
+use crate::config::{CONFIG_AT_MOST, Config, DEFAULT_PKI_DIR};
+use crate::no_follow::{self, At, Kept, Walker, check, open_given, replace_named};
 use crate::service_user::ServiceUser;
 
 /// What an enrollment gave the node.
@@ -94,9 +96,12 @@ pub struct Destination<'a> {
 /// When the text is no token, the configuration names no address, another hub, or a file of
 /// `[mesh]`, the hub cannot be reached, presents another CA or another node's certificate, or
 /// refuses, what it sends back does not hold, or a file cannot be written. The configuration and
-/// the files stay as they were then, but for the pending key, which the next run sends again.
+/// the files stay as they were then, but for the pending key, which the next run sends again; where
+/// the section `[hub-link]` it added does not load and the old configuration cannot be put back,
+/// the error says so and names the file.
 pub fn enroll(path: &Path, token: &str, destination: &Destination<'_>) -> Result<Enrolled, String> {
-    let config = Config::load(path).map_err(|e| e.to_string())?;
+    let walker = Walker::giving(destination.root, destination.owner);
+    let (_, config) = Config::read_named(path, walker)?;
     let token = TokenText::parse(token).map_err(|e| e.to_string())?;
     let hub = Uuid::from_bytes(token.hub);
     let section = config.hub_link.as_ref();
@@ -132,7 +137,7 @@ pub fn enroll(path: &Path, token: &str, destination: &Destination<'_>) -> Result
         None => Files::in_directory(destination.pki.unwrap_or(Path::new(DEFAULT_PKI_DIR))),
     };
     files.apart_from_mesh(&config)?;
-    let opened = files.open(Walker::giving(destination.root, destination.owner))?;
+    let opened = files.open(walker)?;
     let (key, repeated) = opened.pending_key()?;
     let request = EnrollRequest {
         token_id: token.id.to_vec(),
@@ -174,7 +179,7 @@ pub fn enroll(path: &Path, token: &str, destination: &Destination<'_>) -> Result
         .write_certificates(&enrolled.certificate, &enrolled.ca_certificate)
         .map_err(kept)?;
     if section.is_none() {
-        add_section(path, &address, hub, &files).map_err(kept)?;
+        add_section(path, &address, hub, &files, walker).map_err(kept)?;
     }
     opened.take_key().map_err(kept)?;
     Ok(Enrolled {
@@ -371,7 +376,8 @@ impl Opened {
 }
 
 /// Replaces `path` by `content` of mode `mode`: a new file beside it, synced, renamed, and the
-/// directory synced.
+/// directory synced. The renewal writes its files so, as the service user; the configuration is
+/// replaced through the walk instead (SEC-root-walks-to-the-configuration §3).
 pub(crate) fn durable(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     if let Some(dir) = path.parent()
@@ -406,10 +412,18 @@ pub(crate) fn sync_directory(path: &Path) -> std::io::Result<()> {
 }
 
 /// Appends the section `[hub-link]` of the hub at `address` with the UUID `hub` and `files` to
-/// the configuration `path`, and keeps the file as it was where the result does not load.
-fn add_section(path: &Path, address: &str, hub: Uuid, files: &Files) -> Result<(), String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+/// the configuration `path`, and keeps the file as it was where the result does not load. It reads
+/// the file, replaces it with its owner, group, and permission bits, reads the result, and puts
+/// the old text back, each through the walk `named`, which follows no link
+/// (SEC-root-walks-to-the-configuration §3).
+fn add_section(
+    path: &Path,
+    address: &str,
+    hub: Uuid,
+    files: &Files,
+    named: Walker,
+) -> Result<(), String> {
+    let text = no_follow::read_named(path, named, CONFIG_AT_MOST)?;
     let quoted = |text: &str| toml::Value::String(text.to_owned()).to_string();
     let path_of = |file: &Path| quoted(&file.display().to_string());
     let section = format!(
@@ -425,14 +439,22 @@ fn add_section(path: &Path, address: &str, hub: Uuid, files: &Files) -> Result<(
     } else {
         "\n"
     };
-    let mode = std::fs::metadata(path)
-        .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o7777)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    durable(path, format!("{text}{separator}{section}").as_bytes(), mode)?;
-    if let Err(e) = Config::load(path) {
-        let _ = durable(path, text.as_bytes(), mode);
+    replace_named(
+        path,
+        format!("{text}{separator}{section}").as_bytes(),
+        named,
+    )?;
+    if let Err(e) = Config::read_named(path, named) {
+        let restored = match replace_named(path, text.as_bytes(), named) {
+            Ok(()) => "; the file is as it was".to_owned(),
+            Err(r) => format!(
+                "; the old file could not be put back: {r}. {} holds the section, and the node \
+                 does not start with it: remove the section by hand",
+                path.display()
+            ),
+        };
         return Err(format!(
-            "the section [hub-link] does not fit the configuration: {e}"
+            "the section [hub-link] does not fit the configuration: {e}{restored}"
         ));
     }
     Ok(())
@@ -447,9 +469,49 @@ mod tests {
         write_new(path, content.as_bytes(), 0o640).unwrap();
     }
 
+    /// The walk of the enrollment run as root, the test's user standing for root and for the
+    /// service user.
+    fn as_root() -> Walker {
+        Walker::giving(
+            nix::unistd::geteuid().as_raw(),
+            Some(ServiceUser {
+                uid: nix::unistd::geteuid().as_raw(),
+                gid: nix::unistd::getegid().as_raw(),
+            }),
+        )
+    }
+
+    /// A group of the test's user besides its own, to which it may give a file of its own
+    /// without root, so that a test tells a kept group. `None`, and a notice, where it has none.
+    fn other_group() -> Option<u32> {
+        let own = nix::unistd::getegid().as_raw();
+        let found = nix::unistd::getgroups()
+            .unwrap()
+            .into_iter()
+            .map(nix::unistd::Gid::as_raw)
+            .find(|group| *group != own && *group != 0);
+        if found.is_none() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "the user of CI must have a group besides its own"
+            );
+            eprintln!("the user of the test has no group besides its own: the group is not told");
+        }
+        found
+    }
+
+    /// The group and the permission bits of `path`.
+    fn group_and_mode(path: &Path) -> (u32, u32) {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).unwrap();
+        (meta.gid(), meta.mode() & 0o7777)
+    }
+
     // The section [hub-link] that an enrollment adds names the hub's address, its UUID, and the
-    // files, and the configuration loads with it; the rest of the file stays as it was.
-    // Verifies: SEC-tokens-name-node-until-switch
+    // files, and the configuration loads with it; the rest of the file stays as it was. Where the
+    // result does not load, the old text is put back through the walk, with the group and the
+    // mode of the file (SEC-root-walks-to-the-configuration §3, D52).
+    // Verifies: SEC-tokens-name-node-until-switch, SEC-root-walks-to-the-configuration
     #[test]
     fn the_added_section_names_the_hub_and_the_files_and_keeps_the_rest() {
         let dir =
@@ -462,7 +524,7 @@ mod tests {
         create(&path, original);
         let hub = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
         let files = Files::in_directory(&dir.join("pki \"x\""));
-        add_section(&path, "192.0.2.30:5670", hub, &files).unwrap();
+        add_section(&path, "192.0.2.30:5670", hub, &files, as_root()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(original), "{text}");
         let config = Config::load(&path).unwrap();
@@ -475,8 +537,73 @@ mod tests {
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o640, "the mode stays");
 
+        if let Some(group) = other_group() {
+            std::os::unix::fs::chown(&path, None, Some(group)).unwrap();
+        }
         let before = std::fs::read_to_string(&path).unwrap();
-        assert!(add_section(&path, "192.0.2.31:5670", hub, &files).is_err());
+        let kept = group_and_mode(&path);
+        let why = add_section(&path, "192.0.2.31:5670", hub, &files, as_root()).unwrap_err();
+        assert!(
+            why.starts_with("the section [hub-link] does not fit the configuration: ")
+                && why.ends_with("; the file is as it was"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(
+            group_and_mode(&path),
+            kept,
+            "the restore keeps the group and the mode"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // The maintainer's decisions D50 and D52 of 2026-12-13 and 2026-12-14: the enrollment rewrites
+    // the configuration through the walk, with the old file's group and permission bits, so that
+    // a file of mode 0640 of the group imedge stays readable to the service. A new file takes the
+    // old one's place, not a write in place. It refuses a link in the file's place and changes
+    // nothing where it leads. The test's user stands for root and the
+    // service user, and a group of its own besides its own for the service user's group.
+    // Verifies: SEC-root-walks-to-the-configuration
+    #[test]
+    fn the_rewritten_configuration_keeps_its_group_and_mode_and_refuses_a_link() {
+        let dir = std::env::temp_dir().join(format!("imedge-enroll-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("node.toml");
+        let original = "[node]\nuuid = \"4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40\"\n\
+                        name = \"edge-01\"\nrole = \"edge\"\n";
+        create(&path, original);
+        let group = other_group().unwrap_or_else(|| nix::unistd::getegid().as_raw());
+        std::os::unix::fs::chown(&path, None, Some(group)).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o640))
+            .unwrap();
+        let hub = Uuid::from_u128(0x0a4e_255a_3b49_4f9c_9458_1bda_73ad_e4cf);
+        let files = Files::in_directory(&dir.join("pki"));
+        let inode = |path: &Path| {
+            use std::os::unix::fs::MetadataExt as _;
+            std::fs::metadata(path).unwrap().ino()
+        };
+        let before = inode(&path);
+        add_section(&path, "192.0.2.30:5670", hub, &files, as_root()).unwrap();
+        assert_ne!(inode(&path), before, "a new file took the old one's place");
+        assert_eq!(group_and_mode(&path), (group, 0o640));
+        assert!(Config::load(&path).unwrap().hub_link.is_some());
+
+        let link = dir.join("link.toml");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let walker = Walker::giving(nix::unistd::geteuid().as_raw(), None);
+        for walker in [as_root(), walker] {
+            let why = add_section(&link, "192.0.2.30:5670", hub, &files, walker).unwrap_err();
+            assert_eq!(
+                why,
+                format!(
+                    "{} is a symbolic link; the command follows no link in place of the file it \
+                     reads: name the file it leads to",
+                    link.display()
+                )
+            );
+        }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();
     }

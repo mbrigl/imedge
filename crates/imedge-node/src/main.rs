@@ -268,14 +268,21 @@ macro_rules! mesh {
 
 /// The commands `csr`, `certificate`, and `trust`, for the peer links of the PHP mesh or, with
 /// `--hub-link`, for the hub link, whose files they give to the service user where they run as
-/// root, their effective uid `euid` being 0, as `enroll` does.
-fn certificate_command(command: Command, euid: u32) -> Result<(), String> {
-    let owner = || owner_as(euid, &|path| std::fs::read_to_string(path));
+/// root, their effective uid `euid` being 0, as `enroll` does. Each reads `--config` through the
+/// walk first, trusting that user beside root, as `read` reads /etc/passwd and /etc/group
+/// (SEC-root-walks-to-the-configuration §1, §2).
+fn certificate_command(
+    command: Command,
+    euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+) -> Result<(), String> {
+    let owner = owner_as(euid, read)?;
+    let load = |config: &Path| Config::load_named(config, euid, owner);
     match command {
         Command::Csr { hub_link, config } => {
             let config = load(&config)?;
             let request = if hub_link {
-                certificates::hub_link_csr(&config, euid, owner()?)?
+                certificates::hub_link_csr(&config, euid, owner)?
             } else {
                 mesh!(peer_links::csr(&config))?
             };
@@ -289,7 +296,7 @@ fn certificate_command(command: Command, euid: u32) -> Result<(), String> {
         } => {
             let config = load(&config)?;
             if hub_link {
-                certificates::store_hub_link_certificate(&config, &cert, euid, owner()?)?;
+                certificates::store_hub_link_certificate(&config, &cert, euid, owner)?;
             } else {
                 mesh!(peer_links::store_certificate(&config, &cert))?;
             }
@@ -303,12 +310,7 @@ fn certificate_command(command: Command, euid: u32) -> Result<(), String> {
         } => {
             let config = load(&config)?;
             let fingerprints = if hub_link {
-                vec![certificates::trust_hub_ca(
-                    &config,
-                    &ca_cert,
-                    euid,
-                    owner()?,
-                )?]
+                vec![certificates::trust_hub_ca(&config, &ca_cert, euid, owner)?]
             } else {
                 mesh!(peer_links::trust(&config, &ca_cert))?
             };
@@ -324,25 +326,21 @@ fn certificate_command(command: Command, euid: u32) -> Result<(), String> {
 
 /// The command `enroll`: reads the token from standard input, never from the command line, so
 /// that no list of processes and no shell history holds it. Run as root, its effective uid `euid`
-/// being 0, it gives its files to the service user.
+/// being 0, it gives its files to the service user, as `read` reads /etc/passwd and /etc/group,
+/// and trusts that user beside root on the way to `--config`
+/// (SEC-root-walks-to-the-configuration §2).
 fn enroll(
     config: &std::path::Path,
     address: Option<&str>,
     pki: Option<&std::path::Path>,
     euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
 ) -> Result<(), String> {
     let mut token = String::new();
     std::io::stdin()
         .read_line(&mut token)
         .map_err(|e| format!("cannot read the token from standard input: {e}"))?;
-    let owner = owner_as(euid, &|path| std::fs::read_to_string(path))?;
-    let destination = imedge_node::enrollment::Destination {
-        address,
-        pki,
-        root: euid,
-        owner,
-    };
-    let enrolled = imedge_node::enrollment::enroll(config, &token, &destination);
+    let enrolled = enroll_with(config, address, pki, euid, read, &token);
     token.clear();
     let enrolled = enrolled?;
     if enrolled.repeated {
@@ -360,6 +358,26 @@ fn enroll(
     }
     eprintln!("imedge: the node links to the hub with its new certificate from its next start");
     Ok(())
+}
+
+/// The enrollment of `enroll` with the token of the text `token`: run as root, its effective uid
+/// `euid` being 0, it trusts the service user beside root on the way to `--config` and gives it its
+/// files, as `read` reads /etc/passwd and /etc/group (SEC-root-walks-to-the-configuration §2).
+fn enroll_with(
+    config: &std::path::Path,
+    address: Option<&str>,
+    pki: Option<&std::path::Path>,
+    euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+    token: &str,
+) -> Result<imedge_node::enrollment::Enrolled, String> {
+    let destination = imedge_node::enrollment::Destination {
+        address,
+        pki,
+        root: euid,
+        owner: owner_as(euid, read)?,
+    };
+    imedge_node::enrollment::enroll(config, token, &destination)
 }
 
 /// The service user imedge of the group imedge, which gets the files a command writes where it
@@ -396,8 +414,9 @@ fn service_user(read: &dyn Fn(&str) -> std::io::Result<String>) -> Result<Servic
     let table = |path: &str| read(path).map_err(|e| format!("cannot read {path}: {e}"));
     let missing = |what: &str| {
         format!(
-            "the {what} {SERVICE_USER} does not exist; run as root, the command gives the files \
-             it writes to the service user, which packaging/install.sh makes"
+            "the {what} {SERVICE_USER} does not exist; run as root, the command trusts the \
+             service user beside root on the way to --config or --output, and gives it the files \
+             it writes for the node: make it with packaging/install.sh"
         )
     };
     let uid = id_of(&table("/etc/passwd")?, SERVICE_USER).ok_or_else(|| missing("user"))?;
@@ -518,9 +537,15 @@ fn run(command: Command) -> Result<(), String> {
             address,
             pki,
             config,
-        } => enroll(&config, address.as_deref(), pki.as_deref(), euid),
+        } => enroll(
+            &config,
+            address.as_deref(),
+            pki.as_deref(),
+            euid,
+            &read_table,
+        ),
         command @ (Command::Csr { .. } | Command::Certificate { .. } | Command::Trust { .. }) => {
-            certificate_command(command, euid)
+            certificate_command(command, euid, &read_table)
         }
         Command::Hub { command } => hub_command(command, euid, &read_table),
         Command::Rpc {
@@ -530,10 +555,7 @@ fn run(command: Command) -> Result<(), String> {
             socket,
             config,
         } => {
-            let socket = match socket {
-                Some(socket) => socket,
-                None => load(&config)?.node.socket,
-            };
+            let socket = rpc_socket(socket, &config, euid, &read_table)?;
             rpc(&socket, &command, target, params.as_deref())
         }
     }
@@ -705,6 +727,24 @@ fn id_of(table: &str, name: &str) -> Option<u32> {
         .or_else(|| name.parse().ok())
 }
 
+/// The local socket `rpc` calls: `socket` where the operator named one, read from nothing;
+/// otherwise the socket of the configuration `config`, read through the walk, which trusts the
+/// service user beside root where the command runs as root, its effective uid `euid` being 0, as
+/// `read` reads /etc/passwd and /etc/group (SEC-root-walks-to-the-configuration §1, §2).
+fn rpc_socket(
+    socket: Option<PathBuf>,
+    config: &Path,
+    euid: u32,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+) -> Result<PathBuf, String> {
+    match socket {
+        Some(socket) => Ok(socket),
+        None => Ok(Config::load_named(config, euid, owner_as(euid, read)?)?
+            .node
+            .socket),
+    }
+}
+
 fn load(path: &Path) -> Result<Config, String> {
     Config::load(path).map_err(|e| e.to_string())
 }
@@ -832,14 +872,16 @@ mod tests {
         let no_user = owner_as(0, &tables("root:x:0:0::/root:/bin/sh\n", groups)).unwrap_err();
         assert_eq!(
             no_user,
-            "the user imedge does not exist; run as root, the command gives the files it writes \
-             to the service user, which packaging/install.sh makes"
+            "the user imedge does not exist; run as root, the command trusts the service user \
+             beside root on the way to --config or --output, and gives it the files it writes for \
+             the node: make it with packaging/install.sh"
         );
         let no_group = owner_as(0, &tables(users, "root:x:0:\n")).unwrap_err();
         assert_eq!(
             no_group,
-            "the group imedge does not exist; run as root, the command gives the files it writes \
-             to the service user, which packaging/install.sh makes"
+            "the group imedge does not exist; run as root, the command trusts the service user \
+             beside root on the way to --config or --output, and gives it the files it writes for \
+             the node: make it with packaging/install.sh"
         );
         #[cfg(feature = "php-hub")]
         {
@@ -1273,6 +1315,155 @@ mod tests {
         for command in commands {
             assert_eq!(super::hub_command(command, 0, &read), Err(third.clone()));
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `csr`, `certificate`, and `trust` of the configuration `config`, each with and without
+    /// `--hub-link`.
+    fn config_commands(config: &std::path::Path) -> Vec<super::Command> {
+        let config = config.to_owned();
+        [true, false]
+            .into_iter()
+            .flat_map(|hub_link| {
+                [
+                    super::Command::Csr {
+                        hub_link,
+                        config: config.clone(),
+                    },
+                    super::Command::Certificate {
+                        cert: "not read".into(),
+                        hub_link,
+                        config: config.clone(),
+                    },
+                    super::Command::Trust {
+                        ca_cert: "not read".into(),
+                        hub_link,
+                        config: config.clone(),
+                    },
+                ]
+            })
+            .collect()
+    }
+
+    // Review r1 of item C, S2: where imedge is missing, `csr`, `certificate`, `trust`, `rpc`, and
+    // `enroll` run as root refuse before they read anything, and say why they need that user: they
+    // trust it on the way to --config.
+    // Verifies: SEC-root-walks-to-the-configuration
+    #[test]
+    fn the_commands_that_read_the_configuration_as_root_name_why_they_need_imedge() {
+        let gid = nix::unistd::getegid().as_raw();
+        let config = temp("config-no-imedge").join("node.toml");
+        let missing = tables(
+            "root:x:0:0::/root:/bin/sh\n".into(),
+            format!("root:x:0:\nimedge:x:{gid}:\n"),
+        );
+        let no_user = "the user imedge does not exist; run as root, the command trusts the service \
+                       user beside root on the way to --config or --output, and gives it the files \
+                       it writes for the node: make it with packaging/install.sh";
+        for command in config_commands(&config) {
+            assert_eq!(
+                super::certificate_command(command, 0, &missing),
+                Err(no_user.to_owned())
+            );
+        }
+        assert_eq!(
+            super::rpc_socket(None, &config, 0, &missing),
+            Err(no_user.to_owned())
+        );
+        assert_eq!(
+            super::enroll_with(&config, None, None, 0, &missing, "not read"),
+            Err(no_user.to_owned())
+        );
+    }
+
+    // SEC-root-walks-to-the-configuration §1, §2, and the maintainer's decision D51 of
+    // 2026-12-14: `csr`, `certificate`, and `trust`, with or without `--hub-link`, and `rpc`
+    // without `--socket`, run as root, read `--config` through the walk and trust the service
+    // user imedge, read from /etc/passwd, beside root. Here another uid is imedge, so the
+    // directory of the test's user that holds `--config` is a third user's: each command refuses
+    // it, and so does `enroll`, which takes the same reader. Run as another user, a command looks
+    // no user up, and still refuses a link; `rpc` with `--socket` reads neither the configuration
+    // nor a table.
+    // Verifies: SEC-root-walks-to-the-configuration
+    #[test]
+    fn the_commands_that_read_the_configuration_as_root_trust_the_service_user_imedge() {
+        let own = nix::unistd::geteuid().as_raw();
+        let gid = nix::unistd::getegid().as_raw();
+        let imedge = own + 2;
+        let read = tables(
+            format!("root:x:0:0::/root:/bin/sh\nimedge:x:{imedge}:{gid}::/:/sbin/nologin\n"),
+            format!("root:x:0:\nimedge:x:{gid}:\n"),
+        );
+        let dir = temp("config-read");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let config = dir.join("node.toml");
+        let socket = dir.join("node.sock");
+        std::fs::write(
+            &config,
+            format!(
+                "[node]\nuuid = \"4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40\"\nname = \"edge-01\"\n\
+                 role = \"edge\"\nsocket = \"{}\"\n",
+                socket.display()
+            ),
+        )
+        .unwrap();
+        let third = format!(
+            "{path} is owned by the user {own}, neither by root, which runs the command, nor by \
+             the service user ({imedge}), so that user could replace what a command run as root \
+             reads or writes below it: name a path whose directories root or the service user \
+             owns, or, where this directory serves the command alone, give it to the service \
+             user, as `chown {imedge} {path}`",
+            path = dir.display()
+        );
+        for command in config_commands(&config) {
+            assert_eq!(
+                super::certificate_command(command, 0, &read),
+                Err(third.clone())
+            );
+        }
+        assert_eq!(
+            super::rpc_socket(None, &config, 0, &read),
+            Err(third.clone())
+        );
+        // `enroll` takes the same reader: it refuses the directory before the token is parsed or
+        // a hub is asked.
+        assert_eq!(
+            super::enroll_with(&config, Some("192.0.2.1:5670"), None, 0, &read, "not read"),
+            Err(third)
+        );
+
+        let unread = |_: &str| -> std::io::Result<String> { panic!("a table was read") };
+        let link = dir.join("link.toml");
+        std::os::unix::fs::symlink(&config, &link).unwrap();
+        let refused = format!(
+            "{} is a symbolic link; the command follows no link in place of the file it reads: \
+             name the file it leads to",
+            link.display()
+        );
+        for command in config_commands(&link) {
+            assert_eq!(
+                super::certificate_command(command, own + 1, &unread),
+                Err(refused.clone())
+            );
+        }
+        assert_eq!(
+            super::rpc_socket(None, &link, own + 1, &unread),
+            Err(refused)
+        );
+        assert_eq!(
+            super::rpc_socket(None, &config, own + 1, &unread),
+            Ok(socket.clone())
+        );
+        assert_eq!(
+            super::rpc_socket(Some(socket.clone()), &dir.join("missing.toml"), 0, &unread),
+            Ok(socket)
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            2,
+            "nothing written beside the configuration"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1071,7 +1071,12 @@ golden path and the test pattern an agent copies from are named here.
   certificate carries the node's UUID and new key and that that CA issued it, and writes the CA
   certificate and the certificate, each synced and renamed. Where the configuration has no
   `[hub-link]`, it then adds the section with the hub's UUID, and keeps the file as it was where it
-  does not load. It renames the pending key into the key's place last, so a rerun finishes a run
+  does not load. It reads the configuration before it sends the token, and reads, replaces, reads
+  back, and restores it, through the walk of `no_follow` (`Config::read_named`, `replace_named`),
+  so it follows no link there and keeps the file's owner, group, and permission bits; run as root,
+  it refuses a directory on the way that the two directory rules refuse, trusting `imedge`
+  (SEC-root-walks-to-the-configuration).
+  It renames the pending key into the key's place last, so a rerun finishes a run
   stopped at any point. It opens each directory from `/` with no link followed and reads, writes,
   and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory swapped
   for a link meanwhile leads no write elsewhere. Run as root, it gives the service user `imedge`
@@ -1096,7 +1101,11 @@ golden path and the test pattern an agent copies from are named here.
   certificate's key where the key does not (`finish_pending`), as a renewal stopped between its last
   two writes leaves it. The command `rpc`, as the PHP node's, calls a method of the running node, or
   through it of another node, over the local socket, or over one `--socket` names without reading
-  the configuration. The composition root builds the node's `NodeInfo` once and hands it to the
+  the configuration. Without `--socket`, it reads the configuration through the walk
+  (`Config::load_named`), as `csr`, `certificate`, and `trust` do, with or without `--hub-link`;
+  run as root, `main.rs` looks up `imedge` (`owner_as`) for the walk to trust beside root
+  (SEC-root-walks-to-the-configuration).
+  The composition root builds the node's `NodeInfo` once and hands it to the
   compat RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries its access
   class (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone; `PeerRole`, over
   a link to every peer of the peer role; or `OwnHubs`, over a link to the peers of `[mesh.peers]`

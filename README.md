@@ -376,7 +376,17 @@ It also refuses a symbolic link on the way to those directories, run as root or 
 `/var/lib/imedge` linked to another disk, since `imedge` could swap such a link while root
 writes there: name the real path with `--pki`, or in `[hub-link]`. Its certificates of
 the PHP hub's CA under `[mesh]` stay as they are, and it refuses `[hub-link]` files that are those
-of `[mesh]`. A token works once. Until the certificate is written, the new key waits in
+of `[mesh]`. It reads the configuration (`--config`) through the same walk before it sends the
+token, and adds `[hub-link]` through it, keeping the file's owner, group, and permission bits, so a
+`node.toml` of mode 0640 and the group `imedge` stays readable to the service. Where `--config`
+names a link, it refuses, naming it: name the file the link leads to. It also refuses a `..` in
+`--config`, a file with a second hard link, and one of more than 1 MiB. Run as root, it refuses a
+directory on the way to the configuration that every user may write to without the sticky bit, or
+that a user other than root and `imedge` owns. `imedge csr`, `certificate`, and `trust`, with or
+without `--hub-link`, and `imedge rpc` without `--socket` read `--config` the same way: they refuse
+a link, a `..`, a file with a second hard link, and one of more than 1 MiB, and run as root they
+also refuse where the user `imedge` does not exist. A token works once. Until the certificate is
+written, the new key waits in
 `<key>.pending`; when a run fails after the hub used the token, such as when its answer is lost, run
 the same command with the same token again: it sends the pending key, and the hub answers with the
 same certificate. A source that draws 10 refusals within a minute, or leaves 10 connections without
@@ -941,7 +951,9 @@ metric store of its own, and a daily comparison holds both against each other:
    that request on the hub, `imedge certificate --cert '<signed>'` and
    `imedge trust --ca-cert '<the hub CA>'` on the node. Name the hub under `connections` of
    `[node]` and its node UUID under `[mesh.peers]`; `imedge rpc --command node.getUuid` on the
-   hub prints it. Start the node with `systemctl enable --now imedge`.
+   hub prints it. Start the node with `systemctl enable --now imedge`. Run as root, these
+   commands read `/etc/imedge/node.toml` as `imedge enroll` does and need the user `imedge`; they
+   write the files of `[mesh]` by path, so run them as `imedge` with `runuser -u imedge --`.
 3. In Icinga Web 2 beside the hub, the Rust node appears as a data node under *IMEdge* once it
    is connected. Give it a target of its own for each target of the PHP node, at the same
    address and with the same credential (*Inventory*, *Devices*, *Add*, with the Rust node as

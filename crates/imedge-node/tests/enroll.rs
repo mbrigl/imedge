@@ -801,7 +801,9 @@ async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
         .unwrap_err();
     // The directories of the test's user on the way to the key are the third user's, too, so
     // the walk refuses the first of them before the key is read
-    // (SEC-root-refuses-third-user-directories). The refusal of the key itself by its owner is
+    // (SEC-root-refuses-third-user-directories); since the configuration is read through the
+    // walk, it refuses that directory already on the way to the configuration
+    // (SEC-root-walks-to-the-configuration). The refusal of the key itself by its owner is
     // the test of `At::read_key` in no_follow.rs, whose key lies in the temporary directory.
     assert_eq!(why, common::third_user(&common::first_own(&pki), owner.uid));
     assert!(
@@ -1045,4 +1047,78 @@ async fn an_enrollment_as_root_refuses_a_way_the_service_user_cannot_enter() {
         "no request reached the hub"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// SEC-root-walks-to-the-configuration §1, and the maintainer's decision D51 of 2026-12-14: the
+// enrollment reads `--config` through the walk, whoever runs it. A link in the file's place is
+// refused, naming it, before the token is sent, and nothing is written.
+// Verifies: SEC-root-walks-to-the-configuration
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_refuses_a_link_at_its_configuration_before_it_sends_the_token() {
+    let (dir, config) = edge("config-link", false);
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub(ca.clone(), Fake::HONEST).await;
+    let link = dir.join("link.toml");
+    std::os::unix::fs::symlink(&config, &link).unwrap();
+    let pki = dir.join("pki");
+    let before = std::fs::read_to_string(&config).unwrap();
+    let (ok, text) = enroll(
+        &link,
+        &["--address", &address, "--pki", pki.to_str().unwrap()],
+        &token(&ca),
+    );
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains(&format!(
+            "{} is a symbolic link; the command follows no link in place of the file it reads: \
+             name the file it leads to",
+            link.display()
+        )),
+        "{text}"
+    );
+    assert!(
+        received.lock().unwrap().is_empty(),
+        "no request reached the hub"
+    );
+    assert!(!pki.exists(), "nothing was written");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// SEC-root-walks-to-the-configuration §1, §2: run as root, the enrollment refuses a directory of
+// a third user on the way to `--config`, before it sends the token, and the file stays. The
+// configuration and the key's directory lie in two directories of the test's user, so that the
+// refusal names the configuration's. Uids other than the test's own stand for root and the
+// service user, so that the test's user is the third user.
+// Verifies: SEC-root-walks-to-the-configuration, SEC-root-refuses-third-user-directories
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_as_root_refuses_a_configuration_in_a_directory_of_a_third_user() {
+    let own = nix::unistd::geteuid().as_raw();
+    if own == 0 {
+        eprintln!("root's own directory is no third user's: this test checks nothing");
+        return;
+    }
+    let (dir, config) = edge("config-third-user", false);
+    let (keys, _) = edge("config-third-user-keys", false);
+    let ca = Arc::new(CertificateAuthority::create("IMEdge hub CA").unwrap());
+    let (address, received) = hub(ca.clone(), Fake::HONEST).await;
+    let before = std::fs::read_to_string(&config).unwrap();
+    let owner = ServiceUser {
+        uid: own + 1,
+        gid: nix::unistd::getegid().as_raw(),
+    };
+    let why = enroll_for(&config, &address, &keys, &token(&ca), own + 2, owner)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        common::third_user(&common::first_own(&config), owner.uid)
+    );
+    assert!(
+        received.lock().unwrap().is_empty(),
+        "no request reached the hub"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&keys).unwrap();
 }

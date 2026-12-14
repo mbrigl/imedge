@@ -12,8 +12,15 @@ use imedge_domain::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::no_follow::{self, Walker};
+use crate::service_user::ServiceUser;
+
 #[cfg(feature = "php-hub")]
 use imedge_adapter_php_hub::trust::HubTrust;
+
+/// The most bytes of the configuration file a command reads through the walk, as `import-php`
+/// reads a file of the PHP node.
+pub(crate) const CONFIG_AT_MOST: u64 = crate::import_php::CONFIG_AT_MOST;
 
 /// Where the package keeps the configuration.
 pub const DEFAULT_PATH: &str = "/etc/imedge/node.toml";
@@ -679,6 +686,33 @@ impl Config {
             source,
         })?;
         Self::parse(&text, path)
+    }
+
+    /// Reads the file `path` that the operator named to `enroll`, `csr`, `certificate`, `trust`,
+    /// or `rpc`, through the walk of `crate::no_follow`, as [`Self::read_named`] does. `root` is
+    /// the command's effective uid, and `service` the service user where it runs as root
+    /// (`crate::service_user::given_as`), whom the walk trusts beside root
+    /// (SEC-root-walks-to-the-configuration §1, §2).
+    ///
+    /// # Errors
+    /// Where the walk refuses the file or a directory on the way, or the text does not load.
+    pub fn load_named(
+        path: &Path,
+        root: u32,
+        service: Option<ServiceUser>,
+    ) -> Result<Self, String> {
+        Self::read_named(path, Walker::giving(root, service)).map(|(_, config)| config)
+    }
+
+    /// The text of the file `path` that the operator named, read through the walk `named`, and
+    /// the configuration it loads to. The read follows no link on the way or in the file's place,
+    /// refuses a file with a second hard link or of more than [`CONFIG_AT_MOST`] bytes, and, where
+    /// the command runs as root, a directory as the walk does (SEC-root-walks-named-paths §5,
+    /// SEC-root-walks-to-the-configuration §1).
+    pub(crate) fn read_named(path: &Path, named: Walker) -> Result<(String, Self), String> {
+        let text = no_follow::read_named(path, named, CONFIG_AT_MOST)?;
+        let config = Self::parse(&text, path).map_err(|e| e.to_string())?;
+        Ok((text, config))
     }
 
     /// Reads the text of the file `path` as [`Self::load`] reads the file.

@@ -1,7 +1,8 @@
 //! The edge's commands `csr`, `certificate`, and `trust` with `--hub-link`, in any build: they
 //! keep the node's key and certificate of the hub's CA and the one CA of the hub link in the files
 //! of `[hub-link]`, and refuse what would make the hub link trust or present something else
-//! (SEC-hub-ca-one-online-key §21).
+//! (SEC-hub-ca-one-online-key §21). With or without `--hub-link`, they read the configuration
+//! through the walk, as `rpc` does without `--socket` (SEC-root-walks-to-the-configuration).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
@@ -518,4 +519,89 @@ fn csr_for_the_hub_link_as_root_refuses_a_file_that_is_no_key_and_keeps_its_owne
     assert_eq!(gid(&key), own, "not given");
     assert_eq!(read(&key), "root's file, no key");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// SEC-root-walks-to-the-configuration §1, and the maintainer's decision D51 of 2026-12-14:
+// `csr`, `certificate`, and `trust`, with or without `--hub-link`, and `rpc` without `--socket`
+// read `--config` through the walk, whoever runs them. A link in the file's place is refused,
+// naming it, before the command acts: `csr`, `certificate`, and `trust` write nothing, and `rpc`
+// connects to no socket. `rpc` with the file itself connects to the socket it names.
+// Verifies: SEC-root-walks-to-the-configuration
+#[test]
+fn csr_certificate_trust_and_rpc_refuse_a_link_at_their_configuration() {
+    let (dir, config) = edge("config-link");
+    let socket = std::os::unix::net::UnixListener::bind(dir.join("node.sock")).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let link = dir.join("link.toml");
+    std::os::unix::fs::symlink(&config, &link).unwrap();
+    let link = link.to_str().unwrap();
+    let listed = || {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = listed();
+    let refused = format!(
+        "imedge: {link} is a symbolic link; the command follows no link in place of the file it \
+         reads: name the file it leads to"
+    );
+    for hub_link in [&["--hub-link"][..], &[]] {
+        for command in [
+            &["csr"][..],
+            &["certificate", "--cert", "not read"],
+            &["trust", "--ca-cert", "not read"],
+        ] {
+            let args = [command, hub_link, &["--config", link]].concat();
+            let (ok, text) = imedge(&args);
+            assert!(!ok && text.contains(&refused), "{args:?}: {text}");
+        }
+    }
+    let (ok, text, connected) = rpc(&socket, link);
+    assert!(!ok && text.contains(&refused), "{text}");
+    assert!(!connected, "rpc connected to the socket");
+    assert_eq!(listed(), before, "nothing was written");
+
+    // The file itself leads rpc to the socket it names, so that the test tells a connection.
+    let (ok, _, connected) = rpc(&socket, &config);
+    assert!(
+        !ok && connected,
+        "rpc connected to no socket with the file itself"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Runs `imedge rpc` with the configuration `config`, and returns whether it succeeded, what it
+/// printed, and whether it connected to `socket`, which closes a connection it accepts at once,
+/// so that a run that connects ends.
+fn rpc(socket: &std::os::unix::net::UnixListener, config: &str) -> (bool, String, bool) {
+    let mut child = common::spawn(
+        std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+            .args([
+                "rpc",
+                "--command",
+                "node.getConnections",
+                "--config",
+                config,
+            ])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut connected = false;
+    while child.try_wait().unwrap().is_none() {
+        if let Ok((stream, _)) = socket.accept() {
+            connected = true;
+            drop(stream);
+        }
+        assert!(std::time::Instant::now() < deadline, "rpc does not end");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    connected = connected || socket.accept().is_ok();
+    let output = child.wait_with_output().unwrap();
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.success(), text, connected)
 }
